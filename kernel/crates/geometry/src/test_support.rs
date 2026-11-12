@@ -852,3 +852,97 @@ impl JetScalar for Dd {
         x.plus(self.minus(x.times(x)).over(x.scaled(2.0)))
     }
 }
+
+/// The line `origin` + t · `direction` over [lo, hi] as the data of an intersection: a quintic bounded at both ends,
+/// with [`crate::DomainLimit::EndOfData`] unless `limits` says otherwise.
+pub(crate) fn straight_data<P: pm_numerics::InnerProductSpace>(
+    origin: P,
+    direction: P,
+    (lo, hi): (f64, f64),
+    limits: [crate::DomainLimit; 2],
+) -> crate::Nurbs<P> {
+    let points: [P; 6] = std::array::from_fn(|k| origin + direction * (lo + (hi - lo) * k as f64 / 5.0));
+    crate::Nurbs::from_c2_quintics(&[lo, hi], &[points], None)
+        .expect("a straight quintic is regular")
+        .bounded(limits)
+}
+
+/// A continuation of the line `origin` + t · `direction` on two planes, whose data reach over `data`: every piece is
+/// the line from where it starts to its target, with its straight images in both parameter planes, as far as `reach`;
+/// beyond it [`crate::DomainLimit::Singular`]. Counts the pieces asked per end.
+#[derive(Debug)]
+pub(crate) struct StraightContinuation {
+    origin: Vec3,
+    direction: Vec3,
+    images: [(Vec2, Vec2); 2],
+    data: (f64, f64),
+    reach: (f64, f64),
+    asked: [std::sync::atomic::AtomicUsize; 2],
+}
+
+impl StraightContinuation {
+    /// The continuation of the line on `surfaces` (planes), with data over `data`, as far as `reach`.
+    pub(crate) fn new(
+        origin: Vec3,
+        direction: Vec3,
+        surfaces: [&Surface; 2],
+        data: (f64, f64),
+        reach: (f64, f64),
+    ) -> StraightContinuation {
+        let image = |s: &Surface| {
+            let uv = |p: Vec3| s.uv_of(p, Vec2::ZERO).expect("a plane");
+            let at = uv(origin);
+            (at, uv(origin + direction) - at)
+        };
+        StraightContinuation {
+            origin,
+            direction,
+            images: surfaces.map(image),
+            data,
+            reach,
+            asked: [Default::default(), Default::default()],
+        }
+    }
+
+    /// The pieces asked at `end` so far.
+    pub(crate) fn asked(&self, end: usize) -> usize {
+        self.asked[end].load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The curve of the data on the plane `lane`.
+    pub(crate) fn image(&self, lane: usize, range: (f64, f64)) -> crate::NurbsCurve2 {
+        let (at, along) = self.images[lane];
+        straight_data(at, along, range, [crate::DomainLimit::EndOfData; 2])
+    }
+}
+
+impl crate::Continuation for StraightContinuation {
+    fn beyond(
+        &self,
+        from: Option<&crate::CurveContinuation>,
+        end: usize,
+        target: f64,
+    ) -> Result<crate::CurveContinuation, crate::DomainLimit> {
+        self.asked[end].fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let at = match from {
+            None => [self.data.0, self.data.1][end],
+            Some(piece) => {
+                let r = piece
+                    .curve
+                    .domain(f64::NEG_INFINITY, f64::INFINITY)
+                    .range
+                    .expect("a piece has a domain");
+                [r.lo(), r.hi()][end]
+            }
+        };
+        let range = if end == 0 { (target, at) } else { (at, target) };
+        if range.0 < self.reach.0 || range.1 > self.reach.1 {
+            return Err(crate::DomainLimit::Singular);
+        }
+        let curve = straight_data(self.origin, self.direction, range, [crate::DomainLimit::EndOfData; 2]);
+        Ok(crate::CurveContinuation {
+            curve: crate::Curve::Nurbs(std::sync::Arc::new(curve)),
+            pcurves: [0, 1].map(|k| crate::PCurve::Nurbs2(std::sync::Arc::new(self.image(k, range)))),
+        })
+    }
+}

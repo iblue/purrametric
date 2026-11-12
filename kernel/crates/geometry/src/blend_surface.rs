@@ -101,6 +101,7 @@ use crate::bernstein::{Coordinates, Patch, cross_product_cone, derivative_coeffi
 use crate::blend::{BlendSection, BlendSupport, ContactPoint, Law, MIN_CHORD_WIDTH, SupportSide};
 use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, points, stations};
 use crate::circle::Circle;
+use crate::continued::ContinuedPieces;
 use crate::curve::{Continuation, Curve};
 use crate::curve_support::CurveSupport;
 use crate::derivatives::{CurveDerivatives, SurfaceDerivatives};
@@ -121,7 +122,7 @@ use crate::singularity::{C2_JOINT_ORDER, Singularity, across, canonical, joints_
 use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::wave::Wave;
-use course::{Course, EdgeBeyond};
+use course::{ChunkEnds, Course};
 use pm_numerics::CORRECTOR_TARGET;
 
 #[cfg(test)]
@@ -864,7 +865,7 @@ pub struct BlendSurface {
     /// What continues the edge beyond the ends of the data of its curve, with the pieces asked of it: part of the data
     /// like the chunks of the fit, not of the definition. Empty where its creator gave no continuation: the edge then
     /// ends where its data end.
-    beyond: Option<Arc<EdgeBeyond>>,
+    beyond: Option<Arc<ContinuedPieces<ChunkEnds>>>,
     placement: Transform,
     /// The values that depend on the placement, kept after their first use; empty for a new placement.
     placed: Arc<PlacedValues>,
@@ -1266,7 +1267,7 @@ impl BlendSurface {
                 Comparison::Less => false,
             }),
             fits: Arc::new(BlendFits::default()),
-            beyond: continuation.map(|c| Arc::new(EdgeBeyond::new(c))),
+            beyond: continuation.map(|c| Arc::new(ContinuedPieces::new(c, ChunkEnds { t0, t1 }))),
             placement: Transform::IDENTITY,
             placed: Arc::new(PlacedValues::default()),
             offset_scale,
@@ -3170,11 +3171,7 @@ impl BlendSurface {
     /// # Cost
     /// O(k).
     fn chunk_end(&self, ahead: bool, k: usize) -> f64 {
-        let length = self.t1 - self.t0;
-        // 2ᵏ by doublings, each exact.
-        let doubled = (0..k).fold(1.0, |n, _| 2.0 * n);
-        let reach = (doubled - 1.0) * length / BLEND_FIRST_CHUNK_DIVISOR;
-        if ahead { self.t1 + reach } else { self.t0 - reach }
+        chunk_end_of((self.t0, self.t1), ahead, k)
     }
 
     /// The range of u over which the fit has data, [lo, hi]: [t0, t1] and the chunks beyond it that hold the windows
@@ -4643,6 +4640,22 @@ fn quarters(vs: &[f64]) -> Vec<(f64, f64)> {
         [v] => vec![(*v, *v)],
         _ => vs.windows(2).map(|w| (w[0], w[1])).collect(),
     }
+}
+
+/// The outer end of chunk k ≥ 1 beyond the range [t0, t1] of a blend surface ([`BlendSurface::chunk_end`]), from the
+/// range alone: for the pieces of the continuation of its edge, which end where the chunks do.
+///
+/// # Preconditions
+/// k ≥ 1.
+///
+/// # Cost
+/// O(k).
+fn chunk_end_of((t0, t1): (f64, f64), ahead: bool, k: usize) -> f64 {
+    let length = t1 - t0;
+    // 2ᵏ by doublings, each exact.
+    let doubled = (0..k).fold(1.0, |n, _| 2.0 * n);
+    let reach = (doubled - 1.0) * length / BLEND_FIRST_CHUNK_DIVISOR;
+    if ahead { t1 + reach } else { t0 - reach }
 }
 
 impl SurfaceEval for BlendSurface {

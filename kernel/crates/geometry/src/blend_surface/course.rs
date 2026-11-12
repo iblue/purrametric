@@ -1,76 +1,52 @@
 //! The course of the edge of a blend surface ([`Course`]): its curve as built, and beyond an end of the data of that
-//! curve the pieces that continue it ([`Continuation`]), read as one curve by the cross sections. The pieces belong to
-//! the data of the surface like the chunks of its fit: they follow from the definition alone, each from the one before
-//! it up to an end the definition fixes, whoever asked how far before.
+//! curve the pieces that continue it ([`ContinuedPieces`]), read as one curve by the cross sections. The pieces end
+//! where the chunks of the fit do ([`ChunkEnds`]), so that they follow from the definition alone.
 
 use std::cmp::Ordering;
-use std::fmt;
-use std::sync::Arc;
 
-use pm_cache::ChainCache;
-use pm_numerics::{Comparison, Placement, Range, SolveError, Vec3, compare_exact, compare_parameters};
+use pm_numerics::{Comparison, SolveError, Vec3, compare_exact, compare_parameters};
 
-use super::BlendSurface;
-use crate::curve::{Continuation, Curve, CurveContinuation};
+use super::{BlendSurface, chunk_end_of};
+use crate::continued::{ContinuedPieces, Holder, PieceEnds};
+use crate::curve::Curve;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
-use crate::domain::{CurveDomain, DomainLimit};
+use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
 
-/// A piece of the course beyond an end of the data of the edge, or why the course ends there.
-type Piece = Result<Arc<CurveContinuation>, DomainLimit>;
-
-/// What continues the edge of a blend surface beyond the ends of its data: the continuation its creator gave, with the
-/// pieces asked of it so far per end (0 before, 1 beyond).
+/// The ends of the pieces of the continuation of the edge of a blend surface over [t0, t1]: the end of [t0, t1], then
+/// the outer ends of the chunks of its fit ([`BlendSurface::chunk_end`]).
 ///
-/// Invariant: the first piece at an end reaches from the end of the data of the edge, every further one from the end
-/// of the piece before it, to the first end the definition fixes beyond that by more than the parameter resolution
-/// ([`Course::stop_after`]); an error ends the chain with the reason why the edge does not reach that end. So every
-/// piece follows from the definition alone. Established by [`Course::piece`], which builds the pieces in order.
-///
-/// # Cost
-/// A pointer to the continuation and two chains; per piece its curves (about 0.3 KB per node of their data).
-pub(super) struct EdgeBeyond {
-    continuation: Arc<dyn Continuation>,
-    pieces: [ChainCache<Piece>; 2],
+/// Invariant: `t0` < `t1`, the range of the surface. Established by [`BlendSurface::new_continued`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ChunkEnds {
+    pub(super) t0: f64,
+    pub(super) t1: f64,
 }
 
-impl fmt::Debug for EdgeBeyond {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("EdgeBeyond")
-            .field("continuation", &self.continuation)
-            .finish_non_exhaustive()
-    }
-}
-
-impl EdgeBeyond {
-    /// The pieces of `continuation`, none asked yet.
-    pub(super) fn new(continuation: Arc<dyn Continuation>) -> EdgeBeyond {
-        EdgeBeyond {
-            continuation,
-            pieces: [ChainCache::new(), ChainCache::new()],
+impl PieceEnds for ChunkEnds {
+    /// The first end the definition fixes at `end` beyond `from` by more than the parameter resolution.
+    fn stop_after(&self, end: usize, from: f64) -> f64 {
+        let ahead = end == 1;
+        let outwards = if ahead { Comparison::Greater } else { Comparison::Less };
+        for k in 0.. {
+            let at = match (k, ahead) {
+                (0, true) => self.t1,
+                (0, false) => self.t0,
+                _ => chunk_end_of((self.t0, self.t1), ahead, k),
+            };
+            if compare_parameters(at, from) == outwards {
+                return at;
+            }
         }
+        unreachable!("the ends of the chunks grow without bound")
     }
 }
 
 /// The edge of a blend surface as the cross sections read it: the curve as built within the data of its curve, the
-/// pieces of its continuation beyond them.
-///
-/// Invariant: the pieces join the curve and each other C2 at the ends of the data (each starts with the 2-jet of
-/// what it continues), over the parameter of the edge. Established by the continuation ([`Continuation`]).
+/// pieces of its continuation beyond them, where its creator gave one.
 pub(super) struct Course<'s> {
     surface: &'s BlendSurface,
 }
-
-/// Where the course holds a parameter: on the edge, on a piece beyond its data, or nowhere with the reason.
-enum Holder<'s> {
-    Edge,
-    Piece(&'s Curve),
-    Ends(DomainLimit),
-}
-
-/// The parts of a request over the course, each with its curve, and the reasons where the course ends before the
-/// start or the end of the request.
-type Parts<'s> = (Vec<(f64, f64, &'s Curve)>, Option<DomainLimit>, Option<DomainLimit>);
 
 impl<'s> Course<'s> {
     /// The course of the edge of `surface`.
@@ -82,99 +58,14 @@ impl<'s> Course<'s> {
         &self.surface.edge
     }
 
-    /// The first end the definition fixes at `end` beyond `from` by more than the parameter resolution: the end of
-    /// [t0, t1] there, then the outer ends of the chunks ([`BlendSurface::chunk_end`]).
-    fn stop_after(&self, end: usize, from: f64) -> f64 {
-        let outwards = if end == 0 {
-            Comparison::Less
-        } else {
-            Comparison::Greater
-        };
-        let ahead = end == 1;
-        for k in 0.. {
-            let at = if k == 0 {
-                if ahead { self.surface.t1 } else { self.surface.t0 }
-            } else {
-                self.surface.chunk_end(ahead, k)
-            };
-            if compare_parameters(at, from) == outwards {
-                return at;
-            }
-        }
-        unreachable!("the ends of the chunks grow without bound")
-    }
-
-    /// Piece j at `end`, built with every piece before it if they are not yet. Empty past a piece that failed.
-    ///
-    /// # Cost
-    /// O(1) if built; otherwise the continuation of each missing piece.
-    fn piece(&self, beyond: &'s EdgeBeyond, end: usize, j: usize) -> Option<&'s Piece> {
-        let data = self.edge().domain(f64::NEG_INFINITY, f64::INFINITY).range;
-        beyond.pieces[end].get(j, |previous| {
-            let (from, at) = match previous {
-                None => {
-                    let r = data.expect("an edge with data beyond which it is continued");
-                    (None, if end == 0 { r.lo() } else { r.hi() })
-                }
-                Some(Ok(piece)) => {
-                    let r = piece
-                        .curve
-                        .domain(f64::NEG_INFINITY, f64::INFINITY)
-                        .range
-                        .expect("a piece has a domain");
-                    (Some(piece.as_ref()), if end == 0 { r.lo() } else { r.hi() })
-                }
-                // The chain ended with the reason: no piece after it.
-                Some(Err(_)) => return None,
-            };
-            let target = self.stop_after(end, at);
-            Some(beyond.continuation.beyond(from, end, target).map(Arc::new))
-        })
-    }
-
-    /// The continuation where the data of the edge end at `limit` and one is given.
-    fn continued_at(&self, limit: Option<DomainLimit>) -> Option<&'s EdgeBeyond> {
+    /// The pieces beyond the data where a continuation is given and [t0, t1] reaches past the data by more than the
+    /// parameter resolution at an end where they end with [`crate::DomainLimit::EndOfData`]; empty where the edge
+    /// answers alone.
+    fn continued(&self, t0: f64, t1: f64) -> Option<&'s ContinuedPieces<ChunkEnds>> {
         self.surface
             .beyond
             .as_deref()
-            .filter(|_| limit == Some(DomainLimit::EndOfData))
-    }
-
-    /// What holds `t`.
-    fn holder(&self, t: f64) -> Holder<'s> {
-        if self.surface.beyond.is_none() {
-            return Holder::Edge;
-        }
-        let data = self.edge().domain(f64::NEG_INFINITY, f64::INFINITY);
-        let Some(range) = data.range else {
-            return Holder::Edge;
-        };
-        let end = match range.holds(t) {
-            Placement::Within => return Holder::Edge,
-            Placement::Before => 0,
-            Placement::Beyond => 1,
-        };
-        let limit = if end == 0 { data.start } else { data.end };
-        let Some(beyond) = self.continued_at(limit) else {
-            return Holder::Ends(limit.expect("a curve that ends before a parameter names the reason"));
-        };
-        for j in 0.. {
-            match self.piece(beyond, end, j) {
-                Some(Ok(piece)) => {
-                    let r = piece
-                        .curve
-                        .domain(f64::NEG_INFINITY, f64::INFINITY)
-                        .range
-                        .expect("a piece has a domain");
-                    if r.holds(t) == Placement::Within {
-                        return Holder::Piece(&piece.curve);
-                    }
-                }
-                Some(Err(why)) => return Holder::Ends(*why),
-                None => unreachable!("a chain of pieces ends with its reason"),
-            }
-        }
-        unreachable!("the pieces grow without bound or end with a reason")
+            .filter(|_| ContinuedPieces::<ChunkEnds>::needed(self.edge(), t0, t1))
     }
 
     /// The curve that holds `t`: the edge or a piece of its continuation.
@@ -182,9 +73,12 @@ impl<'s> Course<'s> {
     /// # Preconditions
     /// t lies in the domain of the course ([`Course::domain`]).
     fn at(&self, t: f64) -> &'s Curve {
-        match self.holder(t) {
-            Holder::Edge => self.edge(),
-            Holder::Piece(c) => c,
+        let Some(pieces) = self.surface.beyond.as_deref() else {
+            return self.edge();
+        };
+        match pieces.holder(self.edge(), t) {
+            Holder::Data => self.edge(),
+            Holder::Piece(piece) => &piece.curve,
             Holder::Ends(why) => panic!("the course of an edge holds t = {t}, ended with {why:?}"),
         }
     }
@@ -209,66 +103,14 @@ impl<'s> Course<'s> {
         self.edge().period()
     }
 
-    /// The parts of [t0, t1] on the edge and on the pieces, in order, each with its curve; up to where the course ends,
-    /// with the reasons where it ends before t0 or t1. On the edge alone where its data reach the request or no
-    /// continuation goes on from where they end.
-    fn parts(&self, t0: f64, t1: f64) -> Parts<'s> {
-        let data = self.edge().domain(t0, t1);
-        let mut parts = Vec::new();
-        if let Some(r) = data.range {
-            parts.push((r.lo(), r.hi(), self.edge()));
-        }
-        let (mut start, mut end) = (data.start, data.end);
-        for side in [0, 1] {
-            let limit = if side == 0 { data.start } else { data.end };
-            let Some(beyond) = self.continued_at(limit) else {
-                continue;
-            };
-            let mut found = Vec::new();
-            let mut why = None;
-            for j in 0.. {
-                match self.piece(beyond, side, j) {
-                    Some(Ok(piece)) => {
-                        let d = piece.curve.domain(t0, t1);
-                        if let Some(r) = d.range {
-                            found.push((r.lo(), r.hi(), &piece.curve));
-                        }
-                        // The piece reaches the request: the course goes on to it.
-                        if (if side == 0 { d.start } else { d.end }).is_none() {
-                            break;
-                        }
-                    }
-                    Some(Err(reason)) => {
-                        why = Some(*reason);
-                        break;
-                    }
-                    None => unreachable!("a chain of pieces ends with its reason"),
-                }
-            }
-            if side == 0 {
-                found.reverse();
-                parts.splice(0..0, found);
-                start = why;
-            } else {
-                parts.extend(found);
-                end = why;
-            }
-        }
-        (parts, start, end)
-    }
-
     /// The domain of the course over [t0, t1]: that of the edge, continued by the pieces where the data of the edge
-    /// end ([`DomainLimit::EndOfData`]) and a continuation is given, up to where it ends with its reason.
+    /// end ([`crate::DomainLimit::EndOfData`]), the request reaches past them by more than the parameter resolution
+    /// and a continuation is given, up to where it ends with its reason.
     pub(super) fn domain(&self, t0: f64, t1: f64) -> CurveDomain {
-        if self.surface.beyond.is_none() {
-            return self.edge().domain(t0, t1);
+        match self.continued(t0, t1) {
+            Some(pieces) => pieces.domain(self.edge(), t0, t1),
+            None => self.edge().domain(t0, t1),
         }
-        let (parts, start, end) = self.parts(t0, t1);
-        let range = match (parts.first(), parts.last()) {
-            (Some(first), Some(last)) => Some(Range::new(first.0, last.1)),
-            _ => None,
-        };
-        CurveDomain { range, start, end }
     }
 
     /// The ends of the spans of the course over [t0, t1], with t0 and t1: those of the edge and of each piece over
@@ -277,12 +119,11 @@ impl<'s> Course<'s> {
     /// # Preconditions
     /// [t0, t1] lies in the domain of the course.
     pub(super) fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
-        if self.surface.beyond.is_none() {
+        let Some(pieces) = self.continued(t0, t1) else {
             return self.edge().spans(t0, t1);
-        }
-        let (parts, _, _) = self.parts(t0, t1);
+        };
         let mut out: Vec<f64> = Vec::new();
-        for (lo, hi, curve) in parts {
+        for (lo, hi, curve) in pieces.parts(self.edge(), t0, t1) {
             let skip = usize::from(!out.is_empty());
             out.extend(curve.spans(lo, hi).into_iter().skip(skip));
         }
@@ -294,11 +135,14 @@ impl<'s> Course<'s> {
     /// # Errors
     /// As for [`CurveEval::length`].
     pub(super) fn length(&self, t0: f64, t1: f64) -> Result<f64, SolveError> {
-        if self.surface.beyond.is_none() {
+        let Some(pieces) = self.continued(t0, t1) else {
             return self.edge().length(t0, t1);
-        }
-        let (parts, _, _) = self.parts(t0, t1);
-        parts.into_iter().map(|(lo, hi, c)| c.length(lo, hi)).sum()
+        };
+        pieces
+            .parts(self.edge(), t0, t1)
+            .into_iter()
+            .map(|(lo, hi, c)| c.length(lo, hi))
+            .sum()
     }
 
     /// The arc length from t0 to t and its derivatives by t up to `order` ([`Curve::arc_length_from`]), over the
@@ -334,5 +178,108 @@ impl<'s> Course<'s> {
             Ordering::Equal | Ordering::Greater => self.length(t0, t)?,
         };
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_numerics::{Vec3, is_sliver, parameter_resolution_at};
+
+    use super::super::tests::{circular, seeds};
+    use super::super::{BlendStart, BlendSurface};
+    use crate::blend::{BlendSupport, Law, NormalSide};
+    use crate::curve::Curve;
+    use crate::domain::DomainLimit;
+    use crate::eval::CurveEval;
+    use crate::surface::Surface;
+    use crate::test_support::{StraightContinuation, plane, straight_data};
+
+    /// The front y = 0 and the top z = 10 of a box, and their edge along x as data over [0, 10], continued along the
+    /// line as far as `reach`.
+    fn box_edge_as_data(reach: (f64, f64)) -> (Surface, Surface, Curve, Arc<StraightContinuation>) {
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let origin = Vec3::new(0.0, 0.0, 10.0);
+        let edge = Curve::Nurbs(Arc::new(straight_data(
+            origin,
+            Vec3::X,
+            (0.0, 10.0),
+            [DomainLimit::EndOfData; 2],
+        )));
+        let continuation = StraightContinuation::new(origin, Vec3::X, [&front, &top], (0.0, 10.0), reach);
+        (front, top, edge, Arc::new(continuation))
+    }
+
+    /// The round of radius 2 of that edge over [t0, t1], with the continuation.
+    fn round_over(t0: f64, t1: f64, continuation: &Arc<StraightContinuation>) -> BlendSurface {
+        let (front, top, edge, _) = box_edge_as_data((-100.0, 100.0));
+        BlendSurface::new_continued(
+            BlendSupport::Surface(front.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            circular(Law::Constant(2.0)),
+            edge.clone(),
+            (t0, t1),
+            BlendStart::Edge(seeds(&front, &top, &edge, t0)),
+            Some(continuation.clone()),
+        )
+        .expect("a cross section everywhere")
+    }
+
+    #[test]
+    fn a_course_asked_within_the_resolution_before_its_data_continues_nothing_and_has_no_sliver() {
+        // The range of the blend starts half a parameter resolution before the data of its edge: that end is the end
+        // of the data. No piece of the continuation is asked for it, and no span of the course is a sliver.
+        let (.., continuation) = box_edge_as_data((-100.0, 100.0));
+        let t0 = -0.5 * parameter_resolution_at(0.0);
+        let b = round_over(t0, 10.0, &continuation);
+        let course = b.course();
+        let spans = course.spans(t0, 10.0);
+        assert_eq!(spans[0], t0);
+        assert!(spans.windows(2).all(|w| !is_sliver(w[0], w[1])), "{spans:?}");
+        assert_eq!(course.domain(t0, 10.0), b.edge().domain(t0, 10.0));
+        assert_eq!(continuation.asked(0), 0, "a piece before the data");
+        // Within the data the course is the edge.
+        assert_eq!(course.eval(t0), b.edge().eval(t0));
+    }
+
+    #[test]
+    fn a_course_beyond_the_data_runs_along_the_pieces_and_ends_where_they_end() {
+        // The general case: over [−5, 15] the course is the line, along the data and the pieces of the continuation,
+        // which end at the chunk ends of the range [0, 10]; beyond the reach of the continuation it ends with its
+        // reason.
+        let (.., continuation) = box_edge_as_data((-30.0, 40.0));
+        let b = round_over(0.0, 10.0, &continuation);
+        let course = b.course();
+        let domain = course.domain(-5.0, 15.0);
+        assert_eq!(
+            (domain.range.map(|r| (r.lo(), r.hi())), domain.start, domain.end),
+            (Some((-5.0, 15.0)), None, None)
+        );
+        for t in [-5.0, -0.5, 3.0, 10.5, 15.0] {
+            let p = course.eval(t);
+            assert!(p.dist(Vec3::new(t, 0.0, 10.0)) < 1e-12, "at {t}: {p:?}");
+        }
+        let spans = course.spans(-5.0, 15.0);
+        assert!(
+            spans.contains(&0.0) && spans.contains(&10.0),
+            "the ends of the data are joints: {spans:?}"
+        );
+        assert!(
+            spans.windows(2).all(|w| w[0] < w[1] && !is_sliver(w[0], w[1])),
+            "{spans:?}"
+        );
+        assert!((course.length(-5.0, 15.0).expect("a line") - 20.0).abs() < 1e-12);
+        let far = course.domain(0.0, 60.0);
+        assert_eq!(far.end, Some(DomainLimit::Singular));
+        assert!(far.range.is_some_and(|r| r.hi() <= 40.0 && r.hi() > 10.0), "{far:?}");
+    }
+
+    #[test]
+    #[should_panic(expected = "the course of an edge holds t = 60, ended with Singular")]
+    fn reading_a_course_beyond_where_it_ends_is_a_violated_precondition() {
+        let (.., continuation) = box_edge_as_data((-30.0, 40.0));
+        round_over(0.0, 10.0, &continuation).course().eval(60.0);
     }
 }

@@ -58,6 +58,7 @@ mod chart;
 mod circle;
 mod circle2;
 mod cone;
+mod continued;
 mod curve;
 mod curve_chain;
 mod curve_support;
