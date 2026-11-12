@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "aa08a22657bea1e6",
+  "hash": "204806ecbc1abe84",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 66,
       "vertices": 44,
       "genus": 0,
-      "volume": 5738.3321881488455,
+      "volume": 5738.332188148848,
       "area": 5082.40160685788,
       "centroid": [
         -41.15787254401999,
-        -19.999999999999766,
-        1.9850278408042694
+        -19.99999999999977,
+        1.9850278408042699
       ],
       "min": [
         -60.0,
         -40.000000000041005,
-        -2.353531265474615
+        -2.0000000002001883
       ],
       "max": [
-        0.06478164327558078,
-        3.001043857864261e-12,
-        10.00000015155716
+        4.4169001789384765e-11,
+        3.0128122219252877e-12,
+        10.000000000107072
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left, Sketch 1 / Line 5 Left, Sketch 1 / Line 6 Left, Sketch 1 / Line 7 Left, Sketch 1 / Line 8 Left, Sketch 1 / Line 9 Left, Sketch 1 / Line 10 Left, Sketch 1 / Line 11 Left, Sketch 1 / Line 12 Left, Sketch 1 / Arc 1 Left)›)",
@@ -131,20 +131,20 @@
       "counters": {
         "BlendSections": 218,
         "Classifications": 32,
-        "CurveEvaluations": 12349,
+        "CurveEvaluations": 12344,
         "CurveSurfaceIntersections": 52,
         "Fits": 34,
         "IsolationParts": 670,
         "LeafCopies": 28,
         "MarchingSteps": 174,
-        "NewtonSolves": 991,
+        "NewtonSolves": 993,
         "NewtonSteps": 282,
         "NotConverged": 2,
-        "Projections": 3607,
+        "Projections": 3603,
         "QuadratureIntervals": 42,
-        "RootSteps": 509,
+        "RootSteps": 505,
         "SubdivisionPairs": 24,
-        "SurfaceEvaluations": 12315,
+        "SurfaceEvaluations": 12409,
         "SurfaceIntersections": 6
       }
     },
@@ -154,7 +154,7 @@
         "Classifications": 47,
         "CurveEvaluations": 5894,
         "CurveSurfaceIntersections": 62,
-        "IsolationParts": 1672,
+        "IsolationParts": 1705,
         "LeafCopies": 23,
         "MarchingSteps": 128,
         "NewtonSolves": 263,
