@@ -573,6 +573,11 @@ fn reaching(
 /// holds only over a part of its range ([`CurveContinuation`]). Rejected: telling the caller per curve whether it
 /// holds, which every caller would have to check and fit itself.
 ///
+/// Decision: the deviation of a curve held so is not passed on. It is at most [`FIT_ACCURACY`] (the measure keeps a
+/// curve within it, the fit reaches it), a tenth of the linear resolution, which no tolerance falls below: the
+/// deviation of a fit does not raise the tolerance of an edge, as for every fit of a curve in a parameter plane.
+/// Rejected: an answer with its deviation, which every caller would carry into a tolerance it cannot change.
+///
 /// # Preconditions
 /// `from` lies in [lo, hi]; `curve` lies on the surface of the carrier with its curve at `from`.
 ///
@@ -589,8 +594,11 @@ fn held_over(curve: &Curve, carrier: &Carrier<'_>, (lo, hi): (f64, f64), from: f
     };
     let knots = nurbs.knots();
     let (k0, k1) = knots.range();
-    let within_knots =
-        compare_parameters(lo, k0) != Comparison::Less && compare_parameters(hi, k1) != Comparison::Greater;
+    // Within the parameter resolution of a knot at an end, the range ends there and leaves no knots.
+    let within_knots = match (compare_parameters(lo, k0), compare_parameters(hi, k1)) {
+        (Comparison::Greater | Comparison::Within, Comparison::Less | Comparison::Within) => true,
+        (Comparison::Less, _) | (_, Comparison::Greater) => false,
+    };
     if knots.is_periodic() || within_knots {
         return Ok(carrier.pcurve.clone());
     }
