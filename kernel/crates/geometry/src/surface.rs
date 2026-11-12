@@ -816,7 +816,8 @@ impl Surface {
     /// `b` meets the range of the knots of a NURBS surface and the data of a blend surface.
     ///
     /// # Cost
-    /// O(1), O(sections) for a loft.
+    /// O(1); O(sections) for a loft; for a guided loft up to two inversions of the run per guide; for a surface on a
+    /// curve on a surface the held range of that curve, found once ([`crate::SurfaceCurve`]).
     pub fn held_at_ends(&self, b: Box2) -> Box2 {
         match self {
             Surface::Nurbs(n) => n.held_at_poles(b),
@@ -2964,8 +2965,10 @@ mod tests {
         }
     }
 
-    /// Evaluates the surface `index` of [`held_on_data`] just beyond the side `side` of its held box, in the middle
-    /// of the other direction.
+    /// Evaluates the surface `index` of [`held_on_data`] just beyond the side `side` of the box it is held in, in the
+    /// middle of the other direction: the precondition of the evaluation, which the held box keeps to. The sides of the
+    /// box `held_at_ends` gives are checked against these per type in
+    /// [`a_surface_on_curves_is_held_where_a_curve_is_and_evaluates_everywhere_in_the_held_box`].
     fn beyond_the_held_side(index: usize, side: crate::SurfaceSide) {
         let (_, surface, held) = held_on_data().swap_remove(index);
         let middle = (held.min + held.max) * 0.5;
@@ -2980,31 +2983,31 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "beyond an end it is not continued at")]
-    fn an_extrusion_beyond_the_held_end_of_its_profile_is_a_violated_precondition() {
+    fn evaluating_an_extrusion_beyond_the_end_of_the_data_of_its_profile_is_a_violated_precondition() {
         beyond_the_held_side(0, crate::SurfaceSide::UMax);
     }
 
     #[test]
     #[should_panic(expected = "beyond an end it is not continued at")]
-    fn a_sweep_beyond_the_held_end_of_its_spine_is_a_violated_precondition() {
+    fn evaluating_a_sweep_beyond_the_end_of_the_data_of_its_spine_is_a_violated_precondition() {
         beyond_the_held_side(1, crate::SurfaceSide::VMin);
     }
 
     #[test]
     #[should_panic(expected = "beyond an end it is not continued at")]
-    fn a_sweep_beyond_the_held_end_of_its_profile_is_a_violated_precondition() {
+    fn evaluating_a_sweep_beyond_the_end_of_the_data_of_its_profile_is_a_violated_precondition() {
         beyond_the_held_side(2, crate::SurfaceSide::UMax);
     }
 
     #[test]
     #[should_panic(expected = "beyond an end it is not continued at")]
-    fn a_loft_beyond_the_held_end_of_its_sections_is_a_violated_precondition() {
+    fn evaluating_a_loft_beyond_the_end_of_the_data_of_its_sections_is_a_violated_precondition() {
         beyond_the_held_side(3, crate::SurfaceSide::UMin);
     }
 
     #[test]
     #[should_panic(expected = "beyond an end it is not continued at")]
-    fn a_guided_loft_beyond_the_held_end_of_its_guide_is_a_violated_precondition() {
+    fn evaluating_a_guided_loft_beyond_the_end_of_the_data_of_its_guide_is_a_violated_precondition() {
         beyond_the_held_side(4, crate::SurfaceSide::VMax);
     }
     /// The radius of the circle in the parameter plane of the test of [`Surface::fit_pcurve`] along a held end.
