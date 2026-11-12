@@ -6,7 +6,7 @@
     "name": "Fillet 12",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "947824441e7b55d1",
+  "hash": "c34cadcf829b79ab",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -47,9 +47,9 @@
       "vertices": 4,
       "genus": 0,
       "volume": 1474425.3771065632,
-      "area": 85055.58753948138,
+      "area": 85055.58753948139,
       "centroid": [
-        -2.3536332105468577e-9,
+        -2.3536321778189746e-9,
         -34.627033908683046,
         -16.82066520843322
       ],
@@ -61,7 +61,7 @@
       "max": [
         73.58787743621696,
         71.80119538446195,
-        33.292785288025
+        32.00735996437542
       ],
       "faceNames": [
         "Extrude 3 · Side(Sketch 3 / Line 1)",
@@ -189,9 +189,10 @@
         "BlendSections": 166,
         "CurveEvaluations": 1467,
         "Fits": 1,
-        "NewtonSolves": 177,
-        "NewtonSteps": 239,
-        "SurfaceEvaluations": 2194
+        "MarchingSteps": 12,
+        "NewtonSolves": 194,
+        "NewtonSteps": 267,
+        "SurfaceEvaluations": 2324
       }
     }
   ]
