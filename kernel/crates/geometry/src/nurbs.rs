@@ -1711,6 +1711,22 @@ impl PCurveEval for NurbsCurve2 {
     }
 }
 
+/// The code of the reason of a bounded end in the hash of a curve: fixed per reason, never changed and never given to
+/// another, whatever the order of the declaration of [`DomainLimit`], so that a curve bounded with a reason keeps its
+/// hash. The codes are those the order of the declaration gave when curves were first bounded, so that no hash changed
+/// with them.
+fn bounded_end_code(limit: DomainLimit) -> u64 {
+    match limit {
+        DomainLimit::Pole => 0,
+        DomainLimit::Folds => 1,
+        DomainLimit::Singular => 2,
+        DomainLimit::ModelExtent => 3,
+        DomainLimit::Loop => 4,
+        DomainLimit::NoSection => 5,
+        DomainLimit::EndOfData => 6,
+    }
+}
+
 impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
     fn bit_hash<H: Hasher>(&self, state: &mut H) {
         (self.knots.degree() as u64).bit_hash(state);
@@ -1732,7 +1748,7 @@ impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
         }
         for end in &self.ends {
             if let Some(CurveEnd::Bounded(limit)) = end {
-                (*limit as u64).bit_hash(state);
+                bounded_end_code(*limit).bit_hash(state);
             }
         }
     }
