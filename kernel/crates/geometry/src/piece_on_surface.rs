@@ -593,9 +593,10 @@ impl PieceOnSurface {
         self.remainder_over(surface, region)
     }
 
-    /// The box of the points in the parameter plane, widened to a width in both directions where it has none in one
-    /// ([`Box2::with_width`]): the region over which the surface is asked; [`NoProof::BeyondDomain`] where it does not
-    /// lie wholly in the domain of the surface.
+    /// The box of the points in the parameter plane, widened across to one side where it has no width in one
+    /// direction ([`SurfaceEval::region_about_line`]): the region over which the surface is asked;
+    /// [`NoProof::BeyondDomain`] where it does not lie wholly in the domain of the surface or the line has no room in
+    /// it, [`NoProof::Joint`] where a joint on the line leaves no room on either side.
     ///
     /// # Preconditions
     /// Those of [`PieceOnSurface::deviation_on`].
