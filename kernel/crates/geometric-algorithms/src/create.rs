@@ -2336,6 +2336,77 @@ mod tests {
         assert_eq!(rising.in_plane(&plane, 0.0, 1000.0), None);
     }
 
+    /// The largest distance from `plane` of the points of `curve` at 4096 places of [t0, t1].
+    fn sampled_height(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> f64 {
+        let f = plane.frame();
+        (0..=4096)
+            .map(|k| f.local(curve.eval(t0 + (t1 - t0) * k as f64 / 4096.0)).z.abs())
+            .fold(0.0, f64::max)
+    }
+
+    #[test]
+    fn the_height_bound_of_an_ellipse_holds_and_is_tight_tilted_about_its_minor_axis() {
+        // An ellipse of radii 3 and 1, lifted by 10⁻⁷ and tilted by 10⁻⁶ about its minor axis (its major end rises)
+        // or about its major axis (its minor end rises): the bound with the major radius holds both; tilted about the
+        // minor axis it is the largest height, about the major axis it lies 3 times above the rise of the minor end.
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let lift = 1e-7;
+        let tilt = 1e-6;
+        for (axis, factor) in [(f.x(), 1.0), (f.y(), 1.0 / 3.0)] {
+            let normal = (f.z() + axis * tilt).normalized().expect("not zero");
+            let frame = Frame::new(f.origin() + f.z() * lift, normal, f.x()).expect("not parallel");
+            let ellipse = Curve::Ellipse(Ellipse::new(frame, 3.0, 1.0));
+            let bound = height_bound(&ellipse, &plane, 0.0, TAU).expect("an ellipse has a bound");
+            let sampled = sampled_height(&ellipse, &plane, 0.0, TAU);
+            assert!(sampled <= bound * (1.0 + 1e-9), "{sampled} above {bound}");
+            let rise = (bound - lift) * factor + lift;
+            assert!(
+                (sampled - rise).abs() < 1e-3 * rise,
+                "sampled {sampled}, expected {rise} of the bound {bound}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_height_bound_of_a_rational_arc_holds_by_its_control_points() {
+        // A quarter of a unit circle as a rational quadratic, tilted by 10⁻⁶ about x: its middle control point lies
+        // off the arc, at the corner of the square, and bounds the height above the arc's own largest one.
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let tilted = |p: Vec3| f.origin() + f.x() * p.x + f.y() * p.y + f.z() * (1e-6 * p.y);
+        let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![
+            tilted(Vec3::new(1.0, 0.0, 0.0)),
+            tilted(Vec3::new(1.0, 1.0, 0.0)),
+            tilted(Vec3::new(0.0, 1.0, 0.0)),
+        ];
+        let weights = vec![1.0, std::f64::consts::FRAC_1_SQRT_2, 1.0];
+        let arc = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, weights).expect("regular"),
+        ));
+        let bound = height_bound(&arc, &plane, 0.0, 1.0).expect("a NURBS curve has a bound");
+        let sampled = sampled_height(&arc, &plane, 0.0, 1.0);
+        assert!(sampled <= bound, "{sampled} above {bound}");
+        assert!(
+            (bound - 1e-6).abs() < 1e-15 && (sampled - 1e-6).abs() < 1e-12,
+            "{sampled} and {bound}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "lies in the range of its knots")]
+    fn a_nurbs_curve_beyond_the_range_of_its_knots_is_a_bug() {
+        let plane = Plane::new(frame());
+        let f = plane.frame();
+        let knots = KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots");
+        let points = vec![f.origin(), f.origin() + f.x()];
+        let segment = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+        ));
+        lies_in_plane(&segment, &plane, 0.0, 2.0);
+    }
+
     #[test]
     fn a_tilted_circle_leaves_the_plane_once_its_rim_rises_beyond_the_resolution() {
         // Tilts of a circle of radius 2 from half to twice the one at which its rim rises by the resolution: in the
