@@ -4158,6 +4158,59 @@ mod tests {
     }
 
     #[test]
+    fn the_length_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and_along_a_curve_that_goes_on() {
+        // The edge of the box (front y = 0, top z = 10) along x, as data over [0, 10] continued along the line, and the
+        // line itself: the procedural blend along the data reads the length beyond them along the continuation (the
+        // general case, the line's length), within them the length of the data; the blend along the line folds and
+        // reads the line.
+        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+        let front = plane(Vec3::ZERO, -Vec3::Y);
+        let origin = Vec3::new(0.0, 0.0, 10.0);
+        let data = Curve::Nurbs(Arc::new(crate::test_support::straight_data(
+            origin,
+            Vec3::X,
+            (0.0, 10.0),
+            [DomainLimit::EndOfData; 2],
+        )));
+        let seeds = [&front, &top].map(|s| s.uv_of(origin, Vec2::ZERO).expect("a plane"));
+        let along = |edge: &Curve, continuation: Option<Arc<dyn Continuation>>| {
+            Surface::blend_opening(
+                &support(&front, NormalSide::Negative),
+                &support(&top, NormalSide::Negative),
+                &section(R),
+                edge,
+                (0.0, 10.0),
+                true,
+                BlendStart::Edge(seeds),
+                None,
+                continuation,
+            )
+            .expect("builds")
+        };
+        let continuation = crate::test_support::StraightContinuation::new(
+            origin,
+            Vec3::X,
+            [&front, &top],
+            (0.0, 10.0),
+            (-100.0, 100.0),
+        );
+        let continued = along(&data, Some(Arc::new(continuation)));
+        assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
+        let beyond = continued.edge_length(&data, -5.0, 15.0).expect("a line");
+        assert!((beyond - 20.0).abs() < 1e-12, "{beyond}");
+        let within = continued.edge_length(&data, 2.0, 7.0).expect("a line");
+        assert_eq!(within, data.length(2.0, 7.0).expect("a line"));
+        let line = Curve::Line(Line::new(origin, Vec3::X));
+        let folded = along(&line, None);
+        assert!(folded.procedural().is_none(), "a line between two planes folds");
+        assert_eq!(
+            folded.edge_length(&line, -5.0, 15.0),
+            line.length(-5.0, 15.0),
+            "the line goes on as it is"
+        );
+    }
+
+    #[test]
     fn the_cross_section_through_a_point_of_a_procedural_blend_along_an_arc_lies_in_its_radial_plane() {
         // The rim of a disc of radius 5 at the height 3 with its procedural blend: the cross section through a point
         // lies in the half plane through the axis, at its angle about the axis.

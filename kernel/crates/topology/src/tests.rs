@@ -2910,6 +2910,66 @@ fn two_joined_cubes_merge_into_a_box_of_six_faces() {
 }
 
 #[test]
+fn edges_merged_along_a_curve_that_reaches_the_grown_range_are_the_edges_merged_with_that_curve() {
+    // The edges along x of the two joined cubes, merged at their vertex at x = 1 as in the general case
+    // (`merge_edges_at`) and along a curve given for the grown range: the same edge, range, names, ends and tolerance,
+    // with the curve given. The curve is the line of the kept edge over [0, 2] as a NURBS curve, as the data of an
+    // intersection joined with their continuation are.
+    let mut world = World::new();
+    let a = joined_cubes(&mut world);
+    name_all(&mut world);
+    let seam: Vec<EdgeId> = world
+        .body(a)
+        .edges()
+        .filter(|e| e.vertices().all(|v| v.point().x == 1.0))
+        .map(|e| e.id())
+        .collect();
+    let mut ends = Vec::new();
+    for e in seam {
+        let faces: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
+        ends.extend(world.merge_faces(faces[0].min(faces[1]), faces[0].max(faces[1]), Vec::new()));
+    }
+    ends.sort_unstable();
+    ends.dedup();
+    for v in ends {
+        let keep = world
+            .vertex(v)
+            .edges()
+            .find(|e| e.end().map(|x| x.id()) == Some(v))
+            .expect("the edge of the first cube ends at x = 1")
+            .id();
+        let (start, end) = {
+            let curve = world.edge(keep).curve();
+            (curve.eval(0.0), curve.eval(2.0))
+        };
+        let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 2.0, 2.0], false).expect("a line"));
+        let along = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(knots, vec![start, end], Vec::new()).expect("a regular line"),
+        ));
+        let mut general = world.clone();
+        general.merge_edges_at(v, keep, 2.0, Vec::new(), LINEAR_RESOLUTION);
+        world.merge_edges_at_along(v, keep, 2.0, along.clone(), Vec::new(), LINEAR_RESOLUTION);
+        let (g, w) = (general.edge(keep), world.edge(keep));
+        assert_eq!(w.curve(), &along);
+        assert_ne!(g.curve(), &along, "the general case keeps the curve of the kept edge");
+        assert_eq!((w.t0(), w.t1()), (g.t0(), g.t1()));
+        assert_eq!(w.name(), g.name());
+        assert_eq!(w.tolerance(), g.tolerance());
+        assert_eq!(
+            w.vertices().map(|x| x.id()).collect::<Vec<_>>(),
+            g.vertices().map(|x| x.id()).collect::<Vec<_>>()
+        );
+        assert_eq!(w.start().map(|x| x.point()), Some(start));
+        assert_eq!(w.end().map(|x| x.point()), Some(end));
+    }
+    assert_valid(&world, a, 0);
+    assert_eq!(
+        (world.faces().live(), world.edges().live(), world.vertices().live()),
+        (6, 12, 8)
+    );
+}
+
+#[test]
 fn preconditions_of_merging_faces_and_edges_are_bugs() {
     let mut world = World::new();
     let (body, top, new) = split_top(&mut world);
