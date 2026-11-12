@@ -605,11 +605,11 @@ pub trait OperationsWorld {
     /// 1. **Ranges.** Every vertex at an edge is projected onto its curve; its parameter bounds the edge. On a
     ///    periodic curve the end is the first parameter after the start, a whole period for an edge that starts and
     ///    ends at the same vertex.
-    /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the linear resolution, otherwise
-    ///    fitted on the analytic or NURBS surface, and per loop aligned so that they form a chain in the parameter
-    ///    plane. An edge between two faces whose curve lies beside them by more than the largest local tolerance (or
-    ///    misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its vertices
-    ///    instead, with its curves on both, where that lies near the curve: an exporter's approximation of it.
+    /// 2. **Curves of the lanes.** Exact where the curve of the edge lies in a plane within the linear resolution,
+    ///    otherwise fitted on the analytic or NURBS surface, and per loop aligned so that they form a chain in the
+    ///    parameter plane. An edge between two faces whose curve lies beside them by more than the largest local
+    ///    tolerance (or misses its vertices, or cannot be fitted) gets the intersection of their surfaces between its
+    ///    vertices instead, with its curves on both, where that lies near the curve: an exporter's approximation of it.
     /// 3. **Orientation.** The facing and the loops are taken as given; a shell whose faces then point the wrong way
     ///    (the outer shell inward, a cavity outward) is reversed as a whole, as the file can only be wrong as a whole.
     /// 4. **Tolerances.** The deviation of every edge (the curves of its lanes from its curve) and of every vertex

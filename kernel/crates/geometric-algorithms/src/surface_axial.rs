@@ -352,11 +352,12 @@ fn line(turn: Turn, v: f64) -> Lift {
 }
 
 /// The curve of the circle at (ρ, h) (parameter `v` on the profile of `s`) on `s`, with the bound of the distance by
-/// which it moves the points of the circle: on a plane that of the conversion ([`crate::create::on_plane`]), 0 on every other surface,
-/// whose exact curve is a line of its parameter plane through the circle itself.
+/// which it moves the points of the circle: on a plane that of the conversion ([`crate::create::on_plane`]), 0 on every
+/// other surface, whose exact curve is a line of its parameter plane through the circle itself.
 ///
 /// # Errors
-/// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution ([`crate::create::in_plane`]).
+/// [`Unclosed::Traced`] if the circle does not lie in a plane within the linear resolution
+/// ([`crate::create::in_plane`]).
 fn lift(s: &Surface, axis: &Axis, circle: &Curve, v: f64) -> Result<(Lift, f64), Unclosed> {
     let lift = match s {
         Surface::Plane(p) => {
@@ -510,9 +511,9 @@ impl<'p> Profiles<'p> {
         for p in &meet.points {
             // Against a plane the circle lies in it: at the point of the profile of the plane, which keeps its height,
             // and on the other profile at the foot of that point; off it only as far as the plane tilts against the
-            // axis within the rule for directions, which its lift reports. A touch of the profiles within the
-            // tolerance (e.g. over a range of the other profile shorter than the tolerance, where every direction
-            // counts as parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear
+            // axis within the rule for directions, which its lift reports. A touch of the profiles within the tolerance
+            // (e.g. over a range of the other profile shorter than the tolerance, where every direction counts as
+            // parallel) lies anywhere within the tolerance, and a circle off the plane by more than the linear
             // resolution has no exact curve in it.
             let (at, ta, sb) = match (a, b) {
                 (Surface::Plane(_), _) => {

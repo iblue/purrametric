@@ -1228,6 +1228,25 @@ mod tests {
             assert!(near <= TOL, "{p:?}: {near} from the branches beyond the knots");
             assert!((p.z - 2.0).abs() <= TOL, "{p:?}");
         }
+        // Beyond the knots too, on both sides: every point of the branches lies at the height of the plane and on the
+        // continuation of the profile as the extrusion evaluates it, at its u.
+        let (mut below, mut above) = (false, false);
+        for b in &beyond.branches {
+            for k in 0..=64 {
+                let t = b.t0 + (b.t1 - b.t0) * k as f64 / 64.0;
+                let (p, u) = (b.curve.eval(t), b.pcurve_b.eval(t).x);
+                (below, above) = (below || u < -0.05, above || u > 1.05);
+                let on_profile = profile.eval(u) + Vec3::new(0.0, 0.0, 2.0);
+                assert!(
+                    (p.z - 2.0).abs() <= TOL && p.dist(on_profile) <= TOL,
+                    "{p:?} at u = {u}: {on_profile:?}"
+                );
+            }
+        }
+        assert!(
+            below && above,
+            "the branches reach beyond both ends of the knots: {beyond:?}"
+        );
     }
 
     #[test]

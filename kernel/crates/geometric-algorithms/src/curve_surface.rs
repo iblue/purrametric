@@ -26,10 +26,10 @@
 //! the axis of a surface of revolution as a line of constant v, a profile (a circle of the tube, half a meridian, a
 //! generator) as a line of constant u, an oblique plane section of a cylinder as its sinusoid. Every other section
 //! (one the general way finds, a conic within the tolerance of a plane but not within the linear resolution, which the
-//! exact conversion needs, an overlap of a curve with a cross section of another type) gets its curve in the parameter plane
-//! fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the largest
-//! distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural surface
-//! (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
+//! exact conversion needs, an overlap of a curve with a cross section of another type) gets its curve in the parameter
+//! plane fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the
+//! largest distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural
+//! surface (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
 //! [`IntersectionError::Unsupported`].
 //!
 //! **The band** ([`band`]): a curve with Taylor pieces against a surface with a signed distance d (plane, cylinder,

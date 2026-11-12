@@ -311,8 +311,8 @@ fn along_direction(a: &Surface, b: &Surface, d: Vec3, region: &SearchRegion, tol
 /// # Errors
 /// [`Unclosed::Traced`] if the curve over the range of the region does not lie in the plane within the linear
 /// resolution, which its exact curve in the parameter plane needs (the plane tilted within the tolerance but so far
-/// that the rim of the profile leaves it by more, [`crate::create::in_plane`]), or if the profile does not lie perpendicular to
-/// the direction.
+/// that the rim of the profile leaves it by more, [`crate::create::in_plane`]), or if the profile does not lie
+/// perpendicular to the direction.
 fn across_plane(plane: &Plane, b: &Surface, region: &SearchRegion, tol: f64) -> Result<Geometry, Unclosed> {
     let n = plane.frame().z();
     let p0 = plane.frame().origin();

@@ -92,7 +92,8 @@ fn ellipse_of(plane: &Plane, cylinder: &Cylinder) -> Option<Ellipse> {
 /// by which the lift on the plane moves its points ([`on_plane`]).
 ///
 /// # Errors
-/// [`Unclosed::Traced`] where the curve does not lie in the plane within the linear resolution ([`crate::create::in_plane`]).
+/// [`Unclosed::Traced`] where the curve does not lie in the plane within the linear resolution
+/// ([`crate::create::in_plane`]).
 fn on_plane_and(curve: &Curve, plane: &Plane, curved: Lift) -> Result<([Lift; 2], f64), Unclosed> {
     let Some((pcurve, shift)) = in_plane(curve, plane, 0.0, TAU) else {
         return Err(Unclosed::Traced);

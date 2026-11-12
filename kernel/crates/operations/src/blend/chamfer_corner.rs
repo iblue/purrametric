@@ -172,7 +172,9 @@ fn bands_at(world: &World, apex: VertexId) -> Option<Vec<Band>> {
 }
 
 /// The straight line `curve` of the given length on the surface of its band, with its deviation; empty where the
-/// surface does not hold it within the linear resolution.
+/// surface does not hold it within the linear resolution. On a plane the bound of a line, the larger of its heights at
+/// the ends of its range, is the exact largest distance of its points: empty there means that the line leaves the
+/// plane, not that no proof was found.
 fn straight_on(surface: &Surface, curve: &Curve, length: f64) -> Option<(PCurve, f64)> {
     let (pcurve, fit) = match surface {
         Surface::Plane(plane) => curve.in_plane(plane, 0.0, length)?,
