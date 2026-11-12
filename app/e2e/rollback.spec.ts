@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, expect, moveToFeature, snapshot, startDrag, test } from './fixtures';
+import { appUrl, expect, moveToFeature, openFile, snapshot, startDrag, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -23,10 +23,7 @@ test('one drag crosses several features and the model follows rollback and roll 
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/extrude/through-all/hole.part.json', import.meta.url));
-  const chooser = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles({ name: 'rollback.purr', mimeType: 'application/json', buffer: content });
+  await openFile(page, { name: 'rollback.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(() => rollback(page)).toBe(4);
   const complete = await snapshot(page);
   expect(complete.bodies).toBe(1);

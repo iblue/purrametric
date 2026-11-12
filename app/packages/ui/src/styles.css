@@ -114,10 +114,37 @@ button {
 .tb-spacer {
   flex: 1;
 }
+/* The name of the part, a button that turns into the field it is renamed in. */
 .doc-title {
+  font: inherit;
   font-weight: 600;
   padding: 3px 10px;
+  border: 1px solid transparent;
   border-radius: 4px;
+  background: none;
+  color: inherit;
+  max-width: 40vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+.doc-title:hover:not(:disabled) {
+  border-color: #1f2c3d;
+}
+.doc-title.unnamed {
+  font-style: italic;
+  font-weight: 400;
+}
+.doc-title-input {
+  font: inherit;
+  font-weight: 600;
+  width: min(320px, 40vw);
+  padding: 3px 10px;
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  background: #121c29;
+  color: var(--title-text);
 }
 .lang {
   background: #121c29;
@@ -1688,6 +1715,7 @@ button {
   }
   .brand-word,
   .doc-title,
+  .doc-title-input,
   .tb-sep {
     display: none;
   }
@@ -1866,16 +1894,11 @@ button {
   margin-top: 6px;
   border-top: 1px solid var(--line-soft);
 }
-/* The panel of a bug report: over the right of the 3D view, which stays free for marking objects. */
-.bug-dialog {
-  position: fixed;
-  top: 96px;
-  right: 16px;
-  z-index: 100;
+/* The look every dialog shares: a panel with a title, hints, errors and a row of buttons. */
+.dialog {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: min(380px, calc(100vw - 32px));
   max-height: calc(100vh - 128px);
   overflow: auto;
   padding: 14px;
@@ -1884,23 +1907,72 @@ button {
   background: var(--panel);
   box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
 }
-.bug-title {
+.dialog-title {
   display: flex;
   gap: 8px;
   align-items: center;
   margin: 0;
   font-size: 15px;
 }
-.bug-title svg {
+.dialog-title svg {
   width: 22px;
   height: 22px;
 }
-.bug-label {
+.dialog-label {
   display: flex;
   flex-direction: column;
   gap: 4px;
   font-size: 12px;
   color: var(--text-2);
+}
+.dialog-input {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  padding: 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.dialog-hint {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.dialog-error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--err);
+}
+.dialog-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.dialog-button {
+  padding: 4px 14px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.dialog-button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.dialog-button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* The panel of a bug report: over the right of the 3D view, which stays free for marking objects. */
+.bug-dialog {
+  position: fixed;
+  top: 96px;
+  right: 16px;
+  z-index: 100;
+  width: min(380px, calc(100vw - 32px));
 }
 .bug-note {
   font: inherit;
@@ -1911,44 +1983,94 @@ button {
   border-radius: 4px;
   resize: vertical;
 }
-.bug-hint,
-.bug-written {
-  margin: 0;
-  font-size: 12px;
-  color: var(--text-2);
-}
 .bug-written {
   color: var(--text);
   font-family: var(--mono);
   overflow-wrap: anywhere;
 }
 .bug-error {
-  margin: 0;
-  font-size: 12px;
-  color: var(--err);
   font-family: var(--mono);
 }
-.bug-buttons {
+
+/* The dialogs about the part as a document: modal, in the middle of the page over a veil. */
+.dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 110;
   display: flex;
-  justify-content: flex-end;
-  gap: 8px;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 96px 16px 16px;
+  background: rgba(10, 16, 23, 0.35);
 }
-.bug-button {
-  padding: 4px 14px;
-  border: 1px solid var(--line);
+.part-dialog {
+  width: min(420px, 100%);
+}
+.library-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 50vh;
+  overflow: auto;
+}
+.library-entry {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.library-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 0;
   border-radius: 4px;
-  background: var(--panel-2);
+  background: none;
   color: var(--text);
+  font: inherit;
+  text-align: left;
   cursor: pointer;
 }
-.bug-button.primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
+.library-open:hover,
+.library-open:focus-visible {
+  background: var(--accent-soft);
 }
-.bug-button:disabled {
-  opacity: 0.6;
-  cursor: default;
+.library-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-current {
+  font-size: 11px;
+  color: var(--accent);
+}
+.library-saved {
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.library-remove {
+  display: flex;
+  padding: 4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+  cursor: pointer;
+}
+.library-remove:hover {
+  color: var(--err);
+}
+.library-remove svg {
+  width: 18px;
+  height: 18px;
 }
 
 .bug-subtitle {

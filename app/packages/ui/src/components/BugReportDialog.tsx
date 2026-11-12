@@ -35,7 +35,7 @@ export function BugReportDialog() {
   };
   return (
     <form
-      className="bug-dialog"
+      className="dialog bug-dialog"
       role="dialog"
       aria-labelledby="bug-title"
       onKeyDown={(event) => event.key === 'Escape' && close()}
@@ -44,15 +44,15 @@ export function BugReportDialog() {
         void reporter.actions.report(note.trim());
       }}
     >
-      <h2 id="bug-title" className="bug-title">
+      <h2 id="bug-title" className="dialog-title">
         <Icon name="bugReport" />
         {t('command.bugReport')}
       </h2>
       {written ? (
-        <p className="bug-written">{t('bug.written', { directory: state.directory })}</p>
+        <p className="dialog-hint bug-written">{t('bug.written', { directory: state.directory })}</p>
       ) : (
         <>
-          <label className="bug-label">
+          <label className="dialog-label">
             {t('bug.note')}
             <textarea
               className="bug-note"
@@ -66,7 +66,7 @@ export function BugReportDialog() {
           </label>
           <section className="bug-objects" aria-label={t('bug.objects')}>
             <h3 className="bug-subtitle">{t('bug.objects')}</h3>
-            {state.objects.length === 0 && <p className="bug-hint">{t('bug.objectsHint')}</p>}
+            {state.objects.length === 0 && <p className="dialog-hint">{t('bug.objectsHint')}</p>}
             <ul className="bug-object-list">
               {state.objects.map((object) => (
                 <li key={object.name} className="bug-object">
@@ -94,20 +94,22 @@ export function BugReportDialog() {
               ))}
             </ul>
           </section>
-          <p className="bug-hint">{t('bug.hint')}</p>
+          <p className="dialog-hint">{t('bug.hint')}</p>
         </>
       )}
-      {state.status === 'writing' && <p className="bug-hint">{t('bug.writing')}</p>}
+      {state.status === 'writing' && <p className="dialog-hint">{t('bug.writing')}</p>}
       {state.error !== null && (
-        <p className="bug-error">{state.error.kind === 'server' ? state.error.detail : t('bug.uncaptured')}</p>
+        <p className="dialog-error bug-error">
+          {state.error.kind === 'server' ? state.error.detail : t('bug.uncaptured')}
+        </p>
       )}
-      <div className="bug-buttons">
+      <div className="dialog-buttons">
         {!written && (
-          <button type="submit" className="bug-button primary" disabled={state.status === 'writing'}>
+          <button type="submit" className="dialog-button primary" disabled={state.status === 'writing'}>
             {t('bug.send')}
           </button>
         )}
-        <button type="button" className="bug-button" onClick={close}>
+        <button type="button" className="dialog-button" onClick={close}>
           {t(written ? 'common.close' : 'common.cancel')}
         </button>
       </div>

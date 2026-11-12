@@ -1,6 +1,6 @@
 // Tests of the plane page: the fields of each way to make a plane, what they take, and when the plane is complete.
 import type { Revived, PlaneDefinition } from '@purrametric/protocol';
-import { createApp } from '@purrametric/store';
+import { createApp, memoryLibrary } from '@purrametric/store';
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
 import { describe, expect, it } from 'vitest';
 
@@ -36,6 +36,7 @@ const specOf = (definition: Definition) => ({ type: 'plane' as const, definition
 const STATE = createApp({
   transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
   storage: null,
+  library: memoryLibrary(() => 0),
   now: () => 0,
   specNames: SPEC_NAMES,
 }).store.getState();

@@ -3,6 +3,7 @@
 export type {
   AutosaveStorage,
   BusyState,
+  KeptPart,
   DapChannel,
   DebugProtocol,
   RequestLogEntry,
@@ -26,6 +27,15 @@ export {
   REFRESH_DELAY_MS,
   REFRESH_TAG,
 } from './app-store';
+export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
+export {
+  memoryLibrary,
+  newestFirst,
+  type PartLibrary,
+  type RenameResult,
+  type StoredPart,
+  type StoreResult,
+} from './part-library';
 export {
   createDebugger,
   type Debugger,

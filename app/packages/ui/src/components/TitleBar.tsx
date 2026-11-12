@@ -1,4 +1,4 @@
-// The title bar: the brand, the file and history commands, the language and the request log.
+// The title bar: the brand, the file and history commands, the name of the part, the language and the request log.
 import { SEPARATOR } from '../commands/command';
 import { TITLE_COMMANDS } from '../commands/registry';
 import { useUiContext } from '../context';
@@ -7,6 +7,7 @@ import wordmarkUrl from '../assets/wordmark.svg';
 import { LOCALE_KEY, type Preferences } from '../ui-store';
 import { LOCALES } from '../i18n/i18n';
 import { CommandButton } from './CommandButton';
+import { PartTitle } from './PartTitle';
 import { useCommandContext } from './use-commands';
 
 /** Properties of the title bar. */
@@ -37,7 +38,7 @@ export function TitleBar({ preferences }: TitleBarProps) {
         )}
       </div>
       <div className="tb-spacer" />
-      <div className="doc-title">{t('title.part')}</div>
+      <PartTitle context={context} />
       <div className="tb-spacer" />
       <select
         className="lang"

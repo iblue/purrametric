@@ -2,17 +2,29 @@
 // of the page, and the safe access to the browser's key-value storages it and the UI keep things in. The content is the
 // kernel's file format; only the kernel reads it.
 
+/**
+ * The part the client keeps: its content with the application's label of it, stored in one write, so that the label
+ * read back after a reload is always that of the content read with it.
+ */
+export interface KeptPart {
+  /** The part in the kernel's file format. */
+  readonly content: string;
+  /** What the application tells about the part, e.g. the name the user gave it, opaque to the client; none if nothing. */
+  readonly label: string | null;
+}
+
 /** Persistent storage for the autosaved part. */
 export interface AutosaveStorage {
-  /** The stored content, or none. */
-  load(): string | null;
+  /** The stored part, or none. */
+  load(): KeptPart | null;
   /**
-   * Stores the content, replacing the previous one.
+   * Stores the part, replacing the previous one.
    *
    * # Errors
-   * Returns false if the storage refused it (e.g. full); the client still keeps the content in memory.
+   * Returns false if the storage refused it (e.g. full), which then keeps the previous part; the client still keeps
+   * the part in memory.
    */
-  save(content: string): boolean;
+  save(kept: KeptPart): boolean;
 }
 
 /** The key under which the part is stored in `localStorage`. */
@@ -72,15 +84,38 @@ export function safeStorage(open: () => KeyValueStorage): SafeStorage {
 }
 
 /**
- * Autosave in a key-value storage such as `localStorage`, under `AUTOSAVE_KEY`: nothing is kept where the storage
- * cannot be read, and a refused write leaves the content in the client's memory only.
+ * Autosave in a key-value storage such as `localStorage`, under `AUTOSAVE_KEY`, as one JSON value
+ * `{"label": …, "content": …}`: nothing is kept where the storage cannot be read, and a refused write leaves the part
+ * in the client's memory only. A stored value that is not such an object is the bare content of a part kept before
+ * labels were kept with it, and loads without a label.
  *
  * # Preconditions
  * None.
+ *
+ * # Cost
+ * A load parses the stored value, a save writes the content escaped as a JSON string: O(size of the content) each.
  */
 export function keyValueAutosave(storage: SafeStorage): AutosaveStorage {
   return {
-    load: () => storage.read(AUTOSAVE_KEY),
-    save: (content) => storage.write(AUTOSAVE_KEY, content),
+    load: () => {
+      const value = storage.read(AUTOSAVE_KEY);
+      return value === null ? null : (keptPartIn(value) ?? { content: value, label: null });
+    },
+    save: (kept) => storage.write(AUTOSAVE_KEY, JSON.stringify({ label: kept.label, content: kept.content })),
   };
+}
+
+/** The kept part a stored value holds, or none if the value is not a part with its label. */
+function keptPartIn(value: string): KeptPart | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  if (typeof parsed !== 'object' || parsed === null || !('content' in parsed) || !('label' in parsed)) {
+    return null;
+  }
+  const { content, label } = parsed;
+  return typeof content === 'string' && (typeof label === 'string' || label === null) ? { content, label } : null;
 }

@@ -1,6 +1,7 @@
-// The fixtures of the end-to-end tests: which kernel the page talks to, and reading what the store holds (the part as
-// the kernel reported it, the main view's bodies and faces) through the app the development build exposes.
-import { type Locator, type Page, test as base } from '@playwright/test';
+// The fixtures of the end-to-end tests: which kernel the page talks to, reading what the store holds (the part as the
+// kernel reported it, the main view's bodies and faces, the part as a document) through the app the development build
+// exposes, and opening and downloading part files as a user does.
+import { type FileChooser, type Locator, type Page, test as base } from '@playwright/test';
 
 import type { DevelopmentHandle } from '../apps/web/src/debug-handle';
 
@@ -25,6 +26,28 @@ export function appUrl(kernel: KernelOption['kernel']): string {
 export async function choosePreviewMode(page: Page, label: 'None' | 'Ghost' | 'Full'): Promise<void> {
   await page.getByRole('combobox', { name: 'Preview', exact: true }).click();
   await page.getByRole('option', { name: label, exact: true }).click();
+}
+
+/** Opens a part file as a user does: through the library's dialog, whose "Open file…" lets the user choose it. */
+export async function openFile(page: Page, files: Parameters<FileChooser['setFiles']>[0]): Promise<void> {
+  const chooser = page.waitForEvent('filechooser');
+  await page.getByRole('button', { name: 'Open…', exact: true }).click();
+  await page.getByRole('button', { name: 'Open file…', exact: true }).click();
+  await (await chooser).setFiles(files);
+}
+
+/**
+ * Downloads the part, which has a name, into `file`, and resolves with the name the browser was offered for it.
+ *
+ * # Preconditions
+ * The part has a name; an unnamed one is named first in a dialog.
+ */
+export async function downloadPart(page: Page, file: string): Promise<string> {
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download', exact: true }).click();
+  const done = await download;
+  await done.saveAs(file);
+  return done.suggestedFilename();
 }
 
 /** Moves the captured pointer to the upper or lower quarter of a feature row. */
@@ -73,6 +96,8 @@ export interface Snapshot {
   readonly previewFaces: number;
   readonly sketchRegions: number;
   readonly notices: readonly string[];
+  /** The name of the part, and whether the browser's library holds it under that name. */
+  readonly document: { readonly name: string | null; readonly stored: boolean };
 }
 
 /**
@@ -128,6 +153,7 @@ export function snapshot(page: Page): Promise<Snapshot> {
       previewFaces: state.views.Preview.faces.size,
       sketchRegions: state.sketch?.regions.length ?? 0,
       notices: state.notices.map((notice) => notice.message.kind),
+      document: { name: state.document.name, stored: state.document.stored },
     };
   });
 }

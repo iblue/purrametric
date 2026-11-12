@@ -52,18 +52,29 @@ describe('safeStorage', () => {
 });
 
 describe('keyValueAutosave', () => {
-  it('saves the content under its key and loads it again', () => {
+  it('saves the content with its label under its key and loads both again', () => {
     const kept = storage();
     const autosave = keyValueAutosave(safeStorage(() => kept));
     expect(autosave.load()).toBeNull();
-    expect(autosave.save('part')).toBe(true);
-    expect(kept.items.get(AUTOSAVE_KEY)).toBe('part');
-    expect(autosave.load()).toBe('part');
+    expect(autosave.save({ content: '{"format":"part"}', label: 'bracket' })).toBe(true);
+    expect(kept.items.get(AUTOSAVE_KEY)).toBe('{"label":"bracket","content":"{\\"format\\":\\"part\\"}"}');
+    expect(autosave.load()).toEqual({ content: '{"format":"part"}', label: 'bracket' });
+    expect(autosave.save({ content: 'part', label: null })).toBe(true);
+    expect(autosave.load()).toEqual({ content: 'part', label: null });
+  });
+
+  it('loads a value that is no part with its label as the bare content of a part', () => {
+    const kept = storage();
+    const autosave = keyValueAutosave(safeStorage(() => kept));
+    for (const value of ['{"format":"purrametric-part","version":1}', 'not json', '{"content":1,"label":null}']) {
+      kept.items.set(AUTOSAVE_KEY, value);
+      expect(autosave.load()).toEqual({ content: value, label: null });
+    }
   });
 
   it('loads nothing from a storage that cannot be read, and reports a refused save', () => {
     expect(keyValueAutosave(safeStorage(() => storage('read'))).load()).toBeNull();
-    expect(keyValueAutosave(safeStorage(() => storage('write'))).save('part')).toBe(false);
+    expect(keyValueAutosave(safeStorage(() => storage('write'))).save({ content: 'part', label: null })).toBe(false);
   });
 });
 

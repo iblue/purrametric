@@ -1,7 +1,8 @@
 // The state of the application and the flows between the UI and the kernel. The kernel holds the part; the store
 // holds what the kernel last reported (the part, the views, the names, the open sketch) and what the user does with
-// the part: the selection, the hover, the mode with its draft. No component talks to the kernel; every request goes
-// through an action here.
+// the part: the selection, the hover, the mode with its draft, the part as a document with its name, stored in the
+// browser's library of parts. No component talks to the kernel or the library; every request goes through an action
+// here.
 import {
   type AutosaveStorage,
   type BusyState,
@@ -40,10 +41,12 @@ import {
 } from '@purrametric/protocol';
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
+import { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewMode, type Spec } from './mode';
 import { addNames, EMPTY_NAMES, type NameTable, toggled } from './names';
 import { type Held, type HeldMode, heldIds, heldNames, renamedHeld, type SpecNames } from './held';
 import type { Notice, NoticeMessage } from './notices';
+import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
@@ -114,6 +117,8 @@ export interface AppState {
    * session began with an empty part instead; none if it opened. For developers, e.g. in a bug report.
    */
   readonly unopened: string | null;
+  /** The part as the user's document: its name, and whether the library holds it. */
+  readonly document: PartDocument;
   readonly views: ModelViews;
   readonly names: NameTable;
   /** The selected objects. In the model: faces, edges, vertices, regions, features; in a sketch: its objects. */
@@ -174,7 +179,7 @@ export interface AppActions {
   start(): Promise<void>;
   /** Cancels the running request, if the transport can. */
   cancel(): void;
-  /** Replaces the part by an empty one. */
+  /** Replaces the part by an empty, unnamed one. */
   newPart(): Promise<void>;
   /** The part in the kernel's file format, or none if the kernel could not write it. */
   savePart(): Promise<string | null>;
@@ -184,8 +189,59 @@ export interface AppActions {
    * `objects` the user marked; none if the kernel could not write them. Changes nothing.
    */
   captureBug(objects: readonly NameId[]): Promise<BugCapture | null>;
-  /** Replaces the part by the content of a file. */
-  openPart(content: string): Promise<void>;
+  /**
+   * Replaces the part by the content of a file, which takes `name` (e.g. that of the file), or none; the library does
+   * not hold it.
+   *
+   * # Preconditions
+   * `name` is a part name (see `partName`) or none.
+   */
+  openPart(content: string, name: string | null): Promise<void>;
+  /**
+   * Replaces the part by the one the library holds under `name`; tells the user if the library could not give it.
+   *
+   * # Preconditions
+   * `name` is a part name.
+   */
+  openStored(name: string): Promise<void>;
+  /**
+   * Stores the part in the library under `name`, which becomes the part's name. An entry of that name is replaced if
+   * it is the part's own (the part is stored under that name) or if `replace`; any other resolves `taken` and changes
+   * nothing. A part stored under another name before keeps that entry as it was. Tells the user that the part was
+   * stored, or why not.
+   *
+   * # Preconditions
+   * `name` is a part name.
+   *
+   * # Errors
+   * `failed` if the kernel could not write the part or the library could not store it.
+   */
+  storePart(name: string, replace: boolean): Promise<StoreResult>;
+  /**
+   * Renames the part. A part the library holds is renamed there as well, in one step with its entry: an entry of the
+   * new name is replaced if `replace`, else the rename resolves `taken` and changes nothing.
+   *
+   * # Preconditions
+   * `name` is a part name.
+   *
+   * # Errors
+   * `failed` if the library could not be written; the user is told.
+   */
+  rename(name: string, replace: boolean): Promise<'renamed' | 'taken' | 'failed'>;
+  /**
+   * The entries of the library, the most recently stored first.
+   *
+   * # Errors
+   * None if the library cannot be read; the user is told.
+   */
+  listStored(): Promise<readonly StoredPart[] | null>;
+  /**
+   * Removes the entry `name` from the library; the part, if it was stored under that name, is no longer stored.
+   *
+   * # Errors
+   * False if the library could not be written; the user is told.
+   */
+  removeStored(name: string): Promise<boolean>;
   /** Applies a change of the feature list. Resolves whether the kernel applied it. */
   edit(edit: Revived<FeatureEdit>): Promise<boolean>;
   undo(): Promise<void>;
@@ -325,6 +381,8 @@ export interface App {
 export interface AppDependencies {
   readonly transport: Transport;
   readonly storage: AutosaveStorage | null;
+  /** Where the user's parts are stored by name. */
+  readonly library: PartLibrary;
   /** A monotonic clock in milliseconds, e.g. `performance.now`. */
   readonly now: () => number;
   /** The names in the parameters of features, to keep and restore a draft across sessions. */
@@ -348,7 +406,20 @@ const INITIAL_STATE: AppState = {
   inspection: null,
   massProperties: null,
   unopened: null,
+  document: UNNAMED,
 };
+
+/**
+ * Checks that a name is a part name.
+ *
+ * # Preconditions
+ * `name` is a part name, else this is a bug of the caller.
+ */
+function assertPartName(name: string): void {
+  if (partName(name) !== name) {
+    throw new Error(`"${name}" is no part name: it is empty or has white space around it`);
+  }
+}
 
 /**
  * Creates the store and its kernel client.
@@ -377,6 +448,13 @@ export function createApp(dependencies: AppDependencies): App {
   let refreshTimer: ReturnType<typeof setTimeout> | null = null;
   /** The running or finished start, so that starting twice (e.g. by a component mounted twice) connects once. */
   let starting: Promise<void> | null = null;
+  /**
+   * Counts the replacements of the part (new, opened, empty instead of a kept part that did not open), so that a flow
+   * of the library that awaited does not give its document to a part that replaced the one it worked on.
+   */
+  let replacements = 0;
+  /** The flows of the library that change the document, one after the other, each on the document the last left. */
+  let libraryTurn: Promise<unknown> = Promise.resolve();
 
   /**
    * Tells the user something, unless the same is told already: a burst of the same failure (e.g. requests in quick
@@ -474,7 +552,11 @@ export function createApp(dependencies: AppDependencies): App {
         shown = event.quality;
         applyViewsOf(event.body);
         applyPartBody(event.request, event.body);
-        store.setState({ unopened: event.unopened });
+        // The kept part opened again is the part it was; an empty part instead of a kept one that did not open is not.
+        if (event.unopened !== null) {
+          replacements += 1;
+        }
+        store.setState({ unopened: event.unopened, document: labelledDocument(event.label) });
         if (event.unopened !== null) {
           notify('error', { kind: 'autosaveUnopened' });
         }
@@ -507,7 +589,21 @@ export function createApp(dependencies: AppDependencies): App {
     dependencies.now,
     viewQuality,
   );
-  store.setState({ canCancel: client.canCancel });
+  store.setState({ canCancel: client.canCancel, document: labelledDocument(client.label) });
+
+  /** Gives the part another document, kept with it in the autosave. */
+  const setDocument = (document: PartDocument) => {
+    store.setState({ document });
+    client.relabel(documentLabel(document));
+  };
+
+  /** Runs a flow of the library once those before it ended. */
+  const inTurn = <T>(flow: () => Promise<T>): Promise<T> => {
+    const run = libraryTurn.then(flow);
+    // A flow that throws is a bug that rejects its own caller; the flows after it still run.
+    libraryTurn = run.catch(() => undefined);
+    return run;
+  };
 
   /**
    * Asks again about the inspected object after a reply that can change what the kernel tells about it, once per
@@ -597,9 +693,9 @@ export function createApp(dependencies: AppDependencies): App {
   };
 
   /** Sends a request that changes the applied part and takes the part of its reply. */
-  const sendPartChange = async (body: Revived<RequestBody>): Promise<boolean> => {
+  const sendPartChange = async (body: Revived<RequestBody>, options: RequestOptions = {}): Promise<boolean> => {
     const before = store.getState().part;
-    const outcome = await send(body);
+    const outcome = await send(body, options);
     if (outcome.kind !== 'ok') {
       return false;
     }
@@ -647,6 +743,18 @@ export function createApp(dependencies: AppDependencies): App {
   /** Returns to the model: no sketch, no page, nothing selected or hovered. */
   const toModel = () => {
     store.setState({ mode: MODEL_MODE, sketch: null, selection: [], hover: null, hoverReference: false });
+  };
+
+  /** Replaces the part by `content`, which becomes `document`, and tells the user it opened. */
+  const openContent = async (content: string, document: PartDocument) => {
+    const quality = viewQuality();
+    if (await sendPartChange({ type: 'openPart', content, quality }, { label: documentLabel(document) })) {
+      shown = quality;
+      replacements += 1;
+      store.setState({ document });
+      toModel();
+      notify('info', { kind: 'opened' });
+    }
   };
 
   /**
@@ -802,8 +910,10 @@ export function createApp(dependencies: AppDependencies): App {
 
     async newPart() {
       const quality = viewQuality();
-      if (await sendPartChange({ type: 'newPart', quality })) {
+      if (await sendPartChange({ type: 'newPart', quality }, { label: documentLabel(UNNAMED) })) {
         shown = quality;
+        replacements += 1;
+        store.setState({ document: UNNAMED });
         toModel();
       }
     },
@@ -824,13 +934,103 @@ export function createApp(dependencies: AppDependencies): App {
       return { part, attempted, refused, names, objects: captured };
     },
 
-    async openPart(content) {
-      const quality = viewQuality();
-      if (await sendPartChange({ type: 'openPart', content, quality })) {
-        shown = quality;
-        toModel();
-        notify('info', { kind: 'opened' });
+    openPart(content, name) {
+      if (name !== null) {
+        assertPartName(name);
       }
+      return openContent(content, { name, stored: false });
+    },
+
+    openStored(name) {
+      assertPartName(name);
+      return inTurn(async () => {
+        const content = await dependencies.library.load(name);
+        if (content === null) {
+          notify('error', { kind: 'libraryFailed', operation: 'read' });
+          return;
+        }
+        await openContent(content, { name, stored: true });
+      });
+    },
+
+    storePart(name, replace) {
+      assertPartName(name);
+      return inTurn(async (): Promise<StoreResult> => {
+        const { document } = store.getState();
+        const own = document.stored && document.name === name;
+        const replaced = replacements;
+        const content = await actions.savePart();
+        if (content === null) {
+          return 'failed';
+        }
+        const result = await dependencies.library.store(name, content, replace || own);
+        switch (result) {
+          case 'taken':
+            return result;
+          case 'failed':
+            notify('error', { kind: 'libraryFailed', operation: 'write' });
+            return result;
+          case 'stored':
+            if (replacements === replaced) {
+              setDocument({ name, stored: true });
+            }
+            notify('info', { kind: 'stored', name });
+            return result;
+        }
+      });
+    },
+
+    rename(name, replace) {
+      assertPartName(name);
+      return inTurn(async () => {
+        const { document } = store.getState();
+        if (document.name === name) {
+          return 'renamed';
+        }
+        if (!document.stored || document.name === null) {
+          setDocument({ name, stored: false });
+          return 'renamed';
+        }
+        const replaced = replacements;
+        const result = await dependencies.library.rename(document.name, name, replace);
+        switch (result) {
+          case 'taken':
+            return result;
+          case 'failed':
+            notify('error', { kind: 'libraryFailed', operation: 'write' });
+            return result;
+          case 'renamed':
+          case 'missing':
+            // A part whose entry is gone (e.g. removed in another tab) is no longer stored.
+            if (replacements === replaced) {
+              setDocument({ name, stored: result === 'renamed' });
+            }
+            return 'renamed';
+        }
+      });
+    },
+
+    async listStored() {
+      const entries = await dependencies.library.list();
+      if (entries === null) {
+        notify('error', { kind: 'libraryFailed', operation: 'read' });
+      }
+      return entries;
+    },
+
+    removeStored(name) {
+      assertPartName(name);
+      return inTurn(async () => {
+        if (!(await dependencies.library.remove(name))) {
+          notify('error', { kind: 'libraryFailed', operation: 'write' });
+          return false;
+        }
+        const { document } = store.getState();
+        if (document.stored && document.name === name) {
+          setDocument({ name, stored: false });
+        }
+        return true;
+      });
     },
 
     edit(edit) {

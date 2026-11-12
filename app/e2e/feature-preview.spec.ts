@@ -1,7 +1,7 @@
 // Feature previews keep the sharp input shaded and pickable; the new faces of the proposal are a separate ghost over it.
 import { readFile } from 'node:fs/promises';
 
-import { appUrl, choosePreviewMode, expect, snapshot, test } from './fixtures';
+import { appUrl, choosePreviewMode, expect, openFile, snapshot, test } from './fixtures';
 
 /** A worker may compile its module on the first connection. */
 const CONNECT_TIMEOUT = 30_000;
@@ -16,10 +16,7 @@ test('None and Ghost keep the original input and only its edges can be picked', 
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
   const content = await readFile(new URL('../../kernel/parts/fillet/lid-of-a-block.part.json', import.meta.url));
-  const chooser = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles({ name: 'original.purr', mimeType: 'application/json', buffer: content });
+  await openFile(page, { name: 'original.purr', mimeType: 'application/json', buffer: content });
   await expect.poll(async () => (await snapshot(page)).features.length).toBe(3);
   await page.getByRole('treeitem', { name: 'Fillet 1', exact: true }).dblclick();
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');

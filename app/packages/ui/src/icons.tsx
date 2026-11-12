@@ -91,6 +91,9 @@ const BODIES = {
   save:
     `<path d="M4 5a1 1 0 0 1 1-1h11.5L20 7.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M8 4v4.5h7V4"/>` +
     `<path d="M7.5 20v-6h9v6" fill="${A}" stroke="${A}"/>`,
+  download:
+    `<path d="M4.5 14.5v4a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-4"/>` +
+    `<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5" stroke="${A}" stroke-width="1.8"/>`,
   undo: `<path d="M5 10h9.5a5 5 0 0 1 0 10H9"/><path d="M8.5 6.5L5 10l3.5 3.5"/>`,
   redo: `<path d="M19 10H9.5a5 5 0 0 0 0 10H15"/><path d="M15.5 6.5L19 10l-3.5 3.5"/>`,
   log:

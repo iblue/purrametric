@@ -174,6 +174,7 @@ export function FeatureTree() {
   const nameLabel = useNameLabel();
   const { app, ui } = useUiContext();
   const part = useAppState((state) => state.part);
+  const partName = useAppState((state) => state.document.name);
   const bodies = useAppState((state) => state.views.Main.bodies);
   const selection = useAppState((state) => state.selection);
   const mode = useAppState((state) => state.mode);
@@ -354,7 +355,7 @@ export function FeatureTree() {
       onPointerCancel={(event) => endRollback(event, false)}
       onLostPointerCapture={(event) => endRollback(event, false)}
     >
-      <Row icon="part" text={t('tree.part')} depth={0} className="tree-root" />
+      <Row icon="part" text={partName ?? t('document.unnamed')} depth={0} className="tree-root" />
       {bodies.length > 0 && (
         <>
           <Row

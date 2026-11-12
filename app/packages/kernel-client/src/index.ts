@@ -6,6 +6,7 @@ export type { DebugProtocol } from '@vscode/debugprotocol';
 export {
   AUTOSAVE_KEY,
   type AutosaveStorage,
+  type KeptPart,
   type KeyValueStorage,
   keyValueAutosave,
   type SafeStorage,

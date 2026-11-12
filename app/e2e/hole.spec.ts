@@ -7,7 +7,7 @@ import { readFile } from 'node:fs/promises';
 
 import type { Locator, Page } from '@playwright/test';
 
-import { appUrl, choosePreviewMode, expect, snapshot, test } from './fixtures';
+import { appUrl, choosePreviewMode, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -126,10 +126,7 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
 }, testInfo) => {
   await page.goto(appUrl(kernel));
   await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
-  const chooser = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await chooser).setFiles({ name: 'box.purr', mimeType: 'application/json', buffer: await boxWithAPoint() });
+  await openFile(page, { name: 'box.purr', mimeType: 'application/json', buffer: await boxWithAPoint() });
   await expect.poll(async () => (await snapshot(page)).features.length).toBe(3);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
 
@@ -184,15 +181,10 @@ test('a hole is drilled at a point of a sketch, threaded, saved, opened and edit
   expect(threads.faces).toBeGreaterThan(0);
 
   // Saved and opened again, with its thread.
-  const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
   const file = testInfo.outputPath('hole.purr');
-  await (await download).saveAs(file);
+  await downloadPart(page, file);
   const saved = await readFile(file);
-  const reopen = page.waitForEvent('filechooser');
-  page.once('dialog', (dialog) => void dialog.accept());
-  await page.getByRole('button', { name: 'Open…', exact: true }).click();
-  await (await reopen).setFiles({ name: 'hole.purr', mimeType: 'application/json', buffer: saved });
+  await openFile(page, { name: 'hole.purr', mimeType: 'application/json', buffer: saved });
   await expect.poll(async () => (await snapshot(page)).features.at(-1)?.type).toBe('hole');
   await expect.poll(async () => (await snapshot(page)).faces).toBe(built.faces);
   expect(await mainThreads(page)).toEqual(threads);

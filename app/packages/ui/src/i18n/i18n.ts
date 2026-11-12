@@ -57,6 +57,16 @@ export function formatNumber(locale: Locale, value: number): string {
 }
 
 /**
+ * Formats a moment for a language: its date, and its time to the minute, in the time zone of the browser.
+ *
+ * # Preconditions
+ * `time` is in milliseconds since 1970 (UTC).
+ */
+export function formatTime(locale: Locale, time: number): string {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(time);
+}
+
+/**
  * The significant digits a measured value is shown with: six, what a mass or a moment of inertia is read to, where
  * the kernel computes about nine. Numbers of very different sizes (a mass in grams beside moments in g·mm²) keep
  * their leading digits that way, which a fixed number of digits after the point does not give.

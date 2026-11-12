@@ -70,8 +70,8 @@ export interface PartTestsDependencies {
     save(test: string, description: string, content: string): Promise<PartTestReport>;
     part(test: string): Promise<string>;
   };
-  /** Opens a part file in the session (the application's `openPart`). */
-  readonly openPart: (content: string) => Promise<void>;
+  /** Opens the part file of the test `test` in the session (the application's `openPart`, e.g. named after the test). */
+  readonly openPart: (content: string, test: string) => Promise<void>;
   /** The open part as a file, or none if the kernel could not write it (the application's `savePart`). */
   readonly savePart: () => Promise<string | null>;
 }
@@ -149,7 +149,7 @@ export function createPartTests(dependencies: PartTestsDependencies): PartTests 
       },
       async open(test) {
         try {
-          await openPart(await client.part(test));
+          await openPart(await client.part(test), test);
           store.setState({ opened: test, error: null });
         } catch (error) {
           store.setState({ error: refusal(error) });

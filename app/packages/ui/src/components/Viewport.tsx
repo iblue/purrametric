@@ -315,7 +315,9 @@ function useKeyboard(controllers: Controllers) {
   const { app, ui, environment, debugger: debug, partTests, bugReporter } = useUiContext();
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || typing(event.target) || ui.getState().dimension) {
+      // A dimension being typed and an open dialog about the part take the keys themselves.
+      const { dimension, partDialog } = ui.getState();
+      if (event.defaultPrevented || event.isComposing || typing(event.target) || dimension || partDialog) {
         return;
       }
       // Space belongs to a focused control, which it presses; held down, it must not show and hide the view selector

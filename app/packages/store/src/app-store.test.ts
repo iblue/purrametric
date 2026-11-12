@@ -1,3 +1,4 @@
+import type { AutosaveStorage, KeptPart } from '@purrametric/kernel-client';
 import { type ScriptedAnswer, ScriptedTransport, settle } from '@purrametric/kernel-client/testing';
 import {
   EMPTY_VIEWS,
@@ -15,6 +16,8 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { type App, createApp, PREVIEW_TAG, REFRESH_DELAY_MS } from './app-store';
+import { documentLabel, type PartDocument, UNNAMED } from './document';
+import { memoryLibrary, type PartLibrary } from './part-library';
 import { DRAG_MESH_ANGLE, dragQuality, fineQuality, MESH_ANGLE } from './mesh-quality';
 import { activeView } from './selectors';
 import { named, resolveRef, SketchBatch } from './sketch-batch';
@@ -276,18 +279,32 @@ class FakeKernel {
   };
 }
 
-/** A started store on the fake kernel. */
-async function started(kernel = new FakeKernel(), autosave: string | null = null) {
+/** The autosave in memory: the kept part, none before one is stored. */
+class MemoryAutosave implements AutosaveStorage {
+  constructor(public kept: KeptPart | null) {}
+  load(): KeptPart | null {
+    return this.kept;
+  }
+  save(kept: KeptPart): boolean {
+    this.kept = kept;
+    return true;
+  }
+}
+
+/**
+ * A started store on the fake kernel, with `autosave` kept (a bare content keeps no label), and its parts in `library`.
+ */
+async function started(
+  kernel = new FakeKernel(),
+  autosave: string | KeptPart | null = null,
+  library: PartLibrary = memoryLibrary(() => 0),
+) {
   const transport = new ScriptedTransport(kernel.answer);
   let clock = 0;
-  const app = createApp({
-    transport,
-    storage: { load: () => autosave, save: () => true },
-    now: () => clock++,
-    specNames: REGION_NAMES,
-  });
+  const storage = new MemoryAutosave(typeof autosave === 'string' ? { content: autosave, label: null } : autosave);
+  const app = createApp({ transport, storage, library, now: () => clock++, specNames: REGION_NAMES });
   await app.actions.start();
-  return { app, transport, kernel };
+  return { app, transport, kernel, storage, library };
 }
 
 /** An extrusion of region 5 by a length. */
@@ -444,7 +461,13 @@ describe('createApp', () => {
 
   it('composes the views of every reply', async () => {
     const transport = new ScriptedTransport(new FakeKernel().answer);
-    const app = createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES });
+    const app = createApp({
+      transport,
+      storage: null,
+      library: memoryLibrary(() => 0),
+      now: () => 0,
+      specNames: REGION_NAMES,
+    });
     await app.actions.start();
     const { views } = app.store.getState();
     expect(views.Main).not.toBe(EMPTY_VIEWS.Main);
@@ -1005,5 +1028,241 @@ describe('the quality of the meshes', () => {
     await rest();
     expect(transport.requestsOf('refresh').map((body) => body.quality)).toEqual([fineQuality(0.25), fineQuality(0.1)]);
     expect(transport.requestsOf('preview').map((body) => body.quality)).toEqual([null, fineQuality(0.25)]);
+  });
+});
+
+/** The part the autosave keeps with the label of `document`. */
+function keptWith(content: string, document: PartDocument): KeptPart {
+  return { content, label: documentLabel(document) };
+}
+
+/** What the user was told. */
+function messages(app: App) {
+  return app.store.getState().notices.map((notice) => notice.message);
+}
+
+describe('documents', () => {
+  const BRACKET: PartDocument = { name: 'Bracket', stored: true };
+
+  /** A library that can neither be read nor written. */
+  const BROKEN: PartLibrary = {
+    list: () => Promise.resolve(null),
+    load: () => Promise.resolve(null),
+    store: () => Promise.resolve('failed'),
+    rename: () => Promise.resolve('failed'),
+    remove: () => Promise.resolve(false),
+  };
+
+  it('starts unnamed when nothing is kept', async () => {
+    const { app } = await started();
+    expect(app.store.getState().document).toEqual(UNNAMED);
+  });
+
+  it('starts with the document kept with the autosaved part, before the kernel answered', async () => {
+    const app = createApp({
+      transport: new ScriptedTransport(new FakeKernel().answer),
+      storage: new MemoryAutosave(keptWith('kept', BRACKET)),
+      library: memoryLibrary(() => 0),
+      now: () => 0,
+      specNames: REGION_NAMES,
+    });
+    expect(app.store.getState().document).toEqual(BRACKET);
+    await app.actions.start();
+    expect(app.store.getState().document).toEqual(BRACKET);
+  });
+
+  it('starts unnamed when the kept part does not open', async () => {
+    const kernel = new FakeKernel();
+    kernel.opensParts = false;
+    const { app } = await started(kernel, keptWith('broken', BRACKET));
+    expect(app.store.getState().document).toEqual(UNNAMED);
+  });
+
+  it('stores the part under a name, which becomes its name, and keeps the document with the autosave', async () => {
+    const { app, library, storage } = await started();
+    expect(await app.actions.storePart('Bracket', false)).toBe('stored');
+    await settle();
+    expect(app.store.getState().document).toEqual(BRACKET);
+    expect(await library.load('Bracket')).toBe('part with 0');
+    expect(storage.kept).toEqual(keptWith('part with 0', BRACKET));
+    expect(messages(app)).toEqual([{ kind: 'stored', name: 'Bracket' }]);
+  });
+
+  it('asks before it replaces another part of the name, and replaces its own without asking', async () => {
+    let time = 0;
+    const { app, library } = await started(
+      new FakeKernel(),
+      null,
+      memoryLibrary(() => time),
+    );
+    await library.store('Gear', 'other', false);
+    expect(await app.actions.storePart('Gear', false)).toBe('taken');
+    expect(app.store.getState().document).toEqual(UNNAMED);
+    expect(await library.load('Gear')).toBe('other');
+    expect(await app.actions.storePart('Gear', true)).toBe('stored');
+    expect(await library.load('Gear')).toBe('part with 0');
+    time = 5;
+    expect(await app.actions.storePart('Gear', false)).toBe('stored');
+    expect(await library.list()).toEqual([{ name: 'Gear', saved: 5 }]);
+  });
+
+  it('keeps the entry of the name a part was stored under when it is stored under another', async () => {
+    const { app, library } = await started();
+    await app.actions.storePart('Bracket', false);
+    expect(await app.actions.storePart('Bracket 2', false)).toBe('stored');
+    expect((await library.list())?.map((entry) => entry.name)).toEqual(['Bracket', 'Bracket 2']);
+    expect(app.store.getState().document).toEqual({ name: 'Bracket 2', stored: true });
+  });
+
+  it('renames a part the library does not hold without the library, also to the name of a stored part', async () => {
+    const { app, library, storage } = await started();
+    await library.store('Gear', 'other', false);
+    expect(await app.actions.rename('Gear', false)).toBe('renamed');
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
+    expect(await library.load('Gear')).toBe('other');
+    await settle();
+    expect(storage.kept).toEqual(keptWith('part with 0', { name: 'Gear', stored: false }));
+  });
+
+  it('renames a stored part with its entry, and asks before it replaces another entry', async () => {
+    const { app, library, storage } = await started();
+    await app.actions.storePart('Bracket', false);
+    await library.store('Gear', 'other', false);
+    expect(await app.actions.rename('Gear', false)).toBe('taken');
+    expect(app.store.getState().document).toEqual(BRACKET);
+    expect(await app.actions.rename('Gear', true)).toBe('renamed');
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: true });
+    expect((await library.list())?.map((entry) => entry.name)).toEqual(['Gear']);
+    expect(await library.load('Gear')).toBe('part with 0');
+    await settle();
+    expect(storage.kept).toEqual(keptWith('part with 0', { name: 'Gear', stored: true }));
+  });
+
+  it('renames a part whose entry is gone, which is then no longer stored', async () => {
+    const { app, library } = await started();
+    await app.actions.storePart('Bracket', false);
+    await library.remove('Bracket');
+    expect(await app.actions.rename('Gear', false)).toBe('renamed');
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: false });
+    expect(await library.list()).toEqual([]);
+  });
+
+  it('opens a stored part with its name, and keeps the document with it in the autosave', async () => {
+    const { app, library, storage, transport } = await started();
+    await library.store('Gear', 'gear', false);
+    await app.actions.openStored('Gear');
+    expect(transport.requestsOf('openPart')).toEqual([{ type: 'openPart', content: 'gear', quality: null }]);
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: true });
+    expect(messages(app)).toEqual([{ kind: 'opened' }]);
+    await settle();
+    expect(storage.kept).toEqual(keptWith('part with 0', { name: 'Gear', stored: true }));
+  });
+
+  it('tells the user when the library cannot give the part, and keeps the part', async () => {
+    const { app, transport } = await started();
+    await app.actions.storePart('Bracket', false);
+    await app.actions.openStored('Gear');
+    expect(transport.requestsOf('openPart')).toEqual([]);
+    expect(app.store.getState().document).toEqual(BRACKET);
+    expect(messages(app)).toContainEqual({ kind: 'libraryFailed', operation: 'read' });
+  });
+
+  it('keeps the document when the kernel does not open the stored part', async () => {
+    const kernel = new FakeKernel();
+    const { app, library } = await started(kernel);
+    await app.actions.storePart('Bracket', false);
+    await library.store('Gear', 'broken', false);
+    kernel.opensParts = false;
+    await app.actions.openStored('Gear');
+    expect(app.store.getState().document).toEqual(BRACKET);
+  });
+
+  it('opens a file with its name, not stored, and starts a new part unnamed', async () => {
+    const { app } = await started();
+    await app.actions.storePart('Bracket', false);
+    await app.actions.openPart('gear', 'gear');
+    expect(app.store.getState().document).toEqual({ name: 'gear', stored: false });
+    await app.actions.newPart();
+    expect(app.store.getState().document).toEqual(UNNAMED);
+    await app.actions.rename('Bracket', false);
+    await app.actions.openPart('gear', null);
+    expect(app.store.getState().document).toEqual(UNNAMED);
+  });
+
+  it('removes an entry, and the part stored under it is no longer stored', async () => {
+    const { app, library } = await started();
+    await app.actions.storePart('Bracket', false);
+    await library.store('Gear', 'other', false);
+    expect(await app.actions.removeStored('Gear')).toBe(true);
+    expect(app.store.getState().document).toEqual(BRACKET);
+    expect(await app.actions.removeStored('Bracket')).toBe(true);
+    expect(app.store.getState().document).toEqual({ name: 'Bracket', stored: false });
+    expect(await app.actions.listStored()).toEqual([]);
+  });
+
+  it('lists the stored parts, the newest first', async () => {
+    let time = 0;
+    const library = memoryLibrary(() => time);
+    const { app } = await started(new FakeKernel(), null, library);
+    await library.store('A', 'a', false);
+    time = 2;
+    await library.store('B', 'b', false);
+    expect(await app.actions.listStored()).toEqual([
+      { name: 'B', saved: 2 },
+      { name: 'A', saved: 0 },
+    ]);
+  });
+
+  it('tells the user when the library cannot be read or written, and keeps the document', async () => {
+    const { app } = await started(new FakeKernel(), keptWith('kept', BRACKET), BROKEN);
+    expect(await app.actions.listStored()).toBeNull();
+    expect(await app.actions.storePart('Bracket', false)).toBe('failed');
+    expect(await app.actions.rename('Gear', false)).toBe('failed');
+    expect(await app.actions.removeStored('Bracket')).toBe(false);
+    expect(app.store.getState().document).toEqual(BRACKET);
+    expect(messages(app)).toEqual([
+      { kind: 'libraryFailed', operation: 'read' },
+      { kind: 'libraryFailed', operation: 'write' },
+    ]);
+  });
+
+  it('does not give the document to a part that replaced the one it stored', async () => {
+    const memory = memoryLibrary(() => 0);
+    const gate = { open: (): void => undefined };
+    const opened = new Promise<void>((resolve) => {
+      gate.open = resolve;
+    });
+    const held: PartLibrary = {
+      ...memory,
+      async store(name, content, replace) {
+        await opened;
+        return memory.store(name, content, replace);
+      },
+    };
+    const { app } = await started(new FakeKernel(), null, held);
+    const storing = app.actions.storePart('Bracket', false);
+    await settle();
+    await app.actions.newPart();
+    gate.open();
+    expect(await storing).toBe('stored');
+    expect(app.store.getState().document).toEqual(UNNAMED);
+    expect(await memory.load('Bracket')).toBe('part with 0');
+  });
+
+  it('runs the flows of the library one after the other, each on the document the last left', async () => {
+    const { app, library } = await started();
+    const storing = app.actions.storePart('Bracket', false);
+    const renaming = app.actions.rename('Gear', false);
+    expect(await storing).toBe('stored');
+    expect(await renaming).toBe('renamed');
+    expect(app.store.getState().document).toEqual({ name: 'Gear', stored: true });
+    expect((await library.list())?.map((entry) => entry.name)).toEqual(['Gear']);
+  });
+
+  it('refuses a name with white space around it, and none', async () => {
+    const { app } = await started();
+    expect(() => app.actions.storePart(' Bracket', false)).toThrow(/no part name/);
+    expect(() => app.actions.rename('', false)).toThrow(/no part name/);
+    expect(() => app.actions.openPart('gear', 'gear ')).toThrow(/no part name/);
   });
 });

@@ -3,7 +3,8 @@ import type { en } from './en';
 
 export const de: Readonly<Record<keyof typeof en, string>> = {
   'app.name': 'Purrametric',
-  'title.part': 'Bauteil',
+  'title.rename': 'Name des Bauteils',
+  'title.renameTip': 'Klicken, um das Bauteil umzubenennen.',
   'title.language': 'Sprache',
   'language.de': 'Deutsch',
   'language.en': 'English',
@@ -21,7 +22,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'layout.leftWidth': 'Breite der linken Spalte: ziehen oder Pfeiltasten',
   'layout.sourceHeight': 'Höhe des Quelltexts: ziehen oder Pfeiltasten',
 
-  'tree.part': 'Bauteil',
   'tree.bodies': 'Körper ({count})',
   'tree.rollback': 'Rückführleiste',
   'tree.rollbackTip': 'Ziehen, um das Bauteil zurückzuführen: Die Features unter der Leiste werden nicht berechnet.',
@@ -49,6 +49,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.newPart': 'Neu',
   'command.openPart': 'Öffnen…',
   'command.savePart': 'Speichern',
+  'command.downloadPart': 'Herunterladen',
   'command.undo': 'Rückgängig',
   'command.debugContinue': 'Fortsetzen',
   'command.debugPause': 'Anhalten',
@@ -130,8 +131,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'axis.z': 'Z',
 
   'tip.newPart': 'Ein neues, leeres Bauteil beginnen.',
-  'tip.openPart': 'Ein Bauteil aus einer Datei öffnen.',
-  'tip.savePart': 'Das Bauteil in eine Datei speichern.',
+  'tip.openPart': 'Ein im Browser gespeichertes Bauteil oder eine Datei öffnen.',
+  'tip.savePart': 'Das Bauteil unter seinem Namen im Browser speichern.',
+  'tip.downloadPart': 'Das Bauteil als Datei mit seinem Namen herunterladen.',
   'tip.undo': 'Die letzte Änderung rückgängig machen.',
   'tip.debugContinue': 'Den angehaltenen Kernel bis zum nächsten Breakpoint weiterlaufen lassen.',
   'tip.debugPause': 'Den laufenden Kernel anhalten, wo er gerade ist.',
@@ -302,7 +304,22 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'key.combination': '{modifier}+{key}',
 
   'confirm.newPart': 'Ein neues Bauteil beginnen? Das aktuelle Bauteil wird ersetzt.',
-  'file.defaultName': 'bauteil',
+  'confirm.replaceStored': 'Ein Bauteil namens „{name}“ ist bereits gespeichert. Ersetzen?',
+  'confirm.removeStored':
+    '„{name}“ aus den im Browser gespeicherten Bauteilen entfernen? Das lässt sich nicht rückgängig machen.',
+  'document.unnamed': 'Unbenanntes Bauteil',
+  'document.defaultName': 'Bauteil {number}',
+  'library.title': 'Bauteil öffnen',
+  'library.loading': 'Die gespeicherten Bauteile werden gelesen…',
+  'library.empty': 'Im Browser ist noch kein Bauteil gespeichert. Ein gespeichertes Bauteil erscheint hier.',
+  'library.unreadable': 'Die im Browser gespeicherten Bauteile lassen sich nicht lesen.',
+  'library.list': 'Im Browser gespeicherte Bauteile',
+  'library.current': 'offen',
+  'library.remove': '„{name}“ entfernen',
+  'library.openFile': 'Datei öffnen…',
+  'naming.titleStore': 'Bauteil speichern',
+  'naming.titleDownload': 'Bauteil herunterladen',
+  'naming.name': 'Name',
 
   'sketch.placementSection': 'Lage',
   'sketch.placement': 'Ebene oder Fläche',
@@ -705,6 +722,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'notice.unreachable': 'Der Kernel ist nicht erreichbar.',
   'notice.unavailable': 'Der Kernel hat nicht verwertbar geantwortet.',
   'notice.opened': 'Bauteil geöffnet.',
+  'notice.stored': '„{name}“ ist im Browser gespeichert.',
+  'notice.libraryFailed.read': 'Die im Browser gespeicherten Bauteile ließen sich nicht lesen.',
+  'notice.libraryFailed.write':
+    'Der Browser hat die Änderung nicht gespeichert; sein Speicher ist eventuell voll oder deaktiviert.',
   'notice.fileUnreadable': 'Die Datei ließ sich nicht lesen.',
 
   'requestError.badRequest': 'Der Kernel hat eine Anfrage nicht verstanden (ein Fehler der Anwendung).',

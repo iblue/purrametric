@@ -3,7 +3,9 @@
 // kernel's session died.
 //
 // Recovery: after every request that changed the part, the client asks the kernel for the part in its file format
-// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`. A new session opens the kept part: the
+// (`savePart`) and keeps the content, in memory and in an `AutosaveStorage`, together with the application's label of
+// the part (e.g. the name the user gave it), so that a label read back is always that of its content. A part the user
+// opens or starts is kept from its reply on, before its first autosave. A new session opens the kept part: the
 // first one when the application starts, and every later one. When the session dies (a panic of the kernel, a
 // cancelled request that ended it, or a kernel that no longer knows the session), the client starts a new session,
 // opens the kept part in it and tells its listener first that the old session is gone: names (`NameId`s) and views of
@@ -83,13 +85,15 @@ export type ClientEvent =
   /**
    * The session holds the kept part: the reply of opening it (`openPart`), or of a new part (`newPart`) if nothing was
    * kept or the kept part did not open. `unopened` is the kept part that did not open (the kernel refused it or died
-   * on it), or none. `quality` is the quality of the meshes the views of the reply were asked at.
+   * on it), or none. `label` is the application's label of the part the session holds now: that of the kept part if
+   * it opened, none for an empty part. `quality` is the quality of the meshes the views of the reply were asked at.
    */
   | {
       readonly type: 'restored';
       readonly request: 'openPart' | 'newPart';
       readonly body: Revived<ReplyBody>;
       readonly unopened: string | null;
+      readonly label: string | null;
       readonly quality: Revived<MeshQualityView> | null;
     }
   /** The request log changed. */
@@ -104,6 +108,8 @@ interface Job {
   readonly body: Revived<RequestBody>;
   readonly tag: string | null;
   readonly purpose: RequestPurpose;
+  /** The label of the part a request that replaces the part makes (see `RequestOptions.label`). */
+  readonly label: string | null;
   readonly done: Deferred<RequestOutcome>;
   settled: boolean;
 }
@@ -141,6 +147,11 @@ export function changedPart(request: RequestBody['type'], reply: Revived<ReplyBo
 export interface RequestOptions {
   /** A queued request with the same tag is superseded by this one, which takes its place in the queue. */
   readonly replace?: string;
+  /**
+   * For a request that replaces the part (`openPart`, `newPart`): the application's label of the part it makes, which
+   * the client keeps with it from its reply on (see `KernelClient.relabel`); none if not given.
+   */
+  readonly label?: string | null;
 }
 
 /**
@@ -161,7 +172,18 @@ export class KernelClient {
   #nextId = 1;
   /** Set once a kernel answered the handshake with another protocol version; every request is refused then. */
   #incompatible = false;
+  /**
+   * The kept part's content: the last autosave, or the part the user opened since; none for a new part not autosaved
+   * yet. It may lag behind the session's part by the changes whose autosave is still to come.
+   */
   #autosave: string | null;
+  /** The application's label of the session's part, stored with the next autosave (see `relabel`). */
+  #label: string | null;
+  /**
+   * Whether the kept content is a part that did not open, so that the session holds an empty part instead: it stays
+   * kept until the part changes, and no label of the empty part is stored with it.
+   */
+  #keptUnopened = false;
   /** Set while the client opens the kept part in a session: what it opens. */
   #restoring: 'autosave' | 'empty' | null = null;
   /** Resolved once the kept part is open in the session or the client gave up; set exactly while `#restoring` is. */
@@ -187,12 +209,46 @@ export class KernelClient {
     this.#listener = listener;
     this.#now = now;
     this.#restoreQuality = restoreQuality;
-    this.#autosave = storage?.load() ?? null;
+    const kept = storage?.load() ?? null;
+    this.#autosave = kept?.content ?? null;
+    this.#label = kept?.label ?? null;
   }
 
   /** The part as last saved, in the kernel's file format, or none. */
   get autosave(): string | null {
     return this.#autosave;
+  }
+
+  /**
+   * The application's label of the session's part: as stored with the kept part until the session opened it, then as
+   * last told (`relabel`, `RequestOptions.label`); none for an empty part that replaced a kept part that did not open.
+   */
+  get label(): string | null {
+    return this.#label;
+  }
+
+  /**
+   * Gives the session's part a new label, e.g. after the user renamed it. The label is stored with the kept content at
+   * once if that is the session's part; if nothing is kept yet (a new part), the client asks for an autosave to store
+   * it with; next to a kept part that did not open, it is stored with the next autosave. A storage that refuses it
+   * keeps its previous part and label, which belong together; the next autosave stores the label again.
+   *
+   * # Preconditions
+   * `connect` was called.
+   *
+   * # Cost
+   * One write of the kept content, O(its size), or one autosave.
+   */
+  relabel(label: string | null): void {
+    this.#label = label;
+    if (this.#storage === null || this.#keptUnopened) {
+      return;
+    }
+    if (this.#autosave === null) {
+      void this.#enqueue({ type: 'savePart' }, AUTOSAVE_TAG, 'autosave', 'back');
+      return;
+    }
+    this.#storage.save({ content: this.#autosave, label });
   }
 
   /** Whether the transport can stop a running request. */
@@ -240,17 +296,21 @@ export class KernelClient {
    *
    * # Preconditions
    * `connect` was called. Names in the request belong to the current session (the listener has not reported
-   * `sessionLost` since they were received).
+   * `sessionLost` since they were received). Only a request that replaces the part (`openPart`, `newPart`) has a
+   * `label`.
    *
    * # Errors
    * Every way a request can end is a `RequestOutcome`. Rejects only with an exception thrown while its reply was
    * handled, i.e. by the listener: a bug above the client, which must not pass for an unavailable kernel.
    */
   request(body: Revived<RequestBody>, options: RequestOptions = {}): Promise<RequestOutcome> {
+    if (options.label !== undefined && body.type !== 'openPart' && body.type !== 'newPart') {
+      throw new Error(`a ${body.type} request does not replace the part and takes no label`);
+    }
     if (this.#incompatible) {
       return Promise.resolve({ kind: 'unavailable' });
     }
-    return this.#enqueue(body, options.replace ?? null, 'user', 'back');
+    return this.#enqueue(body, options.replace ?? null, 'user', 'back', options.label ?? null);
   }
 
   /**
@@ -293,8 +353,17 @@ export class KernelClient {
     tag: string | null,
     purpose: RequestPurpose,
     where: 'front' | 'back',
+    label: string | null = null,
   ): Promise<RequestOutcome> {
-    const job: Job = { id: this.#nextId++, body, tag, purpose, done: deferred<RequestOutcome>(), settled: false };
+    const job: Job = {
+      id: this.#nextId++,
+      body,
+      tag,
+      purpose,
+      label,
+      done: deferred<RequestOutcome>(),
+      settled: false,
+    };
     this.#log.add({
       id: job.id,
       type: body.type,
@@ -407,9 +476,17 @@ export class KernelClient {
     }
     if (body.type === 'partFile' && job.purpose === 'autosave') {
       this.#autosave = body.content;
-      const stored = this.#storage?.save(body.content) ?? true;
+      this.#keptUnopened = false;
+      const stored = this.#storage?.save({ content: body.content, label: this.#label }) ?? true;
       this.#settle(job, { kind: 'ok', body }, 'ok', stored ? null : 'storage refused the autosave');
       return;
+    }
+    if (job.purpose !== 'restore' && (job.body.type === 'openPart' || job.body.type === 'newPart')) {
+      // The session holds another part, which is the kept one from now on: a session lost before its first autosave
+      // restores it, and a label stored before then is stored with its content.
+      this.#autosave = job.body.type === 'openPart' ? job.body.content : null;
+      this.#label = job.label;
+      this.#keptUnopened = false;
     }
     // Opening the kept part changes nothing worth keeping, and an empty part that replaced a kept part that did not
     // open must not overwrite it.
@@ -421,9 +498,13 @@ export class KernelClient {
         throw new Error('the client restores by opening the kept part or a new one');
       }
       const unopened = this.#restoring === 'empty' ? this.#autosave : null;
+      if (this.#restoring === 'empty') {
+        this.#label = null;
+        this.#keptUnopened = unopened !== null;
+      }
       this.#endRestore();
       const { quality } = job.body;
-      this.#listener({ type: 'restored', request: job.body.type, body, unopened, quality });
+      this.#listener({ type: 'restored', request: job.body.type, body, unopened, label: this.#label, quality });
     }
     this.#settle(job, { kind: 'ok', body }, 'ok', null);
   }

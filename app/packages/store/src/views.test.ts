@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { type FeatureDraft, type Mode, MODEL_MODE, type PreviewAnswer, type PreviewState } from './mode';
 import { type AppState, createApp } from './app-store';
+import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
 import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects, viewPolyline } from './views';
@@ -209,7 +210,13 @@ describe('sketchStatus', () => {
 /** The state of a store that has not started. */
 function initial(): AppState {
   const transport = new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' }));
-  return createApp({ transport, storage: null, now: () => 0, specNames: REGION_NAMES }).store.getState();
+  return createApp({
+    transport,
+    storage: null,
+    library: memoryLibrary(() => 0),
+    now: () => 0,
+    specNames: REGION_NAMES,
+  }).store.getState();
 }
 
 describe('bodyNames and isReady', () => {

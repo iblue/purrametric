@@ -8,7 +8,7 @@ afterEach(() => {
 });
 
 /** Lets the next file input the page clicks choose `chosen` (a file, or anything with `text`), or be cancelled. */
-function choose(chosen: { text(): Promise<string> } | 'cancel'): void {
+function choose(chosen: { readonly name: string; text(): Promise<string> } | 'cancel'): void {
   vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function (this: HTMLInputElement) {
     if (chosen === 'cancel') {
       this.dispatchEvent(new Event('cancel'));
@@ -26,16 +26,20 @@ describe('browserEnvironment', () => {
     expect(open).toHaveBeenCalledWith('/debug/docs/', '_blank', 'noopener');
   });
 
-  it('reads the file the user chooses', async () => {
+  it('reads the file the user chooses, with its name', async () => {
     choose(new File(['the part'], 'a.purr'));
-    await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'read', content: 'the part' });
+    await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({
+      kind: 'read',
+      name: 'a.purr',
+      content: 'the part',
+    });
   });
 
   it('tells a cancelled choice from a file that cannot be read', async () => {
     choose('cancel');
     await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'cancelled' });
     vi.restoreAllMocks();
-    choose({ text: () => Promise.reject(new Error('the file was removed')) });
+    choose({ name: 'a.purr', text: () => Promise.reject(new Error('the file was removed')) });
     await expect(browserEnvironment('.purr').openFile()).resolves.toEqual({ kind: 'unreadable' });
   });
 

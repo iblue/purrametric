@@ -1,5 +1,5 @@
 import { ScriptedTransport } from '@purrametric/kernel-client/testing';
-import { createApp } from '@purrametric/store';
+import { createApp, memoryLibrary } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
 import { complete, newBoolean, operationOf } from './boolean-feature';
@@ -65,6 +65,7 @@ describe('the boolean feature', () => {
     const state = createApp({
       transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
       storage: null,
+      library: memoryLibrary(() => 0),
       now: () => 0,
       specNames: SPEC_NAMES,
     }).store.getState();
