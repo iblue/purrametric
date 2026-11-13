@@ -3697,6 +3697,18 @@ impl TracedBranch {
         self.zones
     }
 
+    /// True if t lies in the zone of touch of the guide in `direction` ([`TracedBranch::zone_ranges`]): between the end
+    /// of the guide there and the node at the border of the zone, each within the parameter resolution, which a
+    /// measured t at a node of the guide may miss it by. False where the branch has no zone in that direction.
+    ///
+    /// # Cost
+    /// O(1) once the ranges are found; finding them traces the guide to its ends ([`TracedBranch::zone_border`]).
+    pub(crate) fn in_touch_zone(&self, direction: Direction, t: f64) -> bool {
+        self.zone_ranges()[direction.index()].is_some_and(|(lo, hi)| {
+            compare_parameters(t, lo) != Comparison::Less && compare_parameters(t, hi) != Comparison::Greater
+        })
+    }
+
     /// The point of the pieces at t.
     ///
     /// # Preconditions

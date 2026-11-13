@@ -5285,6 +5285,12 @@ impl<'s> Search<'s> {
     /// rim 1.8·10⁻⁴ mm from the second crossing, which then found no end and traced its halves anew, duplicates of the
     /// arms 4·10⁻⁴ mm off. Rejected: a smaller seed distance, which the zone s₀ fixes.
     ///
+    /// Decision: the pieces of a branch split at the crossing within the tolerance end there as they are, without the
+    /// zone of touch of their guide, which lies at its ends (see [`split_at`]). Rejected: telling a split from an end
+    /// of the guide in [`end_at_junction`] by the parameter of the end against the end of the pieces, which an end of a
+    /// branch that runs into a crossing missed by 10⁻⁵ (the rounds of two crossed edges at r = 3, with t of the data
+    /// the arc length of its pieces); the zone in which such an end lies is its precondition.
+    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, a seed beside it is not found,
     /// or a half of a branch that passes it, traced from its seed, does not end there; the errors of tracing.
@@ -5348,16 +5354,19 @@ impl<'s> Search<'s> {
             } else {
                 Meets::Passes(t)
             };
-            let pieces: Vec<(usize, usize)> = match (meets, &r.traced) {
+            // The pieces with their ends at the crossing, and whether they are the two sides of a split.
+            let (pieces, split): (Vec<(usize, usize)>, bool) = match (meets, &r.traced) {
                 // Within the tolerance: the pieces end there already.
-                (Meets::RunsInto(end), _) if classify(distance, self.tol) == Comparison::Within => vec![(b, end)],
+                (Meets::RunsInto(end), _) if classify(distance, self.tol) == Comparison::Within => {
+                    (vec![(b, end)], false)
+                }
                 (Meets::Passes(t), _) if classify(distance, self.tol) == Comparison::Within => {
-                    split_at(branches, b, t, &mut out.moved)
+                    (split_at(branches, b, t, junction, &mut out.moved), true)
                 }
                 (_, Some(curve)) => {
                     let zones = curve.touch_zones();
                     passed.push(r.clone());
-                    self.replace_meeting(branches, b, meets, zones, &at, &mut out)?
+                    (self.replace_meeting(branches, b, meets, zones, &at, &mut out)?, false)
                 }
                 _ => continue,
             };
@@ -5365,7 +5374,10 @@ impl<'s> Search<'s> {
                 if let Some(d) = self.away(&branches[x], end, p.position) {
                     leaving.push(d);
                 }
-                ending.push((x, end));
+                // The pieces of a split end at the junction already (see [`split_at`]).
+                if !split {
+                    ending.push((x, end));
+                }
             }
         }
         // The half branches nobody traced: from a seed at s₀ along them, the end towards the crossing fixed there.
@@ -5902,8 +5914,13 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
 
 /// Ends the end `end` (0 its start, 1 its end) of the branch `r` in the point `Junction` with the index `junction` at
 /// `p`, the point of a crossing: a traced end exactly there, the end of its zone of touch fixed at `p`, so that the
-/// curves of all branches meet in the parameter planes too. A traced end without a zone (a piece of a branch that
-/// passes the crossing within the tolerance) ends there already.
+/// curves of all branches meet in the parameter planes too. A traced end without a zone ends there already.
+///
+/// # Preconditions
+/// `end` is an end at which `r` runs into the crossing, where its guide stops: an end with a zone of touch lies in that
+/// zone ([`TracedBranch::in_touch_zone`]). Not a place within the guide where a branch that passes the crossing within
+/// the tolerance was split ([`split_at`]): the pieces of a split share the traced branch, whose zones lie at the ends
+/// of its guide (see [`Search::crossing`]).
 fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     r.ends[end] = Some(junction);
     let Some(curve) = &r.traced else {
@@ -5913,6 +5930,12 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     let Some(zone) = zones[end] else {
         return;
     };
+    let t = if end == 0 { r.t0 } else { r.t1 };
+    assert!(
+        curve.in_touch_zone([Direction::Behind, Direction::Ahead][end], t),
+        "a branch ends at a junction with the zone of touch of its guide only at an end in that zone, not at a split \
+         within the guide: end {end} at t = {t}"
+    );
     if zone.end == Some(p) {
         // Traced towards the crossing with its end fixed there.
         return;
@@ -5945,10 +5968,25 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     r.uncertain = uncertain;
 }
 
-/// Splits the branch `b` at t, where it passes a crossing within the tolerance: a closed one opens there, an open
-/// one keeps its piece up to t and the piece beyond comes last, with its end 1 recorded in `moved`. Returns the
-/// ends at t, (branch, end).
-fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, usize); 2]>) -> Vec<(usize, usize)> {
+/// Splits the branch `b` at t, where it passes the crossing `Junction` with the index `junction` within the
+/// tolerance: a closed one opens there, an open one keeps its piece up to t and the piece beyond comes last, with its
+/// end 1 recorded in `moved`. The ends at t end at the junction as they are. Returns them, (branch, end).
+///
+/// Decision: the pieces end at the junction here, not through [`end_at_junction`]. They share the traced branch,
+/// whose zones of touch lie at the ends of its guide, not at t: the piece behind the split of a half branch that runs
+/// ahead into another crossing took the zone of that crossing for its own end, fixed it at this crossing and traced its
+/// guide anew, which then no longer stopped at the other crossing and ran on 36 mm beyond it into a third singular
+/// point (the rounds of two crossed edges at r = 18, on surfaces that moved by 10⁻⁸ against an earlier build).
+///
+/// # Cost
+/// A clone of the branch; nothing traced.
+fn split_at(
+    branches: &mut Vec<Raw>,
+    b: usize,
+    t: f64,
+    junction: usize,
+    moved: &mut Vec<[(usize, usize); 2]>,
+) -> Vec<(usize, usize)> {
     let r = branches[b].clone();
     if r.closed {
         let period = r.t1 - r.t0;
@@ -5956,6 +5994,7 @@ fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, 
             t0: t,
             t1: t + period,
             closed: false,
+            ends: [Some(junction); 2],
             ..r
         };
         return vec![(b, 0), (b, 1)];
@@ -5963,14 +6002,14 @@ fn split_at(branches: &mut Vec<Raw>, b: usize, t: f64, moved: &mut Vec<[(usize, 
     branches[b] = Raw {
         t1: t,
         limits: [r.limits[0], None],
-        ends: [r.ends[0], None],
+        ends: [r.ends[0], Some(junction)],
         uncertain: [r.uncertain[0], None],
         ..r.clone()
     };
     branches.push(Raw {
         t0: t,
         limits: [None, r.limits[1]],
-        ends: [None, r.ends[1]],
+        ends: [Some(junction), r.ends[1]],
         uncertain: [None, r.uncertain[1]],
         ..r
     });
@@ -9174,5 +9213,124 @@ mod tests {
     #[should_panic(expected = "the ends of a walk lie in their order")]
     fn a_walk_whose_ends_lie_past_each_other_is_a_bug() {
         let _ = takes_a_step(1.0, -1.0);
+    }
+
+    /// The length of the zones of touch of [`lobe_into_its_crossing`]: 0.05, as in the tests of the march for this
+    /// crossing, beyond the vertex of the hyperbola where the surfaces miss each other by a gap of 10⁻⁶.
+    const LOBE_ZONE: f64 = 0.05;
+
+    /// The index of the junction a branch of [`lobe_into_its_crossing`] is split at or ended at: any index, here one
+    /// that no other end has.
+    const LOBE_JUNCTION: usize = 7;
+
+    /// The lobe of the figure eight where a cylinder of radius 2 about the parallel axis through (2, 0, 0) touches a
+    /// torus (R = 3, r = 1) about z from outside at (4, 0, 0), traced from a point on it with zones of touch of
+    /// [`LOBE_ZONE`] at both ends fixed at that crossing, as data over its whole domain; with that crossing.
+    fn lobe_into_its_crossing() -> (Raw, GuidePoint) {
+        let axis = |origin: Vec3| Frame::new(origin, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(axis(Vec3::ZERO), 3.0, 1.0));
+        let cylinder = Surface::Cylinder(Cylinder::new(axis(Vec3::new(2.0, 0.0, 0.0)), 2.0));
+        let uv = |s: &Surface, p: Vec3| s.implicit().expect("analytic").uv_of(p, Vec2::ZERO);
+        let crossing = Vec3::new(4.0, 0.0, 0.0);
+        let end = GuidePoint {
+            position: crossing,
+            uv_a: uv(&cylinder, crossing),
+            uv_b: uv(&torus, crossing),
+        };
+        // On the lobe at the angle 0.5 about the axis of the cylinder.
+        let near = Vec3::new(3.755, 0.959, 0.483);
+        let (uv_a, uv_b) = (uv(&cylinder, near), uv(&torus, near));
+        let tangent = cylinder
+            .normal(uv_a.x, uv_a.y)
+            .cross(torus.normal(uv_b.x, uv_b.y))
+            .normalized()
+            .expect("the surfaces cut across");
+        let pair = SurfacePair::new(cylinder, torus, Some(Side::A));
+        let seed = pair
+            .correct(near, tangent, uv_a, uv_b)
+            .expect("the seed lies on both surfaces");
+        let zone = Some(TouchZone {
+            length: LOBE_ZONE,
+            end: Some(end),
+        });
+        let curve = Arc::new(TracedBranch::new(pair, seed, false).with_touch_zones([zone, zone]));
+        let range = curve
+            .domain(f64::NEG_INFINITY, f64::INFINITY)
+            .range
+            .expect("the lobe has a domain");
+        let lobe = raw(&curve, range.lo(), range.hi(), false, [None, None]).expect("the data of the lobe are regular");
+        (lobe, end)
+    }
+
+    /// The marching steps of `body`, which the trace counts.
+    fn marching_steps<T>(body: impl FnOnce() -> T) -> (T, u64) {
+        let (value, record) = pm_trace::Trace::record(
+            pm_trace::TraceLevel::Spans,
+            "Test".to_string(),
+            pm_trace::monotonic_clock,
+            body,
+        );
+        let steps = record.expect("recorded").counters.get(pm_trace::Counter::MarchingSteps);
+        (value, steps)
+    }
+
+    #[test]
+    fn the_pieces_of_a_branch_split_at_a_crossing_end_there_with_the_traced_branch_and_its_zones() {
+        // The lobe runs at both ends into the crossing where the surfaces touch, its zones fixed there; split in its
+        // middle, where a branch passes another crossing within the tolerance: both pieces end at that crossing at t,
+        // keep the traced branch with the zones at the ends of its guide, and nothing is traced again.
+        let (lobe, _) = lobe_into_its_crossing();
+        let traced = lobe.traced.clone().expect("traced");
+        let zones = traced.touch_zones();
+        let t = (lobe.t0 + lobe.t1) / 2.0;
+        let mut branches = vec![lobe.clone()];
+        let mut moved = Vec::new();
+        let (ends, steps) = marching_steps(|| split_at(&mut branches, 0, t, LOBE_JUNCTION, &mut moved));
+        assert_eq!(ends, vec![(0, 1), (1, 0)]);
+        assert_eq!(moved, vec![[(0, 1), (1, 1)]]);
+        assert_eq!((branches[0].t0, branches[0].t1), (lobe.t0, t));
+        assert_eq!((branches[1].t0, branches[1].t1), (t, lobe.t1));
+        assert_eq!(branches[0].ends, [None, Some(LOBE_JUNCTION)]);
+        assert_eq!(branches[1].ends, [Some(LOBE_JUNCTION), None]);
+        for piece in &branches {
+            let shared = piece.traced.as_ref().expect("traced");
+            assert!(Arc::ptr_eq(shared, &traced), "the pieces share the traced branch");
+            assert_eq!(shared.touch_zones(), zones, "the zones stay at the ends of the guide");
+        }
+        assert_eq!(steps, 0, "nothing traced for the split");
+    }
+
+    #[test]
+    fn a_branch_ends_at_a_junction_with_the_zone_of_its_guide_where_its_end_lies_in_that_zone() {
+        // The end ahead of the lobe lies in its zone, fixed at the crossing: it ends at the junction there as it is,
+        // and nothing is traced again.
+        let (mut lobe, crossing) = lobe_into_its_crossing();
+        let t1 = lobe.t1;
+        let traced = lobe.traced.clone().expect("traced");
+        assert!(traced.in_touch_zone(Direction::Ahead, t1));
+        assert!(!traced.in_touch_zone(Direction::Ahead, (lobe.t0 + t1) / 2.0));
+        let ((), steps) = marching_steps(|| end_at_junction(&mut lobe, 1, LOBE_JUNCTION, crossing));
+        assert_eq!(lobe.ends, [None, Some(LOBE_JUNCTION)]);
+        assert_eq!(lobe.t1, t1);
+        assert_eq!(steps, 0);
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "a branch ends at a junction with the zone of touch of its guide only at an end in that zone"
+    )]
+    fn ending_a_piece_of_a_split_with_the_zone_of_its_guide_is_a_bug() {
+        // The piece behind the split ends at t within the guide; the zone ahead is that of the crossing the guide
+        // runs into, not of the split.
+        let (lobe, _) = lobe_into_its_crossing();
+        let t = (lobe.t0 + lobe.t1) / 2.0;
+        let split = GuidePoint {
+            position: lobe.curve.eval(t),
+            uv_a: lobe.pcurve_a.eval(t),
+            uv_b: lobe.pcurve_b.eval(t),
+        };
+        let mut branches = vec![lobe];
+        split_at(&mut branches, 0, t, LOBE_JUNCTION, &mut Vec::new());
+        end_at_junction(&mut branches[0], 1, LOBE_JUNCTION, split);
     }
 }
