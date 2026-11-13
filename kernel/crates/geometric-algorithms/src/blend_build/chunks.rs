@@ -8,13 +8,13 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendStart, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit, SectionPoint,
-    SectionSolution, SplineEnds, drawn_arc, drawn_line,
+    SectionSolution, SplineEnds,
 };
 use pm_numerics::{
-    Comparison, SolveError, VectorSpace, compare_exact, compare_parameters, larger_exact, largest_exact, part_bounds,
-    same_parameter, smaller_exact, total_order_key,
+    Comparison, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
+    largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
-use pm_trace::{Counter, Module, Trace, TraceValue};
+use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
 use super::system::BLEND_MARCH_HALVINGS;
@@ -347,9 +347,15 @@ impl Build<'_> {
             self.definition.support_position(side, place)
         };
         let mut values = vec![
-            drawn_line("centre.path", along().map(|p| p.centre).collect()),
-            drawn_line("contact", along().map(|p| carried(&p, 0)).collect()),
-            drawn_line("contact", along().map(|p| carried(&p, 1)).collect()),
+            Tagged::value("centre.path", TracedPolyline::new(along().map(|p| p.centre).collect())),
+            Tagged::value(
+                "contact",
+                TracedPolyline::new(along().map(|p| carried(&p, 0)).collect()),
+            ),
+            Tagged::value(
+                "contact",
+                TracedPolyline::new(along().map(|p| carried(&p, 1)).collect()),
+            ),
         ];
         for p in part_bounds(self.definition.t0(), self.definition.t1(), DRAWN_STATIONS).map(|u| spline.eval(u)) {
             let circle = self.definition.section_circle(&p);
@@ -358,9 +364,9 @@ impl Build<'_> {
                 circle.nearest_place(carried(&p, 1)),
             );
             values.push(if circle.chord {
-                drawn_line("ball", vec![circle.at(v0), circle.at(v1)])
+                Tagged::value("ball", TracedPolyline::new(vec![circle.at(v0), circle.at(v1)]))
             } else {
-                drawn_arc("ball", p.centre, p.x, p.y, v0, v1)
+                Tagged::value("ball", TracedPolyline::arc(p.centre, p.x, p.y, (v0, v1), DRAWN_CHORDS))
             });
         }
         values
@@ -420,7 +426,10 @@ impl Build<'_> {
         };
         Trace::step(Module::Geometry, "procedural.march", || {
             let stride = (marched.len() / DRAWN_STATIONS).max(1);
-            let mut values = vec![drawn_line("centre.path", marched.iter().map(|s| s.ball).collect())];
+            let mut values = vec![Tagged::value(
+                "centre.path",
+                TracedPolyline::new(marched.iter().map(|s| s.ball).collect()),
+            )];
             for s in marched.iter().step_by(stride) {
                 values.extend(self.drawn_solution(s));
             }

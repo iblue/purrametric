@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pm_numerics::{TracedPoints, TracedPolyline, Vec3, cos, part_bounds, sin};
+use pm_numerics::{TracedPolyline, part_bounds};
 use pm_trace::{Tagged, TraceValue};
 
 use crate::curve::Curve;
@@ -16,22 +16,6 @@ pub const DRAWN_CHORDS: usize = 48;
 /// The places along a blend at which a step draws its ball: enough to see it roll, few enough to see the supports
 /// between them.
 pub const DRAWN_STATIONS: usize = 8;
-
-/// A value with its role, as a line through `points`.
-///
-/// # Cost
-/// One allocation for the value.
-pub fn drawn_line(role: &'static str, points: Vec<Vec3>) -> Arc<dyn TraceValue> {
-    Tagged::value(role, TracedPolyline::new(points))
-}
-
-/// A value with its role, as single points.
-///
-/// # Cost
-/// One allocation for the value.
-pub fn drawn_points(role: &'static str, points: Vec<Vec3>) -> Arc<dyn TraceValue> {
-    Tagged::value(role, TracedPoints::new(points))
-}
 
 /// `curve` over [t0, t1] as a line through [`DRAWN_CHORDS`] chords, as far as it is defined there; no point where it
 /// is defined nowhere in the range.
@@ -47,20 +31,13 @@ pub fn drawn_curve(role: &'static str, curve: &Curve, t0: f64, t1: f64) -> Arc<d
             .collect(),
         None => Vec::new(),
     };
-    drawn_line(role, points)
-}
-
-/// The circle `centre` + cos v · x + sin v · y over [v0, v1] as a line through [`DRAWN_CHORDS`] chords.
-///
-/// # Cost
-/// [`DRAWN_CHORDS`] + 1 sines and cosines.
-pub fn drawn_arc(role: &'static str, centre: Vec3, x: Vec3, y: Vec3, v0: f64, v1: f64) -> Arc<dyn TraceValue> {
-    let at = |v: f64| centre + x * cos(v) + y * sin(v);
-    drawn_line(role, part_bounds(v0, v1, DRAWN_CHORDS).map(at).collect())
+    Tagged::value(role, TracedPolyline::new(points))
 }
 
 #[cfg(test)]
 mod tests {
+    use pm_numerics::Vec3;
+
     use super::*;
     use crate::domain::DomainLimit;
     use crate::nurbs::NurbsCurve;
@@ -80,33 +57,9 @@ mod tests {
         let data = drawn_curve("edge", &curve, 0.0, 5.0).describe();
         assert_eq!(wide, data);
         let beyond = drawn_curve("edge", &curve, 6.0, 7.0).describe();
-        assert_eq!(beyond, drawn_line("edge", Vec::new()).describe());
-    }
-
-    #[test]
-    fn a_line_and_points_carry_their_role_and_points() {
-        let points = vec![Vec3::ZERO, Vec3::X, Vec3::Y];
-        let line = drawn_line("path", points.clone());
-        let dots = drawn_points("path", points.clone());
         assert_eq!(
-            line.describe(),
-            Tagged::value("path", TracedPolyline::new(points.clone())).describe()
+            beyond,
+            Tagged::value("edge", TracedPolyline::new(Vec::new())).describe()
         );
-        assert_eq!(
-            dots.describe(),
-            Tagged::value("path", TracedPoints::new(points)).describe()
-        );
-        assert_ne!(line.describe(), dots.describe());
-    }
-
-    #[test]
-    fn an_arc_is_the_line_through_its_circle_at_the_stations() {
-        // A quarter of the unit circle about (1, 0, 0) in the xy plane, against the line through its points.
-        let centre = Vec3::new(1.0, 0.0, 0.0);
-        let arc = drawn_arc("ball", centre, Vec3::X, Vec3::Y, 0.0, std::f64::consts::FRAC_PI_2);
-        let points = part_bounds(0.0, std::f64::consts::FRAC_PI_2, DRAWN_CHORDS)
-            .map(|v| centre + Vec3::X * cos(v) + Vec3::Y * sin(v))
-            .collect();
-        assert_eq!(arc.describe(), drawn_line("ball", points).describe());
     }
 }

@@ -7,12 +7,12 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
-use pm_geometry::{BlendSection, BlendStart, BlendSupport, Law, SectionSolution, drawn_arc, drawn_line, drawn_points};
+use pm_geometry::{BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, SectionSolution};
 use pm_numerics::{
-    Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Vec2, Vec3, clamp_exact, classify,
-    compare_exact, compare_with_tolerance, larger_exact, solve_small,
+    Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, TracedPoints, TracedPolyline, Vec2,
+    Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, solve_small,
 };
-use pm_trace::{Counter, Module, Trace, TraceValue};
+use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
 use super::support::SupportPoint;
@@ -341,7 +341,7 @@ impl Build<'_> {
         let first = self.first_of(&mut grown)?;
         Trace::step(Module::Geometry, "procedural.first", || {
             let mut values = self.drawn_solution(&first);
-            values.push(drawn_points("centre.grown", grown));
+            values.push(Tagged::value("centre.grown", TracedPoints::new(grown)));
             (
                 format!("start {:?}, radius {}", self.definition.start(), first.radius),
                 values,
@@ -393,14 +393,17 @@ impl Build<'_> {
     /// What a step draws of one solution: the centre, the contact points and the cross section through them.
     pub(super) fn drawn_solution(&self, s: &SectionSolution) -> Vec<Arc<dyn TraceValue>> {
         let mut values = vec![
-            drawn_points("centre", vec![s.ball]),
-            drawn_points("contact.point", s.contacts.to_vec()),
+            Tagged::value("centre", TracedPoints::new(vec![s.ball])),
+            Tagged::value("contact.point", TracedPoints::new(s.contacts.to_vec())),
         ];
         if let Ok(section) = self.cross_section(s) {
             values.push(if self.definition.is_chord() {
-                drawn_line("ball", vec![s.contacts[0], s.contacts[1]])
+                Tagged::value("ball", TracedPolyline::new(vec![s.contacts[0], s.contacts[1]]))
             } else {
-                drawn_arc("ball", section.centre, section.x, section.y, 0.0, TAU)
+                Tagged::value(
+                    "ball",
+                    TracedPolyline::arc(section.centre, section.x, section.y, (0.0, TAU), DRAWN_CHORDS),
+                )
             });
         }
         values

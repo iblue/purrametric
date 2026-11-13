@@ -11,14 +11,15 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, Range, SolveError,
-    Transform, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance,
-    larger_exact, largest_exact, part_bounds, sin, smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, BitHash, Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton,
+    Range, SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2, clamp_exact, classify,
+    compare_exact, compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact, part_bounds, sin,
+    smaller_exact, smallest_exact,
 };
-use pm_trace::{Module, Trace, TraceValue};
+use pm_trace::{Module, Tagged, Trace, TraceValue};
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
-use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points};
+use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::cone::Cone;
@@ -39,7 +40,6 @@ use crate::surface::Surface;
 use crate::surface_curve::SurfaceCurve;
 use crate::torus::Torus;
 use crate::wave::{Wave, WaveZeros};
-use pm_numerics::CORRECTOR_TARGET;
 
 /// How near the axis of a folded blend the centre of its ball or a contact point lies on it: half the linear
 /// resolution. On the axis the torus is taken for a sphere and its circle of contact for a pole, one object for what
@@ -1051,14 +1051,20 @@ impl CrossPlane {
         let reach = DRAWN_SUPPORT_REACH * size;
         let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
         for support in supports {
-            values.push(drawn_line("section.support", support.drawn(self, near, reach)));
+            values.push(Tagged::value(
+                "section.support",
+                TracedPolyline::new(support.drawn(self, near, reach)),
+            ));
         }
         for offset in offsets.into_iter().flatten() {
-            values.push(drawn_line("section.offset", offset.drawn(self, near, reach)));
+            values.push(Tagged::value(
+                "section.offset",
+                TracedPolyline::new(offset.drawn(self, near, reach)),
+            ));
         }
-        values.push(drawn_points(
+        values.push(Tagged::value(
             "section.candidate",
-            met.iter().map(|q| self.point(*q)).collect(),
+            TracedPoints::new(met.iter().map(|q| self.point(*q)).collect()),
         ));
         if let Some(m) = centre {
             let feet: Vec<Vec3> = supports
@@ -1066,14 +1072,17 @@ impl CrossPlane {
                 .filter_map(|s| s.foot(m))
                 .map(|q| self.point(q))
                 .collect();
-            values.push(drawn_points("contact.point", feet.clone()));
-            values.push(drawn_points("centre", vec![self.point(m)]));
+            values.push(Tagged::value("contact.point", TracedPoints::new(feet.clone())));
+            values.push(Tagged::value("centre", TracedPoints::new(vec![self.point(m)])));
             match ball {
                 Some(radius) => {
                     let (x, y) = (self.a * radius, self.b * radius);
-                    values.push(drawn_arc("ball", self.point(m), x, y, 0.0, TAU));
+                    values.push(Tagged::value(
+                        "ball",
+                        TracedPolyline::arc(self.point(m), x, y, (0.0, TAU), DRAWN_CHORDS),
+                    ));
                 }
-                None => values.push(drawn_line("chord", feet)),
+                None => values.push(Tagged::value("chord", TracedPolyline::new(feet))),
             }
         }
         values
@@ -1809,8 +1818,8 @@ impl Blended {
                     self.shoulder, self.normal_reversed
                 ),
                 vec![
-                    drawn_line("shoulder", vec![self.centre, point]),
-                    drawn_line("normal", vec![point, point + normal * self.size()]),
+                    Tagged::value("shoulder", TracedPolyline::new(vec![self.centre, point])),
+                    Tagged::value("normal", TracedPolyline::new(vec![point, point + normal * self.size()])),
                 ],
             )
         });
@@ -1822,13 +1831,13 @@ impl Blended {
     fn drawn_band(&self, t0: f64, t1: f64) -> Vec<Arc<dyn TraceValue>> {
         let (v0, v1) = self.contact_places();
         let along = || part_bounds(t0, t1, DRAWN_CHORDS);
-        let mut values = vec![drawn_line(
+        let mut values = vec![Tagged::value(
             "centre.path",
-            along().map(|u| self.folded_centre_at(u)).collect(),
+            TracedPolyline::new(along().map(|u| self.folded_centre_at(u)).collect()),
         )];
         for side in [SupportSide::Left, SupportSide::Right] {
             let contact = along().map(|u| self.folded_contact_at(side, u)).collect();
-            values.push(drawn_line("contact", contact));
+            values.push(Tagged::value("contact", TracedPolyline::new(contact)));
         }
         for u in part_bounds(t0, t1, DRAWN_STATIONS) {
             values.push(drawn_curve("ball", &self.cross_curve(u), v0, v1));

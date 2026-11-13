@@ -125,7 +125,7 @@ pub use blend_surface::{
     CrossSection, RunOutSection, SectionCircle, SectionFit, SectionPoint, SectionSolution, TUBE_CONE_HALVINGS,
     TUBE_PROOF_HALVINGS,
 };
-pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points};
+pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_curve};
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;
