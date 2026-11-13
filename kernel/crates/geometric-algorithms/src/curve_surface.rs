@@ -1621,7 +1621,8 @@ impl<'g> Job<'g> {
     }
 
     /// The points of the general way on one run of start values `ts` with their probes `probes` (see
-    /// [`Job::general`]), added to `points`; a start value on the surface without its contact yet ([`Found`]).
+    /// [`Job::general`]), added to `points`; a start value on the surface or beside the range between neighbours on
+    /// opposite sides without its contact yet ([`Found`]).
     ///
     /// Every decision is three-valued, by the rule of [`Lipschitz::isolate`]: a value within the target of its root
     /// search has no side. The place of a start value ([`Place`]) is judged against [`PROJECTION_TARGET`], the accuracy
@@ -1634,7 +1635,11 @@ impl<'g> Job<'g> {
     /// nearest approach to the surface ([`nearest_approaches`]: a stretch of such start values, each judged over the
     /// shorter of its gaps so that what a gap leaves to it it takes, between a rate towards the surface and one away
     /// from it; a start value beside the range counted on the side of its neighbours, [`approach_sides`], and none
-    /// between neighbours on opposite sides): a touch on the start value where it lies within the tolerance.
+    /// between neighbours on opposite sides): a touch on the start value where it lies within the tolerance. A start
+    /// value beside the range between neighbours on opposite sides is no approach but the root of the offset along the
+    /// normal, where the curve passes from one side to the other beyond the rim (the zero that
+    /// [`nearest_approaches`] leaves it): a point where its distance from the rim lies within the tolerance, as a
+    /// crossing found between start values, its contact decided by [`Job::contact`].
     /// Between two start values:
     ///
     /// - on opposite sides: a crossing, refined by the root search, unless the curve stays away
@@ -1689,9 +1694,14 @@ impl<'g> Job<'g> {
             classify(probes[i].counted_on(side).1 * lever, PROJECTION_TARGET)
         });
         for i in 0..n {
-            match probes[i].place {
-                Place::On { .. } => add(ts[i], None),
-                Place::Below | Place::Above | Place::Beside => {
+            match (probes[i].place, counted[i]) {
+                (Place::On { .. }, _) => add(ts[i], None),
+                // Beside the range between neighbours on opposite sides: the curve passes from one side to the other
+                // beyond the rim, and the start value, whose offset along the normal lies within the target, is the
+                // root of that offset as the search of a crossing would return it at once ([`Job::crossing`]); a point
+                // where its distance from the rim lies within the tolerance ([`Job::located`]), its contact open.
+                (Place::Beside, None) => add(ts[i], None),
+                (Place::Below | Place::Above | Place::Beside, _) => {
                     if takes[i] && classify(probes[i].distance, self.tol) == Comparison::Within {
                         // The extremum on the start value itself; one beside it is found by the search in its gap.
                         add(ts[i], Some(Contact::Tangential));
@@ -2242,8 +2252,9 @@ impl<'g> Job<'g> {
 /// beyond the reach then has left it or lies near another sheet, which the probe decides.
 const NEARER_STEPS: usize = 3;
 
-/// A point of the general way with its contact, or without it yet where it is a start value on the surface, whose
-/// contact [`Job::contact`] decides once [`Job::join_shallow`] has kept it (see there).
+/// A point of the general way with its contact, or without it yet where it is a start value on the surface or one
+/// beside the range between neighbours on opposite sides ([`Job::run_points`]), whose contact [`Job::contact`] decides
+/// once [`Job::join_shallow`] has kept it (see there).
 struct Found {
     /// The point; its contact is that of `contact` where that is given.
     point: CurveSurfacePoint,
@@ -2592,8 +2603,9 @@ fn section(t0: f64, t1: f64, pcurve: PCurve, deviation: f64) -> CurveSurfaceSect
 /// The side each probe of a run counts on for the nearest approaches of the signed distance ([`Job::run_points`]):
 /// its own where it has one; beside the range that of the probes with a side next to its stretch of probes beside
 /// the range, on the side the stretch begins and ends on, as the side of a gap; empty where they lie on opposite
-/// sides (the curve passes from one side to the other beyond the rim, no approach); above where neither has one (the
-/// distance itself). On the surface the side does not count (its zero is the approach), and it is given as above.
+/// sides (the curve passes from one side to the other beyond the rim, no approach: the stretch holds the root of the
+/// offset along the normal, which [`Job::run_points`] takes); above where neither has one (the distance itself). On
+/// the surface the side does not count (its zero is the approach), and it is given as above.
 ///
 /// # Cost
 /// O(n) for n probes, one allocation.
@@ -4438,6 +4450,52 @@ mod tests {
         assert_eq!(approach_sides(&[beside, below]), vec![Some(Side::Below); 2]);
         assert!(matches!(on.place, Place::On { .. }), "{on:?}");
         assert_eq!(approach_sides(&[on, beside]), vec![Some(Side::Above); 2]);
+    }
+
+    #[test]
+    fn a_start_value_beside_the_range_between_opposite_sides_is_the_crossing_beyond_the_rim_within_the_tolerance() {
+        // Lines along the normal of the flat patch over [0, 1]² over the range [0, 2], whose eighths are the start
+        // values, passing z = 0 at the start value t = 1: half a tolerance beside the rim u = 0 upwards and downwards,
+        // and half a tolerance beside the corner (0, 0). The probe there lies beside the range with no side, its
+        // neighbours at 0.75 and 1.25 on opposite sides, and the rate of the distance there is zero: no gap beside it
+        // is searched. The start value is the root of the offset along the normal, where the line passes from one
+        // side to the other within the tolerance of the rim: one point, piercing. A quarter tolerance beyond the
+        // tolerance of the rim, none.
+        use std::f64::consts::SQRT_2;
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let range = (0.0, 2.0);
+        let corner = 0.5 * TOL / SQRT_2;
+        let cases = [
+            (Vec3::new(-0.5 * TOL, 0.5, -1.0), Vec3::Z),
+            (Vec3::new(-0.5 * TOL, 0.5, 1.0), -Vec3::Z),
+            (Vec3::new(-corner, -corner, -1.0), Vec3::Z),
+        ];
+        for (origin, direction) in cases {
+            let passing = line(origin, direction);
+            assert!(distance_samples(&passing.spans(range.0, range.1)).contains(&1.0));
+            let job = job(&passing, &patch, range, unit);
+            let places = [0.75, 1.0, 1.25].map(|t| job.probe(t).place);
+            assert_eq!(places[1], Place::Beside, "{origin:?}");
+            assert!(
+                matches!(
+                    (places[0], places[2]),
+                    (Place::Below, Place::Above) | (Place::Above, Place::Below)
+                ),
+                "{origin:?}: {places:?}"
+            );
+            let (runs, pruned) = job.probed_runs();
+            let x = job.general_over(&runs, pruned).expect("converges");
+            assert!(x.sections.is_empty(), "{origin:?}: {x:?}");
+            let points: Vec<(f64, Contact)> = x.points.iter().map(|p| (p.t, p.contact)).collect();
+            assert_eq!(points, vec![(1.0, Contact::Transversal)], "{origin:?}");
+        }
+        let far = line(Vec3::new(-1.25 * TOL, 0.5, -1.0), Vec3::Z);
+        let job_far = job(&far, &patch, range, unit);
+        assert_eq!(job_far.probe(1.0).place, Place::Beside);
+        let (runs, pruned) = job_far.probed_runs();
+        let x = job_far.general_over(&runs, pruned).expect("converges");
+        assert!(x.points.is_empty() && x.sections.is_empty(), "{x:?}");
     }
 
     #[test]
