@@ -3701,11 +3701,25 @@ impl TracedBranch {
     /// of the guide there and the node at the border of the zone, each within the parameter resolution, which a
     /// measured t at a node of the guide may miss it by. False where the branch has no zone in that direction.
     ///
+    /// Decision: a rule of its own beside [`TracedBranch::in_zone`]. That one decides how the curve is evaluated at a
+    /// t the caller chose, exactly, since at a node of the guide both ways to the exact point agree and a tie changes
+    /// nothing, and asks every zone. This one asks for an end of the data that was measured (the end of a walk, a foot)
+    /// whether it is the end of the guide in one direction, and a t within the resolution of the border or of the end
+    /// belongs to the zone.
+    ///
     /// # Cost
     /// O(1) once the ranges are found; finding them traces the guide to its ends ([`TracedBranch::zone_border`]).
     pub(crate) fn in_touch_zone(&self, direction: Direction, t: f64) -> bool {
         self.zone_ranges()[direction.index()].is_some_and(|(lo, hi)| {
-            compare_parameters(t, lo) != Comparison::Less && compare_parameters(t, hi) != Comparison::Greater
+            let above_lo = match compare_parameters(t, lo) {
+                Comparison::Greater | Comparison::Within => true,
+                Comparison::Less => false,
+            };
+            let below_hi = match compare_parameters(t, hi) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+            above_lo && below_hi
         })
     }
 

@@ -1322,6 +1322,44 @@ fn pair_of_crossed() -> SurfacePair {
     SurfacePair::new(a, b, None)
 }
 
+#[test]
+fn t_lies_in_the_zone_of_touch_of_a_direction_between_its_ends_within_the_parameter_resolution() {
+    // The lobe with zones at both ends: t lies in the zone of a direction from the end of the guide to the node at
+    // the border of the zone, both within the parameter resolution (half of it inside the zone, two beyond it not),
+    // and only in the zone of its own direction; a branch without zones has none.
+    let (curve, _) = lobe_with_zone(0.0, 0.05);
+    let ranges = curve.zone_ranges();
+    for direction in [Direction::Behind, Direction::Ahead] {
+        let (lo, hi) = ranges[direction.index()].expect("a zone each way");
+        let other = match direction {
+            Direction::Behind => Direction::Ahead,
+            Direction::Ahead => Direction::Behind,
+        };
+        let res = |t: f64| pm_numerics::parameter_resolution_at(t);
+        for (t, inside) in [
+            ((lo + hi) / 2.0, true),
+            (lo, true),
+            (hi, true),
+            (lo - 0.5 * res(lo), true),
+            (hi + 0.5 * res(hi), true),
+            (lo - 2.0 * res(lo), false),
+            (hi + 2.0 * res(hi), false),
+        ] {
+            assert_eq!(
+                curve.in_touch_zone(direction, t),
+                inside,
+                "{direction:?} at {t} in [{lo}, {hi}]"
+            );
+        }
+        assert!(
+            !curve.in_touch_zone(other, (lo + hi) / 2.0),
+            "{direction:?}: the zone of one direction only"
+        );
+    }
+    let plain = open_loop();
+    assert!(!plain.in_touch_zone(Direction::Ahead, 0.0) && !plain.in_touch_zone(Direction::Behind, 0.0));
+}
+
 /// The open branch of the loop of [`crossed`], the cup entering by its distance.
 fn open_loop() -> TracedBranch {
     let (a, b) = crossed();

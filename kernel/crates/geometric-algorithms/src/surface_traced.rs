@@ -5455,6 +5455,9 @@ impl<'s> Search<'s> {
     /// place of the branch, the others come last, the end 1 of the branch recorded in `out.moved`; the candidates at
     /// other singular ends without a point go to `out.extra`. Returns the ends at the crossing, (branch, end).
     ///
+    /// The result holds where no part has an end at another junction from a split ([`split_at`]): such a part is
+    /// traced anew from its seed past that end to the end of its guide, and keeps the junction of the end it had.
+    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a seed is not found or a part traced from it does not end at the
     /// crossing; the errors of tracing.
@@ -5978,6 +5981,13 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
 /// guide anew, which then no longer stopped at the other crossing and ran on 36 mm beyond it into a third singular
 /// point (the rounds of two crossed edges at r = 18, on surfaces that moved by 10⁻⁸ against an earlier build).
 ///
+/// The ends of a closed branch at t are its only ends: the result holds only where the loop passes no other junction
+/// that is resolved already, which it would cover a second time beside the branches that end there.
+///
+/// # Preconditions
+/// An open branch: t lies strictly within (t0, t1), beyond the parameter resolution of both ends. A closed one: t lies
+/// in its domain.
+///
 /// # Cost
 /// A clone of the branch; nothing traced.
 fn split_at(
@@ -5988,6 +5998,13 @@ fn split_at(
     moved: &mut Vec<[(usize, usize); 2]>,
 ) -> Vec<(usize, usize)> {
     let r = branches[b].clone();
+    assert!(
+        r.closed
+            || (compare_parameters(r.t0, t) == Comparison::Less && compare_parameters(t, r.t1) == Comparison::Less),
+        "an open branch is split strictly within its range, got t = {t} in [{}, {}]",
+        r.t0,
+        r.t1
+    );
     if r.closed {
         let period = r.t1 - r.t0;
         branches[b] = Raw {
@@ -8158,6 +8175,56 @@ mod tests {
     /// it gave up, for that crossing: a micrometre, far below the radius of the tubes and the distance between
     /// crossings.
     const CROSSING_REACH: f64 = 1e-3;
+
+    /// How many equal parts of a branch the test of the arcs of the mitre takes, whose fifteen inner ends it projects
+    /// onto the others ([`each_arc_of_the_mitre_of_a_shallow_kink_is_one_branch_ending_at_its_junctions`]): sixteen.
+    const MITRE_SAMPLES: u32 = 16;
+
+    /// The mitre of [`the_mitre_of_a_shallow_kink_takes_no_subdivision_where_the_implicit_way_gives_up`] in the way of
+    /// the tubes and in the implicit way: no branch lies over its whole length within the tolerance on another, and
+    /// every end at a junction lies at its point.
+    #[test]
+    #[ignore = "a piece of a split is traced anew where it passes another junction and keeps the junction of its old \
+                end, and a closed branch is split at only one of the junctions it passes"]
+    fn each_arc_of_the_mitre_of_a_shallow_kink_is_one_branch_ending_at_its_junctions() {
+        let a = torus_about_z(-22.225, 21.57617, 12.573, 2.032);
+        let b = torus_about_z(-0.21907, 10.22975, 12.192, 2.032);
+        let hints = Hints::default();
+        let mut cut = region(&a, &b);
+        cut.space = Box3::new(Vec3::new(-30.0, -5.0, -5.0), Vec3::new(10.0, 40.0, 5.0));
+        let mut failures = Vec::new();
+        for way in [None, Some(Side::A)] {
+            let mut search = Search::new(&a, &b, &cut, &hints, TOL).expect("the ranges overlap");
+            if let Some(side) = way {
+                search.way = Way::Implicit(side);
+            }
+            let found = search.traced(&hints).expect("no failure");
+            for (i, r) in found.branches.iter().enumerate() {
+                for (j, other) in found.branches.iter().enumerate().filter(|&(j, _)| j != i) {
+                    let on_other = (1..MITRE_SAMPLES).all(|k| {
+                        let p = r
+                            .curve
+                            .eval(r.t0 + (r.t1 - r.t0) * f64::from(k) / f64::from(MITRE_SAMPLES));
+                        project(&other.curve, p, other.t0, other.t1).1 <= TOL
+                    });
+                    if on_other {
+                        failures.push(format!("{way:?}: branch {i} lies on branch {j}"));
+                    }
+                }
+                for e in 0..2 {
+                    if let Some(junction) = r.ends[e] {
+                        let gap = end_point(r, e).position.dist(found.points[junction].position);
+                        if gap > TOL {
+                            failures.push(format!(
+                                "{way:?}: end {e} of branch {i} lies {gap} from junction {junction}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{failures:#?}");
+    }
 
     /// The rounds of two arcs that meet at a kink of 2.5°, with r = 2.032: the middle circles cross at that angle.
     #[test]
