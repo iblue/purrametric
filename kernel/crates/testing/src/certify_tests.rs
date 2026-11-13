@@ -242,13 +242,19 @@ fn a_side_without_data_is_counted_with_its_reason_and_counts_merge() {
 #[test]
 fn every_reason_without_a_proof_has_its_counter() {
     let mut c = Certification::default();
-    for (reason, times) in [(NoProof::BeyondDomain, 1), (NoProof::NoBound, 2), (NoProof::Joint, 3)] {
+    let reasons = [
+        (NoProof::BeyondDomain, 1),
+        (NoProof::NoBound, 2),
+        (NoProof::Joint, 3),
+        (NoProof::Point, 4),
+    ];
+    for (reason, times) in reasons {
         for _ in 0..times {
             *c.unproven(reason) += 1;
         }
     }
-    assert_eq!((c.beyond_domain, c.no_bound, c.joint), (1, 2, 3));
-    assert_eq!((c.intervals(), c.proven()), (6, 0));
+    assert_eq!((c.beyond_domain, c.no_bound, c.joint, c.point), (1, 2, 3, 4));
+    assert_eq!((c.intervals(), c.proven()), (10, 0));
     assert_eq!(c.verdict(), CertificationVerdict::Unproven);
 }
 

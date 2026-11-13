@@ -432,6 +432,9 @@ pub struct RemainderTerms {
 /// a line of the surface, or reports the piece as unproven.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoProof {
+    /// The points of the curve in the parameter plane are a point there ([`NoRegion::Point`]): the piece does not move
+    /// on the surface, and no region about it holds bounds of the surface.
+    Point,
     /// The box of the Bézier points of the curve in the parameter plane does not lie wholly in the domain of the
     /// surface ([`crate::Domain::is_whole`]): e.g. a piece at the end of the data of a blend surface whose control
     /// points stick out, or one across the apex of a cone.
@@ -457,35 +460,6 @@ pub enum NotSpanData {
 }
 
 impl PieceOnSurface {
-    /// Whether the piece moves on `surface`: its points in the parameter plane are no point there by the rule of the
-    /// region about a line ([`SurfaceEval::region_about_line`] is not [`NoRegion::Point`]), the precondition of
-    /// [`PieceOnSurface::deviation_on`].
-    ///
-    /// # Preconditions
-    /// Every Bézier point in the parameter plane is finite.
-    ///
-    /// # Cost
-    /// One region about a line: where the box lies within the parameter resolution in one direction, a domain and the
-    /// singular lines of the surface over it.
-    ///
-    /// # Examples
-    /// ```
-    /// use pm_geometry::{Frame, PieceOnSurface, Plane, Surface};
-    /// use pm_numerics::{Vec2, Vec3};
-    ///
-    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
-    /// let moving: [Vec2; 6] = std::array::from_fn(|i| Vec2::new(0.1 * i as f64, 0.2));
-    /// let piece = |plane: [Vec2; 6]| PieceOnSurface { space: plane.map(|p| Vec3::new(p.x, p.y, 0.0)), plane };
-    /// assert!(piece(moving).moves_on(&plane));
-    /// assert!(!piece([Vec2::new(0.3, 0.2); 6]).moves_on(&plane));
-    /// ```
-    pub fn moves_on<S: SurfaceEval + ?Sized>(&self, surface: &S) -> bool {
-        match surface.region_about_line(Box2::from_points(self.plane)) {
-            Ok(_) | Err(NoRegion::BeyondDomain) => true,
-            Err(NoRegion::Point) => false,
-        }
-    }
-
     /// A certified upper bound of the deviation sup |S(a(s)) − C(s)| of the piece from `surface` over s ∈ [0, 1], from
     /// the deviation and its slope at both ends and the remainder of the cubic Hermite interpolation inside (see
     /// [`crate::piece_on_surface`]): ρ + M / 384, with M bounding |(S ∘ a)⁗| by the chain rule over the box of the
@@ -498,10 +472,11 @@ impl PieceOnSurface {
     /// The bound with its two terms. It holds for the piece as given and for the surface as evaluated at the two ends.
     ///
     /// # Preconditions
-    /// Every Bézier point is finite; the piece moves on the surface ([`PieceOnSurface::moves_on`]), which the caller
-    /// establishes: the check of the data of intersection curves counts a piece that does not as a point.
+    /// Every Bézier point is finite.
     ///
     /// # Errors
+    /// [`NoProof::Point`] where the points in the parameter plane are a point there by the rule of the region about a
+    /// line ([`SurfaceEval::region_about_line`] gives [`NoRegion::Point`]): the piece does not move on the surface;
     /// [`NoProof::BeyondDomain`] where the box of the points in the parameter plane, widened to a width in both
     /// directions where it has none in one, to the side into the domain and not across a joint
     /// ([`SurfaceEval::region_about_line`]), does not lie wholly in the domain of the surface;
@@ -624,7 +599,7 @@ impl PieceOnSurface {
     /// The box of the points in the parameter plane, widened across to one side where it lies within the parameter
     /// resolution in one direction ([`SurfaceEval::region_about_line`]): the region over which the surface is asked;
     /// [`NoProof::BeyondDomain`] where it does not lie wholly in the domain of the surface or the line has no room in
-    /// it.
+    /// it; [`NoProof::Point`] where the points are a point in the parameter plane.
     ///
     /// # Preconditions
     /// Those of [`PieceOnSurface::deviation_on`].
@@ -637,11 +612,7 @@ impl PieceOnSurface {
         let region = match surface.region_about_line(points) {
             Ok(region) => region,
             Err(NoRegion::BeyondDomain) => return Err(NoProof::BeyondDomain),
-            Err(NoRegion::Point) => panic!(
-                "a piece on a surface moves on it (the precondition, `moves_on`), got its points in the parameter \
-                 plane within the parameter resolution about {:?}",
-                self.plane[0]
-            ),
+            Err(NoRegion::Point) => return Err(NoProof::Point),
         };
         if !surface.domain(region).is_whole(region) {
             return Err(NoProof::BeyondDomain);

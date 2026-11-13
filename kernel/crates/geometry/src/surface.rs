@@ -1963,6 +1963,39 @@ mod tests {
         assert!(around.contains(thick.min) && around.contains(thick.max), "{around:?}");
     }
 
+    /// How far beside the resolution at its place the lengths of the lines of the test of the decision of a point lie,
+    /// as a share of that resolution: a hundredth, far above the rounding of the ends of the boxes.
+    const BESIDE_THE_RESOLUTION: f64 = 0.01;
+
+    #[test]
+    fn whether_a_line_is_a_point_is_decided_once_by_the_resolution_at_its_place_across_for_both_sides() {
+        // u lines at v = ±FAR_PLACE whose boxes have a width across within the resolution, so that the two sides start
+        // from different ends: a point exactly where the widening, the length, lies within the resolution at the end
+        // farther from 0, on both sides of the origin.
+        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+        for place in [FAR_PLACE, -FAR_PLACE] {
+            let resolution = pm_numerics::parameter_resolution_at(place);
+            let across = THICK_ACROSS * resolution;
+            let (lo, hi) = if place > 0.0 {
+                (place - across, place)
+            } else {
+                (place, place + across)
+            };
+            for (share, point) in [
+                (1.0 - BESIDE_THE_RESOLUTION, true),
+                (1.0 + BESIDE_THE_RESOLUTION, false),
+            ] {
+                let length = share * resolution;
+                let line = Box2::new(Vec2::new(0.0, lo), Vec2::new(length, hi));
+                let region = plane.region_about_line(line);
+                assert_eq!(region == Err(NoRegion::Point), point, "{place}, {share}: {region:?}");
+                if let Ok(r) = region {
+                    assert!(r.contains(line.min) && r.contains(line.max), "{r:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_line_at_the_apex_of_a_cone_has_its_region_on_the_side_of_the_cone_and_none_beyond() {
         // The u line at the apex lies on the line that contracts to a point, which is its own and stops no side, and

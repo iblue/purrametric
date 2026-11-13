@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
     SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, parameter_step, part_bounds, same_parameter, smaller_exact,
+    equal_exact, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -520,6 +520,23 @@ pub trait SurfaceEval {
         } else {
             ParameterAxis::U
         };
+        let thickness = region.max.component(across) - region.min.component(across);
+        let reach = larger_exact(
+            width,
+            thickness,
+            "the length of the line and the width of its box across, the region holds both",
+        );
+        // A property of the line, decided once for both sides: a widening within the parameter resolution at its place
+        // across (the end of its box farther from 0, where the resolution is coarser) is none, and the line a point.
+        let place = larger_exact(
+            region.min.component(across).abs(),
+            region.max.component(across).abs(),
+            "the magnitudes of the ends of the box across, the larger of which sets the resolution",
+        );
+        match classify(reach, parameter_resolution_at(place)) {
+            Comparison::Less | Comparison::Within => return Err(NoRegion::Point),
+            Comparison::Greater => {}
+        }
         let with_across = |lo: f64, hi: f64| {
             let (mut min, mut max) = (region.min, region.max);
             match across {
@@ -537,16 +554,7 @@ pub trait SurfaceEval {
             } else {
                 region.max.component(across)
             };
-            let thickness = region.max.component(across) - region.min.component(across);
-            let reach = larger_exact(
-                width,
-                thickness,
-                "the length of the line and the width of its box across, the region holds both",
-            );
             let far = if up { at + reach } else { at - reach };
-            if same_parameter(at, far) {
-                return Err(NoRegion::Point);
-            }
             let candidate = if up { with_across(at, far) } else { with_across(far, at) };
             let domain = self.domain(candidate).range;
             if domain.is_empty() {
@@ -903,6 +911,11 @@ pub trait SurfaceEval {
 pub enum NoRegion {
     /// The box lies within the parameter resolution in both directions, or it is a line no longer than the parameter
     /// resolution at its place across: a point.
+    ///
+    /// Known limit: the rule is one of the parameter, not of space. A line that is real in space but very short, on a
+    /// surface whose parameter across is large (a u line on a cylinder of a radius above 10⁴ mm at heights about
+    /// 10³ mm, whose length in u lies within the resolution of the height), is a point by it, and its caller gets no
+    /// bounds over a region about it.
     Point,
     /// The line lies outside the domain beyond the parameter resolution, or neither side of it has room in the domain.
     BeyondDomain,

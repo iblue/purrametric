@@ -74,7 +74,7 @@ pub struct Certification {
     /// Intervals proven by the remainder of the cubic Hermite interpolation.
     pub remainder: usize,
     /// Intervals without a proof because the piece does not move on its surface: its points in the parameter plane
-    /// are a point there ([`PieceOnSurface::moves_on`], the precondition of the proof).
+    /// are a point there ([`NoProof::Point`]).
     pub point: usize,
     /// Intervals without a proof because the box of the curve in the parameter plane leaves the domain.
     pub beyond_domain: usize,
@@ -171,8 +171,8 @@ impl Certification {
     /// is positive.
     ///
     /// # Cost
-    /// Per interval the check that the piece moves ([`PieceOnSurface::moves_on`]), two evaluations of the surface for
-    /// the proof and [`CERTIFY_PLACES`] evaluations of both curves and of the surface for the measurement.
+    /// Per interval two evaluations of the surface for the proof (which decides once whether the piece moves) and
+    /// [`CERTIFY_PLACES`] evaluations of both curves and of the surface for the measurement.
     pub fn add_curve(
         &mut self,
         what: &str,
@@ -194,15 +194,11 @@ impl Certification {
                 // A reason of the curves, the same for every interval.
                 Err(reason) => return self.count_without_data(without_data_reason(&reason).to_string()),
             };
-            // The precondition of the proof: a piece that stays a point in the parameter plane has none.
-            if !piece.moves_on(surface) {
-                self.point += 1;
-                continue;
-            }
             let proof = piece.deviation_on(surface);
-            // Measured wherever the surface has points under the piece: proven or not, but not beyond its domain.
+            // Measured wherever the surface has points under the piece: proven or not, but not beyond its domain and
+            // not where the piece stays a point in the parameter plane.
             let (measured, size) = match proof {
-                Err(NoProof::BeyondDomain) => (0.0, 0.0),
+                Err(NoProof::BeyondDomain | NoProof::Point) => (0.0, 0.0),
                 Ok(_) | Err(NoProof::NoBound | NoProof::Joint) => measured(curve, pcurve, surface, (a, b)),
             };
             self.largest_measured = larger_exact(
@@ -252,6 +248,7 @@ impl Certification {
     /// The counter of the intervals without a proof for `reason`.
     fn unproven(&mut self, reason: NoProof) -> &mut usize {
         match reason {
+            NoProof::Point => &mut self.point,
             NoProof::BeyondDomain => &mut self.beyond_domain,
             NoProof::NoBound => &mut self.no_bound,
             NoProof::Joint => &mut self.joint,
