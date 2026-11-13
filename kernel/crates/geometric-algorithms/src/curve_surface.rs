@@ -79,7 +79,7 @@ use pm_numerics::{
 
 use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
-use crate::curve_distance::{foot_motion, is_longer_than, project, samples, with_moving_foot};
+use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
@@ -225,6 +225,13 @@ struct Job<'g> {
     known: &'g [Carrier<'g>],
 }
 
+/// The distance along a rim to which the projections of the probes place a foot held on it: the target of the
+/// projection, `PROJECTION_TARGET`. The general projection seeks a foot on a rim by Newton along the rim to that target
+/// times the speed of the rim on the slope of the squared distance (`side_foot`), and the projection onto a blend surface
+/// the root of that slope over its stations to its accuracy, the same target, times the speed; either leaves the
+/// tangential part of the offset within the target.
+const HELD_FOOT_TARGET: f64 = PROJECTION_TARGET;
+
 /// A side of the surface: that of its normal (above) or the opposite one (below).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Side {
@@ -310,6 +317,12 @@ struct Probe {
     /// the motion w′ of the foot along the rim and the turn n_w of the normal with it. Continuous where the foot leaves
     /// the rim into the range, where the offset lies along the normal and (C − S) · n_w vanishes.
     across_rate: f64,
+    /// How accurate `rate` is where that is coarser than its rounding: at a foot held along a rim |C′| times the
+    /// accuracy of the foot along the rim ([`foot_accuracy`] of [`HELD_FOOT_TARGET`]) over the distance, the error of
+    /// the direction of the offset whose rate it is. Empty at a foot of the surface, whose rate n · C′ does not divide
+    /// by the distance, at a corner, where the foot is exact, and where the nearest point of the rim is no minimum of
+    /// the distance along it that the accuracy of the foot could hold.
+    rate_accuracy: Option<f64>,
     /// The normal of the surface at the foot.
     normal: Vec3,
     /// (u, v) of the foot.
@@ -599,7 +612,7 @@ impl<'g> Job<'g> {
                 Comparison::Within => Place::Beside,
             },
         };
-        let (rate, bend, across, across_rate) = match held {
+        let (rate, bend, across, across_rate, rate_accuracy) = match held {
             None => {
                 let rate = normal.dot(d.at(1));
                 let signed = match place {
@@ -608,7 +621,7 @@ impl<'g> Job<'g> {
                     Place::On { continued } => continued.sign() * distance,
                     Place::Beside => unreachable!("a point lies beside the range only where its foot is held"),
                 };
-                (rate, normal.dot(d.at(2)), signed, rate)
+                (rate, normal.dot(d.at(2)), signed, rate, None)
             }
             Some(held) => {
                 // The distance from the held foot, whose motion does not count to first order: d′ = û · C′; and
@@ -618,20 +631,27 @@ impl<'g> Job<'g> {
                 let fixed = d.at(1).dot(d.at(1)) + offset.dot(d.at(2));
                 // Along the rim the foot moves by w′ and the normal turns by n_w · w′ with it, which the offset along
                 // the normal follows; empty where the normal has no direction (a pole), where the turn is left out.
+                //
+                // The projection places a foot held along a rim to `PROJECTION_TARGET` along it ([`HELD_FOOT_TARGET`]),
+                // so the foot lies within [`foot_accuracy`] of the nearest point of the rim in space, and the direction
+                // of the offset, whose rate is û · C′, within that over the distance: the rate is no more accurate than
+                // |C′| times the accuracy of the foot over the distance. At a corner the foot is exact.
                 let along = |rim: fn(&SurfaceDerivatives) -> (Vec3, Vec3), turned: fn(&OrientedNormal) -> Vec3| {
                     let s = self.surface.derivatives(uv.x, uv.y, 2);
                     let turn = s
                         .oriented_normal(normal)
                         .map_or(0.0, |o| offset.dot(turned(&o)) * foot_motion(d.at(1), offset, rim(&s)));
-                    (with_moving_foot(fixed, d.at(1), offset, rim(&s)), turn)
+                    let accuracy = foot_accuracy(offset, rim(&s), HELD_FOOT_TARGET)
+                        .map(|along| along * d.at(1).length() / distance);
+                    (with_moving_foot(fixed, d.at(1), offset, rim(&s)), turn, accuracy)
                 };
-                let (second, turn) = match held {
-                    Held::Corner => (fixed, 0.0),
+                let (second, turn, accuracy) = match held {
+                    Held::Corner => (fixed, 0.0, None),
                     Held::AlongU => along(|s| (s.at(1, 0), s.at(2, 0)), |o| o.nu),
                     Held::AlongV => along(|s| (s.at(0, 1), s.at(0, 2)), |o| o.nv),
                 };
                 let bend = (second - rate * rate) / distance;
-                (rate, bend, across, normal.dot(d.at(1)) + turn)
+                (rate, bend, across, normal.dot(d.at(1)) + turn, accuracy)
             }
         };
         Probe {
@@ -641,6 +661,7 @@ impl<'g> Job<'g> {
             bend,
             across,
             across_rate,
+            rate_accuracy,
             normal,
             foot: uv,
             held: held.is_some(),
@@ -1763,7 +1784,17 @@ impl<'g> Job<'g> {
     /// where it lies beyond the surface at a foot of the surface, each sought only where the curve does not stay away
     /// between the extremum and the start value ([`Job::stays_away`]). An extremum at a held foot has not crossed (the
     /// curve does not cross the surface beyond its rim), nor one on a side where the gap has none: a touch where it
-    /// lies within the tolerance.
+    /// lies within the tolerance. Where the search meets a rate within its accuracy ([`Probe::rate_accuracy`], at a
+    /// foot held along a rim), the distance is flat there as far as the probes know it, and the search ends: the
+    /// extremum is the best probe of the search (the nearest towards the surface, the farthest away from it), a touch
+    /// where its distance lies within the tolerance.
+    ///
+    /// Decision: the rate at a held foot against its accuracy, not against zero. The foot along the rim is placed to
+    /// the target of the projection, so the direction of the offset is known to that over the distance: where a line
+    /// passes the rim of a blend within 3·10⁻⁶ in a part test, the rate jumped from probe to probe between −3.3·10⁻⁴ and
+    /// +3.1·10⁻³ (the accuracy there 3.4·10⁻³), and the search bisected onto those jumps for some twenty steps down to
+    /// the parameter resolution. Rejected: the target T · |C′| for every search of an extremum, which moved the counters
+    /// of 35 tests and the hashes of 103; at a foot of the surface the rate n · C′ keeps its target.
     ///
     /// Decision: the piercings beside an extremum guarded like a crossing between start values. Where the foot of a
     /// probe is held on the rim of the range, the side jumps with it, and the curve may pass the rim millimetres away
@@ -1793,16 +1824,49 @@ impl<'g> Job<'g> {
         let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
         // Without a side of the gap the distance itself, as the side above counts it.
         let counted = gap.unwrap_or(Side::Above);
+        // The best probe of the search (nearest towards the surface, farthest away from it) and the parameter where
+        // the rate was flat within its accuracy, at which the search ends.
+        let mut best: Option<(f64, Probe)> = None;
+        let mut flat_at: Option<f64> = None;
         let rate = |x: f64| {
-            let (_, rate, bend) = self.probe(x).counted_on(counted);
-            (rate, bend)
+            let p = self.probe(x);
+            let better = best.is_none_or(|(_, q)| {
+                let order = compare_exact(
+                    p.distance,
+                    q.distance,
+                    "distances of the probes of one search, the best of which is kept; on a tie the earlier",
+                );
+                order == if towards { Ordering::Less } else { Ordering::Greater }
+            });
+            if better {
+                best = Some((x, p));
+            }
+            let (_, rate, bend) = p.counted_on(counted);
+            // Where the rate is no more accurate than its accuracy (at a foot held along a rim), within it it is zero
+            // as far as it is known: the distance runs flat there, and the search ends.
+            match p.rate_accuracy.map(|accuracy| classify(rate, accuracy)) {
+                Some(Comparison::Within) => {
+                    flat_at = Some(x);
+                    (0.0, bend)
+                }
+                Some(Comparison::Less | Comparison::Greater) | None => (rate, bend),
+            }
         };
         let ends = [a, b].map(|p| {
             let (_, rate, bend) = p.counted_on(counted);
             (rate, bend)
         });
         let m = Roots::find_in_from(rate, (ta, ends[0]), (tb, ends[1]), 0.0).map_err(|_| fail(ta))?;
-        let extremum = self.probe(m);
+        // Flat within the accuracy of the rate: the extremum is known no closer than that stretch, and the best probe
+        // of the search stands for it; whether it is a touch is decided by its distance. Otherwise the root of the rate.
+        let (m, extremum) = match (flat_at, best) {
+            (Some(flat), Some(kept))
+                if equal_exact(&flat, &m, "the parameter the search ends at is one it evaluated") =>
+            {
+                kept
+            }
+            (Some(_) | None, _) => (m, self.probe(m)),
+        };
         let crossed = match (extremum.place, gap) {
             // On the surface within the target: the curve touches it there.
             (Place::On { .. }, _) => {
@@ -4374,6 +4438,55 @@ mod tests {
         assert_eq!(approach_sides(&[beside, below]), vec![Some(Side::Below); 2]);
         assert!(matches!(on.place, Place::On { .. }), "{on:?}");
         assert_eq!(approach_sides(&[on, beside]), vec![Some(Side::Above); 2]);
+    }
+
+    #[test]
+    fn a_line_passing_the_rim_of_a_blend_within_the_tolerance_touches_it_without_bisecting_the_noise_of_its_rate() {
+        // The rim blend over v ≥ −0.5, and a line along u in its tangent plane at (1.25, −0.5), 3·10⁻⁶ beyond the rim
+        // v = −0.5, nearest to it between two start values: there the foot is held on the rim, placed along it by the
+        // stations of the blend to the target of the projection, and the rate of the distance is known only to |C′|
+        // times that over the distance, 3.3·10⁻³. A search of its root to the parameter resolution (the search with
+        // the target zero, as before) bisects onto that noise; the general way ends where the rate is flat within its
+        // accuracy and takes the best probe: the same touch (within its zone, within the tolerance) for fewer
+        // projections in the whole intersection than that search alone takes.
+        use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+        const BESIDE: f64 = 3e-6;
+        const NEAREST: f64 = 0.5123;
+        let blend = crate::surface_test_support::rim_blend();
+        let (u, rim) = (1.25, -0.5);
+        let uv = Box2::new(Vec2::new(0.5, rim), Vec2::new(2.0, PI));
+        let d = blend.derivatives(u, rim, 1);
+        let along = d.at(1, 0).normalized().expect("a speed in u");
+        let beyond = -d.at(0, 1).normalized().expect("a speed in v");
+        let passing = line(blend.eval(u, rim) + beyond * BESIDE - along * NEAREST, along);
+        let (points, cost) = points_and_cost(&passing, &blend, (0.0, 1.0), uv);
+        // The search with the target zero over the gap of start values about the nearest place.
+        let job = job(&passing, &blend, (0.0, 1.0), uv);
+        let ts = distance_samples(&passing.spans(0.0, 1.0));
+        let k = ts.iter().position(|&t| t > NEAREST).expect("a start value beyond");
+        let (ta, tb) = (ts[k - 1], ts[k]);
+        let (a, b) = (job.probe(ta), job.probe(tb));
+        assert_eq!((a.place, b.place), (Place::Above, Place::Above));
+        let rate = |p: &Probe| {
+            let (_, rate, bend) = p.counted_on(Side::Above);
+            (rate, bend)
+        };
+        let (zero, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            Roots::find_in_from(|x| rate(&job.probe(x)), (ta, rate(&a)), (tb, rate(&b)), 0.0).expect("converges")
+        });
+        let bisected = record.expect("recorded").counters.get(Counter::Projections);
+        let at_zero = job.probe(zero);
+        let accuracy = at_zero.rate_accuracy.expect("held along the rim");
+        assert!(at_zero.held && accuracy > 1e-3, "{at_zero:?}");
+        assert_eq!(points.len(), 1, "{points:?}");
+        let (t, contact) = points[0];
+        assert_eq!(contact, Contact::Tangential);
+        assert!((t - zero).abs() < TOUCH_ZONE, "{t} against {zero}");
+        assert!(job.probe(t).distance <= TOL, "{:?}", job.probe(t));
+        assert!(
+            cost[1] < bisected,
+            "{cost:?} against {bisected} projections of the search alone"
+        );
     }
 
     #[test]

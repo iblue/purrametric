@@ -787,6 +787,32 @@ pub(crate) fn foot_motion(velocity: Vec3, offset: Vec3, foot: (Vec3, Vec3)) -> f
     }
 }
 
+/// How far in space the foot on a curve B of a point A may lie from the nearest point of B near it, where the slope of
+/// the squared distance at the foot is within `target` · |B′| of zero (the foot lies within `target` of the nearest
+/// point along B, as the projection places it): with `offset` A − B and `foot` (B′, B″) at the foot, the slope
+/// (A − B) · B′ moves by −(B′ · B′ − (A − B) · B″) per unit of the parameter of B, so the foot lies within
+/// `target` · |B′| / (B′ · B′ − (A − B) · B″) of the nearest point in the parameter and `target` · |B′|² / (B′ · B′ −
+/// (A − B) · B″) in space, to first order. Empty where the denominator is not positive beyond its resolution
+/// ([`convexity`]): there the nearest point is no minimum of the distance along B that the bound could hold.
+///
+/// # Preconditions
+/// `target` ≥ 0.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn foot_accuracy(offset: Vec3, (tangent, acceleration): (Vec3, Vec3), target: f64) -> Option<f64> {
+    assert!(
+        compare_exact(target, 0.0, "a target as given, checked as the precondition") != Ordering::Less,
+        "the target of a foot is not negative, got {target}"
+    );
+    let speed = tangent.dot(tangent);
+    let denominator = speed - offset.dot(acceleration);
+    match convexity(denominator, acceleration) {
+        Comparison::Greater => Some(target * speed / denominator),
+        Comparison::Less | Comparison::Within => None,
+    }
+}
+
 /// The coupling A′ · B′ and the denominator B′ · B′ − (A − B) · B″ of the motion of the foot ([`foot_motion`]),
 /// empty where the denominator is not positive beyond its resolution ([`convexity`]).
 fn foot_coupling(velocity: Vec3, offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> Option<(f64, f64)> {
@@ -1037,6 +1063,25 @@ mod tests {
             }
             assert_eq!(spans.whole().union(b), *spans.whole());
         }
+    }
+
+    #[test]
+    fn the_accuracy_of_a_foot_is_the_target_on_a_line_and_follows_the_curvature_of_a_circle() {
+        // A point at the distance 2 from a line: the slope of the squared distance moves by |B′|² per unit, so the
+        // foot is as accurate in space as its target. Outside a circle of radius 3 (B′ of length 3, B″ of length 3
+        // towards the centre) the slope moves faster, 9 · (1 + 2 / 3), and the foot is more accurate, target · 3 / 5;
+        // inside at the centre the slope does not move, and nothing bounds the foot.
+        const TARGET: f64 = 1e-8;
+        let up = Vec3::new(0.0, 2.0, 0.0);
+        let on_line = foot_accuracy(up, (Vec3::X, Vec3::ZERO), TARGET).expect("a minimum");
+        assert!((on_line - TARGET).abs() <= 1e-24, "{on_line}");
+        let (tangent, inwards) = (Vec3::new(0.0, 3.0, 0.0), Vec3::new(-3.0, 0.0, 0.0));
+        let outside = foot_accuracy(Vec3::new(2.0, 0.0, 0.0), (tangent, inwards), TARGET).expect("a minimum");
+        assert!((outside - TARGET * 3.0 / 5.0).abs() <= 1e-24, "{outside}");
+        assert_eq!(
+            foot_accuracy(Vec3::new(-3.0, 0.0, 0.0), (tangent, inwards), TARGET),
+            None
+        );
     }
 
     #[test]
