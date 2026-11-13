@@ -226,10 +226,10 @@ struct Job<'g> {
 }
 
 /// The distance along a rim to which the projections of the probes place a foot held on it: the target of the
-/// projection, `PROJECTION_TARGET`. The general projection seeks a foot on a rim by Newton along the rim to that target
-/// times the speed of the rim on the slope of the squared distance (`side_foot`), and the projection onto a blend surface
-/// the root of that slope over its stations to its accuracy, the same target, times the speed; either leaves the
-/// tangential part of the offset within the target.
+/// projection, `PROJECTION_TARGET`. The general projection seeks a foot on a rim by Newton along the rim to that
+/// target times the speed of the rim on the slope of the squared distance (`side_foot`), and the projection onto a
+/// blend surface the root of that slope over its stations to its accuracy, the same target, times the speed; either
+/// leaves the tangential part of the offset within the target.
 const HELD_FOOT_TARGET: f64 = PROJECTION_TARGET;
 
 /// A side of the surface: that of its normal (above) or the opposite one (below).
@@ -366,7 +366,11 @@ impl Probe {
     /// distance counted on `side`, whatever its place. Both ends of the gap of such a search lie on `side` or beside
     /// the range, and beyond the rim the curve does not cross the surface: counted so, the function is continuous
     /// across a stretch of held feet, where the offset along the normal may change its sign or lie at the bound of
-    /// the target. It joins the signed distance where the foot leaves the rim on `side`.
+    /// the target. It joins the signed distance where the foot leaves the rim on `side`. It jumps where the curve
+    /// enters the range on the side opposite to `side` within the gap, from the distance counted on `side` to the
+    /// signed distance of the other sign: a geometric event (the curve passes the rim and comes onto the other side
+    /// of the surface between two start values that lie on `side` or beside the range), rare, where the search of the
+    /// extremum may close in on the jump instead of an extremum.
     ///
     /// # Cost
     /// O(1).
@@ -1790,6 +1794,14 @@ impl<'g> Job<'g> {
     /// # Errors
     /// Those of [`Roots::find_in_from`].
     fn crossing(&self, (ta, a): (f64, &Probe), (tb, b): (f64, &Probe)) -> Result<f64, SolveError> {
+        assert!(
+            compare_exact(
+                ta,
+                tb,
+                "the ends of a bracket of the root search, ordered by the caller"
+            ) == Ordering::Less,
+            "a crossing is sought between ascending parameters, got {ta} and {tb}"
+        );
         for (t, p) in [(ta, a), (tb, b)] {
             match classify(p.across, PROJECTION_TARGET) {
                 Comparison::Within => return Ok(t),
@@ -1825,10 +1837,10 @@ impl<'g> Job<'g> {
     ///
     /// Decision: the rate at a held foot against its accuracy, not against zero. The foot along the rim is placed to
     /// the target of the projection, so the direction of the offset is known to that over the distance: where a line
-    /// passes the rim of a blend within 3·10⁻⁶ in a part test, the rate jumped from probe to probe between −3.3·10⁻⁴ and
-    /// +3.1·10⁻³ (the accuracy there 3.4·10⁻³), and the search bisected onto those jumps for some twenty steps down to
-    /// the parameter resolution. Rejected: the target T · |C′| for every search of an extremum, which moved the counters
-    /// of 35 tests and the hashes of 103; at a foot of the surface the rate n · C′ keeps its target.
+    /// passes the rim of a blend within 3·10⁻⁶ in a part test, the rate jumped from probe to probe between −3.3·10⁻⁴
+    /// and +3.1·10⁻³ (the accuracy there 3.4·10⁻³), and the search bisected onto those jumps for some twenty steps down
+    /// to the parameter resolution. Rejected: the target T · |C′| for every search of an extremum, which moved the
+    /// counters of 35 tests and the hashes of 103; at a foot of the surface the rate n · C′ keeps its target.
     ///
     /// Decision: the piercings beside an extremum guarded like a crossing between start values. Where the foot of a
     /// probe is held on the rim of the range, the side jumps with it, and the curve may pass the rim millimetres away
@@ -1892,7 +1904,8 @@ impl<'g> Job<'g> {
         });
         let m = Roots::find_in_from(rate, (ta, ends[0]), (tb, ends[1]), 0.0).map_err(|_| fail(ta))?;
         // Flat within the accuracy of the rate: the extremum is known no closer than that stretch, and the best probe
-        // of the search stands for it; whether it is a touch is decided by its distance. Otherwise the root of the rate.
+        // of the search stands for it; whether it is a touch is decided by its distance. Otherwise the root of the
+        // rate.
         let (m, extremum) = match (flat_at, best) {
             (Some(flat), Some(kept))
                 if equal_exact(&flat, &m, "the parameter the search ends at is one it evaluated") =>
