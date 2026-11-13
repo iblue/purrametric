@@ -13,14 +13,12 @@ use std::sync::Arc;
 use pm_numerics::{
     ANGULAR_RESOLUTION, BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, Range, SolveError,
     Transform, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_with_tolerance, cos, floored_tolerance,
-    larger_exact, largest_exact, sin, smaller_exact, smallest_exact,
+    larger_exact, largest_exact, part_bounds, sin, smaller_exact, smallest_exact,
 };
 use pm_trace::{Module, Trace, TraceValue};
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
-use crate::blend_trace::{
-    DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points, drawn_stations,
-};
+use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::cone::Cone;
@@ -1823,7 +1821,7 @@ impl Blended {
     /// section at stations along it. Only the folding draws it ([`Blended::facing_decided`]), so in closed form.
     fn drawn_band(&self, t0: f64, t1: f64) -> Vec<Arc<dyn TraceValue>> {
         let (v0, v1) = self.contact_places();
-        let along = || drawn_stations(t0, t1, DRAWN_CHORDS);
+        let along = || part_bounds(t0, t1, DRAWN_CHORDS);
         let mut values = vec![drawn_line(
             "centre.path",
             along().map(|u| self.folded_centre_at(u)).collect(),
@@ -1832,7 +1830,7 @@ impl Blended {
             let contact = along().map(|u| self.folded_contact_at(side, u)).collect();
             values.push(drawn_line("contact", contact));
         }
-        for u in drawn_stations(t0, t1, DRAWN_STATIONS) {
+        for u in part_bounds(t0, t1, DRAWN_STATIONS) {
             values.push(drawn_curve("ball", &self.cross_curve(u), v0, v1));
         }
         values

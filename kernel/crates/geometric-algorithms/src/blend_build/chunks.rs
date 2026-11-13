@@ -8,10 +8,10 @@ use std::sync::Arc;
 
 use pm_geometry::{
     BlendStart, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit, SectionPoint,
-    SectionSolution, SplineEnds, drawn_arc, drawn_line, drawn_stations,
+    SectionSolution, SplineEnds, drawn_arc, drawn_line,
 };
 use pm_numerics::{
-    Comparison, SolveError, VectorSpace, compare_exact, compare_parameters, larger_exact, largest_exact,
+    Comparison, SolveError, VectorSpace, compare_exact, compare_parameters, larger_exact, largest_exact, part_bounds,
     same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Trace, TraceValue};
@@ -341,7 +341,7 @@ impl Build<'_> {
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
     /// fitted arc between them at stations along the range.
     fn drawn_fit(&self, spline: &Pieces<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
-        let along = || drawn_stations(self.definition.t0(), self.definition.t1(), DRAWN_CHORDS).map(|u| spline.eval(u));
+        let along = || part_bounds(self.definition.t0(), self.definition.t1(), DRAWN_CHORDS).map(|u| spline.eval(u));
         let carried = |p: &SectionPoint, side: usize| {
             let place = if side == 0 { p.left } else { p.right };
             self.definition.support_position(side, place)
@@ -351,7 +351,7 @@ impl Build<'_> {
             drawn_line("contact", along().map(|p| carried(&p, 0)).collect()),
             drawn_line("contact", along().map(|p| carried(&p, 1)).collect()),
         ];
-        for p in drawn_stations(self.definition.t0(), self.definition.t1(), DRAWN_STATIONS).map(|u| spline.eval(u)) {
+        for p in part_bounds(self.definition.t0(), self.definition.t1(), DRAWN_STATIONS).map(|u| spline.eval(u)) {
             let circle = self.definition.section_circle(&p);
             let (v0, v1) = (
                 circle.nearest_place(carried(&p, 0)),

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pm_numerics::{TracedPoints, TracedPolyline, Vec3, cos, sin};
+use pm_numerics::{TracedPoints, TracedPolyline, Vec3, cos, part_bounds, sin};
 use pm_trace::{Tagged, TraceValue};
 
 use crate::curve::Curve;
@@ -16,17 +16,6 @@ pub const DRAWN_CHORDS: usize = 48;
 /// The places along a blend at which a step draws its ball: enough to see it roll, few enough to see the supports
 /// between them.
 pub const DRAWN_STATIONS: usize = 8;
-
-/// `count + 1` parameters from `a` to `b` at equal steps, both ends included, for a drawing.
-///
-/// # Preconditions
-/// `count` ≥ 1.
-///
-/// # Cost
-/// O(1) per station; no allocation.
-pub fn drawn_stations(a: f64, b: f64, count: usize) -> impl Iterator<Item = f64> {
-    (0..=count).map(move |i| a + (b - a) * i as f64 / count as f64)
-}
 
 /// A value with its role, as a line through `points`.
 ///
@@ -53,7 +42,7 @@ pub fn drawn_curve(role: &'static str, curve: &Curve, t0: f64, t1: f64) -> Arc<d
     // Only where the curve is defined: a range that reaches beyond the data of an intersection (the window of a blend
     // beyond its edge) draws the part on the data; a drawing never evaluates beyond them.
     let points = match curve.domain(t0, t1).range {
-        Some(r) => drawn_stations(r.lo(), r.hi(), DRAWN_CHORDS)
+        Some(r) => part_bounds(r.lo(), r.hi(), DRAWN_CHORDS)
             .map(|t| curve.eval(t))
             .collect(),
         None => Vec::new(),
@@ -67,7 +56,7 @@ pub fn drawn_curve(role: &'static str, curve: &Curve, t0: f64, t1: f64) -> Arc<d
 /// [`DRAWN_CHORDS`] + 1 sines and cosines.
 pub fn drawn_arc(role: &'static str, centre: Vec3, x: Vec3, y: Vec3, v0: f64, v1: f64) -> Arc<dyn TraceValue> {
     let at = |v: f64| centre + x * cos(v) + y * sin(v);
-    drawn_line(role, drawn_stations(v0, v1, DRAWN_CHORDS).map(at).collect())
+    drawn_line(role, part_bounds(v0, v1, DRAWN_CHORDS).map(at).collect())
 }
 
 #[cfg(test)]
@@ -95,14 +84,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stations_of_a_drawing_reach_from_end_to_end_at_equal_steps() {
-        let stations: Vec<f64> = drawn_stations(1.0, 3.0, 4).collect();
-        assert_eq!(stations, vec![1.0, 1.5, 2.0, 2.5, 3.0]);
-        // One step: the two ends.
-        assert_eq!(drawn_stations(-1.0, 1.0, 1).collect::<Vec<_>>(), vec![-1.0, 1.0]);
-    }
-
-    #[test]
     fn a_line_and_points_carry_their_role_and_points() {
         let points = vec![Vec3::ZERO, Vec3::X, Vec3::Y];
         let line = drawn_line("path", points.clone());
@@ -123,7 +104,7 @@ mod tests {
         // A quarter of the unit circle about (1, 0, 0) in the xy plane, against the line through its points.
         let centre = Vec3::new(1.0, 0.0, 0.0);
         let arc = drawn_arc("ball", centre, Vec3::X, Vec3::Y, 0.0, std::f64::consts::FRAC_PI_2);
-        let points = drawn_stations(0.0, std::f64::consts::FRAC_PI_2, DRAWN_CHORDS)
+        let points = part_bounds(0.0, std::f64::consts::FRAC_PI_2, DRAWN_CHORDS)
             .map(|v| centre + Vec3::X * cos(v) + Vec3::Y * sin(v))
             .collect();
         assert_eq!(arc.describe(), drawn_line("ball", points).describe());
