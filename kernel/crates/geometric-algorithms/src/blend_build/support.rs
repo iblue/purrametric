@@ -1,11 +1,10 @@
 //! The supports of a blend evaluated for its system: point, unit normal and their derivatives up to the second order,
 //! on a surface or on a curve.
 
-use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
 use pm_geometry::{BlendSupport, CurveEval, CurveSupport, Surface, SurfaceDerivatives, SurfaceEval};
-use pm_numerics::{Vec2, Vec3, compare_exact};
+use pm_numerics::{Vec2, Vec3};
 
 use super::Build;
 
@@ -44,38 +43,16 @@ impl SupportPoint {
     /// The support at (u, v) from its derivatives `d` (at least of the second order), with the sign that orients
     /// N = S_u × S_v like the normal of the surface and |N|.
     fn of(surface: &Surface, u: f64, v: f64, d: &SurfaceDerivatives) -> Option<(SupportPoint, f64, f64)> {
-        let (su, sv) = (d.at(1, 0), d.at(0, 1));
-        let big = su.cross(sv);
-        let length = big.length();
-        // As for every normalization, only a length of exactly zero leaves no direction.
-        if compare_exact(length, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
-            return None;
-        }
-        let normal = surface.normal(u, v);
-        let sign = match compare_exact(
-            normal.dot(big),
-            0.0,
-            "the normal of the surface is parallel to N, so the product is ± its length, not zero",
-        ) {
-            Ordering::Less => -1.0,
-            Ordering::Equal | Ordering::Greater => 1.0,
-        };
-        let n = big * (sign / length);
-        let derive = |dn: Vec3| {
-            let dn = dn * sign;
-            (dn - n * n.dot(dn)) * (1.0 / length)
-        };
-        let nu = derive(d.at(2, 0).cross(sv) + su.cross(d.at(1, 1)));
-        let nv = derive(d.at(1, 1).cross(sv) + su.cross(d.at(0, 2)));
+        let oriented = d.oriented_normal(surface.normal(u, v))?;
         let point = SupportPoint {
             point: d.at(0, 0),
-            normal: n,
-            su,
-            sv,
-            nu,
-            nv,
+            normal: oriented.n,
+            su: d.at(1, 0),
+            sv: d.at(0, 1),
+            nu: oriented.nu,
+            nv: oriented.nv,
         };
-        Some((point, sign, length))
+        Some((point, oriented.sign, oriented.length))
     }
 
     /// The support by a curve at (s, φ) with its second derivatives: S_φ and everything derived from it vanish.

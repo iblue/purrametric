@@ -135,7 +135,8 @@ pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chai
 pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use cylinder::Cylinder;
 pub use derivatives::{
-    CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,
+    CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, OrientedNormal, PCurveDerivatives,
+    SurfaceDerivatives,
 };
 pub use domain::{CurveDomain, Domain, DomainLimit, ParameterAxis, SEARCH_WINDOW_SPANS, SurfaceSide};
 pub use ellipse::Ellipse;

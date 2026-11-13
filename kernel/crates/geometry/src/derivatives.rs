@@ -103,6 +103,51 @@ impl SurfaceDerivatives {
         self.at(1, 0).cross(self.at(0, 1)).normalized()
     }
 
+    /// The unit normal oriented like `normal` (the normal the surface gives at the point, ±N / |N| with N = S_u × S_v)
+    /// and its derivatives along the parameter lines by Weingarten's rule, n_w = (N_w − n (n · N_w)) / |N| with
+    /// N_u = S_uu × S_v + S_u × S_uv and N_v = S_uv × S_v + S_u × S_vv, each with the sign that orients N; empty where
+    /// N vanishes (a pole), where no direction is left.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2; `normal` is parallel to N where N does not vanish.
+    ///
+    /// # Cost
+    /// Five cross products and two normalizations, no allocation.
+    pub fn oriented_normal(&self, normal: Vec3) -> Option<OrientedNormal> {
+        assert!(
+            self.order >= 2,
+            "the derivatives of the normal need the order 2, got {}",
+            self.order
+        );
+        let (su, sv) = (self.at(1, 0), self.at(0, 1));
+        let big = su.cross(sv);
+        let length = big.length();
+        // As for every normalization, only a length of exactly zero leaves no direction.
+        if compare_exact(length, 0.0, "a length, not negative, whose zero alone has no direction") == Ordering::Equal {
+            return None;
+        }
+        let sign = match compare_exact(
+            normal.dot(big),
+            0.0,
+            "the normal of the surface is parallel to N, so the product is ± its length, not zero",
+        ) {
+            Ordering::Less => -1.0,
+            Ordering::Equal | Ordering::Greater => 1.0,
+        };
+        let n = big * (sign / length);
+        let derive = |dn: Vec3| {
+            let dn = dn * sign;
+            (dn - n * n.dot(dn)) * (1.0 / length)
+        };
+        Some(OrientedNormal {
+            n,
+            nu: derive(self.at(2, 0).cross(sv) + su.cross(self.at(1, 1))),
+            nv: derive(self.at(1, 1).cross(sv) + su.cross(self.at(0, 2))),
+            sign,
+            length,
+        })
+    }
+
     /// The first and second fundamental form for the normal of [`SurfaceDerivatives::normal`]; empty where it is.
     ///
     /// # Preconditions
@@ -205,6 +250,28 @@ impl SurfaceDerivatives {
         }
         line
     }
+}
+
+/// The unit normal of a surface at a point with its derivatives along the parameter lines
+/// ([`SurfaceDerivatives::oriented_normal`]).
+///
+/// Invariant: `n` = `sign` · (S_u × S_v) / `length` with `length` > 0 and `sign` ±1; `nu` and `nv` are orthogonal to
+/// `n`. Established by [`SurfaceDerivatives::oriented_normal`].
+///
+/// # Cost
+/// 80 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrientedNormal {
+    /// The unit normal.
+    pub n: Vec3,
+    /// ∂n / ∂u.
+    pub nu: Vec3,
+    /// ∂n / ∂v.
+    pub nv: Vec3,
+    /// The sign that orients S_u × S_v like the normal: −1 or +1.
+    pub sign: f64,
+    /// |S_u × S_v|.
+    pub length: f64,
 }
 
 /// The first fundamental form (e, f, g) and the second (l, m, n) of a surface at a point.
@@ -488,6 +555,31 @@ mod tests {
             assert_eq!(slot(i, j), index);
         }
         assert_eq!(DERIVATIVE_SLOTS, order.len());
+    }
+
+    #[test]
+    fn the_derivatives_of_the_normal_of_a_sphere_point_turn_it_by_the_curvature_and_follow_its_orientation() {
+        // The sphere of radius 2 at the equator, as below, with S_uv = 0: n = (1, 0, 0) moves with the point, so
+        // n_u = S_u / 2 and n_v = S_v / 2; with the normal turned inwards, n and both derivatives turn with it. At a
+        // pole, where S_u vanishes, nothing.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(0, 0, Vec3::new(2.0, 0.0, 0.0));
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 0.0, 2.0));
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(0, 2, Vec3::new(-2.0, 0.0, 0.0));
+        let out = d.oriented_normal(Vec3::X).expect("a regular point");
+        assert_eq!(
+            (out.n, out.nu, out.nv),
+            (Vec3::X, Vec3::new(0.0, 1.0, 0.0), Vec3::new(0.0, 0.0, 1.0))
+        );
+        assert_eq!((out.sign, out.length), (1.0, 4.0));
+        let inwards = d.oriented_normal(-Vec3::X).expect("a regular point");
+        assert_eq!((inwards.n, inwards.nu, inwards.nv), (-out.n, -out.nu, -out.nv));
+        assert_eq!(inwards.sign, -1.0);
+        let mut pole = d;
+        pole.set(1, 0, Vec3::ZERO);
+        assert_eq!(pole.oriented_normal(Vec3::X), None);
     }
 
     #[test]

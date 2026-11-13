@@ -767,14 +767,33 @@ pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
 ///
 /// # Cost
 /// O(1).
-pub(crate) fn with_moving_foot(fixed: f64, velocity: Vec3, offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> f64 {
+pub(crate) fn with_moving_foot(fixed: f64, velocity: Vec3, offset: Vec3, foot: (Vec3, Vec3)) -> f64 {
+    match foot_coupling(velocity, offset, foot) {
+        Some((coupling, denominator)) => fixed - coupling * coupling / denominator,
+        None => fixed,
+    }
+}
+
+/// The motion s′ = (A′ · B′) / (B′ · B′ − (A − B) · B″) of the foot on a curve B of a moving point A (see
+/// [`with_moving_foot`]), with `velocity` A′, `offset` A − B and `foot` (B′, B″) at the foot; zero where the
+/// denominator is not positive beyond its resolution, as there.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn foot_motion(velocity: Vec3, offset: Vec3, foot: (Vec3, Vec3)) -> f64 {
+    match foot_coupling(velocity, offset, foot) {
+        Some((coupling, denominator)) => coupling / denominator,
+        None => 0.0,
+    }
+}
+
+/// The coupling A′ · B′ and the denominator B′ · B′ − (A − B) · B″ of the motion of the foot ([`foot_motion`]),
+/// empty where the denominator is not positive beyond its resolution ([`convexity`]).
+fn foot_coupling(velocity: Vec3, offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> Option<(f64, f64)> {
     let denominator = tangent.dot(tangent) - offset.dot(acceleration);
     match convexity(denominator, acceleration) {
-        Comparison::Greater => {
-            let coupling = velocity.dot(tangent);
-            fixed - coupling * coupling / denominator
-        }
-        Comparison::Less | Comparison::Within => fixed,
+        Comparison::Greater => Some((velocity.dot(tangent), denominator)),
+        Comparison::Less | Comparison::Within => None,
     }
 }
 

@@ -273,8 +273,8 @@ pub fn first_of_least(values: &[f64], tol: f64) -> usize {
 /// stretch takes the approach; no other sample does. A flat stretch with slopes of one side about it is no extremum
 /// (g passes through it monotonely, a crossing at a small angle where it changes its sign), one with slopes away from
 /// zero on both sides a farthest place, and one beside a sample of g within its tolerance leaves the approach to that
-/// sample, a zero of g itself. The rule of the sides is that of [`crate::Lipschitz::isolate`]: a value within its
-/// tolerance has no side.
+/// sample, a zero of g itself, whatever the slope there. The rule of the sides is that of
+/// [`crate::Lipschitz::isolate`]: a value within its tolerance has no side, and its slope is not asked.
 ///
 /// Decision: the stretch judged by the slopes about it, not each flat sample alone. Where the samples lie close
 /// together (refined where something turns), the lever is short and a slope of some size is flat over it; alone it
@@ -284,10 +284,12 @@ pub fn first_of_least(values: &[f64], tol: f64) -> usize {
 /// Per sample whether it takes a nearest approach.
 ///
 /// # Preconditions
-/// `at` ascends and has as many entries as `sides`; `slope_side` follows the contract above.
+/// `at` ascends (not strictly) and has as many entries as `sides`; `slope_side` follows the contract above. It is
+/// called only for samples whose side is not `Within`.
 ///
 /// # Cost
-/// O(n) for n samples, two calls of `slope_side` per sample at most, one allocation.
+/// O(n) for n samples, two calls of `slope_side` per sample at most, two allocations (the flat samples and the
+/// result).
 ///
 /// # Examples
 /// ```
@@ -308,7 +310,11 @@ pub fn nearest_approaches(
 ) -> Vec<bool> {
     let n = at.len();
     assert_eq!(sides.len(), n, "a side of g per sample");
-    let gap = |i: usize, j: usize| (at[j] - at[i]).abs();
+    assert!(
+        at.windows(2).all(|w| w[0] <= w[1]),
+        "the parameters of the samples ascend, got {at:?}"
+    );
+    let gap = |i: usize, j: usize| at[j] - at[i];
     let flat: Vec<bool> = (0..n)
         .map(|i| {
             // The shorter of the gaps beside the sample; a single sample has none, and its slope says nothing over one.
@@ -320,18 +326,30 @@ pub fn nearest_approaches(
                 (None, Some(j)) => gap(i, j),
                 (None, None) => 0.0,
             };
-            match (sides[i], slope_side(i, lever)) {
-                (Comparison::Less | Comparison::Greater, Comparison::Within) => true,
-                (Comparison::Within, _) | (_, Comparison::Less | Comparison::Greater) => false,
+            match sides[i] {
+                Comparison::Within => false,
+                Comparison::Less | Comparison::Greater => match slope_side(i, lever) {
+                    Comparison::Within => true,
+                    Comparison::Less | Comparison::Greater => false,
+                },
             }
         })
         .collect();
-    // The slope beside a stretch on the side `want`, or no neighbour there (an end of the samples).
-    let leads = |slope: Option<Comparison>, want: Comparison| match slope {
+    // Whether the sample `h` beside a stretch, over its gap `lever` to the stretch, leads into it with a slope on the
+    // side `want`; no neighbour there (an end of the samples) leads from either side. A neighbour of g within its
+    // tolerance takes the approach itself, a zero of g, whatever its slope.
+    let leads = |h: Option<usize>, lever: f64, want: Comparison| match h {
         None => true,
-        Some(s @ (Comparison::Less | Comparison::Greater)) => s == want,
-        // Only a sample of g within its tolerance can have a slope within it beside a stretch: the approach is its.
-        Some(Comparison::Within) => false,
+        Some(h) => match sides[h] {
+            Comparison::Within => false,
+            Comparison::Less | Comparison::Greater => match slope_side(h, lever) {
+                s @ (Comparison::Less | Comparison::Greater) => s == want,
+                // A neighbour off zero whose slope is within its tolerance over its gap to the stretch is flat over
+                // its shorter gap too and belongs to the stretch; a contract of `slope_side` that breaks this gives no
+                // approach.
+                Comparison::Within => false,
+            },
+        },
     };
     let mut takes = vec![false; n];
     let mut p = 0;
@@ -344,10 +362,12 @@ pub fn nearest_approaches(
         while q + 1 < n && flat[q + 1] {
             q += 1;
         }
-        let before = p.checked_sub(1).map(|h| slope_side(h, gap(h, p)));
-        let after = (q + 1 < n).then(|| slope_side(q + 1, gap(q, q + 1)));
+        let before = p.checked_sub(1);
+        let after = (q + 1 < n).then_some(q + 1);
+        let lever_before = before.map_or(0.0, |h| gap(h, p));
+        let lever_after = after.map_or(0.0, |j| gap(q, j));
         for (i, t) in takes.iter_mut().enumerate().take(q + 1).skip(p) {
-            *t = leads(before, sides[i].reverse()) && leads(after, sides[i]);
+            *t = leads(before, lever_before, sides[i].reverse()) && leads(after, lever_after, sides[i]);
         }
         p = q + 1;
     }
@@ -816,6 +836,25 @@ mod nearest_approach_tests {
         assert_eq!(approaches(&at, |t| 0.5 - t * t, |t| -2.0 * t), vec![false; 3]);
         // A single sample has no gap: flat, and its own approach.
         assert_eq!(approaches(&[0.0], |_| 0.5, |_| 3.0), vec![true]);
+    }
+
+    #[test]
+    fn a_stretch_beside_a_zero_of_g_leaves_the_approach_to_it_whatever_the_slope_there() {
+        // g = −t + 7t² − 7t³ + 2t⁴ at 0, 1, 2: zero at 0 and falling there (g′ = −1), flat at 1 (g = 1, g′ = 0) and
+        // rising at 2 (g′ = 7). The slopes about the flat sample are those of an approach, but the first sample lies
+        // on zero: the place is its, and the flat sample takes nothing (it is a maximum of g). Lifted off zero by a
+        // half, the same slopes make the flat sample an approach.
+        let at = [0.0, 1.0, 2.0];
+        let g = |t: f64| t * (-1.0 + t * (7.0 + t * (-7.0 + 2.0 * t)));
+        let slope = |t: f64| -1.0 + t * (14.0 + t * (-21.0 + 8.0 * t));
+        assert_eq!(approaches(&at, g, slope), vec![false; 3]);
+        assert_eq!(approaches(&at, |t| g(t) + 0.5, slope), vec![false, true, false]);
+    }
+
+    #[test]
+    #[should_panic(expected = "ascend")]
+    fn samples_that_do_not_ascend_are_a_bug() {
+        approaches(&[0.0, 2.0, 1.0], |t| t + 1.0, |_| 1.0);
     }
 
     #[test]
