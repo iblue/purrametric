@@ -20,6 +20,11 @@ pub enum SolveError {
     Singular,
     /// The start is not a point the caller holds ([`Newton::solve_held`]): no iterate is taken from it.
     Unheld,
+    /// The solution lies beyond the bounds of [`Newton`]: at the last iterate every unknown whose step leaves the box
+    /// is held on its bound, and the equations of the others are below the target there. No failure to converge: on
+    /// the gradient of a squared distance the iterate is the nearest point within the bounds, e.g. the foot of a point
+    /// on the rim of a region whose nearest point of the surface lies beyond it.
+    Beyond,
 }
 
 /// Most steps of each phase of Gauss-Newton: of restoring, and of sliding towards the anchor.
@@ -119,8 +124,9 @@ impl Newton {
     /// 1 ≤ N ≤ [`SMALL_SYSTEM`]; `lower` ≤ `start` ≤ `upper` componentwise; `target` > 0.
     ///
     /// # Errors
-    /// [`SolveError::Singular`] if the Jacobian is singular at an iterate; [`SolveError::NotConverged`] after
-    /// [`NEWTON_MAX_STEPS`] steps or when no shrunk step improves.
+    /// [`SolveError::Singular`] if the Jacobian is singular at an iterate; [`SolveError::Beyond`] where the solve ends
+    /// held on bounds beyond which the solution lies, the other equations solved; [`SolveError::NotConverged`] after
+    /// [`NEWTON_MAX_STEPS`] steps or when no shrunk step improves otherwise.
     ///
     /// # Cost
     /// One evaluation of `f` per step and per shrinking, O(N³) per step, no allocation; none beyond the iterate where
@@ -428,9 +434,33 @@ impl Newton {
         if norm < target {
             return Ok(x);
         }
+        if held_beyond(&x, &value, jacobian, (&lower, &upper), target) {
+            return Err(SolveError::Beyond);
+        }
         Trace::count(Counter::NotConverged, 1);
         Err(SolveError::NotConverged)
     }
+}
+
+/// True if the iterate `x` of [`Newton`] with the values `value` and the Jacobian `jacobian` there is held beyond the
+/// box (`lower`, `upper`): some unknown lies on a bound and its Newton step leaves the box across it, and the equations
+/// of the unknowns not so held are below `target`. The rule of the iteration, which holds such an unknown on its bound.
+///
+/// # Cost
+/// One small solve, O(N³), no evaluation, no allocation.
+fn held_beyond<const N: usize>(
+    x: &[f64; N],
+    value: &[f64; N],
+    jacobian: [[f64; N]; N],
+    (lower, upper): (&[f64; N], &[f64; N]),
+    target: f64,
+) -> bool {
+    let Some(step) = solve_small(jacobian, value.map(|v| -v)) else {
+        return false;
+    };
+    let held: [bool; N] =
+        std::array::from_fn(|i| (x[i] == upper[i] && step[i] > 0.0) || (x[i] == lower[i] && step[i] < 0.0));
+    held.iter().any(|&h| h) && (0..N).all(|i| held[i] || value[i].abs() < target)
 }
 
 /// Solves the small system a·x = b by Gaussian elimination with partial pivoting, on the stack. Empty if a pivot is
@@ -829,7 +859,7 @@ mod tests {
 
     #[test]
     fn newton_shortens_steps_to_the_bounds() {
-        // The root 3 lies outside [0, 2]: the iterates stay in the box, and the solver does not converge.
+        // The root 3 lies outside [0, 2]: the iterates stay in the box, and the solve ends held on the bound 2.
         let mut seen = Vec::new();
         let result = Newton::solve(
             |x: &[f64; 1]| {
@@ -841,7 +871,7 @@ mod tests {
             [2.0],
             1e-12,
         );
-        assert_eq!(result, Err(SolveError::NotConverged));
+        assert_eq!(result, Err(SolveError::Beyond));
         assert!(seen.iter().all(|&x| (0.0..=2.0).contains(&x)));
         assert!(seen.contains(&2.0));
     }
@@ -890,12 +920,10 @@ mod tests {
         };
         let (general, _) = solve(1.0);
         let (held, evaluations) = solve(2.0);
-        assert_eq!(
-            (general, held),
-            (Err(SolveError::NotConverged), Err(SolveError::NotConverged))
-        );
+        assert_eq!((general, held), (Err(SolveError::Beyond), Err(SolveError::Beyond)));
         assert_eq!(evaluations, 1);
-        // Held in one unknown only, the other still moves, and the solve runs on as before.
+        // Held in one unknown only, the other still moves, and the solve runs on as before: its step does not lower the
+        // largest residual, that of the held unknown, and the solve ends without the other equation solved, a failure.
         let partly = Newton::solve(
             |x: &[f64; 2]| ([x[0] - 3.0, x[1] - 1.0], [[1.0, 0.0], [0.0, 1.0]]),
             [2.0, 0.0],
@@ -904,6 +932,23 @@ mod tests {
             1e-12,
         );
         assert_eq!(partly, Err(SolveError::NotConverged));
+    }
+
+    #[test]
+    fn newton_beyond_its_bounds_is_no_failure_to_converge_and_is_counted_as_none() {
+        // The gradient of (x − 3)² + (y − 1)² over [0, 2]²: the nearest point within the box is (2, 1), held in x. From
+        // a start with y solved, the solve ends there beyond the bounds and counts no NotConverged. From a start with y
+        // off, the step in y does not lower the largest residual, that of x held on its bound, and the solve ends with
+        // y unsolved: a failure to converge, counted.
+        let gradient = |x: &[f64; 2]| ([2.0 * (x[0] - 3.0), 2.0 * (x[1] - 1.0)], [[2.0, 0.0], [0.0, 2.0]]);
+        let solve = |start: [f64; 2]| {
+            let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                Newton::solve(gradient, start, [0.0, 0.0], [2.0, 2.0], 1e-12)
+            });
+            (result, record.expect("recorded").counters.get(Counter::NotConverged))
+        };
+        assert_eq!(solve([0.5, 1.0]), (Err(SolveError::Beyond), 0));
+        assert_eq!(solve([0.5, 0.0]), (Err(SolveError::NotConverged), 1));
     }
 
     #[test]

@@ -3047,8 +3047,9 @@ fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Me
 /// so that every foot sought at its tip started on that end. Rejected: the box of the face, see [`foot`].
 ///
 /// # Errors
-/// Those of [`Surface::foot`]; [`SolveError::NotConverged`] also where the foot lies beyond such an end, on which
-/// Newton stops: the surface has no point nearer to `p` there than those it has data for.
+/// Those of [`Surface::foot`]; [`SolveError::Beyond`] where the foot lies beyond such an end, on which Newton stops
+/// (or [`SolveError::NotConverged`] where it stops there before it has converged along the end): the surface has no
+/// point nearer to `p` there than those it has data for.
 ///
 /// # Cost
 /// That of [`Surface::foot`], and O(1) for its region.
@@ -3327,7 +3328,7 @@ mod tests {
         let p = round.eval(10.0, near.y) + Vec3::X * 5.0;
         assert_eq!(
             surface_foot(&round, quality, p, near),
-            Err(SolveError::NotConverged),
+            Err(SolveError::Beyond),
             "no foot within the data"
         );
         let held = foot(&round, quality, p, near);

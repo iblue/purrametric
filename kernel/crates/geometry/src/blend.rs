@@ -2799,9 +2799,10 @@ impl Blended {
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent
     /// at `near_u` or at an iterate, and with [`SolveError::NotConverged`] if Newton does not converge from `near_u` to
     /// a foot, e.g. at a point nearer to the centre of curvature of the edge than to the edge, or from a start so far
-    /// off that it finds the farthest point of a closed edge; [`SectionThroughError::Ends`] with the reason where the
-    /// foot lies beyond an end of the course of the edge within the grown range (beyond the end of its data where the
-    /// surface holds no continuation, or where the continuation ends).
+    /// off that it finds the farthest point of a closed edge, and with [`SolveError::Beyond`] where Newton ends held on
+    /// an end of the course, beyond which the foot lies (a point beyond the grown range); [`SectionThroughError::Ends`]
+    /// with the reason where the foot lies beyond an end of the course of the edge within the grown range (beyond the
+    /// end of its data where the surface holds no continuation, or where the continuation ends).
     ///
     /// # Cost
     /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge, and where the foot lies beyond

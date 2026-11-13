@@ -5032,7 +5032,7 @@ mod tests {
         );
         assert_eq!(
             continued.section_through(branch.eval(12.0), 0.5),
-            Err(SectionThroughError::Solve(pm_numerics::SolveError::NotConverged))
+            Err(SectionThroughError::Solve(pm_numerics::SolveError::Beyond))
         );
     }
 

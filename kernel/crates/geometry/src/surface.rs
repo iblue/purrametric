@@ -906,7 +906,8 @@ impl Surface {
     ///
     /// # Errors
     /// Only where Newton runs: [`SolveError::Singular`] where both derivatives vanish at the start (no scale to measure
-    /// along) or the Hessian is singular; [`SolveError::NotConverged`] if Newton does not converge.
+    /// along) or the Hessian is singular; [`SolveError::Beyond`] where the nearest point lies beyond `region` and Newton
+    /// ends on its rim, held there and converged along it; [`SolveError::NotConverged`] if Newton does not converge.
     ///
     /// # Cost
     /// On an analytic surface one closed form (an arc tangent or two, no evaluation of the surface). Where Newton runs,
