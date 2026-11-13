@@ -20,6 +20,10 @@ use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
 
 pub mod blend_fixtures;
 
+/// The tolerances of a folded blend that the tests of the build check against, not part of the API of the kernel:
+/// where a centre or a contact point lies on the axis of the edge, and the margin of the range of a chord.
+pub use crate::blend::{CHORD_RANGE_MARGIN, ON_AXIS};
+
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;
 

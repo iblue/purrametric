@@ -136,8 +136,9 @@ impl PartialEq for CurveSupport {
 /// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
 /// surface (u = s, v = φ). The point does not depend on φ: its derivatives by φ vanish and are not held.
 ///
-/// Invariant: the values of [`CurveSupport::at`] at one (s, φ), which alone makes it; `normal` is a unit vector.
-pub struct CurvePoint {
+/// A record of values, with no invariant of its own as its fields are open: as [`CurveSupport::at`] makes it, the
+/// values at one (s, φ), `normal` a unit vector; a value built otherwise is not one the build reads.
+pub struct CurveSupportPoint {
     /// The point C(s) of the curve.
     pub point: Vec3,
     /// The unit normal n(s, φ) = cos φ · N(s) + sin φ · B(s).
@@ -362,7 +363,7 @@ impl CurveSupport {
     ///
     /// # Cost
     /// The derivatives of the curve up to the third order; the pieces of a continuation up to s where it is continued.
-    pub fn at(&self, s: f64, phi: f64) -> CurvePoint {
+    pub fn at(&self, s: f64, phi: f64) -> CurveSupportPoint {
         let d = self.holding(s).0.derivatives(s, 3);
         let (c1, c2, c3) = (d.at(1), d.at(2), d.at(3));
         let t = Moving::unit(c1, c2, c3);
@@ -378,7 +379,7 @@ impl CurveSupport {
         let b2 = t.second.cross(n.value) + t.first.cross(n.first) * 2.0 + t.value.cross(n.second);
         let (sin, cos) = sin_cos(phi);
         let normal = n.value * cos + b * sin;
-        CurvePoint {
+        CurveSupportPoint {
             point: d.at(0),
             normal,
             su: c1,

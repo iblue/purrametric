@@ -463,8 +463,9 @@ pub fn rim_of_a_bore() -> CurveSupport {
     rim_of_a_bore_over(0.0..2.0 * PI)
 }
 
-/// [`rim_of_a_bore`] for a blend over `range`.
-pub fn rim_of_a_bore_over(range: std::ops::Range<f64>) -> CurveSupport {
+/// [`rim_of_a_bore`] for a blend over `range`. Visible to this crate alone, whose tests are its only callers besides
+/// [`rim_of_a_bore`], which the feature compiles as well.
+pub(crate) fn rim_of_a_bore_over(range: std::ops::Range<f64>) -> CurveSupport {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
     CurveSupport::new(
         Curve::Circle(Circle::new(frame, 19.0)),

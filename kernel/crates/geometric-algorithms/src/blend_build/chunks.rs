@@ -199,9 +199,10 @@ impl Build<'_> {
     /// stalls that long (see the constant).
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`pm_geometry::FIT_MAX_SPANS`] spans would be needed, the halving brings
-    /// two nodes within the parameter resolution or stalls at a span (see above); the error of an exact cross section
-    /// or of its derivatives where they fail; [`SolveError::Singular`] where the system of the spline has no solution.
+    /// [`SolveError::NotConverged`] if more than [`pm_geometry::FIT_MAX_SPANS`] spans would be needed, the halving
+    /// brings two nodes within the parameter resolution or stalls at a span (see above); the error of an exact cross
+    /// section or of its derivatives where they fail; [`SolveError::Singular`] where the system of the spline has no
+    /// solution.
     ///
     /// # Cost
     /// Per node an exact cross section with its second order (a third derivative of both supports), per span and round

@@ -1,5 +1,7 @@
 //! The check of the layers: every crate of the kernel depends only on the crates `kernel/layers.toml` allows it,
-//! which are the crates below it. A layer only knows the layers below it, never one above.
+//! which are the crates below it. A layer only knows the layers below it, never one above. And the helpers of the
+//! tests that a crate shares with the tests above it (the feature `test-support`) reach no build of the kernel: only
+//! dev-dependencies turn the feature on.
 //!
 //! The crate has no code of its own, only the test, so that `cargo test --workspace` runs it with every other test.
 
@@ -19,6 +21,12 @@ mod tests {
 
     /// The sections of a manifest that list dependencies, at the top level and under `[target.'…']`.
     const SECTIONS: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
+
+    /// The feature of a crate that compiles its helpers of the tests for the tests of the crates above it.
+    const TEST_SUPPORT: &str = "test-support";
+
+    /// The sections of a manifest whose dependencies reach a build of the kernel, not only its tests.
+    const BUILD_SECTIONS: [&str; 2] = ["dependencies", "build-dependencies"];
 
     fn kernel() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -86,6 +94,42 @@ mod tests {
             .collect()
     }
 
+    /// Where `manifest` turns on [`TEST_SUPPORT`] for a build, not only for its tests: a dependency of a section of
+    /// [`BUILD_SECTIONS`] (at the top level or under a target) that names the feature, or a feature of the crate's own
+    /// that enables it on a dependency (`dep/test-support`, `dep?/test-support`). Each as the text of a violation.
+    fn test_support_outside_dev(manifest: &Table) -> Vec<String> {
+        let mut tables: Vec<&Table> = BUILD_SECTIONS
+            .iter()
+            .filter_map(|s| manifest.get(*s)?.as_table())
+            .collect();
+        if let Some(targets) = manifest.get("target").and_then(Value::as_table) {
+            for target in targets.values().filter_map(Value::as_table) {
+                tables.extend(BUILD_SECTIONS.iter().filter_map(|s| target.get(*s)?.as_table()));
+            }
+        }
+        let names = |value: &Value| {
+            value
+                .get("features")
+                .and_then(Value::as_array)
+                .is_some_and(|f| f.iter().any(|f| f.as_str() == Some(TEST_SUPPORT)))
+        };
+        let mut found: Vec<String> = tables
+            .into_iter()
+            .flat_map(|t| t.iter())
+            .filter(|(_, value)| names(value))
+            .map(|(key, _)| format!("the dependency {key} turns on {TEST_SUPPORT} outside the dev-dependencies"))
+            .collect();
+        if let Some(features) = manifest.get("features").and_then(Value::as_table) {
+            for (feature, enables) in features {
+                let enabled = enables.as_array().into_iter().flatten().filter_map(Value::as_str);
+                for e in enabled.filter(|e| e.rsplit('/').next() == Some(TEST_SUPPORT) && e.contains('/')) {
+                    found.push(format!("the feature {feature} turns on {e}"));
+                }
+            }
+        }
+        found
+    }
+
     #[test]
     fn every_crate_depends_only_on_the_crates_below_it() {
         let layers = layers();
@@ -105,6 +149,11 @@ mod tests {
                     "crate {name} must be the package {PREFIX}{name}, not {package:?}"
                 ));
             }
+            violations.extend(
+                test_support_outside_dev(&manifest)
+                    .into_iter()
+                    .map(|v| format!("crate {name}: {v}")),
+            );
             for dependency in kernel_dependencies(&manifest) {
                 if !allowed.contains(&dependency) {
                     violations.push(format!(
@@ -158,5 +207,34 @@ mod tests {
         .expect("a valid manifest");
         let expected: BTreeSet<String> = ["a", "b", "c"].iter().map(|s| s.to_string()).collect();
         assert_eq!(kernel_dependencies(&manifest), expected);
+    }
+
+    #[test]
+    fn the_helpers_of_the_tests_are_turned_on_only_for_the_tests() {
+        // Allowed under the dev-dependencies; found in every other place a build would compile them.
+        let manifest: Table = r#"
+            [dependencies]
+            pm-a = { path = "../a", features = ["test-support"] }
+            pm-b = { path = "../b" }
+            [dev-dependencies]
+            pm-c = { path = "../c", features = ["test-support"] }
+            [target.'cfg(unix)'.build-dependencies]
+            pm-d = { path = "../d", features = ["test-support"] }
+            [features]
+            checks = ["pm-b/test-support"]
+            optional = ["pm-b?/test-support", "other"]
+            own = ["test-support-of-something"]
+        "#
+        .parse()
+        .expect("a valid manifest");
+        assert_eq!(
+            test_support_outside_dev(&manifest),
+            vec![
+                "the dependency pm-a turns on test-support outside the dev-dependencies".to_string(),
+                "the dependency pm-d turns on test-support outside the dev-dependencies".to_string(),
+                "the feature checks turns on pm-b/test-support".to_string(),
+                "the feature optional turns on pm-b?/test-support".to_string(),
+            ]
+        );
     }
 }

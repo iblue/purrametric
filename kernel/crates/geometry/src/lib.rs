@@ -116,8 +116,8 @@ pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
 pub use blend::{
-    BandApex, BlendSection, BlendSupport, Blended, CHORD_RANGE_MARGIN, ContactCurve, ContactPoint, Law,
-    MIN_CHORD_WIDTH, NormalSide, ON_AXIS, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
+    BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, MIN_CHORD_WIDTH, NormalSide,
+    Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
@@ -132,7 +132,7 @@ pub use circle2::Circle2;
 pub use cone::Cone;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chains};
-pub use curve_support::{CurvePoint, CurveSupport};
+pub use curve_support::{CurveSupport, CurveSupportPoint};
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,

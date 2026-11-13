@@ -9,7 +9,7 @@ use pm_numerics::*;
 
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{R, chamfer, rim_of_a_bore, rod, section, support};
-use pm_geometry::test_support::plane;
+use pm_geometry::test_support::{CHORD_RANGE_MARGIN, ON_AXIS, plane};
 
 /// [`Blended::beyond_section`] with the centre and the contact point of its cross section.
 fn beyond(blended: &Blended, x: Vec3, u: f64) -> f64 {
