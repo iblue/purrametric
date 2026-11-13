@@ -905,11 +905,12 @@ pub enum NoRegion {
 /// coordinate ([`SurfaceEval::derivative_enclosures`]).
 ///
 /// Invariant: every range holds its coordinate of the derivative at every point of the region (at a jump of the
-/// fourth order its values from both sides), each operation of its computation rounded outward; where a range is
-/// centred on a value evaluated at a point of the region (a curve of a loft, a guided loft or a sweep in the centred
-/// form, [`Range::centred_coordinates`]), that value is taken as exact: the error of its evaluation, some units in the
-/// last place, is not added. No derivative of the third order jumps in the region. Established by the types that
-/// compute them.
+/// fourth order its values from both sides; on a line of the rim of the region across which a third derivative
+/// jumps, its values from inside the region), each operation of its computation rounded outward; where a range is
+/// centred on a value evaluated at a point of the region (the derivatives of a curve the surface is built on, in the
+/// centred form, [`Range::centred_coordinates`]), that value is taken as exact: the error of its evaluation, some
+/// units in the last place, is not added. No derivative of the third order jumps in the region. Established by the
+/// types that compute them.
 ///
 /// # Cost
 /// 14 derivatives of three ranges, 672 bytes, `Copy`.

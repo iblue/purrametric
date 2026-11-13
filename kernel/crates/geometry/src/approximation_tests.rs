@@ -7,7 +7,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 use std::time::Instant;
 
-use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3};
+use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3, parameter_resolution_at};
 
 use crate::test_support::{
     check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_derivative_enclosures,
@@ -299,6 +299,9 @@ fn the_higher_bounds_of_every_type_hold_their_derivatives() {
 /// The inner node of the weights of [`loft`], where their third derivatives jump.
 const LOFT_NODE: f64 = 1.0;
 
+/// The range of u of the regions about the node of [`loft`]: inside its sections.
+const ALONG_THE_SECTIONS: (f64, f64) = (0.1, 0.3);
+
 /// How far the regions beside the node of [`loft`] reach from it, and how far they end before it or start after it.
 const ABOUT_THE_NODE: (f64, f64) = (0.3, 0.01);
 
@@ -307,7 +310,7 @@ fn a_loft_has_no_enclosures_across_a_node_of_its_weights_and_has_them_beside_it(
     // Across the node the third derivatives of the weights and with them ∂v³ S may jump: no enclosures (the contract
     // of `derivative_enclosures`); on either side they hold the derivatives.
     let l = loft();
-    let (u0, u1) = (0.1, 0.3);
+    let (u0, u1) = ALONG_THE_SECTIONS;
     let (reach, beside) = ABOUT_THE_NODE;
     assert_eq!(
         l.derivative_enclosures(region(u0, u1, LOFT_NODE - reach, LOFT_NODE + reach)),
@@ -319,6 +322,57 @@ fn a_loft_has_no_enclosures_across_a_node_of_its_weights_and_has_them_beside_it(
     ] {
         check_derivative_enclosures(&l, region(u0, u1, v0, v1), 4);
     }
+}
+
+/// The step from the node of [`loft`] at which ∂v³ S is evaluated on either side of it.
+const ONE_SIDE_STEP: f64 = 1e-9;
+
+/// How far a value of ∂v³ S one step beside the node may lie outside its enclosure: the step times a bound of ∂v⁴ S
+/// of the loft (some 10²), with room.
+const ONE_SIDE_SLACK: f64 = 1e-6;
+
+/// How many parameter resolutions beyond the node of [`loft`] a region ends that reaches across it by a hair.
+const A_HAIR_BEYOND: f64 = 4.0;
+
+#[test]
+fn a_loft_has_enclosures_up_to_its_node_and_none_a_hair_beyond_it() {
+    // A region that ends on the node lies on one piece of the weights; one that ends beyond the parameter resolution
+    // past it reaches across it; within the resolution the piece beyond is a sliver and no span. On the node the
+    // enclosures hold ∂v³ S from inside the region: the region before it its value from before, the one after it
+    // its value from after, which differ there (the difference quotients of the general check would straddle it).
+    let l = loft();
+    let (u0, u1) = ALONG_THE_SECTIONS;
+    let (reach, _) = ABOUT_THE_NODE;
+    let third = |v: f64| l.derivatives(u0, v, 3).at(0, 3);
+    let (before, after) = (third(LOFT_NODE - ONE_SIDE_STEP), third(LOFT_NODE + ONE_SIDE_STEP));
+    for (v0, v1, value, other) in [
+        (LOFT_NODE - reach, LOFT_NODE, before, after),
+        (LOFT_NODE, LOFT_NODE + reach, after, before),
+    ] {
+        let e = l
+            .derivative_enclosures(region(u0, u1, v0, v1))
+            .expect("one piece of the weights");
+        let holds = |x: Vec3| (0..3).all(|k| e.at(0, 3)[k].distance_to(x.component(k)) <= ONE_SIDE_SLACK);
+        assert!(
+            holds(value) && !holds(other),
+            "[{v0}, {v1}]: {:?} for {value:?}, not {other:?}",
+            e.at(0, 3)
+        );
+    }
+    let hair = A_HAIR_BEYOND * parameter_resolution_at(LOFT_NODE);
+    assert_eq!(
+        l.derivative_enclosures(region(u0, u1, LOFT_NODE - reach, LOFT_NODE + hair)),
+        None
+    );
+    assert_eq!(
+        l.derivative_enclosures(region(u0, u1, LOFT_NODE - hair, LOFT_NODE + reach)),
+        None
+    );
+    let within = parameter_resolution_at(LOFT_NODE) / A_HAIR_BEYOND;
+    assert!(
+        l.derivative_enclosures(region(u0, u1, LOFT_NODE - reach, LOFT_NODE + within))
+            .is_some()
+    );
 }
 
 #[test]

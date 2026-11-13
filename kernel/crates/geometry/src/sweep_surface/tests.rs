@@ -656,6 +656,56 @@ fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_spine_
     }
 }
 
+/// The knot of the NURBS profile of the test of a sweep across a knot of its profile, where its third derivative
+/// jumps.
+const PROFILE_KNOT: f64 = 0.5;
+
+/// The range of v of the regions of the test of a sweep across a knot of its profile: about the place of the profile.
+const ALONG_THE_SPINE: (f64, f64) = (0.4, 0.6);
+
+/// A cubic profile with a simple knot at [`PROFILE_KNOT`] in the normal plane of the line spine at `at`: an S whose
+/// third derivative jumps there.
+fn knotted_profile(at: f64) -> Curve {
+    let spine = line_spine();
+    let p = spine.eval(at);
+    let across = spine
+        .derivative(at)
+        .cross(Vec3::Z)
+        .normalized()
+        .expect("the line spine is horizontal");
+    let knots =
+        KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, PROFILE_KNOT, 1.0, 1.0, 1.0, 1.0], false).expect("valid knots");
+    let points = [(0.0, 0.3), (0.2, 0.5), (0.4, -0.1), (0.6, 0.4), (0.8, 0.1)]
+        .map(|(a, z)| p + across * a + Vec3::Z * z)
+        .to_vec();
+    Curve::Nurbs(Arc::new(
+        NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+    ))
+}
+
+#[test]
+fn a_sweep_has_no_enclosures_across_a_jump_of_the_third_derivative_of_its_profile_and_has_them_beside_it() {
+    // The profile enters ∂uⁱ S through its derivatives: across its knot ∂u³ S may jump, so the enclosures are empty
+    // (the contract of `derivative_enclosures`); on either side of the knot they hold the derivatives.
+    let at = ALONG_THE_SPINE.0;
+    let profile = knotted_profile(at);
+    let (v0, v1) = ALONG_THE_SPINE;
+    for twist in [Twist::Rate(0.0), Twist::Rate(0.6)] {
+        let s = SweepSurface::new(profile.clone(), line_spine(), Vec3::Z, at, twist);
+        let across = Box2::new(
+            Vec2::new(PROFILE_KNOT - ABOUT_THE_KNOT, v0),
+            Vec2::new(PROFILE_KNOT + ABOUT_THE_KNOT, v1),
+        );
+        assert_eq!(s.derivative_enclosures(across), None, "{s}");
+        for (u0, u1) in [
+            (PROFILE_KNOT - ABOUT_THE_KNOT, PROFILE_KNOT - BESIDE_THE_KNOT),
+            (PROFILE_KNOT + BESIDE_THE_KNOT, PROFILE_KNOT + ABOUT_THE_KNOT),
+        ] {
+            check_derivative_enclosures(&s, Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)), 4);
+        }
+    }
+}
+
 #[test]
 fn the_enclosures_of_the_derivatives_hold_them_by_sign_and_shrink_with_the_region() {
     // Every sweep of the tests and the twisted ring: the enclosures hold the derivatives over a region and its
