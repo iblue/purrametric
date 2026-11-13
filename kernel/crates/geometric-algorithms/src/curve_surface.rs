@@ -344,6 +344,23 @@ impl Probe {
         }
     }
 
+    /// How the curve leaves the surface at the probe, for its contact ([`contact_of`]): on its side, or beside the
+    /// range.
+    ///
+    /// # Preconditions
+    /// The point does not lie on the surface.
+    ///
+    /// # Cost
+    /// O(1).
+    fn leaving(&self) -> Leaving {
+        match self.place {
+            Place::Below => Leaving::Side(Side::Below),
+            Place::Above => Leaving::Side(Side::Above),
+            Place::Beside => Leaving::Beside,
+            Place::On { .. } => panic!("a point leaves the surface only off it, at {self:?}"),
+        }
+    }
+
     /// The distance at the probe signed for a search of an extremum on the side `side` of the surface, with its rate
     /// and bend: at a foot of the surface the signed distance (positive on the side of the normal); at a held foot the
     /// distance counted on `side`, whatever its place. Both ends of the gap of such a search lie on `side` or beside
@@ -1704,7 +1721,12 @@ impl<'g> Job<'g> {
                 (Place::Below | Place::Above | Place::Beside, _) => {
                     if takes[i] && classify(probes[i].distance, self.tol) == Comparison::Within {
                         // The extremum on the start value itself; one beside it is found by the search in its gap.
-                        add(ts[i], Some(Contact::Tangential));
+                        // Its contact by the rule of [`contact_of`] at the neighbouring start values, the shortcut of
+                        // following the curve from it ([`Job::contact`]): they lie off the surface (a neighbour on it
+                        // takes the approach itself), and at an end of the run the start value stands for its side.
+                        let leaving = |h: Option<usize>| h.map_or_else(|| probes[i].leaving(), |h| probes[h].leaving());
+                        let contact = contact_of([leaving(i.checked_sub(1)), leaving((i + 1 < n).then_some(i + 1))]);
+                        add(ts[i], Some(contact));
                     }
                 }
             }
@@ -1794,10 +1816,12 @@ impl<'g> Job<'g> {
     /// where it lies beyond the surface at a foot of the surface, each sought only where the curve does not stay away
     /// between the extremum and the start value ([`Job::stays_away`]). An extremum at a held foot has not crossed (the
     /// curve does not cross the surface beyond its rim), nor one on a side where the gap has none: a touch where it
-    /// lies within the tolerance. Where the search meets a rate within its accuracy ([`Probe::rate_accuracy`], at a
-    /// foot held along a rim), the distance is flat there as far as the probes know it, and the search ends: the
-    /// extremum is the best probe of the search (the nearest towards the surface, the farthest away from it), a touch
-    /// where its distance lies within the tolerance.
+    /// lies within the tolerance. The contact of a touch follows the rule of [`contact_of`]: at the ends of a gap with
+    /// a side, which the curve leaves the extremum towards; by [`Job::contact`] where the gap has none, whose
+    /// neighbours beyond it may lie on opposite sides. Where the search meets a rate within its accuracy
+    /// ([`Probe::rate_accuracy`], at a foot held along a rim), the distance is flat there as far as the probes know
+    /// it, and the search ends: the extremum is the best probe of the search (the nearest towards the surface, the
+    /// farthest away from it), a touch where its distance lies within the tolerance.
     ///
     /// Decision: the rate at a held foot against its accuracy, not against zero. The foot along the rim is placed to
     /// the target of the projection, so the direction of the offset is known to that over the distance: where a line
@@ -1877,11 +1901,16 @@ impl<'g> Job<'g> {
             }
             (Some(_) | None, _) => (m, self.probe(m)),
         };
+        // The contact of a touch at the extremum. With a side of the gap, the curve leaves the extremum towards ends
+        // on that side or beside the range without crossing between: the rule of [`contact_of`] at the ends of the
+        // gap, the shortcut of following the curve from the extremum ([`Job::contact`]), a touch. Without a side both
+        // ends lie beside the range, and the start values beyond them may lie on opposite sides: followed.
+        let touch = gap.map(|_| contact_of([a.leaving(), b.leaving()]));
         let crossed = match (extremum.place, gap) {
             // On the surface within the target: the curve touches it there.
             (Place::On { .. }, _) => {
                 if towards {
-                    add(m, Some(Contact::Tangential));
+                    add(m, touch);
                 }
                 return Ok(());
             }
@@ -1891,7 +1920,7 @@ impl<'g> Job<'g> {
         };
         if !crossed {
             if towards && classify(extremum.distance, self.tol) == Comparison::Within {
-                add(m, Some(Contact::Tangential));
+                add(m, touch);
             }
             return Ok(());
         }
@@ -2013,18 +2042,23 @@ impl<'g> Job<'g> {
     }
 
     /// The contact at a point t of the curve on the surface (its foot at `foot`): the curve followed from it to each
-    /// side until it lies [`CONTACT_PROBE_FACTOR`] tolerances from the surface, along its whole extension. Touching if
-    /// it lies on the same side both times, otherwise piercing; also piercing if one side never leaves within the
-    /// model space or the curve ends first, e.g. a line of a surface at the pole it starts from, with no point before
-    /// it, and if it leaves beside the range of the probes, with no side ([`Place::Beside`]). A step where a point of
-    /// the surface near the last foot lies nearer than that ([`Job::nearer_than`]) has not left, and needs no probe.
+    /// side until it lies [`CONTACT_PROBE_FACTOR`] tolerances from the surface, along its whole extension, and how it
+    /// left there judged by [`contact_of`]: on a side of the surface, beside the range of the probes with no side
+    /// ([`Place::Beside`]), or not at all, where it never leaves within the model space or the curve ends first (e.g. a
+    /// line of a surface at the pole it starts from, with no point before it), or where it stands still at t. A step
+    /// where a point of the surface near the last foot lies nearer than that ([`Job::nearer_than`]) has not left, and
+    /// needs no probe.
+    ///
+    /// # Cost
+    /// About log₂(model space / tolerance) steps to each side at most, usually a few: per step a few evaluations of the
+    /// surface where the curve stays near it, otherwise a probe.
     fn contact(&self, t: f64, foot: Vec2) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.curve.derivative(t).length();
         if compare_exact(speed, 0.0, "a speed, divided by where it is not zero") == Ordering::Equal {
-            return Contact::Transversal;
+            return contact_of([Leaving::Stays, Leaving::Stays]);
         }
-        let mut sides: [Option<Side>; 2] = [None, None];
+        let mut sides = [Leaving::Stays; 2];
         for (side, ahead) in sides.iter_mut().zip([false, true]) {
             let direction = if ahead { 1.0 } else { -1.0 };
             let mut step = self.tol / speed;
@@ -2052,19 +2086,13 @@ impl<'g> Job<'g> {
                 let p = self.probe(x);
                 near = p.foot;
                 if has_left(p.distance, probe) {
-                    // Beside the range the curve has left without a side.
-                    *side = p.side();
+                    *side = p.leaving();
                     break;
                 }
                 step *= PROBE_GROWTH;
             }
         }
-        // The sides where the curve left by at least the probe distance, empty where it never left or left beside the
-        // range: a touch only where both are the same side.
-        match sides {
-            [Some(before), Some(after)] if before == after => Contact::Tangential,
-            [Some(_), Some(_)] | [None, _] | [_, None] => Contact::Transversal,
-        }
+        contact_of(sides)
     }
 
     /// The whole range as a section of the general way, if the curve lies on the surface (see the module): within
@@ -2633,6 +2661,39 @@ fn approach_sides(probes: &[Probe]) -> Vec<Option<Side>> {
         i = j + 1;
     }
     sides
+}
+
+/// How the curve leaves the surface to one side of a point on it, as [`Job::contact`] follows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Leaving {
+    /// On a side of the surface.
+    Side(Side),
+    /// Beside the range of the probes, in the tangent plane beyond its rim, with no side ([`Place::Beside`]).
+    Beside,
+    /// Not at all: the curve never leaves within the model space, ends first, or stands still at the point.
+    Stays,
+}
+
+/// The contact of a point of the curve on the surface from how the curve leaves it before and after the point
+/// (`[before, after]`): piercing where it leaves on opposite sides, touching where it leaves on the same side or beside
+/// the range on one side or both, and piercing where it does not leave to one side (the convention for a curve that
+/// ends on the surface or lies on it to the end of the model space).
+///
+/// Decision: beside the range is no side the curve passes to. A curve that leaves beside the rim, in the tangent plane
+/// beyond it, has not gone over to the other side of the surface: the rim belongs to an edge, and the face beyond it
+/// counts a passage there. So the rule gives at the rim what it gives for the same curve inside the range, where it
+/// leaves on the side it came from. Before, leaving beside the range was piercing, while the searches of an extremum
+/// beside the rim took a touch there: the same curve passing the rim in its tangent plane pierced within the target of
+/// the projection and touched beyond it.
+///
+/// # Cost
+/// O(1).
+fn contact_of(leaving: [Leaving; 2]) -> Contact {
+    match leaving {
+        [Leaving::Side(before), Leaving::Side(after)] if before != after => Contact::Transversal,
+        [Leaving::Side(_) | Leaving::Beside, Leaving::Side(_) | Leaving::Beside] => Contact::Tangential,
+        [Leaving::Stays, _] | [_, Leaving::Stays] => Contact::Transversal,
+    }
 }
 
 /// True if the curve has left the surface at a point at the distance `distance`: at least `probe` from it, the
@@ -4342,6 +4403,10 @@ mod tests {
                 let (t, contact) = points[0];
                 assert_eq!(contact, Contact::Tangential, "{away} {z}: {points:?}");
                 assert!(t.abs() < TOUCH_ZONE, "{away} {z}: {points:?}");
+                // The shortcut against the general case: followed from the touch, the curve leaves on the side of its
+                // centre both times.
+                let j = job(&c, &patch, (-PI, PI), uv);
+                assert_eq!(j.contact(t, j.probe(t).foot), contact, "{away} {z}");
             }
             for (x, z) in [(-1.25, 0.0), (-0.5, away)] {
                 let (points, _) = points_and_cost(&circle(x, z, away), &patch, (-PI, PI), uv);
@@ -4371,28 +4436,120 @@ mod tests {
     }
 
     #[test]
-    fn a_curve_that_leaves_a_point_on_the_rim_beside_the_range_pierces_there() {
+    fn a_curve_that_leaves_a_point_on_the_rim_beside_the_range_touches_there_as_it_does_inside() {
         // The special case against the general one: inside the flat patch, at x = ½, a curve that leaves its plane
         // above it on both sides touches it. On the rim u = 0 the same curve leaves above for t > 0 but beside the
         // range for t < 0, where it runs on in the plane of the patch (or rises from it by |t|³, far less than its
-        // distance |t| from the rim): no side there, and it pierces.
+        // distance |t| from the rim): no side there, and it has not gone over to the other side: a touch, as inside.
         let patch = flat_patch();
         let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
         let inside = lifted_cubic(0.5, true);
         let job_inside = job(&inside, &patch, (-1.0, 1.0), unit);
-        assert_eq!(job_inside.contact(0.0, Vec2::new(0.5, 0.5)), Contact::Tangential);
+        let general = job_inside.contact(0.0, Vec2::new(0.5, 0.5));
+        assert_eq!(general, Contact::Tangential);
         for lifted in [false, true] {
             let on_rim = lifted_cubic(0.0, lifted);
             let job_rim = job(&on_rim, &patch, (-1.0, 1.0), unit);
             // Where it has left by the probe distance of the contact.
             let left = -CONTACT_PROBE_FACTOR * TOL;
             assert_eq!(job_rim.probe(left).place, Place::Beside, "{lifted}");
-            assert_eq!(
-                job_rim.contact(0.0, Vec2::new(0.0, 0.5)),
-                Contact::Transversal,
-                "{lifted}"
-            );
+            assert_eq!(job_rim.contact(0.0, Vec2::new(0.0, 0.5)), general, "{lifted}");
         }
+    }
+
+    #[test]
+    fn the_contact_pierces_only_where_the_curve_leaves_on_opposite_sides_or_does_not_leave() {
+        // Every arm of the rule: opposite sides pierce; the same side, a side and beside the range, or beside it on
+        // both sides touch (beside the rim the curve has not gone over to the other side); not leaving to one side
+        // pierces, whatever the other.
+        use Contact::{Tangential, Transversal};
+        let (below, above) = (Leaving::Side(Side::Below), Leaving::Side(Side::Above));
+        let (beside, stays) = (Leaving::Beside, Leaving::Stays);
+        let rule = [
+            ([below, above], Transversal),
+            ([above, below], Transversal),
+            ([below, below], Tangential),
+            ([above, above], Tangential),
+            ([below, beside], Tangential),
+            ([beside, above], Tangential),
+            ([beside, beside], Tangential),
+            ([stays, above], Transversal),
+            ([below, stays], Transversal),
+            ([beside, stays], Transversal),
+            ([stays, stays], Transversal),
+        ];
+        for (leaving, contact) in rule {
+            assert_eq!(contact_of(leaving), contact, "{leaving:?}");
+        }
+    }
+
+    #[test]
+    fn a_curve_in_the_tangent_plane_passing_a_corner_within_the_tolerance_touches_whether_on_the_surface_or_beside() {
+        // A parabola in the tangent plane of the flat patch at its corner (0, 0), z = t² over [−1, 1] (its eighths
+        // the start values), its vertex at t = 0 at the distance `gap` from the corner, beyond the range: within the
+        // target of the projection the probe there lies on the surface and its contact is followed, which leaves
+        // beside the range on both sides; beyond the target and within the tolerance it lies beside the range, the
+        // nearest approach of its run, a touch on the start value by the rule at its neighbours above the patch, the
+        // shortcut of following the curve, which gives the same. Either way one touch.
+        use pm_geometry::{KnotVector, NurbsCurve};
+        use std::f64::consts::FRAC_1_SQRT_2;
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let along = Vec3::new(FRAC_1_SQRT_2, -FRAC_1_SQRT_2, 0.0);
+        let vertex = |gap: f64| Vec3::new(-gap * FRAC_1_SQRT_2, -gap * FRAC_1_SQRT_2, 0.0);
+        let parabola = |gap: f64| {
+            let knots = KnotVector::new(2, vec![-1.0, -1.0, -1.0, 1.0, 1.0, 1.0], false).expect("knots");
+            let points = vec![
+                vertex(gap) - along + Vec3::Z,
+                vertex(gap) - Vec3::Z,
+                vertex(gap) + along + Vec3::Z,
+            ];
+            Curve::Nurbs(Arc::new(
+                NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a parabola"),
+            ))
+        };
+        for (gap, on) in [(0.5 * PROJECTION_TARGET, true), (0.5 * TOL, false), (0.9 * TOL, false)] {
+            let c = parabola(gap);
+            let job = job(&c, &patch, (-1.0, 1.0), unit);
+            let probe = job.probe(0.0);
+            assert_eq!(matches!(probe.place, Place::On { .. }), on, "{gap}: {probe:?}");
+            assert!(on || probe.place == Place::Beside, "{gap}: {probe:?}");
+            let (runs, pruned) = job.probed_runs();
+            let x = job.general_over(&runs, pruned).expect("converges");
+            let points: Vec<(f64, Contact)> = x.points.iter().map(|p| (p.t, p.contact)).collect();
+            assert_eq!(points, vec![(0.0, Contact::Tangential)], "{gap}: {x:?}");
+            assert_eq!(job.contact(0.0, probe.foot), Contact::Tangential, "{gap}");
+        }
+    }
+
+    #[test]
+    fn an_extremum_between_start_values_beside_the_range_with_no_side_is_followed_for_its_contact() {
+        // A line in the plane of the flat patch past its corner (0, 0), half a tolerance from it at t = 0 of the
+        // range [−1, 1.2]. No start value comes within the tolerance (t = 0 is none), so it is no section; all lie
+        // beside the range with no side, and the nearest approach lies inside a gap between two of them, whose
+        // neighbours beyond the gap it does not know. The search of the extremum finds it, and its contact is left
+        // open, to be followed: beside the range on both sides, a touch.
+        use std::f64::consts::FRAC_1_SQRT_2;
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let off = -0.5 * TOL * FRAC_1_SQRT_2;
+        let c = line(Vec3::new(off, off, 0.0), Vec3::new(1.0, -1.0, 0.0));
+        let range = (-1.0, 1.2);
+        let job = job(&c, &patch, range, unit);
+        let (runs, pruned) = job.probed_runs();
+        let x = job.general_over(&runs, pruned).expect("converges");
+        assert!(x.sections.is_empty() && x.points.len() == 1, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Tangential, "{x:?}");
+        let (ts, probes) = job.start_values(&runs[0]);
+        assert!(!ts.contains(&0.0), "{ts:?}");
+        assert!(probes.iter().all(|p| p.place == Place::Beside), "{probes:?}");
+        let mut found = Vec::new();
+        job.run_points(&ts, &probes, &mut found).expect("converges");
+        assert_eq!(found.len(), 1);
+        let (point, contact) = (found[0].point, found[0].contact);
+        assert!(point.t.abs() < TOUCH_ZONE, "{point:?}");
+        assert_eq!(contact, None, "{point:?}");
+        assert_eq!(job.contact(point.t, point.uv), Contact::Tangential);
     }
 
     #[test]
@@ -4459,8 +4616,9 @@ mod tests {
         // and half a tolerance beside the corner (0, 0). The probe there lies beside the range with no side, its
         // neighbours at 0.75 and 1.25 on opposite sides, and the rate of the distance there is zero: no gap beside it
         // is searched. The start value is the root of the offset along the normal, where the line passes from one
-        // side to the other within the tolerance of the rim: one point, piercing. A quarter tolerance beyond the
-        // tolerance of the rim, none.
+        // side to the other within the tolerance of the rim: one point, piercing, as the curve followed from it
+        // leaves below and above, each with a side ([`contact_of`]). A quarter tolerance beyond the tolerance of the
+        // rim, none.
         use std::f64::consts::SQRT_2;
         let patch = flat_patch();
         let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
@@ -4489,6 +4647,7 @@ mod tests {
             assert!(x.sections.is_empty(), "{origin:?}: {x:?}");
             let points: Vec<(f64, Contact)> = x.points.iter().map(|p| (p.t, p.contact)).collect();
             assert_eq!(points, vec![(1.0, Contact::Transversal)], "{origin:?}");
+            assert_eq!(job.contact(1.0, x.points[0].uv), Contact::Transversal, "{origin:?}");
         }
         let far = line(Vec3::new(-1.25 * TOL, 0.5, -1.0), Vec3::Z);
         let job_far = job(&far, &patch, range, unit);
