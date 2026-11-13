@@ -497,7 +497,7 @@ fn bounds_fall_with_the_fourth_power() {
             Surface::Extrusion(Arc::new(ExtrusionSurface::new(circle(0.0, 5.0), Vec3::Z))),
             region(0.2, 0.6, -1.0, 3.0),
         ),
-        // Within one span of the fit of the round, between its knots 9π/32 and 5π/16.
+        // Within one span of the fit of the round, [π/4, 5π/16] (about 0.785 to 0.982).
         (Surface::Blend(Arc::new(rim_round())), region(0.89, 0.97, -0.6, 0.6)),
         (Surface::Sweep(Arc::new(twisted_ring())), region(0.5, 1.0, 1.0, 1.5)),
         (

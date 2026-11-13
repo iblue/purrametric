@@ -181,7 +181,7 @@ after = 9
 [[step]]
 key = "ssi.branch"
 title = "A branch"
-text = "From the seed the guide walks ahead and, where it ends, behind. A walk that comes back to the seed closes the branch, which is built again as closed, over one period. Otherwise the nodes between the two ends become the intersection curve with both curves in the parameter planes."
+text = "From the seed the guide walks ahead and, where it ends, behind. A walk that comes back to the seed makes a loop: a closed branch over one period where its pieces reach around it and are regular, otherwise an open one around the loop from the place where its pieces end or are not regular back to it, which the classification of the singular points resolves. Otherwise the nodes between the two ends become the intersection curve with both curves in the parameter planes."
 file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "let ahead_stop = self.walk(&open, Direction::Ahead);"
 before = 0
@@ -190,7 +190,7 @@ after = 11
 [[step]]
 key = "ssi.skip"
 title = "Drop starts"
-text = "A start that starts nothing is dropped: within the tolerance of a branch already traced, in an undecided region, at a pole (every branch through it is traced from elsewhere and ends there), or where its seed lies on a fold of a surface. A start whose guide takes no step from its seed one way is traced after the others; one whose guide takes no step either way is no branch, but a point of a bound or a singular point."
+text = "A start that starts nothing is dropped: within the tolerance of a branch already traced, in an undecided region, at a pole (every branch through it is traced from elsewhere and ends there), or where its seed lies on a fold of a surface. A start whose guide takes no step from its seed one way, where its end can be no singular point and lies at no pole, is put back once behind the other starts and traced only if no branch from them holds it; one whose guide takes no step either way is no branch, but a point of a bound or a singular point."
 file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "if on_known(&start, &branches) {"
 before = 6
