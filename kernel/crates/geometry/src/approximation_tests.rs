@@ -14,10 +14,10 @@ use crate::test_support::{
     check_enclosures_shrink, check_higher_derivative_bounds, falling_by, shrinking,
 };
 use crate::{
-    Approximation, BlendSurface, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse, ExtrusionSurface,
-    Frame, Frame2, GuidedLoftSurface, KnotVector, Line, Line2, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
-    LoftSection, LoftSurface, NurbsCurve, NurbsSurface, PCurve, Plane, SectionMap, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, SweepSurface, Torus, Twist,
+    Approximation, BlendSurface, ChainPiece, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse,
+    ExtrusionSurface, Frame, Frame2, GuidedLoftSurface, KnotVector, Line, Line2, LoftAnchor, LoftBlend, LoftGuidance,
+    LoftGuide, LoftSection, LoftSurface, NurbsCurve, NurbsSurface, PCurve, Plane, SectionMap, Sphere, Surface,
+    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -135,6 +135,11 @@ pub(crate) fn tilted_segment() -> GuidedLoftSurface {
 
 /// [`tilted_segment`] with its start guided along `arc` over [π, 2π], which runs from (0, 0, 0) to (0, 0, 2).
 fn segment_guided_along(arc: Curve) -> GuidedLoftSurface {
+    segment_guided_by(CurveChain::single(arc, PI, TAU), vec![PI, TAU])
+}
+
+/// The segments of [`tilted_segment`] with their start guided along `chain`, which meets them at `parameters`.
+fn segment_guided_by(chain: CurveChain, parameters: Vec<f64>) -> GuidedLoftSurface {
     let map = SectionMap::Affine {
         t_start: 0.0,
         t_end: 2.0,
@@ -142,8 +147,8 @@ fn segment_guided_along(arc: Curve) -> GuidedLoftSurface {
     let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
     let loft = LoftSurface::new(vec![piece(0.0), piece(2.0)], LoftBlend::new(&[0.0, 2.0]));
     let guide = LoftGuide {
-        chain: CurveChain::single(arc, PI, TAU),
-        parameters: vec![PI, TAU],
+        chain,
+        parameters,
         alone: None,
     };
     let kept = LoftAnchor::Kept(vec![Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 2.0)]);
@@ -685,6 +690,49 @@ fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_but_its_bounds() {
         check_higher_derivative_bounds(surface, r);
         check_derivative_enclosures(surface, r, 4);
     }
+}
+
+/// A line along u on a guided loft at the joint of the chain of its guide, or a rounding before it: whether it takes a
+/// Taylor piece follows the piece of the chain over which its bounds are taken, the one beyond the joint (its region
+/// is widened to the side of rising v), not the one the line touches. The guide runs straight up the axis z, half of
+/// it a line, half the same segment as a curve on the plane y = 0, which takes no Taylor pieces, in both orders; the
+/// parameter of the chain is v.
+#[test]
+fn a_line_at_a_joint_of_a_guide_takes_a_piece_as_the_piece_of_the_guide_beyond_it() {
+    let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("a frame")));
+    let on_plane = |z: f64| {
+        let along = PCurve::Line2(Line2::new(Vec2::new(z, 0.0), Vec2::new(1.0, 0.0)));
+        ChainPiece::new(
+            Curve::Surface(Arc::new(SurfaceCurve::new(plane.clone(), along))),
+            0.0,
+            1.0,
+            false,
+        )
+    };
+    let line = |z: f64| ChainPiece::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::Z)), 0.0, 1.0, false);
+    let joint: f64 = 1.0;
+    for (pieces, beyond) in [
+        (vec![on_plane(0.0), line(1.0)], true),
+        (vec![line(0.0), on_plane(1.0)], false),
+    ] {
+        let loft = Surface::GuidedLoft(Arc::new(segment_guided_by(
+            CurveChain::new(pieces, false),
+            vec![0.0, 2.0],
+        )));
+        for v in [joint, f64::from_bits(joint.to_bits() - 1)] {
+            let along_u = PCurve::Line2(Line2::new(Vec2::new(0.2, v), Vec2::new(1.0, 0.0)));
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(loft.clone(), along_u)));
+            assert_eq!(curve.has_taylor_pieces(0.0, 0.6), beyond, "at {v}");
+            assert_eq!(curve.approximate(0.0, 0.6).is_some(), beyond, "at {v}");
+        }
+    }
+}
+
+#[test]
+fn whether_a_surface_takes_patches_is_answered_also_beyond_its_domain() {
+    // The question comes before the domain in the approximation: it answers over any bounded region.
+    let guided = Surface::GuidedLoft(Arc::new(tilted_segment()));
+    assert!(guided.has_taylor_patches(region(0.2, 0.8, 30.0, 40.0)));
 }
 
 #[test]

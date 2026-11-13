@@ -17,7 +17,7 @@ use crate::circle::Circle;
 use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
-use crate::eval::{CurveEval, PCurveEval};
+use crate::eval::CurveEval;
 use crate::frame::{Frame, assert_rigid};
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -492,9 +492,10 @@ impl Curve {
 
     /// True where the searches take the curve over [t0, t1] by its Taylor pieces ([`Curve::approximate`]), as the
     /// searches stand: a line, a conic and a NURBS curve everywhere; a curve on a surface where the searches take its
-    /// surface over the box of its curve in the parameter plane by Taylor patches
-    /// ([`crate::Surface::has_taylor_patches`]): not on a plane, a cylinder, a cone or a sphere, nor on an extrusion or
-    /// a guided loft built on such a curve there. Such a curve has bounds of its higher derivatives all the same
+    /// surface by Taylor patches ([`crate::Surface::has_taylor_patches`]) over the region over which the surface bounds
+    /// the curve ([`crate::SurfaceCurve::bounds_region`], the same region the bounds take): not on a plane, a cylinder,
+    /// a cone or a sphere, nor on an extrusion or a guided loft built on such a curve there. Where there is no such
+    /// region the curve has no bounds there and takes no pieces: false. Such a curve has bounds of its higher derivatives all the same
     /// ([`CurveEval::derivative_bounds_to_fourth`], by the chain rule from those of its surface), for whoever proves
     /// with them without building pieces (the feet of a point on the curve); having bounds does not make a curve take
     /// pieces.
@@ -505,18 +506,18 @@ impl Curve {
     /// surface asks both.
     ///
     /// Decision: the way of a search as a property, of the curve and of the surface, asked by each search that builds
-    /// pieces or patches (this function for the pieces of a curve, [`crate::Surface::approximate`] for the patches of a
-    /// surface), apart from the bounds and the enclosures, which every curve and surface gives where it can. Before
-    /// the four surfaces had bounds, their absence decided it; giving them bounds would have switched the curves on
-    /// them, and the surfaces built on such curves, silently to Taylor pieces and patches and changed the searches, a
-    /// change to be decided and measured of its own. Rejected: the absence of the bounds as the gate, which withheld
-    /// them from the proofs that need them.
+    /// pieces or patches ([`Curve::approximate`] for the pieces of a curve, [`crate::Surface::approximate`] for the
+    /// patches of a surface), apart from the bounds and the enclosures, which every curve and surface gives where it
+    /// can. Before the four surfaces had bounds, their absence decided it; giving them bounds would have switched the
+    /// curves on them, and the surfaces built on such curves, silently to Taylor pieces and patches and changed the
+    /// searches, a change to be decided and measured of its own. Rejected: the absence of the bounds as the gate,
+    /// which withheld them from the proofs that need them.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
     ///
     /// # Cost
-    /// O(1) for every curve but one on a surface; for that the box of its curve in the parameter plane and
+    /// O(1) for every curve but one on a surface; for that [`crate::SurfaceCurve::bounds_region`] and
     /// [`crate::Surface::has_taylor_patches`].
     ///
     /// # Examples
@@ -535,7 +536,9 @@ impl Curve {
     pub fn has_taylor_pieces(&self, t0: f64, t1: f64) -> bool {
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
-            Curve::Surface(c) => c.surface().has_taylor_patches(c.pcurve().bounding_box(t0, t1)),
+            Curve::Surface(c) => c
+                .bounds_region(t0, t1)
+                .is_ok_and(|region| c.surface().has_taylor_patches(region)),
         }
     }
 

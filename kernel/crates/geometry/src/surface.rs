@@ -464,7 +464,7 @@ impl Surface {
         if !wide(region.min.x, region.max.x) || !wide(region.min.y, region.max.y) {
             return None;
         }
-        if !self.domain(region).is_whole(region) || !self.has_taylor_patches(region) {
+        if !self.has_taylor_patches(region) || !self.domain(region).is_whole(region) {
             return None;
         }
         let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));

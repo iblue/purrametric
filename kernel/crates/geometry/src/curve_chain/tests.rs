@@ -558,13 +558,23 @@ fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
     assert!(chain.derivative_bounds_to_fourth(joint + 0.1, end - 0.1).is_some());
     assert!(chain.derivative_bounds_to_fourth(joint - 0.1, joint + 0.1).is_none());
     assert!(chain.has_taylor_pieces(joint - 0.1, joint + 0.1));
-    // A range that starts a rounding before the joint is the part after it, the helix, and one that ends a rounding
-    // past it the part before it, the line: the sliver decides nothing.
+    // A range that starts a rounding before the joint is the part after it, the helix: a sliver counted as a part
+    // would make two and give true.
     let before = f64::from_bits(joint.to_bits() - 1);
-    let past = f64::from_bits(joint.to_bits() + 1);
     assert!(!chain.has_taylor_pieces(before, end - 0.1));
-    assert!(chain.has_taylor_pieces(0.5, past));
-    // A chain of curves with their own bounds takes them over every range, also across a joint, without its parts.
+    // A range that ends a rounding past the joint is the part before it: with the helix first, false likewise.
+    let helix = chain.pieces()[1].curve.clone();
+    let helix_end = helix.eval(1.0);
+    let helix_first = CurveChain::new(
+        vec![ChainPiece::new(helix, 0.0, 1.0, false), line(helix_end, Vec3::X, 2.0)],
+        false,
+    );
+    let joint = helix_first.joints()[0];
+    let past = f64::from_bits(joint.to_bits() + 1);
+    assert!(!helix_first.has_taylor_pieces(0.1, past));
+    assert!(helix_first.has_taylor_pieces(joint + 0.1, joint + 1.5));
+    // A chain of curves with their own bounds takes them over every range without its parts; the general way says the
+    // same for the second line given as the same course on a torus, which takes Taylor pieces with borrowed bounds.
     let lines = CurveChain::new(
         vec![
             line(Vec3::ZERO, Vec3::X, 2.0),
@@ -572,5 +582,25 @@ fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
         ],
         false,
     );
-    assert!(lines.has_taylor_pieces(0.5, 3.5));
+    let torus = Surface::Torus(crate::Torus::new(
+        Frame::new(Vec3::new(-2.0, 0.0, 0.0), Vec3::Z, Vec3::X).expect("a frame"),
+        3.0,
+        1.0,
+    ));
+    let around = Curve::Surface(Arc::new(SurfaceCurve::new(
+        torus,
+        PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.25, 0.0))),
+    )));
+    let on_torus = CurveChain::new(
+        vec![line(Vec3::ZERO, Vec3::X, 2.0), ChainPiece::new(around, 0.0, 2.0, false)],
+        false,
+    );
+    for (s0, s1) in [(0.5, 1.5), (0.5, 3.5), (2.5, 3.5)] {
+        assert!(lines.has_taylor_pieces(s0, s1));
+        assert_eq!(
+            on_torus.has_taylor_pieces(s0, s1),
+            lines.has_taylor_pieces(s0, s1),
+            "[{s0}, {s1}]"
+        );
+    }
 }

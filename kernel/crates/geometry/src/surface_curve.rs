@@ -187,6 +187,37 @@ impl SurfaceCurve {
         &self.pcurve
     }
 
+    /// The region of the parameter plane over which the surface bounds the curve over [t0, t1]: the box of the curve
+    /// in the parameter plane, widened where it has no width in a direction ([`SurfaceEval::region_about_line`]). The
+    /// one choice of that region, for the bounds of the higher derivatives of the curve
+    /// ([`CurveEval::derivative_bounds_to_fourth`]) and for whether the searches take it by Taylor pieces
+    /// ([`Curve::has_taylor_pieces`]), so that both ask the surface over the same region.
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite.
+    ///
+    /// # Errors
+    /// As for [`SurfaceEval::region_about_line`]: [`NoRegion::Point`] for a piece within the parameter resolution in
+    /// the plane, [`NoRegion::BeyondDomain`] for a line outside the domain or without room in it.
+    ///
+    /// # Cost
+    /// The box of the curve in the parameter plane; where it is a line, one domain and the singular lines of the
+    /// surface over the widened box.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Line2, PCurve, Plane, Surface, SurfaceCurve};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // The line v = 1 from u = 0 to 2 on a plane: widened by its length to the side of rising v.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let c = SurfaceCurve::new(plane, PCurve::Line2(Line2::new(Vec2::new(0.0, 1.0), Vec2::new(1.0, 0.0))));
+    /// assert_eq!(c.bounds_region(0.0, 2.0), Ok(Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0))));
+    /// ```
+    pub fn bounds_region(&self, t0: f64, t1: f64) -> Result<Box2, NoRegion> {
+        self.surface.region_about_line(self.pcurve.bounding_box(t0, t1))
+    }
+
     /// How many spans of the surface the box of the curve in the parameter plane over [s0, s1] meets, the larger
     /// number of u and v: into so many equal parts a span of the curve is divided. A plane has a single span, so its
     /// curves need no box (the curves of the parameter planes carried onto a plane to be intersected there).
@@ -592,7 +623,7 @@ impl CurveEval for SurfaceCurve {
     /// pieces of the line quadratic, whose deviation falls only with the third power of their length.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = match self.surface.region_about_line(self.pcurve.bounding_box(t0, t1)) {
+        let region = match self.bounds_region(t0, t1) {
             Ok(region) => region,
             // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
             // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
@@ -948,7 +979,11 @@ mod tests {
         // A circle beyond the apex lies outside the domain: no region about it ([`NoRegion::BeyondDomain`]), no
         // bounds.
         let beyond = SurfaceCurve::new(cone, line(Vec2::new(0.0, apex - 1.0), Vec2::new(1.0, 0.0)));
+        assert_eq!(beyond.bounds_region(0.2, 1.4), Err(NoRegion::BeyondDomain));
         assert_eq!(beyond.derivative_bounds_to_fourth(0.2, 1.4), None);
+        assert!(!Curve::Surface(Arc::new(beyond)).has_taylor_pieces(0.2, 1.4));
+        // A piece within the parameter resolution in the plane: a point ([`NoRegion::Point`]).
+        assert_eq!(above.bounds_region(0.4, 0.4), Err(NoRegion::Point));
     }
 
     #[test]
