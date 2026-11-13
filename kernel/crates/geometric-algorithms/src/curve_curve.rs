@@ -1272,8 +1272,31 @@ impl Pair<'_> {
                  candidates within the tolerance of each other does not depend on the scans",
             ))
         });
+        let points = self.candidate_points(&candidates, &overlaps);
+        Ok(self.finish(self.join_shallow(points), overlaps))
+    }
+
+    /// The points of the candidates `candidates` (sorted by t, then s) outside the overlaps `overlaps`: each where the
+    /// curves meet there within the tolerance, apart from a point already found, classified by the probe and moved to
+    /// the place of its touch ([`Pair::probe`], [`Pair::touch`]). A candidate that repeats an earlier one
+    /// ([`repeats_earlier`]) is skipped: the same candidate gives the same point.
+    ///
+    /// Decision: a repeated candidate skipped by its parameters, not by its place against the points. The point of a
+    /// touch lies where the curves come closest, away from the candidate it came from, and both scans of two curves
+    /// that meet at a value of both give that value bit for bit: in a part test each such candidate was probed and
+    /// touched again, 54 Newton solves each. Rejected: skipping a candidate within the tolerance of an earlier one,
+    /// which joins candidates that lead to different points (two minima of the distance 6 · 10⁻⁶ apart in a part test).
+    ///
+    /// # Cost
+    /// Per candidate a test against the overlaps and the points so far, and against the earlier candidates with the
+    /// same t (O(1) where they are few); per point a probe and, at a touch, its golden section. No allocation beyond
+    /// the points.
+    fn candidate_points(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> Vec<CurvePoint> {
         let mut points: Vec<CurvePoint> = Vec::new();
-        for (t, s) in candidates {
+        for (i, &(t, s)) in candidates.iter().enumerate() {
+            if repeats_earlier(candidates, i) {
+                continue;
+            }
             let position = self.a.eval(t);
             // A point in a section, its ends included within the parameter resolution, is part of it.
             if !position.coincides(self.b.eval(s), self.tol)
@@ -1291,7 +1314,7 @@ impl Pair<'_> {
             };
             points.push(self.point(at, probe.contact));
         }
-        Ok(self.finish(self.join_shallow(points), overlaps))
+        points
     }
 
     /// Whether the scans found distinct geometric range ends within the tolerance outside their confirmed overlaps.
@@ -1958,6 +1981,24 @@ fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
         values.push((hi, false));
     }
     values
+}
+
+/// True if the candidate `i` of `candidates` (sorted by t, then s) is the same as an earlier one: both parameters
+/// within the parameter resolution of it ([`same_parameter`]). The earlier ones with the same t lie right before it,
+/// as the candidates are sorted by t, so the search stops at the first earlier t that is not the same.
+///
+/// # Preconditions
+/// `i` < `candidates.len()`; `candidates` sorted by t.
+///
+/// # Cost
+/// O(number of earlier candidates with the same t), no allocation.
+fn repeats_earlier(candidates: &[(f64, f64)], i: usize) -> bool {
+    let (t, s) = candidates[i];
+    candidates[..i]
+        .iter()
+        .rev()
+        .take_while(|&&(u, _)| same_parameter(u, t))
+        .any(|&(_, r)| same_parameter(r, s))
 }
 
 /// The candidates and the runs of [`scan`] among `values`, ascending parameters of the scanned curve `a`, each with
@@ -3672,6 +3713,68 @@ mod tests {
     /// The projections the windowed way took over the whole intersection of the curves near each other before the
     /// decisions of its scans on the rounding of zero became three-valued: it takes no more since.
     const COVERED_BEFORE: u64 = 221;
+
+    #[test]
+    fn a_candidate_is_the_same_as_an_earlier_one_where_both_its_parameters_lie_within_their_resolution() {
+        let r = parameter_resolution_at(1.0);
+        let candidates = [
+            (1.0, 2.0),
+            (1.0, 3.0),
+            (1.0 + r / 2.0, 2.0 + r / 2.0),
+            (1.0 + 4.0 * r, 2.0),
+        ];
+        assert!(!repeats_earlier(&candidates, 0));
+        assert!(!repeats_earlier(&candidates, 1), "the same t with another s");
+        assert!(
+            repeats_earlier(&candidates, 2),
+            "both within the resolution of the first"
+        );
+        assert!(!repeats_earlier(&candidates, 3), "t beyond the resolution");
+    }
+
+    #[test]
+    fn a_repeated_candidate_is_probed_once_and_one_beyond_the_resolution_again() {
+        // Two lines crossing at the origin at a tenth of a radian: the candidate (0, 0) twice gives one point and the
+        // cost of one probe; a second candidate three tolerances along, where the lines still meet within the
+        // tolerance but not at the first point, is probed as well, at the cost of its own probe.
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let b = line(at(0.0, 0.0), dir(cos(0.1), sin(0.1)));
+        let pair = Pair {
+            a: &a,
+            b: &b,
+            t0: -1.0,
+            t1: 1.0,
+            s0: -1.0,
+            s1: 1.0,
+            tol: TOL,
+            plane: None,
+        };
+        let along = 3.0 * TOL;
+        let beside = (along, along * cos(0.1));
+        let cost = |candidates: &[(f64, f64)]| {
+            let (points, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                pair.candidate_points(candidates, &[])
+            });
+            (
+                points.len(),
+                record.expect("recorded").counters.get(Counter::Projections),
+            )
+        };
+        let (one, single) = cost(&[(0.0, 0.0)]);
+        let (other, alone) = cost(&[beside]);
+        assert_eq!((one, other), (1, 1));
+        assert!(single > 0, "a probe projects");
+        assert_eq!(
+            cost(&[(0.0, 0.0), (0.0, 0.0)]),
+            (1, single),
+            "the repeated candidate is not probed again"
+        );
+        assert_eq!(
+            cost(&[(0.0, 0.0), beside]),
+            (2, single + alone),
+            "a candidate beyond the resolution is"
+        );
+    }
 
     /// How many units in the last place the tests of the three-valued decisions of the scans move a curve to each
     /// side: enough to flip the sign of a slope that lies within the rounding of zero.
