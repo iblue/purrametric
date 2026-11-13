@@ -1,6 +1,7 @@
 //! The tests of the course of the edge of a blend surface the build makes along an edge given as data and continued
 //! beyond them: where the course asks the continuation for pieces, and where it ends.
 
+use std::f64::consts::TAU;
 use std::sync::Arc;
 
 use pm_geometry::test_support::StraightContinuation;
@@ -9,6 +10,8 @@ use pm_geometry::{BlendCourse, BlendStart, BlendSupport, BlendSurface, CurveEval
 use pm_numerics::{Vec3, is_sliver, parameter_resolution_at};
 
 use crate::prelude::*;
+
+use super::tests::closed_rim;
 
 /// The round of radius 2 of that edge over [t0, t1], with the continuation.
 fn round_over(t0: f64, t1: f64, continuation: &Arc<StraightContinuation>) -> BlendSurface {
@@ -80,4 +83,52 @@ fn reading_a_course_beyond_where_it_ends_is_a_violated_precondition() {
     let (.., continuation) = box_edge_as_data((-30.0, 40.0));
     let b = round_over(0.0, 10.0, &continuation);
     BlendCourse::of(b.definition(), b.data()).eval(60.0);
+}
+
+#[test]
+fn the_derivatives_of_a_course_are_those_of_the_curve_that_holds_the_parameter() {
+    // Along the data the course is the edge, beyond them the pieces of the continuation; both run along the line
+    // x = t at unit speed, so the first derivative is X and the second is zero on either side of the ends of the
+    // data.
+    let (.., continuation) = box_edge_as_data((-30.0, 40.0));
+    let b = round_over(0.0, 10.0, &continuation);
+    let course = BlendCourse::of(b.definition(), b.data());
+    for t in [-5.0, 3.0, 15.0] {
+        let d = course.derivatives(t, 2);
+        assert!(d.at(0).dist(course.eval(t)) < 1e-12, "at {t}: {:?}", d.at(0));
+        assert!(d.at(1).dist(Vec3::X) < 1e-12, "at {t}: {:?}", d.at(1));
+        assert!(d.at(2).length() < 1e-12, "at {t}: {:?}", d.at(2));
+        assert_eq!(course.derivative(t), d.at(1), "at {t}");
+    }
+    // Within the data the course answers what the edge answers.
+    assert_eq!(course.derivatives(3.0, 2), b.edge().derivatives(3.0, 2));
+}
+
+#[test]
+fn a_course_has_the_period_of_its_edge() {
+    let (.., continuation) = box_edge_as_data((-30.0, 40.0));
+    let open = round_over(0.0, 10.0, &continuation);
+    assert_eq!(BlendCourse::of(open.definition(), open.data()).period(), None);
+    let closed = closed_rim();
+    let period = BlendCourse::of(closed.definition(), closed.data()).period();
+    assert_eq!(period, closed.edge().period());
+    assert!(period.is_some_and(|p| (p - TAU).abs() < 1e-12), "{period:?}");
+}
+
+#[test]
+fn the_arc_length_of_a_course_runs_over_its_parts_and_is_that_of_the_edge_within_the_data() {
+    // The special case, a stretch within the data, is the arc length of the edge; the general case sums the
+    // lengths of the parts and takes the speed from the curve that holds t. On the line at unit speed both give
+    // s = t − t0, the speed 1 and no rate of the speed, also before t0.
+    let (.., continuation) = box_edge_as_data((-30.0, 40.0));
+    let b = round_over(0.0, 10.0, &continuation);
+    let course = BlendCourse::of(b.definition(), b.data());
+    let within = course.arc_length_from(2.0, 7.0, 2).expect("a line");
+    assert_eq!(within, b.edge().arc_length_from(2.0, 7.0, 2).expect("a line"));
+    for (t0, t) in [(2.0, 7.0), (0.0, 15.0), (0.0, -5.0), (-5.0, 12.0), (12.0, -3.0)] {
+        let [s, speed, rate, _] = course.arc_length_from(t0, t, 2).expect("a line");
+        assert!((s - (t - t0)).abs() < 1e-12, "from {t0} to {t}: {s}");
+        assert!((speed - 1.0).abs() < 1e-12, "from {t0} to {t}: {speed}");
+        assert!(rate.abs() < 1e-12, "from {t0} to {t}: {rate}");
+    }
 }

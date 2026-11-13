@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::box_parts;
 use pm_geometry::{
-    BlendCourse, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, DomainLimit, Law, NormalSide,
+    BlendBuild, BlendCourse, BlendSection, BlendStart, BlendSupport, Blended, DomainLimit, Law, NormalSide, SectionFit,
     SupportSide, Surface, SurfaceEval,
 };
 use pm_numerics::{Vec2, Vec3};
@@ -80,24 +80,62 @@ fn data_without_the_chunks_of_the_surface_are_a_violated_precondition() {
     let _ = b.with_chunks(other.data().chunks().to_vec(), 1, other.data().ends());
 }
 
+/// The places a closure of the build is asked at, in their order.
+type Asked = std::cell::RefCell<Vec<f64>>;
+
 #[test]
-fn the_closures_of_the_build_answer_as_the_build_does() {
+fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross_section() {
+    // The check of the band asks for the exact cross section at each knot in order, up to the first where the band
+    // folds: on the box round at every knot, on the folding round up to the fold.
+    for (b, u1) in [(box_round(), 10.0), (super::tests::folding().extended(0.0, 6.0), 6.0)] {
+        let asked = Asked::default();
+        let folds = b.band_folds_with(0.0, u1, |u| {
+            asked.borrow_mut().push(u);
+            b.section_at(u)
+        });
+        assert_eq!(folds, b.band_folds(0.0, u1));
+        let knots = b.knots(0.0, u1);
+        let up_to = folds.map_or(knots.len(), |f| {
+            knots.iter().position(|&k| k == f).expect("a fold at a knot") + 1
+        });
+        assert_eq!(*asked.borrow(), knots[..up_to].to_vec());
+    }
+    // The contact curves the fit carries ask for no exact contact point; where its chunks carry the contact points
+    // less accurately than the curves need, every place of the fits is asked once, and the curves are those through
+    // the exact points.
     let b = box_round();
-    assert_eq!(
-        b.band_folds_with(0.0, 10.0, |u| b.section_at(u)),
-        b.band_folds(0.0, 10.0)
+    let asked = Asked::default();
+    let carried = b.contact_pcurves_with(SupportSide::Left, 0.0, 10.0, |u| {
+        asked.borrow_mut().push(u);
+        b.contact(u, SupportSide::Left)
+    });
+    assert!(carried.is_ok() && asked.borrow().is_empty());
+    let core = &b.data().chunks()[0];
+    let inaccurate = SectionFit::new(
+        core.lo(),
+        core.hi(),
+        core.spline().clone(),
+        core.winding(),
+        core.error(),
+        [2.0 * pm_geometry::CARRIED_CONTACT_ACCURACY; 2],
+        core.limit(),
     );
-    // Where the build has no cross section, nothing is said to fold.
+    let lifted = BlendBuild::new(b.definition().clone(), None)
+        .expect("the hull of the box round")
+        .finished(inaccurate);
+    let exact = lifted.contact_pcurves_with(SupportSide::Left, 0.0, 10.0, |u| {
+        asked.borrow_mut().push(u);
+        b.contact(u, SupportSide::Left)
+    });
+    let mut places = asked.borrow().clone();
+    assert!(!places.is_empty());
+    places.sort_by(f64::total_cmp);
+    places.dedup();
+    assert_eq!(places.len(), asked.borrow().len(), "each place once");
     assert_eq!(
-        b.band_folds_with(0.0, 10.0, |u| Err(BlendSurfaceError::NoSection(u))),
-        None
-    );
-    let with = b
-        .contact_pcurves_with(SupportSide::Left, 0.0, 10.0, |u| b.contact(u, SupportSide::Left))
-        .expect("the contact curve");
-    assert_eq!(
-        with,
-        b.contact_pcurves(SupportSide::Left, 0.0, 10.0)
+        exact.expect("the contact curve"),
+        lifted
+            .exact_contact_pcurves(SupportSide::Left, 0.0, 10.0, |u| b.contact(u, SupportSide::Left))
             .expect("the contact curve")
     );
 }
@@ -167,6 +205,30 @@ fn a_blend_on_its_surface_takes_the_reference_and_the_extension_of_that_surface(
 #[should_panic(expected = "the closed form of a folded blend")]
 fn a_closed_form_of_a_blend_surface_is_a_violated_precondition() {
     let _ = box_blend(false).folded_centre_at(1.0);
+}
+
+#[test]
+#[should_panic(expected = "the closed form of a folded blend")]
+fn the_closed_form_of_the_fold_of_a_band_of_a_blend_surface_is_a_violated_precondition() {
+    let _ = box_blend(false).folded_band_folds(0.0);
+}
+
+#[test]
+#[should_panic(expected = "the closed form of a folded blend")]
+fn the_closed_form_of_the_start_places_of_a_blend_surface_is_a_violated_precondition() {
+    let _ = box_blend(false).folded_start_places(1.0);
+}
+
+#[test]
+#[should_panic(expected = "the closed form of a folded blend")]
+fn the_closed_form_of_a_contact_point_of_a_blend_surface_is_a_violated_precondition() {
+    let _ = box_blend(false).folded_contact_at(SupportSide::Left, 1.0);
+}
+
+#[test]
+#[should_panic(expected = "the closed form of a folded blend")]
+fn the_closed_form_of_a_contact_curve_of_a_blend_surface_is_a_violated_precondition() {
+    let _ = box_blend(false).folded_contact(SupportSide::Left, 0.0);
 }
 
 #[test]

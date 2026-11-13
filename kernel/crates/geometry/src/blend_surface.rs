@@ -1018,7 +1018,7 @@ struct PlacedValues {
 /// definition.
 ///
 /// # Cost
-/// 608 bytes on 64-bit targets, `Copy`.
+/// 608 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
 #[derive(Clone, Copy, Debug)]
 pub struct RunOutSection {
     /// The solution with the closed form of its centre and contact points; its rates come from the cross sections
@@ -1105,7 +1105,7 @@ pub enum BlendSurfaceError {
 /// data hold it only in the limits of the run-outs ([`RunOutSection`]).
 ///
 /// # Cost
-/// 240 bytes on 64-bit targets, `Copy`.
+/// 240 bytes on 64-bit targets (measured by `the_sizes_of_a_blend_surface_and_its_parts`), `Copy`.
 #[derive(Clone, Copy, Debug)]
 pub struct SectionSolution {
     /// The parameter of the edge.
@@ -3256,8 +3256,9 @@ mod tests {
     #[cfg(target_pointer_width = "64")]
     fn the_sizes_of_a_blend_surface_and_its_parts() {
         // The bytes the costs of the types name (64-bit targets): the definition with its two supports by value, the
-        // data with the two limits of the run-outs, the surface with both, its placement and a pointer, and the two
-        // points of the fit per control point. A tripwire for the costs in the doc comments: the layout of a Rust type
+        // data with the two limits of the run-outs, the surface with both, its placement and a pointer, the build with
+        // the definition and the data, a run-out and a solved cross section, and the two points of the fit per control
+        // point. A tripwire for the costs in the doc comments: the layout of a Rust type
         // depends on the toolchain, and a change here asks for those costs to be read again.
         assert_eq!(
             (
@@ -3268,6 +3269,14 @@ mod tests {
                 size_of::<BlendSurface>()
             ),
             (560, 136, 1256, 1232, 1920)
+        );
+        assert_eq!(
+            (
+                size_of::<BlendBuild>(),
+                size_of::<RunOutSection>(),
+                size_of::<SectionSolution>()
+            ),
+            (1816, 608, 240)
         );
         assert_eq!((size_of::<SectionPoint>(), size_of::<SectionShape>()), (104, 72));
     }

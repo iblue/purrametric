@@ -406,7 +406,7 @@ impl Build<'_> {
 
     /// The chunk over [t0, t1], or the parameter where it has no cross section.
     pub(super) fn core(&self) -> Result<SectionFit, f64> {
-        let at = match self.definition.start() {
+        let at = match *self.definition.start() {
             BlendStart::Edge(_) => self.definition.t0(),
             BlendStart::Section(u, _) => u,
             BlendStart::RunOuts(r) => r.start.0,
@@ -414,7 +414,7 @@ impl Build<'_> {
         let first = self.first().map_err(|_| at)?;
         self.cross_section(&first).map_err(|_| at)?;
         let breaks = self.course().spans(self.definition.t0(), self.definition.t1());
-        let (marched, stop) = match self.definition.start() {
+        let (marched, stop) = match *self.definition.start() {
             BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
             BlendStart::Edge(_) | BlendStart::Section(..) => self.march_breaks(&breaks, first),
         };

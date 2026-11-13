@@ -352,7 +352,7 @@ impl Build<'_> {
 
     /// The solution of [`Self::first`]; while a recording runs, `grown` receives the centre at each radius on the way.
     fn first_of(&self, grown: &mut Vec<Vec3>) -> Result<SectionSolution, SolveError> {
-        let (at, seeds) = match self.definition.start() {
+        let (at, seeds) = match *self.definition.start() {
             BlendStart::Section(u, [a, b]) => return self.solve(u, [a.x, a.y, b.x, b.y]),
             BlendStart::Edge(seeds) => (self.definition.t0(), seeds),
             BlendStart::RunOuts(r) => r.start,

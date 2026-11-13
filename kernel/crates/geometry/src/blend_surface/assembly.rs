@@ -37,7 +37,8 @@ use crate::pieces::Pieces;
 /// that definition (the precondition of the setters). Established by [`BlendBuild::new`] and kept by the setters.
 ///
 /// # Cost
-/// The definition and the data by value, 1816 bytes on 64-bit targets; the continuation is shared.
+/// The definition and the data by value, 1816 bytes on 64-bit targets (measured by
+/// `the_sizes_of_a_blend_surface_and_its_parts`); the continuation is shared.
 pub struct BlendBuild {
     definition: BlendDefinition,
     data: BlendData,
@@ -332,12 +333,13 @@ impl BlendSurface {
     ///
     /// # Preconditions
     /// The edge is not closed; `chunks` hold the chunks of these data, the same values, consecutively with the core
-    /// at `core`, and follow each other along u, each beginning where the one before ends (all checked); every new
-    /// chunk is the fit of the cross sections of this definition, joined C2 to the one before it and ending where the
-    /// definition fixes it or before with its limit, and `ends` follow from them (the build guarantees these).
+    /// at `core`, and follow each other along u, each beginning where the one before ends; every chunk beyond the core
+    /// ends where the definition fixes its outer end ([`BlendDefinition::chunk_end`]), and only the outermost on each
+    /// side may end before with its limit (all checked); every new chunk is the fit of the cross sections of this
+    /// definition, joined C2 to the one before it, and `ends` follow from them (the build guarantees these).
     ///
     /// # Cost
-    /// A pass over the chunks.
+    /// A pass over the chunks, and the end the definition fixes for each, O(k) for chunk k.
     pub fn with_chunks(
         &self,
         chunks: Vec<Arc<SectionFit>>,
@@ -366,6 +368,40 @@ impl BlendSurface {
             ) == Ordering::Equal),
             "the chunks of a blend surface follow each other along u"
         );
+        // Every chunk beyond the core ends where the definition fixes its outer end, unless it is the outermost on
+        // its side and ends before with its limit.
+        let last = chunks.len() - 1;
+        for (p, chunk) in chunks.iter().enumerate() {
+            let ahead = match p.cmp(&core) {
+                Ordering::Greater => true,
+                Ordering::Less => false,
+                Ordering::Equal => continue,
+            };
+            let outermost = p == 0 || p == last;
+            let (end, k) = if ahead {
+                (chunk.hi, p - core)
+            } else {
+                (chunk.lo, core - p)
+            };
+            assert!(
+                match chunk.limit {
+                    None => {
+                        compare_exact(
+                            end,
+                            self.definition.chunk_end(ahead, k),
+                            "the outer end of a chunk against the end the definition fixes, both computed alike",
+                        ) == Ordering::Equal
+                    }
+                    Some(_) => outermost,
+                },
+                "chunk {k} {} the core ends at the end its definition fixes, or as the outermost with its limit, \
+                 got [{}, {}] with {:?}",
+                if ahead { "beyond" } else { "before" },
+                chunk.lo,
+                chunk.hi,
+                chunk.limit
+            );
+        }
         BlendSurface {
             definition: self.definition.clone(),
             data: BlendData {
@@ -543,5 +579,122 @@ mod tests {
         .expect("a hull");
         let p = build.definition().support_position(1, Vec2::new(1.0, 2.0));
         assert_eq!(p, build.definition().right().surface().eval(1.0, 2.0));
+    }
+
+    /// The round of the box over [0, 10] with the zero core, finished: the data an extension starts from.
+    fn finished_box() -> BlendSurface {
+        let build = BlendBuild::new(
+            box_definition(Law::Constant(2.0), BlendStart::Edge([Vec2::ZERO; 2])),
+            None,
+        )
+        .expect("a hull");
+        build.finished(zero_chunk(0.0, 10.0))
+    }
+
+    /// A chunk over [lo, hi] like [`zero_chunk`], ended with `limit`.
+    fn limited_chunk(lo: f64, hi: f64, limit: DomainLimit) -> SectionFit {
+        let spline = Pieces::from_bezier(vec![lo, hi], &[[SectionPoint::ZERO; PIECE_POINTS]]);
+        SectionFit::new(lo, hi, spline, SectionPoint::ZERO, 0.0, [0.0; 2], Some(limit))
+    }
+
+    #[test]
+    fn chunks_at_the_ends_of_their_definition_or_the_outermost_with_its_limit_extend_the_data() {
+        // The general case: two chunks ahead at the ends the definition fixes, one behind that ends before its end
+        // with its limit as the outermost.
+        let b = finished_box();
+        let d = b.definition().clone();
+        let core = b.data().chunks()[0].clone();
+        let (ahead1, ahead2) = (d.chunk_end(true, 1), d.chunk_end(true, 2));
+        let behind = d.chunk_end(false, 1) / 2.0;
+        let chunks = vec![
+            Arc::new(limited_chunk(behind, 0.0, DomainLimit::Folds)),
+            core.clone(),
+            Arc::new(zero_chunk(10.0, ahead1)),
+            Arc::new(zero_chunk(ahead1, ahead2)),
+        ];
+        let extended = b.with_chunks(chunks, 1, [Some(DomainLimit::Folds), Some(DomainLimit::EndOfData)]);
+        assert_eq!(extended.data_range(), (behind, ahead2));
+        assert!(Arc::ptr_eq(&extended.data().chunks()[1], &core));
+    }
+
+    #[test]
+    #[should_panic(expected = "chunk 1 beyond the core ends at the end its definition fixes")]
+    fn a_new_chunk_that_ends_elsewhere_without_a_limit_is_a_violated_precondition() {
+        let b = finished_box();
+        let core = b.data().chunks()[0].clone();
+        let _ = b.with_chunks(
+            vec![core, Arc::new(zero_chunk(10.0, 11.0))],
+            0,
+            [Some(DomainLimit::EndOfData); 2],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "chunk 1 beyond the core ends at the end its definition fixes, or as the outermost")]
+    fn an_inner_chunk_with_a_limit_is_a_violated_precondition() {
+        let b = finished_box();
+        let d = b.definition().clone();
+        let core = b.data().chunks()[0].clone();
+        let (ahead1, ahead2) = (d.chunk_end(true, 1), d.chunk_end(true, 2));
+        let _ = b.with_chunks(
+            vec![
+                core,
+                Arc::new(limited_chunk(10.0, ahead1, DomainLimit::Folds)),
+                Arc::new(zero_chunk(ahead1, ahead2)),
+            ],
+            0,
+            [Some(DomainLimit::EndOfData); 2],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the chunks of a blend surface follow each other along u")]
+    fn chunks_that_do_not_join_are_a_violated_precondition() {
+        let b = finished_box();
+        let d = b.definition().clone();
+        let core = b.data().chunks()[0].clone();
+        let _ = b.with_chunks(
+            vec![core, Arc::new(zero_chunk(10.5, d.chunk_end(true, 1)))],
+            0,
+            [Some(DomainLimit::EndOfData); 2],
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "the data of a closed edge repeat and have no chunks beyond them")]
+    fn chunks_beyond_a_closed_edge_are_a_violated_precondition() {
+        let b = crate::test_support::blend_fixtures::closed_rim();
+        let chunks = b.data().chunks().to_vec();
+        let _ = b.with_chunks(chunks, 0, [None; 2]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend runs out once at an end its start names")]
+    fn a_second_limit_at_one_end_is_a_violated_precondition() {
+        let start = BlendStart::RunOuts(BlendRunOuts {
+            start: (5.0, [Vec2::ZERO; 2]),
+            ends: [Some([Vec2::ZERO; 2]), None],
+        });
+        let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        build.set_run_out(0, limit_at(0.0));
+        build.set_run_out(0, limit_at(0.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend runs out once at an end its start names, got end 0 at u = 1")]
+    fn a_limit_away_from_its_end_is_a_violated_precondition() {
+        let start = BlendStart::RunOuts(BlendRunOuts {
+            start: (5.0, [Vec2::ZERO; 2]),
+            ends: [Some([Vec2::ZERO; 2]), None],
+        });
+        let mut build = BlendBuild::new(box_definition(Law::Constant(2.0), start), None).expect("a hull");
+        build.set_run_out(0, limit_at(1.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "a chunk over [5, 5] holds a fit over that range")]
+    fn a_chunk_over_an_empty_range_is_a_violated_precondition() {
+        let spline = Pieces::from_bezier(vec![5.0, 10.0], &[[SectionPoint::ZERO; PIECE_POINTS]]);
+        let _ = SectionFit::new(5.0, 5.0, spline, SectionPoint::ZERO, 0.0, [0.0; 2], None);
     }
 }

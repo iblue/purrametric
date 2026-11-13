@@ -64,8 +64,8 @@ impl BlendDefinition {
     ///
     /// # Cost
     /// O(1).
-    pub fn start(&self) -> BlendStart {
-        self.start
+    pub fn start(&self) -> &BlendStart {
+        &self.start
     }
 
     /// Whether u is periodic: the edge is closed and [t0, t1] one period of it.
@@ -110,7 +110,11 @@ impl BlendDefinition {
     /// # Cost
     /// O(1).
     pub fn support_at(&self, side: usize) -> &BlendSupport {
-        if side == 0 { &self.left } else { &self.right }
+        match side {
+            0 => &self.left,
+            1 => &self.right,
+            _ => panic!("a blend has the supports 0 (left) and 1 (right), asked for {side}"),
+        }
     }
 
     /// The point of the support `side` (0 left, 1 right) at its parameters `place`: on a surface at (u, v), on a
@@ -213,7 +217,7 @@ mod tests {
     fn a_definition_reads_back_its_parts_and_what_follows_from_them() {
         let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
         assert_eq!((d.t0(), d.t1()), (0.0, 10.0));
-        assert_eq!(d.start(), BlendStart::Edge([Vec2::ZERO; 2]));
+        assert_eq!(d.start(), &BlendStart::Edge([Vec2::ZERO; 2]));
         assert!(std::ptr::eq(d.support_at(0), d.left()) && std::ptr::eq(d.support_at(1), d.right()));
         assert_eq!(d.edge(), &Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)));
         assert!(matches!(d.section().as_ref(), BlendSection::Circular(Law::Constant(r)) if *r == 2.0));
@@ -226,6 +230,27 @@ mod tests {
         // The chunks beyond the ends double from a quarter of the length of [0, 10].
         assert_eq!([d.chunk_end(true, 1), d.chunk_end(true, 2)], [12.5, 17.5]);
         assert_eq!([d.chunk_end(false, 1), d.chunk_end(false, 2)], [-2.5, -7.5]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend has the supports 0 (left) and 1 (right), asked for 2")]
+    fn a_support_other_than_left_and_right_is_a_violated_precondition() {
+        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        d.support_at(2);
+    }
+
+    #[test]
+    #[should_panic(expected = "a blend has the supports 0 (left) and 1 (right), asked for 2")]
+    fn a_contact_with_a_support_other_than_left_and_right_is_a_violated_precondition() {
+        let d = box_definition(BlendSection::Circular(Law::Constant(2.0))).expect("a circle");
+        let p = SectionPoint {
+            centre: Vec3::new(0.0, 2.0, 8.0),
+            x: Vec3::new(0.0, -2.0, 0.0),
+            y: Vec3::new(0.0, 0.0, 2.0),
+            left: Vec2::ZERO,
+            right: Vec2::ZERO,
+        };
+        d.carried_contact(&p, 2);
     }
 
     #[test]
