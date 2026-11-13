@@ -717,22 +717,39 @@ pub(crate) fn separation(a: &Curve, b: &Onto<'_>, t: f64) -> Separation {
     let db = b.curve.derivatives(s, 2);
     let offset = da.at(0) - db.at(0);
     let (slope, mut curvature) = da.squared_distance_derivatives(db.at(0));
-    let denominator = db.at(1).dot(db.at(1)) - offset.dot(db.at(2));
     // The projection returns an end of the range itself where the foot lies there.
     let inside = compare_exact(s, s0, "a foot against the start of its range, the start itself at it")
         == Ordering::Greater
         && compare_exact(s, s1, "a foot against the end of its range, the end itself at it") == Ordering::Less;
-    // The denominator is D″ of the projection onto b. Where it is not positive, or within the resolution of zero (A at
-    // a centre of curvature of b, where the term would be its rounding over nothing), the term is left out.
-    if inside && convexity(denominator, db.at(2)) == Comparison::Greater {
-        let coupling = da.at(1).dot(db.at(1));
-        curvature -= coupling * coupling / denominator;
+    if inside {
+        curvature = with_moving_foot(curvature, da.at(1), offset, (db.at(1), db.at(2)));
     }
     Separation {
         s,
         distance,
         slope,
         curvature,
+    }
+}
+
+/// D″ of D = ½·d², half the squared distance of a moving point A from a curve B, where the foot on B moves with A:
+/// `fixed`, D″ for a foot that stays where it is (A′ · A′ + (A − B) · A″), less (A′ · B′)² / (B′ · B′ − (A − B) · B″),
+/// with `velocity` A′, `offset` A − B and `foot` (B′, B″) at the foot. The foot moves by s′ = (A′ · B′) / (B′ · B′ − (A
+/// − B) · B″), from differentiating (A − B) · B′ = 0. The denominator is D″ of the projection onto B; where it is not
+/// positive, or within the resolution of zero (A at a centre of curvature of B, where the term would be its rounding
+/// over nothing, [`convexity`]), the term is left out, and `fixed` is returned. The searches that take D″ as a slope
+/// are safeguarded and need only a usable one.
+///
+/// # Cost
+/// O(1).
+pub(crate) fn with_moving_foot(fixed: f64, velocity: Vec3, offset: Vec3, (tangent, acceleration): (Vec3, Vec3)) -> f64 {
+    let denominator = tangent.dot(tangent) - offset.dot(acceleration);
+    match convexity(denominator, acceleration) {
+        Comparison::Greater => {
+            let coupling = velocity.dot(tangent);
+            fixed - coupling * coupling / denominator
+        }
+        Comparison::Less | Comparison::Within => fixed,
     }
 }
 

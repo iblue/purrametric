@@ -73,13 +73,13 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
-    Range, Roots, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, is_finite_range, is_sliver, larger_exact,
-    largest_exact, part_bound, same_parameter, smaller_exact, sqrt,
+    Range, Roots, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, is_finite_range, is_sliver,
+    larger_exact, largest_exact, part_bound, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
-use crate::curve_distance::{is_longer_than, project, samples};
+use crate::curve_distance::{is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
 use crate::surface_axial::Turn;
@@ -230,11 +230,16 @@ struct Job<'g> {
 #[derive(Clone, Copy, Debug)]
 struct Probe {
     signed: f64,
-    /// d(signed)/dt = n · C′: exact, because C − S is parallel to n at the foot and the change of n is perpendicular
-    /// to n.
+    /// d(signed)/dt, the derivative of the measured distance along the curve (the envelope theorem: the foot is the
+    /// nearest point of the range of the probes, so its motion does not count to first order). At a foot inside the
+    /// range, where the offset C − S lies along the normal n, it is n · C′. Where the foot is held on the rim or at a
+    /// corner of the range (the nearest point of the surface lies outside it), the offset is no multiple of n, and n ·
+    /// C′ is no derivative of anything measured: there it is û · C′ with û = (C − S) / signed, the direction of the
+    /// offset with the sign that `signed` carries. Which of the two is decided by [`Held::of`].
     rate: f64,
-    /// d(rate)/dt without the turn of the normal, n · C″: a usable slope for the safeguarded search of an extremum of
-    /// the signed distance, which needs no more.
+    /// d(rate)/dt without the motion of the foot: n · C″ at a foot inside the range (without the turn of the normal),
+    /// (C′ · C′ + (C − S) · C″ − rate²) / signed at a held one (the second derivative of the distance from a fixed
+    /// point). A usable slope for the safeguarded search of an extremum of the signed distance, which needs no more.
     bend: f64,
     /// The normal of the surface at the foot.
     normal: Vec3,
@@ -428,10 +433,31 @@ impl<'g> Job<'g> {
             0.0,
             "the offset from the foot along the normal, ±distance; at zero both signs are the same value",
         ) == Ordering::Less;
+        let signed = if below { -distance } else { distance };
+        let (rate, bend) = match Held::of(uv, self.onto().uv(), offset, normal) {
+            None => (normal.dot(d.at(1)), normal.dot(d.at(2))),
+            Some(held) => {
+                // The distance from the held foot, whose motion does not count to first order: d′ = û · C′; and
+                // d″ = (D″ − d′²) / d from D″ of D = ½·d², with the motion of the foot along the rim it is held on
+                // (none at a corner). Each with the sign of `signed`. The offset is longer than the target of the
+                // projection, so `signed` is no zero.
+                let rate = offset.dot(d.at(1)) / signed;
+                let fixed = d.at(1).dot(d.at(1)) + offset.dot(d.at(2));
+                let along = |rim: fn(&pm_geometry::SurfaceDerivatives) -> (Vec3, Vec3)| {
+                    with_moving_foot(fixed, d.at(1), offset, rim(&self.surface.derivatives(uv.x, uv.y, 2)))
+                };
+                let second = match held {
+                    Held::Corner => fixed,
+                    Held::AlongU => along(|s| (s.at(1, 0), s.at(2, 0))),
+                    Held::AlongV => along(|s| (s.at(0, 1), s.at(0, 2))),
+                };
+                (rate, (second - rate * rate) / signed)
+            }
+        };
         Probe {
-            signed: if below { -distance } else { distance },
-            rate: normal.dot(d.at(1)),
-            bend: normal.dot(d.at(2)),
+            signed,
+            rate,
+            bend,
             normal,
             foot: uv,
         }
@@ -2184,6 +2210,65 @@ fn has_left(signed: f64, probe: f64) -> bool {
     ) != Ordering::Less
 }
 
+/// How the foot of a probe is held on the rim of the range of the probes, because the nearest point of the surface lies
+/// beyond it ([`Held::of`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Held {
+    /// Held on a rim of constant v, along which it moves in u.
+    AlongU,
+    /// Held on a rim of constant u, along which it moves in v.
+    AlongV,
+    /// Held at a corner of the range, where it stays.
+    Corner,
+}
+
+impl Held {
+    /// How the foot `foot` of a probe over the range `range` is held, with `offset` the offset of the point of the
+    /// curve from it and `normal` the normal of the surface there; empty for a foot of the surface. Held where the foot
+    /// lies on the rim of the range (on an end of it in u or v, exactly: the projection holds the foot on the end
+    /// itself) and the offset leaves the line of the normal by more than [`PROJECTION_TARGET`], |offset × n| > the
+    /// target; along the rim it lies on, at a corner where it lies on both. A projection to a foot of the surface
+    /// leaves the offset along the normal up to its target (its residual along the surface is below it), so within the
+    /// target it is a foot of the surface, on the rim or not; so too where the offset itself is no longer than the
+    /// target and its direction is not defined (the point lies on the surface at the rim), where the normal is the
+    /// direction of the signed distance.
+    ///
+    /// Decision: the rate at a foot of the surface stays n · C′, not û · C′ for every probe. Both are the derivative
+    /// of the distance there, but they differ in the last places, and every probe would change its bits for nothing.
+    ///
+    /// # Preconditions
+    /// `normal` has length 1.
+    ///
+    /// # Cost
+    /// Four comparisons; a cross product and a length on the rim.
+    fn of(foot: Vec2, range: Box2, offset: Vec3, normal: Vec3) -> Option<Held> {
+        let on_end = |x: f64, lo: f64, hi: f64| {
+            equal_exact(
+                &x,
+                &lo,
+                "a foot on the end of its range, which the projection holds it on itself",
+            ) || equal_exact(
+                &x,
+                &hi,
+                "a foot on the end of its range, which the projection holds it on itself",
+            )
+        };
+        let rim = match (
+            on_end(foot.x, range.min.x, range.max.x),
+            on_end(foot.y, range.min.y, range.max.y),
+        ) {
+            (true, true) => Held::Corner,
+            (true, false) => Held::AlongV,
+            (false, true) => Held::AlongU,
+            (false, false) => return None,
+        };
+        match classify(offset.cross(normal).length(), PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => None,
+            Comparison::Greater => Some(rim),
+        }
+    }
+}
+
 /// The frame of a conic, empty for every other curve.
 fn conic_frame(curve: &Curve) -> Option<&Frame> {
     match curve {
@@ -3483,6 +3568,142 @@ mod tests {
     /// The special case against the general one: where the bound of the speed says that the curve stays away from the
     /// surface between two start values, the distance sampled densely between them stays beyond the tolerance, and no
     /// gap across a piercing is away.
+    /// The step of the central differences against which the rates of probes are checked, and how far those
+    /// differences may lie from them: the error of the difference falls with the square of the step (h² · d‴ / 6) and
+    /// the rounding rises with 1/h (ε · d / h), both below 10⁻⁸ for distances of a few millimetres.
+    const RATE_STEP: f64 = 1e-5;
+    const RATE_AGREEMENT: f64 = 1e-7;
+
+    /// The flat bilinear patch S(u, v) = (u, v, 0) over [0, 1]², a surface the probes measure over the range of the
+    /// face, where a foot is held on its rim.
+    fn flat_patch() -> Surface {
+        use pm_geometry::{KnotVector, NurbsSurface};
+        let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let corner = |u: f64, v: f64| Vec3::new(u, v, 0.0);
+        let corners = vec![corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 0.0), corner(1.0, 1.0)];
+        Surface::Nurbs(Arc::new(
+            NurbsSurface::new(Arc::clone(&knots), knots, corners, Vec::new()).expect("a patch"),
+        ))
+    }
+
+    #[test]
+    fn the_rate_of_a_probe_is_the_derivative_of_its_distance_also_where_its_foot_is_held_on_the_rim() {
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let difference = |job: &Job<'_>, t: f64| {
+            let (before, after) = (job.probe(t - RATE_STEP), job.probe(t + RATE_STEP));
+            (
+                (after.signed - before.signed) / (2.0 * RATE_STEP),
+                (after.rate - before.rate) / (2.0 * RATE_STEP),
+            )
+        };
+        // Above the patch the foot lies inside: the rate is n · C′, bit for bit, and the distance its height.
+        let over = line(Vec3::new(0.3, 0.5, 1.0), Vec3::new(0.6, 0.0, 0.8));
+        let inside = job(&over, &patch, (0.0, 0.5), unit);
+        let p = inside.probe(0.25);
+        assert_eq!(p.rate, p.normal.dot(over.derivative(0.25)));
+        assert_eq!(
+            Held::of(p.foot, unit, over.eval(0.25) - patch.eval(p.foot.x, p.foot.y), p.normal),
+            None
+        );
+        // Beside it, past the rim u = 1, the foot is held there and moves along it in v: the distance is that from the
+        // rim, its rate û · C′, which the central difference of the distance agrees with, and n · C′ = 0.64 does not;
+        // its bend counts the motion of the foot along the rim (without it, it would be off by 0.48² / d).
+        let beside = line(Vec3::new(1.5, 0.2, 0.2), Vec3::new(0.6, 0.48, 0.64));
+        let held = job(&beside, &patch, (0.0, 2.0), unit);
+        for t in [0.3, 0.6, 0.9] {
+            let q = held.probe(t);
+            assert_eq!(q.foot.x, 1.0, "the foot is held on the rim at {t}");
+            assert_eq!(
+                Held::of(q.foot, unit, beside.eval(t) - patch.eval(q.foot.x, q.foot.y), q.normal),
+                Some(Held::AlongV)
+            );
+            let (slope, curvature) = difference(&held, t);
+            assert!((q.rate - slope).abs() < RATE_AGREEMENT, "{q:?} against {slope} at {t}");
+            assert!(
+                (q.normal.dot(beside.derivative(t)) - slope).abs() > 0.1,
+                "n · C′ is no derivative at {t}"
+            );
+            assert!(
+                (q.bend - curvature).abs() < RATE_AGREEMENT,
+                "{q:?} against {curvature} at {t}"
+            );
+        }
+        // Beyond a corner the foot stays at the corner: the bend is the second derivative of the distance from it.
+        let past = line(Vec3::new(1.5, 1.4, 0.2), Vec3::new(0.6, 0.48, 0.64));
+        let cornered = job(&past, &patch, (0.0, 2.0), unit);
+        let q = cornered.probe(1.0);
+        assert_eq!((q.foot.x, q.foot.y), (1.0, 1.0));
+        assert_eq!(
+            Held::of(q.foot, unit, past.eval(1.0) - patch.eval(1.0, 1.0), q.normal),
+            Some(Held::Corner)
+        );
+        let (slope, curvature) = difference(&cornered, 1.0);
+        assert!(
+            (q.rate - slope).abs() < RATE_AGREEMENT && (q.bend - curvature).abs() < RATE_AGREEMENT,
+            "{q:?}"
+        );
+    }
+
+    #[test]
+    fn a_curve_coming_over_the_rim_of_the_range_towards_a_touch_inside_it_finds_the_touch() {
+        // A quartic in the plane y = ½ over x from −1.05 to 0.95 against the flat patch over [0, 1]², with the height
+        // z = 0.3·tol + (x − 0.05)²·((x + 0.1)² + 0.001): it touches the patch 0.3 tolerances above it at x = 0.05,
+        // inside the range. The start values lie at the eighths of x from −1.05; at x = −0.05, past the rim u = 0, the
+        // foot is held on the rim and the distance is that from the rim, falling as the curve comes nearer, while the
+        // height still rises there (z′ > 0 on the small hump at x ≈ −0.03). At the next start value, x = 0.075, the
+        // height rises: the rate of the distance turns between them, and the search finds the touch. With n · C′, the
+        // rate of the height, as the rate at the held foot, both rates rise and the touch is lost.
+        const FROM: f64 = -1.05;
+        const TO: f64 = 0.95;
+        const TOUCH: f64 = 0.05;
+        const HELD: f64 = -0.05;
+        let times = |p: &[f64], q: &[f64]| {
+            let mut r = vec![0.0; p.len() + q.len() - 1];
+            for (i, a) in p.iter().enumerate() {
+                for (j, b) in q.iter().enumerate() {
+                    r[i + j] += a * b;
+                }
+            }
+            r
+        };
+        let near = times(&[-TOUCH, 1.0], &[-TOUCH, 1.0]);
+        let hump = times(&[0.1, 1.0], &[0.1, 1.0]);
+        let mut height = times(&near, &[hump[0] + 0.001, hump[1], hump[2]]);
+        height[0] += 0.3 * TOL;
+        let along = pm_numerics::Polynomial::new(&[0.0, 1.0, 0.0, 0.0, 0.0], FROM, TO);
+        let up = pm_numerics::Polynomial::new(&height, FROM, TO);
+        let points = along
+            .coefficients()
+            .iter()
+            .zip(up.coefficients())
+            .map(|(&x, &z)| Vec3::new(x, 0.5, z))
+            .collect();
+        let knots = pm_geometry::KnotVector::new(4, vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0], false)
+            .expect("knots");
+        let curve = Curve::Nurbs(Arc::new(
+            pm_geometry::NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a quartic"),
+        ));
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let job = job(&curve, &patch, (0.0, 1.0), unit);
+        let rim = (HELD - FROM) / (TO - FROM);
+        let ts = distance_samples(&curve.spans(0.0, 1.0));
+        assert!(ts.contains(&rim), "{ts:?}");
+        let held = job.probe(rim);
+        assert_eq!(held.foot.x, 0.0, "the foot at x = −0.05 is held on the rim u = 0");
+        assert!(
+            held.rate < 0.0 && held.normal.dot(curve.derivative(rim)) > 0.0,
+            "{held:?}"
+        );
+        let (runs, pruned) = job.probed_runs();
+        let x = job.general_over(&runs, pruned).expect("converges");
+        let at = (TOUCH - FROM) / (TO - FROM);
+        assert_eq!(x.points.len(), 1, "{x:?}");
+        assert_eq!(x.points[0].contact, Contact::Tangential, "{x:?}");
+        assert!((x.points[0].t - at).abs() < 1e-6, "{x:?}");
+    }
+
     #[test]
     fn a_gap_that_stays_away_from_the_surface_holds_no_point_within_the_tolerance() {
         const GAPS: usize = 48;
