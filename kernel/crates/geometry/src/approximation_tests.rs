@@ -699,24 +699,10 @@ fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_but_its_bounds() {
 /// parameter of the chain is v.
 #[test]
 fn a_line_at_a_joint_of_a_guide_takes_a_piece_as_the_piece_of_the_guide_beyond_it() {
-    let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("a frame")));
-    let on_plane = |z: f64| {
-        let along = PCurve::Line2(Line2::new(Vec2::new(z, 0.0), Vec2::new(1.0, 0.0)));
-        ChainPiece::new(
-            Curve::Surface(Arc::new(SurfaceCurve::new(plane.clone(), along))),
-            0.0,
-            1.0,
-            false,
-        )
-    };
-    let line = |z: f64| ChainPiece::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::Z)), 0.0, 1.0, false);
     let joint: f64 = 1.0;
-    for (pieces, beyond) in [
-        (vec![on_plane(0.0), line(1.0)], true),
-        (vec![line(0.0), on_plane(1.0)], false),
-    ] {
+    for (plane_first, beyond) in [(true, true), (false, false)] {
         let loft = Surface::GuidedLoft(Arc::new(segment_guided_by(
-            CurveChain::new(pieces, false),
+            line_and_plane_curve(plane_first),
             vec![0.0, 2.0],
         )));
         for v in [joint, f64::from_bits(joint.to_bits() - 1)] {
@@ -728,11 +714,42 @@ fn a_line_at_a_joint_of_a_guide_takes_a_piece_as_the_piece_of_the_guide_beyond_i
     }
 }
 
+/// A guide straight up the axis z from 0 to 2 with its joint at 1, by the parameter: one half a line, the other the
+/// same segment as a curve on the plane y = 0, which takes no Taylor pieces; that half first where `plane_first`.
+fn line_and_plane_curve(plane_first: bool) -> CurveChain {
+    let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Y, Vec3::Z).expect("a frame")));
+    let on_plane = |z: f64| {
+        let along = PCurve::Line2(Line2::new(Vec2::new(z, 0.0), Vec2::new(1.0, 0.0)));
+        ChainPiece::new(
+            Curve::Surface(Arc::new(SurfaceCurve::new(plane.clone(), along))),
+            0.0,
+            1.0,
+            false,
+        )
+    };
+    let line = |z: f64| ChainPiece::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::Z)), 0.0, 1.0, false);
+    let pieces = if plane_first {
+        vec![on_plane(0.0), line(1.0)]
+    } else {
+        vec![line(0.0), on_plane(1.0)]
+    };
+    CurveChain::new(pieces, false)
+}
+
 #[test]
 fn whether_a_surface_takes_patches_is_answered_also_beyond_its_domain() {
     // The question comes before the domain in the approximation: it answers over any bounded region.
     let guided = Surface::GuidedLoft(Arc::new(tilted_segment()));
     assert!(guided.has_taylor_patches(region(0.2, 0.8, 30.0, 40.0)));
+    // A guide with a curve on a surface takes the general way of its chain, by its parts beyond its range: the chain
+    // goes on beyond each end along its end piece, the curve on the plane below, the line above.
+    let guided = Surface::GuidedLoft(Arc::new(segment_guided_by(line_and_plane_curve(true), vec![0.0, 2.0])));
+    assert!(!guided.has_taylor_patches(region(0.2, 0.8, -40.0, -30.0)));
+    assert!(guided.has_taylor_patches(region(0.2, 0.8, 30.0, 40.0)));
+    // A curve on that loft beyond the domain asks its region as well.
+    let beyond = PCurve::Line2(Line2::new(Vec2::new(0.2, -35.0), Vec2::new(1.0, 0.0)));
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(guided, beyond)));
+    assert!(!curve.has_taylor_pieces(0.0, 0.6));
 }
 
 #[test]

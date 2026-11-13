@@ -574,7 +574,9 @@ fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
     assert!(!helix_first.has_taylor_pieces(0.1, past));
     assert!(helix_first.has_taylor_pieces(joint + 0.1, joint + 1.5));
     // A chain of curves with their own bounds takes them over every range without its parts; the general way says the
-    // same for the second line given as the same course on a torus, which takes Taylor pieces with borrowed bounds.
+    // same for a chain whose second piece is a curve on a torus, which takes Taylor pieces with borrowed bounds: an arc
+    // of length 2 of the outer equator of the torus, the circle of radius 4 about (−2, 0, 0) in the plane z = 0, from
+    // where the second line starts and tangent to it.
     let lines = CurveChain::new(
         vec![
             line(Vec3::ZERO, Vec3::X, 2.0),

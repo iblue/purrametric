@@ -517,10 +517,24 @@ impl Surface {
     /// assert!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).has_taylor_patches(region));
     /// ```
     pub fn has_taylor_patches(&self, region: Box2) -> bool {
+        self.has_taylor_patches_over(|| Some(region))
+    }
+
+    /// [`Surface::has_taylor_patches`] over the region `region` gives, asked only by the types whose answer depends on
+    /// it (an extrusion, a guided loft); where it gives none, no patches. For a caller whose region costs (a curve on
+    /// the surface, whose region over a line in the parameter plane is a domain and the singular lines of the surface,
+    /// [`crate::SurfaceCurve::bounds_region`]): the one definition of the property, with the region found on demand.
+    ///
+    /// # Preconditions
+    /// The region `region` gives is bounded.
+    ///
+    /// # Cost
+    /// As for [`Surface::has_taylor_patches`], and `region` once for an extrusion or a guided loft.
+    pub(crate) fn has_taylor_patches_over(&self, region: impl FnOnce() -> Option<Box2>) -> bool {
         match self {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => false,
-            Surface::Extrusion(s) => s.has_taylor_patches(region),
-            Surface::GuidedLoft(s) => s.has_taylor_patches(region),
+            Surface::Extrusion(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
+            Surface::GuidedLoft(s) => region().is_some_and(|r| s.has_taylor_patches(r)),
             Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
         }
     }

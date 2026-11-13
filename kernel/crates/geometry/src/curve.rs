@@ -493,9 +493,10 @@ impl Curve {
     /// True where the searches take the curve over [t0, t1] by its Taylor pieces ([`Curve::approximate`]), as the
     /// searches stand: a line, a conic and a NURBS curve everywhere; a curve on a surface where the searches take its
     /// surface by Taylor patches ([`crate::Surface::has_taylor_patches`]) over the region over which the surface bounds
-    /// the curve ([`crate::SurfaceCurve::bounds_region`], the same region the bounds take): not on a plane, a cylinder,
-    /// a cone or a sphere, nor on an extrusion or a guided loft built on such a curve there. Where there is no such
-    /// region the curve has no bounds there and takes no pieces: false. Such a curve has bounds of its higher derivatives all the same
+    /// the curve ([`crate::SurfaceCurve::bounds_region`], the same region the bounds take, found only where the answer
+    /// of the surface depends on it): not on a plane, a cylinder, a cone or a sphere, nor on an extrusion or a guided
+    /// loft built on such a curve there. Where there is no such region the curve has no bounds there and takes no
+    /// pieces: false. Such a curve has bounds of its higher derivatives all the same
     /// ([`CurveEval::derivative_bounds_to_fourth`], by the chain rule from those of its surface), for whoever proves
     /// with them without building pieces (the feet of a point on the curve); having bounds does not make a curve take
     /// pieces.
@@ -517,8 +518,8 @@ impl Curve {
     /// t0 ≤ t1, both finite.
     ///
     /// # Cost
-    /// O(1) for every curve but one on a surface; for that [`crate::SurfaceCurve::bounds_region`] and
-    /// [`crate::Surface::has_taylor_patches`].
+    /// O(1) for every curve but one on a surface, and for that on every surface but an extrusion and a guided loft;
+    /// on those [`crate::SurfaceCurve::bounds_region`] and [`crate::Surface::has_taylor_patches`].
     ///
     /// # Examples
     /// ```
@@ -536,9 +537,7 @@ impl Curve {
     pub fn has_taylor_pieces(&self, t0: f64, t1: f64) -> bool {
         match self {
             Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
-            Curve::Surface(c) => c
-                .bounds_region(t0, t1)
-                .is_ok_and(|region| c.surface().has_taylor_patches(region)),
+            Curve::Surface(c) => c.surface().has_taylor_patches_over(|| c.bounds_region(t0, t1).ok()),
         }
     }
 
