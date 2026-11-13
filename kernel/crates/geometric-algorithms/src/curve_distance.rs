@@ -12,7 +12,7 @@ use std::f64::consts::TAU;
 use pm_geometry::{Circle, Curve, CurveDerivatives, CurveEval, Line, representative_from};
 use pm_numerics::{
     Box3, Comparison, LINEAR_RESOLUTION, Newton, Roots, Vec3, clamp_exact, classify, compare_exact, is_finite_range,
-    larger_exact, part_bound, part_bounds,
+    larger_exact, part_bound, part_bounds, same_parameter,
 };
 use pm_trace::{Counter, Trace};
 
@@ -697,6 +697,31 @@ pub(crate) struct Separation {
 }
 
 impl Separation {
+    /// The side of the slope of the distance here, by the rule of [`pm_numerics::Lipschitz::isolate`] (a value within
+    /// the target of its root search has no side): `Within` where the curves meet to the accuracy of the projection
+    /// (the distance within [`PROJECTION_TARGET`], the target of the searches of the distance: the place is a root
+    /// itself), or where the distance runs flat over `lever`, a length of the parameter (the gap to a neighbouring
+    /// value), to that accuracy: |d′| · `lever` ≤ the target, the angle between the curve and the direction to its
+    /// foot times the lever of the gap, so that an extremum of the gap lies here within the target; otherwise the sign
+    /// of D′, which is that of d′. D′ = d · d′ itself is no measure for a tolerance: it vanishes with d, where the
+    /// curves cross at an angle.
+    ///
+    /// Decision: the slope over the gap, not the place of the extremum against the parameter resolution (|D′ / D″|),
+    /// which never decides where the curves run along each other and D″ vanishes with D′; rejected too: |D′| against
+    /// the target times the speed (the accuracy of the foot), which makes a value just beside a shallow crossing flat.
+    ///
+    /// # Preconditions
+    /// `lever` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(crate) fn slope_side(&self, lever: f64) -> Comparison {
+        match classify(self.distance, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => Comparison::Within,
+            Comparison::Greater => classify(self.distance_slope() * lever, PROJECTION_TARGET),
+        }
+    }
+
     /// The derivative of the distance d itself: D′ / d, since D = ½·d²; 0 where the curves meet, where d has none.
     pub(crate) fn distance_slope(&self) -> f64 {
         match compare_exact(
@@ -760,14 +785,20 @@ pub(crate) fn separation_slope(a: &Curve, b: &Onto<'_>, x: f64) -> (f64, f64) {
     (s.slope, s.curvature)
 }
 
-/// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the
-/// local maxima between start values where D′ changes from positive to negative, found by the safeguarded root search
-/// on D′. Stops at the first point farther than `tol`, in the order of the start values. A bracket whose root search
-/// fails (only for values that are not numbers) contributes its start values only. `b` is prepared by the caller, so
-/// that many checks against the same curve (the chains of points of an intersection) prepare it once.
+/// The largest distance of `a` over [t0, t1] from `b`, prepared over its range: at every start value, and at the local
+/// maxima between start values where the slope of the distance changes from positive to negative beyond its tolerance
+/// ([`Separation::slope_side`]), found by the safeguarded root search on D′; where it lies within its tolerance at a
+/// start value off `b`, the maximum of the gap is that start value. Where the curves meet at a start value (the
+/// distance within [`PROJECTION_TARGET`]), the distance can only rise from it: a maximum lies between it and a
+/// neighbour where the distance falls towards it beyond its tolerance ([`maximum_from_meeting`]); between two start
+/// values where the curves meet none is sought, as for the slopes within their tolerance. Stops at the first point
+/// farther than `tol`, in the order of the start values. A bracket whose root search fails (only for values that are
+/// not numbers) contributes its start values only. `b` is prepared by the caller, so that many checks against the
+/// same curve (the chains of points of an intersection) prepare it once.
 ///
 /// # Cost
-/// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum.
+/// O(spans · [`DISTANCE_SAMPLES`]) projections onto `b`, plus a root search per local maximum; beside a start value
+/// where the curves meet, up to log₂ of the gap over the parameter resolution projections more to bracket it.
 pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, tol: f64) -> DistanceCheck {
     assert!(
         compare_exact(tol, 0.0, "a tolerance as given, a precondition") == Ordering::Greater,
@@ -785,19 +816,42 @@ pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, to
             "distances found, the largest of which is the result; a tie changes nothing",
         )
     };
-    // The signs of D′ at neighbouring start values bracket a maximum; at a zero the start value is the extreme itself
-    // and counts as one.
+    // The sides of the slope at neighbouring start values bracket a maximum ([`Separation::slope_side`] over their
+    // gap); where one lies off `b` with its slope within its tolerance, the start value is the extreme itself and
+    // counts as one; where the curves meet at one, the distance rises from it.
+    let meets = |s: &Separation| match classify(s.distance, PROJECTION_TARGET) {
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => false,
+    };
     for &t in &ts {
         let here = separation(a, b, t);
         if beyond(here.distance) {
             return DistanceCheck::Exceeds(a.eval(t), here.distance);
         }
         largest = largest_of(largest, here.distance);
-        if let Some((tp, before)) = previous
-            && Roots::sign(before.slope) == Ordering::Greater
-            && Roots::sign(here.slope) == Ordering::Less
-            && let Ok(x) = Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0)
-        {
+        let maximum = |(tp, before): (f64, Separation)| {
+            let lever = (t - tp).abs();
+            match (meets(&before), meets(&here)) {
+                (false, false) => match (before.slope_side(lever), here.slope_side(lever)) {
+                    (Comparison::Greater, Comparison::Less) => {
+                        Roots::find_in(|x| separation_slope(a, b, x), tp, t, 0.0).ok()
+                    }
+                    (Comparison::Within, _) | (_, Comparison::Within) => None,
+                    (Comparison::Less, Comparison::Less | Comparison::Greater)
+                    | (Comparison::Greater, Comparison::Greater) => None,
+                },
+                (true, false) => match here.slope_side(lever) {
+                    Comparison::Less => maximum_from_meeting(a, b, tp, t),
+                    Comparison::Within | Comparison::Greater => None,
+                },
+                (false, true) => match before.slope_side(lever) {
+                    Comparison::Greater => maximum_from_meeting(a, b, t, tp),
+                    Comparison::Within | Comparison::Less => None,
+                },
+                (true, true) => None,
+            }
+        };
+        if let Some(x) = previous.and_then(maximum) {
             let d = separation(a, b, x).distance;
             if beyond(d) {
                 return DistanceCheck::Exceeds(a.eval(x), d);
@@ -807,6 +861,50 @@ pub(crate) fn max_distance_between(a: &Curve, b: &Onto<'_>, t0: f64, t1: f64, to
         previous = Some((t, here));
     }
     DistanceCheck::Within(largest)
+}
+
+/// The place of the maximum of the distance of `a` from `b` between `meet`, a parameter where the curves meet (the
+/// distance within [`PROJECTION_TARGET`]), and `falls`, one where the distance falls towards `meet` beyond its
+/// tolerance ([`Separation::slope_side`]): the distance rises from `meet` and falls at `falls`, so a maximum lies
+/// between. The slope at `meet` is the rounding of zero and brackets nothing, so the gap is halved from `falls`
+/// towards `meet` until a middle where the distance rises away from `meet` beyond its tolerance (the bracket of the
+/// root search on D′ with the side of `falls`), or runs flat (the maximum itself); a middle where the curves still
+/// meet moves `meet` there. Empty where the halving reaches the parameter resolution first (the rise lies within it),
+/// or the root search fails (only for values that are not numbers).
+///
+/// # Preconditions
+/// `meet` and `falls` are as above; either may be the larger.
+///
+/// # Cost
+/// Up to log₂(|falls − meet| / resolution) projections onto `b`, mostly a few, and a root search.
+fn maximum_from_meeting(a: &Curve, b: &Onto<'_>, meet: f64, falls: f64) -> Option<f64> {
+    // Whether `falls` lies after `meet`: a slope of the distance away from `meet` rises with that sign.
+    let forward = compare_exact(falls, meet, "two start values, distinct and ordered as given") == Ordering::Greater;
+    let away = if forward { 1.0 } else { -1.0 };
+    let (mut near, mut far) = (meet, falls);
+    loop {
+        let middle = (near + far) / 2.0;
+        if same_parameter(middle, near) || same_parameter(middle, far) {
+            return None;
+        }
+        let s = separation(a, b, middle);
+        match classify(s.distance, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => {
+                near = middle;
+                continue;
+            }
+            Comparison::Greater => {}
+        }
+        let lever = (far - near).abs();
+        match classify(s.distance_slope() * away * lever, PROJECTION_TARGET) {
+            Comparison::Greater => {
+                let (lo, hi) = if forward { (middle, far) } else { (far, middle) };
+                return Roots::find_in(|x| separation_slope(a, b, x), lo, hi, 0.0).ok();
+            }
+            Comparison::Within => return Some(middle),
+            Comparison::Less => far = middle,
+        }
+    }
 }
 
 /// The largest distance of `a` over [t0, t1] from `b` over [s0, s1].
@@ -1247,6 +1345,73 @@ mod tests {
             panic!("within 2");
         };
         assert!((d - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn the_largest_distance_finds_the_maximum_beside_a_start_value_where_the_curves_meet() {
+        // A curve of degree 9 over [0, 1] at the height h(t) = P(t) + T/2 above a line, over the first of its pieces,
+        // [0, 1/4], whose start values are its eighths g·k with g = 1/32; P has roots at 0, at g + ε and at 2g, …, 8g:
+        // at every start value but g the curves meet within the target of the projection T, at g the distance is half
+        // the tolerance and falls, and between 0 and g it rises to more than twice the tolerance. The start value 0
+        // has no slope beyond its tolerance, being a place where the curves meet, but from a meeting the distance can
+        // only rise: the maximum between it and the falling g is sought. The same curve reversed, over its last piece
+        // [3/4, 1], has the meeting after the falling start value.
+        const TOL: f64 = 1e-3;
+        const GAP: f64 = 1.0 / 32.0;
+        const EPSILON: f64 = 0.04 * GAP;
+        let times = |p: &[f64], q: &[f64]| {
+            let mut r = vec![0.0; p.len() + q.len() - 1];
+            for (i, a) in p.iter().enumerate() {
+                for (j, b) in q.iter().enumerate() {
+                    r[i + j] += a * b;
+                }
+            }
+            r
+        };
+        let at = |p: &[f64], t: f64| p.iter().rev().fold(0.0, |acc, c| acc * t + c);
+        let mut roots = vec![0.0, GAP + EPSILON];
+        roots.extend((2..=8).map(|k| GAP * f64::from(k)));
+        let unit = roots.iter().fold(vec![1.0], |p, &r| times(&p, &[-r, 1.0]));
+        let scale = TOL / 2.0 / at(&unit, GAP);
+        let mut height: Vec<f64> = unit.iter().map(|c| c * scale).collect();
+        height[0] += PROJECTION_TARGET / 2.0;
+        let bump = (1..64)
+            .map(|k| at(&height, GAP * f64::from(k) / 64.0))
+            .fold(0.0, f64::max);
+        assert!(bump > 2.0 * TOL, "a bump of {bump}");
+        let along = pm_numerics::Polynomial::new(&[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], 0.0, 1.0);
+        let up = pm_numerics::Polynomial::new(&height, 0.0, 1.0);
+        let forwards: Vec<Vec3> = along
+            .coefficients()
+            .iter()
+            .zip(up.coefficients())
+            .map(|(&x, &y)| frame().global(Vec3::new(x, y, 0.0)))
+            .collect();
+        for mirrored in [false, true] {
+            let mut points = forwards.clone();
+            if mirrored {
+                points.reverse();
+            }
+            let mut knots = vec![0.0; 10];
+            knots.extend([1.0; 10]);
+            let knots = KnotVector::new(9, knots, false).expect("knots");
+            let curve = Curve::Nurbs(Arc::new(
+                NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("regular"),
+            ));
+            let line = Curve::Line(Line::new(frame().global(Vec3::ZERO), frame().x()));
+            let (t0, t1) = if mirrored {
+                (1.0 - 8.0 * GAP, 1.0)
+            } else {
+                (0.0, 8.0 * GAP)
+            };
+            let ts = samples(&curve, t0, t1);
+            assert_eq!(ts.len(), 9, "the start values are the eighths of the piece: {ts:?}");
+            match max_distance_to_curve(&curve, &line, t0, t1, TOL) {
+                // At least the largest of 64 samples of the bump, and not much beyond it.
+                DistanceCheck::Exceeds(_, d) => assert!(d >= bump && d < bump + TOL, "{d} against {bump}"),
+                other => panic!("the bump of {bump} lies beyond the tolerance, mirrored {mirrored}, got {other:?}"),
+            }
+        }
     }
 
     #[test]

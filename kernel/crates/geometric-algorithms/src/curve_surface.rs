@@ -74,7 +74,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
     Range, Roots, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, is_finite_range, is_sliver,
-    larger_exact, largest_exact, part_bound, same_parameter, smaller_exact, sqrt,
+    larger_exact, largest_exact, nearest_approaches, part_bound, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
@@ -245,6 +245,32 @@ struct Probe {
     normal: Vec3,
     /// (u, v) of the foot.
     foot: Vec2,
+}
+
+impl Probe {
+    /// The side of the curve against the surface at the probe: the signed distance against [`PROJECTION_TARGET`], the
+    /// accuracy of the probe and the target of the root search of a crossing. `Within` where the point lies on the
+    /// surface to that accuracy: a root as the search would return it, no side of a bracket.
+    ///
+    /// # Cost
+    /// O(1).
+    fn side(&self) -> Comparison {
+        classify(self.signed, PROJECTION_TARGET)
+    }
+
+    /// The side of the rate of the signed distance at the probe, by the change it makes over `lever`, a length of the
+    /// parameter (the gap to a neighbour), against [`PROJECTION_TARGET`]: the angle between the curve and the surface
+    /// times the lever of the gap along the curve. `Within` where the distance runs flat over the gap to the accuracy
+    /// of the probe, so that an extremum of the gap lies at the probe within that accuracy.
+    ///
+    /// # Preconditions
+    /// `lever` ≥ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    fn rate_side(&self, lever: f64) -> Comparison {
+        classify(self.rate * lever, PROJECTION_TARGET)
+    }
 }
 
 impl<'g> Job<'g> {
@@ -1418,6 +1444,37 @@ impl<'g> Job<'g> {
     /// The points of the general way on one run of start values `ts` with their probes `probes` (see
     /// [`Job::general`]), added to `points`; a start value on the surface without its contact yet ([`Found`]).
     ///
+    /// Every decision is three-valued, by the rule of [`Lipschitz::isolate`]: a value within the target of its root
+    /// search has no side. The signed distance at a start value is judged against [`PROJECTION_TARGET`], the accuracy
+    /// of the probe and the target of the search of a crossing ([`Probe::side`]): within it the start value lies on the
+    /// surface, a point (as the search would return it at once), and it is no side of a bracket. Its rate is judged by
+    /// the change it makes over the gap to the neighbour against the same target, the angle between the curve and the
+    /// surface times the lever of the gap ([`Probe::rate_side`]): within it the distance is flat across the gap at that
+    /// end, so an extremum of the gap lies at the end, within the target, and no search runs. The end takes it where it
+    /// is a nearest approach to the surface ([`nearest_approaches`]: a stretch of such start values, each judged over
+    /// the shorter of its gaps so that what a gap leaves to it it takes, between a rate towards the surface and one
+    /// away from it): a touch on the start value where it lies within the tolerance. Between two start values:
+    ///
+    /// - on opposite sides: a crossing, refined by the root search, unless the curve stays away
+    ///   ([`Job::stays_away`]);
+    /// - one of them on the surface (after [`Job::off_surface`] has moved it off where it could): nothing more; the
+    ///   start value is a point, and the part of the gap where the curve still lies on the surface is its zone;
+    /// - on one side, with rates of opposite sides beyond their tolerance: an extremum, found by the root search on the
+    ///   rate; towards the surface (the rate at the first start value points to it) a touch within the tolerance, two
+    ///   piercings where it lies beyond the surface, and a touch where it lies on it; nothing where the curve stays
+    ///   away;
+    /// - otherwise nothing.
+    ///
+    /// Known limit: the start values assume one extremum per gap ([`Job::start_values`]). Where the rate at one end of
+    /// a gap lies within its tolerance and the other end's beyond it, the extremum is taken at that end; a deeper one
+    /// inside the gap, where the distance runs flat at the end and turns back before the other, would need a second
+    /// extremum in the gap, and is not sought. Before, the sign of the rounding of that rate decided whether it was.
+    ///
+    /// Decision: the rate against the target over the gap, not the place of the extremum against the parameter
+    /// resolution (|rate / bend|): `bend` leaves out the turn of the normal and vanishes on a line, where the extremum
+    /// would never lie at the end. Rejected too: the rate against the target times the speed, the accuracy of the
+    /// foot, which makes a start value just beside a shallow crossing flat.
+    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where a root search fails.
     fn run_points(&self, ts: &[f64], probes: &[Probe], points: &mut Vec<Found>) -> Result<(), IntersectionError> {
@@ -1429,78 +1486,126 @@ impl<'g> Job<'g> {
                 points.push(Found { point, contact });
             }
         };
-        // A start value on the surface within the target of the root search.
-        let on = |p: &Probe| classify(p.signed, PROJECTION_TARGET) == Comparison::Within;
+        let sides: Vec<Comparison> = probes.iter().map(Probe::side).collect();
+        let takes = nearest_approaches(ts, &sides, |i, lever| probes[i].rate_side(lever));
         for i in 0..n {
-            if on(&probes[i]) {
-                add(ts[i], None);
-            } else if Roots::sign(probes[i].rate) == Ordering::Equal
-                && classify(probes[i].signed, self.tol) == Comparison::Within
-            {
-                // An extremum on the start value itself: the rate is zero there exactly; one beside zero is found by
-                // the search between the start values.
-                add(ts[i], Some(Contact::Tangential));
+            match probes[i].side() {
+                Comparison::Within => add(ts[i], None),
+                Comparison::Less | Comparison::Greater => {
+                    if takes[i] && classify(probes[i].signed, self.tol) == Comparison::Within {
+                        // The extremum on the start value itself; one beside it is found by the search in its gap.
+                        add(ts[i], Some(Contact::Tangential));
+                    }
+                }
             }
             if i + 1 == n {
                 continue;
             }
-            let (ta, a) = if on(&probes[i]) {
-                self.off_surface(ts[i], probes[i].foot, ts[i + 1])
-            } else {
-                (ts[i], probes[i])
+            let (ta, a) = match probes[i].side() {
+                Comparison::Within => self.off_surface(ts[i], probes[i].foot, ts[i + 1]),
+                Comparison::Less | Comparison::Greater => (ts[i], probes[i]),
             };
-            let (tb, b) = if on(&probes[i + 1]) {
-                self.off_surface(ts[i + 1], probes[i + 1].foot, ts[i])
-            } else {
-                (ts[i + 1], probes[i + 1])
+            let (tb, b) = match probes[i + 1].side() {
+                Comparison::Within => self.off_surface(ts[i + 1], probes[i + 1].foot, ts[i]),
+                Comparison::Less | Comparison::Greater => (ts[i + 1], probes[i + 1]),
             };
-            if Roots::brackets(a.signed, b.signed) {
-                // A change of sign away from the surface is no piercing: the foot of a probe over the range of a
-                // procedural surface jumps across the rim of the range, and the sign with it.
-                if !self.stays_away((ta, &a), (tb, &b)) {
+            let signed = |x: f64| {
+                let p = self.probe(x);
+                (p.signed, p.rate)
+            };
+            match (a.side(), b.side()) {
+                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => {
+                    // A change of sign away from the surface is no piercing: the foot of a probe over the range of a
+                    // procedural surface jumps across the rim of the range, and the sign with it.
+                    if !self.stays_away((ta, &a), (tb, &b)) {
+                        let ends = ((ta, (a.signed, a.rate)), (tb, (b.signed, b.rate)));
+                        let t = Roots::find_in_from(signed, ends.0, ends.1, PROJECTION_TARGET).map_err(|_| fail(ta))?;
+                        add(t, Some(Contact::Transversal));
+                    }
+                }
+                // An end still on the surface: its start value is a point, and the gap up to here its zone.
+                (Comparison::Within, _) | (_, Comparison::Within) => {}
+                (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => {
+                    let lever = (tb - ta).abs();
+                    let (ra, rb) = (a.rate_side(lever), b.rate_side(lever));
+                    let turns = match (ra, rb) {
+                        (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
+                        // A rate within its tolerance: the extremum of the gap at that end, which takes it.
+                        (Comparison::Within, _) | (_, Comparison::Within) => false,
+                        (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
+                    };
+                    if turns && !self.stays_away((ta, &a), (tb, &b)) {
+                        // Towards the surface: the curve leaves the first start value towards it, a minimum of the
+                        // distance (a maximum lies above both ends).
+                        let towards = ra == a.side().reverse();
+                        self.extremum_points(((ta, a), (tb, b)), towards, &mut add)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The points about the extremum of the signed distance between the start values `a` and `b` (each with its
+    /// probe), on one side of the surface with rates of opposite sides ([`Job::run_points`]), added by `add`: the
+    /// extremum by the root search on the rate; towards the surface (`towards`) a touch where it lies on the surface or
+    /// within the tolerance, two piercings, one on each side of it, where it lies beyond the surface, each sought only
+    /// where the curve does not stay away between the extremum and the start value ([`Job::stays_away`]).
+    ///
+    /// Decision: the piercings beside an extremum guarded like a crossing between start values. Where the foot of a
+    /// probe is held on the rim of the range, the sign of the distance jumps with it, and the curve may pass the rim
+    /// millimetres away with an extremum of the distance from the rim of the other sign: a line beside a blend in a
+    /// part test sought two piercings there, each a bisection of projections onto the blend that do not converge.
+    ///
+    /// # Preconditions
+    /// `a` and `b` lie on one side of the surface beyond the target ([`Probe::side`] is the same, not `Within`).
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where a root search fails.
+    fn extremum_points(
+        &self,
+        ((ta, a), (tb, b)): ((f64, Probe), (f64, Probe)),
+        towards: bool,
+        add: &mut impl FnMut(f64, Option<Contact>),
+    ) -> Result<(), IntersectionError> {
+        assert!(
+            a.side() == b.side() && a.side() != Comparison::Within,
+            "an extremum is sought between start values on one side of the surface, got {a:?} and {b:?}"
+        );
+        let fail = |t: f64| IntersectionError::NotConverged(self.curve.eval(t));
+        let rate = |x: f64| {
+            let p = self.probe(x);
+            (p.rate, p.bend)
+        };
+        let m = Roots::find_in_from(rate, (ta, (a.rate, a.bend)), (tb, (b.rate, b.bend)), 0.0).map_err(|_| fail(ta))?;
+        let extremum = self.probe(m);
+        match extremum.side() {
+            // On the surface within the target: the curve touches it there.
+            Comparison::Within => {
+                if towards {
+                    add(m, Some(Contact::Tangential));
+                }
+            }
+            beyond @ (Comparison::Less | Comparison::Greater) => {
+                if beyond == a.side() {
+                    if towards && classify(extremum.signed, self.tol) == Comparison::Within {
+                        add(m, Some(Contact::Tangential));
+                    }
+                } else {
                     let signed = |x: f64| {
                         let p = self.probe(x);
                         (p.signed, p.rate)
                     };
-                    let ends = ((ta, (a.signed, a.rate)), (tb, (b.signed, b.rate)));
-                    let t = Roots::find_in_from(signed, ends.0, ends.1, PROJECTION_TARGET).map_err(|_| fail(ta))?;
-                    add(t, Some(Contact::Transversal));
-                }
-            } else if Roots::sign(a.signed) != Ordering::Equal
-                && Roots::brackets(a.rate, b.rate)
-                && !self.stays_away((ta, &a), (tb, &b))
-            {
-                // An extremum of the signed distance between the start values: towards the surface a touch within the
-                // tolerance, or, beyond it, two piercings, one on each side of the extremum.
-                let rate = |x: f64| {
-                    let p = self.probe(x);
-                    (p.rate, p.bend)
-                };
-                let m = Roots::find_in_from(rate, (ta, (a.rate, a.bend)), (tb, (b.rate, b.bend)), 0.0)
-                    .map_err(|_| fail(ta))?;
-                let extremum = self.probe(m);
-                // Towards the surface: a minimum of the distance, below the farther end (a maximum lies above both).
-                let towards = compare_exact(
-                    extremum.signed.abs(),
-                    larger_exact(
-                        a.signed.abs(),
-                        b.signed.abs(),
-                        "distances at the ends of a bracket, the farther of which bounds a minimum",
-                    ),
-                    "the distance at an extremum against the farther end of its bracket: a maximum lies above both",
-                ) == Ordering::Less;
-                if Roots::brackets(extremum.signed, a.signed) {
                     for ((lo, p), (hi, q)) in [((ta, a), (m, extremum)), ((m, extremum), (tb, b))] {
-                        let signed = |x: f64| {
-                            let p = self.probe(x);
-                            (p.signed, p.rate)
-                        };
+                        // As between start values, a change of sign away from the surface is no piercing (the foot
+                        // held on the rim of the range jumps, and the sign with it).
+                        if self.stays_away((lo, &p), (hi, &q)) {
+                            continue;
+                        }
                         let ends = ((lo, (p.signed, p.rate)), (hi, (q.signed, q.rate)));
                         let t = Roots::find_in_from(signed, ends.0, ends.1, PROJECTION_TARGET).map_err(|_| fail(lo))?;
                         add(t, Some(Contact::Transversal));
                     }
-                } else if towards && classify(extremum.signed, self.tol) == Comparison::Within {
-                    add(m, Some(Contact::Tangential));
                 }
             }
         }
@@ -3584,6 +3689,168 @@ mod tests {
         Surface::Nurbs(Arc::new(
             NurbsSurface::new(Arc::clone(&knots), knots, corners, Vec::new()).expect("a patch"),
         ))
+    }
+
+    /// How many units in the last place the tests of the three-valued decisions of the general way move a position to
+    /// each side: enough to flip the sign of a rate or a distance that lies within the rounding of zero.
+    const ULP_SHIFTS: i32 = 6;
+
+    /// The points (parameter and contact) of the general way of `curve` against `surface` over [t0, t1] and `uv`, with
+    /// the root steps and the projections of the call.
+    fn points_and_cost(
+        curve: &Curve,
+        surface: &Surface,
+        range: (f64, f64),
+        uv: Box2,
+    ) -> (Vec<(f64, Contact)>, [u64; 2]) {
+        use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+        let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            job(curve, surface, range, uv).general().expect("converges")
+        });
+        let counters = record.expect("recorded").counters;
+        assert!(x.sections.is_empty(), "{x:?}");
+        (
+            x.points.iter().map(|p| (p.t, p.contact)).collect(),
+            [counters.get(Counter::RootSteps), counters.get(Counter::Projections)],
+        )
+    }
+
+    /// The circle of radius 2 about the axis `tilt` through `base`, as a curve on a cylinder (a u line of it), so that
+    /// the general way decides it by probes against any surface; its parameter is the angle u.
+    fn circle_on_a_cylinder(base: Vec3, tilt: Vec3) -> Curve {
+        use pm_geometry::SurfaceCurve;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(base, tilt), 2.0));
+        let along = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+        Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, along)))
+    }
+
+    #[test]
+    fn a_touch_on_a_start_value_whose_rate_lies_within_the_rounding_is_taken_there_whichever_its_sign() {
+        // A circle touching a sphere from outside at u = π, a start value (the quarters of the period and their
+        // eighths), 0.3 tolerances apart: the rate of the distance there is zero up to the rounding, of either sign as
+        // the sphere moves by units in the last place. Within the target over the gaps beside it, so the start value
+        // takes the touch, and no search of an extremum runs on either side of it, whatever the sign.
+        let base = Vec3::new(0.1, 0.2, 0.3);
+        let tilt = Vec3::new(0.3, 0.5, 0.8).normalized().expect("not zero");
+        let circle = circle_on_a_cylinder(base, tilt);
+        let top = circle.eval(PI);
+        let out = (top - base).normalized().expect("not zero");
+        let side = out.cross(tilt);
+        let uv = Box2::new(Vec2::new(-PI, -FRAC_PI_2), Vec2::new(PI, FRAC_PI_2));
+        let mut signs = (false, false);
+        let mut first = None;
+        for k in -ULP_SHIFTS..=ULP_SHIFTS {
+            let shift = k as f64 * f64::EPSILON;
+            let centre = top + out * (3.0 + 0.3 * TOL) + side * (4.0 * shift) + tilt * (3.0 * shift);
+            let sphere = Surface::Sphere(Sphere::new(frame(centre, tilt), 3.0));
+            let rate = job(&circle, &sphere, (0.0, TAU), uv).probe(PI).rate;
+            signs = (signs.0 || rate < 0.0, signs.1 || rate > 0.0);
+            let (points, cost) = points_and_cost(&circle, &sphere, (0.0, TAU), uv);
+            assert_eq!(points, vec![(PI, Contact::Tangential)], "shift {k}");
+            assert_eq!(cost[0], 0, "no root search at shift {k}");
+            match first {
+                None => first = Some(cost),
+                Some(c) => assert_eq!(cost, c, "shift {k}"),
+            }
+        }
+        assert_eq!(signs, (true, true), "the rate at the touch takes both signs");
+    }
+
+    #[test]
+    fn a_line_at_its_closest_approach_on_a_start_value_is_decided_there_without_a_bisection_on_the_rounding() {
+        // A line as a curve on a flat strip, passing a sphere at a start value half a tolerance away from it: its rate
+        // there is the rounding of zero and its bend vanishes (a line), so a search of the extremum from it on either
+        // side would bisect down to the parameter resolution. Within the target, the start value takes the touch.
+        let sphere_at = |shift: f64| {
+            let centre = Vec3::new(5.0 + shift, 3.0 + 0.5 * TOL, 0.2);
+            Surface::Sphere(Sphere::new(frame(centre, Vec3::Z), 3.0))
+        };
+        let (on, ..) = on_strip(Vec3::new(0.0, 0.0, 0.2), Vec3::X, (0.0, 10.0));
+        let uv = Box2::new(Vec2::new(-PI, -FRAC_PI_2), Vec2::new(PI, FRAC_PI_2));
+        let mut first = None;
+        for k in -ULP_SHIFTS..=ULP_SHIFTS {
+            let sphere = sphere_at(k as f64 * 5.0 * f64::EPSILON);
+            let (points, cost) = points_and_cost(&on, &sphere, (0.0, 1.0), uv);
+            assert_eq!(points, vec![(0.5, Contact::Tangential)], "shift {k}");
+            match first {
+                None => first = Some(cost),
+                Some(c) => assert_eq!(cost, c, "shift {k}"),
+            }
+        }
+    }
+
+    #[test]
+    fn a_curve_on_a_plane_over_part_of_its_range_has_its_start_values_there_as_points_whatever_their_signs() {
+        // A cubic in the parameter plane of a flat strip in z = 0 that runs along v = ½ (y = 0) over its first span and
+        // leaves it over the second, against the plane y = 0 moved by units in the last place: the start values of the
+        // first span lie on the plane within the rounding, of either sign, and are points with no crossing between
+        // them; the moved ends of the gaps beside them lie on the plane as well.
+        use pm_geometry::{KnotVector, NurbsCurve2, NurbsSurface, SurfaceCurve};
+        let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("knots"));
+        let corner = |u: f64, v: f64| Vec3::new(4.0 * u, 4.0 * v - 2.0, 0.0);
+        let strip = NurbsSurface::new(
+            Arc::clone(&linear),
+            linear,
+            vec![corner(0.0, 0.0), corner(0.0, 1.0), corner(1.0, 0.0), corner(1.0, 1.0)],
+            Vec::new(),
+        )
+        .expect("a strip");
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false).expect("knots");
+        let plane_points: Vec<Vec2> = [0.0, 0.15, 0.3, 0.45, 0.6]
+            .iter()
+            .enumerate()
+            .map(|(i, &u)| Vec2::new(u, if i < 4 { 0.5 } else { 0.8 }))
+            .collect();
+        let pcurve = PCurve::Nurbs2(Arc::new(
+            NurbsCurve2::new(Arc::new(knots), plane_points, Vec::new()).expect("a cubic"),
+        ));
+        let on = Curve::Surface(Arc::new(SurfaceCurve::new(Surface::Nurbs(Arc::new(strip)), pcurve)));
+        let mut first = None;
+        for k in -ULP_SHIFTS..=ULP_SHIFTS {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, k as f64 * f64::EPSILON, 0.0), Vec3::Y)));
+            let (points, cost) = points_and_cost(&on, &plane, (0.0, 2.0), region());
+            match &first {
+                None => first = Some((points, cost)),
+                Some((p, c)) => {
+                    assert_eq!(points.len(), p.len(), "shift {k}: {points:?} against {p:?}");
+                    for (x, y) in points.iter().zip(p) {
+                        assert!(
+                            (x.0 - y.0).abs() < 1e-12 && x.1 == y.1,
+                            "shift {k}: {points:?} against {p:?}"
+                        );
+                    }
+                    assert_eq!(cost, *c, "shift {k}");
+                }
+            }
+        }
+        let (points, _) = first.expect("run");
+        assert_eq!(
+            points.len(),
+            1,
+            "one point where the curve lies on the plane over its first span: {points:?}"
+        );
+    }
+
+    #[test]
+    fn an_extremum_on_the_surface_between_start_values_is_a_touch_whatever_its_sign() {
+        // The circle of the test above touching the sphere exactly, at u = π + 0.05 between two start values: the
+        // extremum that the search on the rate finds lies on the sphere within the target, of either sign as the sphere
+        // moves by units in the last place, and is a touch there.
+        let base = Vec3::new(0.1, 0.2, 0.3);
+        let tilt = Vec3::new(0.3, 0.5, 0.8).normalized().expect("not zero");
+        let circle = circle_on_a_cylinder(base, tilt);
+        let at = PI + 0.05;
+        let top = circle.eval(at);
+        let out = (top - base).normalized().expect("not zero");
+        let uv = Box2::new(Vec2::new(-PI, -FRAC_PI_2), Vec2::new(PI, FRAC_PI_2));
+        for k in -ULP_SHIFTS..=ULP_SHIFTS {
+            let centre = top + out * (3.0 + k as f64 * 4.0 * f64::EPSILON);
+            let sphere = Surface::Sphere(Sphere::new(frame(centre, tilt), 3.0));
+            let (points, _) = points_and_cost(&circle, &sphere, (0.0, TAU), uv);
+            assert_eq!(points.len(), 1, "shift {k}: {points:?}");
+            assert_eq!(points[0].1, Contact::Tangential, "shift {k}: {points:?}");
+            assert!((points[0].0 - at).abs() < 1e-6, "shift {k}: {points:?}");
+        }
     }
 
     #[test]

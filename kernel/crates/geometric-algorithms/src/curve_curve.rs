@@ -50,8 +50,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, parameter_resolution_at,
-    same_parameter, smaller_exact, sqrt,
+    compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, nearest_approaches,
+    parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create;
@@ -1963,12 +1963,14 @@ fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
 /// The candidates and the runs of [`scan`] among `values`, ascending parameters of the scanned curve `a`, each with
 /// whether it is a start value of the sampled scan, `separation` that of `a` from the other curve at t and `evaluate`
 /// the same where the values are known already (for the values themselves; the root searches between them use
-/// `separation`): every value
-/// where D′ vanishes, and every minimum of the distance between neighbouring values (D′ from negative to positive,
+/// `separation`): every value where the curves meet within the target of the searches ([`PROJECTION_TARGET`]), every
+/// value that is a nearest approach of the distance by its slope ([`nearest_approaches`] with
+/// [`Separation::slope_side`]: flat over the shorter of its gaps, between a falling and a rising slope), and every
+/// minimum of the distance between neighbouring values whose slopes lie beyond their tolerance (from falling to rising,
 /// refined by the safeguarded root search), is a candidate (t, s); every stretch of neighbouring values within the
-/// tolerance that holds at least two start values is a run (lo, hi), its ends refined to where the distance reaches
-/// the tolerance, or the first or the last value where the stretch begins or ends with it. A run reaches the end of a
-/// group only at the end of the range of `a`, where it ends there.
+/// tolerance that holds at least two start values is a run (lo, hi), its ends refined to where the distance reaches the
+/// tolerance, or the first or the last value where the stretch begins or ends with it. A run reaches the end of a group
+/// only at the end of the range of `a`, where it ends there.
 ///
 /// Where the curves run on each other over a stretch, D′ vanishes there up to its rounding, and the root search of a
 /// minimum returns some change of sign of that rounding within the stretch, not its start. The ends of a stretch
@@ -1983,8 +1985,8 @@ fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 ///
 /// # Cost
-/// A separation per value that is not known yet, a root search per minimum and per refined end of a run; one
-/// allocation.
+/// A separation per value that is not known yet, a root search per minimum and per refined end of a run; four
+/// allocations (the separations, the sides, the parameters and the approaches).
 fn scan_values(
     a: &Curve,
     (evaluate, separation): (&impl Fn(f64) -> Separation, &impl Fn(f64) -> Separation),
@@ -1999,17 +2001,37 @@ fn scan_values(
         let s = separation(x);
         (s.slope, s.curvature)
     };
+    let gap = |i: usize, j: usize| at(j) - at(i);
+    // The distance against the target: within it the curves meet at the value, which is a candidate of its own.
+    let sides: Vec<Comparison> = seps.iter().map(|s| classify(s.distance, PROJECTION_TARGET)).collect();
+    let approaches = nearest_approaches(
+        &values.iter().map(|&(t, _)| t).collect::<Vec<f64>>(),
+        &sides,
+        |i, lever| seps[i].slope_side(lever),
+    );
     for i in 0..n {
-        if Roots::sign(seps[i].slope) == Ordering::Equal {
-            candidate(at(i), seps[i].s);
+        match sides[i] {
+            Comparison::Less | Comparison::Within => candidate(at(i), seps[i].s),
+            Comparison::Greater => {
+                if approaches[i] {
+                    candidate(at(i), seps[i].s);
+                }
+            }
         }
-        if i + 1 < n
-            && Roots::sign(seps[i].slope) == Ordering::Less
-            && Roots::sign(seps[i + 1].slope) == Ordering::Greater
-        {
-            let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
-                .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
-            candidate(t, separation(t).s);
+        if i + 1 < n {
+            let lever = gap(i, i + 1);
+            let falls_and_rises = match (seps[i].slope_side(lever), seps[i + 1].slope_side(lever)) {
+                (Comparison::Less, Comparison::Greater) => true,
+                // A slope within its tolerance: the extremum of the gap lies at that value, a candidate there.
+                (Comparison::Within, _) | (_, Comparison::Within) => false,
+                (Comparison::Less, Comparison::Less)
+                | (Comparison::Greater, Comparison::Less | Comparison::Greater) => false,
+            };
+            if falls_and_rises {
+                let t = Roots::find_in(slope, at(i), at(i + 1), 0.0)
+                    .map_err(|_| IntersectionError::NotConverged(a.eval(at(i))))?;
+                candidate(t, separation(t).s);
+            }
         }
     }
     let reach = |x: f64| {
@@ -2270,19 +2292,23 @@ fn line_scan(
     Ok(scanned)
 }
 
-/// The candidates of [`line_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″
-/// at s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on
-/// the line: every extremum of g within the tolerance between neighbouring values
-/// where g′ changes sign, every root of g where it changes sign over a monotone piece between neighbouring values
-/// (the interval between two, split at such an extremum), and every value where g or g′ vanishes. Split at the
-/// extremum, a root on a value does not hide a second root in the interval beside it, as where a line runs through
-/// the vertex of a sinusoid and crosses it again.
+/// The candidates of [`line_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″ at
+/// s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on the
+/// line: every extremum of g within the tolerance between neighbouring values where g′ changes its side beyond its
+/// tolerance, every root of g where it changes its side over a monotone piece between neighbouring values (the interval
+/// between two, split at such an extremum), every value where g lies on the line within the target of its root search
+/// ([`PROJECTION_TARGET`]), and every value within the tolerance that is a nearest approach of g to the line by its
+/// slope ([`nearest_approaches`]: |g′| · gap ≤ the target over the shorter of its gaps, between a slope towards the
+/// line and one away from it). Each decision is three-valued by the rule of [`Lipschitz::isolate`]: a value within its
+/// target has no side. Split at the extremum, a root on a value does not hide a second root in the interval beside it,
+/// as where a line runs through the vertex of a sinusoid and crosses it again.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
 ///
 /// # Cost
-/// An evaluation of g per value that is not known yet, a root search per extremum and per root; one allocation.
+/// An evaluation of g per value that is not known yet, a root search per extremum and per root; three allocations (the
+/// values of g, their sides and the approaches).
 fn line_values(
     b: &Curve,
     values: &[f64],
@@ -2298,17 +2324,36 @@ fn line_values(
     let gs: Vec<[f64; 3]> = values.iter().map(|&s| evaluate(s)).collect();
     // Where g lies within the tolerance of the line (a signed distance), an extremum of it is a candidate.
     let near = |g: f64| classify(g, tol) == Comparison::Within;
-    for i in 0..values.len() {
+    // g on the line within the target of its root search, and g′ by the change it makes over a gap: within the target,
+    // g runs flat across it (see [`Separation::slope_side`]).
+    let side = |g: f64| classify(g, PROJECTION_TARGET);
+    let slope_side = |slope: f64, lever: f64| classify(slope * lever, PROJECTION_TARGET);
+    let n = values.len();
+    let gap = |i: usize, j: usize| values[j] - values[i];
+    let sides: Vec<Comparison> = gs.iter().map(|g| side(g[0])).collect();
+    let approaches = nearest_approaches(values, &sides, |i, lever| slope_side(gs[i][1], lever));
+    for i in 0..n {
         let [g, slope, _] = gs[i];
-        if Roots::sign(g) == Ordering::Equal || (Roots::sign(slope) == Ordering::Equal && near(g)) {
+        let takes = match sides[i] {
+            Comparison::Within => true,
+            Comparison::Less | Comparison::Greater => approaches[i] && near(g),
+        };
+        if takes {
             candidate(foot(values[i]), values[i]);
         }
         let Some(&[h, next_slope, _]) = gs.get(i + 1) else {
             continue;
         };
-        // The interval as monotone pieces: split at the extremum of g where g′ changes sign.
+        // The interval as monotone pieces: split at the extremum of g where g′ changes its side beyond its tolerance.
         let mut pieces = [(values[i], g), (values[i + 1], h), (values[i + 1], h)];
-        if Roots::brackets(slope, next_slope) {
+        let lever = gap(i, i + 1);
+        let turns = match (slope_side(slope, lever), slope_side(next_slope, lever)) {
+            (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
+            // A slope within its tolerance: the extremum of the interval at that value, a candidate there.
+            (Comparison::Within, _) | (_, Comparison::Within) => false,
+            (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
+        };
+        if turns {
             let m = Roots::find_in(
                 |x| {
                     let [_, d, dd] = signed(x);
@@ -2330,7 +2375,13 @@ fn line_values(
             // The third piece is empty where there is no extremum: its ends are the same value.
             let ascending =
                 compare_exact(x, y, "the ends of the pieces of an interval, ordered by the split") == Ordering::Less;
-            if ascending && Roots::brackets(gx, gy) {
+            // A root between ends on opposite sides of the line; an end on it is a candidate already.
+            let crosses = match (side(gx), side(gy)) {
+                (Comparison::Less, Comparison::Greater) | (Comparison::Greater, Comparison::Less) => true,
+                (Comparison::Within, _) | (_, Comparison::Within) => false,
+                (Comparison::Less, Comparison::Less) | (Comparison::Greater, Comparison::Greater) => false,
+            };
+            if ascending && crosses {
                 let s = Roots::find_in(
                     |x| {
                         let [v, d, _] = signed(x);
@@ -3600,8 +3651,107 @@ mod tests {
         ] {
             assert!(3 * by_windows < 2 * by_samples, "{by_windows} against {by_samples}");
         }
-        // Over the whole intersection, with the classification of the points: less than two fifths.
-        assert!(5 * covered[0] < 2 * sampled[0], "{covered:?} against {sampled:?}");
+        // Over the whole intersection, with the classification of the points: at most three fifths of the sampled
+        // way, and no more than the windowed way took before its decisions on the rounding of zero became
+        // three-valued.
+        assert!(
+            WHOLE_SHARE_DENOMINATOR * covered[0] <= WHOLE_SHARE_NUMERATOR * sampled[0],
+            "{covered:?} against {sampled:?}"
+        );
+        assert!(covered[0] <= COVERED_BEFORE, "{covered:?}");
+    }
+
+    /// The share of the projections of the sampled way that the windowed way takes at most over the whole
+    /// intersection of the curves near each other: three fifths. The windowed way takes 167 there and the sampled way
+    /// 330; the sampled way took 1073 while a slope within the rounding of zero still started a search of a minimum
+    /// at every value of its scan where the curves run near, and both ways became cheaper when that search fell away,
+    /// the sampled way more, as it takes every value.
+    const WHOLE_SHARE_NUMERATOR: u64 = 3;
+    /// See [`WHOLE_SHARE_NUMERATOR`].
+    const WHOLE_SHARE_DENOMINATOR: u64 = 5;
+    /// The projections the windowed way took over the whole intersection of the curves near each other before the
+    /// decisions of its scans on the rounding of zero became three-valued: it takes no more since.
+    const COVERED_BEFORE: u64 = 221;
+
+    /// How many units in the last place the tests of the three-valued decisions of the scans move a curve to each
+    /// side: enough to flip the sign of a slope that lies within the rounding of zero.
+    const ULP_SHIFTS: i32 = 6;
+
+    /// A cubic along x in the plane of `frame()` through five points, with a bend, over [0, 2] (two spans; the
+    /// values of its scans are the eighths of each span).
+    fn bent_cubic(shift: Vec3) -> Curve {
+        cubic_through(
+            [(0.0, 0.0), (1.0, 0.3), (2.0, 0.0), (3.0, -0.4), (4.0, 0.0)]
+                .iter()
+                .map(|&(a, b)| at(a, b) + shift)
+                .collect(),
+        )
+    }
+
+    /// The points (parameters) of the general way of `a` against `b`, in the common plane `plane` if given, with its
+    /// root steps.
+    fn points_and_root_steps(
+        a: &Curve,
+        b: &Curve,
+        ranges: ((f64, f64), (f64, f64)),
+        plane: Option<Vec3>,
+    ) -> (Vec<(f64, f64)>, u64) {
+        let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+            general_with(a, b, ranges.0, ranges.1, plane)
+        });
+        let steps = record.expect("recorded").counters.get(Counter::RootSteps);
+        (x.points.iter().map(|p| (p.t, p.s)).collect(), steps)
+    }
+
+    #[test]
+    fn curves_that_cross_on_a_value_of_both_scans_take_it_as_the_candidate_whatever_the_sign_of_the_slope() {
+        // A line across the cubic through its point at t = 1, a value of its scan, and through the middle of its own
+        // range, a value of its own: both curves meet there within the rounding as they move by units in the last
+        // place, the slope of the separation is the rounding of zero of either sign, and the values are candidates
+        // with no search of a minimum beside them; in space and in the common plane of the curves.
+        let crossing = bent_cubic(Vec3::ZERO).eval(1.0);
+        let across = dir(-0.3, 1.0);
+        for plane in [None, Some(frame().z())] {
+            let mut first = None;
+            for k in -ULP_SHIFTS..=ULP_SHIFTS {
+                let shift = frame().x() * (k as f64 * 2.0 * f64::EPSILON);
+                let cubic = bent_cubic(shift);
+                let line = line(crossing - across, across);
+                let (points, steps) = points_and_root_steps(&line, &cubic, ((0.0, 2.0), (0.0, 2.0)), plane);
+                assert_eq!(points.len(), 1, "{plane:?}, shift {k}: {points:?}");
+                assert!(
+                    (points[0].0 - 1.0).abs() < 1e-12 && (points[0].1 - 1.0).abs() < 1e-12,
+                    "{points:?}"
+                );
+                match first {
+                    None => first = Some(steps),
+                    Some(f) => assert_eq!(steps, f, "{plane:?}, shift {k}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_largest_distance_of_a_curve_from_itself_moved_by_units_in_the_last_place_takes_no_search_of_a_maximum() {
+        // The slope of the distance of two curves on each other is the rounding of zero at every start value, of
+        // either sign: every start value lies within the target, so no maximum is sought between them.
+        let a = bent_cubic(Vec3::ZERO);
+        for k in -ULP_SHIFTS..=ULP_SHIFTS {
+            let b = bent_cubic(frame().y() * (k as f64 * 3.0 * f64::EPSILON));
+            let onto = Onto::new(&b, 0.0, 2.0);
+            let (check, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
+                max_distance_between(&a, &onto, 0.0, 2.0, TOL)
+            });
+            let DistanceCheck::Within(largest) = check else {
+                panic!("the curves lie on each other at shift {k}: {check:?}")
+            };
+            assert!(largest < 1e-12, "{largest} at shift {k}");
+            assert_eq!(
+                record.expect("recorded").counters.get(Counter::RootSteps),
+                0,
+                "shift {k}"
+            );
+        }
     }
 
     #[test]
