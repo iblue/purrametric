@@ -489,11 +489,8 @@ fn a_patch_of_a_blend_surface_lies_inside_its_loop_without_the_fits_up_to_the_ex
     });
     assert_eq!(outer, Some(0));
     assert_eq!(range, world.face(face).loops().next().expect("the loop").uv_box());
-    assert!(
-        record.expect("recorded").counters.get(Counter::Fits) <= 2,
-        "at most the chunks within the window of a search at the face: half the span of the round, 5, beyond its edge \
-         reaches the first two chunks, which reach a quarter and three quarters of the edge"
-    );
+    // No fit at all: the round is data, and its evaluation never builds, whatever window a search at the face asks.
+    assert_eq!(record.expect("recorded").counters.get(Counter::Fits), 0);
 }
 
 #[test]
