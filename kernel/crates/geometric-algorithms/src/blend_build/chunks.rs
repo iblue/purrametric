@@ -424,7 +424,7 @@ impl Build<'_> {
             BlendStart::RunOuts(_) => self.march_both_ways(&breaks, first),
             BlendStart::Edge(_) | BlendStart::Section(..) => self.march_breaks(&breaks, first),
         };
-        Trace::step(Module::Geometry, "procedural.march", || {
+        Trace::step(Module::GeometricAlgorithms, "procedural.march", || {
             let stride = (marched.len() / DRAWN_STATIONS).max(1);
             let mut values = vec![Tagged::value(
                 "centre.path",
@@ -448,7 +448,7 @@ impl Build<'_> {
         let closed = self.definition.is_closed();
         match self.fit_over(self.definition.t0(), self.definition.t1(), &marched, None, closed) {
             Ok(fitted) => {
-                Trace::step(Module::Geometry, "procedural.fit", || {
+                Trace::step(Module::GeometricAlgorithms, "procedural.fit", || {
                     (
                         format!(
                             "{} spans, deviation {:.3e}, of the contact points {:.3e}",

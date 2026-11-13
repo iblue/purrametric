@@ -339,7 +339,7 @@ impl Build<'_> {
     pub(crate) fn first(&self) -> Result<SectionSolution, SolveError> {
         let mut grown = Vec::new();
         let first = self.first_of(&mut grown)?;
-        Trace::step(Module::Geometry, "procedural.first", || {
+        Trace::step(Module::GeometricAlgorithms, "procedural.first", || {
             let mut values = self.drawn_solution(&first);
             values.push(Tagged::value("centre.grown", TracedPoints::new(grown)));
             (

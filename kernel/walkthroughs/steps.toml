@@ -297,7 +297,7 @@ key = "procedural.first"
 title = "First cross section"
 text = "Four unknowns, the parameters of both contact points, and four equations: the ball touches both supports. Newton needs a start near the answer. At radius 0 both contact points are the edge itself, so the radius grows from there in doubling steps, each solved from the one before (the small dots are the centres on the way)."
 file = "geometric-algorithms/src/blend_build/system.rs"
-anchor = 'Trace::step(Module::Geometry, "procedural.first", || {'
+anchor = 'Trace::step(Module::GeometricAlgorithms, "procedural.first", || {'
 before = 2
 after = 5
 
@@ -306,7 +306,7 @@ key = "procedural.march"
 title = "March along the edge"
 text = "From the first cross section to the next break of the edge: a predictor from the rate of the solution, then Newton; where that does not converge the step is halved. A march that stops means there is no cross section there, which is how an edge more tightly curved than the radius shows."
 file = "geometric-algorithms/src/blend_build/chunks.rs"
-anchor = 'Trace::step(Module::Geometry, "procedural.march", || {'
+anchor = 'Trace::step(Module::GeometricAlgorithms, "procedural.march", || {'
 before = 1
 after = 7
 
@@ -315,7 +315,7 @@ key = "procedural.fit"
 title = "Fit"
 text = "The surface is stored as a spline through exact cross sections, refined until it meets the accuracy of a fit. Everything that evaluates the surface afterwards sees this spline, so its deviation from the exact blend goes into the tolerance of the contact edges."
 file = "geometric-algorithms/src/blend_build/chunks.rs"
-anchor = 'Trace::step(Module::Geometry, "procedural.fit", || {'
+anchor = 'Trace::step(Module::GeometricAlgorithms, "procedural.fit", || {'
 before = 2
 after = 11
 
