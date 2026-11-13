@@ -444,12 +444,12 @@ impl Surface {
     /// (it overlaps itself), so the intersection of two surfaces searches it by its patches like a procedural surface.
     ///
     /// Empty (the caller works with the exact surface) where `region` is empty, unbounded, without a width in a
-    /// direction or not wholly in the domain; for the other analytic types, which keep their closed forms and enter
-    /// an intersection by their signed distance; and where a type
-    /// has no bounds of its higher derivatives over `region`: a rational NURBS surface over several pieces, a loft, an
-    /// extrusion or a sweep of a curve without such bounds (an intersection curve, a curve on a surface), a sweep
-    /// across a join of the pieces of its NURBS spine, a guided loft across a joint of the chain of a guide, a region
-    /// that reaches beyond the fit of a blend.
+    /// direction or not wholly in the domain; where the searches do not take the surface over `region` by patches
+    /// ([`Surface::has_taylor_patches`]): the other analytic types, which keep their closed forms and enter an
+    /// intersection by their signed distance, and an extrusion or a guided loft on a curve on one of them; and where a
+    /// type has no bounds of its higher derivatives over `region`: a rational NURBS surface over several pieces, a
+    /// sweep across a join of the pieces of its NURBS spine, a guided loft across a joint of the chain of a guide, a
+    /// region that reaches beyond the fit of a blend.
     ///
     /// # Cost
     /// One domain, and the exact piece or one evaluation of the derivatives up to the third order with one call of
@@ -464,7 +464,7 @@ impl Surface {
         if !wide(region.min.x, region.max.x) || !wide(region.min.y, region.max.y) {
             return None;
         }
-        if !self.has_taylor_patches() || !self.domain(region).is_whole(region) {
+        if !self.domain(region).is_whole(region) || !self.has_taylor_patches(region) {
             return None;
         }
         let exact = |patch: Option<Patch>| patch.map(|p| exact_approximation(p, self.normal_cone(region)));
@@ -485,37 +485,43 @@ impl Surface {
         }
     }
 
-    /// True for the types that the searches take by their Taylor patches ([`Surface::approximate`]) and whose curves
-    /// they take by Taylor pieces ([`crate::Curve::has_taylor_pieces`]), as the searches stand: every type but the
-    /// plane, the cylinder, the cone and the sphere. Those four had no bounds of their higher derivatives until the
-    /// proof of the deviation of a curve on them needed them ([`crate::PieceOnSurface`]), and the searches take them by
-    /// their exact surfaces; having bounds does not make a type take patches. The set states the way of the searches
-    /// as it is, not a rule: the ring torus has a signed distance like the four and takes patches all the same, and
-    /// which types should take them, and why, is not decided here. Why the way is a property apart from the bounds:
-    /// the decision at [`crate::Curve::has_taylor_pieces`].
+    /// True where the searches take the surface over `region` by its Taylor patches ([`Surface::approximate`]) and
+    /// the curves on it by Taylor pieces ([`crate::Curve::has_taylor_pieces`]), as the searches stand: every type but
+    /// the plane, the cylinder, the cone and the sphere, and a surface built on curves as its curves over the region
+    /// take Taylor pieces: an extrusion as its profile over the range of u, a guided loft as each of its guides over
+    /// the range of the guide that the range of v runs through ([`crate::CurveChain::has_taylor_pieces`]). A loft and
+    /// a sweep take them always: their sections, profile and spine are no curves on surfaces. The four had no bounds of
+    /// their higher derivatives until the proof of the deviation of a curve on them needed them
+    /// ([`crate::PieceOnSurface`]), and the searches take them by their exact surfaces; having bounds does not make a
+    /// surface take patches, and the bounds and the enclosures of every surface are there for the proofs whether it
+    /// takes patches or not. The set states the way of the searches as it is, not a rule: the ring torus has a signed
+    /// distance like the four and takes patches all the same, and which types should take them, and why, is not
+    /// decided here. Why the way is a property apart from the bounds: the decision at
+    /// [`crate::Curve::has_taylor_pieces`].
+    ///
+    /// # Preconditions
+    /// `region` is bounded.
     ///
     /// # Cost
-    /// O(1).
+    /// O(1) for a type alone; for an extrusion that of its profile, for a guided loft that of its guides, O(pieces of
+    /// a chain) and the parts of the range where a chain holds a curve on a surface (one allocation).
     ///
     /// # Examples
     /// ```
     /// use pm_geometry::{Frame, Plane, Surface, Torus};
-    /// use pm_numerics::Vec3;
+    /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
-    /// assert!(!Surface::Plane(Plane::new(frame)).has_taylor_patches());
-    /// assert!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).has_taylor_patches());
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+    /// assert!(!Surface::Plane(Plane::new(frame)).has_taylor_patches(region));
+    /// assert!(Surface::Torus(Torus::new(frame, 3.0, 1.0)).has_taylor_patches(region));
     /// ```
-    pub fn has_taylor_patches(&self) -> bool {
+    pub fn has_taylor_patches(&self, region: Box2) -> bool {
         match self {
             Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) => false,
-            Surface::Torus(_)
-            | Surface::Nurbs(_)
-            | Surface::Extrusion(_)
-            | Surface::Blend(_)
-            | Surface::Sweep(_)
-            | Surface::Loft(_)
-            | Surface::GuidedLoft(_) => true,
+            Surface::Extrusion(s) => s.has_taylor_patches(region),
+            Surface::GuidedLoft(s) => s.has_taylor_patches(region),
+            Surface::Torus(_) | Surface::Nurbs(_) | Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) => true,
         }
     }
 

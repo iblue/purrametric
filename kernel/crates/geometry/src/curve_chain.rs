@@ -807,7 +807,9 @@ impl CurveChain {
     /// s0 ≤ s1, both finite.
     ///
     /// # Cost
-    /// The parts of the range; one allocation.
+    /// O(pieces) where no piece is a curve on a surface (a curve with its own bounds takes Taylor pieces always,
+    /// [`Curve::has_own_derivative_bounds`]); otherwise the parts of the range (one allocation) and the property of the
+    /// curve of the part.
     ///
     /// # Examples
     /// ```
@@ -831,8 +833,13 @@ impl CurveChain {
     /// assert!(!chain.has_taylor_pieces(2.2, 2.8));
     /// ```
     pub fn has_taylor_pieces(&self, s0: f64, s1: f64) -> bool {
-        self.bounded_part(s0, s1)
-            .is_none_or(|part| self.pieces[part.piece].curve.has_taylor_pieces())
+        if self.pieces.iter().all(|p| p.curve.has_own_derivative_bounds()) {
+            return true;
+        }
+        self.bounded_part(s0, s1).is_none_or(|part| {
+            let (t0, t1) = self.curve_range(part);
+            self.pieces[part.piece].curve.has_taylor_pieces(t0, t1)
+        })
     }
 
     /// The part of [s0, s1] whose curve bounds the derivatives of the chain over the range: the one part wider than a

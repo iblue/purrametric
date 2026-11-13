@@ -636,12 +636,13 @@ fn nothing_is_given_where_nothing_can_be_certified() {
     assert!(folding.approximate(region(0.2, 0.8, 0.0, 1.0)).is_some());
 }
 
-/// A surface built on a curve that the searches take by no Taylor pieces ([`Curve::has_taylor_pieces`]) has no patches
-/// and no enclosures of its derivatives, though the curve has bounds: an extrusion of a helix on a cylinder, against
-/// that of the same line on a torus; a guided loft along the half circle of [`tilted_segment`] as a curve on a plane,
-/// against the circle itself.
+/// A surface built on a curve that the searches take by no Taylor pieces ([`Curve::has_taylor_pieces`]) takes no
+/// patches ([`Surface::has_taylor_patches`]), nor does a curve on it take pieces, but its bounds and enclosures are
+/// there for the proofs and hold its derivatives: an extrusion of a helix on a cylinder, against that of the same line
+/// on a torus; a guided loft along the half circle of [`tilted_segment`] as a curve on a plane, against the circle
+/// itself, the same surface.
 #[test]
-fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_and_no_enclosures() {
+fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_but_its_bounds() {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
     let helix = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
     let on = |s: Surface, c: PCurve| Curve::Surface(Arc::new(SurfaceCurve::new(s, c)));
@@ -649,12 +650,18 @@ fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_and_no_enclosures()
     let r = region(0.1, 0.9, 0.0, 1.0);
     let without = extrusion(on(Surface::Cylinder(Cylinder::new(frame, 2.0)), helix.clone()));
     let with = extrusion(on(Surface::Torus(Torus::new(frame, 5.0, 1.0)), helix));
-    assert!(without.higher_derivative_bounds(r).is_none());
-    assert!(without.derivative_enclosures(r).is_none());
-    assert!(without.approximate(r).is_none());
-    assert!(with.higher_derivative_bounds(r).is_some());
-    assert!(with.derivative_enclosures(r).is_some());
-    assert!(with.approximate(r).is_some());
+    let diagonal = PCurve::Line2(Line2::new(Vec2::new(0.1, 0.0), Vec2::new(0.8, 1.0)));
+    for (surface, takes) in [(&without, false), (&with, true)] {
+        assert_eq!(surface.has_taylor_patches(r), takes);
+        assert_eq!(surface.approximate(r).is_some(), takes);
+        check_higher_derivative_bounds(surface, r);
+        check_derivative_enclosures(surface, r, 4);
+        // A curve on the extrusion takes pieces as the extrusion takes patches.
+        let curve = on(surface.clone(), diagonal.clone());
+        assert_eq!(curve.has_taylor_pieces(0.0, 0.8), takes);
+        assert_eq!(curve.approximate(0.0, 0.8).is_some(), takes);
+        assert!(curve.derivative_bounds_to_fourth(0.0, 0.8).is_some());
+    }
 
     // The half circle of the guide as a curve on the plane y = 0 through its centre: the same points at the same
     // parameters.
@@ -672,12 +679,12 @@ fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_and_no_enclosures()
             "the same surface at ({u}, {v})"
         );
     }
-    assert!(without.higher_derivative_bounds(r).is_none());
-    assert!(without.derivative_enclosures(r).is_none());
-    assert!(without.approximate(r).is_none());
-    assert!(with.higher_derivative_bounds(r).is_some());
-    assert!(with.derivative_enclosures(r).is_some());
-    assert!(with.approximate(r).is_some());
+    for (surface, takes) in [(&without, false), (&with, true)] {
+        assert_eq!(surface.has_taylor_patches(r), takes);
+        assert_eq!(surface.approximate(r).is_some(), takes);
+        check_higher_derivative_bounds(surface, r);
+        check_derivative_enclosures(surface, r, 4);
+    }
 }
 
 #[test]

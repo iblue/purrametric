@@ -382,20 +382,14 @@ impl Gap<'_> {
         (high && all(-inner, |c| sign(c.lo()) != Ordering::Less)?).then_some(Verdict::Within(within))
     }
 
-    /// The sign of g″ where it is proven over [a, b], see the module; `Equal` where it is not, the surface has no
-    /// bounds of the derivatives of its distance, or the searches do not take the curve by Taylor pieces
-    /// ([`Curve::has_taylor_pieces`]).
-    ///
-    /// Decision: for now no proof of the curvature of a curve on a plane, a cylinder, a cone or a sphere, although such
-    /// a curve has the bounds it needs, so that the search of a curve against a surface stays as it was before those
-    /// curves had bounds. The proof should take them, a gain and no risk, but it changes the results bit for bit;
-    /// lifting the gate is a change of its own, to be measured.
+    /// The sign of g″ where it is proven over [a, b], see the module; `Equal` where it is not, or the surface has no
+    /// bounds of the derivatives of its distance.
     ///
     /// # Cost
     /// The derivatives of the curve to the second order and their bounds, a distance, its second derivative and its
     /// bounds over a box.
     fn curved(&self, a: f64, b: f64) -> Ordering {
-        if self.holds_joint(a, b) || !self.curve.has_taylor_pieces() {
+        if self.holds_joint(a, b) {
             return Ordering::Equal;
         }
         let Some([l1, l2, l3, _]) = self.curve.derivative_bounds_to_fourth(a, b) else {

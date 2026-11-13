@@ -558,7 +558,19 @@ fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
     assert!(chain.derivative_bounds_to_fourth(joint + 0.1, end - 0.1).is_some());
     assert!(chain.derivative_bounds_to_fourth(joint - 0.1, joint + 0.1).is_none());
     assert!(chain.has_taylor_pieces(joint - 0.1, joint + 0.1));
-    // A range that ends a rounding past the joint is the part before it.
+    // A range that starts a rounding before the joint is the part after it, the helix, and one that ends a rounding
+    // past it the part before it, the line: the sliver decides nothing.
+    let before = f64::from_bits(joint.to_bits() - 1);
     let past = f64::from_bits(joint.to_bits() + 1);
-    assert!(chain.has_taylor_pieces(joint - 0.1, past));
+    assert!(!chain.has_taylor_pieces(before, end - 0.1));
+    assert!(chain.has_taylor_pieces(0.5, past));
+    // A chain of curves with their own bounds takes them over every range, also across a joint, without its parts.
+    let lines = CurveChain::new(
+        vec![
+            line(Vec3::ZERO, Vec3::X, 2.0),
+            line(Vec3::new(2.0, 0.0, 0.0), Vec3::Y, 2.0),
+        ],
+        false,
+    );
+    assert!(lines.has_taylor_pieces(0.5, 3.5));
 }

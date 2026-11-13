@@ -712,16 +712,22 @@ impl Deviation {
     /// chain over the range of the run ([`CurveChain::derivative_bounds_to_fourth`]) composed with those of the run
     /// ([`Nurbs::hodograph_bounds`]) by the rule of Faà di Bruno ([`composed_bounds`]); ∞ in the fourth where the run
     /// passes a node or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
-    /// within the range, where the searches do not take the chain over the range by Taylor pieces
-    /// ([`CurveChain::has_taylor_pieces`]), and where it has no bounds.
+    /// within the range or the chain has no bounds.
     fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[UpperBound; 4]> {
         let t = self.run.value_range(v0, v1);
-        if !self.chain.has_taylor_pieces(t.lo(), t.hi()) {
-            return None;
-        }
         let chain = self.chain.derivative_bounds_to_fourth(t.lo(), t.hi())?;
         let [_, f1, f2, f3, f4] = self.run.hodograph_bounds(v0, v1, magnitude_of);
         Some(composed_bounds(chain, [f1, f2, f3, f4]))
+    }
+
+    /// Whether the searches take the chain by Taylor pieces over the range of its parameter that [v0, v1] runs through
+    /// ([`CurveChain::has_taylor_pieces`]).
+    ///
+    /// # Cost
+    /// That of [`CurveChain::has_taylor_pieces`].
+    fn has_taylor_pieces(&self, v0: f64, v1: f64) -> bool {
+        let t = self.run.value_range(v0, v1);
+        self.chain.has_taylor_pieces(t.lo(), t.hi())
     }
 
     /// The range of v over which the parameter of the guide stays in the range of its chain
@@ -2012,6 +2018,24 @@ impl GuidedLoftSurface {
             )
         });
         row
+    }
+
+    /// Whether the searches take the guided loft over `region` by Taylor patches ([`Surface::has_taylor_patches`]): as
+    /// they take each guide by Taylor pieces over the range of its chain that the range of v runs through; the
+    /// sections of the loft are no curves on surfaces.
+    ///
+    /// # Preconditions
+    /// `region` is bounded.
+    ///
+    /// # Cost
+    /// Per guide that of [`CurveChain::has_taylor_pieces`]: O(pieces), and the parts of the range where the chain holds
+    /// a curve on a surface (one allocation).
+    pub(crate) fn has_taylor_patches(&self, region: Box2) -> bool {
+        let takes = |d: &Deviation| d.has_taylor_pieces(region.min.y, region.max.y);
+        match &self.moves {
+            Moves::Ring { deviation, .. } => takes(deviation),
+            Moves::Span { deviations, .. } => deviations.iter().flatten().all(takes),
+        }
     }
 
     /// Whether the fourth derivatives of the weights and of every guide may be finite over [v0, v1]: no node of the

@@ -923,6 +923,35 @@ mod tests {
     }
 
     #[test]
+    fn the_bounds_of_a_curve_hold_at_the_pole_of_a_sphere_and_the_apex_of_a_cone_and_are_none_beyond_the_domain() {
+        use crate::test_support::check_curve_bounds_to_fourth;
+        use std::f64::consts::FRAC_PI_2;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let line = |origin: Vec2, direction: Vec2| PCurve::Line2(Line2::new(origin, direction));
+        // On the sphere a meridian up to the pole and a circle of latitude just below it.
+        let sphere = Surface::Sphere(Sphere::new(frame, 2.0));
+        let meridian = SurfaceCurve::new(
+            sphere.clone(),
+            line(Vec2::new(0.3, FRAC_PI_2 - 1.0), Vec2::new(0.0, 1.0)),
+        );
+        check_curve_bounds_to_fourth(&meridian, 0.5, 1.0);
+        let below = SurfaceCurve::new(sphere, line(Vec2::new(0.0, FRAC_PI_2 - 0.01), Vec2::new(1.0, 0.0)));
+        check_curve_bounds_to_fourth(&below, 0.2, 1.4);
+        // On the cone a generator up to the apex and a circle just above it.
+        let cone = Cone::new(frame, 2.0, 0.4);
+        let apex = cone.apex_v();
+        let cone = Surface::Cone(cone);
+        let generator = SurfaceCurve::new(cone.clone(), line(Vec2::new(0.3, apex + 1.0), Vec2::new(0.0, -1.0)));
+        check_curve_bounds_to_fourth(&generator, 0.0, 1.0);
+        let above = SurfaceCurve::new(cone.clone(), line(Vec2::new(0.0, apex + 0.01), Vec2::new(1.0, 0.0)));
+        check_curve_bounds_to_fourth(&above, 0.2, 1.4);
+        // A circle beyond the apex lies outside the domain: no region about it ([`NoRegion::BeyondDomain`]), no
+        // bounds.
+        let beyond = SurfaceCurve::new(cone, line(Vec2::new(0.0, apex - 1.0), Vec2::new(1.0, 0.0)));
+        assert_eq!(beyond.derivative_bounds_to_fourth(0.2, 1.4), None);
+    }
+
+    #[test]
     fn only_a_curve_on_a_surface_with_taylor_patches_takes_taylor_pieces() {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
         let without = [
@@ -935,17 +964,17 @@ mod tests {
             for pcurve in pcurves() {
                 let c = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve)));
                 // The bounds are there, the pieces are not: the property decides, not the bounds.
-                assert!(!c.has_taylor_pieces(), "{c}");
+                assert!(!c.has_taylor_pieces(0.1, 0.9), "{c}");
                 assert!(c.derivative_bounds_to_fourth(0.1, 0.9).is_some(), "{c}");
                 assert!(c.approximate(0.1, 0.9).is_none(), "{c}");
             }
         }
-        assert!(!Curve::Surface(Arc::new(helix())).has_taylor_pieces());
+        assert!(!Curve::Surface(Arc::new(helix())).has_taylor_pieces(0.0, 1.0));
         let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
         for pcurve in pcurves() {
             let on = SurfaceCurve::new(torus.clone(), pcurve);
             let c = Curve::Surface(Arc::new(on.clone()));
-            assert!(c.has_taylor_pieces(), "{c}");
+            assert!(c.has_taylor_pieces(0.1, 0.9), "{c}");
             for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
                 // The Taylor piece of the curve holds it within its deviation.
                 let piece = c.approximate(t0, t1).expect("a piece");
