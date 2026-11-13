@@ -618,7 +618,7 @@ fn side_foot(s: &Surface, p: Vec3, line: ParameterAxis, side: f64, start: f64, b
     if rises(bounds.0, Comparison::Greater) || rises(bounds.1, Comparison::Less) {
         return None;
     }
-    let [w] = Newton::solve_from(along, first, [start], [bounds.0], [bounds.1], target).ok()?;
+    let [w] = Newton::minimize_from(along, first, [start], [bounds.0], [bounds.1], target).ok()?;
     Some(point(w))
 }
 

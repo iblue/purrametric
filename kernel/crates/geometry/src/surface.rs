@@ -1038,7 +1038,7 @@ pub(crate) fn foot<S: SurfaceEval + ?Sized>(
         }
         (f, j)
     };
-    let x = Newton::solve_from(
+    let x = Newton::minimize_from(
         |x: &[f64; 2]| weighted(s.derivatives(x[0], x[1], 2).squared_distance_derivatives(p)),
         weighted(first.squared_distance_derivatives(p)),
         [start.x, start.y],

@@ -645,8 +645,9 @@ pub enum SectionThroughError {
 /// `edge` is defined over `reach`.
 ///
 /// # Errors
-/// [`SolveError::Singular`] where the edge has no tangent at the start; [`SolveError::NotConverged`] if Newton does not
-/// converge or converges to a point that is no minimum of the distance.
+/// [`SolveError::Singular`] where the edge has no tangent at the start; [`SolveError::Beyond`] where Newton ends held
+/// on an end of `reach` beyond which the distance falls further ([`Newton::minimize`]); [`SolveError::NotConverged`] if
+/// Newton does not converge otherwise or converges to a point that is no minimum of the distance.
 ///
 /// # Cost
 /// A few evaluations of `edge`.
@@ -663,11 +664,12 @@ fn foot_on_edge(edge: impl Fn(f64) -> CurveDerivatives, q: Vec3, near_u: f64, re
     if compare_exact(speed, 0.0, "a length, not negative, whose zero alone leaves no target") == Ordering::Equal {
         return Err(SolveError::Singular);
     }
-    let x = Newton::solve(
+    // The gradient of half the squared distance, (C − q) · C′, with its derivative: the negation of the residual and
+    // the Jacobian (q − C) · C′, (q − C) · C″ − C′ · C′ taken before, exact, so that the iterates are the same bits.
+    let x = Newton::minimize(
         |x: &[f64; 1]| {
-            let d = edge(x[0]);
-            let off = q - d.at(0);
-            ([off.dot(d.at(1))], [[off.dot(d.at(2)) - d.at(1).dot(d.at(1))]])
+            let (slope, curvature) = edge(x[0]).squared_distance_derivatives(q);
+            ([slope], [[curvature]])
         },
         [start],
         [reach.lo()],

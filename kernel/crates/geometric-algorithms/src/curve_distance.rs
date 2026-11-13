@@ -638,7 +638,7 @@ fn newton_foot_at_speed(curve: &Curve, point: Vec3, start: f64, speed: f64, w0: 
         let (slope, curvature) = curve.derivatives(x[0], 2).squared_distance_derivatives(point);
         ([slope], [[curvature]])
     };
-    Newton::solve(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed)
+    Newton::minimize(gradient, [start], [w0], [w1], PROJECTION_TARGET * speed)
         .ok()
         .map(|[t]| t)
 }
