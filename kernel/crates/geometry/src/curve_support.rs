@@ -134,17 +134,28 @@ impl PartialEq for CurveSupport {
 }
 
 /// A support by a curve at (s, φ): the point and the unit normal with their derivatives, in the form of a support by a
-/// surface. The point does not depend on φ.
-pub(crate) struct CurvePoint {
-    pub(crate) point: Vec3,
-    pub(crate) normal: Vec3,
-    pub(crate) su: Vec3,
-    pub(crate) nu: Vec3,
-    pub(crate) nv: Vec3,
-    pub(crate) suu: Vec3,
-    pub(crate) nuu: Vec3,
-    pub(crate) nuv: Vec3,
-    pub(crate) nvv: Vec3,
+/// surface (u = s, v = φ). The point does not depend on φ: its derivatives by φ vanish and are not held.
+///
+/// Invariant: the values of [`CurveSupport::at`] at one (s, φ), which alone makes it; `normal` is a unit vector.
+pub struct CurvePoint {
+    /// The point C(s) of the curve.
+    pub point: Vec3,
+    /// The unit normal n(s, φ) = cos φ · N(s) + sin φ · B(s).
+    pub normal: Vec3,
+    /// C′(s).
+    pub su: Vec3,
+    /// ∂n/∂s.
+    pub nu: Vec3,
+    /// ∂n/∂φ.
+    pub nv: Vec3,
+    /// C″(s).
+    pub suu: Vec3,
+    /// ∂²n/∂s².
+    pub nuu: Vec3,
+    /// ∂²n/∂s∂φ.
+    pub nuv: Vec3,
+    /// ∂²n/∂φ², which is −n.
+    pub nvv: Vec3,
 }
 
 impl CurveSupport {
@@ -344,11 +355,14 @@ impl CurveSupport {
         Vec2::new(s, atan2(towards.dot(frame.nv), towards.dot(frame.normal)))
     }
 
-    /// The support at (s, φ).
+    /// The support at (s, φ): the point of the curve and the normal at the angle φ about it, with their derivatives.
+    ///
+    /// # Preconditions
+    /// s lies where the support reaches ([`CurveSupport::new`]), and the tangent does not vanish there.
     ///
     /// # Cost
-    /// The derivatives of the curve up to the third order.
-    pub(crate) fn at(&self, s: f64, phi: f64) -> CurvePoint {
+    /// The derivatives of the curve up to the third order; the pieces of a continuation up to s where it is continued.
+    pub fn at(&self, s: f64, phi: f64) -> CurvePoint {
         let d = self.holding(s).0.derivatives(s, 3);
         let (c1, c2, c3) = (d.at(1), d.at(2), d.at(3));
         let t = Moving::unit(c1, c2, c3);

@@ -6,6 +6,10 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use pm_geometry::{
+    BlendStart, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit, SectionPoint,
+    SectionSolution, SplineEnds, drawn_arc, drawn_line, drawn_stations,
+};
 use pm_numerics::{
     Comparison, SolveError, VectorSpace, compare_exact, compare_parameters, larger_exact, largest_exact,
     same_parameter, smaller_exact, total_order_key,
@@ -14,11 +18,6 @@ use pm_trace::{Counter, Module, Trace, TraceValue};
 
 use super::Build;
 use super::system::BLEND_MARCH_HALVINGS;
-use crate::blend_surface::{BlendStart, SectionFit, SectionPoint, SectionSolution};
-use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, line, stations};
-use crate::domain::DomainLimit;
-use crate::fit::{Place, Progress, halved};
-use crate::pieces::{Join, Pieces, SplineEnds};
 
 /// A fit of the cross sections of a blend surface over a range of u, the parts of a [`SectionFit`] that the fit
 /// gives: the spline with its winding, its largest deviation and that of the contact points it carries, per side.
@@ -190,17 +189,17 @@ impl Build<'_> {
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
     ///
     /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
-    /// points) has not fallen over [`crate::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the accuracy
-    /// fails the fit at once ([`crate::fit::Progress`]): beside a fold of the path of the centre the exact cross
-    /// sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the halving
-    /// went on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`crate::FIT_MAX_SPANS`] ended it, about
-    /// 7,500 exact cross sections per fit. The fits that fail so are those beyond the end of an edge that
-    /// [`Self::shortened`] moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of phase
-    /// B of the round; such a fit now ends after 92 to 725. The fits that converge are the same: none of them stalls
-    /// that long (see the constant).
+    /// points) has not fallen over [`pm_geometry::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the
+    /// accuracy fails the fit at once ([`pm_geometry::Progress`]): beside a fold of the path of the centre the exact
+    /// cross sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the
+    /// halving went on down to spans of 10⁻⁹ with deviations of 1 to 4 · 10⁻⁶ until [`pm_geometry::FIT_MAX_SPANS`]
+    /// ended it, about 7,500 exact cross sections per fit. The fits that fail so are those beyond the end of an edge
+    /// that [`Self::shortened`] moves back: on the rim of a blind hole beside the round of a block 8 of them, 94 % of
+    /// phase B of the round; such a fit now ends after 92 to 725. The fits that converge are the same: none of them
+    /// stalls that long (see the constant).
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`crate::FIT_MAX_SPANS`] spans would be needed, the halving brings
+    /// [`SolveError::NotConverged`] if more than [`pm_geometry::FIT_MAX_SPANS`] spans would be needed, the halving brings
     /// two nodes within the parameter resolution or stalls at a span (see above); the error of an exact cross section
     /// or of its derivatives where they fail; [`SolveError::Singular`] where the system of the spline has no solution.
     ///
@@ -262,7 +261,7 @@ impl Build<'_> {
         let mut progress = Progress::new(breaks.len() - 1);
         loop {
             let n = places.len() - 1;
-            if n > crate::FIT_MAX_SPANS {
+            if n > pm_geometry::FIT_MAX_SPANS {
                 return Err(SolveError::NotConverged);
             }
             let ts: Vec<f64> = places.iter().map(|p| p.t(&breaks)).collect();
@@ -334,7 +333,7 @@ impl Build<'_> {
                     contact_error,
                 });
             }
-            places = halved(&places, |i| bad[i]);
+            places = Place::halved(&places, |i| bad[i]);
             progress.halved(&bad);
         }
     }
@@ -342,33 +341,33 @@ impl Build<'_> {
     /// What the step of the fit draws: the path of the fitted centre, the contact points the fit carries and the
     /// fitted arc between them at stations along the range.
     fn drawn_fit(&self, spline: &Pieces<SectionPoint>) -> Vec<Arc<dyn TraceValue>> {
-        let along = || stations(self.definition.t0(), self.definition.t1(), DRAWN_CHORDS).map(|u| spline.eval(u));
+        let along = || drawn_stations(self.definition.t0(), self.definition.t1(), DRAWN_CHORDS).map(|u| spline.eval(u));
         let carried = |p: &SectionPoint, side: usize| {
             let place = if side == 0 { p.left } else { p.right };
             self.definition.support_position(side, place)
         };
         let mut values = vec![
-            line("centre.path", along().map(|p| p.centre).collect()),
-            line("contact", along().map(|p| carried(&p, 0)).collect()),
-            line("contact", along().map(|p| carried(&p, 1)).collect()),
+            drawn_line("centre.path", along().map(|p| p.centre).collect()),
+            drawn_line("contact", along().map(|p| carried(&p, 0)).collect()),
+            drawn_line("contact", along().map(|p| carried(&p, 1)).collect()),
         ];
-        for p in stations(self.definition.t0(), self.definition.t1(), DRAWN_STATIONS).map(|u| spline.eval(u)) {
+        for p in drawn_stations(self.definition.t0(), self.definition.t1(), DRAWN_STATIONS).map(|u| spline.eval(u)) {
             let circle = self.definition.section_circle(&p);
             let (v0, v1) = (
                 circle.nearest_place(carried(&p, 0)),
                 circle.nearest_place(carried(&p, 1)),
             );
             values.push(if circle.chord {
-                line("ball", vec![circle.at(v0), circle.at(v1)])
+                drawn_line("ball", vec![circle.at(v0), circle.at(v1)])
             } else {
-                arc_line("ball", p.centre, p.x, p.y, v0, v1)
+                drawn_arc("ball", p.centre, p.x, p.y, v0, v1)
             });
         }
         values
     }
 
     /// Per side the largest distance of the contact point that the fitted point `p` carries
-    /// ([`BlendDefinition::carried_contact`](crate::BlendDefinition::carried_contact)) from the exact one of the
+    /// ([`BlendDefinition::carried_contact`](pm_geometry::BlendDefinition::carried_contact)) from the exact one of the
     /// solution `s`, on the support and on the blend.
     ///
     /// # Cost
@@ -421,7 +420,7 @@ impl Build<'_> {
         };
         Trace::step(Module::Geometry, "procedural.march", || {
             let stride = (marched.len() / DRAWN_STATIONS).max(1);
-            let mut values = vec![line("centre.path", marched.iter().map(|s| s.ball).collect())];
+            let mut values = vec![drawn_line("centre.path", marched.iter().map(|s| s.ball).collect())];
             for s in marched.iter().step_by(stride) {
                 values.extend(self.drawn_solution(s));
             }
@@ -629,7 +628,7 @@ impl Build<'_> {
     /// Addition: the end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
     /// into a fold of the path of its centre (it reaches the end of its cross sections with an infinite speed, like
     /// √(u* − u)) or off to infinity (like 1 / (u* − u)²), its derivatives grow without bound towards the end and
-    /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`crate::FIT_MAX_SPANS`] or the parameter
+    /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`pm_geometry::FIT_MAX_SPANS`] or the parameter
     /// resolution. The chunk then ends a little before, where the fit converges, and the range with it, as a branch of
     /// an intersection curve ends where tracing cannot go on. Before, the whole chunk was dropped and the range ended
     /// at the chunk before with [`DomainLimit::NoSection`] although there were cross sections up to the end.

@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
+use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{BlendSection, CurveEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,

@@ -137,15 +137,23 @@ impl<P: FitPoint> Affine<P> {
 /// the breaks the fit started with. Every fraction is dyadic (halving and the places of the samples divide by powers
 /// of two), so the same place has the same parameter, bit for bit, however often its span was halved: an exact point
 /// computed in one round serves every later one.
+///
+/// Invariant: `fraction` is dyadic and lies in [0, 1); established by [`Place::start`] and kept by [`Place::middle`],
+/// the only ways to make a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Place {
+pub struct Place {
+    /// The interval between two breaks of the start of the fit that holds the place.
     interval: usize,
+    /// How far through its interval the place lies.
     fraction: f64,
 }
 
 impl Place {
     /// The start of the interval `interval`: its break.
-    pub(crate) fn start(interval: usize) -> Place {
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn start(interval: usize) -> Place {
         Place {
             interval,
             fraction: 0.0,
@@ -154,7 +162,14 @@ impl Place {
 
     /// The parameter of the place between the `breaks` it is a fraction of; at the start of an interval its break
     /// itself.
-    pub(crate) fn t(self, breaks: &[f64]) -> f64 {
+    ///
+    /// # Preconditions
+    /// `breaks` are the breaks the fit started with: they hold the interval of the place, and its end unless the place
+    /// is at its start.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn t(self, breaks: &[f64]) -> f64 {
         if compare_exact(
             self.fraction,
             0.0,
@@ -170,12 +185,39 @@ impl Place {
 
     /// The place halfway from this place to `to`, the next one of a fit: in the interval of this place, up to the end
     /// of it where `to` starts the next interval. Dyadic as both.
-    pub(crate) fn middle(self, to: Place) -> Place {
+    ///
+    /// # Preconditions
+    /// `to` follows this place in the same refinement: in its interval or at the start of the next one.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn middle(self, to: Place) -> Place {
         let end = if to.interval == self.interval { to.fraction } else { 1.0 };
         Place {
             interval: self.interval,
             fraction: (self.fraction + end) / 2.0,
         }
+    }
+
+    /// The places with every span for which `split` holds (asked once per span, in order) halved at its middle
+    /// ([`Place::middle`]).
+    ///
+    /// # Preconditions
+    /// `spans` is not empty.
+    ///
+    /// # Cost
+    /// One allocation of the new places.
+    pub fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> Vec<Place> {
+        assert!(!spans.is_empty(), "the places of a refinement are not empty");
+        let mut out = Vec::with_capacity(2 * spans.len());
+        for (i, w) in spans.windows(2).enumerate() {
+            out.push(w[0]);
+            if split(i) {
+                out.push(w[0].middle(w[1]));
+            }
+        }
+        out.push(spans[spans.len() - 1]);
+        out
     }
 }
 
@@ -366,7 +408,7 @@ fn refine<P: FitPoint>(
             Layout::Periodic(winding) => periodic_points(&ts, winding)?,
         };
         let Some((knots, points, offset, free)) = laid else {
-            spans = halved(&spans, |_| true);
+            spans = Place::halved(&spans, |_| true);
             continue;
         };
         let mut samples = Vec::with_capacity(n * FIT_SAMPLES_PER_SPAN + 1);
@@ -395,7 +437,7 @@ fn refine<P: FitPoint>(
             Ok(spline) => spline,
             Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
                 irregular += 1;
-                spans = halved(&spans, |_| true);
+                spans = Place::halved(&spans, |_| true);
                 continue;
             }
             Err(other) => return Err(refinement_failed(other)),
@@ -433,7 +475,7 @@ fn refine<P: FitPoint>(
             return Ok((spline, error));
         }
         let mut span = 0;
-        spans = halved(&spans, |_| {
+        spans = Place::halved(&spans, |_| {
             let bad = !meets(errors[span]);
             span += 1;
             bad
@@ -612,7 +654,7 @@ pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 ///
 /// Invariant: one entry per span of the refinement, in order; a span that was not halved starts afresh (no error
 /// before, no stall). Established by [`Progress::new`] and kept by [`Progress::halved`], called with every halving.
-pub(crate) struct Progress {
+pub struct Progress {
     /// Per span the error measured before its last halving (∞ at the start) and the number of halvings in a row whose
     /// error did not fall.
     spans: Vec<(f64, usize)>,
@@ -623,7 +665,7 @@ impl Progress {
     ///
     /// # Cost
     /// One allocation of `spans` entries.
-    pub(crate) fn new(spans: usize) -> Progress {
+    pub fn new(spans: usize) -> Progress {
         Progress {
             spans: vec![(f64::INFINITY, 0); spans],
         }
@@ -638,7 +680,7 @@ impl Progress {
     ///
     /// # Cost
     /// O(1).
-    pub(crate) fn stalled(&mut self, i: usize, error: f64) -> bool {
+    pub fn stalled(&mut self, i: usize, error: f64) -> bool {
         let (before, stalls) = self.spans[i];
         // Errors of one fit at places of the same refinement: a tie is no progress, which is what is counted.
         let falls = compare_exact(
@@ -651,15 +693,15 @@ impl Progress {
         stalls >= FIT_STALLED_HALVINGS
     }
 
-    /// Follows a halving ([`halved`]) in which the spans with `split` were halved: both halves inherit the error and
-    /// the count of their span, every other span starts afresh.
+    /// Follows a halving ([`Place::halved`]) in which the spans with `split` were halved: both halves inherit the error
+    /// and the count of their span, every other span starts afresh.
     ///
     /// # Preconditions
     /// `split` has one entry per span.
     ///
     /// # Cost
     /// One allocation of the new spans.
-    pub(crate) fn halved(&mut self, split: &[bool]) {
+    pub fn halved(&mut self, split: &[bool]) {
         assert_eq!(split.len(), self.spans.len(), "one decision per span of the refinement");
         let mut next = Vec::with_capacity(2 * self.spans.len());
         for (&entry, &halved) in self.spans.iter().zip(split) {
@@ -671,20 +713,6 @@ impl Progress {
         }
         self.spans = next;
     }
-}
-
-/// The places with every span for which `split` holds (asked once per span, in order) halved at its middle
-/// ([`Place::middle`]).
-pub(crate) fn halved(spans: &[Place], mut split: impl FnMut(usize) -> bool) -> Vec<Place> {
-    let mut out = Vec::with_capacity(2 * spans.len());
-    for (i, w) in spans.windows(2).enumerate() {
-        out.push(w[0]);
-        if split(i) {
-            out.push(w[0].middle(w[1]));
-        }
-    }
-    out.push(spans[spans.len() - 1]);
-    out
 }
 
 #[cfg(test)]
@@ -848,8 +876,8 @@ mod tests {
         assert_eq!(m.t(&breaks), 0.5);
         assert_eq!(m.middle(b).t(&breaks), 0.75);
         assert_eq!(b.middle(Place::start(2)).t(&breaks), 2.0);
-        assert_eq!(halved(&[a, b], |_| true), vec![a, m, b]);
-        assert_eq!(halved(&[a, b], |_| false), vec![a, b]);
+        assert_eq!(Place::halved(&[a, b], |_| true), vec![a, m, b]);
+        assert_eq!(Place::halved(&[a, b], |_| false), vec![a, b]);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use std::cmp::Ordering;
 
+use pm_geometry::{RunOutSection, SectionSolution};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, SolveError, Vec2, Vec3, classify, compare_exact, compare_with_tolerance,
     same_parameter, sqrt,
@@ -10,7 +11,6 @@ use pm_numerics::{
 
 use super::Build;
 use super::system::CONDITIONED_CORRECTOR_TARGET;
-use crate::blend_surface::{RunOutSection, SectionSolution};
 
 /// The weights of the derivative at the end of a range from values there and at 1, 2, 3 and 4 steps beside it, over the
 /// step: the polynomial of degree 4 through them, differentiated at the end, exact up to that degree.

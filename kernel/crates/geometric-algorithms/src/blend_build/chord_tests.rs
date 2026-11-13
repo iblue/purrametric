@@ -4,28 +4,18 @@
 use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI};
 use std::sync::Arc;
 
-use pm_numerics::{LINEAR_RESOLUTION, TARGET_DIVISOR, Vec2, Vec3};
+use pm_geometry::test_support::blend_fixtures::{chamfer, seeds};
+use pm_geometry::test_support::plane;
+use pm_geometry::*;
+use pm_numerics::{Box2, LINEAR_RESOLUTION, TARGET_DIVISOR, Vec2, Vec3};
 
-use super::tests::seeds;
-use super::*;
-use crate::blend::{Blended, Law, NormalSide, Sample};
-use crate::circle::Circle;
-use crate::cone::Cone;
-use crate::cylinder::Cylinder;
-use crate::eval::SurfaceEval;
-use crate::frame::Frame;
-use crate::line::Line;
-use crate::test_support::plane;
+use crate::prelude::*;
 
 /// How close the fit comes to the closed form: its accuracy, doubled for the error between the places of measurement.
 const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
 
 /// How close an exact cross section comes to the closed form: the target of Newton.
 const SECTION_MATCH: f64 = LINEAR_RESOLUTION / TARGET_DIVISOR;
-
-fn chamfer(left: f64, right: f64) -> Arc<BlendSection> {
-    Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right)))
-}
 
 /// The surface of a cone of the half angle `angle` about z with the radius `rho` at the height `z`, widening upwards
 /// for `angle` > 0 and downwards otherwise.

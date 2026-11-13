@@ -823,7 +823,7 @@ mod tests {
 
     use super::*;
     use crate::surface_test_support::{frame, growing_blend, plane};
-    use crate::{DistanceCheck, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
+    use crate::{DistanceCheck, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
 

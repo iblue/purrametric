@@ -51,7 +51,6 @@ mod approximation;
 mod approximation_tests;
 mod bernstein;
 mod blend;
-mod blend_build;
 mod blend_folds;
 mod blend_surface;
 mod blend_trace;
@@ -103,30 +102,37 @@ mod wave;
 mod rounding_tests;
 #[cfg(test)]
 mod singularity_tests;
-#[cfg(test)]
-mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+#[cfg_attr(
+    dylint_lib = "float_comparison",
+    allow(
+        float_comparison,
+        reason = "code of the tests, compiled outside cfg(test) as well with the feature for the tests of other crates"
+    )
+)]
+pub mod test_support;
 
 pub use approach::{APPROACH_MAX_PAIRS, Approach, ApproachBuffers};
 pub use approximation::{Approximation, CurveApproximation, DeviationBounds, HigherDerivativeBounds};
 pub use bernstein::{NORMAL_CAPACITY, PATCH_CAPACITY, Patch, SEGMENT_CAPACITY, Segment};
 pub use blend::{
-    BandApex, BlendSection, BlendSupport, Blended, ContactCurve, ContactPoint, Law, NormalSide, Sample,
-    SectionThroughError, SupportFoot, SupportSide, Symmetry,
+    BandApex, BlendSection, BlendSupport, Blended, CHORD_RANGE_MARGIN, ContactCurve, ContactPoint, Law,
+    MIN_CHORD_WIDTH, NormalSide, ON_AXIS, Sample, SectionThroughError, SupportFoot, SupportSide, Symmetry,
 };
-pub use blend_build::BLEND_MARCH_HALVINGS;
 pub use blend_surface::{
     ArcPiece, BLEND_FIRST_CHUNK_DIVISOR, BLEND_FOOT_HALVINGS, BlendBuild, BlendCourse, BlendData, BlendDefinition,
     BlendRunOuts, BlendStart, BlendSurface, BlendSurfaceError, CARRIED_CONTACT_ACCURACY, CHORD_PLACE_REACH,
     CrossSection, RunOutSection, SectionCircle, SectionFit, SectionPoint, SectionSolution, TUBE_CONE_HALVINGS,
     TUBE_PROOF_HALVINGS,
 };
+pub use blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points, drawn_stations};
 pub use chart::{CHART_PIECES, Chart, ChartAxis};
 pub use circle::Circle;
 pub use circle2::Circle2;
 pub use cone::Cone;
 pub use curve::{Carrier, Continuation, Curve, CurveContinuation};
 pub use curve_chain::{ChainBranch, ChainLinks, ChainPiece, CurveChain, link_chains};
-pub use curve_support::CurveSupport;
+pub use curve_support::{CurvePoint, CurveSupport};
 pub use cylinder::Cylinder;
 pub use derivatives::{
     CurveDerivatives, DERIVATIVE_SLOTS, FundamentalForms, MAX_DERIVATIVE_ORDER, PCurveDerivatives, SurfaceDerivatives,
@@ -141,7 +147,7 @@ pub use eval::{
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
     FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY,
-    FitPoint,
+    FitPoint, Place, Progress,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};

@@ -18,7 +18,9 @@ use pm_numerics::{
 use pm_trace::{Module, Trace, TraceValue};
 
 use crate::blend_surface::{BlendStart, BlendSurface, BlendSurfaceError, CHORD_PLACE_REACH, CrossSection};
-use crate::blend_trace::{DRAWN_CHORDS, DRAWN_STATIONS, arc_line, curve_line, line, points, stations};
+use crate::blend_trace::{
+    DRAWN_CHORDS, DRAWN_STATIONS, drawn_arc, drawn_curve, drawn_line, drawn_points, drawn_stations,
+};
 use crate::circle::Circle;
 use crate::circle2::Circle2;
 use crate::cone::Cone;
@@ -48,19 +50,19 @@ use pm_numerics::CORRECTOR_TARGET;
 /// that meets the resolution. Rejected: the linear resolution itself, which left the contact curves of the neighbours
 /// up to twice their tolerance from the pole and the surface a full resolution from them: rounding an arc of radius 10
 /// with 9.99999 gave a body the check rejected. A wider circle stays a curve, whose edges the check measures.
-const ON_AXIS: f64 = LINEAR_RESOLUTION / 2.0;
+pub const ON_AXIS: f64 = LINEAR_RESOLUTION / 2.0;
 
 /// How far the range of a chord reaches beyond each contact point, in widths of the band ([`Blended::section_range`]):
 /// one width, twice the half width that a cut of the band asks for around it, so that a region of a cut always lies in
 /// the range. A chord is a straight line, and nothing but such a region asks for it beyond the band. Depends on nothing
 /// else.
-const CHORD_RANGE_MARGIN: f64 = 1.0;
+pub const CHORD_RANGE_MARGIN: f64 = 1.0;
 
 /// The narrowest band of a chord that is built: the minimum size of a feature at the linear resolution, the tolerance
 /// of an exact curve. Its contact curves lie closer than that and are not two edges of a face; below it the blend fails
 /// with [`BlendSurfaceError::TooNarrow`]. Rejected: the parameter resolution ([`pm_numerics::is_sliver`]), which judges
 /// a range of a parameter and passes bands thinner than any edge can resolve by six orders of magnitude.
-pub(crate) const MIN_CHORD_WIDTH: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+pub const MIN_CHORD_WIDTH: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// A support point of a course: a value at a fraction of the arc length of the edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -821,8 +823,8 @@ impl ContactCurve {
 /// Invariant: folded (`symmetry` set), `surface` is the analytic type of the cross section at `t_ref` moved by the
 /// symmetry; otherwise it is a [`Surface::Blend`], and the cross section is circular. The contact points at `t_ref` lie
 /// on their supports at the distance of the section from the centre (its radius, or its offset of that side), the left
-/// one at negative, the right one at positive place on the cross section. Established by [`Surface::blend`] and
-/// [`Blended::new`].
+/// one at negative, the right one at positive place on the cross section. Established by `Surface::blend` and
+/// `Blended::new`.
 ///
 /// # Cost
 /// About 700 bytes: the surface, both supports, two contact points and the cross section at `t_ref`. A chord costs
@@ -1051,12 +1053,12 @@ impl CrossPlane {
         let reach = DRAWN_SUPPORT_REACH * size;
         let mut values: Vec<Arc<dyn TraceValue>> = Vec::new();
         for support in supports {
-            values.push(line("section.support", support.drawn(self, near, reach)));
+            values.push(drawn_line("section.support", support.drawn(self, near, reach)));
         }
         for offset in offsets.into_iter().flatten() {
-            values.push(line("section.offset", offset.drawn(self, near, reach)));
+            values.push(drawn_line("section.offset", offset.drawn(self, near, reach)));
         }
-        values.push(points(
+        values.push(drawn_points(
             "section.candidate",
             met.iter().map(|q| self.point(*q)).collect(),
         ));
@@ -1066,14 +1068,14 @@ impl CrossPlane {
                 .filter_map(|s| s.foot(m))
                 .map(|q| self.point(q))
                 .collect();
-            values.push(points("contact.point", feet.clone()));
-            values.push(points("centre", vec![self.point(m)]));
+            values.push(drawn_points("contact.point", feet.clone()));
+            values.push(drawn_points("centre", vec![self.point(m)]));
             match ball {
                 Some(radius) => {
                     let (x, y) = (self.a * radius, self.b * radius);
-                    values.push(arc_line("ball", self.point(m), x, y, 0.0, TAU));
+                    values.push(drawn_arc("ball", self.point(m), x, y, 0.0, TAU));
                 }
-                None => values.push(line("chord", feet)),
+                None => values.push(drawn_line("chord", feet)),
             }
         }
         values
@@ -1081,7 +1083,7 @@ impl CrossPlane {
 }
 
 impl Surface {
-    /// The folded blend of [`Surface::blend`], or empty where it does not fold (why is drawn as the step
+    /// The folded blend of `Surface::blend`, or empty where it does not fold (why is drawn as the step
     /// `fold.declined`): the folding of `Surface::blend_opening` of the build, which builds
     /// the blend surface where this declines.
     ///
@@ -1130,12 +1132,12 @@ impl Surface {
             NotFolded::EdgeNotOnSupports
         };
         Trace::step(Module::Geometry, "fold.declined", || {
-            (format!("{declined:?}"), vec![curve_line("blended-edge", edge, t0, t1)])
+            (format!("{declined:?}"), vec![drawn_curve("blended-edge", edge, t0, t1)])
         });
         None
     }
 
-    /// The folded blend, see [`Surface::blend`], or why it does not fold; `t1` only bounds what its steps draw. `near`,
+    /// The folded blend, see `Surface::blend`, or why it does not fold; `t1` only bounds what its steps draw. `near`,
     /// for a support by a curve: the parameter of a cross section known and the places on both supports there, of
     /// which the one on the other support tells the balls through the curve apart.
     #[allow(
@@ -1179,7 +1181,7 @@ impl Surface {
             };
             (
                 format!("{symmetry:?}, both supports keep their shape: {left_surface}, {right_surface}; {shape}"),
-                vec![curve_line("blended-edge", edge, t0, t1)],
+                vec![drawn_curve("blended-edge", edge, t0, t1)],
             )
         });
         let e_point = edge.eval(t0);
@@ -1302,7 +1304,7 @@ impl Surface {
         // designer rounds an arc of radius r with r), and the torus would be a sphere within the resolution, with a
         // major radius of rounding noise and parameters that degenerate. A centre beyond the axis lies there because
         // the edge is more tightly curved than the radius: within the radius of the axis the tube of the ball still
-        // crosses the axis, a lemon torus whose band folds beyond the axis ([`Blended::band_folds`], trimmed there by
+        // crosses the axis, a lemon torus whose band folds beyond the axis (`Blended::band_folds`, trimmed there by
         // the operation, [`Blended::apex`]); farther off, or with the axis on its rim, the tube does not reach across,
         // and there is no section.
         //
@@ -1809,8 +1811,8 @@ impl Blended {
                     self.shoulder, self.normal_reversed
                 ),
                 vec![
-                    line("shoulder", vec![self.centre, point]),
-                    line("normal", vec![point, point + normal * self.size()]),
+                    drawn_line("shoulder", vec![self.centre, point]),
+                    drawn_line("normal", vec![point, point + normal * self.size()]),
                 ],
             )
         });
@@ -1821,14 +1823,17 @@ impl Blended {
     /// section at stations along it. Only the folding draws it ([`Blended::facing_decided`]), so in closed form.
     fn drawn_band(&self, t0: f64, t1: f64) -> Vec<Arc<dyn TraceValue>> {
         let (v0, v1) = self.contact_places();
-        let along = || stations(t0, t1, DRAWN_CHORDS);
-        let mut values = vec![line("centre.path", along().map(|u| self.folded_centre_at(u)).collect())];
+        let along = || drawn_stations(t0, t1, DRAWN_CHORDS);
+        let mut values = vec![drawn_line(
+            "centre.path",
+            along().map(|u| self.folded_centre_at(u)).collect(),
+        )];
         for side in [SupportSide::Left, SupportSide::Right] {
             let contact = along().map(|u| self.folded_contact_at(side, u)).collect();
-            values.push(line("contact", contact));
+            values.push(drawn_line("contact", contact));
         }
-        for u in stations(t0, t1, DRAWN_STATIONS) {
-            values.push(curve_line("ball", &self.cross_curve(u), v0, v1));
+        for u in drawn_stations(t0, t1, DRAWN_STATIONS) {
+            values.push(drawn_curve("ball", &self.cross_curve(u), v0, v1));
         }
         values
     }
@@ -1892,7 +1897,7 @@ impl Blended {
         }
     }
 
-    /// This blend on `surface`, an extension of its blend surface ([`BlendSurface::extended`]): everything else stays,
+    /// This blend on `surface`, an extension of its blend surface (`BlendSurface::extended`): everything else stays,
     /// the reference and the contact points there lie on the core of the fit, which the extension keeps.
     ///
     /// # Preconditions
@@ -2115,16 +2120,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2161,16 +2167,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2219,16 +2226,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2255,8 +2263,8 @@ impl Blended {
     /// # Parameters
     /// - `x`: the point, anywhere in space.
     /// - `u`: the parameter of the cross section, usually [`Blended::section_through`] `x`.
-    /// - `centre`: [`Blended::centre_at`] at u, which the caller of a sector of the cross section holds anyway.
-    /// - `left`: the contact point on the left at u ([`Blended::contact_at`]), likewise.
+    /// - `centre`: `Blended::centre_at` at u, which the caller of a sector of the cross section holds anyway.
+    /// - `left`: the contact point on the left at u (`Blended::contact_at`), likewise.
     ///
     /// # Returns
     /// The signed distance, in model units.
@@ -2277,21 +2285,22 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
     /// // The edge itself lies beyond the chord, on the corner the chamfer takes off.
-    /// let (centre, left) = (chord.centre_at(2.0), chord.contact_at(SupportSide::Left, 2.0).expect("a plane"));
+    /// let (centre, left) = (chord.folded_centre_at(2.0), chord.folded_contact_at(SupportSide::Left, 2.0));
     /// assert!(chord.beyond_section(Vec3::new(2.0, 0.0, 0.0), 2.0, centre, left) > 0.0);
     /// assert!(chord.beyond_section(centre, 2.0, centre, left) < 0.0);
     /// ```
@@ -2338,26 +2347,26 @@ impl Blended {
     /// };
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-    /// let blend = |section: BlendSection, folds: bool| {
-    ///     Surface::blend(
+    /// let fold = |section: BlendSection| {
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
-    ///         folds,
-    ///         BlendStart::Edge([
-    ///             front.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"),
-    ///             top.uv_of(Vec3::ZERO, Vec2::ZERO).expect("a plane"),
-    ///         ]),
+    ///         (0.0, 5.0),
+    ///         true,
+    ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
-    /// let chamfer = || BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0));
-    /// let (folded, procedural) = (blend(chamfer(), true), blend(chamfer(), false));
-    /// assert!((folded.place_scale_from(&procedural) - 2f64.sqrt() / 2.0).abs() < 1e-12);
-    /// let round = blend(BlendSection::Circular(Law::Constant(1.0)), true);
+    /// let chamfer = |offset: f64| BlendSection::Chamfer(Law::Constant(offset), Law::Constant(offset));
+    /// // Two chords that fold measure their places as lengths: the narrower one, half as wide, grows half as fast.
+    /// let (narrow, wide) = (fold(chamfer(1.0)), fold(chamfer(2.0)));
+    /// assert!((narrow.place_scale_from(&wide) - 0.5).abs() < 1e-12);
+    /// // A circle measures its place as an angle, whatever the radius.
+    /// let round = fold(BlendSection::Circular(Law::Constant(1.0)));
     /// assert_eq!(round.place_scale_from(&round), 1.0);
     /// ```
     pub fn place_scale_from(&self, other: &Blended) -> f64 {
@@ -2392,16 +2401,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2435,16 +2445,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2500,16 +2511,17 @@ impl Blended {
     /// let (front, top) = (plane(-Vec3::Y), plane(Vec3::Z));
     /// let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
     /// let fold = |section: BlendSection| {
-    ///     Surface::blend(
+    ///     Surface::folded_blend(
     ///         &BlendSupport::Surface(front.clone(), NormalSide::Negative),
     ///         &BlendSupport::Surface(top.clone(), NormalSide::Negative),
     ///         &Arc::new(section),
     ///         &edge,
-    ///         0.0,
-    ///         5.0,
+    ///         (0.0, 5.0),
     ///         true,
     ///         BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///         None,
     ///     )
+    ///     .expect("a line between two planes folds")
     ///     .expect("both fit between two perpendicular planes")
     /// };
     /// let chord = fold(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0)));
@@ -2622,16 +2634,17 @@ impl Blended {
     /// use pm_numerics::{Box2, Vec2, Vec3};
     ///
     /// let plane = |normal| Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("a frame")));
-    /// let chord = Surface::blend(
+    /// let chord = Surface::folded_blend(
     ///     &BlendSupport::Surface(plane(-Vec3::Y), NormalSide::Negative),
     ///     &BlendSupport::Surface(plane(Vec3::Z), NormalSide::Negative),
     ///     &Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0))),
     ///     &Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
-    ///     0.0,
-    ///     5.0,
+    ///     (0.0, 5.0),
     ///     true,
     ///     BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    ///     None,
     /// )
+    /// .expect("a line between two planes folds")
     /// .expect("fits");
     /// let region = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(1.0, 0.25));
     /// assert_eq!(chord.places_across(region, 0.5), (-0.5, 0.25));
@@ -2693,7 +2706,7 @@ impl Blended {
     /// surface, which bounds its domain. Empty where the band does not cross the axis, touches it only in a pole
     /// ([`Blended::pole`]), or lies beyond it at both contact points.
     ///
-    /// Addition: the place where the operation trims a band that folds ([`Blended::band_folds`]) so that the blends
+    /// Addition: the place where the operation trims a band that folds (`Blended::band_folds`) so that the blends
     /// beside it in its chain meet each other.
     ///
     /// # Returns
@@ -3011,27 +3024,12 @@ impl Blended {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI};
 
-    use pm_numerics::{cos, sin, sqrt};
+    use pm_numerics::sqrt;
 
     use super::*;
-    use crate::curve::Continuation;
 
-    /// [`Blended::beyond_section`] with the centre and the contact point of its cross section.
-    fn beyond(blended: &Blended, x: Vec3, u: f64) -> f64 {
-        let left = blended
-            .contact_at(SupportSide::Left, u)
-            .expect("a contact point on the left");
-        blended.beyond_section(x, u, blended.centre_at(u), left)
-    }
-    use crate::cone::Cone;
-    use crate::eval::PCurveEval;
+    use crate::test_support::blend_fixtures::{R, chamfer, rim_of_a_bore, rim_of_a_bore_over, section, support};
     use crate::test_support::plane;
-    use pm_numerics::FIT_ACCURACY;
-
-    const R: f64 = 2.0;
-
-    /// The start of a blend that folds, which it does not use.
-    const SEEDS: BlendStart = BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]);
 
     fn contact_with_deviation(deviation: f64) -> ContactCurve {
         let line = Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0));
@@ -3062,545 +3060,6 @@ mod tests {
         assert_eq!(contact_with_deviation(3e-4).tolerance(), 3e-4, "a fit");
     }
 
-    fn section(radius: f64) -> Arc<BlendSection> {
-        Arc::new(BlendSection::Circular(Law::Constant(radius)))
-    }
-
-    fn support(surface: &Surface, side: NormalSide) -> BlendSupport {
-        BlendSupport::Surface(surface.clone(), side)
-    }
-
-    /// The general definition every folded blend is tested against: at every u the cross section is a circle of the
-    /// radius about the centre whose contact points lie on their supports, the centre at distance r from both, and the
-    /// contact and cross curves of the blend run through them on every surface.
-    fn check_against_definition(b: &Blended, supports: [&Surface; 2], us: &[f64]) {
-        let (vl, vr) = b.contact_places();
-        let tol = 1e-12;
-        for &u in us {
-            let m = b.centre_at(u);
-            for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
-                let contact = b.contact(side, u, u).expect("folded");
-                let p = contact.curve.eval(u);
-                assert!(
-                    (p.dist(m) - b.radius().expect("a circle")).abs() < tol,
-                    "the contact point lies on the ball"
-                );
-                let on = contact.on_support.eval(u);
-                assert!(supports[i].eval(on.x, on.y).dist(p) < tol, "the curve on the support");
-                let s = contact.on_blend.eval(u);
-                assert!(b.surface.eval(s.x, s.y).dist(p) < tol, "the curve on the blend");
-                let n = supports[i].normal(on.x, on.y);
-                assert!(
-                    n.cross(m - p).length() < tol,
-                    "the centre lies along the normal of the support"
-                );
-                let v = if i == 0 { vl } else { vr };
-                assert!(
-                    b.cross_curve(u).eval(v).dist(p) < tol,
-                    "the cross curve ends at the contact point"
-                );
-                let c = b.cross(u).eval(v);
-                assert!(b.surface.eval(c.x, c.y).dist(p) < tol, "the cross curve on the blend");
-            }
-            if let Some(spine) = b.spine() {
-                assert!(spine.eval(u).dist(m) < tol, "the spine runs through the centre");
-            }
-            for v in [vl, 0.0, vr] {
-                let s = b.on_surface(u, v);
-                let place = b.place(b.surface.eval(s.x, s.y), u);
-                assert!(
-                    (place - Vec2::new(u, v)).length() < tol,
-                    "the place inverts the map onto the surface"
-                );
-            }
-            let s = b.on_surface(u, 0.0);
-            let n = b.surface.normal(s.x, s.y) * if b.normal_reversed { -1.0 } else { 1.0 };
-            let shoulder = b.surface.eval(s.x, s.y);
-            assert!(
-                (shoulder - m).normalized().expect("off the centre").dist(n) < tol,
-                "the normal leaves the centre"
-            );
-            for p in [shoulder, shoulder + (shoulder - m) * 2.0] {
-                let section = b.section_through(p, u).expect("folded in closed form");
-                assert!(
-                    (section - u).abs() < tol,
-                    "the cross section through a point of it: {section} for {u}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn the_edge_of_a_box_folds_to_a_cylinder_with_its_axis_at_the_radius_from_both_faces() {
-        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let b = Surface::blend(
-            &support(&front, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(R),
-            &edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        let Surface::Cylinder(c) = b.surface else {
-            panic!("a cylinder, got {:?}", b.surface)
-        };
-        assert_eq!(c.radius(), R);
-        assert!(b.centre_at(3.0).dist(Vec3::new(3.0, R, 10.0 - R)) < 1e-14);
-        let (vl, vr) = b.contact_places();
-        assert!((vl + FRAC_PI_2 / 2.0).abs() < 1e-14 && (vr - FRAC_PI_2 / 2.0).abs() < 1e-14);
-        assert!(!b.normal_reversed);
-        check_against_definition(&b, [&front, &top], &[-3.0, 0.0, 2.5, 7.0]);
-    }
-
-    #[test]
-    fn a_concave_edge_puts_the_ball_into_the_air() {
-        let floor = plane(Vec3::ZERO, Vec3::Z);
-        let wall = plane(Vec3::ZERO, Vec3::X);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
-        let b = Surface::blend(
-            &support(&wall, NormalSide::Positive),
-            &support(&floor, NormalSide::Positive),
-            &section(R),
-            &edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(b.centre_at(1.0).dist(Vec3::new(R, 1.0, R)) < 1e-14);
-        check_against_definition(&b, [&wall, &floor], &[0.0, 1.0, 4.0]);
-    }
-
-    /// The ring between two spheres where they meet, as a spindle unites them: radii 5 about the origin and 4 about
-    /// 6 along `axis`, each parametrized about `pole`, their circle about `axis`; with the blend of radius 1 there.
-    fn spindle_ring(axis: Vec3, pole: Vec3) -> (Blended, [Surface; 2]) {
-        let (ra, rb, d) = (5.0, 4.0, 6.0);
-        let sphere = |centre: Vec3, radius: f64| {
-            Surface::Sphere(Sphere::new(
-                Frame::new(centre, pole, pole.any_perpendicular()).expect("a frame"),
-                radius,
-            ))
-        };
-        let (a, b) = (sphere(Vec3::ZERO, ra), sphere(axis * d, rb));
-        // The circle where the spheres meet: at h along the axis, of radius √(ra² − h²).
-        let h = (d * d + ra * ra - rb * rb) / (2.0 * d);
-        let x = axis.any_perpendicular().normalized().expect("a unit vector");
-        let edge = Curve::Circle(Circle::new(
-            Frame::from_axes(axis * h, x, axis.cross(x), axis),
-            sqrt(ra * ra - h * h),
-        ));
-        let blended = Surface::blend(
-            &support(&b, NormalSide::Positive),
-            &support(&a, NormalSide::Positive),
-            &section(1.0),
-            &edge,
-            0.0,
-            TAU,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        (blended, [b, a])
-    }
-
-    #[test]
-    fn the_ring_between_two_spheres_folds_to_a_torus_with_its_contact_curves_on_spheres_about_another_axis() {
-        let axis = Vec3::new(0.0, -0.9, 0.3).normalized().expect("a direction");
-        let (b, supports) = spindle_ring(axis, Vec3::Z);
-        assert!(matches!(b.surface, Surface::Torus(_)), "a torus, got {:?}", b.surface);
-        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
-            let contact = b.contact(side, 0.0, TAU).expect("fits");
-            assert!(matches!(contact.on_support, PCurve::Nurbs2(_)), "a fit, not an isoline");
-            assert!(contact.deviation <= pm_numerics::FIT_ACCURACY, "{}", contact.deviation);
-            for k in 0..=64 {
-                let u = TAU * f64::from(k) / 64.0 - 1.0;
-                let p = contact.curve.eval(u);
-                let on = contact.on_support.eval(u);
-                assert!(
-                    supports[i].eval(on.x, on.y).dist(p) <= pm_numerics::FIT_ACCURACY,
-                    "the curve on the support at {u}"
-                );
-                let s = contact.on_blend.eval(u);
-                assert!(b.surface.eval(s.x, s.y).dist(p) < 1e-12, "the curve on the blend");
-            }
-        }
-    }
-
-    #[test]
-    fn the_isoline_on_a_sphere_about_the_axis_of_the_ring_is_its_fit() {
-        // The special case against the general one: about the axis of the ring the contact curve is a circle of
-        // latitude, exact; the fit through the parameters of its points lies on it within the accuracy of fits.
-        let axis = Vec3::new(0.0, -0.9, 0.3).normalized().expect("a direction");
-        let (b, supports) = spindle_ring(axis, axis);
-        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
-            let contact = b.contact(side, 0.0, TAU).expect("folded");
-            assert!(matches!(contact.on_support, PCurve::Line2(_)), "the isoline");
-            assert_eq!(contact.deviation, 0.0);
-            let Surface::Sphere(sphere) = &supports[i] else {
-                unreachable!("the supports are spheres")
-            };
-            let Curve::Circle(circle) = &contact.curve else {
-                unreachable!("a contact curve about an axis is a circle")
-            };
-            let start = contact.on_support.eval(0.0);
-            let winding = sphere.winding_of(circle);
-            let (fit, error) = supports[i]
-                .fit_pcurve(vec![0.0, TAU], Some(Vec2::new(winding, 0.0)), |t| {
-                    let near = Vec2::new(start.x + winding * t / TAU, start.y);
-                    supports[i]
-                        .uv_of(contact.curve.eval(t), near)
-                        .ok_or(SolveError::NotConverged)
-                })
-                .expect("fits");
-            assert!(error <= pm_numerics::FIT_ACCURACY, "{error}");
-            for k in 0..=64 {
-                let u = TAU * f64::from(k) / 64.0;
-                let (a, f) = (contact.on_support.eval(u), fit.eval(u));
-                let gap = supports[i].eval(a.x, a.y).dist(supports[i].eval(f.x, f.y));
-                assert!(gap <= pm_numerics::FIT_ACCURACY, "{gap} at {u}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_rim_of_a_boss_folds_to_a_torus_and_with_its_own_radius_to_a_sphere_with_a_pole() {
-        let (radius, height) = (5.0, 3.0);
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let b = Surface::blend(
-            &support(&mantle, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(R),
-            &rim,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        let Surface::Torus(t) = b.surface else {
-            panic!("a torus, got {:?}", b.surface)
-        };
-        assert!((t.major() - (radius - R)).abs() < 1e-14 && t.minor() == R);
-        check_against_definition(&b, [&mantle, &top], &[0.0, 1.0, 4.0]);
-        // With the radius of the boss the ball touches the top on the axis: its centre lies on the axis, the blend
-        // is the sphere about it, and the contact curve on the top is a pole.
-        let ball = Surface::blend(
-            &support(&mantle, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(radius),
-            &rim,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        let Surface::Sphere(sphere) = &ball.surface else {
-            panic!("a sphere, got {:?}", ball.surface)
-        };
-        assert!(sphere.frame().origin().dist(Vec3::new(0.0, 0.0, height - radius)) < 1e-12);
-        assert_eq!(
-            ball.pole(SupportSide::Left),
-            None,
-            "the contact curve on the mantle is its circle at the centre"
-        );
-        let pole = ball.pole(SupportSide::Right).expect("the contact on the top is a pole");
-        assert!(pole.dist(Vec3::new(0.0, 0.0, height)) < 1e-12, "{pole:?}");
-        // The sphere and the pole stand for a circle of contact whose diameter meets the linear resolution, no wider.
-        let with = |r: f64| {
-            Surface::blend(
-                &support(&mantle, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(r),
-                &rim,
-                0.0,
-                2.0 * PI,
-                true,
-                SEEDS,
-            )
-            .expect("folds")
-        };
-        let narrow = with(radius - 0.9 * ON_AXIS);
-        assert!(matches!(narrow.surface, Surface::Sphere(_)) && narrow.pole(SupportSide::Right).is_some());
-        let wide = with(radius - 1.1 * ON_AXIS);
-        assert!(matches!(wide.surface, Surface::Torus(_)) && wide.pole(SupportSide::Right).is_none());
-        wide.contact(SupportSide::Right, 0.0, 1.0)
-            .expect("a circle that small is a contact curve");
-        assert!(
-            b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none(),
-            "the torus has none"
-        );
-        let wall = ball.contact(SupportSide::Left, 0.0, 2.0 * PI).expect("exact");
-        assert!((wall.curve.eval(1.0).z - (height - radius)).abs() < 1e-12);
-    }
-
-    #[test]
-    fn a_ball_wider_than_the_boss_crosses_the_axis_at_the_apex_of_its_band() {
-        let (radius, height) = (5.0, 3.0);
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let blend = |r: f64| {
-            Surface::blend(
-                &support(&mantle, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(r),
-                &rim,
-                0.0,
-                2.0 * PI,
-                true,
-                SEEDS,
-            )
-        };
-        let with = |r: f64| blend(r).expect("folds");
-        // r = 6: the centre lies 1 beyond the axis, 6 below the top; the circle of the tube meets the axis √35 above
-        // the centre, and the contact on the top runs backwards beyond it.
-        let lemon = with(6.0);
-        assert!(lemon.band_folds(0.0, 1.0).is_some(), "the band folds");
-        let apex = lemon.apex().expect("the band crosses the axis once");
-        assert_eq!(
-            apex.side,
-            SupportSide::Right,
-            "the contact on the top lies beyond the axis"
-        );
-        let want = Vec3::new(0.0, 0.0, height - 6.0 + sqrt(35.0));
-        assert!(apex.position.dist(want) < 1e-12, "{:?}", apex.position);
-        let (v_left, v_right) = lemon.contact_places();
-        assert!(
-            v_left < apex.v && apex.v < v_right,
-            "{} in ({v_left}, {v_right})",
-            apex.v
-        );
-        for u in [0.0, 1.0, 4.0] {
-            let s = lemon.on_surface(u, apex.v);
-            assert!(
-                lemon.surface.eval(s.x, s.y).dist(want) < 1e-12,
-                "every cross section meets the axis at {u}"
-            );
-            assert!(
-                lemon.surface.is_pole(s, LINEAR_RESOLUTION),
-                "the apex is the pole of the lemon at {u}"
-            );
-        }
-        // A band that does not fold has none, nor one that touches the axis in a pole.
-        assert_eq!(with(4.0).apex(), None);
-        let ball = with(radius);
-        assert!(ball.pole(SupportSide::Right).is_some() && ball.apex().is_none());
-        // Beyond the axis by less than the minimum size, the contact circle on the top runs backwards below it: no
-        // section, while just beyond it the lemon folds.
-        let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-        assert_eq!(blend(radius + 0.5 * minimum), Err(BlendSurfaceError::NoSection(0.0)));
-        assert!(with(radius + 2.0 * minimum).apex().is_some());
-    }
-
-    /// The blend of radius `radius` between a cylinder of radius `mantle` up to z = 10 and a cone at 45° above it
-    /// with its apex at z = 10 + `mantle`: a pencil.
-    fn pencil(mantle: f64, radius: f64) -> (Blended, [Surface; 2]) {
-        let cylinder = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            mantle,
-        ));
-        let tip = Surface::Cone(Cone::new(
-            Frame::new(Vec3::new(0.0, 0.0, 10.0), -Vec3::Z, Vec3::X).expect("frame"),
-            mantle,
-            PI / 4.0,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("frame"),
-            mantle,
-        ));
-        let ball = Surface::blend(
-            &support(&cylinder, NormalSide::Negative),
-            &support(&tip, NormalSide::Negative),
-            &section(radius),
-            &rim,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        (ball, [cylinder, tip])
-    }
-
-    #[test]
-    fn a_ball_of_the_radius_of_a_cylinder_under_a_cone_folds_to_a_sphere() {
-        let radius = 5.0;
-        let (ball, [mantle, tip]) = pencil(radius, radius);
-        assert!(matches!(ball.surface, Surface::Sphere(_)), "got {:?}", ball.surface);
-        assert_eq!(ball.spine(), None);
-        let h = 15.0 - radius * sqrt(2.0);
-        assert!(ball.centre_at(1.0).dist(Vec3::new(0.0, 0.0, h)) < 1e-13);
-        check_against_definition(&ball, [&mantle, &tip], &[0.0, 2.0]);
-    }
-
-    /// The tilt of the contact points of [`channel`] from the vertical towards the axis, in rad: enough that the cones
-    /// through them are no planes, small enough that the cones of a path of 2 at the radius 5 keep a positive radius.
-    const CHANNEL_TILT: f64 = 0.35;
-
-    /// The procedural blend of radius `radius` whose ball runs on the circle of radius `path` about z at z = 0 between
-    /// two cones about z that touch it above and below, tilted by [`CHANNEL_TILT`] towards the axis, along a quarter of
-    /// the circle of radius `path` / 2 inside it as its edge: the band runs from the upper cone over the side towards
-    /// the axis to the lower one, a channel about the circle of the centres.
-    fn channel(path: f64, radius: f64) -> Blended {
-        let (s, c) = (sin(CHANNEL_TILT), cos(CHANNEL_TILT));
-        let centre = Vec3::new(path, 0.0, 0.0);
-        // The cone through the contact point centre + r · d, perpendicular to d, about z: its radius grows by cot γ per
-        // unit along its axis, away from the side of the ball.
-        let cone = |up: f64| {
-            let contact = centre + Vec3::new(-s, 0.0, up * c) * radius;
-            let frame = Frame::new(Vec3::new(0.0, 0.0, contact.z), Vec3::Z * up, Vec3::X).expect("frame");
-            let surface = Surface::Cone(Cone::new(frame, contact.x, FRAC_PI_2 - CHANNEL_TILT));
-            let uv = surface.uv_of(contact, Vec2::ZERO).expect("a cone has a closed form");
-            let side = if surface.normal(uv.x, uv.y).dot(centre - contact) > 0.0 {
-                NormalSide::Positive
-            } else {
-                NormalSide::Negative
-            };
-            (surface, side, uv)
-        };
-        let ((upper, upper_side, upper_uv), (lower, lower_side, lower_uv)) = (cone(1.0), cone(-1.0));
-        let edge = Curve::Circle(Circle::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            path / 2.0,
-        ));
-        Surface::blend(
-            &support(&upper, upper_side),
-            &support(&lower, lower_side),
-            &section(radius),
-            &edge,
-            0.0,
-            FRAC_PI_2,
-            false,
-            BlendStart::Section(0.0, [upper_uv, lower_uv]),
-        )
-        .expect("the ball fits between the cones")
-    }
-
-    #[test]
-    fn a_band_folds_where_the_path_of_its_centre_is_curved_more_tightly_than_its_radius_towards_it() {
-        // At the side towards the axis, θ = 0, the band moves forward by 1 − r · κ = 1 − r / path: the tipping point
-        // is a path as wide as the radius, while both contact curves run forward on their planes either way.
-        let radius = 5.0;
-        for (path, folds) in [(4.9, true), (5.1, false), (2.0, true), (8.0, false)] {
-            let b = channel(path, radius);
-            assert!(matches!(b.surface, Surface::Blend(_)), "procedural");
-            assert_eq!(b.band_folds(0.0, FRAC_PI_2).is_some(), folds, "path {path}");
-        }
-        // Folded blends: a cylinder never folds, a torus and a sphere whose band reaches the axis only in a pole
-        // neither.
-        let (rim, sphere) = (pencil(5.0, 2.0).0, pencil(5.0, 5.0).0);
-        assert!(matches!(rim.surface, Surface::Torus(_)) && matches!(sphere.surface, Surface::Sphere(_)));
-        assert_eq!(rim.band_folds(0.0, 1.0), None);
-        assert_eq!(sphere.band_folds(0.0, 1.0), None);
-        let top = plane(Vec3::ZERO, Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let cylinder = Surface::blend(
-            &support(&front, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(R),
-            &line,
-            0.0,
-            1.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert_eq!(cylinder.band_folds(0.0, 1.0), None);
-    }
-
-    #[test]
-    fn a_centre_within_the_resolution_of_the_axis_folds_to_the_same_sphere() {
-        // The mantle a hundredth of the linear resolution wider or narrower than the ball: the centre lies that far
-        // from the axis, on either side, and the blend is the sphere of the exact case, not a torus whose major radius
-        // is rounding noise nor a failure beyond the axis.
-        let radius = 5.0;
-        let (exact, _) = pencil(radius, radius);
-        let Surface::Sphere(exact) = exact.surface else {
-            panic!("the exact case is a sphere");
-        };
-        for mantle in [radius + LINEAR_RESOLUTION / 100.0, radius - LINEAR_RESOLUTION / 100.0] {
-            let (ball, _) = pencil(mantle, radius);
-            let Surface::Sphere(s) = ball.surface else {
-                panic!("a sphere for the mantle {mantle}, got {:?}", ball.surface);
-            };
-            assert!(s.frame().origin().dist(exact.frame().origin()) < LINEAR_RESOLUTION);
-            assert_eq!(s.frame().origin().x, 0.0, "the centre lies on the axis");
-        }
-    }
-
-    /// The rim of radius 19 of a bore in the plane z = 0, as a support of a blend.
-    fn rim_of_a_bore() -> CurveSupport {
-        rim_of_a_bore_over(0.0..2.0 * PI)
-    }
-
-    /// [`rim_of_a_bore`] for a blend over `range`.
-    fn rim_of_a_bore_over(range: std::ops::Range<f64>) -> CurveSupport {
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
-        CurveSupport::new(
-            Curve::Circle(Circle::new(frame, 19.0)),
-            Surface::Plane(crate::Plane::new(frame)),
-            PCurve::Circle2(Circle2::new(crate::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 19.0)),
-            range,
-        )
-    }
-
-    #[test]
-    fn a_ball_along_the_rim_of_a_bore_beside_a_ring_folds_to_a_torus() {
-        // Checked by hand: the ball of radius 2 inside the wall of radius 20 has its centre at radius 18; through the
-        // rim of radius 19 in z = 0 it stands at z = -sqrt(2^2 - 1^2).
-        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
-        let wall = Surface::Cylinder(Cylinder::new(frame, 20.0));
-        let edge = Curve::Circle(Circle::new(frame, 20.0));
-        let blended = Surface::blend(
-            &support(&wall, NormalSide::Negative),
-            &BlendSupport::Curve(Arc::new(rim_of_a_bore())),
-            &section(R),
-            &edge,
-            0.0,
-            2.0 * PI,
-            true,
-            BlendStart::Section(0.0, [Vec2::new(0.0, -1.0), Vec2::ZERO]),
-        )
-        .expect("folds");
-        let Surface::Torus(t) = &blended.surface else {
-            panic!("a torus")
-        };
-        assert!((t.major() - 18.0).abs() < 1e-12);
-        assert!((t.minor() - R).abs() < 1e-12);
-        let height = -sqrt(R * R - 1.0);
-        assert!(
-            blended
-                .centre_at(0.7)
-                .dist(Vec3::new(18.0 * cos(0.7), 18.0 * sin(0.7), height))
-                < 1e-12
-        );
-        let places = blended.start_places(0.7).expect("the places on both supports");
-        let on_wall = wall.eval(places[0].x, places[0].y);
-        assert!(on_wall.dist(Vec3::new(20.0 * cos(0.7), 20.0 * sin(0.7), height)) < 1e-12);
-    }
-
     #[test]
     fn a_whole_circle_keeps_its_distance_from_a_circle_about_its_own_axis_only() {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
@@ -3624,184 +3083,6 @@ mod tests {
     }
 
     #[test]
-    fn the_rim_of_a_hole_and_the_foot_of_a_boss_fold_to_tori_around_the_edge() {
-        let (radius, height) = (5.0, 3.0);
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let circle = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        // The rim of a hole: the material lies outside the cylinder and below the top, the ball in the material.
-        let hole = Surface::blend(
-            &support(&top, NormalSide::Negative),
-            &support(&mantle, NormalSide::Positive),
-            &section(R),
-            &circle,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        let Surface::Torus(t) = hole.surface else {
-            panic!("a torus")
-        };
-        assert!((t.major() - (radius + R)).abs() < 1e-14);
-        check_against_definition(&hole, [&top, &mantle], &[0.5, 3.0]);
-        // The foot of a boss standing on the plane: the ball in the air outside the cylinder and above the plane.
-        let foot = Surface::blend(
-            &support(&mantle, NormalSide::Positive),
-            &support(&top, NormalSide::Positive),
-            &section(R),
-            &circle,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(foot.centre_at(0.0).dist(Vec3::new(radius + R, 0.0, height + R)) < 1e-14);
-        check_against_definition(&foot, [&mantle, &top], &[0.5, 3.0]);
-    }
-
-    /// An edge tilted by 1e-5 against its plane, as the tolerance 1e-4 of an imported circle of radius 10 allows.
-    #[test]
-    fn the_contact_curve_on_a_plane_of_a_circle_tilted_within_the_tolerance_of_its_edge_is_a_circle_in_the_plane() {
-        let (radius, height, tilt) = (5.0, 3.0, 1e-5);
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let circle = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::new(tilt, 0.0, 1.0), Vec3::X).expect("frame"),
-            radius,
-        ));
-        let hole = Surface::blend(
-            &support(&top, NormalSide::Negative),
-            &support(&mantle, NormalSide::Positive),
-            &section(R),
-            &circle,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        let contact = hole.contact(SupportSide::Left, 0.0, 2.0 * PI).expect("a contact curve");
-        let PCurve::Circle2(on_plane) = &contact.on_support else {
-            panic!("a circle")
-        };
-        assert!(on_plane.frame().x().is_unit() && on_plane.frame().y().is_unit());
-        assert!(!on_plane.frame().is_mirrored());
-        // The shortening of the projection, s²·r/2 with s the tilt, is far below the tolerance of the edge.
-        let Surface::Plane(p) = &top else { panic!("a plane") };
-        for t in [0.0, 1.0, 2.5, 4.0] {
-            let projected = p.frame().local(contact.curve.eval(t)).xy();
-            assert!((projected - on_plane.eval(t)).length() < tilt * tilt * (radius + R));
-        }
-    }
-
-    #[test]
-    fn a_cone_and_a_plane_fold_along_their_circle() {
-        let cone = Surface::Cone(Cone::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            6.0,
-            PI / 6.0,
-        ));
-        let base = plane(Vec3::ZERO, -Vec3::Z);
-        let circle = Curve::Circle(Circle::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            6.0,
-        ));
-        let b = Surface::blend(
-            &support(&base, NormalSide::Negative),
-            &support(&cone, NormalSide::Negative),
-            &section(1.0),
-            &circle,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(b.surface, Surface::Torus(_)));
-        check_against_definition(&b, [&base, &cone], &[0.0, 1.5]);
-    }
-
-    #[test]
-    fn two_cylinders_along_a_line_fold_to_a_cylinder() {
-        // Two arcs of an extruded profile meeting at a sharp corner on the x axis: circles of radius 5 about
-        // (0, ±3), crossing at (±4, 0).
-        let frame = |y: f64| Frame::new(Vec3::new(0.0, y, 0.0), Vec3::Z, Vec3::X).expect("frame");
-        let a = Surface::Cylinder(Cylinder::new(frame(3.0), 5.0));
-        let b = Surface::Cylinder(Cylinder::new(frame(-3.0), 5.0));
-        let edge = Curve::Line(Line::new(Vec3::new(4.0, 0.0, 0.0), Vec3::Z));
-        // The lens between them is the material: inside both, the ball inside both.
-        let blended = Surface::blend(
-            &support(&b, NormalSide::Negative),
-            &support(&a, NormalSide::Negative),
-            &section(0.5),
-            &edge,
-            0.0,
-            1.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(blended.surface, Surface::Cylinder(_)));
-        let m = blended.centre_at(0.0);
-        assert!(
-            m.x < 4.0 && m.y.abs() < 1e-12,
-            "the centre lies inside the lens on its axis: {m:?}"
-        );
-        assert!((m.dist(Vec3::new(0.0, 3.0, 0.0)) - 4.5).abs() < 1e-12);
-        check_against_definition(&blended, [&b, &a], &[0.0, 2.0]);
-    }
-
-    #[test]
-    fn a_radius_too_large_for_the_edge_folds_its_band_beyond_the_axis() {
-        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            2.0,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
-            2.0,
-        ));
-        let result = Surface::blend(
-            &support(&mantle, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(3.0),
-            &rim,
-            0.0,
-            2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("the tube of the ball crosses the axis");
-        // The centre lies 1 beyond the axis: a lemon, whose contact on the top runs backwards, so its band folds over
-        // its whole length; it crosses the axis at the apex.
-        let Surface::Torus(t) = result.surface else {
-            panic!("a torus, got {:?}", result.surface)
-        };
-        assert!((t.major() + 1.0).abs() < 1e-14 && t.minor() == 3.0, "{t:?}");
-        assert_eq!(result.band_folds(0.0, 1.0), Some(0.0));
-        let apex = result.apex().expect("the band crosses the axis once");
-        assert_eq!(apex.side, SupportSide::Right);
-        assert!(
-            apex.position.dist(Vec3::new(0.0, 0.0, sqrt(8.0))) < 1e-12,
-            "{:?}",
-            apex.position
-        );
-    }
-
-    #[test]
     fn a_blend_says_why_it_does_not_fold() {
         let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
         let front = plane(Vec3::ZERO, -Vec3::Y);
@@ -3819,340 +3100,6 @@ mod tests {
         };
         assert_eq!(not_folded(&course, &line), Some(NotFolded::CourseNotConstant));
         assert_eq!(not_folded(&section(R), &line), None);
-    }
-
-    #[test]
-    fn a_blend_whose_edge_is_not_known_on_its_supports_is_procedural() {
-        let top = plane(Vec3::ZERO, Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let result = Surface::blend(
-            &support(&front, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(R),
-            &edge,
-            0.0,
-            1.0,
-            false,
-            BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
-        )
-        .expect("builds");
-        assert!(result.symmetry.is_none() && matches!(result.surface, Surface::Blend(_)));
-        assert!(result.spine().is_none(), "no closed form for the path of the centre");
-        let Surface::Blend(procedural) = &result.surface else {
-            unreachable!("matched above")
-        };
-        let c = procedural.section_at(0.5).expect("a cross section");
-        assert!(
-            c.ball.dist(Vec3::new(0.5, R, -R)) < 1e-9,
-            "the ball between the front and the top"
-        );
-    }
-
-    #[test]
-    fn a_procedural_blend_extends_its_surface_and_a_folded_one_stays() {
-        let top = plane(Vec3::ZERO, Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let blend = |on_supports: bool| {
-            Surface::blend(
-                &support(&front, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(R),
-                &edge,
-                0.0,
-                1.0,
-                on_supports,
-                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
-            )
-            .expect("builds")
-        };
-        let procedural = blend(false);
-        let extended = procedural.extended(-1.0, 3.0);
-        let window = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0));
-        assert_eq!(
-            procedural
-                .surface
-                .domain(window)
-                .limit(crate::domain::SurfaceSide::UMax),
-            Some(DomainLimit::EndOfData)
-        );
-        let domain = extended.surface.domain(window);
-        assert_eq!(domain.limits, [None; 4], "the extension holds the window");
-        assert_eq!(extended.contact_ref, procedural.contact_ref);
-        assert_eq!(extended.surface.eval(0.5, 0.2), procedural.surface.eval(0.5, 0.2));
-        let folded = blend(true);
-        assert!(folded.symmetry.is_some());
-        assert_eq!(folded.extended(-1.0, 3.0), folded);
-    }
-
-    #[test]
-    fn a_ball_between_tangent_supports_lies_on_the_side_the_edge_opens_to() {
-        let rod = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            2.6,
-        ));
-        let wall = plane(Vec3::new(2.6, 0.0, 0.0), Vec3::X);
-        let edge = Curve::Line(Line::new(Vec3::new(2.6, 0.0, 0.0), Vec3::Z));
-        let (rim, side) = (
-            support(&rod, NormalSide::Positive),
-            support(&wall, NormalSide::Negative),
-        );
-        let cases = [(&rim, &side, -Vec3::Y, -1.0), (&side, &rim, Vec3::Y, 1.0)];
-        for (left, right, opening, sign) in cases {
-            let b = Surface::blend_opening(
-                left,
-                right,
-                &section(0.3),
-                &edge,
-                (0.0, 1.0),
-                true,
-                SEEDS,
-                Some(opening),
-                None,
-            )
-            .expect("builds");
-            let height = sqrt(2.9 * 2.9 - 2.3 * 2.3);
-            assert!(b.centre_at(0.0).dist(Vec3::new(2.3, sign * height, 0.0)) < 1e-12);
-        }
-    }
-
-    #[test]
-    fn the_contact_points_of_the_procedural_blend_match_the_folded_one() {
-        let top = plane(Vec3::ZERO, Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let blend = |on_supports: bool| {
-            Surface::blend(
-                &support(&front, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(R),
-                &edge,
-                0.0,
-                1.0,
-                on_supports,
-                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
-            )
-            .expect("builds")
-        };
-        let (folded, procedural) = (blend(true), blend(false));
-        assert!(folded.symmetry.is_some() && procedural.symmetry.is_none());
-        for side in [SupportSide::Left, SupportSide::Right] {
-            let a = folded.contact_at(side, 0.25).expect("a cross section");
-            let b = procedural.contact_at(side, 0.25).expect("a cross section");
-            assert!(a.dist(b) < 1e-9, "{side:?}: {a:?} against {b:?}");
-            assert!((a.x - 0.25).abs() < 1e-12, "in the plane of the cross section");
-        }
-        // The cross section through a point, the special case of the folded blend against the general one, also
-        // beyond the edge (within the range grown by its length) and off the ball.
-        for p in [
-            Vec3::new(0.25, 1.0, -0.5),
-            Vec3::new(-0.8, 5.0, 3.0),
-            Vec3::new(1.5, R, -R),
-        ] {
-            let a = folded.section_through(p, 0.5).expect("folded in closed form");
-            let b = procedural.section_through(p, 0.5).expect("Newton converges");
-            assert!((a - p.x).abs() < 1e-12 && (b - p.x).abs() < 1e-12, "{p:?}: {a} and {b}");
-        }
-    }
-
-    #[test]
-    fn the_cross_circle_runs_along_the_cross_curve_of_a_folded_and_a_procedural_blend_alike() {
-        let top = plane(Vec3::ZERO, Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let blend = |on_supports: bool| {
-            Surface::blend(
-                &support(&front, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(R),
-                &edge,
-                0.0,
-                1.0,
-                on_supports,
-                BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
-            )
-            .expect("builds")
-        };
-        let (folded, procedural) = (blend(true), blend(false));
-        assert!(folded.symmetry.is_some() && procedural.symmetry.is_none());
-        let (vl, vr) = folded.contact_places();
-        for u in [0.0, 0.25, 0.7] {
-            let special = folded.cross_circle(u).expect("a circle");
-            let general = procedural.cross_circle(u).expect("a circle");
-            assert!((special.radius() - R).abs() < 1e-12 && (general.radius() - R).abs() < 1e-9);
-            for v in [vl, 0.0, 0.5, vr, 2.5] {
-                // The folded circle is its cross curve; the circle of the fit lies on the line u = const of its
-                // surface within the accuracy of the fit, at the same place v; both are one circle.
-                let p = special.eval(v);
-                assert!(folded.cross_curve(u).eval(v).dist(p) < 1e-12, "u = {u}, v = {v}");
-                let on = procedural.cross_curve(u).eval(v);
-                assert!(general.eval(v).dist(on) < FIT_ACCURACY, "u = {u}, v = {v}");
-                assert!(general.eval(v).dist(p) < 1e-9, "u = {u}, v = {v}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_cross_section_through_a_point_of_a_sphere_whose_first_contact_is_a_pole_lies_at_the_angle_of_the_point() {
-        // The rim of a boss with its own radius, the top first: the contact point there lies on the axis and has no
-        // angle about it, so the cross section takes its angle from the contact point on the mantle.
-        let (radius, height) = (5.0, 3.0);
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), -Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let ball = Surface::blend(
-            &support(&top, NormalSide::Negative),
-            &support(&mantle, NormalSide::Negative),
-            &section(radius),
-            &rim,
-            0.7,
-            0.7 + 2.0 * PI,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(
-            ball.pole(SupportSide::Left).is_some(),
-            "the contact on the top is a pole"
-        );
-        for angle in [-1.0, -2.0, -3.5] {
-            let p = Vec3::new(3.0 * cos(angle), 3.0 * sin(angle), 1.0);
-            let u = ball.section_through(p, -angle).expect("folded in closed form");
-            let contact = ball.contact_at(SupportSide::Right, u).expect("a contact point");
-            let at = Vec3::new(radius * cos(angle), radius * sin(angle), height - radius);
-            assert!(contact.dist(at) < 1e-9, "{angle}: {contact:?}");
-        }
-    }
-
-    /// The edge of the box (front y = 0, top z = 10) along x, as data over [0, 10] continued along the line, and the
-    /// line itself, each with its blend of radius `R` over [0, 10]: (the data, their blend, the continuation of the
-    /// data, which counts the pieces asked, the line, its blend).
-    fn blends_along_the_edge_of_a_box() -> (
-        Curve,
-        Blended,
-        Arc<crate::test_support::StraightContinuation>,
-        Curve,
-        Blended,
-    ) {
-        let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
-        let front = plane(Vec3::ZERO, -Vec3::Y);
-        let origin = Vec3::new(0.0, 0.0, 10.0);
-        let data = Curve::Nurbs(Arc::new(crate::test_support::straight_data(
-            origin,
-            Vec3::X,
-            (0.0, 10.0),
-            [DomainLimit::EndOfData; 2],
-        )));
-        let seeds = [&front, &top].map(|s| s.uv_of(origin, Vec2::ZERO).expect("a plane"));
-        let along = |edge: &Curve, continuation: Option<Arc<dyn Continuation>>| {
-            Surface::blend_opening(
-                &support(&front, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(R),
-                edge,
-                (0.0, 10.0),
-                true,
-                BlendStart::Edge(seeds),
-                None,
-                continuation,
-            )
-            .expect("builds")
-        };
-        let continuation = Arc::new(crate::test_support::StraightContinuation::new(
-            origin,
-            Vec3::X,
-            [&front, &top],
-            (0.0, 10.0),
-            (-100.0, 100.0),
-        ));
-        let continued = along(&data, Some(continuation.clone()));
-        let line = Curve::Line(Line::new(origin, Vec3::X));
-        let folded = along(&line, None);
-        (data, continued, continuation, line, folded)
-    }
-
-    #[test]
-    fn the_length_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and_along_a_curve_that_goes_on() {
-        // The procedural blend along the data reads the length beyond them along the continuation (the general case,
-        // the line's length), within them the length of the data; the blend along the line folds and reads the line.
-        let (data, continued, _, line, folded) = blends_along_the_edge_of_a_box();
-        assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
-        let beyond = continued.edge_length(&data, -5.0, 15.0).expect("a line");
-        assert!((beyond - 20.0).abs() < 1e-12, "{beyond}");
-        let within = continued.edge_length(&data, 2.0, 7.0).expect("a line");
-        assert_eq!(within, data.length(2.0, 7.0).expect("a line"));
-        assert!(folded.procedural().is_none(), "a line between two planes folds");
-        assert_eq!(
-            folded.edge_length(&line, -5.0, 15.0),
-            line.length(-5.0, 15.0),
-            "the line goes on as it is"
-        );
-    }
-
-    #[test]
-    fn the_tangent_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and_along_a_curve_that_goes_on() {
-        // The procedural blend along the data reads the tangent within them from the data, beyond them from the
-        // continuation (the general case, the direction of the line at speed 1); the blend along the line folds and
-        // reads the line.
-        let (data, continued, continuation, line, folded) = blends_along_the_edge_of_a_box();
-        let continued = continued.extended(-5.0, 15.0);
-        assert!(continued.procedural().is_some(), "a NURBS edge has no symmetry");
-        assert_eq!(continued.edge_derivative(&data, 3.0), data.derivative(3.0));
-        for u in [-4.0, 12.5] {
-            let d = continued.edge_derivative(&data, u);
-            assert!(d.dist(Vec3::X) < 1e-12, "at {u}: {d:?}");
-        }
-        assert!(
-            continuation.asked(0) > 0 && continuation.asked(1) > 0,
-            "beyond both ends the pieces of the continuation"
-        );
-        assert!(folded.procedural().is_none(), "a line between two planes folds");
-        assert_eq!(folded.edge_derivative(&line, 12.5), line.derivative(12.5));
-    }
-
-    #[test]
-    fn the_cross_section_through_a_point_of_a_procedural_blend_along_an_arc_lies_in_its_radial_plane() {
-        // The rim of a disc of radius 5 at the height 3 with its procedural blend: the cross section through a point
-        // lies in the half plane through the axis, at its angle about the axis.
-        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            5.0,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
-            5.0,
-        ));
-        let b = Surface::blend(
-            &support(&mantle, NormalSide::Negative),
-            &support(&top, NormalSide::Negative),
-            &section(1.0),
-            &rim,
-            0.0,
-            PI,
-            false,
-            BlendStart::Edge([Vec2::new(0.0, 3.0), Vec2::new(5.0, 0.0)]),
-        )
-        .expect("builds");
-        assert!(b.symmetry.is_none());
-        for angle in [0.3, 1.2, 2.9] {
-            let p = Vec3::new(4.0 * cos(angle), 4.0 * sin(angle), 2.5);
-            let u = b.section_through(p, angle + 0.2).expect("Newton converges");
-            assert!((u - angle).abs() < 1e-9, "{angle}: {u}");
-        }
-        // From the far side of the circle Newton finds the farthest point of the edge, which is no foot.
-        let p = Vec3::new(4.0, 0.0, 2.5);
-        assert_eq!(
-            b.section_through(p, PI - 1e-3),
-            Err(SectionThroughError::Solve(SolveError::NotConverged))
-        );
     }
 
     #[test]
@@ -4263,169 +3210,6 @@ mod tests {
     }
     // ---- The chord of a chamfer ----
 
-    fn chamfer(left: f64, right: f64) -> Arc<BlendSection> {
-        Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right)))
-    }
-
-    /// The tolerance of a chord whose direction was not taken as an axis or a radial line: rounding.
-    const CHORD_EXACT: f64 = 1e-11;
-
-    /// The general definition every folded chord is tested against: at every u the centre lies at its offset from each
-    /// support, along the normal there; the contact points are its feet; the cross section is the straight line through
-    /// them with the middle at v = 0; and all curves of the blend run through them on every surface. `tol` holds
-    /// everything that lies on a surface, the contact points of a chord taken as an axis or a radial line within half
-    /// the linear resolution.
-    fn check_chord(b: &Blended, supports: [&Surface; 2], offsets: [f64; 2], us: &[f64], tol: f64) {
-        let (vl, vr) = b.contact_places();
-        assert!(
-            vl < 0.0 && vr > 0.0 && (vl + vr).abs() < CHORD_EXACT,
-            "the middle is at v = 0: {vl} and {vr}"
-        );
-        assert!(b.radius().is_none(), "a chord has no radius");
-        assert_eq!(b.size(), offsets[0].max(offsets[1]));
-        assert!(!b.contacts_tangential() && !b.edges_smooth());
-        for &u in us {
-            let m = b.centre_at(u);
-            let mut feet = [Vec3::ZERO; 2];
-            let sides = [SupportSide::Left, SupportSide::Right];
-            for (i, side) in sides.into_iter().enumerate() {
-                let contact = b.contact(side, u, u).expect("folded");
-                let p = contact.curve.eval(u);
-                feet[i] = p;
-                assert!(
-                    (p.dist(m) - offsets[i]).abs() < tol,
-                    "the contact point at the offset: {}",
-                    p.dist(m)
-                );
-                let on = contact.on_support.eval(u);
-                assert!(supports[i].eval(on.x, on.y).dist(p) < tol, "the curve on the support");
-                let s = contact.on_blend.eval(u);
-                assert!(b.surface.eval(s.x, s.y).dist(p) < tol, "the curve on the blend at {u}");
-                assert!(b.contact_at(side, u).expect("folded").dist(p) < tol);
-                let n = supports[i].normal(on.x, on.y);
-                assert!(
-                    n.cross(m - p).length() < tol,
-                    "the centre lies along the normal of the support"
-                );
-                let v = if i == 0 { vl } else { vr };
-                assert!(
-                    b.cross_curve(u).eval(v).dist(p) < tol,
-                    "the cross curve ends at the contact point"
-                );
-                let c = b.cross(u).eval(v);
-                assert!(b.surface.eval(c.x, c.y).dist(p) < tol, "the cross curve on the blend");
-                assert!(beyond(b, p, u).abs() < tol, "the contact point lies on the chord");
-            }
-            let curve = b.cross_curve(u);
-            assert!(matches!(curve, Curve::Line(_)), "a chord is a line, got {curve:?}");
-            assert!(b.cross_circle(u).is_none());
-            let (middle, x) = (curve.eval(0.0), curve.derivative(0.0));
-            assert!(((feet[0] + feet[1]) * 0.5).dist(middle) < tol, "v = 0 is the middle");
-            assert!(
-                (feet[1] - feet[0]).normalized().expect("apart").dist(x) < tol,
-                "X runs from left to right"
-            );
-            let (lo, hi) = b.section_range();
-            assert!(lo <= vl && vr <= hi, "the range holds the band: {lo}, {hi}");
-            for v in [vl, 0.0, vr, 0.25 * vl + 0.75 * vr, 0.5 * (vr + hi)] {
-                let s = b.on_surface(u, v);
-                let point = b.surface.eval(s.x, s.y);
-                assert!(point.dist(curve.eval(v)) < tol, "the surface is the line at v = {v}");
-                let place = b.place(point, u);
-                assert!((place - Vec2::new(u, v)).length() < tol, "the place at {v}: {place:?}");
-                let place = b.place_of(s, u);
-                assert!(
-                    (place - Vec2::new(u, v)).length() < tol,
-                    "the place of parameters at {v}: {place:?}"
-                );
-            }
-            let s = b.on_surface(u, 0.0);
-            let n = b.surface.normal(s.x, s.y) * if b.normal_reversed { -1.0 } else { 1.0 };
-            assert!(
-                n.is_perpendicular_within(x, 1.0, tol),
-                "the normal is perpendicular to the chord"
-            );
-            assert!(n.dot(middle - m) > 0.0, "the normal leaves the centre");
-            assert!(
-                (beyond(b, middle + n, u) - 1.0).abs() < tol,
-                "beyond the chord, positive"
-            );
-            assert!(beyond(b, m, u) < 0.0, "the centre lies on its own side");
-            let section = b.section_through(middle + n, u).expect("folded in closed form");
-            assert!(
-                (section - u).abs() < tol,
-                "the cross section through a point of it: {section} for {u}"
-            );
-            assert!(
-                b.band_folds(u, u + 1.0).is_none() && b.apex().is_none(),
-                "a chord does not fold"
-            );
-            assert_eq!(b.start_places(u).map(|p| p.len()), Some(2));
-        }
-    }
-
-    /// The contact curves of the chamfer with both offsets r lie on those of the round of radius r: the definition of
-    /// the chamfer, and the general case of its contact curves. Each of its surfaces has the same contact curves as a
-    /// space curve on every support.
-    fn check_contacts_of_round(chord: &Blended, round: &Blended, us: &[f64]) {
-        for side in [SupportSide::Left, SupportSide::Right] {
-            assert_eq!(chord.pole(side).is_some(), round.pole(side).is_some());
-            for &u in us {
-                let (a, b) = (
-                    chord.contact_at(side, u).expect("folded"),
-                    round.contact_at(side, u).expect("folded"),
-                );
-                assert!(a.dist(b) < 1e-11, "contact point {side:?} at {u}: {a:?} and {b:?}");
-                assert!(chord.centre_at(u).dist(round.centre_at(u)) < 1e-11, "the centre at {u}");
-            }
-        }
-    }
-
-    /// A line along +x through the origin between two planes with normals at the angle `a`, their bisector at (0, −1,
-    /// 1)/√2. At a = π/2 the normals are −y and z: the edge of a box.
-    fn opened_planes(a: f64) -> (Surface, Surface, Curve) {
-        let normal = |psi: f64| Vec3::new(0.0, sin(psi), cos(psi));
-        let middle = -FRAC_PI_2 / 2.0;
-        let left = plane(Vec3::ZERO, normal(middle - a / 2.0));
-        let right = plane(Vec3::ZERO, normal(middle + a / 2.0));
-        (left, right, Curve::Line(Line::new(Vec3::ZERO, Vec3::X)))
-    }
-
-    fn fold_convex(
-        left: &Surface,
-        right: &Surface,
-        edge: &Curve,
-        offsets: [f64; 2],
-    ) -> Result<Blended, BlendSurfaceError> {
-        Surface::blend(
-            &support(left, NormalSide::Negative),
-            &support(right, NormalSide::Negative),
-            &chamfer(offsets[0], offsets[1]),
-            edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-    }
-
-    /// A rod of `radius` about z with its top at z = 3, and the circle of its rim.
-    fn rod(radius: f64) -> (Surface, Surface, Curve) {
-        let height = 3.0;
-        let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
-        let mantle = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        (mantle, top, rim)
-    }
-
-    const AROUND: [f64; 4] = [0.0, 1.0, 4.0, 7.5];
-
     #[test]
     fn a_section_knows_its_sizes_over_both_courses_and_a_chamfer_has_no_radius() {
         let round = BlendSection::Circular(Law::Constant(2.0));
@@ -4489,728 +3273,5 @@ mod tests {
         let round = BlendSection::Circular(Law::Constant(2.0));
         let equal = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
         assert_ne!(hash(&round), hash(&equal));
-    }
-
-    #[test]
-    fn the_edge_of_a_box_chamfers_to_a_plane_through_the_feet_of_the_centre() {
-        let (left, right, edge) = opened_planes(FRAC_PI_2);
-        let b = fold_convex(&left, &right, &edge, [R, R]).expect("folds");
-        assert!(matches!(b.surface, Surface::Plane(_)), "a plane, got {:?}", b.surface);
-        assert!(b.centre_at(3.0).dist(Vec3::new(3.0, R, -R)) < 1e-14);
-        // Left the plane of normal −y at (y, z) = (0, −R), right the one of normal z at (R, 0).
-        assert!(
-            b.contact_at(SupportSide::Left, 3.0)
-                .expect("folded")
-                .dist(Vec3::new(3.0, 0.0, -R))
-                < 1e-14
-        );
-        assert!(
-            b.contact_at(SupportSide::Right, 3.0)
-                .expect("folded")
-                .dist(Vec3::new(3.0, R, 0.0))
-                < 1e-14
-        );
-        let (vl, vr) = b.contact_places();
-        assert!((vr - vl - R * sqrt(2.0)).abs() < 1e-13, "the width of the band is w√2");
-        check_chord(&b, [&left, &right], [R, R], &[-3.0, 0.0, 2.5, 7.0], CHORD_EXACT);
-    }
-
-    #[test]
-    fn a_chord_answers_its_range_and_side_where_a_circle_answers_its_own() {
-        let (left, right, edge) = opened_planes(FRAC_PI_2);
-        let round = Surface::blend(
-            &support(&left, NormalSide::Negative),
-            &support(&right, NormalSide::Negative),
-            &section(R),
-            &edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert_eq!(round.radius(), Some(R));
-        assert_eq!(round.size(), R);
-        assert_eq!(round.section_range(), (-PI, PI));
-        assert!(round.contacts_tangential() && round.edges_smooth());
-        assert!(round.cross_circle(1.0).is_some());
-        // The edge lies r(√2 − 1) beyond the ball.
-        let beyond_ball = beyond(&round, Vec3::new(2.0, 0.0, 0.0), 2.0);
-        assert!((beyond_ball - R * (sqrt(2.0) - 1.0)).abs() < 1e-13, "{beyond_ball}");
-        let b = fold_convex(&left, &right, &edge, [R, R]).expect("folds");
-        let width = R * sqrt(2.0);
-        let (lo, hi) = b.section_range();
-        assert!((lo + width * (0.5 + CHORD_RANGE_MARGIN)).abs() < 1e-13);
-        assert!((hi - width * (0.5 + CHORD_RANGE_MARGIN)).abs() < 1e-13);
-        // The edge lies r/√2 beyond the chord: the corner a chamfer takes off, half the diagonal of the square.
-        let beyond_chord = beyond(&b, Vec3::new(2.0, 0.0, 0.0), 2.0);
-        assert!((beyond_chord - R / sqrt(2.0)).abs() < 1e-13, "{beyond_chord}");
-        let region = b.surface_region((1.0, 2.0), (lo, hi));
-        assert!(
-            (region.min - Vec2::new(1.0, lo)).length() < 1e-13 && (region.max - Vec2::new(2.0, hi)).length() < 1e-13
-        );
-    }
-
-    #[test]
-    fn a_chamfer_with_equal_offsets_has_the_contact_curves_of_the_round_of_that_radius() {
-        let us = [-1.0, 0.0, 2.0, 4.5];
-        for a in [0.4, FRAC_PI_2, 2.2] {
-            let (left, right, edge) = opened_planes(a);
-            let chord = fold_convex(&left, &right, &edge, [R, R]).expect("folds");
-            let round = Surface::blend(
-                &support(&left, NormalSide::Negative),
-                &support(&right, NormalSide::Negative),
-                &section(R),
-                &edge,
-                0.0,
-                5.0,
-                true,
-                SEEDS,
-            )
-            .expect("folds");
-            check_contacts_of_round(&chord, &round, &us);
-        }
-        let (mantle, top, rim) = rod(5.0);
-        for w in [0.5, 2.0, 5.0] {
-            let chord = fold_convex(&mantle, &top, &rim, [w, w]).expect("folds");
-            let round = Surface::blend(
-                &support(&mantle, NormalSide::Negative),
-                &support(&top, NormalSide::Negative),
-                &section(w),
-                &rim,
-                0.0,
-                TAU,
-                true,
-                SEEDS,
-            )
-            .expect("folds");
-            check_contacts_of_round(&chord, &round, &us);
-        }
-    }
-
-    #[test]
-    fn edge_case_1_a_nearly_flat_edge_gives_a_narrow_chord_and_below_the_minimum_size_fails() {
-        // The contact points lie w·tan(a/2) from the edge: 5e-4 at a = 1e-3 and w = 1, valid and narrow.
-        let (left, right, edge) = opened_planes(1e-3);
-        let b = fold_convex(&left, &right, &edge, [1.0, 1.0]).expect("a narrow band");
-        assert!(matches!(b.surface, Surface::Plane(_)));
-        let reach = 1.0 * pm_numerics::tan(0.5e-3);
-        let at = b.contact_at(SupportSide::Right, 0.0).expect("folded");
-        assert!((at.length() - reach).abs() < 1e-12, "{}", at.length());
-        check_chord(&b, [&left, &right], [1.0, 1.0], &[0.0, 2.0], CHORD_EXACT);
-        // A band below the minimum size fails as too small, not with noise: 5e-5 wide.
-        let (left, right, edge) = opened_planes(5e-5);
-        assert_eq!(
-            fold_convex(&left, &right, &edge, [1.0, 1.0]),
-            Err(BlendSurfaceError::TooNarrow(0.0))
-        );
-        // Flat: the offsets are one line, no section at all.
-        let (left, right, edge) = opened_planes(0.0);
-        assert_eq!(
-            fold_convex(&left, &right, &edge, [1.0, 1.0]),
-            Err(BlendSurfaceError::NoSection(0.0))
-        );
-    }
-
-    #[test]
-    fn edge_case_2_a_blade_has_no_section_instead_of_a_huge_centre_of_noise() {
-        // At an angle of 0.1 between the faces the contact points lie about 20 w from the edge, decided.
-        let (left, right, edge) = opened_planes(PI - 0.1);
-        let b = fold_convex(&left, &right, &edge, [1.0, 1.0]).expect("a decided blade");
-        let reach = pm_numerics::tan((PI - 0.1) / 2.0);
-        assert!((b.contact_at(SupportSide::Left, 0.0).expect("folded").length() - reach).abs() < 1e-9);
-        // At 1e-4 the centre lies 2 · 10⁴ w off and moves by more than the linear resolution with the direction of a
-        // support at the angular resolution.
-        let (left, right, edge) = opened_planes(PI - 1e-4);
-        assert_eq!(
-            fold_convex(&left, &right, &edge, [1.0, 1.0]),
-            Err(BlendSurfaceError::NoSection(0.0))
-        );
-        // Exactly antiparallel: the offsets never meet.
-        let (left, right, edge) = (
-            plane(Vec3::ZERO, Vec3::Z),
-            plane(Vec3::ZERO, -Vec3::Z),
-            Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
-        );
-        assert_eq!(
-            fold_convex(&left, &right, &edge, [1.0, 1.0]),
-            Err(BlendSurfaceError::NoSection(0.0))
-        );
-    }
-
-    #[test]
-    fn edge_case_3_a_concave_edge_fills_the_throat_with_the_same_formula() {
-        let floor = plane(Vec3::ZERO, Vec3::Z);
-        let wall = plane(Vec3::ZERO, Vec3::X);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
-        let b = Surface::blend(
-            &support(&wall, NormalSide::Positive),
-            &support(&floor, NormalSide::Positive),
-            &chamfer(R, 3.0),
-            &edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(b.surface, Surface::Plane(_)));
-        // The centre in the air, at the offsets from wall and floor.
-        assert!(b.centre_at(1.0).dist(Vec3::new(R, 1.0, 3.0)) < 1e-14);
-        assert!(
-            b.contact_at(SupportSide::Left, 1.0)
-                .expect("folded")
-                .dist(Vec3::new(0.0, 1.0, 3.0))
-                < 1e-14
-        );
-        assert!(
-            b.contact_at(SupportSide::Right, 1.0)
-                .expect("folded")
-                .dist(Vec3::new(R, 1.0, 0.0))
-                < 1e-14
-        );
-        // The edge lies beyond the chord, seen from the centre: the throat it fills.
-        assert!(beyond(&b, Vec3::new(0.0, 1.0, 0.0), 1.0) > 0.0);
-        check_chord(&b, [&wall, &floor], [R, 3.0], &[0.0, 1.0, 4.0], CHORD_EXACT);
-    }
-
-    #[test]
-    #[should_panic(expected = "the left support of a blend lies at negative place")]
-    fn supports_given_in_the_wrong_order_are_a_bug_of_the_caller() {
-        let (left, right, edge) = opened_planes(FRAC_PI_2);
-        let _ = fold_convex(&right, &left, &edge, [R, R]);
-    }
-
-    #[test]
-    fn edge_case_4_an_offset_of_the_radius_of_a_rod_ends_in_an_apex_and_more_has_no_section() {
-        let radius = 5.0;
-        let (mantle, top, rim) = rod(radius);
-        let tip = Vec3::new(0.0, 0.0, 3.0);
-        for w in [radius, radius - 0.9 * ON_AXIS, radius + 0.9 * ON_AXIS] {
-            let b = fold_convex(&mantle, &top, &rim, [w, w]).expect("a cone to its apex");
-            let Surface::Cone(cone) = &b.surface else {
-                panic!("a cone, got {:?}", b.surface)
-            };
-            assert!(b.pole(SupportSide::Left).is_none());
-            let pole = b
-                .pole(SupportSide::Right)
-                .expect("the contact curve on the top is a point");
-            assert!(pole.dist(tip) < 1e-12, "exactly on the axis: {pole:?}");
-            assert!(
-                cone.apex().dist(tip) < 1e-12,
-                "the apex of the cone is the pole: {:?}",
-                cone.apex()
-            );
-            // The contact curve on the wall stays a curve; the other side has none to ask for.
-            let wall = b.contact(SupportSide::Left, 0.0, 1.0).expect("exact");
-            assert!((wall.curve.eval(1.0).z - (3.0 - w)).abs() < 1e-12);
-            let s = b.on_surface(2.0, b.contact_places().1);
-            assert!(b.surface.eval(s.x, s.y).dist(tip) < 1e-11, "the band ends in the apex");
-        }
-        // Just above the axis a tiny circle: a contact curve on the top, whose edge the check of the body measures.
-        let b = fold_convex(&mantle, &top, &rim, [radius - 2.0 * ON_AXIS; 2]).expect("a tiny circle");
-        assert!(b.pole(SupportSide::Right).is_none());
-        let small = b.contact(SupportSide::Right, 0.0, TAU).expect("exact");
-        let Curve::Circle(circle) = &small.curve else {
-            panic!("a circle, got {:?}", small.curve)
-        };
-        assert!((circle.radius() - 2.0 * ON_AXIS).abs() < 1e-11);
-        check_chord(&b, [&mantle, &top], [radius - 2.0 * ON_AXIS; 2], &AROUND, 1e-10);
-        // Beyond the axis: no second nappe, no lemon.
-        for w in [radius + 1.1 * ON_AXIS, radius + 0.1, 2.0 * radius] {
-            assert_eq!(
-                fold_convex(&mantle, &top, &rim, [w, w]),
-                Err(BlendSurfaceError::NoSection(0.0)),
-                "w = {w}"
-            );
-        }
-    }
-
-    #[test]
-    fn edge_case_5_an_offset_past_the_radius_of_a_bore_has_no_section() {
-        let radius = 4.0;
-        let bore = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let cut = plane(Vec3::ZERO, Vec3::Y);
-        let generator = Curve::Line(Line::new(Vec3::new(radius, 0.0, 0.0), Vec3::Z));
-        let fold = |w: f64| {
-            Surface::blend(
-                &support(&bore, NormalSide::Negative),
-                &support(&cut, NormalSide::Positive),
-                &chamfer(w, w),
-                &generator,
-                0.0,
-                5.0,
-                true,
-                SEEDS,
-            )
-        };
-        let b = fold(1.0).expect("fits");
-        assert!(matches!(b.surface, Surface::Plane(_)));
-        check_chord(&b, [&bore, &cut], [1.0, 1.0], &[0.0, 3.0], CHORD_EXACT);
-        // The offset of the wall inward has the radius 4 − w: it misses the offset of the plane from w = 2 on, and
-        // from w = 4 on it is no circle.
-        for w in [2.1, radius, 6.0] {
-            assert_eq!(fold(w), Err(BlendSurfaceError::NoSection(0.0)), "w = {w}");
-        }
-    }
-
-    /// The two cones of half angle π/4 through a circle of radius 6 about `axis`: one widens along the axis, the other
-    /// against it. Their generators stand at a right angle, with the bisector along the axis or the radial direction.
-    fn two_cones(axis: Vec3) -> (Surface, Surface, Curve) {
-        let x = axis.any_perpendicular().normalized().expect("a unit vector");
-        let origin = Vec3::new(1.0, -2.0, 0.5);
-        let cone = |z: Vec3, half_angle: f64| {
-            Surface::Cone(Cone::new(Frame::new(origin, z, x).expect("frame"), 6.0, half_angle))
-        };
-        let circle = Curve::Circle(Circle::new(Frame::new(origin, axis, x).expect("frame"), 6.0));
-        (cone(axis, FRAC_PI_2 / 2.0), cone(-axis, FRAC_PI_2 / 2.0), circle)
-    }
-
-    /// Axes in general position, whose components carry rounding into every product.
-    fn turned_axes() -> Vec<Vec3> {
-        [
-            Vec3::Z,
-            Vec3::new(1.0, 1.0, 1.0),
-            Vec3::new(-0.3, 0.7, 0.2),
-            Vec3::new(0.91, -0.13, -0.47),
-            Vec3::new(1e-3, 2.0, -3.0),
-        ]
-        .map(|a| a.normalized().expect("not zero"))
-        .to_vec()
-    }
-
-    #[test]
-    fn edge_case_6_a_chord_along_the_axis_within_rounding_is_a_cylinder_not_a_huge_cone() {
-        for axis in turned_axes() {
-            let (up, down, circle) = two_cones(axis);
-            // The centre beside the waist of the two cones, out in the radial direction: the chord runs along the axis.
-            let b = Surface::blend(
-                &support(&up, NormalSide::Positive),
-                &support(&down, NormalSide::Positive),
-                &chamfer(1.0, 1.0),
-                &circle,
-                0.3,
-                1.3,
-                true,
-                SEEDS,
-            )
-            .expect("folds");
-            let Surface::Cylinder(c) = &b.surface else {
-                panic!("a cylinder about {axis:?}, got {:?}", b.surface)
-            };
-            assert!((c.radius() - (6.0 + 1.0 / sqrt(2.0))).abs() < 1e-12);
-            check_chord(&b, [&up, &down], [1.0, 1.0], &AROUND, LINEAR_RESOLUTION);
-        }
-    }
-
-    #[test]
-    fn edge_case_6_a_chord_slightly_off_the_axis_stays_a_true_cone() {
-        let origin = Vec3::new(0.0, 0.0, 0.0);
-        let cone = |z: Vec3, half_angle: f64| {
-            Surface::Cone(Cone::new(
-                Frame::new(origin, z, Vec3::X).expect("frame"),
-                6.0,
-                half_angle,
-            ))
-        };
-        // Tilting one support by an angle turns the chord by half of it; over a band of about √2 that departs by far
-        // more than the linear resolution, and the cone is real.
-        let (up, down) = (cone(Vec3::Z, FRAC_PI_2 / 2.0 + 1e-2), cone(-Vec3::Z, FRAC_PI_2 / 2.0));
-        let circle = Curve::Circle(Circle::new(Frame::new(origin, Vec3::Z, Vec3::X).expect("frame"), 6.0));
-        let b = Surface::blend(
-            &support(&up, NormalSide::Positive),
-            &support(&down, NormalSide::Positive),
-            &chamfer(1.0, 1.0),
-            &circle,
-            0.0,
-            1.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(b.surface, Surface::Cone(_)), "a cone, got {:?}", b.surface);
-        check_chord(&b, [&up, &down], [1.0, 1.0], &AROUND, CHORD_EXACT);
-    }
-
-    #[test]
-    fn edge_case_7_the_range_of_a_chord_ends_at_the_apex_of_its_cone() {
-        let radius = 5.0;
-        let (mantle, top, rim) = rod(radius);
-        for w in [radius, radius - 1e-3, 4.0] {
-            let b = fold_convex(&mantle, &top, &rim, [w, w]).expect("a cone");
-            let Surface::Cone(cone) = &b.surface else {
-                panic!("a cone, got {:?}", b.surface)
-            };
-            let (lo, hi) = b.section_range();
-            let (vl, vr) = b.contact_places();
-            assert!(
-                lo < vl && vr <= hi,
-                "the band lies in the range: {lo}, {vl}, {vr}, {hi}"
-            );
-            // The contact point on the top has the smaller radius: the range stops at the apex beyond it, which lies
-            // nearer than the margin.
-            let (a, z) = (b.on_surface(0.0, lo), b.on_surface(0.0, hi));
-            let (lowest, highest) = (a.y.min(z.y), a.y.max(z.y));
-            assert!(
-                lowest >= cone.apex_v(),
-                "{lowest} is beyond the apex at {}",
-                cone.apex_v()
-            );
-            assert!(
-                (lowest - cone.apex_v()).abs() < 1e-12,
-                "the range reaches the apex: {lowest}"
-            );
-            assert!(highest > cone.apex_v());
-            let region = Box2::from_points([a, z]);
-            let domain = b.surface.domain(region);
-            assert_eq!(domain.range, region, "the domain of the surface does not cut the range");
-        }
-        // At the rim of a bore the chord widens towards the top: the apex lies far off, and both margins stand. The
-        // centre lies in the material, outside the wall, so left and right exchange against the rod.
-        let wall = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let b = Surface::blend(
-            &support(&top, NormalSide::Negative),
-            &support(&wall, NormalSide::Positive),
-            &chamfer(1.0, 1.0),
-            &rim,
-            0.0,
-            TAU,
-            true,
-            SEEDS,
-        )
-        .expect("a cone");
-        let (lo, hi) = b.section_range();
-        let width = b.contact_places().1 - b.contact_places().0;
-        assert!(
-            (hi - lo - width * (1.0 + 2.0 * CHORD_RANGE_MARGIN)).abs() < 1e-12,
-            "both margins stand"
-        );
-    }
-
-    #[test]
-    fn edge_case_8_a_radial_chord_is_a_ring_in_a_plane_with_circles_about_its_centre() {
-        for axis in turned_axes() {
-            let (up, down, circle) = two_cones(axis);
-            // The centre above the bottom of the groove of the two cones: the chord runs radially.
-            let b = Surface::blend(
-                &support(&down, NormalSide::Positive),
-                &support(&up, NormalSide::Negative),
-                &chamfer(1.0, 1.0),
-                &circle,
-                0.3,
-                1.3,
-                true,
-                SEEDS,
-            )
-            .expect("folds");
-            let Surface::Plane(p) = &b.surface else {
-                panic!("a plane about {axis:?}, got {:?}", b.surface)
-            };
-            check_chord(&b, [&down, &up], [1.0, 1.0], &AROUND, LINEAR_RESOLUTION);
-            // No seam and no apex: the plane is not periodic, the symmetry says it is a ring.
-            assert_eq!(b.surface.periods(), (None, None));
-            assert!(matches!(b.symmetry, Some(Symmetry::Rotation(_))));
-            assert!(b.pole(SupportSide::Left).is_none() && b.pole(SupportSide::Right).is_none());
-            let inner = sqrt(2.0) / 2.0;
-            for (side, radius) in [(SupportSide::Left, 6.0 - inner), (SupportSide::Right, 6.0 + inner)] {
-                let c = b.contact(side, 0.0, TAU).expect("exact");
-                let PCurve::Circle2(on_blend) = &c.on_blend else {
-                    panic!("a circle about the centre, got {:?}", c.on_blend)
-                };
-                assert!((on_blend.radius() - radius).abs() < LINEAR_RESOLUTION);
-                assert_eq!(on_blend.frame().origin(), Vec2::ZERO);
-                assert!((c.on_blend.eval(0.0) - c.on_blend.eval(TAU)).length() < 1e-13, "closed");
-                for u in [0.0, 2.0, 5.0] {
-                    assert!(
-                        p.eval(c.on_blend.eval(u).x, c.on_blend.eval(u).y).dist(c.curve.eval(u)) < LINEAR_RESOLUTION
-                    );
-                }
-                let PCurve::Line2(_) = b.cross(1.0) else {
-                    panic!("a radial line, got {:?}", b.cross(1.0))
-                };
-            }
-            // Beyond a turn the place unrolls next to the u asked about.
-            let s = b.on_surface(7.0, 0.1);
-            assert!((b.place_of(s, 7.0) - Vec2::new(7.0, 0.1)).length() < 1e-12);
-            assert!((b.place_of(s, 7.0 - TAU) - Vec2::new(7.0 - TAU, 0.1)).length() < 1e-12);
-            // The corners of a quarter of the ring do not show its outer arc; the region holds it.
-            let (lo, hi) = b.section_range();
-            let (a, z) = (0.1, 0.1 + FRAC_PI_2 + 0.5);
-            let region = b.surface_region((a, z), (lo, hi));
-            for k in 0..=32 {
-                let u = a + (z - a) * f64::from(k) / 32.0;
-                for v in [lo, 0.0, hi] {
-                    assert!(region.expanded(1e-12).contains(b.on_surface(u, v)), "at ({u}, {v})");
-                }
-            }
-            // Its range ends at the centre of the ring only where the margin reaches it.
-            assert!(lo > -6.0 && hi > 0.0);
-            // The box of a whole contact circle has corners far beyond it and holds the centre: the places across it
-            // reach from the centre to the corners, and hold the band.
-            let (vl, vr) = b.contact_places();
-            let rim = b.contact(SupportSide::Right, 0.0, TAU).expect("exact").on_blend;
-            let (near, far) = b.places_across(rim.bounding_box(0.0, TAU), 0.0);
-            assert!(near <= vl && vr <= far, "{near}, {far} around {vl}, {vr}");
-        }
-    }
-
-    #[test]
-    fn the_range_of_a_ring_ends_at_its_centre() {
-        // A narrow ring with a band wider than its inner radius: the margin would reach beyond the centre.
-        let origin = Vec3::ZERO;
-        let cone = |z: Vec3| {
-            Surface::Cone(Cone::new(
-                Frame::new(origin, z, Vec3::X).expect("frame"),
-                2.0,
-                FRAC_PI_2 / 2.0,
-            ))
-        };
-        let (up, down) = (cone(Vec3::Z), cone(-Vec3::Z));
-        let circle = Curve::Circle(Circle::new(Frame::new(origin, Vec3::Z, Vec3::X).expect("frame"), 2.0));
-        let b = Surface::blend(
-            &support(&down, NormalSide::Positive),
-            &support(&up, NormalSide::Negative),
-            &chamfer(1.5, 1.5),
-            &circle,
-            0.0,
-            TAU,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(b.surface, Surface::Plane(_)), "a plane, got {:?}", b.surface);
-        // ρ(M) = 2: the range stops at v = −2, inside the margin of the band of width 3 / √2 · √2 = 2.12...
-        let (lo, _) = b.section_range();
-        assert!((lo + 2.0).abs() < LINEAR_RESOLUTION, "{lo}");
-    }
-
-    #[test]
-    fn a_centre_beyond_a_support_keeps_the_feet_at_their_lengths_and_the_chord_its_sides() {
-        // The wedge θ = π − a is narrow: the lengths 1 and 5 along the supports put the centre beyond one of them.
-        let a = 2.0 * PI / 3.0;
-        let (left, right, edge) = opened_planes(a);
-        let wedge = PI - a;
-        let (c, s) = (cos(wedge), sin(wedge));
-        for [on_right, on_left] in [[1.0, 5.0], [5.0, 1.0]] {
-            // With the wedge: l = (c_R − c_L cos θ) / sin θ and r = (c_L − c_R cos θ) / sin θ.
-            let offsets = [(on_right - on_left * c) / s, (on_left - on_right * c) / s];
-            assert!(offsets[0] < 0.0 || offsets[1] < 0.0, "{offsets:?}");
-            let b = fold_convex(&left, &right, &edge, offsets).expect("folds");
-            assert!(matches!(b.surface, Surface::Plane(_)));
-            let (vl, vr) = b.contact_places();
-            assert!(
-                vl < 0.0 && vr > 0.0,
-                "the left support at negative place: {vl} and {vr}"
-            );
-            for u in [0.0, 1.0, 4.0] {
-                let length = |side: SupportSide| b.contact_at(side, u).expect("folded").dist(edge.eval(u));
-                assert!((length(SupportSide::Right) - on_right).abs() < CHORD_EXACT, "{u}");
-                assert!((length(SupportSide::Left) - on_left).abs() < CHORD_EXACT, "{u}");
-            }
-        }
-    }
-
-    #[test]
-    fn edge_case_9_different_offsets_keep_the_feet_and_the_chord_on_any_supports() {
-        // At an oblique edge: the centre at the distances 1 and 2.5, the contact points the feet.
-        for a in [0.7, FRAC_PI_2, 2.4] {
-            let (left, right, edge) = opened_planes(a);
-            let b = fold_convex(&left, &right, &edge, [1.0, 2.5]).expect("folds");
-            assert!(matches!(b.surface, Surface::Plane(_)));
-            check_chord(&b, [&left, &right], [1.0, 2.5], &[0.0, 1.0, 4.0], CHORD_EXACT);
-            let flipped = fold_convex(&left, &right, &edge, [2.5, 1.0]).expect("folds");
-            check_chord(&flipped, [&left, &right], [2.5, 1.0], &[0.0, 3.0], CHORD_EXACT);
-            let (at, other) = (
-                b.contact_at(SupportSide::Left, 1.0).expect("folded"),
-                flipped.contact_at(SupportSide::Left, 1.0).expect("folded"),
-            );
-            assert!(at.dist(other) > 0.1, "the sides are not exchangeable");
-        }
-        // On a curved support about an axis: the rim of a rod; the chord is the generator of a cone.
-        let (mantle, top, rim) = rod(5.0);
-        let b = fold_convex(&mantle, &top, &rim, [1.0, 2.5]).expect("folds");
-        assert!(matches!(b.surface, Surface::Cone(_)), "a cone, got {:?}", b.surface);
-        // Offset 1 from the wall and 2.5 from the top: the centre at (4, 0.5), the feet (5, 0.5) and (4, 3).
-        assert!(
-            b.contact_at(SupportSide::Left, 0.0)
-                .expect("folded")
-                .dist(Vec3::new(5.0, 0.0, 0.5))
-                < 1e-12
-        );
-        assert!(
-            b.contact_at(SupportSide::Right, 0.0)
-                .expect("folded")
-                .dist(Vec3::new(4.0, 0.0, 3.0))
-                < 1e-12
-        );
-        check_chord(&b, [&mantle, &top], [1.0, 2.5], &AROUND, CHORD_EXACT);
-        // On a cylinder along a translation: two generators on a cylinder and a plane.
-        let radius = 4.0;
-        let bore = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            radius,
-        ));
-        let cut = plane(Vec3::ZERO, Vec3::Y);
-        let generator = Curve::Line(Line::new(Vec3::new(radius, 0.0, 0.0), Vec3::Z));
-        let b = Surface::blend(
-            &support(&bore, NormalSide::Negative),
-            &support(&cut, NormalSide::Positive),
-            &chamfer(0.5, 1.0),
-            &generator,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        assert!(matches!(b.surface, Surface::Plane(_)));
-        check_chord(&b, [&bore, &cut], [0.5, 1.0], &[0.0, 3.0], CHORD_EXACT);
-        // The chord is not perpendicular to the direction from the centre to its middle.
-        let curve = b.cross_curve(0.0);
-        let (middle, x) = (curve.eval(0.0), curve.derivative(0.0));
-        assert!(
-            (middle - b.centre_at(0.0)).dot(x).abs() > 0.1,
-            "the shoulder is the normal of the chord, not M − C"
-        );
-    }
-
-    /// The chamfer of the circle `rim` against the round of the same radius: the nearer of the two meetings of the
-    /// offsets, the same in both.
-    fn check_rotation_support(support_a: &Surface, top: &Surface, rim: &Curve, w: f64) {
-        let chord = fold_convex(support_a, top, rim, [w, w]).expect("folds");
-        check_chord(&chord, [support_a, top], [w, w], &AROUND, 1e-10);
-        let round = Surface::blend(
-            &support(support_a, NormalSide::Negative),
-            &support(top, NormalSide::Negative),
-            &section(w),
-            rim,
-            0.0,
-            TAU,
-            true,
-            SEEDS,
-        )
-        .expect("folds");
-        check_contacts_of_round(&chord, &round, &AROUND);
-        let unequal = fold_convex(support_a, top, rim, [w, 1.5 * w]).expect("folds");
-        check_chord(&unequal, [support_a, top], [w, 1.5 * w], &AROUND, 1e-10);
-    }
-
-    #[test]
-    fn edge_case_10_supports_about_the_axis_take_the_nearer_of_two_meetings_as_a_round_does() {
-        // The cap of a sphere of radius 8 about the origin cut by the plane z = 3.
-        let h: f64 = 3.0;
-        let (big, top_at) = (8.0, Vec3::new(0.0, 0.0, h));
-        let ball = Surface::Sphere(Sphere::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            big,
-        ));
-        let top = plane(top_at, Vec3::Z);
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(top_at, Vec3::Z, Vec3::X).expect("frame"),
-            sqrt(big * big - h * h),
-        ));
-        check_rotation_support(&ball, &top, &rim, 0.5);
-        // A torus cut at a latitude of its outside.
-        let (major, minor, latitude): (f64, f64, f64) = (10.0, 3.0, 0.6);
-        let z = minor * sin(latitude);
-        let torus = Surface::Torus(Torus::new(
-            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
-            major,
-            minor,
-        ));
-        let top_at = Vec3::new(0.0, 0.0, z);
-        let top = plane(top_at, Vec3::Z);
-        let rim = Curve::Circle(Circle::new(
-            Frame::new(top_at, Vec3::Z, Vec3::X).expect("frame"),
-            major + minor * cos(latitude),
-        ));
-        check_rotation_support(&torus, &top, &rim, 0.5);
-        // A cone narrowing towards its flat top, with the normal outward.
-        let top_at = Vec3::new(0.0, 0.0, 4.0);
-        let cone = Surface::Cone(Cone::new(
-            Frame::new(top_at, -Vec3::Z, Vec3::X).expect("frame"),
-            6.0,
-            0.4,
-        ));
-        let top = plane(top_at, Vec3::Z);
-        let rim = Curve::Circle(Circle::new(Frame::new(top_at, Vec3::Z, Vec3::X).expect("frame"), 6.0));
-        check_rotation_support(&cone, &top, &rim, 0.5);
-    }
-
-    #[test]
-    fn edge_case_11_contact_points_on_each_other_fail_cleanly() {
-        // A cylinder of radius 4 touching a plane along a generator: the offsets touch where the feet fall into the
-        // edge. There is no chord, and no direction to normalize.
-        let radius = 4.0;
-        let cylinder = Surface::Cylinder(Cylinder::new(
-            Frame::new(Vec3::new(0.0, 0.0, radius), Vec3::X, Vec3::Y).expect("frame"),
-            radius,
-        ));
-        let touching = plane(Vec3::ZERO, Vec3::Z);
-        let edge = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
-        let b = Surface::blend(
-            &support(&cylinder, NormalSide::Negative),
-            &support(&touching, NormalSide::Positive),
-            &chamfer(1.0, 1.0),
-            &edge,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        );
-        assert_eq!(b, Err(BlendSurfaceError::TooNarrow(0.0)));
-    }
-
-    #[test]
-    fn a_chamfer_that_does_not_fold_is_procedural_and_with_a_varying_course_refused_visibly() {
-        let (left, right, line) = opened_planes(FRAC_PI_2);
-        let refused = Err(BlendSurfaceError::Unsupported);
-        // The caller does not say the edge lies on the supports.
-        let not_on = Surface::blend(
-            &support(&left, NormalSide::Negative),
-            &support(&right, NormalSide::Negative),
-            &chamfer(1.0, 1.0),
-            &line,
-            0.0,
-            5.0,
-            false,
-            SEEDS,
-        )
-        .expect("a chord between two planes");
-        assert!(matches!(&not_on.surface, Surface::Blend(b) if b.is_chord()));
-        assert_eq!(not_on.radius(), None);
-        // A course that varies.
-        let growing = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]);
-        let varying = Surface::blend(
-            &support(&left, NormalSide::Negative),
-            &support(&right, NormalSide::Negative),
-            &Arc::new(BlendSection::Chamfer(growing, Law::Constant(1.0))),
-            &line,
-            0.0,
-            5.0,
-            true,
-            SEEDS,
-        );
-        assert_eq!(varying, refused);
-        // The constructor of the procedural surface itself.
-        let direct = BlendSurface::new(
-            support(&left, NormalSide::Negative),
-            support(&right, NormalSide::Negative),
-            Arc::new(BlendSection::Chamfer(
-                Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 2.0 }]),
-                Law::Constant(1.0),
-            )),
-            line,
-            0.0,
-            5.0,
-            SEEDS,
-        );
-        assert_eq!(direct.err(), Some(BlendSurfaceError::Unsupported));
     }
 }

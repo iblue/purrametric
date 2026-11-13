@@ -241,8 +241,8 @@ use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
 use crate::{
-    Contact, CurveSurfaceSection, GeometricAlgorithmsCurve, Hints, IntersectionError, IntersectionPoint, PointKind,
-    SearchRegion, UncertainReason, UncertainRegion,
+    Contact, CurveSurfaceSection, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, Hints, IntersectionError,
+    IntersectionPoint, PointKind, SearchRegion, UncertainReason, UncertainRegion,
 };
 use implicit::merged;
 

@@ -29,6 +29,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
+mod blend_build;
 #[cfg(test)]
 mod blend_fixtures;
 mod check;
@@ -56,6 +57,7 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
+pub use blend_build::{BLEND_MARCH_HALVINGS, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
@@ -70,9 +72,11 @@ pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedU
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
-    Carrier, Curve, CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist,
+    BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
+    CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist,
 };
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3, classify, compare_exact,
@@ -692,8 +696,8 @@ pub trait GeometricAlgorithmsCurve {
     fn plane_crossings(&self, t0: f64, t1: f64, frame: &Frame, tol: f64) -> Result<Vec<f64>, IntersectionError>;
 }
 
-/// The extension of the geometric algorithms on [`Surface`]: projection and the alignment of a loop on a periodic
-/// surface.
+/// The extension of the geometric algorithms on [`Surface`]: projection, the alignment of a loop on a periodic
+/// surface, and the surface of a blend between two supports.
 pub trait GeometricAlgorithmsSurface {
     /// The nearest point of the surface over `uv` to `point`: ((u, v), distance). The analytic surfaces in closed form
     /// from their inverse; otherwise [`DISTANCE_SAMPLES`]² start values per span area and Newton, the rim of `uv` as
@@ -887,6 +891,145 @@ pub trait GeometricAlgorithmsSurface {
     /// assert!(plane.has_closed_form_with(&sphere));
     /// ```
     fn has_closed_form_with(&self, other: &Surface) -> bool;
+
+    /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
+    /// cross curves: folded where the types allow it, otherwise the procedural
+    /// [`BlendSurface`](pm_geometry::BlendSurface) through [`Blended::new`], its first cross section found at `start`
+    /// (see [`BlendSurface::new`](GeometricAlgorithmsBlendSurface::new)).
+    ///
+    /// Folding:
+    ///
+    /// 1. **Symmetry** of the edge (a line or a circle); folded only if `on_supports`, both supports keep their shape
+    ///    under it ([`Surface::invariant_under`]) and the courses of the section are constant.
+    /// 2. **Cross section at t0**, in the plane perpendicular to the edge at E = edge(t0) (for a rotation the half
+    ///    plane through the axis): every support is a line or a circle there, moved by r to the side `centre` of its
+    ///    normal; the centre M is where both meet, of two such points the one nearer to E. Every contact point is the
+    ///    foot of M on its support.
+    /// 3. **Surface:** for a translation the cylinder about the path of M with radius r, for a rotation the torus about
+    ///    the axis with the major radius ρ(M) and the minor radius r, or the sphere about M where M lies on the axis
+    ///    within the linear resolution (then taken onto it); where M lies beyond the axis by less than r, the lemon
+    ///    torus with ρ(M) < 0, whose band folds beyond the axis ([`Blended::apex`]). A rotation with a contact point on
+    ///    the far side of the axis does not fold unless M lies there too, nor one with a contact point on the axis
+    ///    unless the surface is the sphere: such a blend is procedural. The frames are chosen so that u is the
+    ///    parameter of the edge and the contact and cross curves are lines of constant parameter: the cylinder with the
+    ///    frame (M − t0·d, −d, e) and the parameters (v, −u), the torus and the sphere with the frame (o + h(M)·z, z,
+    ///    x) and (u, v + β), β the angle of e in the half plane.
+    /// 4. **Facing of the normal:** the normal of the surface at the shoulder point against e.
+    ///
+    /// A chamfer follows steps 1 and 2 with one offset per support; its surface and map are those of the line through
+    /// its contact points ([`Surface::fold_chord`]). A chamfer that does not fold fails.
+    ///
+    /// # Parameters
+    /// - `left`: the support at negative place on the cross section, with the side of its normal the centre lies on.
+    /// - `right`: the support at positive place, likewise.
+    /// - `section`: the shape of the cross section and the courses of its sizes along the edge, in model units.
+    /// - `edge`: the curve the ball rolls along; its parameter becomes u of the blend.
+    /// - `t0`: the start of the piece on `edge`; a folded blend takes its cross section here.
+    /// - `t1`: the end of the piece. Only the procedural surface uses it, a folded one reaches along the whole edge.
+    /// - `on_supports`: `edge` lies on both supports. Only the caller knows this from the topology; without it nothing
+    ///   folds.
+    /// - `start`: where the first cross section of a procedural surface is found. A folded blend ignores it.
+    ///
+    /// # Returns
+    /// The blend. Folded, `surface` is a cylinder, torus or sphere (a chamfer: a plane, cone or cylinder) and
+    /// `symmetry` is set; otherwise `surface` is a [`BlendSurface`](pm_geometry::BlendSurface) and `symmetry` is
+    /// empty. With `normal_reversed` the normal of `surface` points towards the centre of the cross section instead of
+    /// away from it.
+    ///
+    /// # Preconditions
+    /// With `on_supports` the edge lies on both supports over its range; the left support lies at negative place on
+    /// the cross section (see [`SupportSide`](pm_geometry::SupportSide)), otherwise a bug of the caller. A blend that
+    /// does not fold also has t0 < t1 and a start at a cross section at t0 or t1.
+    ///
+    /// # Errors
+    /// [`BlendSurfaceError::NoSection`] with the place that has no cross section. Folded this is always t0: no ball of
+    /// the radius touches both supports on their sides, or its centre lies beyond the axis of the edge by the radius or
+    /// more, where its tube no longer crosses the axis, or a contact point of the lemon lies beyond the axis by no more
+    /// than the minimum size, where its swallowtail is a detail below it; for a chamfer also where its centre is not
+    /// decided (supports nearly parallel) or a contact point lies beyond the axis. Otherwise it is the first t without
+    /// a cross section. [`BlendSurfaceError::TooNarrow`] for a chamfer whose contact points lie closer than the minimum
+    /// size. [`BlendSurfaceError::Unsupported`] for a chamfer whose offsets vary, or that lies on a curve or runs out.
+    ///
+    /// # Cost
+    /// Folded O(1): the cross sections of the supports, the meeting of two lines or circles, a few evaluations; one
+    /// small allocation for the points of the meeting besides the result. Otherwise that of
+    /// [`BlendSurface::new`](GeometricAlgorithmsBlendSurface::new) and two contact curves.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{BlendSection, BlendStart, BlendSupport, Curve, Frame, Law, Line, NormalSide, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// let plane = |origin, normal| Surface::Plane(Plane::new(Frame::new(origin, normal, Vec3::X).expect("a frame")));
+    /// let front = plane(Vec3::ZERO, -Vec3::Y);
+    /// let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    /// let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    ///
+    /// // A line between two planes keeps its shape along itself: the blend is a cylinder, and the ball of radius 2
+    /// // sits at distance 2 behind both planes.
+    /// let blended = Surface::blend(
+    ///     &BlendSupport::Surface(front, NormalSide::Negative),
+    ///     &BlendSupport::Surface(top, NormalSide::Negative),
+    ///     &Arc::new(BlendSection::Circular(Law::Constant(2.0))),
+    ///     &edge,
+    ///     0.0,
+    ///     5.0,
+    ///     true,
+    ///     BlendStart::Edge([Vec2::ZERO, Vec2::ZERO]),
+    /// )
+    /// .expect("a ball of radius 2 fits between two perpendicular planes");
+    /// assert!(matches!(blended.surface, Surface::Cylinder(_)));
+    /// assert!(blended.centre_at(3.0).dist(Vec3::new(3.0, 2.0, 8.0)) < 1e-12);
+    /// ```
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, as the geometry names them, and the start of its Newton"
+    )]
+    fn blend(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        t0: f64,
+        t1: f64,
+        on_supports: bool,
+        start: BlendStart,
+    ) -> Result<Blended, BlendSurfaceError>;
+
+    /// [`Surface::blend`] over `range` = (t0, t1) of an edge that opens towards `opening` at t0: the direction from the
+    /// edge between its two faces, which of two balls that touch both supports equally near the edge lie on that side.
+    /// Where the supports are tangent along the edge (a blade of material between a plane and a cylinder), the
+    /// surfaces go on beyond the edge, and the ball beside the faces lies as near as the one between them; only the
+    /// faces tell them apart. A blend surface along an edge that `continuation` continues beyond the ends of the data
+    /// of its curve lies along its pieces there
+    /// ([`BlendSurface::new_continued`](GeometricAlgorithmsBlendSurface::new_continued)).
+    ///
+    /// # Preconditions
+    /// As for [`Surface::blend`]; `continuation` continues `edge`.
+    ///
+    /// # Errors
+    /// As for [`Surface::blend`].
+    ///
+    /// # Cost
+    /// As for [`Surface::blend`].
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the parameters of a blend surface, as the geometry names them, and the start of its Newton"
+    )]
+    fn blend_opening(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        range: (f64, f64),
+        on_supports: bool,
+        start: BlendStart,
+        opening: Option<Vec3>,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<Blended, BlendSurfaceError>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -1169,6 +1312,43 @@ impl GeometricAlgorithmsSurface for Surface {
     fn has_closed_form_with(&self, other: &Surface) -> bool {
         surface_surface::has_closed_form_with(self, other)
     }
+
+    fn blend(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        t0: f64,
+        t1: f64,
+        on_supports: bool,
+        start: BlendStart,
+    ) -> Result<Blended, BlendSurfaceError> {
+        Surface::blend_opening(left, right, section, edge, (t0, t1), on_supports, start, None, None)
+    }
+
+    fn blend_opening(
+        left: &BlendSupport,
+        right: &BlendSupport,
+        section: &Arc<BlendSection>,
+        edge: &Curve,
+        (t0, t1): (f64, f64),
+        on_supports: bool,
+        start: BlendStart,
+        opening: Option<Vec3>,
+        continuation: Option<Arc<dyn Continuation>>,
+    ) -> Result<Blended, BlendSurfaceError> {
+        blend_build::blend_opening(
+            left,
+            right,
+            section,
+            edge,
+            (t0, t1),
+            on_supports,
+            start,
+            opening,
+            continuation,
+        )
+    }
 }
 
 impl GeometricAlgorithmsPCurve for PCurve {
@@ -1199,7 +1379,10 @@ impl GeometricAlgorithmsPCurve for PCurve {
 
 /// The extensions of this layer, to import with `use pm_geometric_algorithms::prelude::*`.
 pub mod prelude {
-    pub use crate::{GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface};
+    pub use crate::{
+        GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended, GeometricAlgorithmsCurve,
+        GeometricAlgorithmsPCurve, GeometricAlgorithmsSurface,
+    };
 }
 
 #[cfg(test)]

@@ -5,6 +5,7 @@ use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
+use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
     ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve,

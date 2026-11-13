@@ -3,15 +3,15 @@
 
 use std::cmp::Ordering;
 
+use pm_geometry::{
+    BlendStart, ContactPoint, CrossSection, DomainLimit, MIN_CHORD_WIDTH, SectionPoint, SectionSolution,
+};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Range, SolveError, Vec2, Vec3, atan2, classify,
     compare_exact, compare_with_tolerance, largest_exact, sin_cos, sqrt,
 };
 
 use super::Build;
-use crate::blend::{ContactPoint, MIN_CHORD_WIDTH};
-use crate::blend_surface::{BlendStart, CrossSection, SectionPoint, SectionSolution};
-use crate::domain::DomainLimit;
 
 impl Build<'_> {
     /// The derivative by u of the point of the fit of a solution ([`Self::fit_point`]): of the centre M, the radius

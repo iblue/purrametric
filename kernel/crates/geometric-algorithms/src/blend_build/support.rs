@@ -4,14 +4,10 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
+use pm_geometry::{BlendSupport, CurveEval, CurveSupport, Surface, SurfaceDerivatives, SurfaceEval};
 use pm_numerics::{Vec2, Vec3, compare_exact};
 
 use super::Build;
-use crate::blend::BlendSupport;
-use crate::curve_support::CurveSupport;
-use crate::derivatives::SurfaceDerivatives;
-use crate::eval::{CurveEval, SurfaceEval};
-use crate::surface::Surface;
 
 /// A support evaluated at (u, v) for the system: the point, the unit normal (that of the surface) and its
 /// derivatives by u and v, and the derivatives of the point.
@@ -180,8 +176,8 @@ impl Build<'_> {
                 let along = c
                     .curve()
                     .period()
-                    .map_or(place.x, |p| crate::periodic::unroll(place.x, near.x, p));
-                Vec2::new(along, crate::periodic::unroll(place.y, near.y, TAU))
+                    .map_or(place.x, |p| pm_geometry::unroll(place.x, near.x, p));
+                Vec2::new(along, pm_geometry::unroll(place.y, near.y, TAU))
             }
         }
     }

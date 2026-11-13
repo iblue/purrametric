@@ -1360,26 +1360,7 @@ mod tests {
     /// The round of radius 2 of the edge along x at the top of the front y = 0 and the top z = 10 of a box, with data
     /// over u = x in [0, 10] alone, where they end: beyond them it is not evaluated.
     fn round_with_data_over_ten() -> Surface {
-        let front = Surface::Plane(Plane::new(
-            Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("not parallel"),
-        ));
-        let top = Surface::Plane(Plane::new(
-            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("not parallel"),
-        ));
-        let edge = Curve::Line(crate::Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let start = edge.eval(0.0);
-        let at = |s: &Surface| s.uv_of(start, Vec2::ZERO).expect("an analytic support");
-        let blend = crate::BlendSurface::new(
-            crate::BlendSupport::Surface(front.clone(), crate::NormalSide::Negative),
-            crate::BlendSupport::Surface(top.clone(), crate::NormalSide::Negative),
-            Arc::new(crate::BlendSection::Circular(crate::Law::Constant(2.0))),
-            edge,
-            0.0,
-            10.0,
-            crate::BlendStart::Edge([at(&front), at(&top)]),
-        )
-        .expect("a cross section everywhere");
-        Surface::Blend(Arc::new(blend))
+        Surface::Blend(Arc::new(crate::test_support::blend_fixtures::box_round()))
     }
 
     /// The line of constant v in the middle of the round of [`round_with_data_over_ten`], as the round gives it.

@@ -5,30 +5,15 @@
 
 use std::sync::Arc;
 
+use pm_geometry::test_support::blend_fixtures::box_parts;
+use pm_geometry::{
+    BlendCourse, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, DomainLimit, Law, NormalSide,
+    SupportSide, Surface, SurfaceEval,
+};
 use pm_numerics::{Vec2, Vec3};
 
-use crate::blend::{BlendSection, BlendSupport, Blended, Law, NormalSide, SupportSide};
-use crate::blend_surface::fixtures::box_parts;
-use crate::blend_surface::{BlendCourse, BlendStart, BlendSurface, BlendSurfaceError};
-use crate::domain::DomainLimit;
-use crate::eval::SurfaceEval;
-use crate::surface::Surface;
-
-/// The blend surface of radius 2 of the edge of a box over [0, 10].
-fn box_round() -> BlendSurface {
-    let (front, top, edge) = box_parts();
-    let seeds = [&front, &top].map(|s| s.uv_of(Vec3::new(0.0, 0.0, 10.0), Vec2::ZERO).expect("a plane"));
-    BlendSurface::new(
-        BlendSupport::Surface(front, NormalSide::Negative),
-        BlendSupport::Surface(top, NormalSide::Negative),
-        Arc::new(BlendSection::Circular(Law::Constant(2.0))),
-        edge,
-        0.0,
-        10.0,
-        BlendStart::Edge(seeds),
-    )
-    .expect("a cross section everywhere")
-}
+use super::tests::box_round;
+use crate::prelude::*;
 
 /// The blend of radius 2 of the edge of a box over [0, 10]: folded to a cylinder, or the blend surface.
 fn box_blend(on_supports: bool) -> Blended {

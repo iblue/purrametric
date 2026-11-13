@@ -14,10 +14,9 @@ use crate::test_support::{
     check_enclosures_shrink, check_higher_derivative_bounds, falling_by, shrinking,
 };
 use crate::{
-    Approximation, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveChain, CurveEval,
-    Cylinder, Ellipse, ExtrusionSurface, Frame, GuidedLoftSurface, KnotVector, Law, Line, LoftAnchor, LoftBlend,
-    LoftGuidance, LoftGuide, LoftSection, LoftSurface, NormalSide, NurbsCurve, NurbsSurface, Plane, SectionMap, Sphere,
-    Surface, SurfaceEval, SweepSurface, Torus, Twist,
+    Approximation, BlendSurface, Circle, Curve, CurveChain, CurveEval, Ellipse, ExtrusionSurface, Frame,
+    GuidedLoftSurface, KnotVector, Line, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface,
+    NurbsCurve, NurbsSurface, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -111,24 +110,9 @@ pub(crate) fn rational_quarter() -> NurbsSurface {
 }
 
 /// The round of radius 1 of the rim of radius 5 of a cylinder (about z, its top at z = 3) over the first two radians: a
-/// blend surface fitted over its range.
+/// blend surface fitted over its range, as data ([`crate::test_support::blend_fixtures`]).
 pub(crate) fn rim_round() -> BlendSurface {
-    let at = |z: f64| Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("a frame");
-    let top = Surface::Plane(Plane::new(at(3.0)));
-    let mantle = Surface::Cylinder(Cylinder::new(at(0.0), 5.0));
-    let rim = Curve::Circle(Circle::new(at(3.0), 5.0));
-    let start = rim.eval(0.0);
-    let seed = |s: &Surface| s.uv_of(start, Vec2::ZERO).expect("an analytic support");
-    BlendSurface::new(
-        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
-        BlendSupport::Surface(top.clone(), NormalSide::Negative),
-        Arc::new(BlendSection::Circular(Law::Constant(1.0))),
-        rim,
-        0.0,
-        2.0,
-        BlendStart::Edge([seed(&mantle), seed(&top)]),
-    )
-    .expect("a cross section everywhere")
+    crate::test_support::blend_fixtures::rim_round()
 }
 
 /// A ring: the circle of radius 1 in the plane y = 0 about (5, 0, 0), swept around the circle of radius 5 about z

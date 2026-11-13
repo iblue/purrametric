@@ -7,6 +7,7 @@ use std::cmp::Ordering;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 
+use pm_geometry::{BlendSection, BlendStart, BlendSupport, Law, SectionSolution, drawn_arc, drawn_line, drawn_points};
 use pm_numerics::{
     Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, Vec2, Vec3, clamp_exact, classify,
     compare_exact, compare_with_tolerance, larger_exact, solve_small,
@@ -15,9 +16,6 @@ use pm_trace::{Counter, Module, Trace, TraceValue};
 
 use super::Build;
 use super::support::SupportPoint;
-use crate::blend::{BlendSection, BlendSupport, Law};
-use crate::blend_surface::{BlendStart, SectionSolution};
-use crate::blend_trace::{arc_line, line, points};
 
 /// How often the step from a known cross section to the one wanted is halved at most when Newton does not converge
 /// from the predictor. After 10 halvings the step is a thousandth of the way: so close that the predictor of first
@@ -343,7 +341,7 @@ impl Build<'_> {
         let first = self.first_of(&mut grown)?;
         Trace::step(Module::Geometry, "procedural.first", || {
             let mut values = self.drawn_solution(&first);
-            values.push(points("centre.grown", grown));
+            values.push(drawn_points("centre.grown", grown));
             (
                 format!("start {:?}, radius {}", self.definition.start(), first.radius),
                 values,
@@ -395,14 +393,14 @@ impl Build<'_> {
     /// What a step draws of one solution: the centre, the contact points and the cross section through them.
     pub(super) fn drawn_solution(&self, s: &SectionSolution) -> Vec<Arc<dyn TraceValue>> {
         let mut values = vec![
-            points("centre", vec![s.ball]),
-            points("contact.point", s.contacts.to_vec()),
+            drawn_points("centre", vec![s.ball]),
+            drawn_points("contact.point", s.contacts.to_vec()),
         ];
         if let Ok(section) = self.cross_section(s) {
             values.push(if self.definition.is_chord() {
-                line("ball", vec![s.contacts[0], s.contacts[1]])
+                drawn_line("ball", vec![s.contacts[0], s.contacts[1]])
             } else {
-                arc_line("ball", section.centre, section.x, section.y, 0.0, TAU)
+                drawn_arc("ball", section.centre, section.x, section.y, 0.0, TAU)
             });
         }
         values

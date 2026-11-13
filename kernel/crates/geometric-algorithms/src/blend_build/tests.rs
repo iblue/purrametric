@@ -1,0 +1,2101 @@
+//! The tests of the build of a blend surface: its cross sections, its march and run-outs, its fit in chunks and their
+//! extension, and the evaluation of the surfaces it builds.
+
+use std::collections::BTreeMap;
+use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
+
+use pm_geometry::*;
+use pm_numerics::*;
+use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+
+use super::{BLEND_MARCH_HALVINGS, Build, SupportPoint, nearest_solution};
+use crate::prelude::*;
+use pm_geometry::test_support::blend_fixtures::{
+    box_parts, circular, moving_blends_of, rim_parts, round_and_hole, seeds,
+};
+use pm_geometry::test_support::{
+    check_surface_bounds, check_surface_derivatives, check_surface_transform, motion, plane, reflection,
+};
+
+/// How close the procedural surface comes to the folded one: the accuracy of the fit, doubled for the error
+/// between the places of measurement.
+const FIT_MATCH: f64 = 2.0 * pm_numerics::FIT_ACCURACY;
+
+/// How close an exact cross section comes to the closed form: Newton stops when the centres from both supports
+/// agree within its target, which near the axis of a torus moves the contact points by a few times that.
+const SECTION_MATCH: f64 = pm_numerics::LINEAR_RESOLUTION / pm_numerics::TARGET_DIVISOR;
+
+/// The blend between two supports, folded and procedural, the two compared: the same centres and contact points
+/// and the same points at the same places of the blend. Returns the procedural one.
+fn compare_with_folded(
+    left: (&Surface, NormalSide),
+    right: (&Surface, NormalSide),
+    r: f64,
+    edge: &Curve,
+    range: (f64, f64),
+    us: &[f64],
+) -> Blended {
+    let (t0, t1) = range;
+    let l = BlendSupport::Surface(left.0.clone(), left.1);
+    let rr = BlendSupport::Surface(right.0.clone(), right.1);
+    let s = seeds(left.0, right.0, edge, t0);
+    let folded = Surface::blend(
+        &l,
+        &rr,
+        &circular(Law::Constant(r)),
+        edge,
+        t0,
+        t1,
+        true,
+        BlendStart::Edge(s),
+    )
+    .expect("folds");
+    assert!(folded.symmetry.is_some(), "folds");
+    let general = Surface::blend(
+        &l,
+        &rr,
+        &circular(Law::Constant(r)),
+        edge,
+        t0,
+        t1,
+        false,
+        BlendStart::Edge(s),
+    )
+    .expect("builds");
+    let Surface::Blend(b) = &general.surface else {
+        panic!("a blend surface, got {:?}", general.surface)
+    };
+    let b = b.extended(
+        us.iter().fold(t0, |a, &u| a.min(u)),
+        us.iter().fold(t1, |a, &u| a.max(u)),
+    );
+    let (vl, vr) = folded.contact_places();
+    for &u in us {
+        let c = b.section_at(u).expect("a cross section");
+        assert!(c.ball.dist(folded.centre_at(u)) < SECTION_MATCH, "the centre at {u}");
+        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
+            let want = folded.contact(side, u, u).expect("folded").curve.eval(u);
+            assert!(
+                c.contacts[i].position.dist(want) < SECTION_MATCH,
+                "the contact point at {u}"
+            );
+            assert!(
+                (c.contacts[i].position.dist(c.ball) - r).abs() < SECTION_MATCH,
+                "at distance r"
+            );
+        }
+        for k in 0..=4 {
+            let v = vl + (vr - vl) * k as f64 / 4.0;
+            let f = folded.on_surface(u, v);
+            assert!(
+                b.eval(u, v).dist(folded.surface.eval(f.x, f.y)) < FIT_MATCH,
+                "the surface at ({u}, {v})"
+            );
+        }
+    }
+    general
+}
+
+/// G1 at the supports: along each contact curve the normal of the blend is that of its support, up to the sign.
+fn check_tangent_to_supports(b: &BlendSurface, us: &[f64]) {
+    for &u in us {
+        let c = b.section_at(u).expect("a cross section");
+        for (i, side) in [SupportSide::Left, SupportSide::Right].into_iter().enumerate() {
+            let s = b.support(side).surface();
+            let uv = c.contacts[i].uv;
+            let n = s.normal(uv.x, uv.y);
+            let m = b.normal(u, c.contacts[i].v);
+            assert!(n.cross(m).length() < 1e-5, "G1 at the {side:?} support at {u}");
+        }
+    }
+}
+
+/// The surface along the half of the ellipse where two cylinders of radius `tube`, about the axes x and y, cross
+/// with z ≥ 0 or z ≤ 0 on the side x, y > 0, from the top of one to its bottom: the supports touch at both ends, a
+/// T of two tubes.
+fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
+    let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+    let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+    let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+    // The ellipse in the plane x = y, its minor axis along −z at t = π/2.
+    let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+    let edge = Curve::Ellipse(Ellipse::new(plane, tube * sqrt(2.0), tube));
+    let (t0, t1) = (-PI / 2.0, PI / 2.0);
+    let ends = |t: f64| seeds(&along_y, &along_x, &edge, t);
+    let start = (0.0, ends(0.0));
+    let (first, last) = (ends(t0), ends(t1));
+    BlendSurface::new(
+        BlendSupport::Surface(along_y, NormalSide::Positive),
+        BlendSupport::Surface(along_x, NormalSide::Positive),
+        circular(Law::Constant(r)),
+        edge,
+        t0,
+        t1,
+        BlendStart::RunOuts(BlendRunOuts {
+            start,
+            ends: [Some(first), Some(last)],
+        }),
+    )
+    .expect("a ball fits along the whole edge")
+}
+
+#[test]
+fn a_ball_between_two_tubes_runs_out_where_they_touch() {
+    let (tube, r) = (7.25, 10.0);
+    let b = tubes_in_a_t(tube, r);
+    let (t0, t1) = b.range();
+    assert!(b.runs_out(0) && b.runs_out(1));
+    for t in [t0, t1] {
+        let c = b.section_at(t).expect("the limit is a cross section");
+        let touch = c.contacts[0].position;
+        assert!(touch.dist(c.contacts[1].position) < LINEAR_RESOLUTION);
+        assert!(c.ball.dist(touch) - r < LINEAR_RESOLUTION);
+        assert!(c.contacts[0].v.abs() < ANGULAR_RESOLUTION && c.contacts[1].v.abs() < ANGULAR_RESOLUTION);
+    }
+    // Everywhere the ball lies on the offset of both cylinders, in the plane of the ellipse, and the band between
+    // its contact points on the ball: the rolled surface, by its definition.
+    for i in 0..=32 {
+        let u = t0 + (t1 - t0) * f64::from(i) / 32.0;
+        let m = b.circle(u);
+        let c = b.section_at(u).expect("a cross section along the edge");
+        let (x, y, z) = (c.ball.x, c.ball.y, c.ball.z);
+        assert!((sqrt(x * x + z * z) - tube - r).abs() < CARRIED_CONTACT_ACCURACY);
+        assert!((sqrt(y * y + z * z) - tube - r).abs() < CARRIED_CONTACT_ACCURACY);
+        assert!((x - y).abs() < CARRIED_CONTACT_ACCURACY);
+        assert!((m.at(0.0).dist(c.ball) - r).abs() < FIT_MATCH);
+        let span = c.contacts[1].v - c.contacts[0].v;
+        assert!(
+            span > -ANGULAR_RESOLUTION,
+            "the contact points keep their order: {span}"
+        );
+    }
+}
+
+#[test]
+fn a_surface_that_runs_out_has_nothing_beyond_that_end() {
+    let b = tubes_in_a_t(7.25, 10.0);
+    let (t0, t1) = b.range();
+    let region = Box2::new(Vec2::new(t0 - 1.0, -PI), Vec2::new(t1 + 1.0, PI));
+    let domain = b.domain(region);
+    assert_eq!(domain.range.min.x, t0);
+    assert_eq!(domain.range.max.x, t1);
+    assert_eq!(domain.limit(SurfaceSide::UMin), Some(DomainLimit::NoSection));
+    assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
+}
+
+#[test]
+fn a_surface_that_runs_out_at_one_end_has_no_section_where_it_would_run_out_again_beyond_the_other() {
+    let (tube, r) = (0.6, 0.4);
+    let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+    let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+    let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+    let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+    let edge = Curve::Ellipse(Ellipse::new(plane, tube * sqrt(2.0), tube));
+    let (t0, t1) = (-PI / 2.0, 0.0);
+    let (start, first) = (
+        seeds(&along_y, &along_x, &edge, (t0 + t1) / 2.0),
+        seeds(&along_y, &along_x, &edge, t0),
+    );
+    let b = BlendSurface::new(
+        BlendSupport::Surface(along_y, NormalSide::Positive),
+        BlendSupport::Surface(along_x, NormalSide::Positive),
+        circular(Law::Constant(r)),
+        edge,
+        t0,
+        t1,
+        BlendStart::RunOuts(BlendRunOuts {
+            start: ((t0 + t1) / 2.0, start),
+            ends: [Some(first), None],
+        }),
+    )
+    .expect("a ball fits along the edge");
+    assert!(b.runs_out(0) && !b.runs_out(1));
+    // The supports touch again at π/2, beyond the end of the range: the continuation ends before it, without a
+    // section whose contact points lie at the shoulder.
+    let far = PI / 2.0;
+    let b = b.extended(t0, far + 1.0);
+    let domain = b.domain(Box2::new(Vec2::new(t0, -PI), Vec2::new(far + 1.0, PI)));
+    assert!(domain.range.max.x > t1, "the surface continues beyond its range");
+    assert!(
+        domain.range.max.x < far,
+        "it ends before the supports touch: {}",
+        domain.range.max.x
+    );
+    assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
+    // What the continuation has is the ball of the blend: its far side stays on the tube of the ball, where beside
+    // the second touch the plane of a circle would turn freely.
+    let (lo, hi) = (t1, domain.range.max.x);
+    let box_of_end = b.bounding_box(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI)));
+    assert!(box_of_end.diagonal() < 4.0 * (tube + r), "{}", box_of_end.diagonal());
+}
+
+#[test]
+fn a_band_that_runs_out_at_one_end_only_folds_at_its_shoulder_where_one_closed_at_both_ends_does_not() {
+    // The round of r = 20 of two tubes of 7.25 in a T: at the middle of the edge the path of the centre has a
+    // radius of 19.27, below the radius, so that the shoulder runs backwards there while the contact curves run
+    // forward.
+    let (tube, r) = (7.25, 20.0);
+    let both = tubes_in_a_t(tube, r);
+    let (t0, t1) = both.range();
+    assert_eq!(
+        both.band_folds(t0, t1),
+        None,
+        "closed at both run-outs: the contact points only"
+    );
+    let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+    let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+    let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+    let plane = Frame::new(Vec3::ZERO, Vec3::new(-1.0, 1.0, 0.0), Vec3::new(1.0, 1.0, 0.0)).expect("a frame");
+    let edge = Curve::Ellipse(Ellipse::new(plane, tube * sqrt(2.0), tube));
+    let half = 0.0;
+    let (start, first) = (
+        seeds(&along_y, &along_x, &edge, t0 / 2.0),
+        seeds(&along_y, &along_x, &edge, t0),
+    );
+    let one = BlendSurface::new(
+        BlendSupport::Surface(along_y, NormalSide::Positive),
+        BlendSupport::Surface(along_x, NormalSide::Positive),
+        circular(Law::Constant(r)),
+        edge,
+        t0,
+        half,
+        BlendStart::RunOuts(BlendRunOuts {
+            start: (t0 / 2.0, start),
+            ends: [Some(first), None],
+        }),
+    )
+    .expect("a ball fits along the half of the edge");
+    // The same band, checked as a surface without run-outs: it folds at the end in the middle of the edge.
+    let at = one
+        .band_folds(t0, half)
+        .expect("the shoulder runs backwards at the middle of the edge");
+    assert!(at > t0 / 2.0, "the fold lies near the middle of the edge: {at}");
+}
+
+#[test]
+fn a_surface_that_runs_out_is_regular_at_that_end() {
+    let b = tubes_in_a_t(7.25, 10.0);
+    let (t0, t1) = b.range();
+    for u in [t0, t1] {
+        let d = b.derivatives(u, 0.0, 1);
+        assert!(d.at(1, 0).length() > ANGULAR_RESOLUTION);
+        assert!(d.at(0, 1).length() > ANGULAR_RESOLUTION);
+    }
+}
+
+/// The quarter of the ellipse of [`tubes_in_a_t`] from its middle to its end below, as a rational cubic NURBS over
+/// [0, 1] (the rational quadratic arc raised by one degree), with the knots `extra` inserted: the same curve with
+/// the same parameter and more spans.
+fn quarter_ellipse_with_knots(tube: f64, extra: &[f64]) -> Curve {
+    let corner = std::f64::consts::FRAC_1_SQRT_2;
+    // The quadratic arc in homogeneous points (w · P, w), raised: Q₁ = (P₀ + 2 P₁) / 3, Q₂ = (2 P₁ + P₂) / 3.
+    let quadratic = [
+        (Vec3::new(tube, tube, 0.0), 1.0),
+        (Vec3::new(tube, tube, -tube) * corner, corner),
+        (Vec3::new(0.0, 0.0, -tube), 1.0),
+    ];
+    let between = |a: (Vec3, f64), b: (Vec3, f64)| ((a.0 + b.0 * 2.0) * (1.0 / 3.0), (a.1 + b.1 * 2.0) / 3.0);
+    let mut lines = vec![vec![
+        quadratic[0],
+        between(quadratic[0], quadratic[1]),
+        between(quadratic[2], quadratic[1]),
+        quadratic[2],
+    ]];
+    let mut knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+    for &u in extra {
+        insert_knot(3, &mut knots, &mut lines, u);
+    }
+    let (points, weights): (Vec<Vec3>, Vec<f64>) = lines[0].iter().map(|&(p, w)| (p * (1.0 / w), w)).unzip();
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("clamped knots"));
+    Curve::Nurbs(Arc::new(Nurbs::new(knots, points, weights).expect("a regular arc")))
+}
+
+/// The blend of r = `r` between two tubes of radius `tube` in a T along `edge`, a quarter of their ellipse
+/// ([`quarter_ellipse_with_knots`]), which runs out at its end 1, where the tubes touch.
+fn tubes_in_a_t_along(tube: f64, edge: Curve, r: f64) -> BlendSurface {
+    let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
+    let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
+    let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));
+    let start = (0.5, seeds(&along_y, &along_x, &edge, 0.5));
+    let last = seeds(&along_y, &along_x, &edge, 1.0);
+    BlendSurface::new(
+        BlendSupport::Surface(along_y, NormalSide::Positive),
+        BlendSupport::Surface(along_x, NormalSide::Positive),
+        circular(Law::Constant(r)),
+        edge,
+        0.0,
+        1.0,
+        BlendStart::RunOuts(BlendRunOuts {
+            start,
+            ends: [None, Some(last)],
+        }),
+    )
+    .expect("a ball fits along the whole edge")
+}
+
+#[test]
+fn a_fit_that_runs_out_keeps_its_circles_where_the_breaks_of_the_edge_crowd_at_the_end() {
+    // Breaks of the edge down to 4⁻¹² before the run-out at 1, as a trace refines towards the tangent point of its
+    // supports. With the rate at the end from cross sections beside it within the last of them, where the system
+    // resolves no rate, the fit did not converge at all; now its circles keep their radius and their plane follows
+    // that of the same edge without the breaks. Both are measured beside the band, where only the motion of the
+    // circle, not the band, decides them, and the band is what the fit is measured against near a run-out.
+    let (tube, r) = (7.25, 10.0);
+    let crowded: Vec<f64> = std::iter::successors(Some(0.25), |d| Some(d * 0.25))
+        .take(12)
+        .map(|d| 1.0 - d)
+        .collect();
+    let plain = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), r);
+    let refined = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &crowded), r);
+    for d in std::iter::successors(Some(0.1), |d| Some(d * 0.1)).take(9) {
+        let u = 1.0 - d;
+        let (a, b) = (plain.circle(u), refined.circle(u));
+        for c in [a, b] {
+            assert!(
+                (c.x.length() - r).abs() < LINEAR_RESOLUTION,
+                "|X| = r at {u}: {}",
+                c.x.length()
+            );
+            assert!(
+                (c.y.length() - r).abs() < LINEAR_RESOLUTION,
+                "|Y| = r at {u}: {}",
+                c.y.length()
+            );
+        }
+        // A thousandth: the planes turned freely by tens of degrees before.
+        let axis = |c: SectionCircle| c.x.cross(c.y).normalized().expect("a circle");
+        let turn = axis(a).cross(axis(b)).length();
+        assert!(turn < 1e-3, "the planes of both circles at {u} agree: {turn}");
+    }
+}
+
+#[test]
+fn the_second_order_of_a_blend_is_bounded_over_a_range() {
+    // The T of two tubes: the circles move and turn along the ellipse; the bounds hold |S_uu| and |S_uuv| at
+    // samples over the turn.
+    let b = tubes_in_a_t(7.25, 10.0);
+    let (t0, t1) = b.range();
+    let (u0, u1) = (t0 + (t1 - t0) * 0.25, t0 + (t1 - t0) * 0.5);
+    let (along, turning) = b.acceleration_bounds(u0, u1);
+    assert!(along.is_finite() && turning.is_finite() && along > 0.0);
+    for i in 0..=16 {
+        for j in 0..16 {
+            let (u, v) = (u0 + (u1 - u0) * f64::from(i) / 16.0, TAU * f64::from(j) / 16.0);
+            let d = b.derivatives(u, v, 3);
+            let (suu, suuv) = (d.at(2, 0).length(), d.at(2, 1).length());
+            assert!(suu <= along * (1.0 + 1e-9), "|S_uu| {suu} at ({u}, {v}) within {along}");
+            assert!(
+                suuv <= turning * (1.0 + 1e-9),
+                "|S_uuv| {suuv} at ({u}, {v}) within {turning}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_turn_of_the_tangents_of_a_blend_is_bounded_over_a_range_and_vanishes_along_a_straight_edge() {
+    // The T of two tubes: the circles turn along the ellipse, and the bound holds |S_uv| at samples over the turn.
+    let b = tubes_in_a_t(7.25, 10.0);
+    let (t0, t1) = b.range();
+    let (u0, u1) = (t0 + (t1 - t0) * 0.25, t0 + (t1 - t0) * 0.5);
+    let bound = b.turn_rate_bound(u0, u1);
+    assert!(bound.is_finite() && bound > 0.0);
+    for i in 0..=16 {
+        for j in 0..16 {
+            let (u, v) = (u0 + (u1 - u0) * f64::from(i) / 16.0, TAU * f64::from(j) / 16.0);
+            let suv = b.derivatives(u, v, 2).at(1, 1).length();
+            assert!(suv <= bound * (1.0 + 1e-9), "|S_uv| {suv} at ({u}, {v}) within {bound}");
+        }
+    }
+    // A straight round of constant radius: its circles do not turn.
+    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let s = seeds(&front, &top, &edge, 0.0);
+    let straight = BlendSurface::new(
+        BlendSupport::Surface(front, NormalSide::Negative),
+        BlendSupport::Surface(top, NormalSide::Negative),
+        circular(Law::Constant(2.0)),
+        edge,
+        0.0,
+        5.0,
+        BlendStart::Edge(s),
+    )
+    .expect("a round along the edge");
+    assert!(straight.turn_rate_bound(1.0, 4.0) < LINEAR_RESOLUTION);
+}
+
+#[test]
+fn the_edge_of_a_box_gives_the_cylinder_of_the_folded_blend() {
+    let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
+    let front = plane(Vec3::ZERO, -Vec3::Y);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let g = compare_with_folded(
+        (&front, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        2.0,
+        &edge,
+        (0.0, 5.0),
+        &[0.0, 1.3, 5.0, 7.5, -3.0],
+    );
+    let Surface::Blend(b) = &g.surface else {
+        unreachable!("compared above")
+    };
+    check_tangent_to_supports(b, &[0.0, 2.5, 5.0]);
+    assert_eq!(b.periods(), (None, Some(TAU)));
+}
+
+#[test]
+fn a_march_follows_the_ball_it_predicts_on_the_sheet_of_its_start() {
+    // The rim of a cylinder: a step of 0.1 corrects the ball by far less than it moves it, so the solution follows.
+    // A ball taken from elsewhere does not, nor the same ball a period off in the parameter of the mantle.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.5,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5)),
+    )
+    .expect("a blend");
+    let from = Build::of_surface(&b).first().expect("the first cross section");
+    let to = Build::of_surface(&b).march(&from, 0.6, 0).expect("the next one");
+    assert!(Build::of_surface(&b).follows(&from, &to));
+    let elsewhere = SectionSolution {
+        ball: to.ball + Vec3::new(0.0, 0.0, 10.0),
+        ..to
+    };
+    assert!(!Build::of_surface(&b).follows(&from, &elsewhere));
+    let mut around = to;
+    around.x[0] += TAU;
+    assert!(!Build::of_surface(&b).follows(&from, &around));
+}
+
+#[test]
+fn a_blend_on_a_periodic_edge_ends_after_going_once_around() {
+    // The rim of a cylinder rounded over [0.5, 2]: ahead the blend reaches its start once around at 0.5 + 2π,
+    // behind its end at 2 − 2π, and ends there instead of going on around.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.5,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.5)),
+    )
+    .expect("a cross section everywhere")
+    .extended(-1e3, 1e3);
+    let domain = b.domain(Box2::unbounded());
+    assert_eq!(domain.range.min.x, 2.0 - TAU);
+    assert_eq!(domain.range.max.x, 0.5 + TAU);
+    assert_eq!(domain.limit(SurfaceSide::UMin), Some(DomainLimit::Loop));
+    assert_eq!(domain.limit(SurfaceSide::UMax), Some(DomainLimit::Loop));
+    let inside = b.domain(Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(3.0, 1.0)));
+    assert_eq!(
+        inside.limit(SurfaceSide::UMax),
+        None,
+        "a range within the turn has no end"
+    );
+}
+
+/// The round of radius r of the meridian edge of a lemon torus (R = −300, r = 400 about z, poles at z = ±264.6)
+/// and the meridian plane y = 0, over the edge from v = −0.57 to 0.06 of the tube circle at u = 0: the chunk
+/// behind runs towards the lower pole at v = −0.7227, where the contact point on the torus turns fast about the
+/// axis to keep its distance r from the plane.
+fn lemon_round(r: f64) -> BlendSurface {
+    let lemon = Surface::Torus(Torus::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        -300.0,
+        400.0,
+    ));
+    let meridian = plane(Vec3::ZERO, -Vec3::Y);
+    let edge = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(-300.0, 0.0, 0.0), -Vec3::Y, Vec3::X).expect("a frame"),
+        400.0,
+    ));
+    BlendSurface::new(
+        BlendSupport::Surface(lemon.clone(), NormalSide::Negative),
+        BlendSupport::Surface(meridian.clone(), NormalSide::Negative),
+        circular(Law::Constant(r)),
+        edge.clone(),
+        -0.57,
+        0.06,
+        BlendStart::Edge(seeds(&lemon, &meridian, &edge, -0.57)),
+    )
+    .expect("a cross section everywhere")
+}
+
+#[test]
+fn a_blend_marched_towards_the_pole_of_a_support_keeps_its_parameters_on_one_sheet() {
+    // Without the sheet of the start, Newton found the torus u a period off near the pole at r = 2 and 11, and
+    // the contact points the chunk behind carried lay 58 and 67 mm off; with it they lie within 10⁻⁴ mm at every
+    // radius. A parameter a period off carries a contact point tens of millimetres away, far beyond the largest
+    // local tolerance.
+    for r in (1..=11).map(f64::from) {
+        let lemon = lemon_round(r);
+        let b = lemon.extended(
+            lemon.definition().t0() - (lemon.definition().t1() - lemon.definition().t0()) / 4.0,
+            lemon.definition().t1(),
+        );
+        let behind = b.data().chunks().first().expect("the chunk behind the core");
+        assert!(
+            behind.contact_error()[0] <= pm_numerics::MAX_LOCAL_TOL,
+            "r = {r}: the contact points on the torus lie {} off",
+            behind.contact_error()[0]
+        );
+        let near_core = b.definition().t0() - (b.definition().t0() - behind.lo()) / 16.0;
+        let exact = b.section_at(near_core).expect("a cross section near the core");
+        let carried = b.fitted_point(near_core).left;
+        assert!(
+            (exact.contacts[0].uv - carried).length() < pm_numerics::MAX_LOCAL_TOL,
+            "r = {r}: the exact contact {:?} against the carried {carried:?}",
+            exact.contacts[0].uv
+        );
+    }
+}
+
+#[test]
+fn a_cross_section_solved_from_a_start_a_period_off_lies_a_period_off() {
+    // The special case of the sheet of the start: the same ball, its torus u a period from that of the start
+    // on the sheet before.
+    let b = lemon_round(2.0);
+    let f = b.fitted_point(b.definition().t0());
+    let s = Build::of_surface(&b)
+        .solve(b.definition().t0(), [f.left.x, f.left.y, f.right.x, f.right.y])
+        .expect("the cross section at t0");
+    for turns in [-1.0, 1.0, 3.0] {
+        let mut start = s.x;
+        start[0] += turns * TAU;
+        let shifted = Build::of_surface(&b)
+            .solve(b.definition().t0(), start)
+            .expect("the same cross section");
+        assert!(
+            shifted.ball.dist(s.ball) < SECTION_MATCH,
+            "{turns} turns: the same ball"
+        );
+        assert!(
+            (shifted.x[0] - s.x[0] - turns * TAU).abs() < SECTION_MATCH,
+            "{turns} turns: u {} against {}",
+            shifted.x[0],
+            s.x[0]
+        );
+    }
+}
+
+#[test]
+fn the_boxes_of_the_span_areas_are_those_of_each_area() {
+    // Built once from the patches of each span, the boxes of the areas against the box of each area by itself.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.0,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    for region in [
+        Box2::new(Vec2::new(0.3, -3.0), Vec2::new(1.7, 0.5)),
+        Box2::new(Vec2::new(1.0, -1.5), Vec2::new(1.0, 0.0)),
+    ] {
+        let (us, vs) = b.spans(region);
+        let mut each = Vec::new();
+        for w in us.windows(2) {
+            for wv in vs.windows(2) {
+                each.push(b.bounding_box(Box2::new(Vec2::new(w[0], wv[0]), Vec2::new(w[1], wv[1]))));
+            }
+        }
+        assert_eq!(b.span_boxes(region), each, "over {region:?}");
+    }
+}
+
+#[test]
+fn the_pieces_of_a_line_of_constant_v_are_the_line() {
+    // The special case against the general one: the Bézier pieces against the evaluation of the surface, for a
+    // placed blend.
+    let placed = growing().transformed(&motion());
+    let Surface::Blend(placed) = &placed else {
+        unreachable!("a transformed blend stays a blend")
+    };
+    for s in [placed.as_ref(), &growing(), &rim_round()] {
+        let (t0, t1) = s.range();
+        let (u0, u1) = (t0 + 0.13 * (t1 - t0), t0 + 0.77 * (t1 - t0));
+        for v in [-0.4, 0.3, 1.1] {
+            let pieces = s.line_pieces(v, u0, u1);
+            assert_eq!((pieces[0].0, pieces[pieces.len() - 1].1), (u0, u1));
+            for (a, b, points) in pieces {
+                for i in 0..=8 {
+                    let t = f64::from(i) / 8.0;
+                    let (p, _) = pm_numerics::bernstein_value_and_slope(&points, t);
+                    let u = a + (b - a) * t;
+                    assert!(p.dist(s.eval(u, v)) < 1e-9, "({u}, {v})");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_pieces_of_a_cross_section_are_the_circle_at_their_places() {
+    // The special case against the general one: the rational pieces at their parameters against the evaluation of
+    // the surface at the place they give, over a range across quarters, for a placed blend.
+    let placed = rim_round().transformed(&motion());
+    let Surface::Blend(placed) = &placed else {
+        unreachable!("a transformed blend stays a blend")
+    };
+    for s in [placed.as_ref(), &growing()] {
+        let (t0, t1) = s.range();
+        let u = t0 + 0.4 * (t1 - t0);
+        let pieces = s.cross_pieces(u, -2.0, 1.0);
+        assert_eq!((pieces[0].range().0, pieces[pieces.len() - 1].range().1), (-2.0, 1.0));
+        for piece in pieces {
+            let (a, b) = piece.range();
+            assert_eq!((piece.place(0.0), piece.place(1.0)), (a, b));
+            for i in 0..=8 {
+                let t = f64::from(i) / 8.0;
+                let homogeneous: Vec<Vec3> = piece.points.iter().zip(piece.weights).map(|(&p, w)| p * w).collect();
+                let (h, _) = pm_numerics::bernstein_value_and_slope(&homogeneous, t);
+                let (w, _) = pm_numerics::bernstein_value_and_slope(&piece.weights, t);
+                let v = piece.place(t);
+                assert!(a - 1e-12 <= v && v <= b + 1e-12, "{v} in [{a}, {b}]");
+                assert!((h * (1.0 / w)).dist(s.eval(u, v)) < 1e-9, "({u}, {v})");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_enclosures_of_a_region_of_several_spans_are_kept_and_hold_the_surface() {
+    // The special case against the general one: the kept enclosures against those of a surface that has kept
+    // none, and against the surface itself at samples; a placed surface keeps its own.
+    let s = growing();
+    let (t0, t1) = s.range();
+    let fresh = || growing();
+    for region in [
+        Box2::new(Vec2::new(t0, -PI), Vec2::new(t1, PI)),
+        Box2::new(Vec2::new(t0 + 0.1, -0.4), Vec2::new(t1 - 0.3, 1.2)),
+    ] {
+        let (us, _) = s.spans(region);
+        assert!(us.len() > 2, "a region of several spans: {us:?}");
+        let (cone, space, bounds) = (
+            s.normal_cone(region),
+            s.bounding_box(region),
+            s.derivative_bounds(region),
+        );
+        assert_eq!(s.normal_cone(region), cone);
+        assert_eq!(s.bounding_box(region), space);
+        assert_eq!(s.derivative_bounds(region), bounds);
+        let other = fresh();
+        assert_eq!(other.normal_cone(region), cone);
+        assert_eq!(other.bounding_box(region), space);
+        assert_eq!(other.derivative_bounds(region), bounds);
+        for i in 0..=8 {
+            for j in 0..=8 {
+                let u = region.min.x + (region.max.x - region.min.x) * f64::from(i) / 8.0;
+                let v = region.min.y + (region.max.y - region.min.y) * f64::from(j) / 8.0;
+                assert!(space.expanded(1e-9).contains(s.eval(u, v)), "({u}, {v})");
+                assert!(cone.is_all() || cone.contains(s.normal(u, v)), "({u}, {v})");
+            }
+        }
+        let Surface::Blend(placed) = s.transformed(&motion()) else {
+            unreachable!("a transformed blend stays a blend")
+        };
+        let moved = placed.normal_cone(region);
+        assert!(moved.is_all() || moved.contains(placed.normal(region.min.x, region.min.y)));
+        assert_eq!(moved.is_all(), cone.is_all());
+    }
+}
+
+/// How far the bounds over a region a rounding wider than its knots may lie from those over the knots, relative:
+/// the bound of a patch is its differences over its width, and the width grows by the parameter resolution (10⁻¹²
+/// relative) while the hull of its span stays; a thousandfold of that for the rounding of the subdivision.
+const SLIVER_WIDTH_CHANGE: f64 = 1e-9;
+
+#[test]
+fn a_region_a_rounding_beside_a_knot_has_no_sliver_span_and_a_finite_bound() {
+    // A region in u from a rounding below a knot of the fit (as the box of a contact curve reaches beyond the
+    // knot it begins at) to a rounding above another: the same inner spans and, within the rounding of the width,
+    // the same bounds as the region from knot to knot, the general case.
+    let b = rim_round();
+    let knots = b.knots(0.0, 2.0);
+    assert!(knots.len() > 3, "{knots:?}");
+    let (k0, k1) = (knots[1], knots[knots.len() - 2]);
+    let exact = Box2::new(Vec2::new(k0, -1.5), Vec2::new(k1, -0.5));
+    let (lo, hi) = (
+        k0 - parameter_resolution_at(k0) / 2.0,
+        k1 + parameter_resolution_at(k1) / 2.0,
+    );
+    let rounded = Box2::new(Vec2::new(lo, -1.5), Vec2::new(hi, -0.5));
+    let (us, _) = b.spans(rounded);
+    let (inner, _) = b.spans(exact);
+    assert_eq!((us[0], us[us.len() - 1]), (lo, hi));
+    assert_eq!(
+        us[1..us.len() - 1],
+        inner[1..inner.len() - 1],
+        "{us:?} against {inner:?}"
+    );
+    let bound = b.derivative_bounds(rounded).expect("a bound");
+    let general = b.derivative_bounds(exact).expect("a bound");
+    assert!(bound.x.is_finite() && bound.y.is_finite(), "{bound:?}");
+    assert!(
+        (bound - general).length() <= SLIVER_WIDTH_CHANGE * general.length(),
+        "{bound:?} against {general:?}"
+    );
+}
+
+#[test]
+fn the_box_of_a_cross_curve_holds_its_points() {
+    // A region of no width in u, the cross curve at u = 1, bounded like any other region.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.0,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    let region = Box2::new(Vec2::new(1.0, -1.5), Vec2::new(1.0, 0.0));
+    let bounds = b.bounding_box(region);
+    assert!(!bounds.is_empty(), "the box of a cross curve");
+    for k in 0..=10 {
+        let p = b.eval(1.0, -1.5 * f64::from(k) / 10.0);
+        assert!(bounds.distance_to(p) < SECTION_MATCH, "{p:?} in {bounds:?}");
+    }
+    assert!(
+        bounds.diagonal()
+            < b.bounding_box(Box2::new(Vec2::new(0.5, -1.5), Vec2::new(1.5, 0.0)))
+                .diagonal()
+    );
+}
+
+#[test]
+fn the_nearest_known_solution_is_that_of_a_walk_over_all() {
+    let at = |u: f64| SectionSolution {
+        u,
+        x: [0.0; 4],
+        rate: [0.0; 4],
+        ball: Vec3::ZERO,
+        ball_rate: Vec3::ZERO,
+        radius: 1.0,
+        radius_rate: 0.0,
+        radius_accel: 0.0,
+        contacts: [Vec3::ZERO; 2],
+        contact_rates: [Vec3::ZERO; 2],
+    };
+    // Negative and positive parameters, and places halfway between two, where both are equally near.
+    let us = [-4.0, -2.0, -1.0, -0.0, 0.5, 1.0, 3.0, 3.0 + 1e-12];
+    let known: BTreeMap<i64, SectionSolution> = us.iter().map(|&u| (total_order_key(u), at(u))).collect();
+    let by_bits: BTreeMap<u64, SectionSolution> = us.iter().map(|&u| (u.to_bits(), at(u))).collect();
+    for u in [-5.0, -3.0, -1.5, -0.5, -1e-9, 0.25, 0.75, 2.0, 3.0 + 5e-13, 3.5, 9.0] {
+        let walk = by_bits
+            .values()
+            .min_by(|a, b| (a.u - u).abs().total_cmp(&(b.u - u).abs()))
+            .expect("not empty");
+        assert_eq!(nearest_solution(&known, u).u.to_bits(), walk.u.to_bits(), "at {u}");
+    }
+}
+
+#[test]
+fn the_box_of_a_line_of_constant_v_holds_its_points() {
+    // A region of no width in v, the line along the blend at v = -0.5: bounded like any other region, also among
+    // the boxes of the span areas.
+    let b = growing();
+    let region = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(8.0, -0.5));
+    let bounds = b.bounding_box(region);
+    assert!(!bounds.is_empty(), "the box of a line of constant v");
+    let areas = b.span_boxes(region);
+    let (us, _) = b.spans(region);
+    assert_eq!(areas.len(), us.len() - 1);
+    for k in 0..=20 {
+        let p = b.eval(2.0 + 6.0 * f64::from(k) / 20.0, -0.5);
+        assert!(bounds.distance_to(p) < SECTION_MATCH, "{p:?} in {bounds:?}");
+        assert!(
+            areas.iter().any(|a| a.distance_to(p) < SECTION_MATCH),
+            "{p:?} in an area"
+        );
+    }
+}
+
+#[test]
+fn a_blend_started_at_a_known_cross_section_is_that_started_at_the_edge() {
+    // The rim of a cylinder rounded: started at the edge, and again at its cross section at either end of the
+    // range, solved there with the full radius, where the edge need not lie on the supports.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let (t0, t1) = (0.5, 2.0);
+    let left = BlendSupport::Surface(mantle.clone(), NormalSide::Negative);
+    let right = BlendSupport::Surface(top.clone(), NormalSide::Negative);
+    let section = circular(Law::Constant(1.0));
+    let blend =
+        |start| match BlendSurface::new(left.clone(), right.clone(), section.clone(), rim.clone(), t0, t1, start) {
+            Ok(b) => b.extended(t0, 2.6),
+            Err(e) => panic!("a cross section everywhere, got {e:?}"),
+        };
+    let edge = blend(BlendStart::Edge(seeds(&mantle, &top, &rim, t0)));
+    for u in [t0, t1] {
+        let known = edge.section_at(u).expect("a cross section");
+        let at = blend(BlendStart::Section(u, known.contacts.map(|c| c.uv)));
+        for w in [t0, 1.1, t1, 2.6] {
+            let (a, b) = (edge.section_at(w).expect("built"), at.section_at(w).expect("built"));
+            assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {w} from {u}");
+            for v in [-1.0, -0.5, 0.0] {
+                assert!(
+                    edge.eval(w, v).dist(at.eval(w, v)) < FIT_MATCH,
+                    "the surface at ({w}, {v}) from {u}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_blend_started_at_the_upper_end_of_a_long_range_is_that_started_at_the_lower_end() {
+    // The round of radius 1 along the rim of the hole of `round_and_hole`, started at its cross section at the
+    // upper end of a long range. The fit asks its places from the lower end on; a single march from the start
+    // reached them only by extrapolating the cross section across the whole range, Newton converged there to a
+    // ball that touches the cylinders elsewhere, and the fit failed. Marched down the spans of the edge first, the
+    // blend has the cross sections and the surface of the blend started at the lower end.
+    let (round, hole, edge) = round_and_hole();
+    let (t0, t1) = (0.0, 44.0);
+    let left = BlendSupport::Surface(round.clone(), NormalSide::Negative);
+    let right = BlendSupport::Surface(hole.clone(), NormalSide::Positive);
+    let blend = |start| match BlendSurface::new(
+        left.clone(),
+        right.clone(),
+        circular(Law::Constant(1.0)),
+        edge.clone(),
+        t0,
+        t1,
+        start,
+    ) {
+        Ok(b) => b,
+        Err(e) => panic!("a cross section everywhere, got {e:?}"),
+    };
+    let lower = blend(BlendStart::Edge(seeds(&round, &hole, &edge, t0)));
+    let known = lower.section_at(t1).expect("a cross section");
+    let upper = blend(BlendStart::Section(t1, known.contacts.map(|c| c.uv)));
+    for w in [t0, 5.0, 13.0, 22.0, 37.0, t1] {
+        let (a, b) = (lower.section_at(w).expect("built"), upper.section_at(w).expect("built"));
+        assert!(a.ball.dist(b.ball) < SECTION_MATCH, "the centre at {w}");
+        for v in [-1.0, -0.5, 0.0] {
+            assert!(
+                lower.eval(w, v).dist(upper.eval(w, v)) < FIT_MATCH,
+                "the surface at ({w}, {v})"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_rim_of_a_cylinder_gives_the_torus_of_the_folded_blend() {
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let g = compare_with_folded(
+        (&mantle, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        1.5,
+        &rim,
+        (0.0, 2.0 * PI),
+        &[0.0, 1.0, 3.0, 2.0 * PI, 7.0, -1.0],
+    );
+    let Surface::Blend(b) = &g.surface else {
+        unreachable!("compared above")
+    };
+    assert!(b.is_closed());
+    assert_eq!(b.periods(), (Some(2.0 * PI), Some(TAU)));
+    check_tangent_to_supports(b, &[0.5, 4.0]);
+}
+
+#[test]
+fn the_closed_rim_of_one_and_a_half_is_its_folded_blend() {
+    // The surface of the fixture of the next test, built and compared with its folded blend.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    compare_with_folded(
+        (&mantle, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        1.5,
+        &rim,
+        (0.0, 2.0 * PI),
+        &[0.0, 3.0],
+    );
+}
+
+#[test]
+fn the_contact_curves_around_a_closed_edge_are_periodic() {
+    // The procedural round of the rim of a cylinder over the whole turn: on the blend each contact curve winds
+    // once along u, the period of the blend surface, and closes there; on the mantle it winds with the turn, on
+    // the top it is closed. Over part of the turn the curves are clamped and do not repeat.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let g = compare_with_folded(
+        (&mantle, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        1.5,
+        &rim,
+        (0.0, 2.0 * PI),
+        &[0.0, 3.0],
+    );
+    let Surface::Blend(b) = &g.surface else {
+        unreachable!("compared above")
+    };
+    let period = 2.0 * PI;
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let c = g.contact(side, 0.0, period).expect("fits");
+        assert_eq!(c.curve.period(), Some(period), "closed in space");
+        assert_eq!(c.on_blend.repeat_shift(), Some(Vec2::new(period, 0.0)));
+        let shift = c.on_support.repeat_shift().expect("periodic on the support");
+        assert_eq!(c.on_support.repeat(), Some(period));
+        let support = b.support(side).surface();
+        for t in [0.0, 1.3, 4.0, 6.0] {
+            let p = c.curve.eval(t);
+            assert!(
+                c.curve.eval(t + period).dist(p) < 1e-12,
+                "the same point a period on at {t}"
+            );
+            assert!(((c.on_support.eval(t + period) - c.on_support.eval(t)) - shift).length() < 1e-12);
+            let on = c.on_support.eval(t + period);
+            assert!(
+                support.eval(on.x, on.y).dist(p) < FIT_MATCH,
+                "on the support a period on at {t}"
+            );
+        }
+        let part = g.contact(side, 0.0, 3.0).expect("fits");
+        assert_eq!(part.curve.period(), None);
+        assert_eq!(part.curve.repeat(), None);
+    }
+}
+
+#[test]
+fn a_torus_barely_off_its_axis_matches_the_folded_one() {
+    // The rim of a boss of radius 2 rounded with 1.9: the torus of the folded blend has the major radius 0.1, a
+    // twentieth of the radius off the sphere that a radius of 2 would give.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        2.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        2.0,
+    ));
+    compare_with_folded(
+        (&mantle, NormalSide::Negative),
+        (&top, NormalSide::Negative),
+        1.9,
+        &rim,
+        (0.0, 2.0 * PI),
+        &[0.0, 2.0],
+    );
+}
+
+#[test]
+fn a_radius_too_large_for_a_circle_has_no_section() {
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        2.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        2.0,
+    ));
+    let result = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(3.0)),
+        rim.clone(),
+        0.0,
+        2.0 * PI,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    );
+    assert_eq!(result.err(), Some(BlendSurfaceError::NoSection(0.0)));
+}
+
+/// The blend of the box edge with the radius growing linearly from 1 to 3 over the edge of length 10.
+pub(super) fn growing() -> BlendSurface {
+    let (front, top, edge) = box_parts();
+    let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    BlendSurface::new(
+        BlendSupport::Surface(front.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(law),
+        edge.clone(),
+        0.0,
+        10.0,
+        BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+    )
+    .expect("a growing radius fits")
+}
+
+/// The round of radius 1 of the rim of radius 5 of a cylinder over the first two radians, not folded: a fit of
+/// several knots in u.
+pub(super) fn rim_round() -> BlendSurface {
+    let (mantle, top, rim) = rim_parts();
+    BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.0,
+        2.0,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+/// The round of radius 1 of the rim of radius 5 of a cylinder over the whole turn: a closed edge, whose blend
+/// repeats in u with the period 2π.
+pub(super) fn closed_rim() -> BlendSurface {
+    let (mantle, top, rim) = rim_parts();
+    BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.0)),
+        rim.clone(),
+        0.0,
+        2.0 * PI,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+/// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
+pub(super) fn box_round() -> BlendSurface {
+    let (front, top, edge) = box_parts();
+    BlendSurface::new(
+        BlendSupport::Surface(front.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(2.0)),
+        edge.clone(),
+        0.0,
+        10.0,
+        BlendStart::Edge(seeds(&front, &top, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+/// How many fits and exact cross sections `f` makes, from the counters of the trace.
+fn solves_of<T>(f: impl FnOnce() -> T) -> (T, [u64; 2]) {
+    let (result, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+    let counters = record.expect("recorded").counters;
+    (
+        result,
+        [counters.get(Counter::Fits), counters.get(Counter::BlendSections)],
+    )
+}
+
+#[test]
+fn a_blend_surface_does_not_grow() {
+    let b = box_round();
+    // Its data end with the window, [t0, t1]: the domain says so, and asking for it builds nothing.
+    let (whole, solves) = solves_of(|| b.domain(Box2::unbounded()));
+    assert_eq!(solves, [0, 0]);
+    assert_eq!((whole.range.min.x, whole.range.max.x), (0.0, 10.0));
+    assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::EndOfData));
+    assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::EndOfData));
+    // Evaluations, boxes, cones and bounds up to the ends of the window build no cross section and fit nothing.
+    let region = Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 2.0));
+    let (_, solves) = solves_of(|| {
+        for u in [0.0, 3.3, 10.0] {
+            b.derivatives(u, 0.4, 3);
+        }
+        b.bounding_box(region);
+        b.normal_cone(region);
+        b.higher_derivative_bounds(region);
+        b.nearest(Vec3::new(5.0, 3.0, 9.0), region, LINEAR_RESOLUTION)
+    });
+    assert_eq!(solves, [0, 0]);
+    // The same surface fresh and after evaluations elsewhere has the same bits.
+    let wide = b.extended(-12.0, 22.0);
+    let fresh = box_round().extended(-12.0, 22.0);
+    let us = places_beyond();
+    let far_first: Vec<_> = us.iter().rev().map(|&u| wide.derivatives(u, 0.3, 2)).collect();
+    for (i, &u) in us.iter().enumerate() {
+        let d = fresh.derivatives(u, 0.3, 2);
+        let other = &far_first[us.len() - 1 - i];
+        for (p, q) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
+            assert_eq!(d.at(p, q), other.at(p, q), "at u = {u}, derivative ({p}, {q})");
+        }
+    }
+    // An extension that reaches out of the model space ends where the centre (u, 2, 8) leaves it, at u = ±5 · 10⁵,
+    // found by bisection within a step of 2⁻ᴷ of the chunk, K the halvings of the march.
+    let unbounded = b.extended(-1e6, 1e6);
+    let whole = unbounded.domain(Box2::unbounded());
+    assert_eq!(whole.limit(SurfaceSide::UMax), Some(DomainLimit::ModelExtent));
+    assert_eq!(whole.limit(SurfaceSide::UMin), Some(DomainLimit::ModelExtent));
+    let step = 1e6 / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+    for end in [whole.range.max.x, -whole.range.min.x] {
+        assert!(
+            end <= MODEL_EXTENT && end > MODEL_EXTENT - step,
+            "ends within a step of the bisection before the extent of the model, got {end}"
+        );
+    }
+}
+
+#[test]
+fn a_cross_section_beyond_the_window_is_marched_as_its_extension_fits_it() {
+    // Beyond an end of the window the exact cross section is marched from that end: the one the extension holds.
+    let b = growing();
+    let wide = b.extended(-2.0, 12.0);
+    for u in [-2.0, 11.0, 12.0] {
+        let (beyond, within) = (b.section_at(u).expect("marched"), wide.section_at(u).expect("fitted"));
+        assert!(beyond.ball.dist(within.ball) < SECTION_MATCH, "the centre at {u}");
+        for (p, q) in beyond.contacts.iter().zip(&within.contacts) {
+            assert!(p.position.dist(q.position) < SECTION_MATCH, "a contact point at {u}");
+        }
+    }
+    // Where the cross sections end, the radius 1 + u / 5 reaching 0 at u = −5, there is none.
+    assert!(b.section_at(-6.0).is_err());
+    let ended = b.extended(-6.0, 10.0);
+    assert_eq!(
+        ended.domain(Box2::unbounded()).limit(SurfaceSide::UMin),
+        Some(DomainLimit::NoSection)
+    );
+    assert_eq!(ended.section_at(-5.5).err(), Some(BlendSurfaceError::NoSection(-5.5)));
+}
+
+#[test]
+fn a_search_on_a_blend_surface_is_held_at_the_ends_of_its_data() {
+    let b = Surface::Blend(Arc::new(box_round()));
+    let wide = Box2::new(Vec2::new(-5.0, -1.0), Vec2::new(15.0, 2.0));
+    assert_eq!(
+        b.held_at_ends(wide),
+        Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 2.0))
+    );
+    // A window inside the data has no end, yet its search is bounded by the ends of the data.
+    let window = Box2::new(Vec2::new(2.0, -1.0), Vec2::new(8.0, 1.0));
+    let bounds = b.bounds_within(window);
+    assert_eq!((bounds.min.x, bounds.max.x), (0.0, 10.0));
+    assert_eq!(bounds, b.search_bounds(Vec2::new(5.0, 0.0)).intersection(&bounds));
+    // A closed edge repeats: nothing holds it.
+    let ring = Surface::Blend(Arc::new(closed_rim()));
+    assert_eq!(ring.held_at_ends(wide), wide);
+}
+
+#[test]
+#[should_panic(expected = "evaluated within its data")]
+fn evaluating_a_blend_surface_beyond_its_data_is_a_violated_precondition() {
+    // Extended to 12, the data end with their first chunk beyond the range, at 12.5.
+    box_round().extended(-2.0, 12.0).eval(12.6, 0.3);
+}
+
+/// The places of the curve on [`box_round`] that starts at the end u = 0 of its data running along it: u = 1 − cos
+/// t, v = 0.3 + 0.2·t over [0, 1], as the curve of a cliff edge on a blend whose data end where its edge ends and
+/// where the cliff meets the cross section there.
+fn along_the_end_of_the_data(t: f64) -> Vec2 {
+    Vec2::new(1.0 - pm_numerics::cos(t), 0.3 + 0.2 * t)
+}
+
+#[test]
+fn a_curve_fitted_into_the_parameter_plane_of_a_blend_from_the_end_of_its_data_stays_in_them() {
+    // The cubic fit through those places, unheld, starts 7.7·10⁻⁹ beyond u = 0, its first control point: the check
+    // of a sheet evaluated the blend at such a place. Held, every control point lies in the data, so the curve
+    // does, and it meets the accuracy measured on the held curve.
+    let s = Surface::Blend(Arc::new(box_round()));
+    let (lo, hi) = (0.0, 10.0);
+    let (pcurve, error) = s
+        .fit_pcurve(vec![0.0, 0.5, 1.0], None, |t| Ok(along_the_end_of_the_data(t)))
+        .expect("a smooth curve fits");
+    assert!(error <= pm_numerics::FIT_ACCURACY, "{error:e}");
+    let PCurve::Nurbs2(fitted) = &pcurve else {
+        panic!("a fit, got {pcurve:?}");
+    };
+    for p in fitted.points() {
+        assert!(p.x >= lo && p.x <= hi, "a control point beyond the data: {p:?}");
+    }
+    for k in 0..=64 {
+        let t = f64::from(k) / 64.0;
+        let (f, e) = (pcurve.eval(t), along_the_end_of_the_data(t));
+        assert!(f.x >= lo, "at {t} beyond the data: {f:?}");
+        assert!(
+            s.eval(f.x, f.y).dist(s.eval(e.x, e.y)) <= error + FIT_TRUE_ACCURACY,
+            "at {t}"
+        );
+    }
+}
+
+#[test]
+fn evaluating_a_blend_surface_within_the_resolution_of_its_window_is_at_its_end() {
+    let b = box_round();
+    let beside = 10.0 + parameter_resolution_at(10.0) / 2.0;
+    assert_eq!(b.eval(beside, 0.3), b.eval(10.0, 0.3));
+}
+
+/// Whether the plane of the cross section at u is tilted against the plane perpendicular to the edge.
+fn tilted(b: &BlendSurface, u: f64) -> bool {
+    let c = b.section_at(u).expect("a cross section");
+    c.x.cross(c.y).normalized().expect("a circle").cross(Vec3::X).length() > 1e-3
+}
+
+#[test]
+fn a_growing_radius_tilts_the_cross_section_and_keeps_the_contact() {
+    // Between two perpendicular planes the ball of radius r(u) = 1 + u / 5 has its centre at (u, r, 10 − r);
+    // the cross section is the circle in which neighbouring balls meet, tilted against the edge, and the contact
+    // points lie on it, on the planes, at distance r from the centre.
+    let b = growing().extended(0.0, 12.0);
+    for u in [0.0, 2.5, 7.0, 10.0, 12.0] {
+        let r = 1.0 + u / 5.0;
+        let c = b.section_at(u).expect("a cross section");
+        assert!(c.ball.dist(Vec3::new(u, r, 10.0 - r)) < 1e-9, "the centre at {u}");
+        for p in c.contacts {
+            assert!(
+                (p.position.dist(c.ball) - r).abs() < 1e-9,
+                "the contact at distance r at {u}"
+            );
+            let on_circle = p.position - c.centre;
+            assert!(
+                (on_circle.length() - c.x.length()).abs() < 1e-9,
+                "the contact on the circle at {u}"
+            );
+        }
+        assert!(c.x.dot(c.y).abs() < 1e-9 && (c.x.length() - c.y.length()).abs() < 1e-12);
+        assert!(
+            c.x.length() < r,
+            "the circle of a growing radius is smaller than the ball at {u}"
+        );
+    }
+    assert!(tilted(&b, 5.0));
+    check_tangent_to_supports(&b, &[1.0, 5.0, 9.0]);
+}
+
+#[test]
+fn the_contact_curves_lie_on_the_blend_and_on_the_supports() {
+    let b = growing();
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let (on_blend, on_support, deviation) = b.contact_pcurves(side, 0.0, 10.0).expect("fits");
+        assert!(deviation <= 2.0 * pm_numerics::FIT_ACCURACY);
+        let s = b.support(side).surface();
+        for k in 0..=10 {
+            let u = k as f64;
+            let exact = b.contact(u, side).expect("a contact").position;
+            let p = on_blend.eval(u);
+            let q = on_support.eval(u);
+            assert!(b.eval(p.x, p.y).dist(exact) < FIT_MATCH, "on the blend at {u}");
+            assert!(s.eval(q.x, q.y).dist(exact) < FIT_MATCH, "on the support at {u}");
+        }
+    }
+}
+
+fn newton_solves(f: &dyn Fn()) -> u64 {
+    let ((), record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, f);
+    record.expect("recorded").counters.get(Counter::NewtonSolves)
+}
+
+#[test]
+fn both_exact_contact_curves_solve_each_exact_contact_point_once() {
+    // The fit on the support alone solves an exact cross section per place; both curves together, whose fits ask
+    // at the same places here, solve no more, though the deviation on the blend measures at them again.
+    let b = growing().extended(-2.0, 12.0);
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let s = b.support(side).surface();
+        let alone = newton_solves(&|| {
+            Nurbs::fit(
+                b.knots(-2.0, 12.0),
+                |u| b.contact(u, side).map(|c| c.uv).map_err(|_| SolveError::NotConverged),
+                |_, f: Vec2, e: Vec2| s.eval(f.x, f.y).dist(s.eval(e.x, e.y)),
+            )
+            .expect("fits");
+        });
+        let both = newton_solves(&|| {
+            b.exact_contact_pcurves(side, -2.0, 12.0, |u| b.contact(u, side))
+                .expect("fits");
+        });
+        assert_eq!(both, alone, "{side:?}");
+    }
+}
+
+#[test]
+fn the_carried_contact_curves_solve_no_cross_section() {
+    let b = growing().extended(-2.0, 12.0);
+    for side in [SupportSide::Left, SupportSide::Right] {
+        b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+        assert!(
+            b.carried_error(side, -2.0, 12.0) <= pm_numerics::FIT_ACCURACY,
+            "{side:?}"
+        );
+        let solves = newton_solves(&|| {
+            b.contact_pcurves(side, -2.0, 12.0).expect("fits");
+        });
+        assert_eq!(solves, 0, "{side:?}");
+    }
+}
+
+#[test]
+fn the_carried_contact_curves_are_the_exact_ones_within_their_deviation() {
+    // The special case, the curves through the contact points the fit of the cross sections carries, against the
+    // general one through the exact contact points: on a growing radius, the rim of a hole and a box edge, over the
+    // edge and beyond it, and closed around the rim of a cylinder; both against the exact contact points.
+    let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, 3.0), Vec3::Z, Vec3::X).expect("frame"),
+        5.0,
+    ));
+    let closed = BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(top.clone(), NormalSide::Negative),
+        circular(Law::Constant(1.5)),
+        rim.clone(),
+        0.0,
+        2.0 * PI,
+        BlendStart::Edge(seeds(&mantle, &top, &rim, 0.0)),
+    )
+    .expect("a section everywhere");
+    let cases = [
+        (growing().extended(-2.0, 12.0), -2.0, 12.0),
+        (growing(), 1.0, 4.0),
+        (rim_round(), 0.0, 2.0),
+        (rim_round().extended(-0.5, 2.5), -0.5, 2.5),
+        (box_round().extended(-3.0, 13.0), -3.0, 13.0),
+        (closed, 0.0, 2.0 * PI),
+    ];
+    for (b, u0, u1) in &cases {
+        let (u0, u1) = (*u0, *u1);
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let s = b.support(side).surface();
+            let (carried_blend, carried_support, carried) = b
+                .carried_contact_pcurves(side, u0, u1, b.carried_error(side, u0, u1))
+                .expect("fits");
+            let (exact_blend, exact_support, exact) = b
+                .exact_contact_pcurves(side, u0, u1, |u| b.contact(u, side))
+                .expect("fits");
+            assert!(
+                carried <= 2.0 * pm_numerics::FIT_ACCURACY,
+                "{side:?} over [{u0}, {u1}]: {carried}"
+            );
+            for k in 0..=40 {
+                let u = u0 + (u1 - u0) * k as f64 / 40.0;
+                let at = |c: &PCurve, on_blend: bool| {
+                    let p = c.eval(u);
+                    if on_blend { b.eval(p.x, p.y) } else { s.eval(p.x, p.y) }
+                };
+                let point = b.contact(u, side).expect("a contact").position;
+                for (c, e, on_blend) in [
+                    (&carried_blend, &exact_blend, true),
+                    (&carried_support, &exact_support, false),
+                ] {
+                    let (pc, pe) = (at(c, on_blend), at(e, on_blend));
+                    assert!(pc.dist(pe) <= carried + exact + FIT_MATCH, "{side:?} at {u}");
+                    assert!(pc.dist(point) <= carried + FIT_MATCH, "{side:?} carried at {u}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_circle_at_u_is_the_line_of_constant_u_and_its_nearest_place_that_of_a_dense_walk() {
+    // Placed by a motion and a mirror, inside the range and beyond it: the circle gives the points of the surface,
+    // and its nearest place to a point is where the distance along a dense walk around it is least.
+    let b = growing().extended(-2.0, 13.0);
+    for surface in [
+        Surface::Blend(Arc::new(b.clone())),
+        b.transformed(&motion()),
+        b.transformed(&reflection()),
+    ] {
+        let Surface::Blend(s) = &surface else {
+            unreachable!("transformed blends stay blends")
+        };
+        for u in [0.0, 3.7, 10.0, 13.0, -2.0] {
+            let circle = s.circle(u);
+            for v in [-3.0, -0.4, 0.0, 1.2, 2.9] {
+                assert!(circle.at(v).dist(s.eval(u, v)) < 1e-12, "the point at ({u}, {v})");
+            }
+            let on = s.eval(u, 0.7);
+            for offset in [Vec3::ZERO, Vec3::new(0.0, 4.0, -1.5), Vec3::new(1.0, -2.0, 5.0)] {
+                let p = on + offset;
+                let nearest = circle.nearest_place(p);
+                let walk = 4000;
+                let least = (0..walk)
+                    .map(|k| p.dist(circle.at(TAU * k as f64 / walk as f64)))
+                    .fold(f64::INFINITY, f64::min);
+                assert!(p.dist(circle.at(nearest)) <= least + 1e-9, "{p:?} at {u}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_area_density_is_the_norm_of_the_area_vector_and_turns_negative_behind_a_fold() {
+    // The band of r = 20 on two tubes of 7.25 passes through a fold of its shoulder at the middle of its edge: the
+    // path of the centre has the radius 19.27 there.
+    let b = tubes_in_a_t(7.25, 20.0);
+    let range = b
+        .domain(Box2::new(
+            Vec2::new(b.definition().t0(), -PI),
+            Vec2::new(b.definition().t1(), PI),
+        ))
+        .range;
+    let mut behind = 0;
+    for i in 1..40 {
+        let u = range.min.x + (range.max.x - range.min.x) * f64::from(i) / 40.0;
+        for j in 0..64 {
+            let v = -PI + TAU * f64::from(j) / 64.0;
+            let d = b.derivatives(u, v, 1);
+            let norm = d.at(1, 0).cross(d.at(0, 1)).length();
+            let density = b.area_density(u, v);
+            // The general case: the norm of S_u × S_v, up to the sign on one side of the fold.
+            assert!(
+                (density.abs() - norm).abs() <= 1e-6 * (1.0 + norm),
+                "{density} {norm} at ({u}, {v})"
+            );
+            behind += usize::from(density < -1e-6);
+        }
+    }
+    assert!(behind > 0, "the surface folds");
+    // On a surface without a fold it is the norm itself, also through a mirror, which keeps the area.
+    let regular = growing();
+    let d = regular.derivatives(3.3, 0.4, 1);
+    let norm = d.at(1, 0).cross(d.at(0, 1)).length();
+    assert!((regular.area_density(3.3, 0.4) - norm).abs() <= 1e-9 * norm);
+    let Surface::Blend(mirrored) = regular.transformed(&reflection()) else {
+        panic!("a blend stays a blend");
+    };
+    assert!((mirrored.area_density(3.3, 0.4) - norm).abs() <= 1e-9 * norm);
+}
+
+#[test]
+fn derivatives_bounds_and_transform_hold_for_the_fit() {
+    let b = growing().extended(-2.0, 12.0);
+    check_surface_derivatives(&b, 3.3, 0.4);
+    check_surface_derivatives(&b, 11.0, -1.0);
+    check_surface_bounds(&b, Box2::new(Vec2::new(-2.0, -1.0), Vec2::new(12.0, 2.5)));
+    check_surface_bounds(&b, Box2::new(Vec2::new(4.0, 0.0), Vec2::new(4.5, 0.3)));
+    check_surface_transform(&b, &motion(), 2.0, 0.5);
+    check_surface_transform(&b, &reflection(), 8.0, -0.5);
+}
+
+#[test]
+fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
+    // The definition decides equality and hash: the extension holds more chunks and a wider range of data, and is
+    // the same surface; another placement of the same definition is another surface.
+    let b = box_round();
+    let (t0, t1) = b.range();
+    let extended = b.extended(t0 - (t1 - t0), t1 + (t1 - t0));
+    assert_ne!(extended.data_range(), b.data_range());
+    assert!(extended.data().chunks().len() > b.data().chunks().len());
+    assert!(extended == b);
+    assert_eq!(StableHasher::hash_bits(&extended), StableHasher::hash_bits(&b));
+    let Surface::Blend(moved) = b.transformed(&Transform::from_translation(Vec3::X)) else {
+        panic!("a blend surface stays one when it is moved");
+    };
+    assert!(*moved != b);
+    assert_ne!(StableHasher::hash_bits(moved.as_ref()), StableHasher::hash_bits(&b));
+}
+
+#[test]
+fn a_wider_window_keeps_the_bits_of_the_narrower() {
+    // Over [t0, t1] and over twice as wide a window, fresh and extended from the narrower one: the same bits over
+    // the narrower window, and beyond it the chunks join C2 (see the test of the joins).
+    for b in [box_round(), growing()] {
+        let (t0, t1) = b.range();
+        let half = (t1 - t0) / 2.0;
+        let wide = b.extended(t0 - half, t1 + half);
+        let narrow = b.extended(t0 - half / 2.0, t1 + half / 2.0);
+        let wider = narrow.extended(t0 - half, t1 + half);
+        for k in 0..=64 {
+            let u = t0 + (t1 - t0) * f64::from(k) / 64.0;
+            for v in [-1.0, 0.0, 0.7] {
+                assert_eq!(wide.derivatives(u, v, 2), b.derivatives(u, v, 2), "at ({u}, {v})");
+            }
+        }
+        let (lo, hi) = narrow.data_range();
+        for k in 0..=64 {
+            let u = lo + (hi - lo) * f64::from(k) / 64.0;
+            assert_eq!(wider.derivatives(u, 0.3, 2), narrow.derivatives(u, 0.3, 2), "at {u}");
+        }
+        // A surface and its extensions are one surface, with data over more or less of it.
+        assert_eq!(wider, narrow, "an extension is the same surface");
+        assert_eq!(wider, b, "and so is the surface over [t0, t1] alone");
+    }
+    let d = growing()
+        .extended(-30.0, 30.0)
+        .domain(Box2::new(Vec2::new(-30.0, -1.0), Vec2::new(30.0, 1.0)));
+    // The radius 1 + u / 5 reaches 0 at u = −5: before it there is no cross section.
+    assert_eq!(d.limit(SurfaceSide::UMin), Some(DomainLimit::NoSection));
+    assert!(
+        d.range.min.x > -5.0 && d.range.min.x < -4.0,
+        "ends near the radius 0, got {:?}",
+        d.range
+    );
+    assert_eq!(d.limit(SurfaceSide::UMax), None);
+}
+
+#[test]
+fn the_data_of_an_extension_follow_from_the_window_alone_whatever_was_extended_before() {
+    // The round of a box edge over [0, 10]: its chunks end 2.5, 7.5 and 17.5 beyond each end of the range.
+    let b = box_round();
+    // The data hold the whole chunks up to the first that holds the end of the window, not the window alone.
+    for ((w0, w1), data) in [
+        ((0.0, 10.0), (0.0, 10.0)),
+        ((-1.0, 10.0), (-2.5, 10.0)),
+        ((-2.5, 12.5), (-2.5, 12.5)),
+        ((-3.0, 14.0), (-7.5, 17.5)),
+        ((0.0, 18.0), (0.0, 27.5)),
+    ] {
+        assert_eq!(b.extended(w0, w1).data_range(), data, "the window [{w0}, {w1}]");
+    }
+    // Extended in steps, in either order of the sides, or at once: the same chunks, bit for bit.
+    let at_once = b.extended(-3.0, 14.0);
+    let in_steps = b.extended(-1.0, 11.0).extended(-1.0, 14.0).extended(-3.0, 12.0);
+    assert_eq!(in_steps.data_range(), at_once.data_range());
+    let ranges = |s: &BlendSurface| s.data().chunks().iter().map(|c| (c.lo(), c.hi())).collect::<Vec<_>>();
+    assert_eq!(ranges(&in_steps), ranges(&at_once));
+    let (lo, hi) = at_once.data_range();
+    for k in 0..=200 {
+        let u = lo + (hi - lo) * f64::from(k) / 200.0;
+        assert_eq!(
+            in_steps.derivatives(u, 0.3, 2),
+            at_once.derivatives(u, 0.3, 2),
+            "at {u}"
+        );
+    }
+    // A window within the data asks nothing: the same data, not a copy of them.
+    let again = at_once.extended(-5.0, 15.0);
+    assert!(std::ptr::eq(again.data().chunks(), at_once.data().chunks()));
+    // An end at which the cross sections end stays where it is: the radius 1 + u / 5 of the growing round reaches 0
+    // at u = −5, in its second chunk before the range.
+    let ended = growing().extended(-30.0, 10.0);
+    assert_eq!(ended.data().ends()[0], Some(DomainLimit::NoSection));
+    assert_eq!(ended.extended(-60.0, 10.0).data_range(), ended.data_range());
+}
+
+/// Places in u from t0 − 12 to t1 + 22 of a blend over [0, 10]: in the core and beyond each end.
+fn places_beyond() -> Vec<f64> {
+    vec![
+        -12.0, -7.5, -2.5, -0.3, -0.01, 0.0, 0.01, 5.0, 9.99, 10.0, 10.01, 10.3, 12.5, 17.0, 17.5, 22.0,
+    ]
+}
+
+/// How far the value and the first two derivatives of two chunks may differ at their common boundary: the outer
+/// chunk takes them at its first node, and its piece there evaluates them back from its power form, which rounds a
+/// few ulps of the largest coordinate, divided by the square of the first span for the second derivative.
+const JOIN_ROUNDING: f64 = 1e-9;
+
+#[test]
+fn the_fit_is_c2_at_every_boundary_of_its_chunks() {
+    // The growing radius tilts the cross sections, so that all three curves M, X, Y bend; behind t0 the chunks
+    // run up to where the radius ends, at u = −5 in the second of them. Extended in three steps, so that chunks
+    // join chunks as well as the core.
+    let b = growing().extended(-1.0, 12.0).extended(-3.0, 17.0).extended(-1e3, 1e3);
+    assert!(
+        b.data().core() == 2 && b.data().chunks().len() - b.data().core() > 3,
+        "two chunks behind the core and more than three ahead of it"
+    );
+    for (k, pair) in b.data().chunks().windows(2).enumerate() {
+        let (inner, outer) = (&pair[0], &pair[1]);
+        let at = inner.hi();
+        assert_eq!(at, outer.lo(), "chunk {k} joins the next one");
+        let (d0, d1) = (
+            inner.spline().derivatives_at(at, 2),
+            outer.spline().derivatives_at(at, 2),
+        );
+        for i in 0..=2 {
+            let (p, q) = (d0[i], d1[i]);
+            let scale = 1.0 + p.dot(p).max(q.dot(q));
+            assert!(
+                (p - q).dot(p - q) <= JOIN_ROUNDING * JOIN_ROUNDING * scale,
+                "derivative {i} at the boundary {at} of chunk {k}: {p:?} against {q:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_extension_is_the_exact_surface_within_the_fit() {
+    // The fit beyond the edge against the exact cross sections there, in every chunk up to t1 + 22 and down to
+    // where the radius of the growing blend ends at u = −5.
+    for b in [box_round(), growing()] {
+        let b = b.extended(-12.0, 22.0);
+        let (lo, _) = b.data_range();
+        for u in places_beyond().into_iter().filter(|&u| u > lo) {
+            for v in [-1.0, 0.0, 0.7] {
+                let exact = b.exact(u, v).expect("a cross section within the domain");
+                assert!(
+                    b.eval(u, v).dist(exact) <= FIT_MATCH,
+                    "at ({u}, {v}): {:?} against {exact:?}",
+                    b.eval(u, v)
+                );
+            }
+        }
+    }
+}
+
+/// The round of radius 1 inside a cylinder of radius 5 about z, above the plane z = 0, along the line y = 5 in
+/// that plane, which touches the cylinder at the origin, over [0, 1]: the centre runs on the circle of radius 4 at
+/// height 1, at x = u in the plane of the cross section, and folds at u = ±4, where that plane leaves the circle.
+pub(super) fn folding() -> BlendSurface {
+    let (mantle, _, _) = rim_parts();
+    let floor = plane(Vec3::ZERO, Vec3::Z);
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X));
+    BlendSurface::new(
+        BlendSupport::Surface(mantle.clone(), NormalSide::Negative),
+        BlendSupport::Surface(floor.clone(), NormalSide::Positive),
+        circular(Law::Constant(1.0)),
+        edge.clone(),
+        0.0,
+        1.0,
+        BlendStart::Edge(seeds(&mantle, &floor, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+#[test]
+fn a_chunk_whose_fit_fails_at_a_fold_ends_before_it() {
+    // Ahead the cross sections reach the fold at u = 4; the centre y = √(16 − u²) has unbounded derivatives there,
+    // and the fit up to the fold fails. The chunk from t1 = 1 ends at the first end moved back from the last cross
+    // section by 2⁻ᵈ of the chunk at which the fit converges, with the end Singular.
+    // A chunk over [2.75, 4.75] marches up to the cross section at the fold itself, where the centre stands still
+    // across the edge, and its fit up to there fails.
+    let window = |b: BlendSurface| b.extended(0.0, 2.75).extended(0.0, 4.75);
+    let b = window(folding());
+    let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Singular));
+    let (inner, fold) = (2.75, 4.0);
+    let ends: Vec<f64> = (1..=BLEND_MARCH_HALVINGS)
+        .map(|depth| fold + (inner - fold) / f64::from(1u32 << depth))
+        .collect();
+    let end = d.range.max.x;
+    assert!(ends.contains(&end), "an end of the halvings, got {end}");
+    assert!(
+        b.section_at(end).is_ok() && b.section_at(fold - (fold - end) / 2.0).is_err(),
+        "no cross section beyond the data"
+    );
+    // Within the shortened chunk the fit is the exact surface; fitted again for the same window, the same bits.
+    for u in [inner, (inner + end) / 2.0, end] {
+        let exact = b.exact(u, 0.4).expect("a cross section");
+        assert!(b.eval(u, 0.4).dist(exact) <= FIT_MATCH, "at {u}");
+    }
+    let again = window(folding());
+    assert_eq!(again.eval(end, 0.4), b.eval(end, 0.4));
+    assert_eq!(again.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0))), d);
+}
+
+/// The meridian in which the plane y = 0 cuts the sphere of `radius` about the z axis of `frame`, an axis in that
+/// plane, from `p` on both: the half circle from pole to pole, along Y × the normal of the sphere at `p`, with the
+/// arc length from `p` as its parameter, ending at the poles as a branch of their intersection does. The plane, the
+/// sphere, the curve and its curve on the plane.
+fn meridian(frame: Frame, radius: f64, p: Vec3) -> (Surface, Surface, Curve, PCurve) {
+    let plane = plane(Vec3::ZERO, Vec3::Y);
+    let sphere = Surface::Sphere(Sphere::new(frame, radius));
+    let out = ((p - frame.origin()) * (1.0 / radius))
+        .normalized()
+        .expect("p lies on the sphere");
+    let along = Vec3::Y.cross(out);
+    let exact = |t: f64| -> Result<Vec3, SolveError> {
+        let (sin, cos) = sin_cos(t / radius);
+        Ok(frame.origin() + (out * cos + along * sin) * radius)
+    };
+    let quarter = radius * std::f64::consts::FRAC_PI_2;
+    let breaks: Vec<f64> = (0..=MERIDIAN_BREAKS)
+        .map(|k| -quarter + 2.0 * quarter * k as f64 / MERIDIAN_BREAKS as f64)
+        .collect();
+    let (curve, _) =
+        NurbsCurve::fit(breaks.clone(), exact, |_, fitted, exact| fitted.dist(exact)).expect("a circle fits");
+    let on_plane = |t: f64| -> Result<Vec2, SolveError> { Ok(plane.uv_of(exact(t)?, Vec2::ZERO).expect("a plane")) };
+    let (pcurve, _) = NurbsCurve2::fit(breaks, on_plane, |t, fitted, _| {
+        plane.eval(fitted.x, fitted.y).dist(exact(t).expect("in closed form"))
+    })
+    .expect("a circle fits");
+    let ends = [DomainLimit::Pole; 2];
+    (
+        plane,
+        sphere,
+        Curve::Nurbs(Arc::new(curve.bounded(ends))),
+        PCurve::Nurbs2(Arc::new(pcurve.bounded(ends))),
+    )
+}
+
+/// The breaks the fit of a meridian starts from ([`meridian`]).
+const MERIDIAN_BREAKS: usize = 8;
+
+/// The round of radius 1/2 over [0, 1] between the plane y = 0 and a sphere of radius 3 about z along the meridian
+/// in which they cut, from the equator on the x axis; with its edge, the meridian.
+fn meridian_round() -> (BlendSurface, Curve) {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let (plane, sphere, edge, _) = meridian(frame, 3.0, Vec3::new(3.0, 0.0, 0.0));
+    let b = BlendSurface::new(
+        BlendSupport::Surface(sphere.clone(), NormalSide::Positive),
+        BlendSupport::Surface(plane.clone(), NormalSide::Positive),
+        circular(Law::Constant(0.5)),
+        edge.clone(),
+        0.0,
+        1.0,
+        BlendStart::Edge(seeds(&sphere, &plane, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere");
+    (b, edge)
+}
+
+#[test]
+fn there_is_no_cross_section_where_the_edge_is_not_defined() {
+    // The edge of the round, the meridian, ends at the pole of the sphere a quarter circle from the equator; the
+    // exact cross section holds the point of the edge, so beyond the pole there is none, and the edge is not
+    // asked there. Within its range the same question finds the cross section.
+    let (b, edge) = meridian_round();
+    let end = edge
+        .domain(f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("the seed lies on the edge")
+        .hi();
+    assert!(b.section_at(0.5).is_ok());
+    for u in [end + 0.25, end + 100.0] {
+        assert_eq!(b.section_at(u).err(), Some(BlendSurfaceError::NoSection(u)), "at {u}");
+    }
+}
+
+#[test]
+fn a_ball_on_a_curve_that_ends_stays_within_its_reach() {
+    // A ball of radius 3 on the plane z = 0 rolls along the meridian in which the plane y = 0 cuts the sphere of
+    // radius 30 about the x axis through (0, 0, 31): the curve passes 1 above the plane at x = 0, as the line of
+    // the ball on a line does, rises towards the poles at x = ±30 and ends there. Newton keeps the contact point
+    // within the reach of the curve, so a cross section asked far beyond the pole is none, and the extension of
+    // the surface ends before the pole, instead of evaluating the curve beyond its end.
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 31.0), Vec3::X, Vec3::Z).expect("a frame");
+    let (side, _, curve, pcurve) = meridian(frame, 30.0, Vec3::new(0.0, 0.0, 1.0));
+    let reach = curve
+        .domain(f64::NEG_INFINITY, f64::INFINITY)
+        .range
+        .expect("the seed lies on the curve");
+    // A window far beyond the poles: the reach ends where the curve does.
+    let cliff = CurveSupport::new(curve, side, pcurve, -1.0..1.0);
+    assert_eq!(cliff.reach(), reach);
+    assert!(reach.lo().is_finite() && reach.hi().is_finite(), "{reach:?}");
+    let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+    let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
+    let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
+    let blend = BlendSurface::new(
+        BlendSupport::Surface(floor, NormalSide::Positive),
+        BlendSupport::Curve(Arc::new(cliff)),
+        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X)),
+        0.0,
+        5.0,
+        BlendStart::Section(0.0, seeds),
+    )
+    .expect("a blend");
+    let (lower, upper) = Build::of_surface(&blend).bounds(&[0.0, centre.y, 0.0, 0.0]);
+    assert_eq!((lower[2], upper[2]), (reach.lo(), reach.hi()));
+    assert_eq!((lower[3], upper[3]), (f64::NEG_INFINITY, f64::INFINITY));
+    assert!(blend.section_at(2.5).is_ok());
+    let blend = blend.extended(-100.0, 100.0);
+    assert_eq!(blend.section_at(100.0).err(), Some(BlendSurfaceError::NoSection(100.0)));
+    let d = blend.domain(Box2::new(Vec2::new(-100.0, -1.0), Vec2::new(100.0, 1.0)));
+    assert!(d.range.max.x < 30.0 && d.range.min.x > -30.0, "{d:?}");
+}
+
+#[test]
+fn the_extension_ends_where_the_edge_ends() {
+    // The round of radius 1/2 between the plane y = 0 and a sphere of radius 3 along the meridian in which they
+    // cut, an intersection curve that ends at the poles of the sphere, a quarter circle from the equator. The
+    // blend over [0, 1], extended to a window up to 10, reaches ahead to the end of the edge at the pole, 3π/2 − 1
+    // beyond t1, in the fourth chunk of the extension, which reaches (2⁴ − 1) / 4 beyond.
+    let (b, edge) = meridian_round();
+    let b = b.extended(0.0, 10.0);
+    let ends = edge.domain(f64::NEG_INFINITY, f64::INFINITY);
+    assert_eq!(ends.end, Some(DomainLimit::Pole));
+    let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Pole));
+    let end = ends.range.expect("the seed lies on the edge").hi();
+    assert_eq!(d.range.max.x, end);
+    assert_eq!(b.data().chunks().len(), 5, "the core and four chunks ahead");
+}
+
+#[test]
+fn the_nearest_place_on_an_arc_is_that_of_a_dense_walk_over_it() {
+    // On the whole circle and on arcs that hold the nearest place, miss it, or wrap past a turn: the place is on
+    // the arc, free exactly where the nearest place of the circle lies on it, and no point of the walk is nearer.
+    let b = growing();
+    let circle = b.circle(3.7);
+    let on = b.eval(3.7, 0.7);
+    for offset in [Vec3::ZERO, Vec3::new(0.0, 4.0, -1.5), Vec3::new(1.0, -2.0, 5.0)] {
+        let p = on + offset;
+        let nearest = circle.nearest_place(p);
+        for (v0, v1) in [(-PI, PI), (-0.5, 1.5), (1.0, 2.5), (-3.0, -1.0), (2.0, 9.0)] {
+            let (v, free) = circle.nearest_in(p, v0, v1);
+            assert!(v0 <= v && v <= v1, "{v} on [{v0}, {v1}]");
+            assert_eq!(free, representative_in(nearest, v0, v1, Some(TAU)).is_some());
+            let walk = 20_000;
+            let least = (0..=walk)
+                .map(|k| p.dist(circle.at(v0 + (v1 - v0) * k as f64 / walk as f64)))
+                .fold(f64::INFINITY, f64::min);
+            assert!(p.dist(circle.at(v)) <= least + 1e-9, "{p:?} on [{v0}, {v1}]");
+        }
+    }
+}
+
+#[test]
+fn the_line_of_constant_u_is_the_circle_of_the_cross_section_within_the_fit() {
+    // Inside the range and beyond it, placed by a motion and a mirror: the circle runs on the surface with its
+    // parameter v, within the accuracy of the fit, whose X and Y are perpendicular and equally long only within it.
+    let b = growing().extended(-2.0, 13.0);
+    for surface in [
+        Surface::Blend(Arc::new(b.clone())),
+        b.transformed(&motion()),
+        b.transformed(&reflection()),
+    ] {
+        for u in [0.0, 3.7, 10.0, 13.0, -2.0] {
+            let Some(Curve::Circle(circle)) = surface.parameter_line(ParameterAxis::V, u) else {
+                panic!("the cross section at {u} is a circle");
+            };
+            let mut deviation: f64 = 0.0;
+            for k in 0..=64 {
+                let v = -PI + TAU * k as f64 / 64.0;
+                deviation = deviation.max(circle.eval(v).dist(surface.eval(u, v)));
+            }
+            assert!(deviation <= pm_numerics::FIT_ACCURACY, "{deviation} at {u}");
+        }
+        assert!(matches!(
+            surface.parameter_line(ParameterAxis::U, 0.3),
+            Some(Curve::Surface(_))
+        ));
+    }
+}
+
+/// The exact solution at u, solved from the fitted contact points as [`BlendSurface::section_at`] solves it.
+fn solution_at(b: &BlendSurface, u: f64) -> SectionSolution {
+    let f = b.fitted_point(u);
+    Build::of_surface(b)
+        .solve(u, [f.left.x, f.left.y, f.right.x, f.right.y])
+        .expect("a cross section")
+}
+
+/// The step of the central differences against which the derivatives in closed form are checked: small enough that
+/// the error of the difference, h² times the third derivative, lies far below the tolerance of the check, large
+/// enough that the rounding of Newton's target (10⁻⁸ mm) over 2h stays below it.
+const DIFFERENCE_STEP: f64 = 1e-4;
+
+/// How far a derivative in closed form may lie from the central difference, relative to its size and 1: the error
+/// of the difference, h² · f‴ / 6, and the rounding of the solutions over 2h.
+const DIFFERENCE_MATCH: f64 = 1e-5;
+
+#[test]
+fn the_second_derivatives_of_a_support_are_the_differences_of_its_first() {
+    // A torus and a cylinder, where the normal turns in both directions or in one.
+    let torus = Surface::Torus(Torus::new(
+        Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.0, 0.6, 0.8), Vec3::X).expect("a frame"),
+        7.0,
+        2.5,
+    ));
+    let cylinder = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        5.0,
+    ));
+    let h = DIFFERENCE_STEP;
+    for (surface, (u, v)) in [(&torus, (0.7, -1.2)), (&torus, (2.9, 0.4)), (&cylinder, (1.1, 3.0))] {
+        let (p, bend) = SupportPoint::bent(surface, u, v).expect("no pole");
+        let at = |u: f64, v: f64| SupportPoint::at(surface, u, v).expect("no pole");
+        let (pu0, pu1, pv0, pv1) = (at(u - h, v), at(u + h, v), at(u, v - h), at(u, v + h));
+        let near = |a: Vec3, b: Vec3| (a - b).length() <= DIFFERENCE_MATCH * (1.0 + b.length());
+        let d = |a: Vec3, b: Vec3| (b - a) * (1.0 / (2.0 * h));
+        assert!(near(bend.nuu, d(pu0.nu, pu1.nu)), "n_uu at ({u}, {v})");
+        assert!(near(bend.nuv, d(pv0.nu, pv1.nu)), "n_uv at ({u}, {v})");
+        assert!(near(bend.nuv, d(pu0.nv, pu1.nv)), "n_vu at ({u}, {v})");
+        assert!(near(bend.nvv, d(pv0.nv, pv1.nv)), "n_vv at ({u}, {v})");
+        assert!(near(bend.suu, d(pu0.su, pu1.su)) && near(bend.svv, d(pv0.sv, pv1.sv)));
+        assert!(near(bend.suv, d(pu0.sv, pu1.sv)));
+        assert!(near(p.nu, d(pu0.normal, pu1.normal)) && near(p.nv, d(pv0.normal, pv1.normal)));
+    }
+}
+
+/// The blends of [`moving_blends_of`] as the build makes them, for the tests of the build: its cross sections, its
+/// fit and the contact points the fit carries.
+fn built_moving_blends() -> Vec<(BlendSurface, Vec<f64>)> {
+    moving_blends_of([box_round(), rim_round(), growing(), hole_rim()])
+}
+
+/// The round of radius 1 of the edge where the hole meets the corner round ([`round_and_hole`]) over [0, 44], as
+/// the build makes it.
+fn hole_rim() -> BlendSurface {
+    let (round, hole, edge) = round_and_hole();
+    BlendSurface::new(
+        BlendSupport::Surface(round.clone(), NormalSide::Negative),
+        BlendSupport::Surface(hole.clone(), NormalSide::Positive),
+        circular(Law::Constant(1.0)),
+        edge.clone(),
+        0.0,
+        44.0,
+        BlendStart::Edge(seeds(&round, &hole, &edge, 0.0)),
+    )
+    .expect("a cross section everywhere")
+}
+
+#[test]
+fn the_derivatives_of_a_cross_section_are_the_differences_of_its_neighbours() {
+    let h = DIFFERENCE_STEP;
+    for (b, us) in built_moving_blends() {
+        for u in us {
+            let s = solution_at(&b, u);
+            let (lo, hi) = (
+                Build::of_surface(&b).march(&s, u - h, 0).expect("near"),
+                Build::of_surface(&b).march(&s, u + h, 0).expect("near"),
+            );
+            let d = 1.0 / (2.0 * h);
+            // The second order of the system: x″ and B″ against the differences of x′ and B′.
+            let (accel, ball_accel) = Build::of_surface(&b).accelerations(&s).expect("regular");
+            for (i, a) in accel.iter().enumerate() {
+                let want = (hi.rate[i] - lo.rate[i]) * d;
+                assert!(
+                    (a - want).abs() <= DIFFERENCE_MATCH * (1.0 + want.abs()),
+                    "x″[{i}] at {u}: {a} against {want}"
+                );
+            }
+            let want = (hi.ball_rate - lo.ball_rate) * d;
+            assert!(
+                (ball_accel - want).length() <= DIFFERENCE_MATCH * (1.0 + want.length()),
+                "B″ at {u}: {ball_accel:?} against {want:?}"
+            );
+            // The motion of the point of the fit: M′, X′, Y′ and the rates of the contact points.
+            let rate = Build::of_surface(&b).section_rate(&s).expect("regular");
+            let (p0, p1) = (
+                Build::of_surface(&b).fit_point(&lo).expect("a section"),
+                Build::of_surface(&b).fit_point(&hi).expect("a section"),
+            );
+            let want = (p1 - p0) * d;
+            let off = rate - want;
+            assert!(
+                off.dot(off) <= DIFFERENCE_MATCH * DIFFERENCE_MATCH * (1.0 + want.dot(want)),
+                "the rate of the section at {u}: {rate:?} against {want:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_fit_is_the_exact_surface_and_carries_the_exact_contact_points() {
+    // At many places of every span, between the nodes as well: the fit against the exact cross sections, the
+    // circles by their bound over v and the contact points it carries, all within the accuracy of the fit and the
+    // underestimation of a maximum measured at the middle of each span.
+    for (b, _) in built_moving_blends() {
+        let (t0, t1) = b.range();
+        let knots = b.knots(t0, t1);
+        let mut worst = (0.0_f64, 0.0_f64);
+        for w in knots.windows(2) {
+            for k in 0..=8 {
+                let u = w[0] + (w[1] - w[0]) * f64::from(k) / 8.0;
+                let s = solution_at(&b, u);
+                let fitted = b.fitted_point(u);
+                let deviation = Build::deviation(fitted, Build::of_surface(&b).fit_point(&s).expect("a section"));
+                let [left, right] = Build::of_surface(&b).contact_deviation(&fitted, &s);
+                worst = (worst.0.max(deviation), worst.1.max(left.max(right)));
+            }
+        }
+        assert!(
+            worst.0 <= FIT_MATCH && worst.1 <= FIT_MATCH,
+            "{worst:?} over [{t0}, {t1}]"
+        );
+    }
+}
+
+#[test]
+fn a_ball_rolls_along_a_curve_as_the_tube_about_it_says() {
+    // A plane z = 0 and a line along x at height 1 above y = 0: a ball of radius 3 on the plane with the line on
+    // its surface has its centre at z = 3, at the distance 3 from the line, so y = √(9 − 4) = √5.
+    let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame")));
+    let at = Vec3::new(0.0, 0.0, 1.0);
+    let line = Curve::Line(Line::new(at, Vec3::X));
+    let on_surface = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+    let cliff = CurveSupport::new(line.clone(), plane.clone(), on_surface, 0.0..10.0);
+    let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
+    let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X));
+    let blend = BlendSurface::new(
+        BlendSupport::Surface(plane, NormalSide::Positive),
+        BlendSupport::Curve(Arc::new(cliff)),
+        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        edge,
+        0.0,
+        10.0,
+        BlendStart::Section(0.0, seeds),
+    )
+    .expect("a blend");
+    for u in [0.0, 2.5, 7.0, 10.0] {
+        let c = blend.section_at(u).expect("a cross section");
+        assert!(
+            (c.ball - Vec3::new(u, centre.y, 3.0)).length() < 1e-9,
+            "at {u}: {:?}",
+            c.ball
+        );
+        assert!((c.contacts[1].position - Vec3::new(u, 0.0, 1.0)).length() < 1e-9);
+        assert!((c.contacts[0].position - Vec3::new(u, centre.y, 0.0)).length() < 1e-9);
+    }
+    let (_, on_support, deviation) = blend
+        .contact_pcurves(SupportSide::Right, 0.0, 10.0)
+        .expect("the contact");
+    assert!(deviation < CARRIED_CONTACT_ACCURACY * 2.0, "{deviation}");
+    assert!((on_support.eval(4.0) - Vec2::new(4.0, 0.0)).length() < 1e-6);
+}

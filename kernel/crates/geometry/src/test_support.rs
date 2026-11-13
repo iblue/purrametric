@@ -1,13 +1,24 @@
 //! Checks shared by the tests of every type: derivatives against difference quotients, boxes and cones against
 //! sampled points and directions, bounds of derivatives against sampled derivatives, and transforms against
-//! transformed points; and shapes several tests share.
+//! transformed points; and shapes several tests share. Also blend surfaces as data ([`blend_fixtures`]).
+//!
+//! No part of the API of the kernel: the module exists in the tests of this crate and, with the feature
+//! `test-support`, which only the dev-dependencies of the crates above enable, for their tests, so that a check or a
+//! shape both need is written once. What only the tests of this crate need stays visible to the crate alone.
 
+#[cfg(test)]
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Box3, JetScalar, Transform, UpperBound, Vec2, Vec3, cos};
+use pm_numerics::{Box2, Transform, Vec2, Vec3};
+#[cfg(test)]
+use pm_numerics::{Box3, JetScalar, UpperBound, cos};
 
-use crate::eval::{AnalyticSurface, CurveEval, PCurveEval, SurfaceEval};
+#[cfg(test)]
+use crate::eval::{AnalyticSurface, PCurveEval};
+use crate::eval::{CurveEval, SurfaceEval};
 use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
+
+pub mod blend_fixtures;
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;
@@ -25,19 +36,23 @@ const SLACK: f64 = 1e-9;
 
 /// Samples per direction when checking a bound of a derivative: denser than for boxes, because the bound is compared
 /// with the largest sampled value from below as well (its quality).
+#[cfg(test)]
 const BOUND_SAMPLES: usize = 64;
 
 /// Relative slack of a bound of a derivative against the sampled values: the rounding of the evaluation.
+#[cfg(test)]
 const BOUND_SLACK: f64 = 1e-12;
 
 /// Accepted error of the inverse of an analytic surface (distance, gradient and parameters), in the units of the
 /// surfaces of the tests (of the order of 1): a few hundred times the rounding of a double near 1, the most the
 /// evaluation of the least accurate surface of the tests (the cone) needs.
+#[cfg(test)]
 const INVERSE_TOLERANCE: f64 = 1e-13;
 
 /// Checks that the signed distance and `uv_of` of `s` invert its evaluation: the point at height `h` over (`u`, `v`)
 /// along the normal has the signed distance `h`, the gradient of it is the normal, and `uv_of` started at `near`
 /// returns (`u`, `v`).
+#[cfg(test)]
 pub(crate) fn check_analytic_inverse(s: &(impl AnalyticSurface + SurfaceEval), (u, v, h): (f64, f64, f64), near: Vec2) {
     let q = s.eval(u, v) + s.normal(u, v) * h;
     let (d, gradient) = s.signed_distance(q);
@@ -50,7 +65,7 @@ pub(crate) fn check_analytic_inverse(s: &(impl AnalyticSurface + SurfaceEval), (
 }
 
 /// A plane through `origin` with the normal `normal`, its x axis any direction perpendicular to the normal.
-pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {
+pub fn plane(origin: Vec3, normal: Vec3) -> Surface {
     Surface::Plane(Plane::new(
         Frame::new(origin, normal, normal.any_perpendicular()).expect("a frame"),
     ))
@@ -60,18 +75,19 @@ pub(crate) fn plane(origin: Vec3, normal: Vec3) -> Surface {
 /// types are sinusoids of the parameter, and over a range of at most a period the grid of [`BOUND_SAMPLES`] meets an
 /// extreme within half its spacing, π / [`BOUND_SAMPLES`], where the value is at least the cosine of that times the
 /// extreme.
+#[cfg(test)]
 pub(crate) fn exact_bound() -> f64 {
     1.0 / cos(PI / BOUND_SAMPLES as f64)
 }
 
 /// A rigid motion with a rotation about an oblique axis and a translation.
-pub(crate) fn motion() -> Transform {
+pub fn motion() -> Transform {
     Transform::from_rotation(Vec3::new(1.0, -2.0, 0.5), 0.7)
         .then(&Transform::from_translation(Vec3::new(3.0, -1.0, 2.0)))
 }
 
 /// A reflection in the plane x = 1.
-pub(crate) fn reflection() -> Transform {
+pub fn reflection() -> Transform {
     Transform::from_reflection(Vec3::X, Vec3::X)
 }
 
@@ -79,6 +95,7 @@ fn close3(a: Vec3, b: Vec3, scale: f64) -> bool {
     a.dist(b) <= DIFFERENCE_TOLERANCE * (1.0 + scale)
 }
 
+#[cfg(test)]
 fn close2(a: Vec2, b: Vec2, scale: f64) -> bool {
     (a - b).length() <= DIFFERENCE_TOLERANCE * (1.0 + scale)
 }
@@ -89,7 +106,7 @@ fn samples(lo: f64, hi: f64) -> impl Iterator<Item = f64> {
 
 /// Every derivative up to the maximal order matches the central difference of the derivative one order below, the
 /// point matches `eval` and the normal is the normalized S_u × S_v.
-pub(crate) fn check_surface_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
+pub fn check_surface_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
     let d = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
     let scale = d.at(0, 0).length() + d.at(1, 0).length() + d.at(0, 1).length();
     assert!(close3(d.at(0, 0), s.eval(u, v), scale), "the point at ({u}, {v})");
@@ -120,7 +137,7 @@ pub(crate) fn check_surface_derivatives(s: &impl SurfaceEval, u: f64, v: f64) {
 }
 
 /// Every sampled point of `region` lies in the box, and every sampled normal in the cone.
-pub(crate) fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
+pub fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.bounding_box(region).expanded(SLACK);
     let cone = s.normal_cone(region);
     let extents = EXTENT_DIRECTIONS.map(|d| {
@@ -168,6 +185,7 @@ const EXTENT_DIRECTIONS: [Vec3; 3] = [
 ];
 
 /// The box is not much larger than the sampled points: every face of the box is reached within `tightness`.
+#[cfg(test)]
 pub(crate) fn check_surface_box_is_tight(s: &impl SurfaceEval, region: Box2, tightness: f64) {
     let b = s.bounding_box(region);
     let sampled = Box3::from_points(
@@ -188,7 +206,7 @@ fn check_in_cone(cone: &NormalCone, direction: Vec3) {
 }
 
 /// The transformed surface evaluates to the transformed points.
-pub(crate) fn check_surface_transform(s: &impl SurfaceEval, t: &Transform, u: f64, v: f64) {
+pub fn check_surface_transform(s: &impl SurfaceEval, t: &Transform, u: f64, v: f64) {
     let image = s.transformed(t);
     let p = t.apply_point(s.eval(u, v));
     assert!(
@@ -201,6 +219,7 @@ pub(crate) fn check_surface_transform(s: &impl SurfaceEval, t: &Transform, u: f6
 }
 
 /// Every derivative up to the maximal order matches the central difference of the derivative one order below.
+#[cfg(test)]
 pub(crate) fn check_curve_derivatives(c: &impl CurveEval, t: f64) {
     let d = c.derivatives(t, MAX_DERIVATIVE_ORDER);
     let scale = d.at(0).length() + d.at(1).length();
@@ -215,6 +234,7 @@ pub(crate) fn check_curve_derivatives(c: &impl CurveEval, t: f64) {
 
 /// Every sampled point lies in the box and in the extent along each of [`EXTENT_DIRECTIONS`], which is no wider than
 /// that of the box, and every sampled tangent in the tangent cone.
+#[cfg(test)]
 pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
     let b = c.bounding_box(t0, t1).expanded(SLACK);
     let cone = c.tangent_cone(t0, t1);
@@ -244,6 +264,7 @@ pub(crate) fn check_curve_bounds(c: &impl CurveEval, t0: f64, t1: f64) {
 }
 
 /// Every sampled derivative over [t0, t1] lies in the derivative box, up to the rounding of the evaluation.
+#[cfg(test)]
 pub(crate) fn check_curve_derivative_box(c: &impl CurveEval, t0: f64, t1: f64) {
     let b = c.derivative_box(t0, t1);
     for t in samples(t0, t1) {
@@ -256,6 +277,7 @@ pub(crate) fn check_curve_derivative_box(c: &impl CurveEval, t0: f64, t1: f64) {
 }
 
 /// The transformed curve evaluates to the transformed points.
+#[cfg(test)]
 pub(crate) fn check_curve_transform(c: &impl CurveEval, t: &Transform, at: f64) {
     let image = c.transformed(t);
     let p = t.apply_point(c.eval(at));
@@ -263,6 +285,7 @@ pub(crate) fn check_curve_transform(c: &impl CurveEval, t: &Transform, at: f64) 
 }
 
 /// Every derivative matches the central difference, and every sampled point lies in the box.
+#[cfg(test)]
 pub(crate) fn check_pcurve(c: &impl PCurveEval, t0: f64, t1: f64) {
     for t in samples(t0, t1) {
         let d = c.derivatives(t, MAX_DERIVATIVE_ORDER);
@@ -283,6 +306,7 @@ pub(crate) fn check_pcurve(c: &impl PCurveEval, t0: f64, t1: f64) {
 
 /// Checks a bound against the largest sampled value: not below it (conservative, up to the rounding of the evaluation)
 /// and at most `quality` times it.
+#[cfg(test)]
 fn check_bound(what: &str, bound: f64, sampled: f64, quality: f64) {
     assert!(
         bound >= sampled * (1.0 - BOUND_SLACK),
@@ -294,12 +318,14 @@ fn check_bound(what: &str, bound: f64, sampled: f64, quality: f64) {
     );
 }
 
+#[cfg(test)]
 fn bound_samples(lo: f64, hi: f64) -> impl Iterator<Item = f64> {
     (0..=BOUND_SAMPLES).map(move |i| lo + (hi - lo) * i as f64 / BOUND_SAMPLES as f64)
 }
 
 /// The bound of the speed over [t0, t1] holds every sampled |C′| and is at most `quality` times the largest; returns
 /// it.
+#[cfg(test)]
 pub(crate) fn check_curve_derivative_bound(c: &impl CurveEval, t0: f64, t1: f64, quality: f64) -> f64 {
     let bound = c.derivative_bound(t0, t1).expect("a bound");
     let sampled = bound_samples(t0, t1).fold(0.0, |m: f64, t| m.max(c.derivative(t).length()));
@@ -309,6 +335,7 @@ pub(crate) fn check_curve_derivative_bound(c: &impl CurveEval, t0: f64, t1: f64,
 
 /// The bounds of |u′| and |v′| over [t0, t1] hold every sampled value and are at most `quality` times the largest;
 /// returns them.
+#[cfg(test)]
 pub(crate) fn check_pcurve_derivative_bound(c: &impl PCurveEval, t0: f64, t1: f64, quality: f64) -> Vec2 {
     let bound = c.derivative_bound(t0, t1).expect("a bound");
     let sampled = bound_samples(t0, t1).fold(Vec2::ZERO, |m, t| {
@@ -323,6 +350,7 @@ pub(crate) fn check_pcurve_derivative_bound(c: &impl PCurveEval, t0: f64, t1: f6
 /// The bounds of |S_u| and |S_v| over `region` hold every sampled value and are at most `quality` (per direction)
 /// times the largest; the Lipschitz constant is their euclidean length and holds for sampled pairs of points. Returns
 /// the bounds.
+#[cfg(test)]
 pub(crate) fn check_surface_derivative_bounds(s: &impl SurfaceEval, region: Box2, quality: Vec2) -> Vec2 {
     let bound = s.derivative_bounds(region).expect("bounds");
     let mut sampled = Vec2::ZERO;
@@ -350,20 +378,24 @@ pub(crate) fn check_surface_derivative_bounds(s: &impl SurfaceEval, region: Box2
 }
 
 /// Samples per direction when checking an approximation against its surface.
+#[cfg(test)]
 const APPROXIMATION_SAMPLES: usize = 24;
 
 /// Relative slack of the bounds of an approximation against the sampled deviations: the rounding of the evaluation of
 /// the surface and of the patch, relative to the size of the values.
+#[cfg(test)]
 const APPROXIMATION_SLACK: f64 = 1e-12;
 
 /// The approximation of `s` over `region` holds its bounds at every sample of a grid: the position, both first
 /// derivatives and the angle between the normals, and the bounds of the exact surface: its second derivatives, the
 /// least length of its normal and the cone of its normals; the patch spans `region`. Returns the approximation.
+#[cfg(test)]
 pub(crate) fn check_approximation(s: &Surface, region: Box2) -> crate::Approximation {
     check_approximation_at(s, region, APPROXIMATION_SAMPLES)
 }
 
 /// [`check_approximation`] at a grid of `n` + 1 samples per direction.
+#[cfg(test)]
 pub(crate) fn check_approximation_at(s: &Surface, region: Box2, n: usize) -> crate::Approximation {
     let a = s.approximate(region).expect("an approximation");
     assert_eq!(a.patch.region(), region);
@@ -427,6 +459,7 @@ pub(crate) fn check_approximation_at(s: &Surface, region: Box2, n: usize) -> cra
 
 /// The bounds of the third and the fourth derivatives of `s` over `region` hold at a grid of samples: the third
 /// against the evaluated ones, the fourth against central difference quotients of the third (where they are finite).
+#[cfg(test)]
 pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2) {
     let b = s.higher_derivative_bounds(region).expect("bounds");
     let n = APPROXIMATION_SAMPLES;
@@ -471,6 +504,7 @@ pub(crate) fn check_higher_derivative_bounds(s: &impl SurfaceEval, region: Box2)
 
 /// The bounds of |C⁽ᵏ⁾| over [t0, t1] hold at samples: k ≤ 3 against the evaluated derivatives, k = 4 against central
 /// difference quotients of the third where finite.
+#[cfg(test)]
 pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64) {
     let b = c
         .derivative_bounds_to_fourth(t0, t1)
@@ -500,6 +534,7 @@ pub(crate) fn check_curve_bounds_to_fourth(c: &impl CurveEval, t0: f64, t1: f64)
 
 /// The bounds per coordinate of |c⁽ᵏ⁾| of a curve in the parameter plane over [t0, t1] hold at samples: k ≤ 3 against
 /// the evaluated derivatives, k = 4 against central difference quotients of the third where finite.
+#[cfg(test)]
 pub(crate) fn check_pcurve_bounds_to_fourth(c: &impl PCurveEval, t0: f64, t1: f64) {
     let b = c.derivative_bounds_to_fourth(t0, t1).expect("bounds");
     let h = STEP * (t1 - t0);
@@ -525,9 +560,11 @@ pub(crate) fn check_pcurve_bounds_to_fourth(c: &impl PCurveEval, t0: f64, t1: f6
 }
 
 /// How far the fall of a bound per halving may stay below its order: the rounding of the bounds.
+#[cfg(test)]
 const ORDER_SLACK: f64 = 0.99;
 
 /// The region of the same middle as `r`, `factor` times as wide in each direction.
+#[cfg(test)]
 pub(crate) fn scaled(r: Box2, factor: f64) -> Box2 {
     let (c, h) = (r.center(), (r.max - r.min) * (factor / 2.0));
     Box2::new(c - h, c + h)
@@ -536,12 +573,14 @@ pub(crate) fn scaled(r: Box2, factor: f64) -> Box2 {
 /// The position bounds over `r` shrunk by half `halvings` times, each over the one before, checked to fall at least by
 /// 2^`order` per halving (by more where the bounds of the derivatives tighten with the region, as interval bounds do).
 /// Returns the factors per halving.
+#[cfg(test)]
 pub(crate) fn shrinking(s: &Surface, r: Box2, halvings: usize, order: i32) -> Vec<f64> {
     falling_by(s, r, halvings, f64::from(1_i32 << order) * ORDER_SLACK)
 }
 
 /// The position bounds over `r` shrunk by half `halvings` times, each over the one before, checked to fall at least by
 /// `factor` per halving. Returns the factors per halving.
+#[cfg(test)]
 pub(crate) fn falling_by(s: &Surface, r: Box2, halvings: usize, factor: f64) -> Vec<f64> {
     let mut ratios = Vec::new();
     let mut before = check_approximation(s, r).deviation.position.value();
@@ -564,6 +603,7 @@ pub(crate) fn falling_by(s: &Surface, r: Box2, halvings: usize, factor: f64) -> 
 
 /// The region about `at` whose sides the surface maps to about 1 mm each: the half widths 0.5 mm over the lengths of
 /// S_u and S_v there.
+#[cfg(test)]
 pub(crate) fn millimetre_region(s: &impl SurfaceEval, at: Vec2) -> Box2 {
     let d = s.derivatives(at.x, at.y, 1);
     let half = Vec2::new(0.5 / d.at(1, 0).length(), 0.5 / d.at(0, 1).length());
@@ -572,6 +612,7 @@ pub(crate) fn millimetre_region(s: &impl SurfaceEval, at: Vec2) -> Box2 {
 
 /// The largest distance of the patch of `a` from `s` at a grid of samples over its region: the deviation the bound of
 /// the approximation is to be compared with.
+#[cfg(test)]
 pub(crate) fn sampled_deviation(s: &Surface, a: &crate::Approximation) -> f64 {
     let region = a.patch.region();
     let n = APPROXIMATION_SAMPLES;
@@ -590,21 +631,25 @@ pub(crate) fn sampled_deviation(s: &Surface, a: &crate::Approximation) -> f64 {
 /// The step to either side of a joint at which the derivatives below its order are compared: small against the
 /// sizes of the surfaces of the tests (of the order of 1 to 10) so that the change over twice the step stays below the
 /// slack, large against the rounding.
+#[cfg(test)]
 const JOINT_STEP: f64 = 1e-7;
 
 /// Accepted change, relative to the size of the values, of a derivative that is continuous across a joint over twice
 /// [`JOINT_STEP`]: the next derivative times the step, of the order 10⁻⁶ for the surfaces of the tests, with room; a
 /// jump is of the order of the values.
+#[cfg(test)]
 const JOINT_SLACK: f64 = 1e-4;
 
 /// Accepted distance, relative to the size of the surface at the point, of the points of a pole line from each other
 /// and of the points one period apart: the rounding of the evaluation.
+#[cfg(test)]
 const LINE_SLACK: f64 = 1e-9;
 
 /// Every line `s` names over `region` ([`SurfaceEval::singularities`]) lies in it and is what its kind says, and the
 /// lines are in their canonical order: a pole is one point along its line; a seam lies in a periodic direction, where
 /// the surface one period on is the same; across a joint of order k the derivatives below k are continuous (compared
 /// at [`JOINT_STEP`] to either side). Returns the lines.
+#[cfg(test)]
 pub(crate) fn check_singularities(s: &impl SurfaceEval, region: Box2) -> Vec<crate::Singularity> {
     use crate::SingularityKind;
     let lines = s.singularities(region);
@@ -673,14 +718,17 @@ pub(crate) fn check_singularities(s: &impl SurfaceEval, region: Box2) -> Vec<cra
 }
 
 /// The places per direction at which [`check_derivative_enclosures`] samples a region, its ends included.
+#[cfg(test)]
 const ENCLOSURE_PLACES: usize = 9;
 
 /// The quarters of a region over which [`check_enclosures_shrink`] follows the widest enclosure.
+#[cfg(test)]
 const ENCLOSURE_QUARTERINGS: usize = 4;
 
 /// The largest share of the widest enclosure over a region that remains over its quarter: about a half, as the
 /// enclosures in the centred form or of a wave fall with the width of the region; three quarters with room, as for
 /// the sweep.
+#[cfg(test)]
 const ENCLOSURE_FALL: f64 = 0.75;
 
 /// The enclosures of the partial derivatives over `region` ([`SurfaceEval::derivative_enclosures`]) hold every
@@ -688,6 +736,7 @@ const ENCLOSURE_FALL: f64 = 0.75;
 /// order as evaluated, within [`BOUND_SLACK`] relative to their size; the fourth as central difference quotients of
 /// the third, within [`DIFFERENCE_TOLERANCE`] relative to the size of the third. Returns the width of the widest
 /// range of the orders 1 to `through`.
+#[cfg(test)]
 pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2, through: usize) -> f64 {
     let e = s.derivative_enclosures(region).expect("enclosures");
     let (wu, wv) = (region.max.x - region.min.x, region.max.y - region.min.y);
@@ -744,6 +793,7 @@ pub(crate) fn check_derivative_enclosures(s: &impl SurfaceEval, region: Box2, th
 
 /// The tight bounds of the higher derivatives of `s` over `region` ([`SurfaceEval::tight_higher_derivative_bounds`])
 /// are never above the cheap ones ([`SurfaceEval::higher_derivative_bounds`]), entry by entry.
+#[cfg(test)]
 pub(crate) fn check_tight_not_above_cheap(s: &impl SurfaceEval, region: Box2) {
     let tight = s.tight_higher_derivative_bounds(region).expect("bounds");
     let cheap = s.higher_derivative_bounds(region).expect("bounds");
@@ -767,6 +817,7 @@ pub(crate) fn check_tight_not_above_cheap(s: &impl SurfaceEval, region: Box2) {
 /// whose highest order is built from bounds of lengths that nothing centres passes 3: the sweep, whose fourth takes
 /// the fifth derivative of the spine symmetric about 0; the loft and the guided loft, whose fourth takes that of their
 /// sections or guides symmetric, for want of a bound of the fifth.
+#[cfg(test)]
 pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2, through: usize) {
     let mut region = region;
     let mut before = check_derivative_enclosures(s, region, through);
@@ -788,11 +839,13 @@ pub(crate) fn check_enclosures_shrink(s: &impl SurfaceEval, region: Box2, throug
 /// A number in double-double arithmetic, hi + lo with |lo| at most half a unit of hi: about 106 bits, the reference
 /// against which the levels over ranges are checked. Dekker's splitting and products, no fused operation.
 #[derive(Clone, Copy, Debug)]
+#[cfg(test)]
 pub(crate) struct Dd {
     pub(crate) hi: f64,
     pub(crate) lo: f64,
 }
 
+#[cfg(test)]
 impl Dd {
     /// a + b exactly as a sum and its rounding error.
     pub(crate) fn two_sum(a: f64, b: f64) -> Dd {
@@ -836,6 +889,7 @@ impl Dd {
     }
 }
 
+#[cfg(test)]
 impl JetScalar for Dd {
     fn constant(value: f64) -> Dd {
         Dd { hi: value, lo: 0.0 }
@@ -879,7 +933,7 @@ impl JetScalar for Dd {
 
 /// The line `origin` + t · `direction` over [lo, hi] as the data of an intersection: a quintic bounded at both ends,
 /// with [`crate::DomainLimit::EndOfData`] unless `limits` says otherwise.
-pub(crate) fn straight_data<P: pm_numerics::InnerProductSpace>(
+pub fn straight_data<P: pm_numerics::InnerProductSpace>(
     origin: P,
     direction: P,
     (lo, hi): (f64, f64),
@@ -895,7 +949,7 @@ pub(crate) fn straight_data<P: pm_numerics::InnerProductSpace>(
 /// the line from where it starts to its target, with its straight images in both parameter planes, as far as `reach`;
 /// beyond it [`crate::DomainLimit::Singular`]. Counts the pieces asked per end.
 #[derive(Debug)]
-pub(crate) struct StraightContinuation {
+pub struct StraightContinuation {
     origin: Vec3,
     direction: Vec3,
     images: [(Vec2, Vec2); 2],
@@ -906,7 +960,7 @@ pub(crate) struct StraightContinuation {
 
 impl StraightContinuation {
     /// The continuation of the line on `surfaces` (planes), with data over `data`, as far as `reach`.
-    pub(crate) fn new(
+    pub fn new(
         origin: Vec3,
         direction: Vec3,
         surfaces: [&Surface; 2],
@@ -929,12 +983,12 @@ impl StraightContinuation {
     }
 
     /// The pieces asked at `end` so far.
-    pub(crate) fn asked(&self, end: usize) -> usize {
+    pub fn asked(&self, end: usize) -> usize {
         self.asked[end].load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// The curve of the data on the plane `lane`.
-    pub(crate) fn image(&self, lane: usize, range: (f64, f64)) -> crate::NurbsCurve2 {
+    pub fn image(&self, lane: usize, range: (f64, f64)) -> crate::NurbsCurve2 {
         let (at, along) = self.images[lane];
         straight_data(at, along, range, [crate::DomainLimit::EndOfData; 2])
     }

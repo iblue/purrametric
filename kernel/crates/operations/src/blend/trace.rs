@@ -56,14 +56,14 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, Crossing, LaneSpan, Transition, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError, SearchRegion,
-    SurfaceIntersection,
+    BLEND_MARCH_HALVINGS, BranchEnds, CurveOverlap, CurvePoint, Hints, IntersectionBranch, IntersectionError,
+    SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{
-    BLEND_MARCH_HALVINGS, BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface,
-    BlendSurfaceError, Blended, Carrier, Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport,
-    DomainLimit, Frame, Line, Line2, PCurve, PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve,
-    SurfaceEval, SurfaceSide, Symmetry, covers_period, rest_of_period,
+    BandApex, BlendRunOuts, BlendSection, BlendStart, BlendSupport, BlendSurface, BlendSurfaceError, Blended, Carrier,
+    Circle, ContactCurve, Continuation, Curve, CurveEval, CurveSupport, DomainLimit, Frame, Line, Line2, PCurve,
+    PCurveEval, Plane, Sphere, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide, Symmetry, covers_period,
+    rest_of_period,
 };
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,

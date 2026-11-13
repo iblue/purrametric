@@ -4185,6 +4185,8 @@ mod tests {
     use pm_geometry::{Cone, Cylinder, Frame, Plane};
     use pm_numerics::PARAMETER_RESOLUTION;
 
+    use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended};
+
     /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
     fn line_of_a_plane_and_a_cylinder() -> TracedBranch {
         let axis = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");

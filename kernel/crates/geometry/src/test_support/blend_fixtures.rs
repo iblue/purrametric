@@ -1,8 +1,8 @@
-//! Blend surfaces as data, for the tests of the evaluation: the surface is its definition and its data, and its
-//! evaluation does not depend on how the data came about. A fixture holds what the build computes of one surface (its
-//! chunks, each with its fit, and where the data end); the test builds the definition from code and puts the surface
-//! together through the seam ([`BlendBuild::finished`], [`BlendSurface::with_chunks`], [`SectionFit::new`],
-//! [`Pieces::from_power`]), bit for bit the surface the build gave.
+//! Blend surfaces as data, for the tests of the evaluation, and the parts of the blends of the tests: the surface is
+//! its definition and its data, and its evaluation does not depend on how the data came about. A fixture holds what the
+//! build computes of one surface (its chunks, each with its fit, and where the data end); the test builds the
+//! definition from code and puts the surface together through the seam ([`BlendBuild::finished`],
+//! [`BlendSurface::with_chunks`], [`SectionFit::new`], [`Pieces::from_power`]), bit for bit the surface the build gave.
 //!
 //! **Format**, one text file per surface, one record per line, fields separated by single spaces, every `f64` as the
 //! 16 hexadecimal digits of its bits, a limit as the name of its [`DomainLimit`] or `-` for none; lines starting with
@@ -16,42 +16,55 @@
 //! Only surfaces without run-outs and without a continuation of the edge: the data hold nothing else then (the arc
 //! length follows from the definition again).
 //!
+//! **The nine files**, each with the range of its edge and the reach of its data (whole chunks, see
+//! [`BlendDefinition::chunk_end`]):
+//! - `box_round`: radius 2 along the edge of a box over [0, 10], the data over [0, 10];
+//! - `box_round_beyond`: the same surface extended to a third of its edge beyond its end, the data over [0, 17.5];
+//! - `growing`: the radius growing from 1 to 3 along the same edge, extended as far, the data over [0, 17.5];
+//! - `rim_round`: radius 1 along the rim of a cylinder over [0, 2] of its turn, the data over [0, 2];
+//! - `rim_round_beyond`: the same surface extended to a third of its edge beyond its end, the data over [0, 3.5];
+//! - `closed_rim`, `closed_rim_of_one_and_a_half`: radius 1 and 1.5 around the whole rim, the data one period of the
+//!   closed edge;
+//! - `hole_rim`: radius 1 where a hole meets a corner round, over [0, 44], extended to a third beyond its end, the
+//!   data over [0, 59.75], where its cross sections end ([`DomainLimit::NoSection`]);
+//! - `folding`: radius 1 between a mantle and a floor over [0, 1], extended to 3.5, the data over [0, 4.0] short of
+//!   the fold at 4, where the fit ends.
+//!
+//! Two surfaces in two versions: the test of the contact curves on the supports reads the chunks beyond the end of an
+//! open edge, and the tests of curves and pieces on a surface whose data end at the end of its edge (the held range of
+//! a curve, a piece that reaches beyond the data) need that end where it is. The chunk over the edge is the same, bit
+//! for bit, in both versions.
+//!
 //! A fixture does not follow the bits of the build: it is a valid surface of its definition as long as it puts itself
 //! together through the seam and its cross sections and the contact points they carry lie within the accuracy of the
-//! fit at the exact ones, which the tests of the build check (`blend_fixtures` in the crate of the geometric
-//! algorithms), not whether the build would write it again bit for bit. The definitions are built from code on both
-//! sides, here and by the writer; the hash in the file binds them, and a fixture without it is not read.
+//! fit at the exact ones, which the tests of the build check, not whether the build would write it again bit for bit.
+//! The definitions are built from code on both sides, here and by the writer; the hash in the file binds them, and a
+//! fixture without it is not read.
 //!
-//! When to write the files (`fixtures/*.txt`) again: deliberately, when the layout of the data changes, when the check
-//! of validity fails, or when the hash of a definition no longer matches. For example, the edge of `hole_rim` is a
-//! spline built in code ([`Pieces::interpolating`], [`NurbsCurve::from_c2_quintics`]): a later change of how those
-//! round changes the bits of the edge and with them the hash of the definition, the reading stops, and the fixtures
-//! are written again with `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`.
+//! When to write the files (`blend_fixtures/*.txt`) again: deliberately, when the layout of the data changes, when the
+//! check of validity fails, or when the hash of a definition no longer matches. For example, the edge of `hole_rim` is
+//! a spline built in code ([`Pieces::interpolating`], [`NurbsCurve::from_c2_quintics`]): a later change of how those
+//! round changes the bits of the edge and with them the hash of the definition, the reading stops, and the fixtures are
+//! written again with `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`.
 //!
-//! Two readers: this one and the one of the tests of the build, which reads the files back for its checks. No test
-//! crate lies below both, and the reader is to be no public function, so each keeps its own, in the same shape (the
-//! same functions in the same order); a change of the format changes both readers and the writer.
+//! The reader is this module; the writer and the checks of the fixtures are those of the tests of the build
+//! (`blend_fixtures` in the crate of the geometric algorithms), which read the files back with this reader. With the
+//! parts of the blends both crates test, it is public with the feature `test-support`.
 
 use std::f64::consts::PI;
 use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, StableHasher, Vec2, Vec3, VectorSpace, sin_cos, sqrt};
+use pm_numerics::{BitHash, Range, StableHasher, Vec2, Vec3, VectorSpace, sin_cos, sqrt};
 
-use super::{BlendBuild, BlendDefinition, BlendStart, BlendSurface, SectionFit, SectionPoint};
-use crate::blend::{BlendSection, BlendSupport, Law, NormalSide, Sample};
-use crate::circle::Circle;
-use crate::curve::Curve;
-use crate::cylinder::Cylinder;
-use crate::domain::DomainLimit;
-use crate::eval::CurveEval;
-use crate::fit::FitPoint;
-use crate::frame::Frame;
-use crate::line::Line;
-use crate::nurbs::NurbsCurve;
-use crate::pieces::{PIECE_POINTS, Pieces, SplineEnds};
-use crate::surface::Surface;
-use crate::test_support::plane;
+#[cfg(test)]
+use crate::Sample;
+use crate::test_support::{StraightContinuation, plane, straight_data};
+use crate::{
+    BlendBuild, BlendDefinition, BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Circle2, Curve,
+    CurveEval, CurveSupport, Cylinder, DomainLimit, FitPoint, Frame, Law, Line, NormalSide, NurbsCurve, PCurve,
+    PIECE_POINTS, Pieces, SectionFit, SectionPoint, SplineEnds, Surface,
+};
 
 /// The radius of the round of [`round_and_hole`].
 const ROUND_RADIUS: f64 = 20.0;
@@ -74,25 +87,25 @@ const HOLE_RIM_REACH: (f64, f64) = (-4.0, 48.0);
 const HOLE_RIM_NODE_SPACING: f64 = 0.5;
 
 /// The cross section of a blend with a constant or varying radius.
-pub(crate) fn circular(law: Law) -> Arc<BlendSection> {
+pub fn circular(law: Law) -> Arc<BlendSection> {
     Arc::new(BlendSection::Circular(law))
 }
 
 /// The parameters of edge(t0) on both supports, as the operation finds them on the curves of the edge.
-pub(crate) fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
+pub fn seeds(left: &Surface, right: &Surface, edge: &Curve, t0: f64) -> [Vec2; 2] {
     let p = edge.eval(t0);
     [left, right].map(|s| s.uv_of(p, Vec2::ZERO).expect("an analytic support"))
 }
 
 /// The front y = 0 and the top z = 10 of a box with their edge along x.
-pub(crate) fn box_parts() -> (Surface, Surface, Curve) {
+pub fn box_parts() -> (Surface, Surface, Curve) {
     let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);
     (front, top, Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X)))
 }
 
 /// The mantle of radius 5 of a cylinder about z, its top z = 3 and the rim between them.
-pub(crate) fn rim_parts() -> (Surface, Surface, Curve) {
+pub fn rim_parts() -> (Surface, Surface, Curve) {
     let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
     let mantle = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
@@ -108,7 +121,7 @@ pub(crate) fn rim_parts() -> (Surface, Surface, Curve) {
 /// The corner round and the hole of a part whose blend failed: a cylinder of radius 20 along the x axis, its
 /// material inside, and a cylinder of radius 37.071 tilted by 37.8° about the y axis, its material outside, which
 /// cuts deep into the round. The edge is the curve where they meet, seeded at its point on the top of the round.
-pub(crate) fn round_and_hole() -> (Surface, Surface, Curve) {
+pub fn round_and_hole() -> (Surface, Surface, Curve) {
     let round_axis = Vec3::new(0.0, 39.398_581_645, 42.221_532_227);
     let round = Surface::Cylinder(Cylinder::new(
         Frame::new(round_axis, -Vec3::X, Vec3::Z).expect("a frame"),
@@ -172,8 +185,8 @@ fn definition(
     .expect("a circle")
 }
 
-/// The round of radius 2 of the edge of a box over [0, 10].
-pub(crate) fn box_round() -> BlendSurface {
+/// The round of radius 2 of the edge of a box over [0, 10], its data ending there.
+pub fn box_round() -> BlendSurface {
     let (front, top, edge) = box_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
     let d = definition(
@@ -183,19 +196,37 @@ pub(crate) fn box_round() -> BlendSurface {
         edge,
         (0.0, 10.0),
     );
-    surface_from(d, include_str!("fixtures/box_round.txt"))
+    surface_from(d, include_str!("blend_fixtures/box_round.txt"))
 }
 
-/// The round of the edge of a box over [0, 10] whose radius grows linearly from 1 to 3.
+/// [`box_round`] with its data up to a third of its edge beyond its end, the same chunk over the edge.
+#[cfg(test)]
+pub(crate) fn box_round_beyond() -> BlendSurface {
+    let (front, top, edge) = box_parts();
+    let negative = |s: Surface| (s, NormalSide::Negative);
+    let d = definition(
+        negative(front),
+        negative(top),
+        circular(Law::Constant(2.0)),
+        edge,
+        (0.0, 10.0),
+    );
+    surface_from(d, include_str!("blend_fixtures/box_round_beyond.txt"))
+}
+
+/// The round of the edge of a box over [0, 10] whose radius grows linearly from 1 to 3, its data up to a third of it
+/// beyond its end.
+#[cfg(test)]
 pub(crate) fn growing() -> BlendSurface {
     let (front, top, edge) = box_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
     let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
     let d = definition(negative(front), negative(top), circular(law), edge, (0.0, 10.0));
-    surface_from(d, include_str!("fixtures/growing.txt"))
+    surface_from(d, include_str!("blend_fixtures/growing.txt"))
 }
 
-/// The round of radius 1 of the rim of a cylinder over [0, 2] of its turn.
+/// The round of radius 1 of the rim of a cylinder over [0, 2] of its turn, its data ending there.
+#[cfg(test)]
 pub(crate) fn rim_round() -> BlendSurface {
     let (mantle, top, rim) = rim_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
@@ -206,10 +237,26 @@ pub(crate) fn rim_round() -> BlendSurface {
         rim,
         (0.0, 2.0),
     );
-    surface_from(d, include_str!("fixtures/rim_round.txt"))
+    surface_from(d, include_str!("blend_fixtures/rim_round.txt"))
+}
+
+/// [`rim_round`] with its data up to a third of its edge beyond its end, the same chunk over the edge.
+#[cfg(test)]
+pub(crate) fn rim_round_beyond() -> BlendSurface {
+    let (mantle, top, rim) = rim_parts();
+    let negative = |s: Surface| (s, NormalSide::Negative);
+    let d = definition(
+        negative(mantle),
+        negative(top),
+        circular(Law::Constant(1.0)),
+        rim,
+        (0.0, 2.0),
+    );
+    surface_from(d, include_str!("blend_fixtures/rim_round_beyond.txt"))
 }
 
 /// The round of radius 1 of the whole rim of a cylinder, a closed edge.
+#[cfg(test)]
 pub(crate) fn closed_rim() -> BlendSurface {
     let (mantle, top, rim) = rim_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
@@ -220,10 +267,11 @@ pub(crate) fn closed_rim() -> BlendSurface {
         rim,
         (0.0, 2.0 * PI),
     );
-    surface_from(d, include_str!("fixtures/closed_rim.txt"))
+    surface_from(d, include_str!("blend_fixtures/closed_rim.txt"))
 }
 
 /// The round of radius 1.5 of the whole rim of a cylinder.
+#[cfg(test)]
 pub(crate) fn closed_rim_of_one_and_a_half() -> BlendSurface {
     let (mantle, top, rim) = rim_parts();
     let negative = |s: Surface| (s, NormalSide::Negative);
@@ -234,10 +282,12 @@ pub(crate) fn closed_rim_of_one_and_a_half() -> BlendSurface {
         rim,
         (0.0, 2.0 * PI),
     );
-    surface_from(d, include_str!("fixtures/closed_rim_of_one_and_a_half.txt"))
+    surface_from(d, include_str!("blend_fixtures/closed_rim_of_one_and_a_half.txt"))
 }
 
-/// The round of radius 1 of the edge where the hole meets the corner round ([`round_and_hole`]) over [0, 44].
+/// The round of radius 1 of the edge where the hole meets the corner round ([`round_and_hole`]) over [0, 44], its data
+/// extended to a third of the edge beyond its end, where its cross sections end.
+#[cfg(test)]
 pub(crate) fn hole_rim() -> BlendSurface {
     let (round, hole, edge) = round_and_hole();
     let d = definition(
@@ -247,11 +297,12 @@ pub(crate) fn hole_rim() -> BlendSurface {
         edge,
         (0.0, 44.0),
     );
-    surface_from(d, include_str!("fixtures/hole_rim.txt"))
+    surface_from(d, include_str!("blend_fixtures/hole_rim.txt"))
 }
 
 /// The round of radius 1 between the mantle of a cylinder of radius 5 and a floor through its axis, along the line
 /// where they meet over [0, 1], extended to [0, 3.5]: the band folds beyond.
+#[cfg(test)]
 pub(crate) fn folding() -> BlendSurface {
     let (mantle, _, _) = rim_parts();
     let floor = plane(Vec3::ZERO, Vec3::Z);
@@ -262,11 +313,11 @@ pub(crate) fn folding() -> BlendSurface {
         Curve::Line(Line::new(Vec3::new(0.0, 5.0, 0.0), Vec3::X)),
         (0.0, 1.0),
     );
-    surface_from(d, include_str!("fixtures/folding.txt"))
+    surface_from(d, include_str!("blend_fixtures/folding.txt"))
 }
 
 /// The bit hash of a definition, which a fixture names.
-fn definition_hash(definition: &BlendDefinition) -> u64 {
+pub fn definition_hash(definition: &BlendDefinition) -> u64 {
     let mut hasher = StableHasher::new();
     definition.bit_hash(&mut hasher);
     hasher.finish()
@@ -274,7 +325,7 @@ fn definition_hash(definition: &BlendDefinition) -> u64 {
 
 /// The name a fixture writes for a limit, that of its variant: a `match` without a default arm, so that a new limit
 /// stops the build here and not the reading of a fixture.
-fn limit_name(limit: DomainLimit) -> &'static str {
+pub fn limit_name(limit: DomainLimit) -> &'static str {
     match limit {
         DomainLimit::Pole => "Pole",
         DomainLimit::Folds => "Folds",
@@ -338,7 +389,7 @@ type ChunkFields = (
 ///
 /// # Preconditions
 /// `text` is a fixture of a surface of `definition` (its bit hash is checked).
-fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
+pub fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
     let hash = definition_hash(&definition);
     let mut read: Vec<ChunkFields> = Vec::new();
     let (mut bound, mut data) = (false, None);
@@ -392,4 +443,100 @@ fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
     }
     chunks.insert(core, surface.data().chunks()[0].clone());
     surface.with_chunks(chunks, core, ends)
+}
+
+/// The radius of the round blends of the tests of blends.
+pub const R: f64 = 2.0;
+
+/// The circular cross section of the constant radius `radius`.
+pub fn section(radius: f64) -> Arc<BlendSection> {
+    Arc::new(BlendSection::Circular(Law::Constant(radius)))
+}
+
+/// The support of a blend on `surface`, its centre on the side `side` of the normal.
+pub fn support(surface: &Surface, side: NormalSide) -> BlendSupport {
+    BlendSupport::Surface(surface.clone(), side)
+}
+
+/// The rim of radius 19 of a bore in the plane z = 0, as a support of a blend.
+pub fn rim_of_a_bore() -> CurveSupport {
+    rim_of_a_bore_over(0.0..2.0 * PI)
+}
+
+/// [`rim_of_a_bore`] for a blend over `range`.
+pub fn rim_of_a_bore_over(range: std::ops::Range<f64>) -> CurveSupport {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame");
+    CurveSupport::new(
+        Curve::Circle(Circle::new(frame, 19.0)),
+        Surface::Plane(crate::Plane::new(frame)),
+        PCurve::Circle2(Circle2::new(crate::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 19.0)),
+        range,
+    )
+}
+
+/// The chamfer of the constant offsets `left` and `right` from its supports.
+pub fn chamfer(left: f64, right: f64) -> Arc<BlendSection> {
+    Arc::new(BlendSection::Chamfer(Law::Constant(left), Law::Constant(right)))
+}
+
+/// A rod of `radius` about z with its top at z = 3, and the circle of its rim.
+pub fn rod(radius: f64) -> (Surface, Surface, Curve) {
+    let height = 3.0;
+    let top = plane(Vec3::new(0.0, 0.0, height), Vec3::Z);
+    let mantle = Surface::Cylinder(Cylinder::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
+        radius,
+    ));
+    let rim = Curve::Circle(Circle::new(
+        Frame::new(Vec3::new(0.0, 0.0, height), Vec3::Z, Vec3::X).expect("frame"),
+        radius,
+    ));
+    (mantle, top, rim)
+}
+
+/// The front y = 0 and the top z = 10 of a box, and their edge along x as data over [0, 10], continued along the
+/// line as far as `reach`.
+pub fn box_edge_as_data(reach: (f64, f64)) -> (Surface, Surface, Curve, Arc<StraightContinuation>) {
+    let (front, top, _) = box_parts();
+    let origin = Vec3::new(0.0, 0.0, 10.0);
+    let edge = Curve::Nurbs(Arc::new(straight_data(
+        origin,
+        Vec3::X,
+        (0.0, 10.0),
+        [DomainLimit::EndOfData; 2],
+    )));
+    let continuation = StraightContinuation::new(origin, Vec3::X, [&front, &top], (0.0, 10.0), reach);
+    (front, top, edge, Arc::new(continuation))
+}
+
+/// Blends whose cross sections move in every way, with places inside their ranges: the box edge, the rim of a
+/// cylinder (the frame turns), the growing radius (the circle tilts and shrinks), the rim of a hole in a round (the
+/// edge an intersection curve, both supports curved). `surfaces` gives them in this order; one list of places for
+/// their fixtures and the surfaces the build makes (in the tests of the build).
+pub fn moving_blends_of(surfaces: [BlendSurface; 4]) -> Vec<(BlendSurface, Vec<f64>)> {
+    let places = [
+        vec![1.0, 6.3],
+        vec![0.3, 1.7],
+        vec![0.5, 4.0, 9.2],
+        vec![3.0, 20.0, 41.0],
+    ];
+    surfaces.into_iter().zip(places).collect()
+}
+
+/// The blends of constant radius with the range of u their tube is asked over and places u inside it: straight,
+/// along a curved edge, around a closed edge, and towards the fold of `folding` at u = 4, extended to [0, 3.5].
+/// `surfaces` gives them in this order; one list of ranges and places for the surfaces the build makes (in the tests
+/// of the build) and their fixtures.
+pub fn tubes_of(surfaces: [BlendSurface; 4]) -> Vec<(BlendSurface, Range, Vec<f64>)> {
+    let asked = [
+        (Range::new(0.0, 10.0), vec![0.5, 3.3, 9.5]),
+        (Range::new(0.0, 2.0), vec![0.3, 1.1, 1.8]),
+        (Range::new(-1.0, 7.0), vec![0.0, 1.5, 3.0, 6.0]),
+        (Range::new(0.0, 3.5), vec![0.5, 2.5, 3.2]),
+    ];
+    surfaces
+        .into_iter()
+        .zip(asked)
+        .map(|(s, (us, places))| (s, us, places))
+        .collect()
 }

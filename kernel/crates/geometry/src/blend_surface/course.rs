@@ -207,49 +207,12 @@ impl<'s> BlendCourse<'s> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
 
-    use pm_numerics::{Vec3, is_sliver, parameter_resolution_at};
-
-    use super::super::fixtures::box_parts;
     use super::super::tests::{circular, seeds};
-    use super::super::{BlendBuild, BlendDefinition, BlendStart, BlendSurface};
+    use super::super::{BlendBuild, BlendDefinition, BlendStart};
     use crate::blend::{BlendSupport, Law, NormalSide};
-    use crate::curve::Curve;
-    use crate::domain::DomainLimit;
-    use crate::eval::CurveEval;
-    use crate::surface::Surface;
-    use crate::test_support::{StraightContinuation, straight_data};
 
-    /// The front y = 0 and the top z = 10 of a box, and their edge along x as data over [0, 10], continued along the
-    /// line as far as `reach`.
-    fn box_edge_as_data(reach: (f64, f64)) -> (Surface, Surface, Curve, Arc<StraightContinuation>) {
-        let (front, top, _) = box_parts();
-        let origin = Vec3::new(0.0, 0.0, 10.0);
-        let edge = Curve::Nurbs(Arc::new(straight_data(
-            origin,
-            Vec3::X,
-            (0.0, 10.0),
-            [DomainLimit::EndOfData; 2],
-        )));
-        let continuation = StraightContinuation::new(origin, Vec3::X, [&front, &top], (0.0, 10.0), reach);
-        (front, top, edge, Arc::new(continuation))
-    }
-
-    /// The round of radius 2 of that edge over [t0, t1], with the continuation.
-    fn round_over(t0: f64, t1: f64, continuation: &Arc<StraightContinuation>) -> BlendSurface {
-        let (front, top, edge, _) = box_edge_as_data((-100.0, 100.0));
-        BlendSurface::new_continued(
-            BlendSupport::Surface(front.clone(), NormalSide::Negative),
-            BlendSupport::Surface(top.clone(), NormalSide::Negative),
-            circular(Law::Constant(2.0)),
-            edge.clone(),
-            (t0, t1),
-            BlendStart::Edge(seeds(&front, &top, &edge, t0)),
-            Some(continuation.clone()),
-        )
-        .expect("a cross section everywhere")
-    }
+    use crate::test_support::blend_fixtures::box_edge_as_data;
 
     #[test]
     fn data_hold_a_continuation_where_their_creator_gave_one() {
@@ -267,61 +230,5 @@ mod tests {
         let alone = BlendBuild::new(definition, None).expect("a hull");
         assert!(continued.data().continues());
         assert!(!alone.data().continues());
-    }
-
-    #[test]
-    fn a_course_asked_within_the_resolution_before_its_data_continues_nothing_and_has_no_sliver() {
-        // The range of the blend starts half a parameter resolution before the data of its edge: that end is the end
-        // of the data. No piece of the continuation is asked for it, and no span of the course is a sliver.
-        let (.., continuation) = box_edge_as_data((-100.0, 100.0));
-        let t0 = -0.5 * parameter_resolution_at(0.0);
-        let b = round_over(t0, 10.0, &continuation);
-        let course = b.course();
-        let spans = course.spans(t0, 10.0);
-        assert_eq!(spans[0], t0);
-        assert!(spans.windows(2).all(|w| !is_sliver(w[0], w[1])), "{spans:?}");
-        assert_eq!(course.domain(t0, 10.0), b.edge().domain(t0, 10.0));
-        assert_eq!(continuation.asked(0), 0, "a piece before the data");
-        // Within the data the course is the edge.
-        assert_eq!(course.eval(t0), b.edge().eval(t0));
-    }
-
-    #[test]
-    fn a_course_beyond_the_data_runs_along_the_pieces_and_ends_where_they_end() {
-        // The general case: over [−5, 15] the course is the line, along the data and the pieces of the continuation,
-        // which end at the chunk ends of the range [0, 10]; beyond the reach of the continuation it ends with its
-        // reason.
-        let (.., continuation) = box_edge_as_data((-30.0, 40.0));
-        let b = round_over(0.0, 10.0, &continuation);
-        let course = b.course();
-        let domain = course.domain(-5.0, 15.0);
-        assert_eq!(
-            (domain.range.map(|r| (r.lo(), r.hi())), domain.start, domain.end),
-            (Some((-5.0, 15.0)), None, None)
-        );
-        for t in [-5.0, -0.5, 3.0, 10.5, 15.0] {
-            let p = course.eval(t);
-            assert!(p.dist(Vec3::new(t, 0.0, 10.0)) < 1e-12, "at {t}: {p:?}");
-        }
-        let spans = course.spans(-5.0, 15.0);
-        assert!(
-            spans.contains(&0.0) && spans.contains(&10.0),
-            "the ends of the data are joints: {spans:?}"
-        );
-        assert!(
-            spans.windows(2).all(|w| w[0] < w[1] && !is_sliver(w[0], w[1])),
-            "{spans:?}"
-        );
-        assert!((course.length(-5.0, 15.0).expect("a line") - 20.0).abs() < 1e-12);
-        let far = course.domain(0.0, 60.0);
-        assert_eq!(far.end, Some(DomainLimit::Singular));
-        assert!(far.range.is_some_and(|r| r.hi() <= 40.0 && r.hi() > 10.0), "{far:?}");
-    }
-
-    #[test]
-    #[should_panic(expected = "the course of an edge holds t = 60, ended with Singular")]
-    fn reading_a_course_beyond_where_it_ends_is_a_violated_precondition() {
-        let (.., continuation) = box_edge_as_data((-30.0, 40.0));
-        round_over(0.0, 10.0, &continuation).course().eval(60.0);
     }
 }

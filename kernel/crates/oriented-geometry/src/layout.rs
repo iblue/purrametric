@@ -470,10 +470,8 @@ mod tests {
     use std::f64::consts::PI;
     use std::sync::Arc;
 
-    use pm_geometry::{
-        BlendSection, BlendStart, BlendSupport, BlendSurface, Cone, Curve, Cylinder, Frame, Law, Line, NormalSide,
-        Plane, Sphere, Torus,
-    };
+    use pm_geometry::test_support::blend_fixtures;
+    use pm_geometry::{Cone, Cylinder, Frame, Plane, Sphere, Torus};
     use pm_numerics::Vec3;
 
     use super::*;
@@ -482,25 +480,9 @@ mod tests {
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")
     }
 
-    /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded.
+    /// The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10), not folded, as data.
     fn box_round() -> Surface {
-        let top = Surface::Plane(Plane::new(
-            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("a frame"),
-        ));
-        let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
-        let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
-        let seeds = [&front, &top].map(|s| s.uv_of(Vec3::new(0.0, 0.0, 10.0), Vec2::ZERO).expect("a plane"));
-        let round = BlendSurface::new(
-            BlendSupport::Surface(front, NormalSide::Negative),
-            BlendSupport::Surface(top, NormalSide::Negative),
-            Arc::new(BlendSection::Circular(Law::Constant(2.0))),
-            edge,
-            0.0,
-            10.0,
-            BlendStart::Edge(seeds),
-        )
-        .expect("a cross section everywhere");
-        Surface::Blend(Arc::new(round))
+        Surface::Blend(Arc::new(blend_fixtures::box_round()))
     }
 
     #[test]

@@ -386,10 +386,10 @@ mod tests {
 
     use super::*;
     use crate::blend::{BlendSupport, Law, NormalSide, Sample};
-    use crate::blend_surface::fixtures::box_parts;
     use crate::blend_surface::{BlendRunOuts, SectionSolution};
     use crate::eval::SurfaceEval;
     use crate::pieces::PIECE_POINTS;
+    use crate::test_support::blend_fixtures::box_parts;
 
     /// The definition of the round of the front y = 0 and the top z = 10 of a box along their edge over [0, 10], with
     /// the radius `law` along it and the start `start`.

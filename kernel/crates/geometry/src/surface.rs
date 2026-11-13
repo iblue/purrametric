@@ -2418,22 +2418,7 @@ mod tests {
         ];
         assert!(regular.iter().all(|s| !s.can_fold()), "a spindle torus as well");
         // The round of radius 2 of the edge x in [0, 10] of a box (front y = 0, top z = 10).
-        let top = Surface::Plane(Plane::new(
-            Frame::new(Vec3::new(0.0, 0.0, 10.0), Vec3::Z, Vec3::X).expect("a frame"),
-        ));
-        let front = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, -Vec3::Y, Vec3::X).expect("a frame")));
-        let corner = Vec3::new(0.0, 0.0, 10.0);
-        let seeds = [&front, &top].map(|s| s.uv_of(corner, Vec2::ZERO).expect("a plane"));
-        let round = crate::BlendSurface::new(
-            crate::BlendSupport::Surface(front, crate::NormalSide::Negative),
-            crate::BlendSupport::Surface(top, crate::NormalSide::Negative),
-            Arc::new(crate::BlendSection::Circular(crate::Law::Constant(2.0))),
-            Curve::Line(crate::Line::new(corner, Vec3::X)),
-            0.0,
-            10.0,
-            crate::BlendStart::Edge(seeds),
-        )
-        .expect("a cross section everywhere");
+        let round = crate::test_support::blend_fixtures::box_round();
         assert!(Surface::Blend(Arc::new(round)).can_fold());
         // A sweep of a line along a circle folds where the line reaches the centre of the circle (1 − κ·x = 0), a loft
         // where its sections cross: both by their definition, whatever an instance does.

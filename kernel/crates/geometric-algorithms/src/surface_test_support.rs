@@ -13,8 +13,8 @@ use pm_numerics::{Box2, Box3, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, sin_c
 
 use crate::surface_traced::traced;
 use crate::{
-    BranchEnds, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface, Hints, IntersectionBranch, SearchRegion,
-    SurfaceIntersection,
+    BranchEnds, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface, Hints,
+    IntersectionBranch, SearchRegion, SurfaceIntersection,
 };
 
 /// The tolerance of the tests: the linear resolution.
