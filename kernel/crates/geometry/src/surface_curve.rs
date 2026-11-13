@@ -21,7 +21,7 @@ use crate::approximation::{composed_surface_bounds, half_widths, second_derivati
 use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::{CurveDomain, SurfaceSide};
-use crate::eval::{CurveEval, PCurveEval, SurfaceEval};
+use crate::eval::{CurveEval, NoRegion, PCurveEval, SurfaceEval};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
 use crate::periodic::periods_between;
@@ -595,7 +595,13 @@ impl CurveEval for SurfaceCurve {
             return None;
         }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
-        let region = self.surface.region_about_line(self.pcurve.bounding_box(t0, t1)).ok()?;
+        let region = match self.surface.region_about_line(self.pcurve.bounding_box(t0, t1)) {
+            Ok(region) => region,
+            // A piece within the parameter resolution in the plane has no region whose bounds would not carry the
+            // rounding divided by its width, one without room in the domain none at all: no bounds either way, as
+            // for a curve whose piece the surface gives none over.
+            Err(NoRegion::Point | NoRegion::BeyondDomain) => return None,
+        };
         let first = self.surface.derivative_bounds(region)?;
         let higher = self.surface.higher_derivative_bounds(region)?;
         let middle = region.center();

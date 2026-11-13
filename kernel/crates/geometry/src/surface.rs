@@ -1620,7 +1620,7 @@ impl BitHash for Surface {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_numerics::{JetScalar, LINEAR_RESOLUTION, cos, sin_cos};
+    use pm_numerics::{JetScalar, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, cos, parameter_resolution_at, sin_cos};
 
     use super::*;
     use crate::eval::NoRegion;
@@ -1839,13 +1839,20 @@ mod tests {
     /// The radius of the cones of the exact case at their reference plane: of the size of the points of the piece.
     const EXACT_CONE_RADIUS: f64 = 3.0;
 
-    /// A place far from the origin, whose unit in the last place, about 1.2·10⁻¹⁰, lies above the lengths of short
-    /// lines there.
+    /// The half angle of the cone of the test of the region about a line at its apex.
+    const CONE_HALF_ANGLE: f64 = 0.4;
+
+    /// A place far from the origin, whose parameter resolution, about 10⁻⁶, lies far above the lengths of short lines
+    /// there, and its unit in the last place, about 1.2·10⁻¹⁰, too.
     const FAR_PLACE: f64 = 1e6;
 
-    /// The length of a short line at [`FAR_PLACE`]: below half its unit in the last place, so that the place plus the
-    /// length rounds to the place.
-    const SHORT_LENGTH: f64 = 1e-12;
+    /// How many parameter resolutions long the shortest line of the test of the region about a line is that is no
+    /// point: above one, the length of a point.
+    const SHORT_LINE_RESOLUTIONS: f64 = 3.0;
+
+    /// The width across of a box that lies within the parameter resolution across and is no exact line: a tenth of
+    /// the resolution at 1.
+    const THIN_ACROSS: f64 = 1e-13;
 
     #[test]
     fn the_region_about_a_line_stays_on_one_side_of_a_joint_and_in_the_domain() {
@@ -1906,11 +1913,54 @@ mod tests {
             plane.region_about_line(u_line),
             Ok(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 6.0)))
         );
-        // A u line shorter than a unit in the last place of its v: widened to the next number, not left without width.
-        let far = Vec2::new(0.0, FAR_PLACE);
-        let short = Box2::new(far, Vec2::new(SHORT_LENGTH, FAR_PLACE));
-        let widened = plane.region_about_line(short).expect("a region");
-        assert_eq!(widened, Box2::new(far, Vec2::new(short.max.x, FAR_PLACE.next_up())));
+        // A box within the resolution across is a line, widened from its end on the side of the widening.
+        let thin = Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 2.0 + THIN_ACROSS));
+        assert_eq!(
+            plane.region_about_line(thin),
+            Ok(Box2::new(Vec2::new(-1.0, 2.0), Vec2::new(3.0, 6.0)))
+        );
+    }
+
+    #[test]
+    fn a_line_of_the_length_of_the_parameter_resolution_is_a_point_and_a_longer_one_has_a_region() {
+        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame")));
+        let u_line = |v: f64, length: f64| Box2::new(Vec2::new(0.0, v), Vec2::new(length, v));
+        // The length of the resolution: the two ends are the same parameter, a point.
+        assert_eq!(
+            plane.region_about_line(u_line(1.0, PARAMETER_RESOLUTION)),
+            Err(NoRegion::Point)
+        );
+        // Longer: widened by its length, at v = 1, where the length lies above the resolution across.
+        let length = SHORT_LINE_RESOLUTIONS * PARAMETER_RESOLUTION;
+        let near = plane.region_about_line(u_line(1.0, length)).expect("a line");
+        assert_eq!(near, Box2::new(Vec2::new(0.0, 1.0), Vec2::new(length, 1.0 + length)));
+        // Far out its length lies below the resolution across, which is the least width.
+        let far = plane.region_about_line(u_line(FAR_PLACE, length)).expect("a line");
+        let least = parameter_resolution_at(FAR_PLACE);
+        assert_eq!(
+            far,
+            Box2::new(Vec2::new(0.0, FAR_PLACE), Vec2::new(length, FAR_PLACE + least))
+        );
+        assert!(far.max.y > far.min.y, "{far:?}");
+    }
+
+    #[test]
+    fn a_line_at_the_apex_of_a_cone_has_its_region_on_the_side_of_the_cone_and_none_beyond() {
+        // The u line at the apex lies on the line that contracts to a point, which is its own and stops no side, and
+        // at the end of the domain: the side beyond has no room for the end of the domain alone, the other the whole
+        // width. A line beyond the apex lies outside the domain.
+        let cone = Cone::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+            3.0,
+            CONE_HALF_ANGLE,
+        );
+        let apex = cone.apex_v();
+        let s = Surface::Cone(cone);
+        let u_line = |v: f64| Box2::new(Vec2::new(0.0, v), Vec2::new(TAU, v));
+        let at_apex = s.region_about_line(u_line(apex)).expect("the side of the cone");
+        assert_eq!(at_apex, Box2::new(Vec2::new(0.0, apex), Vec2::new(TAU, apex + TAU)));
+        assert!(s.domain(at_apex).is_whole(at_apex), "{at_apex:?}");
+        assert_eq!(s.region_about_line(u_line(apex - 1.0)), Err(NoRegion::BeyondDomain));
     }
 
     #[test]

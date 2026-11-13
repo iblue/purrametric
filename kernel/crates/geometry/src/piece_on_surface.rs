@@ -469,16 +469,15 @@ impl PieceOnSurface {
     /// The bound with its two terms. It holds for the piece as given and for the surface as evaluated at the two ends.
     ///
     /// # Preconditions
-    /// Every Bézier point is finite; the points in the parameter plane do not all coincide (the piece moves on the
-    /// surface).
+    /// Every Bézier point is finite; the points in the parameter plane do not all lie within the parameter resolution
+    /// of one another in both directions (the piece moves on the surface, [`SurfaceEval::region_about_line`]).
     ///
     /// # Errors
     /// [`NoProof::BeyondDomain`] where the box of the points in the parameter plane, widened to a width in both
     /// directions where it has none in one, to the side into the domain and not across a joint
     /// ([`SurfaceEval::region_about_line`]), does not lie wholly in the domain of the surface;
     /// [`NoProof::NoBound`] where the surface has no bounds of its higher derivatives over it; [`NoProof::Joint`]
-    /// where those of the fourth order are not finite there, or where a joint on the line leaves no room on either
-    /// side of it ([`NoRegion::Joint`]).
+    /// where those of the fourth order are not finite there.
     ///
     /// # Cost
     /// Two evaluations of the surface up to the second order, at the ends, and no other; one domain and one call of
@@ -596,7 +595,7 @@ impl PieceOnSurface {
     /// The box of the points in the parameter plane, widened across to one side where it has no width in one
     /// direction ([`SurfaceEval::region_about_line`]): the region over which the surface is asked;
     /// [`NoProof::BeyondDomain`] where it does not lie wholly in the domain of the surface or the line has no room in
-    /// it, [`NoProof::Joint`] where a joint on the line leaves no room on either side.
+    /// it.
     ///
     /// # Preconditions
     /// Those of [`PieceOnSurface::deviation_on`].
@@ -606,16 +605,15 @@ impl PieceOnSurface {
             "the Bézier points of a piece on a surface are finite, got {self:?}"
         );
         let points = Box2::from_points(self.plane);
-        assert!(
-            points.with_width().is_some(),
-            "a piece on a surface moves in its parameter plane, got its points all at {:?}",
-            self.plane[0]
-        );
-        let region = surface.region_about_line(points).map_err(|reason| match reason {
-            NoRegion::BeyondDomain => NoProof::BeyondDomain,
-            NoRegion::Joint => NoProof::Joint,
-            NoRegion::Point => unreachable!("the points of the piece have a width, asserted above"),
-        })?;
+        let region = match surface.region_about_line(points) {
+            Ok(region) => region,
+            Err(NoRegion::BeyondDomain) => return Err(NoProof::BeyondDomain),
+            Err(NoRegion::Point) => panic!(
+                "a piece on a surface moves in its parameter plane beyond the parameter resolution, got its points \
+                 within it about {:?}",
+                self.plane[0]
+            ),
+        };
         if !surface.domain(region).is_whole(region) {
             return Err(NoProof::BeyondDomain);
         }

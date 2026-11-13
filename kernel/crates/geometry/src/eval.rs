@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
     SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, parameter_step, part_bounds, smaller_exact,
+    equal_exact, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -460,15 +460,17 @@ pub trait SurfaceEval {
     fn singularities(&self, region: Box2) -> Vec<Singularity>;
 
     /// The region over which bounds of the derivatives of the surface are asked for a curve on it whose box in the
-    /// parameter plane is `region`: the box itself where it has a width in both directions; for a parameter line,
-    /// whose box has none across it, the box widened across to the width of its length (at least to the next number
-    /// after the place of the line, so that a line shorter than a unit in the last place there has room), but to one
-    /// side only: into
-    /// the domain of the surface, and not over a line across which a derivative may jump or that contracts to a point
-    /// ([`SurfaceEval::singularities`], a seam does not count), where it stops. The region lies in the domain: a line
-    /// within the parameter resolution of the end of the domain lies on that end, and the region starts there. Of the
-    /// two sides the one that reaches the whole width, the side of rising parameter where both do; where neither does,
-    /// the one that reaches farther as computed (a tie within the rounding takes the rising side; either holds).
+    /// parameter plane is `region`: the box itself where it is wider than the parameter resolution in both directions
+    /// ([`same_parameter`] of its ends); for a parameter line, whose box lies within the resolution across, the box
+    /// widened across to the width of its length, at least to the parameter resolution at the line (so that a line
+    /// shorter than a unit in the last place of its place across has room), but to one side only: into the domain of
+    /// the surface, and not over a line across which a derivative may jump or that contracts to a point
+    /// ([`SurfaceEval::singularities`], a seam does not count), where it stops. Such a line within the parameter
+    /// resolution of the line is the line's own and stops neither side; beyond it, it leaves room. The region lies in
+    /// the domain: a line within the parameter resolution of the end of the domain lies on that end, and the region
+    /// starts there. Of the two sides the one that reaches the whole width, the side of rising parameter where both
+    /// do; where neither does, the one that reaches farther as computed (a tie within the rounding takes the rising
+    /// side; either holds).
     ///
     /// Why one side holds: the bounds of a surface over a region hold at every point of it, and every region that
     /// holds the line holds its points, so the bounds over the region on either side hold along the line. Widened over
@@ -480,10 +482,9 @@ pub trait SurfaceEval {
     /// The region, or why there is none ([`NoRegion`]).
     ///
     /// # Errors
-    /// [`NoRegion::Point`] where the box has no width in either direction; [`NoRegion::Joint`] where a line across
-    /// which a derivative may jump lies within the parameter resolution on a side that has no room otherwise and no
-    /// side has room; [`NoRegion::BeyondDomain`] where the line lies outside the domain beyond the parameter
-    /// resolution or neither side has room for another reason.
+    /// [`NoRegion::Point`] where the box lies within the parameter resolution in both directions;
+    /// [`NoRegion::BeyondDomain`] where the line lies outside the domain beyond the parameter resolution or neither
+    /// side has room in the domain.
     ///
     /// # Preconditions
     /// `region` is finite and not empty.
@@ -503,17 +504,15 @@ pub trait SurfaceEval {
     /// assert_eq!(plane.region_about_line(line), Ok(Box2::new(Vec2::new(0.0, 1.0), Vec2::new(2.0, 3.0))));
     /// ```
     fn region_about_line(&self, region: Box2) -> Result<Box2, NoRegion> {
-        let size = region.max - region.min;
-        // The sizes of a box are differences of its ends, exactly 0 only where both ends are the same number.
-        let flat = |x: f64| equal_exact(&x, &0.0, "the size of a box, 0 where its ends are the same number");
-        let across = match (flat(size.x), flat(size.y)) {
+        // A direction in which the box lies within the parameter resolution, the rule of every parameter.
+        let flat = |axis: usize| same_parameter(region.min.component(axis), region.max.component(axis));
+        let across = match (flat(0), flat(1)) {
             (false, false) => return Ok(region),
             (true, true) => return Err(NoRegion::Point),
             (true, false) => 0,
             (false, true) => 1,
         };
-        let at = region.min.component(across);
-        let width = size.component(1 - across);
+        let width = region.max.component(1 - across) - region.min.component(1 - across);
         let axis = if across == 0 {
             ParameterAxis::V
         } else {
@@ -527,23 +526,21 @@ pub trait SurfaceEval {
             }
             Box2::new(min, max)
         };
-        // One side, to rising (`up`) or falling parameter: the range across from the line, clamped into the domain,
-        // to where the region stops (its width, the end of the domain or the first line across which a derivative may
-        // jump, whichever comes first), and whether it reaches the whole width; or why it has no room.
+        // One side, to rising (`up`) or falling parameter: from the end of the box on that side's back, clamped into
+        // the domain, to where the region stops (its width, the end of the domain or the first line across which a
+        // derivative may jump, whichever comes first), and whether it reaches the whole width; or why it has no room.
         let side = |up: bool| -> Result<(Box2, bool), NoRegion> {
-            let far = if up {
-                larger_exact(
-                    at + width,
-                    at.next_up(),
-                    "the widening and the next number: at least one unit",
-                )
+            let at = if up {
+                region.min.component(across)
             } else {
-                smaller_exact(
-                    at - width,
-                    at.next_down(),
-                    "the widening and the next number: at least one unit",
-                )
+                region.max.component(across)
             };
+            let reach = larger_exact(
+                width,
+                parameter_resolution_at(at),
+                "the length of the line and the parameter resolution across it, either widening holds",
+            );
+            let far = if up { at + reach } else { at - reach };
             let candidate = if up { with_across(at, far) } else { with_across(far, at) };
             let domain = self.domain(candidate).range;
             if domain.is_empty() {
@@ -583,13 +580,12 @@ pub trait SurfaceEval {
             } else {
                 (Comparison::Less, Ordering::Greater)
             };
-            let mut joint = false;
             for line in self.singularities(candidate) {
                 if line.axis != axis || line.kind == SingularityKind::Seam {
                     continue;
                 }
                 // A line within the parameter resolution of this one is the line's own; beyond it and before the end
-                // it stops the region there.
+                // it stops the region there, which leaves room.
                 let beyond = compare_parameters(line.at, at) == outward;
                 let before = compare_exact(
                     line.at,
@@ -598,14 +594,11 @@ pub trait SurfaceEval {
                 ) == inward;
                 if beyond && before {
                     end = line.at;
-                    joint = true;
-                } else if !beyond && compare_parameters(line.at, at) == Comparison::Within {
-                    joint = true;
                 }
             }
-            let room = compare_exact(end, start, "the ends of the region, both bounds") == inward.reverse();
-            if !room {
-                return Err(if joint { NoRegion::Joint } else { NoRegion::BeyondDomain });
+            // Only the end of the domain can leave no room: a joint stops the side beyond the resolution of the line.
+            if compare_exact(end, start, "the ends of the region, both bounds") != inward.reverse() {
+                return Err(NoRegion::BeyondDomain);
             }
             let whole = equal_exact(
                 &end,
@@ -642,11 +635,7 @@ pub trait SurfaceEval {
             ),
             (Ok((r, _)), Err(_)) => Ok(r),
             (Err(_), Ok((f, _))) => Ok(f),
-            (Err(a), Err(b)) => Err(if a == NoRegion::Joint || b == NoRegion::Joint {
-                NoRegion::Joint
-            } else {
-                NoRegion::BeyondDomain
-            }),
+            (Err(reason), Err(_)) => Err(reason),
         }
     }
 
@@ -900,17 +889,16 @@ pub trait SurfaceEval {
     fn transformed(&self, t: &Transform) -> Surface;
 }
 
-/// Why a curve on a surface whose box in the parameter plane has no width in one direction has no region about it over
-/// which bounds of the surface are asked ([`SurfaceEval::region_about_line`]).
+/// Why a curve on a surface whose box in the parameter plane lies within the parameter resolution in one direction has
+/// no region about it over which bounds of the surface are asked ([`SurfaceEval::region_about_line`]). A line across
+/// which a derivative may jump is no reason: within the resolution of the line it is the line's own, beyond it it
+/// leaves room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoRegion {
-    /// The box has no width in either direction: a point.
+    /// The box lies within the parameter resolution in both directions: a point.
     Point,
     /// The line lies outside the domain beyond the parameter resolution, or neither side of it has room in the domain.
     BeyondDomain,
-    /// A line across which a derivative may jump lies on the line within the parameter resolution, and neither side
-    /// has room up to the next such line or the end of the domain.
-    Joint,
 }
 
 /// Enclosures of the partial derivatives ∂uⁱ ∂vʲ S of the orders 1 ≤ i + j ≤ 4 of a surface over a region, a range per
