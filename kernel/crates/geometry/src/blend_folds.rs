@@ -38,3 +38,39 @@ impl BlendSurface {
         Wave::new(centre.dot(axis), x.dot(axis), y.dot(axis)).zeros(ANGULAR_RESOLUTION)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::TAU;
+
+    use super::*;
+    use crate::test_support::blend_fixtures::{box_round, folding};
+
+    /// The places on a circle at which the tests compare S_u with the axis.
+    const PLACES_AROUND: usize = 64;
+
+    #[test]
+    fn a_blend_that_moves_its_circle_along_its_axis_everywhere_folds_nowhere() {
+        // The round of a box edge and the round between a mantle and a floor short of its fold: no zero of S_u · a at
+        // any place of their circles, against S_u · a sampled around each circle, which keeps its sign.
+        for b in [box_round(), folding()] {
+            let (lo, hi) = b.data_range();
+            for u in [lo, (lo + hi) / 2.0, hi] {
+                assert!(matches!(b.fold_places(u), WaveZeros::None), "at {u}");
+                let circle = b.circle(u);
+                let axis = circle.x.cross(circle.y).normalized().expect("a circle");
+                let along: Vec<f64> = (0..PLACES_AROUND)
+                    .map(|k| {
+                        b.derivatives(u, TAU * k as f64 / PLACES_AROUND as f64, 1)
+                            .at(1, 0)
+                            .dot(axis)
+                    })
+                    .collect();
+                assert!(
+                    along.iter().all(|&d| d > 0.0) || along.iter().all(|&d| d < 0.0),
+                    "at {u}: {along:?}"
+                );
+            }
+        }
+    }
+}

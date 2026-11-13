@@ -1581,8 +1581,9 @@ impl BlendSurface {
     /// surface that runs out, which built that body.
     ///
     /// Deviation: the exact cross section comes from `section`, the exact cross section of this surface at u in the
-    /// space of its definition, which the build of the data solves (whose
-    /// `band_folds` passes it); this function solves none itself. Rejected: the whole check in the build, which would
+    /// space of its definition, which the build of the data solves (whose `band_folds` passes it); this function
+    /// solves none itself. A knot where `section` gives an error has no cross section to fold: it is passed over, and
+    /// where every knot fails, nothing is said to fold. Rejected: the whole check in the build, which would
     /// make the shape of the fit (its centre and axes, private to the evaluation) public for it.
     ///
     /// # Preconditions

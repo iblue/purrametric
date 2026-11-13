@@ -146,6 +146,12 @@ mod tests {
         // The ends exact: the stations are the ends themselves.
         assert_eq!(arc.points[0], centre + x);
         assert_eq!(arc.points[4], centre + x * cos(FRAC_PI_2) + y * sin(FRAC_PI_2));
+        // As geometry: every point at the radius from the centre, the first at the angle 0, the last at π/2.
+        for p in &arc.points {
+            assert!(((*p - centre).length() - 2.0).abs() < 1e-14, "{p:?}");
+        }
+        assert!((arc.points[0] - Vec3::new(3.0, 0.0, 0.0)).length() < 1e-14);
+        assert!((arc.points[4] - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-14);
         // One chord: the line between the ends.
         assert_eq!(TracedPolyline::arc(centre, x, y, (0.0, FRAC_PI_2), 1).points.len(), 2);
     }

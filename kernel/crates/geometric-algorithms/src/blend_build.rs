@@ -409,6 +409,10 @@ impl GeometricAlgorithmsBlendSurface for BlendSurface {
         if chunks.len() == self.data().chunks().len() && ends == self.data().ends() {
             return self.clone();
         }
+        // Every chunk added ends at its chunk end of the definition, or before it with its limit, and a limited one
+        // stays the outermost, as `with_chunks` asserts: a limit other than `EndOfData` ends the loop, and after one
+        // with `EndOfData` (the course of the edge ends there) the next round finds the course ending at that end and
+        // stops without a chunk.
         self.with_chunks(chunks, core, ends)
     }
 

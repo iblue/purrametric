@@ -7,8 +7,8 @@ use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::box_parts;
 use pm_geometry::{
-    BlendBuild, BlendCourse, BlendSection, BlendStart, BlendSupport, Blended, DomainLimit, Law, NormalSide, SectionFit,
-    SupportSide, Surface, SurfaceEval,
+    BlendBuild, BlendCourse, BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, DomainLimit, Law,
+    NormalSide, SectionFit, SupportSide, Surface, SurfaceEval,
 };
 use pm_numerics::{Vec2, Vec3};
 
@@ -100,16 +100,26 @@ fn the_closures_of_the_build_are_asked_where_the_evaluation_needs_an_exact_cross
         });
         assert_eq!(*asked.borrow(), knots[..up_to].to_vec());
     }
+    // Where the build has no cross section, nothing is said to fold.
+    let b = box_round();
+    assert_eq!(
+        b.band_folds_with(0.0, 10.0, |u| Err(BlendSurfaceError::NoSection(u))),
+        None
+    );
     // The contact curves the fit carries ask for no exact contact point; where its chunks carry the contact points
     // less accurately than the curves need, every place of the fits is asked once, and the curves are those through
     // the exact points.
-    let b = box_round();
     let asked = Asked::default();
     let carried = b.contact_pcurves_with(SupportSide::Left, 0.0, 10.0, |u| {
         asked.borrow_mut().push(u);
         b.contact(u, SupportSide::Left)
     });
-    assert!(carried.is_ok() && asked.borrow().is_empty());
+    assert!(asked.borrow().is_empty());
+    assert_eq!(
+        carried.expect("the contact curve"),
+        b.contact_pcurves(SupportSide::Left, 0.0, 10.0)
+            .expect("the contact curve")
+    );
     let core = &b.data().chunks()[0];
     let inaccurate = SectionFit::new(
         core.lo(),

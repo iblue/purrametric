@@ -869,6 +869,12 @@ mod tests {
     }
 
     #[test]
+    #[should_panic(expected = "the places of a refinement are not empty")]
+    fn halving_no_places_is_a_violated_precondition() {
+        let _ = Place::halved(&[], |_| true);
+    }
+
+    #[test]
     fn the_middle_of_two_places_is_dyadic_and_halves_their_span() {
         let breaks = [0.0, 1.0, 3.0];
         let (a, b) = (Place::start(0), Place::start(1));
