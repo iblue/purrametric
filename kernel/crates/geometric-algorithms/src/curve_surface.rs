@@ -4566,6 +4566,76 @@ mod tests {
     }
 
     #[test]
+    fn a_curve_running_along_the_rim_beside_the_range_within_the_tolerance_touches_once() {
+        // A cubic spline at x = −tol/2, half a tolerance beside the rim u = 0 of the flat patch, in its plane for y
+        // from ¼ to ¾ and rising above it towards both ends (by its first and last B-spline, which vanish there with
+        // their first two derivatives; y is linear, its control points at the Greville abscissae): a run of start
+        // values beside the range, each the nearest approach of the stretch between start values above the patch
+        // coming down to it and leaving it, each a touch, and the curve stays within the tolerance between them: one
+        // touch, joined in the middle of the chain. No section: the curve leaves the tolerance of the surface
+        // continued beyond its rim.
+        use pm_geometry::{KnotVector, NurbsCurve};
+        let patch = flat_patch();
+        let unit = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let knots = KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 0.25, 0.75, 1.0, 1.0, 1.0, 1.0], false).expect("knots");
+        let beside = -0.5 * TOL;
+        let points = [
+            (0.0, 0.1),
+            (0.25 / 3.0, 0.0),
+            (1.0 / 3.0, 0.0),
+            (2.0 / 3.0, 0.0),
+            (2.75 / 3.0, 0.0),
+            (1.0, 0.1),
+        ]
+        .map(|(y, z)| Vec3::new(beside, y, z))
+        .to_vec();
+        let along = Curve::Nurbs(Arc::new(
+            NurbsCurve::new(Arc::new(knots), points, Vec::new()).expect("a spline"),
+        ));
+        let job = job(&along, &patch, (0.0, 1.0), unit);
+        assert_eq!(job.probe(0.5).place, Place::Beside);
+        let (runs, pruned) = job.probed_runs();
+        let x = job.general_over(&runs, pruned).expect("converges");
+        assert!(x.sections.is_empty(), "{x:?}");
+        let points: Vec<(f64, Contact)> = x.points.iter().map(|p| (p.t, p.contact)).collect();
+        assert_eq!(points.len(), 1, "{x:?}");
+        assert_eq!(points[0].1, Contact::Tangential, "{x:?}");
+        assert!((points[0].0 - 0.5).abs() < TOUCH_ZONE, "{x:?}");
+    }
+
+    #[test]
+    fn the_projection_onto_a_blend_places_a_foot_held_along_its_rim_to_the_held_foot_target() {
+        // Points beyond the rim v = −½ of the rim blend over its range, at distances from 10⁻⁶ to 0.1 beyond it and
+        // off its tangent plane: the probe holds the foot on the rim, and the part of the offset along the rim, the
+        // residual of the projection along it, lies within the target that the accuracy of the rate at a held foot is
+        // derived from (`HELD_FOOT_TARGET`).
+        let blend = crate::surface_test_support::rim_blend();
+        let rim = -0.5;
+        let uv = Box2::new(Vec2::new(0.5, rim), Vec2::new(2.0, PI));
+        for u in [0.6, 0.9, 1.25, 1.6, 1.9] {
+            let d = blend.derivatives(u, rim, 1);
+            let normal = blend.normal(u, rim);
+            let beyond = -d.at(0, 1).normalized().expect("a speed in v");
+            for reach in [1e-6, 1e-4, 1e-2, 1e-1] {
+                for lift in [-0.01, 0.0, 0.01] {
+                    let p = blend.eval(u, rim) + beyond * reach + normal * lift;
+                    let through = line(p, Vec3::new(0.3, 0.4, 0.5));
+                    let probe = job(&through, &blend, (-1.0, 1.0), uv).probe(0.0);
+                    assert!(probe.held, "{u} {reach} {lift}: {probe:?}");
+                    let foot = blend.derivatives(probe.foot.x, probe.foot.y, 1);
+                    let rim_direction = foot.at(1, 0).normalized().expect("a speed in u");
+                    let along = (p - foot.at(0, 0)).dot(rim_direction);
+                    assert!(
+                        along.abs() <= HELD_FOOT_TARGET,
+                        "{u} {reach} {lift}: {along:e} along the rim at {:?}",
+                        probe.foot
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_crossing_from_a_point_beside_the_range_is_that_point_and_one_beyond_the_rim_lies_in_the_tangent_plane() {
         // Against the flat patch over [0, 1]²: a line from the plane of the patch beyond the rim u = 0 down through
         // the range, and one up from below the range into that plane: the offset along the normal is zero at the end
