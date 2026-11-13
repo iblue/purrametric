@@ -32,11 +32,11 @@ after = 5
 [[step]]
 key = "ssi.subdivide"
 title = "Subdivide"
-text = "A list of pieces starts with the parameter range. A piece falls away where its box lies farther than the tolerance from the other surface. It is a leaf where its normal cone is separated from the cone of the gradients of d: f has no critical point over it, so there is no closed branch and no singular point, and every branch over the leaf crosses its rim. It is suspicious below the minimum size. Otherwise it is halved."
+text = "A tree of pieces starts with the parameter range; each piece is enclosed by a patch, cut from the one of its parent until a piece needs its own. A piece falls away where it lies farther than the tolerance from the other surface: its box misses the region, the distance at its centre exceeds half its diagonal, the range of d over the hull of its patch or its extent along the gradients of d lies beyond the tolerance, or a known touch holds it. It is a leaf where f = d ∘ S has no critical point over it: its normal cone is separated from the cone of the gradients of d, or f is monotone along u or v. Then there is no closed branch and no singular point, and every branch over the leaf crosses its rim. A piece its inherited patch leaves undecided is judged again with a patch of its own. It is suspicious below the minimum size. Otherwise it is halved across its longer direction."
 file = "geometric-algorithms/src/surface_traced/implicit.rs"
-anchor = "match judged {"
+anchor = "let judged = loop {"
 before = 0
-after = 14
+after = 35
 
 [[step]]
 key = "ssi.sections-declined"
@@ -50,7 +50,7 @@ after = 3
 [[step]]
 key = "ssi.subdivide.general"
 title = "Subdivide pairs"
-text = "Neither surface has a signed distance, so a list of pairs of pieces starts with the two ranges. A pair falls away where the boxes of its pieces do not meet. It is a leaf where the normal cones of its pieces are separated: the surfaces cross transversally over it, with no closed branch and no singular point, so every branch crosses a rim of one of the pieces. It is suspicious below the minimum size. Otherwise the larger piece is halved. The boxes drawn are those of a; a box can appear more than once, in pairs with different pieces of b."
+text = "Neither surface has a signed distance, so pairs of pieces of two trees, one per surface, start with the two ranges. A pair falls away where the boxes or the oriented boxes of its pieces part by more than the tolerance, where one of them misses the region, or where a known touch holds both; a pair the exact enclosures leave undecided is judged again on the patches of its pieces. It is a leaf where the normal cones of its pieces are separated: the surfaces cross transversally over it, with no closed branch and no singular point, so every branch crosses a rim of one of the pieces. Where both cones overlap and are narrow, a tangency is sought, whose ball drops the pairs about it. It is suspicious where neither piece can be split below the minimum size. Otherwise one piece is split: the one whose deviation leaves the pair undecided, after a patch of its own, else the larger. The boxes drawn are those of a; a box can appear more than once, in pairs with different pieces of b."
 file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "} else if bounds_a.cone.is_separated(&bounds_b.cone) {"
 before = 3
@@ -64,10 +64,10 @@ text = "The rims of the leaves are merged per parameter line. Along a line C the
 [[step]]
 key = "ssi.rim"
 title = "One rim line"
-text = "f(t) = d(C(t)) along this parameter line. A closed form answers at once where the line has one against the implicit surface and crosses it. Otherwise the Lipschitz constant L bounds the speed of C, and since d is 1-Lipschitz in space, |f′| ≤ L over the interval. The plot shows f; the steps below show how its zeros are found."
+text = "f(t) = d(C(t)) along this parameter line. Where f lies within the tolerance at both ends and the middle, the line may run along the implicit surface, and it takes the general way as a whole. A closed form answers at once where the line has one against the implicit surface. Otherwise each span of the line has its Lipschitz constant L, a bound of the speed of C, and since d is 1-Lipschitz in space, |f′| ≤ L over the span. On the rim of a leaf with a patch, zeros lie only where the boundary of the patch comes within its deviation of the implicit surface, and each such zone is resolved on the exact line. Where the isolation gives up, the interval takes the general way. The plot shows f; the steps below show how its zeros are found."
 file = "geometric-algorithms/src/surface_traced/implicit.rs"
 anchor = "if let Some(roots) = self.closed_rim_roots(&curve, line, implicit, (lo, hi), (&f, &bend)) {"
-before = 1
+before = 13
 after = 12
 
 [[step]]
@@ -82,7 +82,7 @@ after = 10
 [[step]]
 key = "num.isolate"
 title = "Lipschitz: one depth of the halving"
-text = "Each part [c, d] is judged at its middle m with its reach h = (d − c) / 2. Since |f(x) − f(m)| ≤ L · h, the bow tie around (m, f(m)) holds the graph over the part. Where the bow tie misses zero, |f(m)| > L · h + ε, the part holds no zero and falls away: that is a proof, not a sample. A part that cannot be excluded is halved until it is no wider than the leaf width."
+text = "Each part [c, d] is judged at its middle m with its reach h, half its width. The slope at m bounds the slope over the part, with the bound of |f″| over the reach where it is known: L = min(L, |f′(m)| + |f″| · h). Since |f(x) − f(m)| ≤ L · h, the bow tie around (m, f(m)) holds the graph over the part. Where the bow tie misses zero, |f(m)| > L · h + ε, the part holds no zero and falls away: that is a proof, not a sample. A part that cannot be excluded may be proven monotone: then it holds no zero where both its ends lie beyond ε on one side, and of its halves only those that may hold the zero go on. A part is halved until it is no wider than the leaf width, or until f lies within ε over all of it."
 file = "numerics/src/lipschitz.rs"
 anchor = "let mut excluded = Lipschitz::excludes(fm, local, reach, target);"
 before = 8
@@ -100,10 +100,10 @@ after = 21
 [[step]]
 key = "num.find-in"
 title = "Refine the root"
-text = "Newton inside a bracket with a change of sign. A step that leaves the bracket, or a bracket that does not shrink by half, is replaced by halving, so that it converges for every continuous f. Done when |f(x)| lies below the target."
+text = "Newton inside a bracket with a change of sign, from the end with the smaller |f|. Each step starts from the end whose Newton step is the shorter, and from the other where that one leaves the bracket. Where neither stays inside, or the bracket has not halved for three steps in a row (NEWTON_STEPS_UNHALVED), the step halves the bracket, so that it converges for every continuous f. Done when |f(x)| lies below the target, or when the bracket has shrunk to the parameter resolution, at the estimate of its better end."
 file = "numerics/src/roots.rs"
 anchor = "let step = if unhalved < NEWTON_STEPS_UNHALVED {"
-before = 27
+before = 33
 after = 7
 
 [[step]]
@@ -181,20 +181,20 @@ after = 9
 [[step]]
 key = "ssi.branch"
 title = "A branch"
-text = "The nodes become the intersection curve with both curves in the parameter planes. A branch that came back to its seed is built again as closed."
+text = "From the seed the guide walks ahead and, where it ends, behind. A walk that comes back to the seed closes the branch, which is built again as closed, over one period. Otherwise the nodes between the two ends become the intersection curve with both curves in the parameter planes."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "let (walked, singular) = self.branch(seed)?;"
+anchor = "let ahead_stop = self.walk(&open, Direction::Ahead);"
 before = 0
-after = 0
+after = 11
 
 [[step]]
 key = "ssi.skip"
-title = "Drop known starts"
-text = "A start point within the tolerance of a branch already traced lies on it and starts nothing."
+title = "Drop starts"
+text = "A start that starts nothing is dropped: within the tolerance of a branch already traced, in an undecided region, at a pole (every branch through it is traced from elsewhere and ends there), or where its seed lies on a fold of a surface. A start whose guide takes no step from its seed one way is traced after the others; one whose guide takes no step either way is no branch, but a point of a bound or a singular point."
 file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "if on_known(&start, &branches) {"
 before = 6
-after = 3
+after = 14
 
 [[step]]
 key = "ssi.classify"
@@ -238,9 +238,9 @@ key = "blend.A"
 title = "A · Definition"
 text = "Edges are checked, their opening is measured, and they are grouped into chains along tangential edges."
 file = "operations/src/blend.rs"
-anchor = "        let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {"
-before = 1
-after = 7
+anchor = "definition::chains(world, body, specs, |_| options.propagate)"
+before = 2
+after = 6
 
 [[step]]
 key = "blend.surface"
