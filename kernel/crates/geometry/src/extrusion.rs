@@ -288,8 +288,12 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     /// Only the pure derivatives in u: ∂uⁱ S = P⁽ⁱ⁾(u) for i ≥ 2, and every derivative with ∂v is zero beyond S_v = d,
-    /// which is constant ([`CurveEval::derivative_bounds_to_fourth`] of the profile). Empty where the profile has none.
+    /// which is constant ([`CurveEval::derivative_bounds_to_fourth`] of the profile). Empty where the profile has none
+    /// and where the searches do not take it by Taylor pieces ([`Curve::has_taylor_pieces`]).
     fn higher_derivative_bounds(&self, region: Box2) -> Option<HigherDerivativeBounds> {
+        if !self.profile.has_taylor_pieces() {
+            return None;
+        }
         let [_, _, third, fourth] = self.profile.derivative_bounds_to_fourth(region.min.x, region.max.x)?;
         let zero = UpperBound::ZERO;
         Some(HigherDerivativeBounds {
@@ -299,8 +303,12 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     /// ∂uⁱ S = P⁽ⁱ⁾(u) from the enclosures of the profile over the range of u ([`Curve::derivative_enclosures`]), S_v =
-    /// d, every other 0. Empty where the profile has none, where a third derivative of it may jump among them.
+    /// d, every other 0. Empty where the profile has none, where a third derivative of it may jump among them, and
+    /// where the searches do not take it by Taylor pieces ([`Curve::has_taylor_pieces`]).
     fn derivative_enclosures(&self, region: Box2) -> Option<DerivativeEnclosures> {
+        if !self.profile.has_taylor_pieces() {
+            return None;
+        }
         let profile = self.profile.derivative_enclosures(region.min.x, region.max.x)?;
         let direction = Range::coordinates_of(self.direction);
         Some(DerivativeEnclosures::from_fn(|i, j| match (i, j) {

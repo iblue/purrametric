@@ -486,16 +486,13 @@ impl Surface {
     }
 
     /// True for the types that the searches take by their Taylor patches ([`Surface::approximate`]) and whose curves
-    /// they take by Taylor pieces ([`crate::SurfaceCurve`]), as the searches stand: every type but the plane, the
-    /// cylinder, the cone and the sphere. Those four had no bounds of their higher derivatives until the proof of the
-    /// deviation of a curve on them needed them ([`crate::PieceOnSurface`]), and the searches take them by their exact
-    /// surfaces; having bounds does not make a type take patches. The set states the way of the searches as it is, not
-    /// a rule: the ring torus has a signed distance like the four and takes patches all the same, and which types
-    /// should take them, and why, is not decided here.
-    ///
-    /// Decision: the way of a search as a property of the type, apart from its bounds. Before the four had bounds,
-    /// their absence decided it; giving them bounds would have switched the curves on them silently to Taylor pieces
-    /// and changed the searches of curves against surfaces, a change to be decided and measured of its own.
+    /// they take by Taylor pieces ([`crate::Curve::has_taylor_pieces`]), as the searches stand: every type but the
+    /// plane, the cylinder, the cone and the sphere. Those four had no bounds of their higher derivatives until the
+    /// proof of the deviation of a curve on them needed them ([`crate::PieceOnSurface`]), and the searches take them by
+    /// their exact surfaces; having bounds does not make a type take patches. The set states the way of the searches
+    /// as it is, not a rule: the ring torus has a signed distance like the four and takes patches all the same, and
+    /// which types should take them, and why, is not decided here. Why the way is a property apart from the bounds:
+    /// the decision at [`crate::Curve::has_taylor_pieces`].
     ///
     /// # Cost
     /// O(1).

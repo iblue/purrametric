@@ -14,9 +14,10 @@ use crate::test_support::{
     check_enclosures_shrink, check_higher_derivative_bounds, falling_by, shrinking,
 };
 use crate::{
-    Approximation, BlendSurface, Circle, Curve, CurveChain, CurveEval, Ellipse, ExtrusionSurface, Frame,
-    GuidedLoftSurface, KnotVector, Line, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface,
-    NurbsCurve, NurbsSurface, SectionMap, Sphere, Surface, SurfaceEval, SweepSurface, Torus, Twist,
+    Approximation, BlendSurface, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse, ExtrusionSurface,
+    Frame, Frame2, GuidedLoftSurface, KnotVector, Line, Line2, LoftAnchor, LoftBlend, LoftGuidance, LoftGuide,
+    LoftSection, LoftSurface, NurbsCurve, NurbsSurface, PCurve, Plane, SectionMap, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, SweepSurface, Torus, Twist,
 };
 
 fn region(u0: f64, u1: f64, v0: f64, v1: f64) -> Box2 {
@@ -128,14 +129,18 @@ pub(crate) fn twisted_ring() -> SweepSurface {
 /// The segment from (0, 0, 0) to (2, 0, 0) and the same 2 above, its start guided along the half circle that bulges
 /// out to x = −1 halfway, its end kept: the segment tilts.
 pub(crate) fn tilted_segment() -> GuidedLoftSurface {
+    let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
+    segment_guided_along(Curve::Circle(Circle::new(frame, 1.0)))
+}
+
+/// [`tilted_segment`] with its start guided along `arc` over [π, 2π], which runs from (0, 0, 0) to (0, 0, 2).
+fn segment_guided_along(arc: Curve) -> GuidedLoftSurface {
     let map = SectionMap::Affine {
         t_start: 0.0,
         t_end: 2.0,
     };
     let piece = |z: f64| LoftSection::new(Curve::Line(Line::new(Vec3::new(0.0, 0.0, z), Vec3::X)), map);
     let loft = LoftSurface::new(vec![piece(0.0), piece(2.0)], LoftBlend::new(&[0.0, 2.0]));
-    let frame = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
-    let arc = Curve::Circle(Circle::new(frame, 1.0));
     let guide = LoftGuide {
         chain: CurveChain::single(arc, PI, TAU),
         parameters: vec![PI, TAU],
@@ -629,6 +634,50 @@ fn nothing_is_given_where_nothing_can_be_certified() {
     )));
     assert!(folding.approximate(region(0.5, fold + 1.0, 0.0, 1.0)).is_none());
     assert!(folding.approximate(region(0.2, 0.8, 0.0, 1.0)).is_some());
+}
+
+/// A surface built on a curve that the searches take by no Taylor pieces ([`Curve::has_taylor_pieces`]) has no patches
+/// and no enclosures of its derivatives, though the curve has bounds: an extrusion of a helix on a cylinder, against
+/// that of the same line on a torus; a guided loft along the half circle of [`tilted_segment`] as a curve on a plane,
+/// against the circle itself.
+#[test]
+fn a_surface_on_a_curve_without_taylor_pieces_has_no_patches_and_no_enclosures() {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let helix = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
+    let on = |s: Surface, c: PCurve| Curve::Surface(Arc::new(SurfaceCurve::new(s, c)));
+    let extrusion = |profile: Curve| Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::X)));
+    let r = region(0.1, 0.9, 0.0, 1.0);
+    let without = extrusion(on(Surface::Cylinder(Cylinder::new(frame, 2.0)), helix.clone()));
+    let with = extrusion(on(Surface::Torus(Torus::new(frame, 5.0, 1.0)), helix));
+    assert!(without.higher_derivative_bounds(r).is_none());
+    assert!(without.derivative_enclosures(r).is_none());
+    assert!(without.approximate(r).is_none());
+    assert!(with.higher_derivative_bounds(r).is_some());
+    assert!(with.derivative_enclosures(r).is_some());
+    assert!(with.approximate(r).is_some());
+
+    // The half circle of the guide as a curve on the plane y = 0 through its centre: the same points at the same
+    // parameters.
+    let centre = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Y, Vec3::Z).expect("a frame");
+    let unit = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y), 1.0));
+    let without = Surface::GuidedLoft(Arc::new(segment_guided_along(on(
+        Surface::Plane(Plane::new(centre)),
+        unit,
+    ))));
+    let with = Surface::GuidedLoft(Arc::new(tilted_segment()));
+    let r = region(0.2, 0.8, 0.5, 1.0);
+    for (u, v) in [(0.3, 0.6), (0.7, 0.9)] {
+        assert!(
+            without.eval(u, v).dist(with.eval(u, v)) < 1e-12,
+            "the same surface at ({u}, {v})"
+        );
+    }
+    assert!(without.higher_derivative_bounds(r).is_none());
+    assert!(without.derivative_enclosures(r).is_none());
+    assert!(without.approximate(r).is_none());
+    assert!(with.higher_derivative_bounds(r).is_some());
+    assert!(with.derivative_enclosures(r).is_some());
+    assert!(with.approximate(r).is_some());
 }
 
 #[test]

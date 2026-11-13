@@ -712,9 +712,13 @@ impl Deviation {
     /// chain over the range of the run ([`CurveChain::derivative_bounds_to_fourth`]) composed with those of the run
     /// ([`Nurbs::hodograph_bounds`]) by the rule of Faà di Bruno ([`composed_bounds`]); ∞ in the fourth where the run
     /// passes a node or the chain may jump in its third derivative. Empty where the run passes a joint of the chain
-    /// within the range or the chain has no bounds.
+    /// within the range, where the searches do not take the chain over the range by Taylor pieces
+    /// ([`CurveChain::has_taylor_pieces`]), and where it has no bounds.
     fn higher_bounds(&self, v0: f64, v1: f64) -> Option<[UpperBound; 4]> {
         let t = self.run.value_range(v0, v1);
+        if !self.chain.has_taylor_pieces(t.lo(), t.hi()) {
+            return None;
+        }
         let chain = self.chain.derivative_bounds_to_fourth(t.lo(), t.hi())?;
         let [_, f1, f2, f3, f4] = self.run.hodograph_bounds(v0, v1, magnitude_of);
         Some(composed_bounds(chain, [f1, f2, f3, f4]))

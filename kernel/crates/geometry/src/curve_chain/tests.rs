@@ -532,3 +532,33 @@ fn the_bounds_to_the_fourth_hold_within_a_piece_and_none_cross_a_joint() {
         assert!((x - expected).abs() < 1e-12, "{x} against {expected}");
     }
 }
+
+#[test]
+fn a_chain_takes_taylor_pieces_where_the_curve_of_its_bounds_takes_them() {
+    use crate::{Cylinder, Line2, PCurve, Surface, SurfaceCurve};
+    use pm_numerics::Vec2;
+    use std::sync::Arc;
+    // A line of length 2 along x to (2, 0, 0), then a helix on the cylinder of radius 2 about the line x = 2, y = −2
+    // from there.
+    let frame = Frame::new(Vec3::new(2.0, -2.0, 0.0), Vec3::Z, Vec3::Y).expect("a frame");
+    let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
+    let helix = Curve::Surface(Arc::new(SurfaceCurve::new(
+        Surface::Cylinder(Cylinder::new(frame, 2.0)),
+        pcurve,
+    )));
+    let chain = CurveChain::new(
+        vec![line(Vec3::ZERO, Vec3::X, 2.0), ChainPiece::new(helix, 0.0, 1.0, false)],
+        false,
+    );
+    let joint = chain.joints()[0];
+    let end = chain.range().1;
+    assert!(chain.has_taylor_pieces(0.5, 1.5));
+    assert!(!chain.has_taylor_pieces(joint + 0.1, end - 0.1));
+    // The bounds are there all the same; across the joint there are none, and nothing to decide.
+    assert!(chain.derivative_bounds_to_fourth(joint + 0.1, end - 0.1).is_some());
+    assert!(chain.derivative_bounds_to_fourth(joint - 0.1, joint + 0.1).is_none());
+    assert!(chain.has_taylor_pieces(joint - 0.1, joint + 0.1));
+    // A range that ends a rounding past the joint is the part before it.
+    let past = f64::from_bits(joint.to_bits() + 1);
+    assert!(chain.has_taylor_pieces(joint - 0.1, past));
+}

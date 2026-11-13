@@ -465,8 +465,9 @@ impl Curve {
     /// ([`CurveEval::derivative_bounds_to_fourth`]), the quadratic one where a third derivative may jump within the
     /// range; exact (deviation 0) for a line. For the intersection of a curve with a surface by subdivision, which
     /// clips such pieces against the patches of the surface ([`crate::Surface::approximate`]). Empty where t0 < t1
-    /// fails or an end is not finite, and where the type has no bounds of its higher derivatives (an intersection
-    /// curve, a curve on a surface whose curve in the parameter plane or whose surface has none over the range).
+    /// fails or an end is not finite, for a curve the searches do not take by Taylor pieces
+    /// ([`Curve::has_taylor_pieces`]), and where the type has no bounds of its higher derivatives (a curve on a surface
+    /// whose curve in the parameter plane or whose surface has none over the range).
     ///
     /// Decision: the Taylor piece for every type with bounds, also for a NURBS curve, not the exact piece of a knot
     /// interval: one construction, whose bound falls with the fourth power of the range. Rejected: the exact rational
@@ -480,10 +481,49 @@ impl Curve {
         let ascending = t0.is_finite()
             && t1.is_finite()
             && compare_exact(t0, t1, "the ends of a range as given: only a width is a range") == Ordering::Less;
-        if !ascending {
+        if !ascending || !self.has_taylor_pieces() {
             return None;
         }
         taylor_segment(self, t0, t1)
+    }
+
+    /// True for the curves that the searches take by their Taylor pieces ([`Curve::approximate`]), and on which the
+    /// surfaces built on curves (an extrusion, a loft, a guided loft, a sweep) build their Taylor patches and the
+    /// enclosures of their derivatives, as the searches stand: every curve but one on a surface that the searches do
+    /// not take by Taylor patches ([`crate::Surface::has_taylor_patches`]), a curve on a plane, a cylinder, a cone or a
+    /// sphere. Such a curve has bounds of its higher derivatives all the same
+    /// ([`CurveEval::derivative_bounds_to_fourth`], by the chain rule from those of its surface), for whoever proves
+    /// with them without building pieces (the feet of a point on the curve); having bounds does not make a curve
+    /// take pieces.
+    ///
+    /// Decision: the way of a search as a property of the curve, asked by each consumer that builds pieces, patches or
+    /// enclosures from the bounds, apart from the bounds themselves. Before the four surfaces had bounds, their
+    /// absence decided it; giving them bounds would have switched the curves on them silently to Taylor pieces and
+    /// changed the searches of curves against surfaces and of the surfaces built on such curves, a change to be
+    /// decided and measured of its own. Rejected: the absence of the bounds of a curve on those surfaces as the gate,
+    /// which withheld them from the proofs that need them.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Cylinder, Frame, Line, Line2, PCurve, Surface, SurfaceCurve, Torus};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::sync::Arc;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
+    /// let on = |s: Surface| Curve::Surface(Arc::new(SurfaceCurve::new(s, line.clone())));
+    /// assert!(Curve::Line(Line::new(Vec3::ZERO, Vec3::X)).has_taylor_pieces());
+    /// assert!(!on(Surface::Cylinder(Cylinder::new(frame, 2.0))).has_taylor_pieces());
+    /// assert!(on(Surface::Torus(Torus::new(frame, 3.0, 1.0))).has_taylor_pieces());
+    /// ```
+    pub fn has_taylor_pieces(&self) -> bool {
+        match self {
+            Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => true,
+            Curve::Surface(c) => c.surface().has_taylor_patches(),
+        }
     }
 
     /// ½ ∫ C × C′ dt over [t0, t1] in closed form: ½ (A × B) for a line from A to B; ½ (o × (B − A) + (x × y)·a·b·(t1 −

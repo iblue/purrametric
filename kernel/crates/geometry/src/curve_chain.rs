@@ -784,16 +784,7 @@ impl CurveChain {
     /// assert!(chain.derivative_bounds_to_fourth(1.5, 2.5).is_none());
     /// ```
     pub fn derivative_bounds_to_fourth(&self, s0: f64, s1: f64) -> Option<[UpperBound; 4]> {
-        let parts = self.parts(s0, s1);
-        // A sliver beyond a joint is no part of its own ([`is_sliver`]): an end of the range that a rounding puts past
-        // a joint (the end of a piece of a surface split at the joint, mapped back to the chain) lies at the joint.
-        let wide = |p: &&Part| !is_sliver(p.lo, p.hi);
-        let mut inside = parts.iter().filter(wide);
-        let part = match (inside.next(), inside.next()) {
-            (Some(part), None) => *part,
-            (Some(_), Some(_)) => return None,
-            (None, _) => parts[0],
-        };
+        let part = self.bounded_part(s0, s1)?;
         let (t0, t1) = self.curve_range(part);
         let curve = self.pieces[part.piece].curve.derivative_bounds_to_fourth(t0, t1)?;
         let (lo, hi) = (
@@ -801,6 +792,62 @@ impl CurveChain {
             self.map_derivative_bounds(part.piece, part.hi),
         );
         Some(composed_bounds(curve, std::array::from_fn(|k| lo[k].larger(hi[k]))))
+    }
+
+    /// True where the searches take the chain over [s0, s1] by Taylor pieces, as they take its curve there
+    /// ([`Curve::has_taylor_pieces`]): the curve of the piece whose bounds [`CurveChain::derivative_bounds_to_fourth`]
+    /// gives over the range. True where the range holds a joint with more than a sliver on both sides, over which the
+    /// chain has no bounds anyway. For the surfaces built on chains, which build their Taylor patches from those bounds
+    /// ([`crate::GuidedLoftSurface`]).
+    ///
+    /// Decision: the property over a range, not of the whole chain: a guide that joins a curve on a cylinder to a line
+    /// takes Taylor pieces along the line, as its bounds there always have.
+    ///
+    /// # Preconditions
+    /// s0 ≤ s1, both finite.
+    ///
+    /// # Cost
+    /// The parts of the range; one allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{ChainPiece, Curve, CurveChain, Cylinder, Frame, Line, Line2, PCurve, Surface, SurfaceCurve};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use std::sync::Arc;
+    ///
+    /// // A line of length 2, then a helix on a cylinder: Taylor pieces along the line, none along the helix.
+    /// let frame = Frame::new(Vec3::new(2.0, -2.0, 0.0), Vec3::Z, Vec3::Y).expect("a frame");
+    /// let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(0.6, 0.8)));
+    /// let helix = SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), pcurve);
+    /// let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
+    /// let chain = CurveChain::new(
+    ///     vec![
+    ///         ChainPiece::new(line, 0.0, 2.0, false),
+    ///         ChainPiece::new(Curve::Surface(Arc::new(helix)), 0.0, 1.0, false),
+    ///     ],
+    ///     false,
+    /// );
+    /// assert!(chain.has_taylor_pieces(0.5, 1.5));
+    /// assert!(!chain.has_taylor_pieces(2.2, 2.8));
+    /// ```
+    pub fn has_taylor_pieces(&self, s0: f64, s1: f64) -> bool {
+        self.bounded_part(s0, s1)
+            .is_none_or(|part| self.pieces[part.piece].curve.has_taylor_pieces())
+    }
+
+    /// The part of [s0, s1] whose curve bounds the derivatives of the chain over the range: the one part wider than a
+    /// sliver, or the first where none is; empty where two are. A sliver beyond a joint is no part of its own
+    /// ([`is_sliver`]): an end of the range that a rounding puts past a joint (the end of a piece of a surface split at
+    /// the joint, mapped back to the chain) lies at the joint.
+    fn bounded_part(&self, s0: f64, s1: f64) -> Option<Part> {
+        let parts = self.parts(s0, s1);
+        let wide = |p: &&Part| !is_sliver(p.lo, p.hi);
+        let mut inside = parts.iter().filter(wide);
+        match (inside.next(), inside.next()) {
+            (Some(part), None) => Some(*part),
+            (Some(_), Some(_)) => None,
+            (None, _) => Some(parts[0]),
+        }
     }
 
     /// Bounds of |t⁽ᵏ⁾(s)| for k = 1 … 4 (entry k − 1) of the map of piece `i` at the parameter `s` of the chain

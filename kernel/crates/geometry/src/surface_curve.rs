@@ -572,9 +572,9 @@ impl CurveEval for SurfaceCurve {
     /// the middle of the box and the bounds of the third ones ([`second_derivative_bounds`]), of the third and the
     /// fourth ones ([`SurfaceEval::higher_derivative_bounds`]). A line in the parameter plane asks for the derivatives
     /// of the surface along its direction only. Empty where the curve in the parameter plane or the surface has no
-    /// bounds over the box, and on a surface the searches do not take by Taylor patches
-    /// ([`Surface::has_taylor_patches`]): a curve on a plane, a cylinder, a cone or a sphere gets no Taylor pieces, so
-    /// that the searches take it as they did before those surfaces had bounds.
+    /// bounds over the box. A curve on a plane, a cylinder, a cone or a sphere has these bounds too; that the searches
+    /// take it by no Taylor pieces is the property of the curve ([`crate::Curve::has_taylor_pieces`]), which those who
+    /// build pieces from the bounds ask.
     ///
     /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
     /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:
@@ -591,9 +591,6 @@ impl CurveEval for SurfaceCurve {
     /// on the rims of a guided loft) reached across it, made the bounds of the fourth derivatives ∞ and the Taylor
     /// pieces of the line quadratic, whose deviation falls only with the third power of their length.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
-        if !self.surface.has_taylor_patches() {
-            return None;
-        }
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = match self.surface.region_about_line(self.pcurve.bounding_box(t0, t1)) {
             Ok(region) => region,
@@ -868,7 +865,7 @@ mod tests {
         check_curve_bounds, check_curve_derivative_bound, check_curve_derivative_box, check_curve_derivatives,
         check_curve_transform, motion,
     };
-    use crate::{Circle2, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
+    use crate::{Circle2, Cone, Cylinder, Frame, Frame2, KnotVector, Line2, NurbsCurve2, Plane, Sphere, Torus};
 
     fn helix() -> SurfaceCurve {
         let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
@@ -876,11 +873,9 @@ mod tests {
         SurfaceCurve::new(Surface::Cylinder(Cylinder::new(frame, 2.0)), line)
     }
 
-    #[test]
-    fn the_bounds_of_the_higher_derivatives_hold_by_the_chain_rule_and_give_a_piece() {
-        use crate::test_support::check_curve_bounds_to_fourth;
-        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
-        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+    /// Four curves in the parameter plane about (1, 0): a cubic spline, a circle, a line along u and one along v; each
+    /// runs over [0.1, 0.9] within v ∈ [−0.6, 0.7], inside the domain of a sphere and of a cone of radius 2.
+    fn pcurves() -> [PCurve; 4] {
         let knots = std::sync::Arc::new(
             KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"),
         );
@@ -890,33 +885,76 @@ mod tests {
             Vec2::new(1.5, -0.3),
             Vec2::new(2.2, 0.4),
         ];
-        let spline = PCurve::Nurbs2(std::sync::Arc::new(
-            NurbsCurve2::new(knots, points, Vec::new()).expect("a cubic"),
-        ));
-        let circle = PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.2), Vec2::X, Vec2::Y), 0.5));
-        let along_u = PCurve::Line2(Line2::new(Vec2::new(0.3, 0.4), Vec2::new(1.0, 0.0)));
-        let along_v = PCurve::Line2(Line2::new(Vec2::new(0.3, -0.6), Vec2::new(0.0, 1.0)));
-        // The analytic surfaces without bounds of their higher derivatives give none.
-        assert_eq!(helix().derivative_bounds_to_fourth(0.0, 1.0), None);
-        let curves = [
-            SurfaceCurve::new(torus.clone(), spline),
-            SurfaceCurve::new(torus.clone(), circle),
-            SurfaceCurve::new(torus.clone(), along_u),
-            SurfaceCurve::new(torus, along_v),
+        [
+            PCurve::Nurbs2(std::sync::Arc::new(
+                NurbsCurve2::new(knots, points, Vec::new()).expect("a cubic"),
+            )),
+            PCurve::Circle2(Circle2::new(Frame2::new(Vec2::new(1.0, 0.2), Vec2::X, Vec2::Y), 0.5)),
+            PCurve::Line2(Line2::new(Vec2::new(0.3, 0.4), Vec2::new(1.0, 0.0))),
+            PCurve::Line2(Line2::new(Vec2::new(0.3, -0.6), Vec2::new(0.0, 1.0))),
+        ]
+    }
+
+    #[test]
+    fn the_bounds_of_the_higher_derivatives_hold_by_the_chain_rule_on_every_analytic_surface() {
+        use crate::test_support::check_curve_bounds_to_fourth;
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let surfaces = [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Cone(Cone::new(frame, 2.0, 0.4)),
+            Surface::Sphere(Sphere::new(frame, 2.0)),
+            Surface::Torus(Torus::new(frame, 3.0, 1.0)),
         ];
-        for c in &curves {
+        for surface in &surfaces {
+            for pcurve in pcurves() {
+                let line = matches!(pcurve, PCurve::Line2(_));
+                let c = SurfaceCurve::new(surface.clone(), pcurve);
+                for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
+                    check_curve_bounds_to_fourth(&c, t0, t1);
+                }
+                // A piece of a line within the parameter resolution in the plane, whose box is a point, has no region
+                // about it ([`NoRegion::Point`]) and no bounds.
+                if line {
+                    assert_eq!(c.derivative_bounds_to_fourth(0.4, 0.4), None, "{c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_a_curve_on_a_surface_with_taylor_patches_takes_taylor_pieces() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let without = [
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)),
+            Surface::Cone(Cone::new(frame, 2.0, 0.4)),
+            Surface::Sphere(Sphere::new(frame, 2.0)),
+        ];
+        for surface in without {
+            for pcurve in pcurves() {
+                let c = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), pcurve)));
+                // The bounds are there, the pieces are not: the property decides, not the bounds.
+                assert!(!c.has_taylor_pieces(), "{c}");
+                assert!(c.derivative_bounds_to_fourth(0.1, 0.9).is_some(), "{c}");
+                assert!(c.approximate(0.1, 0.9).is_none(), "{c}");
+            }
+        }
+        assert!(!Curve::Surface(Arc::new(helix())).has_taylor_pieces());
+        let torus = Surface::Torus(Torus::new(frame, 3.0, 1.0));
+        for pcurve in pcurves() {
+            let on = SurfaceCurve::new(torus.clone(), pcurve);
+            let c = Curve::Surface(Arc::new(on.clone()));
+            assert!(c.has_taylor_pieces(), "{c}");
             for (t0, t1) in [(0.1, 0.9), (0.4, 0.45)] {
-                check_curve_bounds_to_fourth(c, t0, t1);
                 // The Taylor piece of the curve holds it within its deviation.
-                let piece = Curve::Surface(Arc::new(c.clone()))
-                    .approximate(t0, t1)
-                    .expect("a piece");
+                let piece = c.approximate(t0, t1).expect("a piece");
                 for i in 0..=16 {
                     let t = t0 + (t1 - t0) * f64::from(i) / 16.0;
-                    let gap = piece.segment.value(t).dist(c.eval(t));
+                    let gap = piece.segment.value(t).dist(on.eval(t));
                     assert!(
                         gap <= piece.deviation + 1e-12,
-                        "{c} at {t}: {gap} beyond {}",
+                        "{on} at {t}: {gap} beyond {}",
                         piece.deviation
                     );
                 }
