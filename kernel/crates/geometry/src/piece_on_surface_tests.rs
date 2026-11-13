@@ -1736,7 +1736,7 @@ fn the_cost_of_a_proof_per_piece() {
 }
 
 #[test]
-#[should_panic(expected = "moves in its parameter plane")]
+#[should_panic(expected = "the precondition, `moves_on`")]
 fn a_piece_that_stands_still_in_the_parameter_plane_is_no_piece_on_a_surface() {
     let s = Surface::Nurbs(Arc::new(wave()));
     let p = s.eval(0.2, 0.3);
@@ -1744,6 +1744,23 @@ fn a_piece_that_stands_still_in_the_parameter_plane_is_no_piece_on_a_surface() {
         space: [p; PIECE_POINTS],
         plane: [Vec2::new(0.2, 0.3); PIECE_POINTS],
     };
+    assert!(!piece.moves_on(&s));
+    let _ = piece.deviation_on(&s);
+}
+
+/// The step between the points in the parameter plane of a piece that moves within the parameter resolution only.
+const WITHIN_THE_RESOLUTION: f64 = 1e-14;
+
+#[test]
+#[should_panic(expected = "the precondition, `moves_on`")]
+fn a_piece_that_moves_within_the_parameter_resolution_only_is_no_piece_on_a_surface() {
+    let s = Surface::Nurbs(Arc::new(wave()));
+    let plane: [Vec2; PIECE_POINTS] = std::array::from_fn(|i| Vec2::new(0.2 + WITHIN_THE_RESOLUTION * i as f64, 0.3));
+    let piece = PieceOnSurface {
+        space: plane.map(|q| s.eval(q.x, q.y)),
+        plane,
+    };
+    assert!(!piece.moves_on(&s));
     let _ = piece.deviation_on(&s);
 }
 

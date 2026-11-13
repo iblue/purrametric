@@ -1620,7 +1620,7 @@ impl BitHash for Surface {
 mod tests {
     use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
-    use pm_numerics::{JetScalar, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, cos, parameter_resolution_at, sin_cos};
+    use pm_numerics::{JetScalar, LINEAR_RESOLUTION, PARAMETER_RESOLUTION, cos, sin_cos};
 
     use super::*;
     use crate::eval::NoRegion;
@@ -1843,8 +1843,11 @@ mod tests {
     const CONE_HALF_ANGLE: f64 = 0.4;
 
     /// A place far from the origin, whose parameter resolution, about 10⁻⁶, lies far above the lengths of short lines
-    /// there, and its unit in the last place, about 1.2·10⁻¹⁰, too.
+    /// there.
     const FAR_PLACE: f64 = 1e6;
+
+    /// How wide across a box of the test of the region about a line is, in its lengths: within the resolution across.
+    const THICK_ACROSS: f64 = 0.5;
 
     /// How many parameter resolutions long the shortest line of the test of the region about a line is that is no
     /// point: above one, the length of a point.
@@ -1934,14 +1937,13 @@ mod tests {
         let length = SHORT_LINE_RESOLUTIONS * PARAMETER_RESOLUTION;
         let near = plane.region_about_line(u_line(1.0, length)).expect("a line");
         assert_eq!(near, Box2::new(Vec2::new(0.0, 1.0), Vec2::new(length, 1.0 + length)));
-        // Far out its length lies below the resolution across, which is the least width.
-        let far = plane.region_about_line(u_line(FAR_PLACE, length)).expect("a line");
-        let least = parameter_resolution_at(FAR_PLACE);
-        assert_eq!(
-            far,
-            Box2::new(Vec2::new(0.0, FAR_PLACE), Vec2::new(length, FAR_PLACE + least))
-        );
-        assert!(far.max.y > far.min.y, "{far:?}");
+        // Far out its length lies within the resolution across: a point there, as its region would be.
+        assert_eq!(plane.region_about_line(u_line(FAR_PLACE, length)), Err(NoRegion::Point));
+        // A box with a width across within the resolution lies in its region.
+        let thick = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(length, 1.0 + THICK_ACROSS * length));
+        let around = plane.region_about_line(thick).expect("a line");
+        assert_eq!(around, Box2::new(thick.min, Vec2::new(length, 1.0 + length)));
+        assert!(around.contains(thick.min) && around.contains(thick.max), "{around:?}");
     }
 
     #[test]

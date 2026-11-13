@@ -131,6 +131,68 @@ fn a_proof_above_the_tolerance_is_reported_with_its_share() {
     assert!(c.violations.is_empty(), "the proof holds the lift: {:?}", c.violations);
 }
 
+/// The speed in the parameter plane of the data of [`standing_data`]: three pieces of it stay within the parameter
+/// resolution at 0.5, some 1.5·10⁻¹².
+const STANDSTILL_SPEED: f64 = 1e-14;
+
+/// Data whose curve in space runs along the straight branch of [`straight_data`] while its curve in the parameter
+/// plane of the plane stands all but still at (0.5, 0.5): no data of a branch, the pieces a point in the plane.
+fn standing_data() -> (NurbsCurve, NurbsCurve2) {
+    let (_, curve, _) = straight_data(0.0);
+    let flat = |t: f64| {
+        [
+            Vec2::new(0.5 + STANDSTILL_SPEED * t, 0.5),
+            Vec2::new(STANDSTILL_SPEED, 0.0),
+            Vec2::ZERO,
+        ]
+    };
+    let breaks = [0.0, 1.0, 2.0, 3.0];
+    let flat: Vec<Coefficients<Vec2>> = breaks
+        .windows(2)
+        .map(|w| hermite_points(1.0, flat(w[0]), flat(w[1])))
+        .collect();
+    let pcurve = NurbsCurve2::from_c2_quintics(&breaks, &flat, None)
+        .expect("regular")
+        .on_knots(curve.knots());
+    (curve, pcurve)
+}
+
+#[test]
+fn a_piece_that_stays_a_point_in_the_parameter_plane_is_counted_without_a_proof() {
+    // The precondition of the proof is that the piece moves on its surface; the check establishes it and counts the
+    // pieces that do not, instead of asking for their proof.
+    let (curve, pcurve) = standing_data();
+    let mut c = Certification::default();
+    c.add_curve("standing", (&curve, &pcurve), &plane(), (0.0, 3.0), LINEAR_RESOLUTION);
+    assert_eq!((c.point, c.intervals(), c.proven()), (3, 3, 0), "{}", c.text());
+    assert_eq!(c.verdict(), CertificationVerdict::Unproven);
+    assert!(c.text().ends_with("tolerance)") && c.text().contains("3 a point in the parameter plane"));
+}
+
+#[test]
+fn the_largest_measured_deviation_is_reported_with_its_share_and_merges() {
+    // Lifted by 10⁻³ mm the measured deviation is the lift everywhere, a hundred times the linear resolution; on the
+    // plane itself it is the rounding.
+    let (plane, curve, pcurve) = straight_data(1e-3);
+    let mut lifted = Certification::default();
+    lifted.add_curve("lifted line", (&curve, &pcurve), &plane, (0.0, 3.0), LINEAR_RESOLUTION);
+    assert!((lifted.largest_measured - 1e-3).abs() < 1e-12, "{}", lifted.text());
+    assert!(
+        (lifted.largest_measured_share - 100.0).abs() < 1e-6,
+        "{}",
+        lifted.text()
+    );
+    let (plane, curve, pcurve) = straight_data(0.0);
+    let mut on = Certification::default();
+    on.add_curve("line", (&curve, &pcurve), &plane, (0.0, 3.0), LINEAR_RESOLUTION);
+    assert!(on.largest_measured_share < 1e-6, "{}", on.text());
+    on.merge(lifted.clone());
+    assert_eq!(
+        (on.largest_measured, on.largest_measured_share),
+        (lifted.largest_measured, lifted.largest_measured_share)
+    );
+}
+
 #[test]
 fn a_side_without_data_is_counted_with_its_reason_and_counts_merge() {
     let (plane, curve, _) = straight_data(0.0);
@@ -224,7 +286,7 @@ fn a_violation_fails_the_test_and_names_the_interval() {
     assert!(
         Certification::of_failed_intersection()
             .text()
-            .ends_with("1 intersections fail")
+            .contains("; 1 intersections fail; without proof 0 a point")
     );
     assert_eq!(Certification::default().verdict(), CertificationVerdict::NoData);
 }

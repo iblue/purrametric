@@ -9,7 +9,7 @@ use std::cmp::Ordering;
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MODEL_SPACING, OrientedBox, PARAMETER_RESOLUTION, Quadrature, Range,
     SolveError, Transform, UpperBound, Vec2, Vec3, clamp_exact, classify, compare_exact, compare_parameters,
-    equal_exact, larger_exact, parameter_resolution_at, parameter_step, part_bounds, same_parameter, smaller_exact,
+    equal_exact, larger_exact, parameter_step, part_bounds, same_parameter, smaller_exact,
 };
 
 use crate::analytic_box::box3;
@@ -462,10 +462,10 @@ pub trait SurfaceEval {
     /// The region over which bounds of the derivatives of the surface are asked for a curve on it whose box in the
     /// parameter plane is `region`: the box itself where it is wider than the parameter resolution in both directions
     /// ([`same_parameter`] of its ends); for a parameter line, whose box lies within the resolution across, the box
-    /// widened across to the width of its length, at least to the parameter resolution at the line (so that a line
-    /// shorter than a unit in the last place of its place across has room), but to one side only: into the domain of
-    /// the surface, and not over a line across which a derivative may jump or that contracts to a point
-    /// ([`SurfaceEval::singularities`], a seam does not count), where it stops. Such a line within the parameter
+    /// widened across to the width of its length (to the width of the box across where that is larger, so that the
+    /// box lies in its region), but to one side only: into the domain of the surface, and not over a line across
+    /// which a derivative may jump or that contracts to a point ([`SurfaceEval::singularities`], a seam does not
+    /// count), where it stops. Such a line within the parameter
     /// resolution of the line is the line's own and stops neither side; beyond it, it leaves room. The region lies in
     /// the domain: a line within the parameter resolution of the end of the domain lies on that end, and the region
     /// starts there. Of the two sides the one that reaches the whole width, the side of rising parameter where both
@@ -482,7 +482,9 @@ pub trait SurfaceEval {
     /// The region, or why there is none ([`NoRegion`]).
     ///
     /// # Errors
-    /// [`NoRegion::Point`] where the box lies within the parameter resolution in both directions;
+    /// [`NoRegion::Point`] where the box lies within the parameter resolution in both directions, or where it is a
+    /// line whose widening lies within the parameter resolution at its place across (a line that short is a point
+    /// there: its region would have no width by the same rule);
     /// [`NoRegion::BeyondDomain`] where the line lies outside the domain beyond the parameter resolution or neither
     /// side has room in the domain.
     ///
@@ -535,12 +537,16 @@ pub trait SurfaceEval {
             } else {
                 region.max.component(across)
             };
+            let thickness = region.max.component(across) - region.min.component(across);
             let reach = larger_exact(
                 width,
-                parameter_resolution_at(at),
-                "the length of the line and the parameter resolution across it, either widening holds",
+                thickness,
+                "the length of the line and the width of its box across, the region holds both",
             );
             let far = if up { at + reach } else { at - reach };
+            if same_parameter(at, far) {
+                return Err(NoRegion::Point);
+            }
             let candidate = if up { with_across(at, far) } else { with_across(far, at) };
             let domain = self.domain(candidate).range;
             if domain.is_empty() {
@@ -895,7 +901,8 @@ pub trait SurfaceEval {
 /// leaves room.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoRegion {
-    /// The box lies within the parameter resolution in both directions: a point.
+    /// The box lies within the parameter resolution in both directions, or it is a line no longer than the parameter
+    /// resolution at its place across: a point.
     Point,
     /// The line lies outside the domain beyond the parameter resolution, or neither side of it has room in the domain.
     BeyondDomain,

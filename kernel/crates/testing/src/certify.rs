@@ -7,8 +7,11 @@
 //!
 //! What must hold in every test: measured ≤ proven, up to the rounding of the measurement ([`MEASUREMENT_ULPS`]); a
 //! violation is a bug of the proof. What is reported until the proof decides the refinement: proven ≤ the tolerance of
-//! the edge (of the branch: the deviation it reports), the intervals without a proof with the reason, and the sides of
-//! a data curve whose curve in the parameter plane is no data on its knots, where only the other surface is proven.
+//! the edge (of the branch: the deviation it reports), measured ≤ the tolerance of the edge (the largest measured
+//! deviation of every interval of data whose piece moves and lies in the domain, proven or not, and its share of the
+//! tolerance), the intervals without a proof
+//! with the reason, and the sides of a data curve whose curve in the parameter plane is no data on its knots, where
+//! only the other surface is proven.
 //! The check judges no snapshot, like the measurement of the calls ([`crate::IntersectionCall`]): it is a command of
 //! its own.
 //!
@@ -61,7 +64,7 @@ pub enum CertificationVerdict {
 
 /// The proof of the data of the curves of one test, summed over its knot intervals and surfaces.
 ///
-/// Invariant: every interval of every side counted is counted once, in exactly one of `exact`, `remainder`,
+/// Invariant: every interval of every side counted is counted once, in exactly one of `exact`, `remainder`, `point`,
 /// `beyond_domain`, `no_bound`, `joint`; a side of a data curve that is no data on its knots is counted once in
 /// `without_data` instead. Established by [`Certification::add_side`] and [`Certification::add_curve`].
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +73,9 @@ pub struct Certification {
     pub exact: usize,
     /// Intervals proven by the remainder of the cubic Hermite interpolation.
     pub remainder: usize,
+    /// Intervals without a proof because the piece does not move on its surface: its points in the parameter plane
+    /// are a point there ([`PieceOnSurface::moves_on`], the precondition of the proof).
+    pub point: usize,
     /// Intervals without a proof because the box of the curve in the parameter plane leaves the domain.
     pub beyond_domain: usize,
     /// Intervals without a proof because the surface has no bounds of its higher derivatives there.
@@ -91,6 +97,11 @@ pub struct Certification {
     pub largest_excess: f64,
     /// The intervals whose measured deviation lies above their bound beyond the rounding: what, where, how much.
     pub violations: Vec<String>,
+    /// The largest measured deviation of an interval of data, proven or not, in mm: of those whose piece moves on its
+    /// surface and lies in its domain; 0 without such an interval.
+    pub largest_measured: f64,
+    /// The largest measured deviation of such an interval over the tolerance of its edge; 0 without one.
+    pub largest_measured_share: f64,
 }
 
 impl Default for Certification {
@@ -98,6 +109,7 @@ impl Default for Certification {
         Certification {
             exact: 0,
             remainder: 0,
+            point: 0,
             beyond_domain: 0,
             no_bound: 0,
             joint: 0,
@@ -107,6 +119,8 @@ impl Default for Certification {
             largest_share: 0.0,
             largest_excess: f64::NEG_INFINITY,
             violations: Vec::new(),
+            largest_measured: 0.0,
+            largest_measured_share: 0.0,
         }
     }
 }
@@ -157,8 +171,8 @@ impl Certification {
     /// is positive.
     ///
     /// # Cost
-    /// Per interval two evaluations of the surface for the proof and [`CERTIFY_PLACES`] evaluations of both curves
-    /// and of the surface for the measurement.
+    /// Per interval the check that the piece moves ([`PieceOnSurface::moves_on`]), two evaluations of the surface for
+    /// the proof and [`CERTIFY_PLACES`] evaluations of both curves and of the surface for the measurement.
     pub fn add_curve(
         &mut self,
         what: &str,
@@ -180,7 +194,28 @@ impl Certification {
                 // A reason of the curves, the same for every interval.
                 Err(reason) => return self.count_without_data(without_data_reason(&reason).to_string()),
             };
-            let proof = match piece.deviation_on(surface) {
+            // The precondition of the proof: a piece that stays a point in the parameter plane has none.
+            if !piece.moves_on(surface) {
+                self.point += 1;
+                continue;
+            }
+            let proof = piece.deviation_on(surface);
+            // Measured wherever the surface has points under the piece: proven or not, but not beyond its domain.
+            let (measured, size) = match proof {
+                Err(NoProof::BeyondDomain) => (0.0, 0.0),
+                Ok(_) | Err(NoProof::NoBound | NoProof::Joint) => measured(curve, pcurve, surface, (a, b)),
+            };
+            self.largest_measured = larger_exact(
+                self.largest_measured,
+                measured,
+                "measured deviations, the largest of which is reported",
+            );
+            self.largest_measured_share = larger_exact(
+                self.largest_measured_share,
+                measured / tolerance,
+                "measured shares, the largest of which is reported",
+            );
+            let proof = match proof {
                 Ok(proof) => proof,
                 Err(reason) => {
                     *self.unproven(reason) += 1;
@@ -192,7 +227,6 @@ impl Certification {
                 ProofWay::Remainder(_) => self.remainder += 1,
             }
             let bound = proof.bound.value();
-            let (measured, size) = measured(curve, pcurve, surface, (a, b));
             let (excess, violates) = judged(measured, bound, size);
             self.largest_excess = larger_exact(
                 self.largest_excess,
@@ -282,7 +316,7 @@ impl Certification {
 
     /// The intervals counted, proven or not.
     pub fn intervals(&self) -> usize {
-        self.proven() + self.beyond_domain + self.no_bound + self.joint
+        self.proven() + self.point + self.beyond_domain + self.no_bound + self.joint
     }
 
     /// The intervals proven.
@@ -314,6 +348,7 @@ impl Certification {
     pub fn merge(&mut self, other: Certification) {
         self.exact += other.exact;
         self.remainder += other.remainder;
+        self.point += other.point;
         self.beyond_domain += other.beyond_domain;
         self.no_bound += other.no_bound;
         self.joint += other.joint;
@@ -333,10 +368,21 @@ impl Certification {
             "excesses, the largest counts",
         );
         self.violations.extend(other.violations);
+        self.largest_measured = larger_exact(
+            self.largest_measured,
+            other.largest_measured,
+            "measured deviations, the largest counts",
+        );
+        self.largest_measured_share = larger_exact(
+            self.largest_measured_share,
+            other.largest_measured_share,
+            "measured shares, the largest counts",
+        );
     }
 
     /// One line for the developer: the counts, the share and the number of violations, and the sides without data
-    /// by reason where there are any.
+    /// by reason where there are any; at its end, so that the parts before keep their form, the intervals that are a
+    /// point in the parameter plane and the largest measured deviation with its share of the tolerance.
     pub fn text(&self) -> String {
         let mut out = format!(
             "{} intervals: {} exact, {} remainder; without proof {} beyond the domain, {} without bounds, {} across a \
@@ -364,6 +410,11 @@ impl Certification {
         if self.failed_intersections > 0 {
             out.push_str(&format!("; {} intersections fail", self.failed_intersections));
         }
+        out.push_str(&format!(
+            "; without proof {} a point in the parameter plane; largest measured deviation {:.3e} mm ({:.3e} of the \
+             tolerance)",
+            self.point, self.largest_measured, self.largest_measured_share
+        ));
         out
     }
 }
