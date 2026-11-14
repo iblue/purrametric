@@ -309,16 +309,16 @@
       "counters": {
         "BlendSections": 526,
         "Classifications": 23,
-        "CurveEvaluations": 7736,
+        "CurveEvaluations": 7744,
         "CurveSurfaceIntersections": 20,
         "Fits": 16,
         "IsolationParts": 216,
         "LeafCopies": 8,
         "NewtonSolves": 995,
         "NewtonSteps": 1230,
-        "Projections": 345,
+        "Projections": 353,
         "RootSteps": 15,
-        "SurfaceEvaluations": 10875,
+        "SurfaceEvaluations": 10989,
         "SurfaceIntersections": 20
       }
     }
