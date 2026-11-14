@@ -6,14 +6,21 @@ export class ViewerUnavailableError extends Error {
 }
 
 /**
- * The WebGL2 context of `canvas`, opaque (the viewer draws its own background) and antialiased.
+ * The WebGL2 context of `canvas`, opaque (the viewer draws its own background) and antialiased, with a stencil buffer
+ * (which marks the caps of a section).
  *
  * # Errors
  * Throws `ViewerUnavailableError` without WebGL2 or without rendering into floating-point textures
  * (`EXT_color_buffer_float`), which the prefiltered studio light needs.
  */
 export function createContext(canvas: HTMLCanvasElement): WebGL2RenderingContext {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: true, depth: true, premultipliedAlpha: false });
+  const gl = canvas.getContext('webgl2', {
+    alpha: false,
+    antialias: true,
+    depth: true,
+    stencil: true,
+    premultipliedAlpha: false,
+  });
   if (gl === null) {
     throw new ViewerUnavailableError('WebGL2 is not available');
   }

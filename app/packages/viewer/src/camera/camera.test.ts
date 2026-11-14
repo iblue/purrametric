@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { near } from '../testing/matchers';
 import type { StandardView, Vec3 } from '../api';
-import { transformPoint } from '../testing/transform';
+import { transformPoint } from '../math/mat4';
 import { rotate } from '../math/quat';
 import { pointOnRay } from '../math/ray';
 import { addScaled, cross, dot, length, scale, sub, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';

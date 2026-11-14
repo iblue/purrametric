@@ -41,8 +41,8 @@ function fragmentOf(program: FakeProgram): string {
 
 /**
  * A fake WebGL2 context. Constants (upper-case names) are distinct numbers; `create…` methods return fresh objects;
- * queries of programs answer as `options` says, shaders always compile, framebuffers are complete; every other method
- * does nothing.
+ * queries of programs answer as `options` says, shaders always compile, framebuffers are complete, fences have passed;
+ * every other method does nothing.
  */
 export function fakeGl(options: FakeGlOptions): FakeGl {
   const constants = new Map<string, number>();
@@ -90,6 +90,9 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
       }
     },
     checkFramebufferStatus: () => constant('FRAMEBUFFER_COMPLETE'),
+    // The GPU of the fake is done at once: every fence has passed when it is asked.
+    fenceSync: () => ({}),
+    getSyncParameter: () => constant('SIGNALED'),
   };
   const gl = new Proxy(
     {},

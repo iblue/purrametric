@@ -1,6 +1,8 @@
 // The swatches of looks: a sphere in a look, rendered offscreen in the studio light into a PNG for the library of the
 // appearance dialog. A swatch waits for the variant of its look's shading and for the studio light, and is rendered in
-// the first frame both are ready; it never shows a plainer shading, the UI shows a placeholder until it comes.
+// a frame once both are ready, a few per frame, and its pixels are read back without waiting for the GPU, so that a
+// library of many looks never blocks the main thread for long; it never shows a plainer shading, the UI shows a
+// placeholder until it comes. Swatches are kept by look and size: the same look asked for again gets the same promise.
 import type { Look, Vec3 } from '../api';
 import { check, element, ViewerBug } from '../bug';
 import type { CameraPose } from '../camera/camera';
@@ -14,7 +16,8 @@ import type { FaceShading, GlassPass, ShadingView } from './face-shading';
 import { transmits } from './face-shading';
 import { createFramebuffer, createTexture2d } from './gl/resources';
 import { FloatTableTexture, SlotStateTexture, VertexBuffer } from './gpu-buffers';
-import { featureKey, LOOK_TEXELS, LookTable, resolveLook } from './looks';
+import { featureKey, LOOK_TEXELS, lookKey, LookTable, resolveLook } from './looks';
+import { DEFAULT_LIGHTING } from './lighting';
 import { NO_SECTION } from '../scene/section';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 
@@ -53,6 +56,25 @@ const PIXEL_BYTES = 4;
 
 /** The texel size given with the lit shadow map of the swatches, which no lookup depends on. */
 const UNUSED_SHADOW_TEXEL = 1;
+
+/**
+ * How many swatches a frame renders at most: each costs a draw of the sphere and, once its pixels are read back, a
+ * PNG, so that a dozen asked for at once are spread over a few frames instead of one long task.
+ */
+export const SWATCHES_PER_FRAME = 4;
+
+/**
+ * The time in milliseconds after which a frame renders no further swatch, beyond the first: half of a frame at 60 Hz,
+ * so that the frame keeps its pace where a swatch is cheap (a GPU), and a slow context (without a GPU, some ten
+ * milliseconds a swatch) renders one per frame.
+ */
+export const SWATCH_FRAME_BUDGET_MS = 8;
+
+/**
+ * How many swatches are kept, by look and size, before the least recently asked for is dropped: four times the looks
+ * of the library, which holds the library in the sizes the UI shows and the settings tried in a preview.
+ */
+export const SWATCH_CACHE_SIZE = 164;
 
 /** The world centre of the swatch's sphere. */
 const CENTER: Vec3 = [0, 0, 0];
@@ -175,6 +197,18 @@ interface SwatchJob {
   readonly reject: (error: Error) => void;
 }
 
+/**
+ * A swatch rendered whose pixels are being read back: they are copied into `buffer` on the GPU, and taken from it once
+ * `fence` has passed, so that the frame never waits for the GPU.
+ */
+interface SwatchReadback {
+  readonly job: SwatchJob;
+  /** The side of the rendered image in pixels. */
+  readonly side: number;
+  readonly buffer: WebGLBuffer;
+  readonly fence: WebGLSync;
+}
+
 /** The target of the swatches at one size: a colour texture with alpha and a depth texture. */
 interface SwatchTarget {
   readonly side: number;
@@ -184,11 +218,14 @@ interface SwatchTarget {
 }
 
 /**
- * The swatches asked for, rendered as their programs become ready. Invariant: every job is either waiting or was
- * settled once; after `dispose` none waits.
+ * The swatches asked for, rendered as their programs become ready. Invariant: every job is either waiting, being read
+ * back, or was settled once; after `dispose` none waits and none is read back.
  */
 export class Swatches {
   private jobs: SwatchJob[] = [];
+  private readbacks: SwatchReadback[] = [];
+  /** The swatches asked for, rendered or waiting, by look key and size, the least recently asked for first. */
+  private readonly kept = new Map<string, Promise<string>>();
   private readonly sphere: VertexBuffer;
   private readonly states: SlotStateTexture;
   private readonly threads: FloatTableTexture;
@@ -264,24 +301,50 @@ export class Swatches {
    */
   request(look: Look, size: number): Promise<string> {
     check(Number.isInteger(size) && size > 0, `a swatch of ${size} pixels`);
-    return new Promise((resolve, reject) => {
+    const key = `${lookKey(look)}@${size}`;
+    const kept = this.kept.get(key);
+    if (kept !== undefined) {
+      // Asked for again: the most recently asked for.
+      this.kept.delete(key);
+      this.kept.set(key, kept);
+      return kept;
+    }
+    const swatch = new Promise<string>((resolve, reject) => {
       this.jobs.push({ look, size, resolve, reject });
     });
+    this.kept.set(key, swatch);
+    // A swatch that failed is asked for anew next time.
+    swatch.catch(() => {
+      if (this.kept.get(key) === swatch) {
+        this.kept.delete(key);
+      }
+    });
+    for (const oldest of this.kept.keys()) {
+      if (this.kept.size <= SWATCH_CACHE_SIZE) {
+        break;
+      }
+      this.kept.delete(oldest);
+    }
+    return swatch;
   }
 
-  /** Whether a swatch waits for its programs, so that another frame is needed. */
+  /** Whether a swatch waits for its programs or its pixels, so that another frame is needed. */
   get pending(): boolean {
-    return this.jobs.length > 0;
+    return this.jobs.length > 0 || this.readbacks.length > 0;
   }
 
   /**
-   * Renders every swatch whose programs are ready and settles its promise; the others wait for a later frame. Leaves
-   * the default framebuffer bound; the frame sets the viewport and the tests it needs.
+   * Renders the swatches whose programs are ready in the order asked for, and settles their promises: at most
+   * [`SWATCHES_PER_FRAME`], and none more once [`SWATCH_FRAME_BUDGET_MS`] are spent (`now` tells the time in
+   * milliseconds); the others wait for a later frame. The pixels of a swatch are read back in a later frame, once the
+   * GPU has drawn it (see [`Swatches.settle`]). Leaves the default framebuffer bound; the frame sets the viewport and
+   * the tests it needs.
    *
    * # Cost
-   * Per swatch rendered: one draw of the sphere (four with glass), a read of its pixels and an encoding as PNG.
+   * Per swatch rendered: one draw of the sphere (more with glass, see `GlassPass`) and a copy of its pixels on the GPU.
    */
-  render(): void {
+  render(now: () => number = () => performance.now()): void {
+    this.settle();
     if (this.jobs.length === 0) {
       return;
     }
@@ -290,17 +353,24 @@ export class Swatches {
       return;
     }
     const waiting: SwatchJob[] = [];
+    const start = now();
+    let rendered = 0;
     for (const job of this.jobs) {
       const key = featureKey(resolveLook(job.look).features);
+      // Every variant waited for is requested at once, so that they are compiled side by side.
       const program = this.shading.exactSurface(key);
-      if (program === null) {
+      const glass = transmits(key);
+      const spent = rendered === SWATCHES_PER_FRAME || (rendered > 0 && now() - start > SWATCH_FRAME_BUDGET_MS);
+      if (program === null || (glass && !this.glass.ready) || spent) {
         waiting.push(job);
         continue;
       }
+      rendered++;
       try {
         const side = job.size * SWATCH_SUPERSAMPLING;
-        const pixels = this.draw(job.look, side, (view, target) => {
+        const readback = this.draw(job, side, (view, target, table) => {
           const buffers = { faces: this.sphere, states: this.states, threads: this.threads };
+          const nearGlass = glass ? this.glass.prepare(view, buffers, this.looks.texture, target) : null;
           this.shading.bindSurface(
             program,
             view,
@@ -311,14 +381,16 @@ export class Swatches {
             { texture: this.litShadow, matrix: view.viewProjection, texel: UNUSED_SHADOW_TEXEL },
             this.noOcclusion,
             this.looks.texture,
+            // The swatches show the looks in the studio as calibrated, whatever the lighting of the view.
+            DEFAULT_LIGHTING,
           );
           this.sphere.draw(this.gl.TRIANGLES);
-          if (transmits(key)) {
-            this.glass.draw(view, buffers, program, target, this.checker);
+          if (nearGlass !== null) {
+            this.glass.draw(view, buffers, program, target, this.checker, table.roughGlass);
           }
           this.shading.unbindSurface();
         });
-        job.resolve(this.encode(flipRows(pixels, side), side, job.size));
+        this.readbacks.push(readback);
       } catch (error) {
         job.reject(error instanceof Error ? error : new ViewerBug(String(error)));
       }
@@ -326,12 +398,52 @@ export class Swatches {
     this.jobs = waiting;
   }
 
-  /** Renders the sphere in a look at `side` pixels with `drawSphere` and reads its pixels (bottom row first). */
+  /**
+   * Settles the swatches whose pixels the GPU has copied: takes them from their buffers, encodes them and resolves
+   * their promises; the others are asked again in a later frame.
+   *
+   * # Cost
+   * Per swatch settled: a read of its pixels from memory the GPU has written, and an encoding as PNG.
+   */
+  private settle(): void {
+    const gl = this.gl;
+    const reading: SwatchReadback[] = [];
+    for (const readback of this.readbacks) {
+      if (gl.getSyncParameter(readback.fence, gl.SYNC_STATUS) !== gl.SIGNALED) {
+        reading.push(readback);
+        continue;
+      }
+      const { job, side } = readback;
+      try {
+        const pixels = new Uint8Array(side * side * PIXEL_BYTES);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, readback.buffer);
+        gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, pixels);
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+        job.resolve(this.encode(flipRows(pixels, side), side, job.size));
+      } catch (error) {
+        job.reject(error instanceof Error ? error : new ViewerBug(String(error)));
+      }
+      this.release(readback);
+    }
+    this.readbacks = reading;
+  }
+
+  /** Releases the buffer and the fence of a read back. */
+  private release(readback: SwatchReadback): void {
+    this.gl.deleteBuffer(readback.buffer);
+    this.gl.deleteSync(readback.fence);
+  }
+
+  /**
+   * Renders the sphere in the look of `job` at `side` pixels with `drawSphere` (given the view, the target and the
+   * look table of the look) and starts the copy of its pixels (bottom row first) into a buffer of its own.
+   */
   private draw(
-    look: Look,
+    job: SwatchJob,
     side: number,
-    drawSphere: (view: ShadingView, target: WebGLFramebuffer) => void,
-  ): Uint8Array {
+    drawSphere: (view: ShadingView, target: WebGLFramebuffer, table: LookTable) => void,
+  ): SwatchReadback {
+    const look = job.look;
     const gl = this.gl;
     const table = new LookTable([look]);
     this.looks.upload(table.data, table.count);
@@ -360,11 +472,19 @@ export class Swatches {
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.BLEND);
-    drawSphere(view, target.framebuffer);
-    const pixels = new Uint8Array(side * side * PIXEL_BYTES);
-    gl.readPixels(0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    drawSphere(view, target.framebuffer, table);
+    const buffer = gl.createBuffer();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
+    gl.bufferData(gl.PIXEL_PACK_BUFFER, side * side * PIXEL_BYTES, gl.STREAM_READ);
+    gl.readPixels(0, 0, side, side, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (fence === null) {
+      gl.deleteBuffer(buffer);
+      throw new ViewerBug('the context gave no fence for the pixels of a swatch');
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return pixels;
+    return { job, side, buffer, fence };
   }
 
   /** The target of `side` pixels, made anew when the size changed. */
@@ -392,10 +512,15 @@ export class Swatches {
 
   /** Rejects the swatches that wait and releases the GPU resources. */
   dispose(): void {
-    for (const job of this.jobs) {
+    for (const job of [...this.jobs, ...this.readbacks.map((readback) => readback.job)]) {
       job.reject(new Error('the viewer was disposed before the swatch was rendered'));
     }
+    for (const readback of this.readbacks) {
+      this.release(readback);
+    }
     this.jobs = [];
+    this.readbacks = [];
+    this.kept.clear();
     this.releaseTarget();
     this.glass.dispose();
     this.sphere.dispose();

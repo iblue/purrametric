@@ -16,6 +16,7 @@ import {
   TABLE_TEXEL,
   THREAD_RELIEF,
 } from './common';
+import { SMOOTH_GLASS_ROUGHNESS } from '../looks';
 import { featureDefines, LOOK_NOISE, LOOK_PATTERNS, LOOK_TABLE } from './looks';
 
 /**
@@ -91,6 +92,63 @@ flat in uint vFlags;
 /** Width of the shadow map in texels. */
 export const SHADOW_MAP_SIZE = 2048;
 
+/**
+ * The passes of the shading of faces with transmission (`uGlassPass`): the opaque faces (and the caps, also of glass),
+ * a layer of glass peeled behind the nearest glass, the nearest glass. See `GlassPass`.
+ */
+export const GLASS_PASS_OPAQUE = 0;
+export const GLASS_PASS_PEELED = 1;
+export const GLASS_PASS_NEAREST = 2;
+
+/**
+ * The polygon offset of the shaded faces (slope factor, constant units): pushed back a little, so that their edges and
+ * the regions on them win the depth test.
+ */
+export const FACE_OFFSET_FACTOR = 1;
+export const FACE_OFFSET_UNITS = 1;
+
+/** The steps of the depth buffers (24 bits), in which the constant units of a polygon offset count. */
+export const DEPTH_STEPS = 2 ** 24;
+
+/**
+ * Which fragments of the faces are drawn as glass: those of faces whose look transmits light, but for the caps of
+ * glass, which are drawn as the caps of opaque solids are. A cap of glass is a back face of a solid that is the nearest
+ * glass at its pixel: nothing of its body lies in front of it, so that the eye reaches it only through the cut. (A cut
+ * glass seen through another glass is thus drawn as glass, not capped: one depth per pixel cannot tell the bodies
+ * apart.)
+ *
+ * # Preconditions
+ * The shader includes `SECTION`, `SECTION_CAP`, `TABLE_TEXEL` and `LOOK_TABLE` before; `uNearGlass` holds the depth of
+ * the nearest glass of the frame wherever a cap of glass is asked for.
+ */
+export const GLASS_SELECTION = `
+uniform sampler2D uNearGlass;
+// The change of the depth to the next pixel: called in uniform control flow, before any fragment is discarded.
+float depthStep() {
+  return fwidth(gl_FragCoord.z);
+}
+// The slack of comparisons between depths of glass, all drawn without polygon offset, in window depth, against
+// rounding: a constant and half the change of the depth to the next pixel.
+const float NEAR_GLASS_SLACK = 2e-6;
+float glassSlack(float depthChange) {
+  return NEAR_GLASS_SLACK + 0.5 * depthChange;
+}
+float nearGlassDepth() {
+  return texelFetch(uNearGlass, ivec2(gl_FragCoord.xy), 0).r;
+}
+bool transmitsLight(uint look) {
+  return lookTexel(look, 2).x > 0.0;
+}
+// A cap is compared with the nearest glass also across the polygon offset of the opaque pass, which may push its depth
+// back by that much.
+const float FACE_OFFSET_FACTOR = ${FACE_OFFSET_FACTOR}.0;
+const float FACE_OFFSET_DEPTH = ${FACE_OFFSET_UNITS}.0 / ${DEPTH_STEPS}.0;
+bool drawnAsGlass(uint look, uint flags, float depthChange) {
+  float capSlack = glassSlack(depthChange) + FACE_OFFSET_FACTOR * depthChange + FACE_OFFSET_DEPTH;
+  return transmitsLight(look) && !(isCap(flags) && gl_FragCoord.z <= nearGlassDepth() + capSlack);
+}
+`;
+
 /** The tint of emphasized faces by emphasis code, and how much of it shows head-on. */
 const EMPHASIS_TINT = `
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
@@ -102,8 +160,10 @@ uniform float uTintWeight[EMPHASIS_LEVELS];
  * The fragment shader of the shaded faces in the variant with the features of `key` (see `featureKey`): the empty
  * key is the plain physically based shading, which draws every look without its pattern, clear coat, flakes and glass.
  *
- * With transmission, the variant draws in two passes (see `uGlassPass`): the opaque pass leaves the glass out; the
- * glass pass draws only the nearest glass over a copy of the opaque image, refracted through the glass's thickness.
+ * With transmission, the variant draws in passes (see `uGlassPass` and `GlassPass`): the opaque pass leaves the glass
+ * out; each peeled pass draws the farthest glass in front of the surface behind (`uBackGlass`) and behind the nearest
+ * glass, the nearest pass only the nearest glass, each over the image of what lies behind it (`uScene`), refracted
+ * through the glass and absorbed along the path to the next surface behind.
  */
 export function surfaceFragment(key: string): string {
   return `${HEADER}${featureDefines(key)}
@@ -137,12 +197,17 @@ uniform vec3 uKeyDirection;
 uniform vec3 uKeyColor;
 uniform float uKeyRadius;
 uniform float uExposure;
+// The strength of the studio's light, a factor on its irradiance and its reflections.
+uniform float uEnvironment;
 #if defined(LOOK_TRANSMISSION)
-// Whether this is the glass pass, the image of the opaque faces it refracts, the depth of the nearest glass and of the
-// nearest back face of glass, the depth range in millimetres per unit of window depth, and the world size of the view.
-uniform bool uGlassPass;
+${GLASS_SELECTION}
+// The pass (see GLASS_PASS_OPAQUE), the image of what lies behind the glass drawn, the depth of the surface behind it
+// (of a peeled layer: the layer drawn before), the depth range in millimetres per unit of window depth, and the world
+// size of the view.
+const int GLASS_PASS_OPAQUE = ${GLASS_PASS_OPAQUE};
+const int GLASS_PASS_NEAREST = ${GLASS_PASS_NEAREST};
+uniform int uGlassPass;
 uniform sampler2D uScene;
-uniform sampler2D uNearGlass;
 uniform sampler2D uBackGlass;
 uniform float uDepthRange;
 uniform vec2 uViewSize;
@@ -256,12 +321,10 @@ vec3 keySpecular(vec3 n, vec3 t, vec3 b, float at, float ab, vec3 f0) {
 }
 
 vec3 reflection(vec3 R, float roughness) {
-  return textureLod(uSpecular, R, roughness * uSpecularLevels).rgb;
+  return textureLod(uSpecular, R, roughness * uSpecularLevels).rgb * uEnvironment;
 }
 
 #if defined(LOOK_TRANSMISSION)
-// Glass: the slack of the comparison with the depth of the nearest glass, in window depth, against rounding.
-const float NEAR_GLASS_SLACK = 2e-6;
 // Rays leaving the glass nearly along the screen are cut at this cosine to the view, so that they do not reach across
 // it; the thickness the refraction bends over is at most this share of the depth range.
 const float MIN_RAY_COSINE = 0.35;
@@ -275,7 +338,7 @@ const float MIN_DISPERSION = 0.012;
 // A rough glass blurs the image behind: the mip level per unit of roughness and its offset; smooth below this.
 const float BLUR_LEVELS = 6.0;
 const float BLUR_OFFSET = 0.5;
-const float SMOOTH_GLASS = 0.02;
+const float SMOOTH_GLASS = ${SMOOTH_GLASS_ROUGHNESS};
 // Where the glass is seen edge on it darkens by this much, from this cosine to the view down to that one.
 const float GRAZING_DARKENING = 0.85;
 const float GRAZING_START = 0.45;
@@ -293,15 +356,29 @@ void main() {
   vec4 m0 = lookTexel(vLook, 0), m1 = lookTexel(vLook, 1), m2 = lookTexel(vLook, 2), m3 = lookTexel(vLook, 3);
   vec4 m4 = lookTexel(vLook, 4), m5 = lookTexel(vLook, 5), m6 = lookTexel(vLook, 6);
 #if defined(LOOK_TRANSMISSION)
-  float depthSlack = NEAR_GLASS_SLACK + 0.5 * fwidth(gl_FragCoord.z);
-  bool glass = m2.x > 0.0;
-  if (glass != uGlassPass) discard;
+  float depthChange = depthStep();
+  float depthSlack = glassSlack(depthChange);
+  bool glass = drawnAsGlass(vLook, vFlags, depthChange);
+  if (glass != (uGlassPass != GLASS_PASS_OPAQUE)) discard;
   vec2 screen = gl_FragCoord.xy / uViewport;
   ivec2 texel = ivec2(gl_FragCoord.xy);
-  if (glass && gl_FragCoord.z > texelFetch(uNearGlass, texel, 0).r + depthSlack) discard;
+  if (glass) {
+    // The nearest pass draws the nearest glass; a peeled one what lies between it and the layer drawn before.
+    float nearest = nearGlassDepth();
+    float behindLayer = texelFetch(uBackGlass, texel, 0).r;
+    bool drawn = uGlassPass == GLASS_PASS_NEAREST
+      ? gl_FragCoord.z <= nearest + depthSlack
+      : gl_FragCoord.z > nearest + depthSlack && gl_FragCoord.z < behindLayer - depthSlack;
+    if (!drawn) discard;
+  }
 #endif
   if (cutAway(vWorld)) discard;
-  if (isCap(vFlags)) {
+  bool cap = isCap(vFlags);
+#if defined(LOOK_TRANSMISSION)
+  // A back face of glass behind a face of its body is seen through it, not through the cut.
+  cap = cap && !glass;
+#endif
+  if (cap) {
     outColor = vec4(uCapColor, 1.0);
     return;
   }
@@ -419,7 +496,7 @@ void main() {
   ao = pow(ao, OCCLUSION_EXPONENT);
   float occlusionExponent = exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0);
   float specularOcclusion = clamp(pow(NoV + ao, occlusionExponent) - 1.0 + ao, 0.0, 1.0);
-  vec3 irradiance = texture(uIrradiance, n).rgb * ao;
+  vec3 irradiance = texture(uIrradiance, n).rgb * ao * uEnvironment;
   vec3 environment = reflection(R, prefilterRoughness);
   vec3 specular = FssEss * environment * horizon * horizon * specularOcclusion + Fms * (1.0 - Ess) * irradiance;
   vec3 kD = 1.0 - (FssEss + Fms * (1.0 - Ess));
@@ -489,8 +566,8 @@ void main() {
   vec3 encoded;
 #if defined(LOOK_TRANSMISSION)
   if (glass) {
-    // One glass surface over the opaque image: entering (it faces the eye) or leaving the glass (totally reflecting
-    // beyond the critical angle), absorbing along the path to the glass's back when entering.
+    // One glass surface over the image of what lies behind it: entering (it faces the eye) or leaving the glass
+    // (totally reflecting beyond the critical angle), absorbing along the path to the next surface behind when entering.
     float back = texelFetch(uBackGlass, texel, 0).r;
     float thickness = back < 1.0 ? max(back - gl_FragCoord.z, 0.0) * uDepthRange : 0.0;
     vec3 reflectance = vec3(0.0), behind = vec3(0.0);
@@ -574,16 +651,57 @@ void main() {
 `;
 
 /**
- * The fragment shader of the depth of glass, on the vertices of `SURFACE_VERTEX`: only faces whose look transmits
- * light write their depth, for the nearest glass and the thickness of glass in the glass pass.
+ * What a pass of the depth of the faces draws (`uSelect` of `FACE_DEPTH_FRAGMENT`): every face that is kept; what the
+ * opaque pass draws (every face but glass, the caps included); every face whose look transmits light, its caps
+ * included; the caps alone.
  */
-export const GLASS_DEPTH_FRAGMENT = `${HEADER}
+export const DEPTH_SELECT_ALL = 0;
+export const DEPTH_SELECT_OPAQUE = 1;
+export const DEPTH_SELECT_GLASS = 2;
+export const DEPTH_SELECT_CAPS = 3;
+
+/**
+ * The fragment shader of the depth of faces, on the vertices of `SURFACE_VERTEX` (invariant, so that its depths are
+ * those of the shading): the faces `uSelect` names, with `uBehindNearGlass` only those behind the nearest glass. Glass
+ * is told from the opaque faces only with `uGlassShown` (see `GLASS_SELECTION`), else every face counts as opaque.
+ */
+export const FACE_DEPTH_FRAGMENT = `${HEADER}
 ${TABLE_TEXEL}
 ${LOOK_TABLE}
 ${SURFACE_INPUTS}
 ${SECTION}
+${SECTION_CAP}
+${GLASS_SELECTION}
+const int SELECT_OPAQUE = ${DEPTH_SELECT_OPAQUE};
+const int SELECT_GLASS = ${DEPTH_SELECT_GLASS};
+const int SELECT_CAPS = ${DEPTH_SELECT_CAPS};
+uniform int uSelect;
+uniform bool uGlassShown;
+uniform bool uBehindNearGlass;
 void main() {
-  if (cutAway(vWorld) || lookTexel(vLook, 2).x <= 0.0) discard;
+  float depthChange = depthStep();
+  float slack = glassSlack(depthChange);
+  if (cutAway(vWorld)) discard;
+  bool glass = uGlassShown && drawnAsGlass(vLook, vFlags, depthChange);
+  if (uSelect == SELECT_OPAQUE && glass) discard;
+  if (uSelect == SELECT_GLASS && !transmitsLight(vLook)) discard;
+  if (uSelect == SELECT_CAPS && (glass || !isCap(vFlags))) discard;
+  if (uBehindNearGlass && gl_FragCoord.z <= nearGlassDepth() + slack) discard;
+}
+`;
+
+/**
+ * The fragment shader of the depth of the section's plane, on the vertices of `FULLSCREEN_VERTEX`: the window depth of
+ * the plane `uPlane` (a, b, c, d with a x + b y + c z + d = 0 in normalized device coordinates, c not zero) at the
+ * pixel, so that the caps lie at the plane and hide what lies behind it.
+ */
+export const SECTION_DEPTH_FRAGMENT = `${HEADER}
+uniform vec4 uPlane;
+uniform vec2 uViewport;
+void main() {
+  vec2 device = gl_FragCoord.xy / uViewport * 2.0 - 1.0;
+  float z = -(dot(uPlane.xy, device) + uPlane.w) / uPlane.z;
+  gl_FragDepth = clamp(0.5 * z + 0.5, 0.0, 1.0);
 }
 `;
 

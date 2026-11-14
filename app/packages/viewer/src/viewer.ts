@@ -12,6 +12,7 @@ import type {
   CreateViewer,
   DisplayStyle,
   EmphasisSet,
+  Lighting,
   Look,
   OverlayPainter,
   PickHit,
@@ -48,9 +49,10 @@ import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { occluded, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
-import { normalizedAnalysis } from './render/face-analysis';
+import { keepingValues, normalizedAnalysis } from './render/face-analysis';
 import { expandCornerValues } from './scene/corner-values';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
+import { clampedLighting, DEFAULT_LIGHTING } from './render/lighting';
 import { DebugBuffers } from './render/debug-buffers';
 import { MarkBuffers } from './render/mark-buffers';
 import type { MarkGeometry } from './scene/marks';
@@ -59,6 +61,7 @@ import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { type ReferenceOverlay, Scene } from './scene/scene';
 import type { DebugGeometry } from './scene/debug-geometry';
 import type { TriangleSides, ViewGeometry } from './scene/view-geometry';
+import { sameRows } from './scene/view-geometry';
 import { SelectorCube, type SelectorFace, selectorViewAt } from './view-selector';
 
 /** Every kind of object the viewer can pick; all are pickable until the UI restricts them. */
@@ -164,6 +167,8 @@ class ViewerImpl implements Viewer {
   private section: Section | null = null;
   /** The analysis the faces are coloured by, normalized, or none. */
   private analysis: FaceAnalysis | null = null;
+  /** The lighting of the shaded faces, clamped to its ranges. */
+  private lighting: Lighting = DEFAULT_LIGHTING;
   private axisLabels: AxisLabels | null = null;
   private basePlaneLabels: BasePlaneLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
@@ -267,6 +272,16 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
+  setMaterialsShown(shown: boolean): void {
+    this.scene.setMaterialsShown(shown);
+    this.requestRender();
+  }
+
+  setLighting(lighting: Lighting): void {
+    this.lighting = clampedLighting(lighting);
+    this.requestRender();
+  }
+
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
     this.scene.previewLooks(looks);
     this.requestRender();
@@ -285,7 +300,7 @@ class ViewerImpl implements Viewer {
   }
 
   setFaceAnalysis(analysis: FaceAnalysis | null): void {
-    this.analysis = analysis === null ? null : normalizedAnalysis(analysis);
+    this.analysis = analysis === null ? null : keepingValues(this.analysis, normalizedAnalysis(analysis));
     this.requestRender();
   }
 
@@ -588,13 +603,20 @@ class ViewerImpl implements Viewer {
     const emphasis = this.scene.emphasisRevision;
     const looks = this.scene.lookRevision;
     const codeOf = (name: number): number => this.scene.codeOfName(name);
+    // A change of the looks that keeps every face in its row (a previewed roughness, colour or texture size changes
+    // only the record of the row) leaves the states alone: only the look table is uploaded again.
     let rows = uploaded.rows;
+    let rowsChanged = false;
     if (rows === null || uploaded.geometry !== geometry || uploaded.looks !== looks) {
-      rows = geometry.slots.lookRows(this.scene.lookRowOf);
+      const fresh = geometry.slots.lookRows(this.scene.lookRowOf);
+      if (rows === null || !sameRows(rows, fresh)) {
+        rows = fresh;
+        rowsChanged = true;
+      }
     }
     if (uploaded.geometry !== geometry) {
       buffers.upload(geometry, codeOf, rows);
-    } else if (uploaded.emphasis !== emphasis || uploaded.looks !== looks) {
+    } else if (uploaded.emphasis !== emphasis || rowsChanged) {
       buffers.writeStates(geometry, codeOf, rows);
     }
     uploaded.rows = rows;
@@ -700,6 +722,7 @@ class ViewerImpl implements Viewer {
       looks: this.scene.lookTable(),
       section: this.section,
       analysis: this.analysis,
+      lighting: this.lighting,
     });
     // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
     if (this.renderer.pending) {

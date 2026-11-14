@@ -4,15 +4,23 @@ import { near } from '../testing/matchers';
 import type { Vec3 } from '../api';
 import { boundsCenter, boundsCorners, boundsDiagonal, boundsReach, BoundsBuilder } from './bounds';
 import { frameToWorld, worldToFrame } from './frame';
-import { fromColumns, multiply, rotationBlock } from './mat4';
-import { transformPoint } from '../testing/transform';
+import { fromColumns, multiply, rotationBlock, transformPoint } from './mat4';
 import { fromAxisAngle, fromBasis, lookingAlong, multiply as multiplyQuat, rotate, slerp } from './quat';
-import { pointOnRay, rayHitsBox, rayPlane, rayTriangle } from './ray';
-import { cross, dot, length, normalize, pointAt, X_AXIS, Y_AXIS, Z_AXIS } from './vec3';
+import { facesAway, pointOnRay, rayHitsBox, rayPlane, rayTriangle } from './ray';
+import { cross, dot, length, normalize, perpendicular, pointAt, X_AXIS, Y_AXIS, Z_AXIS } from './vec3';
 
 const PRECISION = 9;
 
 describe('vec3', () => {
+  it('finds a unit vector perpendicular to any unit vector, also along the y axis', () => {
+    for (const a of [X_AXIS, Y_AXIS, Z_AXIS, normalize([1, 2, 3]), normalize([0.1, -1, 0.05])]) {
+      const p = perpendicular(a);
+      expect(length(p)).toBeCloseTo(1, PRECISION);
+      expect(dot(p, a)).toBeCloseTo(0, PRECISION);
+      expect(perpendicular(a)).toEqual(p);
+    }
+  });
+
   it('computes cross and dot products', () => {
     expect(cross(X_AXIS, Y_AXIS)).toEqual(near(Z_AXIS, PRECISION));
     expect(dot([1, 2, 3], [4, 5, 6])).toBe(32);
@@ -122,6 +130,13 @@ describe('ray', () => {
     expect(rayTriangle(down(0.8, 0.8), triangle, 0, 1, 2)).toBeNull();
     expect(rayTriangle({ origin: [0.2, 0.2, 5], direction: [0, 0, 1] }, triangle, 0, 1, 2)).toBeNull();
     expect(rayTriangle({ origin: [-1, 0.2, 0], direction: [1, 0, 0] }, triangle, 0, 1, 2)).toBeNull();
+  });
+
+  it('tells whether the ray meets the back of a triangle, by the order of its corners', () => {
+    // Counter-clockwise seen from above: its front faces up, a ray from above meets its front.
+    expect(facesAway(down(0.2, 0.2), triangle, 0, 1, 2)).toBe(false);
+    expect(facesAway(down(0.2, 0.2), triangle, 0, 2, 1)).toBe(true);
+    expect(facesAway({ origin: [0.2, 0.2, -2], direction: [0, 0, 1] }, triangle, 0, 1, 2)).toBe(true);
   });
 
   it('hits a side two triangles share in at least one of them', () => {

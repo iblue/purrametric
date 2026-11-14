@@ -45,6 +45,7 @@ import {
   type TriangleSides,
   SEGMENT_VERTICES,
   defaultLookRow,
+  sameRows,
   SLOT_FLAG_SHEET,
   SLOT_STATE_COMPONENTS,
   SLOT_STATE_FLAGS,
@@ -448,6 +449,46 @@ describe('Scene', () => {
     );
     expect(scene.lookOf(10)).toBe(gold);
     expect(scene.lookOf(12)).toBe(red);
+  });
+
+  it('shows every face in the default look of its body while the materials are hidden, and the looks after', () => {
+    const scene = new Scene();
+    const gold = look('gold');
+    const glass = look('glass');
+    scene.setModelViews(modelViews({ Main: { ...EMPTY_VIEW, looks: new Map([[10, gold]]) } }));
+    scene.previewLooks(new Map([[11, glass]]));
+    const shown = scene.lookTable();
+    expect(shown.transmissive).toBe(true);
+    const revision = scene.lookRevision;
+    scene.setMaterialsShown(false);
+    expect(scene.lookRevision).toBeGreaterThan(revision);
+    expect(scene.lookOf(10)).toBeUndefined();
+    expect(scene.lookOf(11)).toBeUndefined();
+    expect(scene.lookRowOf(10, false)).toBe(SOLID_LOOK_ROW);
+    expect(scene.lookRowOf(11, true)).toBe(SHEET_LOOK_ROW);
+    // Only the defaults: the base variant of the shading draws them, which is always compiled.
+    expect(scene.lookTable().count).toBe(2);
+    expect(scene.lookTable().features).toBe('');
+    const hidden = scene.lookRevision;
+    scene.setMaterialsShown(false);
+    expect(scene.lookRevision).toBe(hidden);
+    scene.setMaterialsShown(true);
+    expect(scene.lookOf(10)).toBe(gold);
+    expect(scene.lookOf(11)).toBe(glass);
+    expect(scene.lookRowOf(10, false)).toBe(scene.lookTable().rowOf(gold));
+  });
+
+  it('keeps every face in its row of the look table when a continuous setting of a previewed look changes', () => {
+    const scene = new Scene();
+    const unit = cube([0, 0, 0], [1, 1, 1]);
+    scene.setModelViews(modelViews({ Main: composedView({ bodies: [unit.body], faces: unit.faces }) }));
+    const geometry = scene.activeGeometry();
+    scene.previewLooks(new Map([[10, look('aluBrushed', { roughness: 0.2 })]]));
+    const before = geometry.slots.lookRows(scene.lookRowOf);
+    scene.previewLooks(new Map([[10, look('aluBrushed', { roughness: 0.7, scale: 3 })]]));
+    expect(sameRows(geometry.slots.lookRows(scene.lookRowOf), before)).toBe(true);
+    scene.previewLooks(new Map([[11, look('aluBrushed', { roughness: 0.7 })]]));
+    expect(sameRows(geometry.slots.lookRows(scene.lookRowOf), before)).toBe(false);
   });
 
   it('holds the marks of the analyses and reaches over them in depth', () => {

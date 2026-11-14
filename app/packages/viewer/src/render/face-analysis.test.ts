@@ -6,11 +6,50 @@ import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame } from '../testing/frames';
 import { near } from '../testing/matchers';
 import { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './curvature';
-import { normalizedAnalysis } from './face-analysis';
+import { keepingValues, normalizedAnalysis } from './face-analysis';
 import { CURVATURE_RAMP, CURVATURE_RAMP_CSS, cssColor, DRAFT_CSS_COLORS, DRAFT_POSITIVE } from './palette';
 import { Renderer } from './renderer';
 import { analysisFragment } from './shaders/analysis';
 import { SURFACE_FRAGMENT } from './shaders/surface';
+
+/** A curvature map of the mean curvature with the given values. */
+function curvatureMap(values: ReadonlyMap<number, Float32Array>): FaceAnalysis {
+  return { kind: 'curvature', quantity: 'mean', range: { min: -1, max: 1 }, bands: 0, values };
+}
+
+describe('keepingValues', () => {
+  const sphere = new Float32Array(4);
+  const plane = new Float32Array(4);
+
+  it('keeps the values of a map built anew around the same arrays, with the settings of the new one', () => {
+    const before = curvatureMap(new Map([[1, sphere]]));
+    const after = { ...curvatureMap(new Map([[1, sphere]])), bands: 4 };
+    const kept = keepingValues(before, after);
+    expect(kept.kind === 'curvature' && kept.values).toBe(before.kind === 'curvature' && before.values);
+    expect(kept.kind === 'curvature' && kept.bands).toBe(4);
+  });
+
+  it('takes the new values where a face has other values, or other faces have values', () => {
+    const before = curvatureMap(new Map([[1, sphere]]));
+    const other = curvatureMap(new Map([[1, plane]]));
+    expect(keepingValues(before, other)).toBe(other);
+    const more = curvatureMap(
+      new Map([
+        [1, sphere],
+        [2, plane],
+      ]),
+    );
+    expect(keepingValues(before, more)).toBe(more);
+  });
+
+  it('takes any other analysis as it is', () => {
+    const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.1 };
+    expect(keepingValues(curvatureMap(new Map()), draft)).toBe(draft);
+    const first = curvatureMap(new Map([[1, sphere]]));
+    expect(keepingValues(null, first)).toBe(first);
+    expect(keepingValues(draft, first)).toBe(first);
+  });
+});
 
 describe('curvatureValue', () => {
   it('gives each quantity of the principal curvatures', () => {

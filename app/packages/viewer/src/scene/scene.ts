@@ -80,6 +80,8 @@ export class Scene {
   /** The looks of the views as last taken, in the order of `LOOK_PRECEDENCE`. */
   private viewLooks: readonly ReadonlyMap<NameId, Look>[] = [];
   private lookPreview: ReadonlyMap<NameId, Look> | null = null;
+  /** Whether the faces show their looks; else the default look of their body. */
+  private materialsShown = true;
   private lookRevisionNumber = 0;
   private lookTableCache: LookTable | null = null;
 
@@ -256,24 +258,46 @@ export class Scene {
     this.lookRevisionNumber++;
   }
 
+  /**
+   * Shows the faces in their looks, or every face in the default look of its body with `false`, as if no look were set
+   * or previewed; see `Viewer.setMaterialsShown`. The same value again changes nothing.
+   */
+  setMaterialsShown(shown: boolean): void {
+    if (shown === this.materialsShown) {
+      return;
+    }
+    this.materialsShown = shown;
+    this.lookTableCache = null;
+    this.lookRevisionNumber++;
+  }
+
   /** The number of changes of the looks so far. */
   get lookRevision(): number {
     return this.lookRevisionNumber;
   }
 
-  /** The look a face is shown in, the previewed before that of the views, or none for its body's default look. */
+  /**
+   * The look a face is shown in, the previewed before that of the views, or none for its body's default look (also
+   * while the materials are not shown).
+   */
   lookOf(face: NameId): Look | undefined {
+    if (!this.materialsShown) {
+      return undefined;
+    }
     return this.lookPreview?.get(face) ?? this.looks.get(face);
   }
 
   /**
-   * The table of the looks shown: the defaults and every look of the views or previewed.
+   * The table of the looks shown: the defaults and every look of the views or previewed; only the defaults while the
+   * materials are not shown, which the base variant of the shading draws.
    *
    * # Cost
    * O(1) until the looks change, else O(l) for l looks named (see `LookTable`).
    */
   lookTable(): LookTable {
-    this.lookTableCache ??= new LookTable([...this.looks.values(), ...(this.lookPreview?.values() ?? [])]);
+    this.lookTableCache ??= new LookTable(
+      this.materialsShown ? [...this.looks.values(), ...(this.lookPreview?.values() ?? [])] : [],
+    );
     return this.lookTableCache;
   }
 

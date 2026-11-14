@@ -160,19 +160,19 @@ export class AmbientOcclusion {
 
   /**
    * Renders the occlusion of what `drawFaces` draws (with the vertex array it binds) as seen now, and returns the
-   * blurred result; while a program is being compiled, the blurred target cleared to no occlusion. Leaves the default
-   * framebuffer bound, depth test on (LEQUAL), viewport at the drawing buffer.
+   * blurred result; without `enabled` or while a program is being compiled, the blurred target cleared to no
+   * occlusion. Leaves the default framebuffer bound, depth test on (LEQUAL), viewport at the drawing buffer.
    *
    * # Cost
-   * One draw of the faces at a quarter of the pixels and two fullscreen passes there.
+   * With `enabled`, one draw of the faces at a quarter of the pixels and two fullscreen passes there; a clear without.
    */
-  render(view: OcclusionView, drawFaces: () => void): WebGLTexture {
+  render(view: OcclusionView, enabled: boolean, drawFaces: () => void): WebGLTexture {
     const gl = this.gl;
     const t = this.ensureTargets(view.width, view.height);
     const normalProgram = this.normalProgram.program;
     const o = this.occlusionProgram.program;
     const b = this.blurProgram.program;
-    if (normalProgram === null || o === null || b === null) {
+    if (!enabled || normalProgram === null || o === null || b === null) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, t.blurPass);
       gl.clearColor(...NO_OCCLUSION);
       gl.clear(gl.COLOR_BUFFER_BIT);

@@ -79,6 +79,11 @@ export interface PickMesh extends MeshShape {
   readonly name: NameId;
 }
 
+/** A face to pick, and whether it bounds a solid, so that its back seen through the cut of a section is a cap. */
+export interface PickFace extends PickMesh {
+  readonly solid: boolean;
+}
+
 /** A polyline to pick: an edge or a sketch curve. */
 export interface PickPolyline extends PolylineShape {
   readonly name: NameId;
@@ -94,6 +99,25 @@ export type LookRowOf = (name: NameId, sheet: boolean) => number;
 
 /** The row of the default look of a face: that of solids or of sheets. */
 export const defaultLookRow: LookRowOf = (_name, sheet) => (sheet ? SHEET_LOOK_ROW : SOLID_LOOK_ROW);
+
+/**
+ * Whether two tables of the rows of looks by slot (see [`SlotTable.lookRows`]) are the same, so that the slot states
+ * written with one need not be written anew for the other.
+ *
+ * # Cost
+ * O(n) for n slots.
+ */
+export function sameRows(a: Uint16Array, b: Uint16Array): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /**
  * The numbering of a view's faces, edges and regions for the GPU, which finds an object's state by its slot.
@@ -187,7 +211,7 @@ export interface ViewGeometry {
    */
   readonly threadHoles: Float32Array<ArrayBuffer>;
   readonly threadHoleCount: number;
-  readonly faces: readonly PickMesh[];
+  readonly faces: readonly PickFace[];
   readonly edges: readonly PickPolyline[];
   readonly vertices: readonly PickPoint[];
   readonly regions: readonly PickMesh[];
@@ -335,7 +359,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     }
   }
   const corners = new Float32Array(cornerFloats);
-  const faces: PickMesh[] = [];
+  const faces: PickFace[] = [];
   const faceBounds = new BoundsBuilder();
   const edges: PickPolyline[] = [];
   const vertices: PickPoint[] = [];
@@ -356,7 +380,13 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
         corners[record + CORNER_SLOT] = slot;
       }
       offset += entry.corners.length;
-      faces.push({ name: mesh.face, positions: mesh.positions, triangles: mesh.triangles, bounds: entry.bounds });
+      faces.push({
+        name: mesh.face,
+        positions: mesh.positions,
+        triangles: mesh.triangles,
+        bounds: entry.bounds,
+        solid: isSolid,
+      });
       faceBounds.addBounds(entry.bounds);
     }
     for (const edge of mesh.edges) {

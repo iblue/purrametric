@@ -1,6 +1,7 @@
 // Frames for the tests of the renderer: what a frame shows, on a (fake) context. Only test files import this module.
 import { depthReach, INITIAL_POSE } from '../camera/camera';
 import { EMPHASIS_NONE } from '../emphasis';
+import { DEFAULT_LIGHTING } from '../render/lighting';
 import { LookTable } from '../render/looks';
 import type { FrameInput } from '../render/renderer';
 import { ViewBuffers } from '../render/view-buffers';
@@ -32,5 +33,6 @@ export function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
     looks: new LookTable([]),
     section: null,
     analysis: null,
+    lighting: DEFAULT_LIGHTING,
   };
 }

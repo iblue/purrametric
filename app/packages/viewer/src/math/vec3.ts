@@ -62,6 +62,23 @@ export function normalize(a: Vec3): Vec3 {
 }
 
 /**
+ * Above this absolute cosine of a unit vector with the y axis, [`perpendicular`] builds on the x axis instead: the
+ * cross product with y would be too short to normalize well.
+ */
+const POLE_COSINE = 0.9;
+
+/**
+ * A unit vector perpendicular to the unit vector `a`: the normalized cross product with the y axis, or with the x axis
+ * for `a` near the y axis. The same `a` gives the same vector.
+ *
+ * # Preconditions
+ * `a` has unit length.
+ */
+export function perpendicular(a: Vec3): Vec3 {
+  return normalize(cross(Math.abs(a[1]) < POLE_COSINE ? Y_AXIS : X_AXIS, a));
+}
+
+/**
  * The point `index` of a packed `x, y, z` array.
  *
  * # Preconditions

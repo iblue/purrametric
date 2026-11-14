@@ -14,7 +14,7 @@ const SHADOW_OFFSET_UNITS = 3;
 
 /**
  * The shadow map. Invariant: the texture compares depths (for a shadow sampler) and is complete. While its program is
- * being compiled, the map is cleared to the far depth, so that everything is lit.
+ * being compiled, or while shadows are off, the map is cleared to the far depth, so that everything is lit.
  */
 export class ShadowMap {
   /** The depth texture, read through a `sampler2DShadow`. */
@@ -53,21 +53,28 @@ export class ShadowMap {
 
   /**
    * Renders the depth of what `drawFaces` draws as seen through `viewProjection`, without what `section` cuts away (so
-   * that light falls into the cut), or only clears the map while the
-   * program is being compiled. Leaves the default framebuffer bound with the viewport at `width` × `height` and the depth
-   * test at LEQUAL.
+   * that light falls into the cut); only clears the map (everything lit) without `shadows` or while the program is
+   * being compiled. Leaves the default framebuffer bound with the viewport at `width` × `height` and the depth test at
+   * LEQUAL.
    *
    * # Cost
-   * One depth-only draw of the faces at the map's resolution.
+   * One depth-only draw of the faces at the map's resolution with `shadows`; a clear of the map without.
    */
-  render(viewProjection: Mat4, width: number, height: number, section: SectionPlane, drawFaces: () => void): void {
+  render(
+    viewProjection: Mat4,
+    width: number,
+    height: number,
+    section: SectionPlane,
+    shadows: boolean,
+    drawFaces: () => void,
+  ): void {
     const gl = this.gl;
     const program = this.program.program;
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.viewport(0, 0, SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    if (program === null) {
+    if (program === null || !shadows) {
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.viewport(0, 0, width, height);
       return;

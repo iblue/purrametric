@@ -364,6 +364,36 @@ export interface AnalysisMarks {
   readonly points: readonly MarkPoint[];
 }
 
+/**
+ * The lighting of the shaded faces: the studio's light, fixed to the view, and a key light that casts the shadows. The
+ * default (`DEFAULT_LIGHTING`) is the studio as calibrated; the settings the UI may offer lie in `LIGHTING_RANGES`, and
+ * the viewer clamps each to its range (a value that is not finite counts as the default's).
+ */
+export interface Lighting {
+  /** The brightness, in stops: the light is multiplied by two to this power before tone mapping. */
+  readonly exposure: number;
+  /**
+   * The direction of the key light about the view's vertical axis, in radians: 0 from straight in front (from the
+   * viewer), positive turning it to the right of the view, ±π from behind the model.
+   */
+  readonly keyAzimuth: number;
+  /** The height of the key light above the view's horizontal plane, in radians: π/2 from straight above. */
+  readonly keyElevation: number;
+  /** The strength of the key light, a factor on its calibrated radiance; 0 turns it off. */
+  readonly keyStrength: number;
+  /** The strength of the studio's light (the diffuse fill and the reflections), a factor; 0 turns it off. */
+  readonly environment: number;
+  /** Whether the key light casts shadows. */
+  readonly shadows: boolean;
+  /** Whether corners and gaps are darkened by ambient occlusion. */
+  readonly ambientOcclusion: boolean;
+}
+
+/** The ranges of the numeric settings of a `Lighting`, for the UI's controls. */
+export type LightingRanges = Readonly<
+  Record<'exposure' | 'keyAzimuth' | 'keyElevation' | 'keyStrength' | 'environment', ValueRange>
+>;
+
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';
 
@@ -443,15 +473,38 @@ export interface Viewer {
   /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
   setEmphasis(sets: readonly EmphasisSet[]): void;
   /**
+   * Shows the faces in their looks, or with `false` every face in the default look of its body (`DEFAULT_SOLID_LOOK`,
+   * `DEFAULT_SHEET_LOOK`) as if no appearance were set, previews included. The change shows in the next frame: the
+   * shading of the default looks is always compiled. Shown until hidden.
+   *
+   * # Cost
+   * The slot states of the views are written anew: O(s) for s objects.
+   */
+  setMaterialsShown(shown: boolean): void;
+  /**
+   * Lights the shaded faces as `lighting` says (see `Lighting`), in the next frame; `DEFAULT_LIGHTING` until set. The
+   * swatches of looks stay in the default lighting, so that they do not change with the view.
+   *
+   * # Cost
+   * Uniforms only, no shader is compiled; the shadow is rendered every frame anyway.
+   */
+  setLighting(lighting: Lighting): void;
+  /**
    * Shows faces in other looks than those of the model views while a dialog of the appearance is open, without the kernel:
    * the faces named here take these looks; none ends the preview.
+   *
+   * # Cost
+   * The look table is written anew (a record per distinct look); the slot states only where a face changes its row
+   * in it, so that a continuous setting (roughness, colour, texture size) of a previewed look costs no more. A look
+   * whose features have no compiled shading yet shows without its pattern until it is ready.
    */
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void;
   /**
    * The swatch of a look for the library of the appearance: a sphere in the look in the studio light, on a transparent
-   * background, as a PNG data URL of `size` CSS pixels at the device's pixel ratio. It comes in the first frame in
-   * which the look's shading is compiled, never in a plainer shading; until then the UI shows a placeholder (e.g. a dot
-   * in `lookColor`).
+   * background, as a PNG data URL of `size` CSS pixels at the device's pixel ratio. It comes in a frame once the
+   * look's shading is compiled, never in a plainer shading; until then the UI shows a placeholder (e.g. a dot
+   * in `lookColor`). The same look (by its settings) at the same size gives the same promise, rendered once; a frame
+   * renders a few swatches at most, so that a library asked for at once does not block the main thread.
    *
    * # Preconditions
    * `size` > 0.
@@ -461,7 +514,7 @@ export interface Viewer {
    * rendered.
    *
    * # Cost
-   * Per swatch one offscreen draw of a sphere at twice the size (four with glass), a read of its pixels and a PNG.
+   * Per swatch one offscreen draw of a sphere at twice the size (more with glass), a read of its pixels and a PNG.
    */
   lookSwatch(look: Look, size: number): Promise<string>;
   /**
@@ -472,8 +525,10 @@ export interface Viewer {
   /**
    * Cuts the model by a section, or shows it whole with none. Faces, edges, the ghost, regions and sketch curves are
    * cut away on the removed side; the back faces of solids seen through the cut are drawn flat in the colour of caps
-   * (those of sheets are not: a sheet has no inside); base planes, debug values placed freely and the overlay are not
-   * cut. Picking ignores what is cut away. None until set.
+   * (those of sheets are not: a sheet has no inside), at the plane of the section, so that the caps hide the edges
+   * and faces behind them while the edges in the plane stay seen; base planes, debug values placed freely and the
+   * overlay are not cut. Picking and `occluded` ignore what is cut away and meet the caps at the plane. None until
+   * set.
    *
    * # Preconditions
    * The section's normal is finite and not zero, its offset finite.
@@ -488,7 +543,8 @@ export interface Viewer {
    * keep their shading. None until set.
    *
    * # Cost
-   * A curvature map uploads 12 bytes per corner of the faces when its values or the meshes change.
+   * A curvature map uploads 12 bytes per corner of the faces when its values or the meshes change; a map built anew
+   * around the same arrays of values by face is not uploaded again. A change of the emphasis rewrites no values.
    */
   setFaceAnalysis(analysis: FaceAnalysis | null): void;
   /**
@@ -656,3 +712,4 @@ export {
   switchLook,
 } from './render/looks';
 export { linearOfPacked, packedOfLinear } from './render/materials';
+export { DEFAULT_LIGHTING, LIGHTING_RANGES } from './render/lighting';

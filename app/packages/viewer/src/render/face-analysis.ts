@@ -5,7 +5,7 @@ import { check } from '../bug';
 import { rotationBlock } from '../math/mat4';
 import { length, scale } from '../math/vec3';
 import type { FaceBuffers, ShadingView } from './face-shading';
-import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS } from './face-shading';
+import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS } from './shaders/surface';
 import type { Program, ProgramCache } from './gl/program';
 import { ProgramVariants } from './gl/program';
 import { bindTexture } from './gl/resources';
@@ -40,6 +40,31 @@ export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
     case 'curvature':
       return analysis;
   }
+}
+
+/**
+ * The analysis `next`, as a curvature map with the values of `previous` where both are curvature maps whose values are
+ * the same arrays by face: so that a map the UI builds anew around the same values (e.g. on every change of the hover)
+ * keeps the values the viewer expanded and uploaded for it, which it compares by identity. Any other analysis is
+ * `next` itself.
+ *
+ * # Cost
+ * O(f) for the f faces with values.
+ */
+export function keepingValues(previous: FaceAnalysis | null, next: FaceAnalysis): FaceAnalysis {
+  if (previous?.kind !== 'curvature' || next.kind !== 'curvature' || previous.values === next.values) {
+    return next;
+  }
+  const before = previous.values;
+  if (before.size !== next.values.size) {
+    return next;
+  }
+  for (const [face, values] of next.values) {
+    if (before.get(face) !== values) {
+      return next;
+    }
+  }
+  return { ...next, values: before };
 }
 
 type AnalysisUniforms =

@@ -1,6 +1,7 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its faces shaded in their looks (or coloured by an analysis), the base planes, its regions, the ghost
-// of an unapplied change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the
+// view's faces, its faces shaded in their looks in the lighting chosen (glass layer by layer over what lies behind it)
+// or coloured by an analysis, the depth of the caps of a section moved to its plane, the base planes, its regions, the
+// ghost of an unapplied change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the
 // sketch curves on top; then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in
 // every pass. The faces of cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread
 // relief of the shaders). The display style decides about faces and edges: shaded with edges draws both, shaded with
@@ -17,7 +18,7 @@
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
 // studio light are ready, then the shadow and the occlusion as their programs come.
-import type { DisplayStyle, FaceAnalysis, Look, MarkStyle, Section, Vec3 } from '../api';
+import type { DisplayStyle, FaceAnalysis, Lighting, Look, MarkStyle, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -25,8 +26,8 @@ import type { Bounds } from '../math/bounds';
 import { boundsDiagonal } from '../math/bounds';
 import type { Mat4 } from '../math/mat4';
 import { FaceAnalysisShading } from './face-analysis';
-import type { ShadingView } from './face-shading';
-import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS, FaceShading } from './face-shading';
+import type { FaceBuffers, ShadingView } from './face-shading';
+import { FaceShading } from './face-shading';
 import { ProgramCache } from './gl/program';
 import type { ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
@@ -121,6 +122,15 @@ export interface FrameInput {
   readonly section: Section | null;
   /** The analysis the faces are coloured by (normalized, see `normalizedAnalysis`), or none for their looks. */
   readonly analysis: FaceAnalysis | null;
+  /** The lighting of the shaded faces (clamped, see `clampedLighting`). */
+  readonly lighting: Lighting;
+}
+
+/** The model's faces as a frame drew them, whose depth the frame restores after the ghost. */
+interface DrawnModel {
+  readonly buffers: FaceBuffers;
+  /** The depth of the nearest glass the shading drew, or none (see `FaceShading.draw`). */
+  readonly nearGlass: WebGLTexture | null;
 }
 
 /** The four colours of an emphasis table, packed for a `vec4` array uniform. */
@@ -329,7 +339,8 @@ export class Renderer {
    * Draws a frame into the default framebuffer.
    *
    * # Cost
-   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe), one of its edges, regions
+   * Three draws of the active view's faces (shadow, occlusion, shading; none in a wireframe; more with glass, see
+   * `FaceShading.draw`, and with a section, see `FaceShading.capSection`), one of its edges, regions
    * and sketch curves, those of the debug values (see `drawDebug`), a few fullscreen passes, and where the style draws
    * them one of the sides of the triangles. A line costs one instance of four vertices per segment; the plain edges of
    * a shaded view cost theirs as well, drawn without width.
@@ -376,13 +387,17 @@ export class Renderer {
     // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
     const analysis = frame.analysis;
     const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
+    let model: DrawnModel | null = null;
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
+      let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
         const faces = { buffers: active.buffers, values: active.buffers.values };
         this.analysis.draw(analysisProgram, analysis, shading, faces, 1);
       } else {
-        this.faces.draw(shading, active.buffers, active.faceBounds);
+        nearGlass = this.faces.draw(shading, active.buffers, active.faceBounds, frame.lighting);
       }
+      this.faces.capSection(shading, active.buffers, nearGlass);
+      model = { buffers: active.buffers, nearGlass };
     }
 
     gl.enable(gl.BLEND);
@@ -412,7 +427,7 @@ export class Renderer {
           lines,
         );
       } else {
-        this.drawGhost(frame.ghost, shaded ? (active?.buffers.faces ?? null) : null, view, lines);
+        this.drawGhost(frame.ghost, model, shading, lines);
       }
     }
     if (active !== null) {
@@ -471,18 +486,19 @@ export class Renderer {
    * Blending is on and depth writes are off, as they are in this part of a frame.
    *
    * # Cost
-   * Two draws of the ghost's faces, one of its edges and one of the active view's faces (`modelFaces`, none in a
-   * wireframe), which writes depth only.
+   * Two draws of the ghost's faces, one of its edges, and the restored depth of the model's faces (`model`, none in a
+   * wireframe; see `FaceShading.restoreDepth`).
    */
-  private drawGhost(ghost: ViewBuffers, modelFaces: VertexBuffer | null, view: Mat4, lines: LineFrame): void {
+  private drawGhost(ghost: ViewBuffers, model: DrawnModel | null, shading: ShadingView, lines: LineFrame): void {
     const gl = this.gl;
+    const view = shading.view;
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.drawDepth(ghost.faces, view, lines);
     const g = this.ghost.program;
     if (g === null) {
       gl.clear(gl.DEPTH_BUFFER_BIT);
-      this.restoreModelDepth(modelFaces, view, lines);
+      this.restoreModelDepth(model, shading);
       return;
     }
     gl.useProgram(g.handle);
@@ -501,7 +517,7 @@ export class Renderer {
     this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
-    this.restoreModelDepth(modelFaces, view, lines);
+    this.restoreModelDepth(model, shading);
   }
 
   /**
@@ -526,21 +542,17 @@ export class Renderer {
   }
 
   /**
-   * Writes the depth of the model's faces (none in a wireframe) into a cleared depth buffer, pushed back as when they
-   * were shaded, and turns depth writes off again.
+   * Writes the depth of the model's faces as the frame drew them (none in a wireframe) into a cleared depth buffer,
+   * and turns depth writes off again.
    *
    * # Preconditions
    * Depth writes are on.
    */
-  private restoreModelDepth(modelFaces: VertexBuffer | null, view: Mat4, lines: LineFrame): void {
-    const gl = this.gl;
-    if (modelFaces !== null) {
-      gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
-      this.drawDepth(modelFaces, view, lines);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
+  private restoreModelDepth(model: DrawnModel | null, shading: ShadingView): void {
+    if (model !== null) {
+      this.faces.restoreDepth(shading, model.buffers, model.nearGlass);
     }
-    gl.depthMask(false);
+    this.gl.depthMask(false);
   }
 
   /** Writes only the depth of triangles (corner records); nothing while the program is being compiled. */

@@ -100,6 +100,31 @@ export function rayTriangle(ray: Ray, positions: ArrayLike<number>, a: number, b
 }
 
 /**
+ * Whether the triangle of the points `a`, `b`, `c` of `positions` turns its back to the ray: its normal by the order of
+ * its corners (counter-clockwise seen from its front) points along the ray's direction, so that the ray meets its back.
+ *
+ * # Preconditions
+ * The indices lie within `positions`.
+ *
+ * # Cost
+ * About 20 floating-point operations, no allocation.
+ */
+export function facesAway(ray: Ray, positions: ArrayLike<number>, a: number, b: number, c: number): boolean {
+  const ax = element(positions, a * 3);
+  const ay = element(positions, a * 3 + 1);
+  const az = element(positions, a * 3 + 2);
+  const e1x = element(positions, b * 3) - ax;
+  const e1y = element(positions, b * 3 + 1) - ay;
+  const e1z = element(positions, b * 3 + 2) - az;
+  const e2x = element(positions, c * 3) - ax;
+  const e2y = element(positions, c * 3 + 1) - ay;
+  const e2z = element(positions, c * 3 + 2) - az;
+  const [dx, dy, dz] = ray.direction;
+  // (e1 × e2) · d
+  return (e1y * e2z - e1z * e2y) * dx + (e1z * e2x - e1x * e2z) * dy + (e1x * e2y - e1y * e2x) * dz > 0;
+}
+
+/**
  * Whether the ray passes through the box grown by `margin` on every side (slab test). A ray that starts inside counts.
  *
  * # Cost

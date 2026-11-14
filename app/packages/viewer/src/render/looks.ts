@@ -418,7 +418,8 @@ const LIBRARY: Readonly<Record<LookId, LookDefinition>> = {
     strength: 1,
     anisotropy: 0.6,
   },
-  // Glass
+  // Glass. A tinted glass or acrylic takes its colour over about the thickness of a part (25 and 15 mm): a part of that
+  // thickness shows the tint chosen, a thicker one deepens it, and none turns black, as the tints are dark already.
   glass: { group: 'glass', color: 0xe3efe8, roughness: 0, ior: 1.52, transmission: { attenuation: 120 } },
   glassTinted: {
     group: 'glass',
@@ -426,7 +427,7 @@ const LIBRARY: Readonly<Record<LookId, LookDefinition>> = {
     tints: GLASS,
     roughness: 0,
     ior: 1.52,
-    transmission: { attenuation: 8 },
+    transmission: { attenuation: 25 },
   },
   glassFrosted: {
     group: 'glass',
@@ -451,7 +452,7 @@ const LIBRARY: Readonly<Record<LookId, LookDefinition>> = {
     tints: ACRYLIC,
     roughness: 0,
     ior: 1.49,
-    transmission: { attenuation: 5 },
+    transmission: { attenuation: 15 },
   },
   // Others
   marble: {
@@ -626,6 +627,12 @@ export interface ResolvedLook {
   readonly features: readonly LookFeature[];
 }
 
+/**
+ * The roughness up to which a glass is smooth: the image behind it is read sharp; a rougher glass reads it blurred,
+ * from the mip levels of the image, which are made only while such a glass is shown.
+ */
+export const SMOOTH_GLASS_ROUGHNESS = 0.02;
+
 /** The index of refraction of looks that name none: that of paints and most plastics. */
 const DEFAULT_IOR = 1.5;
 
@@ -759,8 +766,26 @@ export function packLook(look: ResolvedLook, out: Float32Array, offset: number):
   );
 }
 
-/** A key that is the same for two looks exactly when they store the same settings. */
+/** The keys of the looks asked for, by look: a look is an immutable value, so its key never changes. */
+const LOOK_KEYS = new WeakMap<Look, string>();
+
+/**
+ * A key that is the same for two looks exactly when they store the same settings.
+ *
+ * # Cost
+ * Constant; the key of a look object is made once and kept as long as the object lives.
+ */
 export function lookKey(look: Look): string {
+  let key = LOOK_KEYS.get(look);
+  if (key === undefined) {
+    key = settingsKey(look);
+    LOOK_KEYS.set(look, key);
+  }
+  return key;
+}
+
+/** The key of a look's settings, see [`lookKey`]. */
+function settingsKey(look: Look): string {
   return JSON.stringify([
     look.material,
     look.color ?? null,
@@ -795,6 +820,8 @@ export class LookTable {
   readonly features: string;
   /** Whether a look of the table is a glass, which the frame draws in a pass of its own. */
   readonly transmissive: boolean;
+  /** Whether a glass of the table is rough (see [`SMOOTH_GLASS_ROUGHNESS`]): the image behind needs mip levels. */
+  readonly roughGlass: boolean;
   private readonly rows = new Map<string, number>();
 
   /**
@@ -818,6 +845,7 @@ export class LookTable {
     });
     this.features = featureKey(resolved.flatMap((look) => look.features));
     this.transmissive = resolved.some((look) => look.transmission > 0);
+    this.roughGlass = resolved.some((look) => look.transmission > 0 && look.roughness > SMOOTH_GLASS_ROUGHNESS);
   }
 
   /** The number of records. */

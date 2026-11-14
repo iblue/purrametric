@@ -3,12 +3,24 @@ import { describe, expect, it } from 'vitest';
 import { look } from '../testing/looks';
 
 import { near } from '../testing/matchers';
-import type { Vec3 } from '../api';
+import type { FaceAnalysis, Vec3 } from '../api';
 import { cameraBasis, INITIAL_POSE } from '../camera/camera';
-import { transformPoint } from '../testing/transform';
-import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
+import { transformPoint } from '../math/mat4';
+import { dot, length, scale, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
-import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
+import {
+  clampedLighting,
+  DEFAULT_LIGHTING,
+  EXPOSURE,
+  exposureFactor,
+  KEY_COLOR,
+  KEY_DIRECTION,
+  keyColor,
+  keyDirection,
+  keyLightWorld,
+  LIGHTING_RANGES,
+  shadowProjection,
+} from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
 import {
   cssColor,
@@ -26,18 +38,20 @@ import {
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
+import type { FrameInput } from './renderer';
 import { drawsTriangleSides, Renderer } from './renderer';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import {
   DEPTH_FRAGMENT,
-  GLASS_DEPTH_FRAGMENT,
+  FACE_DEPTH_FRAGMENT,
+  SECTION_DEPTH_FRAGMENT,
   PLAIN_FRAGMENT,
   SURFACE_FRAGMENT,
   surfaceFragment,
 } from './shaders/surface';
-import { transmits } from './face-shading';
+import { GLASS_LAYERS, transmits } from './face-shading';
 import { LookTable } from './looks';
 import { CornerValueBuffer, FloatTableTexture, VertexBuffer } from './gpu-buffers';
 import { CORNER_VALUES } from '../scene/corner-values';
@@ -129,11 +143,56 @@ describe('palette', () => {
 });
 
 describe('lighting', () => {
+  it('lights as calibrated by default: the key light in its direction, at full strength and exposure', () => {
+    expect(keyDirection(DEFAULT_LIGHTING)).toEqual(near(KEY_DIRECTION, PRECISION));
+    expect(keyColor(DEFAULT_LIGHTING)).toEqual(KEY_COLOR);
+    expect(exposureFactor(DEFAULT_LIGHTING)).toBe(EXPOSURE);
+    expect(clampedLighting(DEFAULT_LIGHTING)).toEqual(DEFAULT_LIGHTING);
+  });
+
+  it('turns the key light to the right by its azimuth and up by its elevation, of unit length', () => {
+    const right = keyDirection({ ...DEFAULT_LIGHTING, keyAzimuth: Math.PI / 2, keyElevation: 0 });
+    expect(right).toEqual(near([1, 0, 0], PRECISION));
+    const above = keyDirection({ ...DEFAULT_LIGHTING, keyElevation: Math.PI / 2 });
+    expect(above[1]).toBeCloseTo(1, PRECISION);
+    const behind = keyDirection({ ...DEFAULT_LIGHTING, keyAzimuth: Math.PI, keyElevation: 0.3 });
+    expect(behind[2]).toBeLessThan(0);
+    expect(length(behind)).toBeCloseTo(1, PRECISION);
+  });
+
+  it('scales the key light and doubles the exposure per stop', () => {
+    expect(keyColor({ ...DEFAULT_LIGHTING, keyStrength: 0.5 })).toEqual(near(scale(KEY_COLOR, 0.5), PRECISION));
+    expect(exposureFactor({ ...DEFAULT_LIGHTING, exposure: 1 })).toBeCloseTo(2 * EXPOSURE, PRECISION);
+    expect(exposureFactor({ ...DEFAULT_LIGHTING, exposure: -1 })).toBeCloseTo(EXPOSURE / 2, PRECISION);
+  });
+
+  it('clamps every setting to its range and takes the default for one that is not finite', () => {
+    const wild = clampedLighting({
+      exposure: 100,
+      keyAzimuth: Number.NaN,
+      keyElevation: -10,
+      keyStrength: -1,
+      environment: Number.POSITIVE_INFINITY,
+      shadows: false,
+      ambientOcclusion: false,
+    });
+    expect(wild.exposure).toBe(LIGHTING_RANGES.exposure.max);
+    expect(wild.keyAzimuth).toBe(DEFAULT_LIGHTING.keyAzimuth);
+    expect(wild.keyElevation).toBe(LIGHTING_RANGES.keyElevation.min);
+    expect(wild.keyStrength).toBe(LIGHTING_RANGES.keyStrength.min);
+    expect(wild.environment).toBe(DEFAULT_LIGHTING.environment);
+    expect(wild.shadows).toBe(false);
+    expect(wild.ambientOcclusion).toBe(false);
+    for (const range of Object.values(LIGHTING_RANGES)) {
+      expect(range.min).toBeLessThan(range.max);
+    }
+  });
+
   it('turns the key light with the camera', () => {
     const identity = { right: X_AXIS, up: Y_AXIS, back: Z_AXIS };
-    expect(keyLightWorld(identity)).toEqual(near(KEY_DIRECTION, PRECISION));
+    expect(keyLightWorld(identity, KEY_DIRECTION)).toEqual(near(KEY_DIRECTION, PRECISION));
     const basis = cameraBasis(INITIAL_POSE);
-    const light = keyLightWorld(basis);
+    const light = keyLightWorld(basis, KEY_DIRECTION);
     expect(dot(light, basis.back)).toBeCloseTo(KEY_DIRECTION[2], PRECISION);
     expect(length(light)).toBeCloseTo(1, PRECISION);
   });
@@ -196,6 +255,9 @@ describe('edgeWidthScale', () => {
     expect(edgeWidthScale(0, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
   });
 });
+
+/** How many times the fake context was called by a name. */
+const count = (calls: readonly string[], name: string): number => calls.filter((call) => call === name).length;
 
 /** Whether a fragment source is that of a program. */
 const isOf = (fragment: string) => (source: string) => source === fragment;
@@ -326,6 +388,26 @@ describe('CornerValueBuffer', () => {
   });
 });
 
+/**
+ * The fake context of a renderer that drew a cube in the looks of `table` until every program was ready, and the
+ * renderer with the frame, the calls of the fake cleared.
+ */
+function readyRenderer(table: LookTable): {
+  fake: ReturnType<typeof fakeGl>;
+  renderer: Renderer;
+  frame: FrameInput;
+} {
+  const fake = fakeGl({ parallel: true, complete: () => true });
+  const renderer = new Renderer(fake.gl);
+  const frame = { ...cubeFrame(fake.gl), looks: table };
+  for (let i = 0; i < 3; i++) {
+    renderer.draw(frame);
+  }
+  fake.calls.length = 0;
+  fake.used.length = 0;
+  return { fake, renderer, frame };
+}
+
 describe('glass', () => {
   it('needs its own pass only in variants with transmission', () => {
     expect(transmits('anisotropy,transmission')).toBe(true);
@@ -333,18 +415,110 @@ describe('glass', () => {
     expect(transmits('')).toBe(false);
   });
 
-  it('is drawn over a copy of the opaque image once the variant with transmission is ready', () => {
+  it('peels its layers from the back over a copy of the opaque image, then draws the nearest glass', () => {
+    const { fake, renderer, frame } = readyRenderer(new LookTable([look('glass')]));
+    renderer.draw(frame);
+    expect(fake.used).toContain(surfaceFragment('transmission'));
+    expect(fake.used).toContain(FACE_DEPTH_FRAGMENT);
+    expect(count(fake.calls, 'copyTexSubImage2D')).toBe(1);
+    // Each peeled layer starts from a copy of the image behind it.
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS);
+    // A clear glass reads the image behind sharp: no mip levels are made.
+    expect(count(fake.calls, 'generateMipmap')).toBe(0);
+  });
+
+  it('makes the mip levels of the image behind a rough glass for every layer', () => {
+    const { fake, renderer, frame } = readyRenderer(new LookTable([look('glassFrosted')]));
+    renderer.draw(frame);
+    expect(count(fake.calls, 'generateMipmap')).toBe(GLASS_LAYERS + 1);
+  });
+
+  it('is not drawn in passes of its own without a look that transmits light', () => {
+    const { fake, renderer, frame } = readyRenderer(new LookTable([]));
+    renderer.draw(frame);
+    expect(fake.calls).not.toContain('blitFramebuffer');
+    expect(fake.calls).not.toContain('copyTexSubImage2D');
+  });
+});
+
+describe('the caps of a section', () => {
+  const section = { normal: [1, 0, 0] as const, offset: 5 };
+
+  it('are moved to the plane of the section, marked in the stencil, shaded or in an analysis', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl);
-    const frame = { ...cubeFrame(fake.gl), looks: new LookTable([look('glass')]) };
+    const frame = cubeFrame(fake.gl);
+    for (let i = 0; i < 3; i++) {
+      renderer.draw(frame);
+    }
+    fake.used.length = 0;
+    fake.calls.length = 0;
+    renderer.draw(frame);
+    expect(fake.used).not.toContain(SECTION_DEPTH_FRAGMENT);
+    expect(fake.calls).not.toContain('stencilFunc');
+    renderer.draw({ ...frame, section });
+    expect(fake.used).toContain(SECTION_DEPTH_FRAGMENT);
+    expect(fake.used).toContain(FACE_DEPTH_FRAGMENT);
+    expect(fake.calls).toContain('stencilFunc');
+    const zebra: FaceAnalysis = {
+      kind: 'zebra',
+      mode: 'reflection',
+      light: [0, 0, 1],
+      stripes: 8,
+      width: 0.5,
+      turned: false,
+    };
+    renderer.draw({ ...frame, section, analysis: zebra });
+    fake.used.length = 0;
+    renderer.draw({ ...frame, section, analysis: zebra });
+    expect(fake.used).toContain(SECTION_DEPTH_FRAGMENT);
+  });
+});
+
+describe('the lighting of a renderer', () => {
+  it('leaves out the shadow and the occlusion when they are off, and compiles nothing for any setting', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
     for (let i = 0; i < 3; i++) {
       renderer.draw(frame);
     }
     fake.calls.length = 0;
     fake.used.length = 0;
+    const dark = {
+      ...DEFAULT_LIGHTING,
+      exposure: -1,
+      keyAzimuth: 1,
+      keyElevation: 0.2,
+      keyStrength: 0.5,
+      environment: 0.3,
+      shadows: false,
+      ambientOcclusion: false,
+    };
+    renderer.draw({ ...frame, lighting: dark });
+    expect(fake.used).toContain(SURFACE_FRAGMENT);
+    expect(fake.used).not.toContain(DEPTH_FRAGMENT);
+    expect(fake.used).not.toContain(OCCLUSION_FRAGMENT);
+    expect(fake.calls).not.toContain('createProgram');
+    expect(fake.calls).not.toContain('compileShader');
     renderer.draw(frame);
-    expect(fake.used).toContain(surfaceFragment('transmission'));
-    expect(fake.used).toContain(GLASS_DEPTH_FRAGMENT);
-    expect(fake.calls).toContain('copyTexSubImage2D');
+    expect(fake.used).toContain(DEPTH_FRAGMENT);
+    expect(fake.used).toContain(OCCLUSION_FRAGMENT);
+  });
+});
+
+describe('the looks of a renderer', () => {
+  it('uploads only the look table when a continuous setting of a look changes, and compiles nothing', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = { ...cubeFrame(fake.gl), looks: new LookTable([look('aluBrushed', { roughness: 0.2 })]) };
+    for (let i = 0; i < 3; i++) {
+      renderer.draw(frame);
+    }
+    fake.calls.length = 0;
+    renderer.draw({ ...frame, looks: new LookTable([look('aluBrushed', { roughness: 0.6, scale: 2 })]) });
+    expect(count(fake.calls, 'texImage2D')).toBe(1);
+    expect(fake.calls).not.toContain('createProgram');
+    expect(fake.calls).not.toContain('compileShader');
   });
 });

@@ -1,5 +1,5 @@
 // GLSL of flat-coloured geometry: regions and base planes as translucent fills, each object coloured by its emphasis;
-// and the background gradient. Lines have their own shader.
+// the background gradient; and an image laid over the viewport. Lines have their own shader.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 
@@ -38,4 +38,15 @@ uniform vec3 uBottom;
 uniform float uHeight;
 out vec4 outColor;
 void main() { outColor = vec4(mix(uBottom, uTop, gl_FragCoord.y / uHeight), 1.0); }
+`;
+
+/**
+ * An image laid over the viewport, on the vertices of `FULLSCREEN_VERTEX`: the colour of `uImage` at the pixel's place
+ * in the viewport of `uViewport` pixels, opaque (e.g. the backdrop behind the glass of a swatch).
+ */
+export const IMAGE_FRAGMENT = `${HEADER}
+uniform sampler2D uImage;
+uniform vec2 uViewport;
+out vec4 outColor;
+void main() { outColor = vec4(texture(uImage, gl_FragCoord.xy / uViewport).rgb, 1.0); }
 `;

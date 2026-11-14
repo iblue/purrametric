@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { look } from '../testing/looks';
 
@@ -8,7 +8,16 @@ import { element } from '../bug';
 import { fakeGl } from '../testing/fake-gl';
 import { Renderer } from './renderer';
 import { surfaceFragment } from './shaders/surface';
-import { flipRows, sphereMesh, SWATCH_SUPERSAMPLING, swatchPose } from './swatches';
+import {
+  flipRows,
+  sphereMesh,
+  SWATCH_SUPERSAMPLING,
+  swatchPose,
+  SWATCH_FRAME_BUDGET_MS,
+  SWATCHES_PER_FRAME,
+} from './swatches';
+import { GLASS_LAYERS } from './face-shading';
+import { IMAGE_FRAGMENT } from './shaders/flat';
 import { cubeFrame } from '../testing/frames';
 
 describe('sphereMesh', () => {
@@ -72,10 +81,102 @@ describe('the swatches of a renderer', () => {
     expect(renderer.pending).toBe(true);
     ready = true;
     renderer.draw(frame);
+    // The pixels are read back in the next frame, once the GPU has drawn the swatch.
+    expect(encoded).toEqual([]);
+    expect(fake.calls).toContain('fenceSync');
+    expect(renderer.pending).toBe(true);
+    renderer.draw(frame);
     await expect(swatch).resolves.toBe('data:image/png;base64,');
     expect(encoded).toEqual([[8 * SWATCH_SUPERSAMPLING, 8]]);
     expect(fake.calls).toContain('readPixels');
+    expect(fake.calls).toContain('getBufferSubData');
     expect(renderer.pending).toBe(false);
+  });
+
+  it('gives the same promise for the same look at the same size, rendered once', async () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    let encodings = 0;
+    const renderer = new Renderer(fake.gl, () => {
+      encodings++;
+      return 'data:image/png;base64,';
+    });
+    const first = renderer.lookSwatch(look('gold'), 8);
+    expect(renderer.lookSwatch(look('gold'), 8)).toBe(first);
+    expect(renderer.lookSwatch(look('gold'), 16)).not.toBe(first);
+    expect(renderer.lookSwatch(look('gold', { roughness: 0.5 }), 8)).not.toBe(first);
+    const frame = cubeFrame(fake.gl);
+    for (let i = 0; i < 6; i++) {
+      renderer.draw(frame);
+    }
+    await first;
+    expect(encodings).toBe(3);
+    expect(renderer.lookSwatch(look('gold'), 8)).toBe(first);
+    renderer.draw(frame);
+    expect(encodings).toBe(3);
+  });
+
+  it('renders a few swatches per frame, in the order asked for', async () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    let encodings = 0;
+    const renderer = new Renderer(fake.gl, () => {
+      encodings++;
+      return 'data:image/png;base64,';
+    });
+    const looks = ['gold', 'copper', 'brass', 'chrome', 'steel', 'titanium', 'pla'];
+    const swatches = looks.map((material) => renderer.lookSwatch(look(material), 8));
+    const frame = cubeFrame(fake.gl);
+    // The programs are asked for in the second frame at the earliest.
+    renderer.draw(frame);
+    renderer.draw(frame);
+    const perFrame: number[] = [];
+    while (renderer.pending) {
+      const before = encodings;
+      renderer.draw(frame);
+      perFrame.push(encodings - before);
+    }
+    expect(perFrame.every((n) => n <= SWATCHES_PER_FRAME)).toBe(true);
+    expect(encodings).toBe(looks.length);
+    await expect(Promise.all(swatches)).resolves.toHaveLength(looks.length);
+  });
+
+  it('renders one swatch per frame where each takes longer than the budget of a frame', async () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    let encodings = 0;
+    const renderer = new Renderer(fake.gl, () => {
+      encodings++;
+      return 'data:image/png;base64,';
+    });
+    let clock = 0;
+    const slow = vi.spyOn(performance, 'now').mockImplementation(() => {
+      clock += 2 * SWATCH_FRAME_BUDGET_MS;
+      return clock;
+    });
+    const swatches = ['gold', 'copper', 'brass'].map((material) => renderer.lookSwatch(look(material), 8));
+    const frame = cubeFrame(fake.gl);
+    const perFrame: number[] = [];
+    renderer.draw(frame);
+    while (renderer.pending) {
+      const before = encodings;
+      renderer.draw(frame);
+      perFrame.push(encodings - before);
+    }
+    slow.mockRestore();
+    expect(perFrame.filter((n) => n > 0)).toEqual([1, 1, 1]);
+    await expect(Promise.all(swatches)).resolves.toHaveLength(3);
+  });
+
+  it('renders the swatch of a glass through its layers over the backdrop', async () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl, () => 'data:image/png;base64,');
+    const swatch = renderer.lookSwatch(look('glassTinted'), 8);
+    const frame = cubeFrame(fake.gl);
+    renderer.draw(frame);
+    while (renderer.pending) {
+      renderer.draw(frame);
+    }
+    await expect(swatch).resolves.toBe('data:image/png;base64,');
+    expect(fake.used).toContain(IMAGE_FRAGMENT);
+    expect(fake.calls.filter((call) => call === 'blitFramebuffer')).toHaveLength(GLASS_LAYERS);
   });
 
   it('rejects a swatch of no size, and the waiting ones when disposed', async () => {

@@ -33,3 +33,19 @@ export function rotationBlock(m: Mat4): Float32Array<ArrayBuffer> {
   const e = (i: number): number => element(m, i);
   return new Float32Array([e(0), e(1), e(2), e(4), e(5), e(6), e(8), e(9), e(10)]);
 }
+
+/**
+ * The point `p` transformed by the matrix `m`, with w = 1 and without a perspective division: exact for the affine
+ * matrices of the viewer (views, orthographic projections, the shadow's projection).
+ *
+ * # Cost
+ * Constant; one allocation.
+ */
+export function transformPoint(m: Mat4, p: Vec3): Vec3 {
+  const e = (i: number): number => element(m, i);
+  return [
+    e(0) * p[0] + e(4) * p[1] + e(8) * p[2] + e(12),
+    e(1) * p[0] + e(5) * p[1] + e(9) * p[2] + e(13),
+    e(2) * p[0] + e(6) * p[1] + e(10) * p[2] + e(14),
+  ];
+}

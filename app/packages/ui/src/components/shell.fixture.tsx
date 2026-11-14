@@ -35,6 +35,7 @@ import type {
   DisplayStyle,
   EmphasisSet,
   FaceAnalysis,
+  Lighting,
   Look,
   OverlayContext,
   OverlayPainter,
@@ -572,6 +573,18 @@ export class ViewerDouble implements Viewer {
   section: Section | null = null;
   setSection(section: Section | null): void {
     this.section = section;
+  }
+  /** Whether the faces show their looks, as the last call of `setMaterialsShown` left it. */
+  materialsShown = true;
+  setMaterialsShown(shown: boolean): void {
+    this.materialsShown = shown;
+    this.calls.push('setMaterialsShown');
+  }
+  /** The lighting, as the last call of `setLighting` left it; none before. */
+  lighting: Lighting | null = null;
+  setLighting(lighting: Lighting): void {
+    this.lighting = lighting;
+    this.calls.push('setLighting');
   }
   /** The looks previewed, as the last call of `previewLooks` left them. */
   lookPreview: ReadonlyMap<number, Look> | null = null;

@@ -80,18 +80,23 @@ describe('pick', () => {
     expect(hit?.point[0]).toBeCloseTo(2, 6);
   });
 
-  it('takes no face, edge or vertex a section cuts away, and lets the cut faces hide nothing', () => {
-    // Cut at z = 10: the top face (z = 20) and its edges are gone; the bottom face (z = 0) is seen through the cut.
+  it('takes no face, edge or vertex a section cuts away, and takes a cap at the plane, hiding what lies behind', () => {
+    // Cut at z = 10: the top face (z = 20) and its edges are gone; the back of the bottom face (z = 0), seen through
+    // the cut, is the cap, which lies at the plane and hides the edges of the bottom face.
     const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
     const face = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]), true, section);
     expect(picked(face)).toBe('face 10');
-    expect(face?.point[2]).toBeCloseTo(0, 6);
-    const edge = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [0, 10 - 0.3, 20]), true, section);
+    expect(face?.point[2]).toBeCloseTo(10, 6);
+    const behindCap = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [0, 10 - 0.3, 20]), true, section);
+    expect(picked(behindCap)).toBe('face 10');
+    // Seen from below, the bottom face is a front face: no cap, its edges are taken.
+    const below = { orientation: standardOrientation('bottom'), target: [0, 0, 0] as Vec3, height: 100 };
+    const edge = pick(geometry, [], null, ALL, camera(below), screen(below, [0, 10 - 0.3, 0]), true, section);
     expect(edge?.kind).toBe('edge');
     expect(edge?.point[2]).toBeCloseTo(0, 4);
     // Cut away the whole cube: nothing of it is taken.
-    const below = { normal: [0, 0, -1] as Vec3, offset: -30 };
-    expect(pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]), true, below)).toBeNull();
+    const all = { normal: [0, 0, -1] as Vec3, offset: -30 };
+    expect(pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]), true, all)).toBeNull();
   });
 
   it('keeps every hit of a mesh that the accepting function takes', () => {
@@ -274,11 +279,15 @@ describe('pick with debug values', () => {
 });
 
 describe('nearestMeshHit', () => {
-  it('skips meshes whose boxes the ray misses and finds the nearest triangle', () => {
+  it('skips meshes whose boxes the ray misses and finds the nearest triangle, telling front from back', () => {
     const { body, faces } = cube([0, 0, 0], [1, 1, 1]);
     const geometry = geometryOf({ bodies: [body], faces });
     const ray = screenRay(TOP, VIEWPORT, 100, screen(TOP, [0.5, 0.5, 0]));
     expect(nearestMeshHit(ray, geometry.faces)?.mesh.name).toBe(11);
+    expect(nearestMeshHit(ray, geometry.faces)?.back).toBe(false);
+    const bottom = nearestMeshHit(ray, geometry.faces, (t) => t > (nearestMeshHit(ray, geometry.faces)?.t ?? 0));
+    expect(bottom?.mesh.name).toBe(10);
+    expect(bottom?.back).toBe(true);
     const miss = screenRay(TOP, VIEWPORT, 100, screen(TOP, [5, 5, 0]));
     expect(nearestMeshHit(miss, geometry.faces)).toBeNull();
   });
@@ -307,12 +316,16 @@ describe('occluded', () => {
     expect(occluded(geometry, camera(TOP), [20, 0, 0], null)).toBe(false);
   });
 
-  it('lets faces cut away by a section hide nothing', () => {
+  it('lets faces cut away by a section hide nothing, and the cap hide what lies behind the plane', () => {
     const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
-    // The top face is cut away: inside the cube nothing lies in front any more, below it the bottom face does.
-    expect(occluded(geometry, camera(TOP), [0, 0, 5], section)).toBe(false);
-    expect(occluded(geometry, camera(TOP), [0, 0, 0], section)).toBe(false);
+    // The top face is cut away; the cap at z = 10 hides the inside of the cube below the plane, and the bottom face.
+    expect(occluded(geometry, camera(TOP), [0, 10, 10], section)).toBe(false);
+    expect(occluded(geometry, camera(TOP), [0, 0, 5], section)).toBe(true);
+    expect(occluded(geometry, camera(TOP), [0, 0, 0], section)).toBe(true);
     expect(occluded(geometry, camera(TOP), [0, 0, -5], section)).toBe(true);
+    // A sheet has no inside: its back is no cap and hides only what lies behind it.
+    const sheet = geometryOf({ bodies: [{ ...body, solid: false }], faces });
+    expect(occluded(sheet, camera(TOP), [0, 0, 5], section)).toBe(false);
   });
 });
 

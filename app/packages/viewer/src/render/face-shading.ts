@@ -1,7 +1,9 @@
-// The shaded faces: the key light's shadow, the ambient occlusion, the physically based shading of the faces' looks and
-// glass over the image of the opaque faces. The shading is drawn in the variant that has the features of the looks
-// shown (their patterns, clear coats, flakes, glass); until that variant is compiled, in the base variant, which draws
-// every look without them; until that one and the studio light are ready, in the plain shading.
+// The shaded faces: the key light's shadow, the ambient occlusion, the physically based shading of the faces' looks in
+// the lighting the user chose, glass over the image of what lies behind it, layer by layer, and the depth of the caps
+// of a section at its plane. The shading is drawn in the variant that has the features of the looks shown (their
+// patterns, clear coats, flakes, glass); until that variant is compiled, in the base variant, which draws every look
+// without them; until that one and the studio light are ready, in the plain shading.
+import type { Lighting } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { cameraBasis } from '../camera/camera';
 import type { Bounds } from '../math/bounds';
@@ -13,17 +15,30 @@ import type { StudioTextures } from './environment';
 import { SPECULAR_LEVELS, StudioLight } from './environment';
 import type { Program, ProgramCache, ProgramRequest } from './gl/program';
 import { ProgramVariants } from './gl/program';
-import { bindTexture, createFramebuffer, createTexture2d } from './gl/resources';
+import { bindTexture, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
 import { FloatTableTexture } from './gpu-buffers';
-import { EXPOSURE, KEY_COLOR, KEY_DIRECTION, KEY_RADIUS, keyLightWorld, shadowProjection } from './lighting';
+import { exposureFactor, KEY_RADIUS, keyColor, keyDirection, keyLightWorld, shadowProjection } from './lighting';
 import type { LookTable } from './looks';
 import { LOOK_TEXELS } from './looks';
 import { CAP_COLOR, FACE_TINT, FACE_TINT_GRAZING, FACE_TINT_WEIGHT } from './palette';
 import type { SectionPlane } from '../scene/section';
+import { sectionDevicePlane } from '../scene/section';
 import { ShadowMap } from './shadow-map';
+import { FULLSCREEN_VERTEX } from './shaders/common';
+import { IMAGE_FRAGMENT } from './shaders/flat';
 import {
-  GLASS_DEPTH_FRAGMENT,
+  DEPTH_SELECT_ALL,
+  DEPTH_SELECT_CAPS,
+  DEPTH_SELECT_GLASS,
+  DEPTH_SELECT_OPAQUE,
+  FACE_DEPTH_FRAGMENT,
+  FACE_OFFSET_FACTOR,
+  FACE_OFFSET_UNITS,
+  GLASS_PASS_NEAREST,
+  GLASS_PASS_OPAQUE,
+  GLASS_PASS_PEELED,
   PLAIN_FRAGMENT,
+  SECTION_DEPTH_FRAGMENT,
   SHADOW_MAP_SIZE,
   surfaceFragment,
   SURFACE_VERTEX,
@@ -51,11 +66,17 @@ import type { ViewBuffers } from './view-buffers';
 export const EYE_DISTANCE_FACTOR = 2.2;
 
 /**
- * The polygon offset of the shaded faces (slope factor, constant units): pushed back a little, so that their edges and
- * the regions on them win the depth test.
+ * How many layers of glass are peeled behind the nearest glass, each drawn over the image of those behind it: the
+ * surfaces of two glass bodies one behind the other besides the nearest one, so that glass behind glass still shows
+ * the back faces of both. Glass beyond them is left out, the layers nearest to the nearest glass first.
  */
-export const FACE_OFFSET_FACTOR = 1;
-export const FACE_OFFSET_UNITS = 1;
+export const GLASS_LAYERS = 4;
+
+/** The stencil value of the pixels where a cap is the nearest surface, whose depth is moved to the section's plane. */
+const CAP_STENCIL = 1;
+
+/** The stencil bits the caps use: all eight of the stencil buffer. */
+const CAP_STENCIL_MASK = 0xff;
 
 export type SurfaceUniforms =
   | 'uViewProjection'
@@ -80,6 +101,7 @@ export type SurfaceUniforms =
   | 'uKeyColor'
   | 'uKeyRadius'
   | 'uExposure'
+  | 'uEnvironment'
   | 'uThreads'
   | 'uModelCenter'
   | 'uModelHalfExtent'
@@ -115,6 +137,7 @@ const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
   'uKeyColor',
   'uKeyRadius',
   'uExposure',
+  'uEnvironment',
   'uThreads',
   'uModelCenter',
   'uModelHalfExtent',
@@ -142,7 +165,15 @@ const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
   'uCapColor',
 ];
 
-type GlassDepthUniforms = 'uViewProjection' | 'uSlotStates' | 'uLooks' | 'uSection';
+type FaceDepthUniforms =
+  | 'uViewProjection'
+  | 'uSlotStates'
+  | 'uLooks'
+  | 'uSection'
+  | 'uNearGlass'
+  | 'uSelect'
+  | 'uGlassShown'
+  | 'uBehindNearGlass';
 
 /** The camera of a frame as the shading of the faces needs it. */
 export interface ShadingView {
@@ -171,141 +202,313 @@ export interface ShadowInput {
   readonly texel: number;
 }
 
+/** Whether a variant key has transmission, so that its glass is drawn in passes of its own. */
+export function transmits(key: string): boolean {
+  return key.split(',').includes('transmission');
+}
+
 /**
- * The targets of the glass pass at one size: the image of the opaque faces (with mip levels, which a rough glass reads
- * blurred), the depth of the nearest glass and that of the nearest back face of glass. Invariant: all are of the size
- * given.
+ * The depth-only draws of faces (see `FACE_DEPTH_FRAGMENT`): of the glass, of the opaque faces, of the caps, on the
+ * invariant vertices of the shading, so that their depths are those the shading meets.
+ */
+export class FaceDepth {
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    private readonly request: ProgramRequest<FaceDepthUniforms>,
+  ) {}
+
+  /** Whether the program is linked. */
+  get ready(): boolean {
+    return this.request.program !== null;
+  }
+
+  /**
+   * Draws the depth of the faces `select` names (a `DEPTH_SELECT_…`) into the bound framebuffer, without colour, of
+   * those behind the nearest glass only if `behindNearGlass`. `nearGlass` is the depth of the nearest glass of the
+   * frame, by which the glass is told from the opaque faces and the caps; with none every face counts as opaque (and it
+   * must be none while that depth is the target). Nothing while the program is being compiled.
+   *
+   * # Preconditions
+   * The depth test and the polygon offset are set as the depths are to be compared; with `behindNearGlass`,
+   * `nearGlass` is given.
+   *
+   * # Cost
+   * One draw of the faces.
+   */
+  draw(
+    view: ShadingView,
+    buffers: FaceBuffers,
+    looks: WebGLTexture,
+    select: number,
+    nearGlass: WebGLTexture | null,
+    behindNearGlass: boolean,
+  ): void {
+    const p = this.request.program;
+    if (p === null) {
+      return;
+    }
+    const gl = this.gl;
+    const u = p.uniforms;
+    gl.useProgram(p.handle);
+    gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
+    gl.uniform4fv(u.uSection, view.section);
+    gl.uniform1i(u.uSelect, select);
+    gl.uniform1i(u.uGlassShown, nearGlass === null ? 0 : 1);
+    gl.uniform1i(u.uBehindNearGlass, behindNearGlass ? 1 : 0);
+    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
+    gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
+    bindTexture(gl, UNIT_LOOKS, gl.TEXTURE_2D, looks);
+    gl.uniform1i(u.uLooks, UNIT_LOOKS);
+    gl.activeTexture(gl.TEXTURE0 + UNIT_NEAR_GLASS);
+    gl.bindTexture(gl.TEXTURE_2D, nearGlass);
+    gl.activeTexture(gl.TEXTURE0);
+    gl.uniform1i(u.uNearGlass, UNIT_NEAR_GLASS);
+    gl.colorMask(false, false, false, false);
+    buffers.faces.draw(gl.TRIANGLES);
+    gl.colorMask(true, true, true, true);
+    unbindTextures(gl, [
+      [UNIT_LOOKS, gl.TEXTURE_2D],
+      [UNIT_SLOT_STATES, gl.TEXTURE_2D],
+    ]);
+  }
+}
+
+/** A depth texture of a pass of glass and the framebuffer that draws into it. */
+interface DepthTarget {
+  readonly texture: WebGLTexture;
+  readonly framebuffer: WebGLFramebuffer;
+}
+
+/** A depth texture of `width` × `height` and a framebuffer with it alone. */
+function depthTarget(gl: WebGL2RenderingContext, width: number, height: number): DepthTarget {
+  const texture = createTexture2d(gl, width, height, gl.DEPTH_COMPONENT24, gl.NEAREST);
+  return { texture, framebuffer: createFramebuffer(gl, null, texture) };
+}
+
+/**
+ * A target of a peeled layer of glass: the image of the layer over everything behind it (RGB, with mip levels, which a
+ * rough glass reads blurred) and the depth of the layer.
+ */
+interface LayerTarget {
+  readonly image: WebGLTexture;
+  readonly depth: WebGLTexture;
+  readonly framebuffer: WebGLFramebuffer;
+}
+
+/**
+ * The targets of the passes of glass at one size: the depths of the nearest glass, of the opaque faces and of the
+ * nearest surface behind the nearest glass; two targets of peeled layers, drawn into in turn, each layer reading the
+ * other. Invariant: all are of the size given.
  */
 class GlassTargets {
-  readonly scene: WebGLTexture;
-  readonly nearDepth: WebGLTexture;
-  readonly backDepth: WebGLTexture;
-  readonly nearPass: WebGLFramebuffer;
-  readonly backPass: WebGLFramebuffer;
+  readonly near: DepthTarget;
+  readonly opaque: DepthTarget;
+  readonly behindNear: DepthTarget;
+  readonly layers: readonly [LayerTarget, LayerTarget];
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
     readonly width: number,
     readonly height: number,
   ) {
+    this.near = depthTarget(gl, width, height);
+    this.opaque = depthTarget(gl, width, height);
+    this.behindNear = depthTarget(gl, width, height);
     const levels = Math.floor(Math.log2(Math.max(width, height))) + 1;
-    this.scene = gl.createTexture();
-    gl.bindTexture(gl.TEXTURE_2D, this.scene);
-    // RGB: the default framebuffer has no alpha, and a copy may only drop components, never add them.
-    gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGB8, width, height);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-    this.nearDepth = createTexture2d(gl, width, height, gl.DEPTH_COMPONENT24, gl.NEAREST);
-    this.backDepth = createTexture2d(gl, width, height, gl.DEPTH_COMPONENT24, gl.NEAREST);
-    this.nearPass = createFramebuffer(gl, null, this.nearDepth);
-    this.backPass = createFramebuffer(gl, null, this.backDepth);
+    const image = (): WebGLTexture => {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      // RGB: the default framebuffer has no alpha, and a copy may only drop components, never add them.
+      gl.texStorage2D(gl.TEXTURE_2D, levels, gl.RGB8, width, height);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+      return texture;
+    };
+    const layer = (): LayerTarget => {
+      const color = image();
+      const depth = createTexture2d(gl, width, height, gl.DEPTH_COMPONENT24, gl.NEAREST);
+      return { image: color, depth, framebuffer: createFramebuffer(gl, color, depth) };
+    };
+    this.layers = [layer(), layer()];
   }
 
   dispose(): void {
-    for (const texture of [this.scene, this.nearDepth, this.backDepth]) {
-      this.gl.deleteTexture(texture);
+    const gl = this.gl;
+    for (const target of [this.near, this.opaque, this.behindNear]) {
+      gl.deleteTexture(target.texture);
+      gl.deleteFramebuffer(target.framebuffer);
     }
-    this.gl.deleteFramebuffer(this.nearPass);
-    this.gl.deleteFramebuffer(this.backPass);
+    for (const layer of this.layers) {
+      gl.deleteTexture(layer.image);
+      gl.deleteTexture(layer.depth);
+      gl.deleteFramebuffer(layer.framebuffer);
+    }
   }
 }
 
-/** Whether a variant key has transmission, so that its glass is drawn in a pass of its own. */
-export function transmits(key: string): boolean {
-  return key.split(',').includes('transmission');
-}
-
 /**
- * Glass over an opaque image: the depths of the nearest glass and of the nearest back face of glass are drawn into
- * targets of their own, and the nearest glass is shaded over the image. Invariant: the targets are those of the size
- * drawn last.
+ * Glass over an opaque image, layer by layer from the back (depth peeling): the depths of the nearest glass, of the
+ * opaque faces and of the nearest surface behind the nearest glass are drawn first ([`GlassPass.prepare`]); after the
+ * opaque faces, [`GlassPass.draw`] peels up to [`GLASS_LAYERS`] layers of glass behind the nearest one, the farthest
+ * first, each shaded over the image of everything behind it (refracted, and absorbed along the path to the layer
+ * behind), and shades the nearest glass over the result. The back faces of glass bodies and the glass and opaque faces
+ * behind them show through, also glass behind glass. Glass writes no depth into the frame, so that the edges behind it
+ * stay visible. Invariant: the targets are those of the size prepared last.
  *
- * Decision: one layer of glass, refracted through its thickness to its nearest back face. Rejected: peeling every layer
- * of glass, which costs a draw of all faces per layer for parts that are rarely glass behind glass.
+ * Decision: peeled from the back, so that every layer refracts the finished image of what lies behind it. Rejected:
+ * one layer of glass refracted to its nearest back face, which showed neither the back faces of a glass body nor glass
+ * behind glass; peeling from the front with blending under, which cannot refract what lies behind a layer.
  */
 export class GlassPass {
   private targets: GlassTargets | null = null;
 
   constructor(
     private readonly gl: WebGL2RenderingContext,
-    private readonly depth: ProgramRequest<GlassDepthUniforms>,
+    private readonly depth: FaceDepth,
+    private readonly image: ProgramRequest<'uImage' | 'uViewport'>,
   ) {}
 
+  /** Whether the programs of the pass are linked, so that [`GlassPass.prepare`] draws. */
+  get ready(): boolean {
+    return this.depth.ready && this.image.program !== null;
+  }
+
   /**
-   * Draws the glass of `buffers` into `framebuffer` with the variant `s` (bound, its uniforms set as for the opaque
-   * faces): over `scene` if given, else over a copy of the image drawn so far into `framebuffer`. The glass writes no
-   * depth, so that the edges behind it stay visible. Nothing while the program of the depths is being compiled.
+   * Draws the depths the glass needs and returns that of the nearest glass, which the opaque pass reads to tell the
+   * caps of glass; none while a program is being compiled, and then no glass is drawn in this frame. Leaves
+   * `framebuffer` bound, the depth test at LEQUAL, with the depth of the nearest glass bound to its unit.
    *
    * # Preconditions
-   * `framebuffer` is bound with the viewport at the view's size; the polygon offset of the faces is on.
+   * The polygon offset is off: the depths of glass are compared with each other, all drawn without it.
    *
    * # Cost
-   * Two depth-only draws and one shaded draw of the faces; without `scene`, a copy of the image and its mip levels.
+   * Three depth-only draws of the faces.
    */
-  draw(
+  prepare(
     view: ShadingView,
     buffers: FaceBuffers,
-    s: Program<SurfaceUniforms>,
+    looks: WebGLTexture,
     framebuffer: WebGLFramebuffer | null,
-    scene: WebGLTexture | null,
-  ): void {
-    const depth = this.depth.program;
-    if (depth === null) {
-      return;
+  ): WebGLTexture | null {
+    if (!this.ready) {
+      return null;
     }
     const gl = this.gl;
     if (this.targets?.width !== view.width || this.targets.height !== view.height) {
       this.targets?.dispose();
       this.targets = new GlassTargets(gl, view.width, view.height);
     }
-    const targets = this.targets;
-    if (scene === null) {
-      bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, targets.scene);
-      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, view.width, view.height);
-      gl.generateMipmap(gl.TEXTURE_2D);
-    } else {
-      bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, scene);
-    }
-
-    gl.useProgram(depth.handle);
-    gl.uniformMatrix4fv(depth.uniforms.uViewProjection, false, view.viewProjection);
-    gl.uniform1i(depth.uniforms.uSlotStates, UNIT_SLOT_STATES);
-    gl.uniform1i(depth.uniforms.uLooks, UNIT_LOOKS);
-    gl.uniform4fv(depth.uniforms.uSection, view.section);
+    const t = this.targets;
+    gl.depthMask(true);
     gl.depthFunc(gl.LESS);
-    gl.colorMask(false, false, false, false);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, targets.nearPass);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    buffers.faces.draw(gl.TRIANGLES);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, targets.backPass);
-    gl.clear(gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.CULL_FACE);
-    gl.cullFace(gl.FRONT);
-    buffers.faces.draw(gl.TRIANGLES);
-    gl.disable(gl.CULL_FACE);
-    gl.colorMask(true, true, true, true);
+    const pass = (target: DepthTarget, select: number, near: WebGLTexture | null, behindNear: boolean): void => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.depth.draw(view, buffers, looks, select, near, behindNear);
+    };
+    pass(t.near, DEPTH_SELECT_GLASS, null, false);
+    pass(t.opaque, DEPTH_SELECT_OPAQUE, t.near.texture, false);
+    pass(t.behindNear, DEPTH_SELECT_ALL, t.near.texture, true);
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.depthFunc(gl.LEQUAL);
+    bindTexture(gl, UNIT_NEAR_GLASS, gl.TEXTURE_2D, t.near.texture);
+    return t.near.texture;
+  }
 
+  /**
+   * Draws the glass of `buffers` into `framebuffer` with the variant `s` (its uniforms set as for the opaque faces):
+   * over `backdrop` laid over the view if given, else over a copy of the image drawn so far into `framebuffer`. Reads
+   * the image behind blurred from its mip levels if `rough`. Leaves `framebuffer` bound and `s` in use, set for its
+   * opaque pass.
+   *
+   * # Preconditions
+   * [`GlassPass.prepare`] returned the depth of the nearest glass for this view and these faces; `framebuffer` is bound
+   * with the viewport at the view's size; the polygon offset is off.
+   *
+   * # Cost
+   * Per peeled layer one copy of the image and one draw of the faces; one more draw for the nearest glass; without
+   * `backdrop` a copy of the image, with it a fullscreen pass; with `rough`, the mip levels of the image per layer.
+   */
+  draw(
+    view: ShadingView,
+    buffers: FaceBuffers,
+    s: Program<SurfaceUniforms>,
+    framebuffer: WebGLFramebuffer | null,
+    backdrop: WebGLTexture | null,
+    rough: boolean,
+  ): void {
+    const t = this.targets;
+    const image = this.image.program;
+    if (t === null || image === null) {
+      return;
+    }
+    const gl = this.gl;
+    const { width, height } = view;
+    // The image behind every glass: what the frame drew so far, or the backdrop.
+    let [current, next] = t.layers;
+    if (backdrop === null) {
+      bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, current.image);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, width, height);
+    } else {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, current.framebuffer);
+      gl.disable(gl.DEPTH_TEST);
+      gl.useProgram(image.handle);
+      bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, backdrop);
+      gl.uniform1i(image.uniforms.uImage, UNIT_SCENE);
+      gl.uniform2f(image.uniforms.uViewport, width, height);
+      drawFullscreen(gl);
+      gl.enable(gl.DEPTH_TEST);
+    }
     gl.useProgram(s.handle);
-    gl.uniform1i(s.uniforms.uGlassPass, 1);
-    bindTexture(gl, UNIT_NEAR_GLASS, gl.TEXTURE_2D, targets.nearDepth);
-    bindTexture(gl, UNIT_BACK_GLASS, gl.TEXTURE_2D, targets.backDepth);
+    gl.uniform1i(s.uniforms.uGlassPass, GLASS_PASS_PEELED);
+    // The first layer lies in front of the opaque faces, every other one in front of the layer drawn before.
+    let behind = t.opaque.texture;
+    gl.depthMask(true);
+    for (let layer = 0; layer < GLASS_LAYERS; layer++) {
+      this.readImage(current.image, rough);
+      // Where this layer has no glass, the image stays as it was.
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, current.framebuffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, next.framebuffer);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, next.framebuffer);
+      // The farthest glass in front of the layer behind: the greatest depth wins.
+      gl.clearDepth(0);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.clearDepth(1);
+      gl.depthFunc(gl.GREATER);
+      bindTexture(gl, UNIT_BACK_GLASS, gl.TEXTURE_2D, behind);
+      buffers.faces.draw(gl.TRIANGLES);
+      behind = next.depth;
+      [current, next] = [next, current];
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.depthFunc(gl.LEQUAL);
+    this.readImage(current.image, rough);
+    bindTexture(gl, UNIT_BACK_GLASS, gl.TEXTURE_2D, t.behindNear.texture);
+    gl.uniform1i(s.uniforms.uGlassPass, GLASS_PASS_NEAREST);
     gl.depthMask(false);
     buffers.faces.draw(gl.TRIANGLES);
     gl.depthMask(true);
-    gl.uniform1i(s.uniforms.uGlassPass, 0);
+    gl.uniform1i(s.uniforms.uGlassPass, GLASS_PASS_OPAQUE);
     unbindTextures(gl, [
       [UNIT_BACK_GLASS, gl.TEXTURE_2D],
-      [UNIT_NEAR_GLASS, gl.TEXTURE_2D],
       [UNIT_SCENE, gl.TEXTURE_2D],
     ]);
   }
 
-  /** Releases the targets; the program is released with the cache. */
+  /** Binds an image behind glass for the shading to read, its mip levels made if a rough glass reads them. */
+  private readImage(texture: WebGLTexture, rough: boolean): void {
+    const gl = this.gl;
+    bindTexture(gl, UNIT_SCENE, gl.TEXTURE_2D, texture);
+    if (rough) {
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
+  }
+
+  /** Releases the targets; the programs are released with the cache. */
   dispose(): void {
     this.targets?.dispose();
     this.targets = null;
@@ -313,8 +516,9 @@ export class GlassPass {
 }
 
 /**
- * The shading of the faces: its programs, the studio light, the shadow map, the occlusion, the look table and the
- * targets of glass. Invariant: the look table on the GPU is that of the table last given to [`FaceShading.setLooks`].
+ * The shading of the faces: its programs, the studio light, the shadow map, the occlusion, the look table, the passes
+ * of glass and of the depth of caps. Invariant: the look table on the GPU is that of the table last given to
+ * [`FaceShading.setLooks`].
  */
 export class FaceShading {
   private readonly studio: StudioLight;
@@ -322,7 +526,9 @@ export class FaceShading {
   private readonly shadowMap: ShadowMap;
   private readonly surfaces: ProgramVariants<SurfaceUniforms>;
   private readonly plain: ProgramRequest<PlainUniforms>;
-  private readonly glassDepth: ProgramRequest<GlassDepthUniforms>;
+  private readonly depth: FaceDepth;
+  private readonly image: ProgramRequest<'uImage' | 'uViewport'>;
+  private readonly sectionDepth: ProgramRequest<'uPlane' | 'uViewport'>;
   private readonly glass: GlassPass;
   private readonly lookTexture: FloatTableTexture;
   private table: LookTable | null = null;
@@ -344,18 +550,40 @@ export class FaceShading {
     this.studio = new StudioLight(gl, programs);
     this.shadowMap = new ShadowMap(gl, programs);
     this.occlusion = new AmbientOcclusion(gl, programs);
-    this.glassDepth = programs.request({
-      vertex: SURFACE_VERTEX,
-      fragment: GLASS_DEPTH_FRAGMENT,
-      uniforms: ['uViewProjection', 'uSlotStates', 'uLooks', 'uSection'],
+    this.depth = new FaceDepth(
+      gl,
+      programs.request({
+        vertex: SURFACE_VERTEX,
+        fragment: FACE_DEPTH_FRAGMENT,
+        uniforms: [
+          'uViewProjection',
+          'uSlotStates',
+          'uLooks',
+          'uSection',
+          'uNearGlass',
+          'uSelect',
+          'uGlassShown',
+          'uBehindNearGlass',
+        ],
+      }),
+    );
+    this.image = programs.request({
+      vertex: FULLSCREEN_VERTEX,
+      fragment: IMAGE_FRAGMENT,
+      uniforms: ['uImage', 'uViewport'],
     });
-    this.glass = new GlassPass(gl, this.glassDepth);
+    this.sectionDepth = programs.request({
+      vertex: FULLSCREEN_VERTEX,
+      fragment: SECTION_DEPTH_FRAGMENT,
+      uniforms: ['uPlane', 'uViewport'],
+    });
+    this.glass = new GlassPass(gl, this.depth, this.image);
     this.lookTexture = new FloatTableTexture(gl, LOOK_TEXELS);
   }
 
-  /** A pass of glass of its own, e.g. for offscreen images, sharing the program of the depths of glass. */
+  /** A pass of glass of its own, e.g. for offscreen images, sharing the programs of the depths and of the backdrop. */
   glassPass(): GlassPass {
-    return new GlassPass(this.gl, this.glassDepth);
+    return new GlassPass(this.gl, this.depth, this.image);
   }
 
   /** The prefiltered studio light, prefiltered now if its programs were linked since; none until then. */
@@ -371,7 +599,13 @@ export class FaceShading {
     return this.surfaces.variant(key);
   }
 
-  /** The look table the slot states of the faces refer to; uploaded when it is another than before. */
+  /**
+   * The look table the slot states of the faces refer to; uploaded when it is another than before.
+   *
+   * # Cost
+   * One upload of a record per look when the table changed (e.g. a previewed roughness); nothing is compiled, as the
+   * variant is chosen by the features of the table, which a continuous setting does not change.
+   */
   setLooks(table: LookTable): void {
     if (table !== this.table) {
       this.lookTexture.upload(table.data, table.count);
@@ -393,24 +627,27 @@ export class FaceShading {
   }
 
   /**
-   * Draws the faces of `buffers` shaded: the shadow, the occlusion, the opaque faces and the glass. Leaves the default
-   * framebuffer bound with the viewport at the drawing buffer, the depth test on (LEQUAL), blending off.
+   * Draws the faces of `buffers` shaded in `lighting`: the shadow (if on), the occlusion (if on), the opaque faces and
+   * the glass (see [`GlassPass`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the
+   * depth test on (LEQUAL), blending off. Returns the depth of the nearest glass, by which the caps and a restored
+   * depth of the faces tell the glass from the opaque faces (see [`FaceShading.capSection`]); none if no glass was
+   * drawn.
    *
    * # Preconditions
    * A look table was given ([`FaceShading.setLooks`]) that holds every row the slot states of the faces refer to.
    *
    * # Cost
-   * Three draws of the faces (shadow, occlusion, shading), a few fullscreen passes; with glass three more draws of the
-   * faces, a copy of the image and its mip levels.
+   * Three draws of the faces (shadow, occlusion, shading), a few fullscreen passes; with glass three depth-only draws
+   * of the faces, a copy of the image and [`GLASS_LAYERS`] + 1 draws of the faces with as many copies of the image.
    */
-  draw(view: ShadingView, buffers: ViewBuffers, faceBounds: Bounds): void {
+  draw(view: ShadingView, buffers: ViewBuffers, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
     const gl = this.gl;
     const drawFaces = (): void => {
       buffers.faces.draw(gl.TRIANGLES);
     };
     const basis = cameraBasis(view.pose);
-    const shadow = shadowProjection(keyLightWorld(basis), faceBounds, SHADOW_MAP_SIZE);
-    this.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, drawFaces);
+    const shadow = shadowProjection(keyLightWorld(basis, keyDirection(lighting)), faceBounds, SHADOW_MAP_SIZE);
+    this.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, lighting.shadows, drawFaces);
     const halfHeight = view.pose.height / 2;
     const halfWidth = halfHeight * (view.viewport.width / view.viewport.height);
     const devicePixel = view.pose.height / view.height;
@@ -426,6 +663,7 @@ export class FaceShading {
         radius: Math.min(boundsDiagonal(faceBounds) * OCCLUSION_SCENE_SHARE, devicePixel * OCCLUSION_MAX_PIXELS),
         section: view.section,
       },
+      lighting.ambientOcclusion,
       drawFaces,
     );
     const studio = this.studio.textures();
@@ -433,25 +671,100 @@ export class FaceShading {
     const surface = studio === null || table === null ? null : this.surfaceFor(table.features);
     if (studio === null || table === null || surface === null) {
       this.drawPlain(view, buffers);
-      return;
+      return null;
     }
     const s = surface.program;
+    const nearGlass =
+      table.transmissive && transmits(surface.key)
+        ? this.glass.prepare(view, buffers, this.lookTexture.texture, null)
+        : null;
     const shadowInput = { texture: this.shadowMap.texture, matrix: shadow.textureMatrix, texel: shadow.texel };
-    this.bindSurface(s, view, buffers, faceBounds, studio, shadowInput, occlusion, this.lookTexture.texture);
+    this.bindSurface(s, view, buffers, faceBounds, studio, shadowInput, occlusion, this.lookTexture.texture, lighting);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     drawFaces();
-    if (table.transmissive && transmits(surface.key)) {
-      this.glass.draw(view, buffers, s, null, null);
-    }
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    if (nearGlass !== null) {
+      this.glass.draw(view, buffers, s, null, null, table.roughGlass);
+    }
     this.unbindSurface();
+    return nearGlass;
   }
 
   /**
-   * Sets the uniforms and binds the textures of the physically based shading for the faces of `buffers`, the glass
-   * pass off, their looks in the look table `looks`. Also used for the swatches of looks, with their own shadow,
-   * occlusion and look table.
+   * Moves the depth of the caps of the section to its plane, after the faces were drawn (shaded or in an analysis): the
+   * caps are drawn on the back faces seen through the cut, at their depth, and would let the edges and faces behind
+   * the plane show through them; at the plane they hide them as the material does. The edges on the cut contour lie in
+   * the plane and stay in front, as lines are pulled towards the viewer. The caps are found as the pixels where a back
+   * face of a solid (not of glass, told by `nearGlass`, see `GLASS_SELECTION`) is the nearest surface, marked in the
+   * stencil. Nothing without a section, for a plane seen edge on, or while a program is being compiled.
+   *
+   * # Preconditions
+   * The faces of `buffers` were drawn into the bound framebuffer, which has a stencil buffer, in this frame, with the
+   * polygon offset of the faces; `nearGlass` is what [`FaceShading.draw`] returned for them (none in an analysis).
+   *
+   * # Cost
+   * With a section, one depth-only draw of the faces and a fullscreen pass over the caps.
+   */
+  capSection(view: ShadingView, buffers: FaceBuffers, nearGlass: WebGLTexture | null): void {
+    const plane = sectionDevicePlane(view.section, view.viewProjection);
+    const p = this.sectionDepth.program;
+    if (plane === null || p === null || !this.depth.ready) {
+      return;
+    }
+    const gl = this.gl;
+    gl.enable(gl.STENCIL_TEST);
+    gl.stencilMask(CAP_STENCIL_MASK);
+    gl.clearStencil(0);
+    gl.clear(gl.STENCIL_BUFFER_BIT);
+    gl.stencilFunc(gl.ALWAYS, CAP_STENCIL, CAP_STENCIL_MASK);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+    // The caps where they are the nearest surface: at the depth they were drawn at.
+    gl.depthFunc(gl.EQUAL);
+    gl.depthMask(false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
+    this.depth.draw(view, buffers, this.lookTexture.texture, DEPTH_SELECT_CAPS, nearGlass, false);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    // Their depth moved forward to the plane, which lies in front of the back faces seen through the cut.
+    gl.stencilFunc(gl.EQUAL, CAP_STENCIL, CAP_STENCIL_MASK);
+    gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    gl.colorMask(false, false, false, false);
+    gl.useProgram(p.handle);
+    gl.uniform4f(p.uniforms.uPlane, ...plane);
+    gl.uniform2f(p.uniforms.uViewport, view.width, view.height);
+    drawFullscreen(gl);
+    gl.colorMask(true, true, true, true);
+    gl.disable(gl.STENCIL_TEST);
+  }
+
+  /**
+   * Writes the depth of the faces as the shading left it (the opaque faces and the caps, at the plane of the section;
+   * glass writes none) into the bound framebuffer, e.g. after the ghost cleared it. Nothing while the program is being
+   * compiled.
+   *
+   * # Preconditions
+   * The depth test is on with LEQUAL and depth writes on; `nearGlass` is what [`FaceShading.draw`] returned for these
+   * faces in this frame (none in an analysis).
+   *
+   * # Cost
+   * One depth-only draw of the faces, with a section one more and a fullscreen pass.
+   */
+  restoreDepth(view: ShadingView, buffers: FaceBuffers, nearGlass: WebGLTexture | null): void {
+    const gl = this.gl;
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
+    this.depth.draw(view, buffers, this.lookTexture.texture, DEPTH_SELECT_OPAQUE, nearGlass, false);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    this.capSection(view, buffers, nearGlass);
+  }
+
+  /**
+   * Sets the uniforms and binds the textures of the physically based shading for the faces of `buffers` in `lighting`,
+   * the opaque pass of glass, their looks in the look table `looks`. Also used for the swatches of looks, with their
+   * own shadow, occlusion, look table and lighting.
    */
   bindSurface(
     s: Program<SurfaceUniforms>,
@@ -462,6 +775,7 @@ export class FaceShading {
     shadow: ShadowInput,
     occlusion: WebGLTexture,
     looks: WebGLTexture,
+    lighting: Lighting,
   ): void {
     const gl = this.gl;
     const u = s.uniforms;
@@ -480,10 +794,11 @@ export class FaceShading {
     gl.uniformMatrix4fv(u.uShadowMatrix, false, shadow.matrix);
     gl.uniform1f(u.uShadowTexel, shadow.texel);
     gl.uniform2f(u.uViewport, view.width, view.height);
-    gl.uniform3fv(u.uKeyDirection, KEY_DIRECTION);
-    gl.uniform3fv(u.uKeyColor, KEY_COLOR);
+    gl.uniform3fv(u.uKeyDirection, keyDirection(lighting));
+    gl.uniform3fv(u.uKeyColor, keyColor(lighting));
     gl.uniform1f(u.uKeyRadius, KEY_RADIUS);
-    gl.uniform1f(u.uExposure, EXPOSURE);
+    gl.uniform1f(u.uExposure, exposureFactor(lighting));
+    gl.uniform1f(u.uEnvironment, lighting.environment);
     gl.uniform3fv(u.uModelCenter, center);
     gl.uniform3f(
       u.uModelHalfExtent,
@@ -494,7 +809,7 @@ export class FaceShading {
     // Depth in the window runs over twice the reach (see `depthReach`).
     gl.uniform1f(u.uDepthRange, 2 * view.reach);
     gl.uniform2f(u.uViewSize, 2 * halfWidth, view.pose.height);
-    gl.uniform1i(u.uGlassPass, 0);
+    gl.uniform1i(u.uGlassPass, GLASS_PASS_OPAQUE);
     gl.uniform4fv(u.uSection, view.section);
     gl.uniform3fv(u.uCapColor, CAP_COLOR);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
@@ -518,10 +833,11 @@ export class FaceShading {
     gl.uniform1i(u.uBackGlass, UNIT_BACK_GLASS);
   }
 
-  /** Unbinds the textures [`FaceShading.bindSurface`] bound. */
+  /** Unbinds the textures [`FaceShading.bindSurface`] bound, and the depth of the nearest glass. */
   unbindSurface(): void {
     const gl = this.gl;
     unbindTextures(gl, [
+      [UNIT_NEAR_GLASS, gl.TEXTURE_2D],
       [UNIT_THREADS, gl.TEXTURE_2D],
       [UNIT_OCCLUSION, gl.TEXTURE_2D],
       [UNIT_SHADOW, gl.TEXTURE_2D],

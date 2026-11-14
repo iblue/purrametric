@@ -7,13 +7,13 @@ import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
 import { worldToFrame } from '../math/frame';
 import type { Ray } from '../math/ray';
-import { pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
+import { facesAway, pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
 import { nearestOnScreen, segmentParameter } from '../math/screen';
-import { dot, lerp, pointAt, sub } from '../math/vec3';
+import { dot, lerp, pointAt, scale, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
 import { keeps } from '../scene/section';
 import type { DebugGeometry } from '../scene/debug-geometry';
-import type { MeshShape, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
+import type { MeshShape, PickFace, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
 /**
  * How near the pointer a point (a vertex, a point of a sketch) is taken, in CSS pixels. Points come first and are
@@ -63,10 +63,11 @@ export interface PickCamera {
   readonly reach: number;
 }
 
-/** The nearest mesh the ray hits, with the hit's parameter along the ray. */
+/** The nearest mesh the ray hits, with the hit's parameter along the ray, and whether the ray meets its back there. */
 export interface MeshHit<M extends MeshShape> {
   readonly mesh: M;
   readonly t: number;
+  readonly back: boolean;
 }
 
 /** Takes every hit along a ray. */
@@ -86,7 +87,9 @@ export function nearestMeshHit<M extends MeshShape>(
   meshes: readonly M[],
   accept: (t: number) => boolean = acceptEveryHit,
 ): MeshHit<M> | null {
-  let best: MeshHit<M> | null = null;
+  let best: M | null = null;
+  let bestT = 0;
+  let bestTriangle = 0;
   for (const mesh of meshes) {
     if (mesh.bounds === null || !rayHitsBox(ray, mesh.bounds, BOX_MARGIN)) {
       continue;
@@ -100,12 +103,41 @@ export function nearestMeshHit<M extends MeshShape>(
         element(triangles, i + 1),
         element(triangles, i + 2),
       );
-      if (t !== null && (best === null || t < best.t) && accept(t)) {
-        best = { mesh, t };
+      if (t !== null && (best === null || t < bestT) && accept(t)) {
+        best = mesh;
+        bestT = t;
+        bestTriangle = i;
       }
     }
   }
-  return best;
+  if (best === null) {
+    return null;
+  }
+  const { positions, triangles } = best;
+  const back = facesAway(
+    ray,
+    positions,
+    element(triangles, bestTriangle),
+    element(triangles, bestTriangle + 1),
+    element(triangles, bestTriangle + 2),
+  );
+  return { mesh: best, t: bestT, back };
+}
+
+/**
+ * Where along the ray a hit face is seen: at the hit, or for a cap of the section (the back of a face of a solid,
+ * which the ray reaches only through the cut) at the plane of the section, where the renderer draws the caps, so that
+ * they hide what lies behind the plane from picking as they hide it from view.
+ *
+ * # Preconditions
+ * The section's normal has unit length.
+ */
+export function seenAt(hit: MeshHit<PickFace>, ray: Ray, section: Section | null): number {
+  if (section === null || !hit.back || !hit.mesh.solid) {
+    return hit.t;
+  }
+  const t = rayPlane(ray, scale(section.normal, section.offset), section.normal);
+  return t === null ? hit.t : Math.min(t, hit.t);
 }
 
 /** An object found near the pointer on screen, with its point nearest to the pointer. */
@@ -296,9 +328,9 @@ export function pick(
   const kept = (point: Vec3): boolean => keeps(section, point, tolerance);
   const keptAlongRay = (t: number): boolean => kept(pointOnRay(ray, t));
   const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces, keptAlongRay) : null;
+  const faceT = faceHit === null ? null : seenAt(faceHit, ray, section);
   const visible = (point: Vec3): boolean =>
-    kept(point) &&
-    (!facesHide || faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance);
+    kept(point) && (!facesHide || faceT === null || faceT >= dot(sub(point, ray.origin), ray.direction) - tolerance);
 
   if (geometry !== null && kinds.has('sketchPoint')) {
     // Points of sketches are drawn over the model, as their curves are.
@@ -341,8 +373,8 @@ export function pick(
   const pickablePlanes = planes.filter((shape) => kinds.has(shape.owner.kind));
   const plane = pickablePlanes.length > 0 ? nearestPlaneHit(ray, pickablePlanes, pixel) : null;
   let surface: { readonly hit: PickHit; readonly t: number } | null = null;
-  if (face !== null) {
-    surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, face.t) }, t: face.t };
+  if (face !== null && faceT !== null) {
+    surface = { hit: { kind: 'face', name: face.mesh.name, point: pointOnRay(ray, faceT) }, t: faceT };
   }
   if (region !== null && (surface === null || region.t <= surface.t + tolerance)) {
     surface = { hit: { kind: 'region', name: region.mesh.name, point: pointOnRay(ray, region.t) }, t: region.t };
@@ -369,5 +401,5 @@ export function occluded(geometry: ViewGeometry, camera: PickCamera, point: Vec3
   const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
   const tolerance = occlusionTolerance(pixelSize(camera.pose, camera.viewport));
   const hit = nearestMeshHit(ray, geometry.faces, (t) => keeps(section, pointOnRay(ray, t), tolerance));
-  return hit !== null && hit.t < dot(sub(point, ray.origin), ray.direction) - tolerance;
+  return hit !== null && seenAt(hit, ray, section) < dot(sub(point, ray.origin), ray.direction) - tolerance;
 }
