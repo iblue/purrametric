@@ -1,0 +1,788 @@
+//! Tests of the writing of STEP: every kind of surface and curve the writer handles in a body written and read back
+//! by the reader of this crate, with the same counts, volume, area and centroid, and for the exact kinds the same
+//! surfaces; the special topology (rings, closed edges on closed B-splines, faces without loops, poles, holes,
+//! cavities, two bodies, a mirrored body), the header and the failures.
+
+use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
+
+use pm_analysis::prelude::*;
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{
+    ChainPiece, Circle, Coincidence, Curve, CurveChain, Ellipse, Frame, KnotVector, Line, NurbsCurve, NurbsSurface,
+    Plane, Surface, SurfaceEval,
+};
+use pm_naming::{Name, Token};
+use pm_numerics::{LINEAR_RESOLUTION, MEASURE_ACCURACY, Transform, Vec3, atan2, sin_cos, sqrt};
+use pm_operations::prelude::*;
+use pm_operations::{
+    BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, LoftCell, ProfileLoop, ProfileSegment, SweepCell,
+    SweepEnd, SweepPath,
+};
+use pm_topology::{BodyId, Direction, Facing, World};
+
+use crate::step_write::flag;
+use crate::{ImportCell, StepBody, StepHeader, StepWriteError, WrittenStep, read_step, write_step};
+
+/// The header of the files of the tests.
+const HEADER: StepHeader<'static> = StepHeader {
+    file_name: "test.step",
+    time_stamp: "2026-11-14T12:00:00",
+    product: "test",
+};
+
+/// A name for every object, numbered by its kind and index.
+fn named(token: Token, n: usize) -> Name {
+    Name::numbered(None, token, u32::try_from(n).expect("few objects") + 1)
+}
+
+/// The name of an object read from a file.
+fn import_name(cell: ImportCell) -> Option<Name> {
+    Some(match cell {
+        ImportCell::Body(i) => named(Token::Body, i),
+        ImportCell::Face(i) => named(Token::Face, i),
+        ImportCell::Edge(i) => named(Token::Line, i),
+        ImportCell::Vertex(i) => named(Token::Point, i),
+    })
+}
+
+/// The ground plane z = 0.
+fn ground() -> Plane {
+    Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"))
+}
+
+/// The segment of a line from `a` to `b`.
+fn segment(a: Vec3, b: Vec3, n: usize) -> ProfileSegment {
+    let d = b - a;
+    ProfileSegment {
+        curve: Curve::Line(Line::new(a, d * (1.0 / d.length()))),
+        t0: 0.0,
+        t1: d.length(),
+        direction: Direction::Along,
+        name: named(Token::Line, n),
+    }
+}
+
+/// The closed polygon through `corners` in the ground plane, counterclockwise seen from +z.
+fn polygon(corners: &[Vec3]) -> ProfileLoop {
+    let n = corners.len();
+    ProfileLoop {
+        segments: (0..n).map(|i| segment(corners[i], corners[(i + 1) % n], i)).collect(),
+        corners: corners.to_vec(),
+    }
+}
+
+/// A ring of one segment over the whole range of a curve closed over it.
+fn ring(curve: Curve, t0: f64, t1: f64, direction: Direction) -> ProfileLoop {
+    ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve,
+            t0,
+            t1,
+            direction,
+            name: named(Token::Circle, 0),
+        }],
+        corners: Vec::new(),
+    }
+}
+
+/// A circle about `c` in the ground plane as a ring.
+fn circle(c: Vec3, r: f64, direction: Direction) -> ProfileLoop {
+    let frame = Frame::new(c, Vec3::Z, Vec3::X).expect("not parallel");
+    ring(Curve::Circle(Circle::new(frame, r)), 0.0, TAU, direction)
+}
+
+/// A sheet of the loops in the ground plane.
+fn sheet(world: &mut World, loops: &[ProfileLoop]) -> BodyId {
+    world
+        .planar_sheet(ground(), loops, named(Token::Region, 0), named(Token::Body, 0))
+        .expect("a valid profile")
+}
+
+/// Names the faces of a sweep, an extrusion or a revolution by their cell, each side face by its count; edges and
+/// vertices implicit.
+fn by_cell() -> impl FnMut(&World, SweepCell) -> Option<Name> {
+    let mut sides = 0;
+    move |_, cell| match cell {
+        SweepCell::Side(..) => {
+            sides += 1;
+            Some(named(Token::Side, sides))
+        }
+        SweepCell::Cap(_, SweepEnd::Start) => Some(named(Token::Start, 0)),
+        SweepCell::Cap(_, SweepEnd::End) => Some(named(Token::End, 0)),
+        _ => None,
+    }
+}
+
+/// The solid `profile` swept along `vector`, the profile removed.
+fn extruded(loops: &[ProfileLoop], vector: Vec3) -> (World, BodyId) {
+    let mut world = World::new();
+    let profile = sheet(&mut world, loops);
+    let solid = world
+        .extrude(profile, vector, named(Token::Body, 1), by_cell())
+        .expect("an extrusion");
+    world.remove_body(profile);
+    (world, solid)
+}
+
+/// The solid `profile` turned about the y axis by `angle`, the profile removed.
+fn revolved(loops: &[ProfileLoop], angle: f64) -> (World, BodyId) {
+    let mut world = World::new();
+    let profile = sheet(&mut world, loops);
+    let solid = world
+        .revolve(
+            profile,
+            &Line::new(Vec3::ZERO, Vec3::Y),
+            angle,
+            named(Token::Body, 1),
+            by_cell(),
+        )
+        .expect("a solid of revolution");
+    world.remove_body(profile);
+    (world, solid)
+}
+
+/// The half disc of radius `r` about the origin on the side x ≥ 0, its diameter on the y axis.
+fn half_disc(r: f64) -> ProfileLoop {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let (bottom, top) = (Vec3::new(0.0, -r, 0.0), Vec3::new(0.0, r, 0.0));
+    ProfileLoop {
+        segments: vec![
+            ProfileSegment {
+                curve: Curve::Circle(Circle::new(frame, r)),
+                t0: -FRAC_PI_2,
+                t1: FRAC_PI_2,
+                direction: Direction::Along,
+                name: named(Token::Arc, 0),
+            },
+            segment(top, bottom, 1),
+        ],
+        corners: vec![bottom, top],
+    }
+}
+
+/// The half annulus between the radii `inner` and `outer` on the side x ≥ 0: turned fully about the y axis, a sphere
+/// around a spherical cavity.
+fn half_annulus(inner: f64, outer: f64) -> ProfileLoop {
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let at = |y: f64| Vec3::new(0.0, y, 0.0);
+    let arc = |r: f64, direction: Direction, n: usize| ProfileSegment {
+        curve: Curve::Circle(Circle::new(frame, r)),
+        t0: -FRAC_PI_2,
+        t1: FRAC_PI_2,
+        direction,
+        name: named(Token::Arc, n),
+    };
+    ProfileLoop {
+        segments: vec![
+            arc(outer, Direction::Along, 0),
+            segment(at(outer), at(inner), 1),
+            arc(inner, Direction::Against, 2),
+            segment(at(-inner), at(-outer), 3),
+        ],
+        corners: vec![at(-outer), at(outer), at(inner), at(-inner)],
+    }
+}
+
+/// A clamped cubic NURBS curve through `points` with uniform inner knots.
+fn cubic(points: Vec<Vec3>) -> Curve {
+    let n = points.len();
+    let mut knots = vec![0.0; 4];
+    knots.extend((1..n - 3).map(|i| i as f64));
+    knots.extend([(n - 3) as f64; 4]);
+    let knots = Arc::new(KnotVector::new(3, knots, false).expect("clamped knots"));
+    Curve::Nurbs(Arc::new(NurbsCurve::new(knots, points, Vec::new()).expect("regular")))
+}
+
+/// What a body measures: volume, area and centroid.
+fn measured(world: &World, body: BodyId) -> (f64, f64, Vec3) {
+    let m = world.body(body).measure().expect("converges");
+    let mass = m.mass.expect("a solid");
+    (mass.volume, m.area, mass.centroid)
+}
+
+/// Writes the bodies, reads the file back and asserts the same solids: per body as many faces and edges, the vertices
+/// and one more per ring, the volume, the area and the centroid within what the file and the measurement leave open
+/// (the measurement to [`MEASURE_ACCURACY`] of the size of the body, the file by its uncertainty over the area), and
+/// on every face written exactly a surface that is the same set of points. Returns the file and what was read.
+fn round_trip(world: &World, bodies: &[BodyId]) -> (WrittenStep, World, Vec<BodyId>) {
+    let names: Vec<String> = (0..bodies.len()).map(|i| format!("Body {}", i + 1)).collect();
+    let solids: Vec<StepBody<'_>> = bodies
+        .iter()
+        .zip(&names)
+        .map(|(&body, name)| StepBody { body, name })
+        .collect();
+    let written = write_step(world, &solids, &HEADER).expect("the solids are written");
+    let mut read = World::new();
+    let back = read_step(written.text.as_bytes(), &mut read, import_name).expect("the file reads back");
+    assert_eq!(back.len(), bodies.len());
+    assert_eq!(read.deep_check(None), vec![]);
+    for (&a, &b) in bodies.iter().zip(&back) {
+        let (original, again) = (world.body(a), read.body(b));
+        let rings = original.edges().filter(|e| e.is_ring()).count();
+        assert_eq!(again.faces().count(), original.faces().count(), "faces");
+        assert_eq!(again.edges().count(), original.edges().count(), "edges");
+        assert_eq!(
+            again.vertices().count(),
+            original.vertices().count() + rings,
+            "vertices"
+        );
+        assert_eq!(again.shells().count(), original.shells().count(), "shells");
+        let ((v0, a0, c0), (v1, a1, c1)) = (measured(world, a), measured(&read, b));
+        let size = original.bounding_box(&Transform::IDENTITY).diagonal();
+        let gap = written.uncertainty;
+        let volume_slack = a0 * gap + 2.0 * MEASURE_ACCURACY * size * size * size;
+        assert!(
+            (v1 - v0).abs() <= volume_slack,
+            "volume {v1} against {v0}, slack {volume_slack}"
+        );
+        let area_slack = 2.0 * MEASURE_ACCURACY * size * size + a0 * gap / size;
+        assert!(
+            (a1 - a0).abs() <= area_slack,
+            "area {a1} against {a0}, slack {area_slack}"
+        );
+        let centroid_slack = gap + 2.0 * MEASURE_ACCURACY * size;
+        assert!(c1.dist(c0) <= centroid_slack, "centroid {c1:?} against {c0:?}");
+        for (f, g) in original.faces().zip(again.faces()) {
+            let exact = matches!(
+                f.surface(),
+                Surface::Plane(_) | Surface::Cylinder(_) | Surface::Cone(_) | Surface::Sphere(_) | Surface::Torus(_)
+            );
+            if exact {
+                assert_eq!(
+                    f.surface().coincidence(g.surface(), LINEAR_RESOLUTION, || size),
+                    Coincidence::Same,
+                    "{:?} read back as {:?}",
+                    f.surface(),
+                    g.surface()
+                );
+            }
+        }
+    }
+    (written, read, back)
+}
+
+#[test]
+fn a_box_with_a_hole_is_written_exactly_with_its_rings() {
+    let rectangle = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(4.0, 3.0, 0.0),
+        Vec3::new(0.0, 3.0, 0.0),
+    ]);
+    let hole = circle(Vec3::new(2.0, 1.5, 0.0), 1.0, Direction::Against);
+    let (world, solid) = extruded(&[rectangle, hole], Vec3::new(0.0, 0.0, 2.0));
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!(
+        (written.exact_faces, written.fitted_faces, written.fitted_edges),
+        (7, 0, 0)
+    );
+    assert_eq!(written.deviation, 0.0);
+    assert_eq!(
+        written.uncertainty, LINEAR_RESOLUTION,
+        "nothing fitted, no tolerance beyond the resolution"
+    );
+    for entity in [
+        "CYLINDRICAL_SURFACE",
+        "CIRCLE",
+        "LINE",
+        "PLANE",
+        "MANIFOLD_SOLID_BREP('Body 1'",
+    ] {
+        assert!(written.text.contains(entity), "{entity}");
+    }
+}
+
+#[test]
+fn a_sphere_a_torus_and_a_cone_with_their_poles_are_written_exactly() {
+    // A whole sphere and a whole torus: one face without a loop each, a vertex loop in the file.
+    for profile in [half_disc(2.0), circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along)] {
+        let (world, solid) = revolved(std::slice::from_ref(&profile), TAU);
+        assert_eq!(world.body(solid).edges().count(), 0);
+        let (written, _, _) = round_trip(&world, &[solid]);
+        assert!(written.text.contains("VERTEX_LOOP"));
+        // Part of a turn: caps, the seam-less periodic faces bounded by circles and the poles on edges.
+        let (world, solid) = revolved(&[profile], 2.0);
+        round_trip(&world, &[solid]);
+    }
+    // A cone from its apex on the axis, whole and in part.
+    let triangle = polygon(&[Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 3.0, 0.0)]);
+    for angle in [TAU, 1.0] {
+        let (world, solid) = revolved(std::slice::from_ref(&triangle), angle);
+        let (written, _, _) = round_trip(&world, &[solid]);
+        assert!(written.text.contains("CONICAL_SURFACE"));
+    }
+}
+
+#[test]
+fn an_apple_and_a_lemon_are_degenerate_tori_with_their_sheet() {
+    // A circle through the axis, its centre at x = ±0.5 · r: the outer sheet beyond the axis is an apple, the arc on
+    // the near side a lemon. Half discs of the circle on one side of the axis.
+    let frame = |x: f64| Frame::new(Vec3::new(x, 0.0, 0.0), Vec3::Z, Vec3::X).expect("not parallel");
+    for x in [0.5, -0.5] {
+        // The arc of the circle about (x, 0) of radius 1 on the side x ≥ 0, from the axis round to the axis.
+        let half = sqrt(1.0 - x * x);
+        let (bottom, top) = (Vec3::new(0.0, -half, 0.0), Vec3::new(0.0, half, 0.0));
+        let angle = |p: Vec3| atan2(p.y, p.x - x);
+        let arc = ProfileSegment {
+            curve: Curve::Circle(Circle::new(frame(x), 1.0)),
+            t0: angle(bottom),
+            t1: angle(top),
+            direction: Direction::Along,
+            name: named(Token::Arc, 0),
+        };
+        let profile = ProfileLoop {
+            segments: vec![arc, segment(top, bottom, 1)],
+            corners: vec![bottom, top],
+        };
+        let (world, solid) = revolved(&[profile], TAU);
+        let torus = world
+            .body(solid)
+            .faces()
+            .find_map(|f| match f.surface() {
+                Surface::Torus(t) => Some(*t),
+                _ => None,
+            })
+            .expect("a torus");
+        assert!(torus.is_spindle());
+        let (written, _, _) = round_trip(&world, &[solid]);
+        let select_outer = if x > 0.0 { ",.T.);" } else { ",.F.);" };
+        assert!(
+            written
+                .text
+                .lines()
+                .any(|l| l.contains("DEGENERATE_TOROIDAL_SURFACE") && l.ends_with(select_outer)),
+            "{x}"
+        );
+    }
+}
+
+#[test]
+fn a_cavity_is_written_as_a_void_and_read_back_as_one() {
+    // A sphere around a spherical cavity, and a tube around a torus.
+    let (world, solid) = revolved(&[half_annulus(2.0, 3.0)], TAU);
+    assert_eq!(world.body(solid).shells().count(), 2);
+    let (written, read, back) = round_trip(&world, &[solid]);
+    assert!(written.text.contains("BREP_WITH_VOIDS('Body 1'"));
+    assert!(written.text.contains("ORIENTED_CLOSED_SHELL('',*,"));
+    let (volume, _, _) = measured(&read, back[0]);
+    assert!((volume - 4.0 / 3.0 * PI * 19.0).abs() < 1e-6, "{volume}");
+    let rectangle = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(4.0, 0.0, 0.0),
+        Vec3::new(4.0, 3.0, 0.0),
+        Vec3::new(1.0, 3.0, 0.0),
+    ]);
+    let hole = circle(Vec3::new(2.5, 1.5, 0.0), 0.5, Direction::Against);
+    let (world, solid) = revolved(&[rectangle, hole], TAU);
+    round_trip(&world, &[solid]);
+}
+
+#[test]
+fn two_bodies_are_two_solids_of_one_product_with_their_names() {
+    let square = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ]);
+    let mut world = World::new();
+    let profile = sheet(&mut world, std::slice::from_ref(&square));
+    let a = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 1.0), named(Token::Body, 1), by_cell())
+        .expect("a cube");
+    let b = world
+        .extrude(profile, Vec3::new(0.0, 0.0, -2.0), named(Token::Body, 2), by_cell())
+        .expect("a block below");
+    world.remove_body(profile);
+    let (written, read, back) = round_trip(&world, &[a, b]);
+    assert!(written.text.contains("MANIFOLD_SOLID_BREP('Body 1'"));
+    assert!(written.text.contains("MANIFOLD_SOLID_BREP('Body 2'"));
+    assert_eq!(written.text.matches("PRODUCT('test','test'").count(), 1);
+    assert!((measured(&read, back[1]).0 - 2.0).abs() < 1e-9);
+}
+
+#[test]
+fn a_mirrored_body_keeps_its_orientation() {
+    // The frames of the cylinder, the cone and the sphere of a mirrored body are left-handed: their normals are the
+    // outward normals of STEP turned around.
+    let profile = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 0.0),
+        Vec3::new(1.0, 2.0, 0.0),
+        Vec3::new(0.0, 2.0, 0.0),
+    ]);
+    let (mut world, solid) = revolved(
+        &[profile, circle(Vec3::new(1.0, 0.9, 0.0), 0.3, Direction::Against)],
+        2.5,
+    );
+    world.transform_body(
+        solid,
+        &Transform::from_reflection(Vec3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1)),
+    );
+    let mirrored = world.body(solid).faces().any(|f| match f.surface() {
+        Surface::Cylinder(c) => c.frame().is_mirrored(),
+        Surface::Cone(c) => c.frame().is_mirrored(),
+        Surface::Torus(t) => t.frame().is_mirrored(),
+        _ => false,
+    });
+    assert!(mirrored, "the reflection mirrors the frames");
+    round_trip(&world, &[solid]);
+}
+
+#[test]
+fn an_extruded_spline_is_a_b_spline_exactly_and_its_fit_is_the_same_solid() {
+    // A line and a cubic bulging back to its start; extruded, the side of the cubic is the extrusion of a NURBS curve,
+    // written as the B-spline surface it is.
+    let (a, b) = (Vec3::ZERO, Vec3::new(4.0, 0.0, 0.0));
+    let bulge = cubic(vec![b, Vec3::new(4.0, 3.0, 0.0), Vec3::new(0.0, 3.0, 0.0), a]);
+    let profile = ProfileLoop {
+        segments: vec![
+            segment(a, b, 0),
+            ProfileSegment {
+                curve: bulge,
+                t0: 0.0,
+                t1: 1.0,
+                direction: Direction::Along,
+                name: named(Token::InterpolatingSpline, 0),
+            },
+        ],
+        corners: vec![a, b],
+    };
+    let (world, solid) = extruded(&[profile], Vec3::new(0.0, 0.0, 2.0));
+    assert!(
+        world
+            .body(solid)
+            .faces()
+            .any(|f| matches!(f.surface(), Surface::Extrusion(_)))
+    );
+    let (written, read, back) = round_trip(&world, &[solid]);
+    assert_eq!(
+        (written.exact_faces, written.fitted_faces, written.fitted_edges),
+        (4, 0, 0)
+    );
+    assert!(written.text.contains("B_SPLINE_SURFACE_WITH_KNOTS"));
+    assert!(written.text.contains("B_SPLINE_CURVE_WITH_KNOTS"));
+    // The special case against the general one: the fit of the same extrusion encloses the same volume.
+    let face = world
+        .body(solid)
+        .faces()
+        .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
+        .expect("the side of the spline");
+    let region = crate::step_write::fit_region(face);
+    let (fitted, deviation) = face.surface().fitted(region).expect("a smooth surface");
+    assert!(deviation <= pm_numerics::FIT_ACCURACY);
+    let Surface::Nurbs(exact) = read
+        .body(back[0])
+        .faces()
+        .map(|f| f.surface().clone())
+        .find(|s| matches!(s, Surface::Nurbs(_)))
+        .expect("read back as a B-spline")
+    else {
+        unreachable!("found as a NURBS surface");
+    };
+    for (u, v) in [(0.1, 0.5), (0.5, 1.0), (0.93, 1.9)] {
+        let p = face.surface().eval(u, v);
+        assert!(exact.eval(u, v).dist(p) < 1e-12, "exact at ({u}, {v})");
+        assert!(
+            fitted.eval(u, v).dist(p) <= pm_geometry::FIT_TRUE_ACCURACY,
+            "fitted at ({u}, {v})"
+        );
+    }
+}
+
+#[test]
+fn a_closed_clamped_spline_is_a_closed_edge_with_one_vertex_and_its_seam_a_lane_twice() {
+    // A teardrop: a clamped cubic from the origin round to it, one segment with one corner. Its copies at both ends are
+    // closed edges on a B-spline that ends where it starts, which the import takes over the whole range of the curve.
+    let drop = cubic(vec![
+        Vec3::ZERO,
+        Vec3::new(3.0, -2.0, 0.0),
+        Vec3::new(5.0, 0.0, 0.0),
+        Vec3::new(3.0, 2.0, 0.0),
+        Vec3::ZERO,
+    ]);
+    let profile = ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: drop,
+            t0: 0.0,
+            t1: 2.0,
+            direction: Direction::Along,
+            name: named(Token::InterpolatingSpline, 0),
+        }],
+        corners: vec![Vec3::ZERO],
+    };
+    let (world, solid) = extruded(&[profile], Vec3::new(0.0, 0.0, 1.5));
+    let closed = world
+        .body(solid)
+        .edges()
+        .filter(|e| e.start().map(|v| v.id()) == e.end().map(|v| v.id()) && matches!(e.curve(), Curve::Nurbs(_)));
+    assert_eq!(closed.count(), 2, "the profile and its copy, each with one vertex");
+    let body = [StepBody {
+        body: solid,
+        name: "drop",
+    }];
+    let written = write_step(&world, &body, &HEADER).expect("written");
+    assert_eq!(written.fitted_faces, 0);
+    // Written as the standard has them: each closed edge one EDGE_CURVE from its vertex to it on a closed B-spline.
+    let file = crate::Part21::parse(written.text.as_bytes()).expect("well formed");
+    let closed_splines = file
+        .instances()
+        .filter(|(_, i)| i.simple_name() == Some("EDGE_CURVE"))
+        .filter(|(_, i)| {
+            let p = i.first_part().1;
+            let curve = p[3].as_reference().and_then(|c| file.get(c)).expect("the curve");
+            p[1] == p[2]
+                && curve.simple_name() == Some("B_SPLINE_CURVE_WITH_KNOTS")
+                && curve.first_part().1[4] == flag(true)
+        })
+        .count();
+    assert_eq!(closed_splines, 2);
+    // The side face runs through its side edge twice, along it and back, a seam: the import does not build such a
+    // face yet (it has one curve in the parameter plane per edge and face), a finding against the reader, not the
+    // file.
+    let mut read = World::new();
+    let error = read_step(written.text.as_bytes(), &mut read, import_name).expect_err("the import refuses seams");
+    assert!(
+        matches!(error, crate::StepError::Import(pm_operations::ImportError::Seam(_))),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn an_extruded_ellipse_is_fitted_within_the_accuracy() {
+    let frame = Frame::new(Vec3::new(1.0, 2.0, 0.0), Vec3::Z, Vec3::new(1.0, 1.0, 0.0)).expect("not parallel");
+    let ellipse = ring(
+        Curve::Ellipse(Ellipse::new(frame, 3.0, 1.5)),
+        0.0,
+        TAU,
+        Direction::Along,
+    );
+    let (world, solid) = extruded(&[ellipse], Vec3::new(0.0, 0.0, 2.0));
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!(
+        (written.exact_faces, written.fitted_faces, written.fitted_edges),
+        (2, 1, 0)
+    );
+    assert!(written.deviation <= pm_numerics::FIT_ACCURACY);
+    assert!(written.uncertainty < 2.0 * LINEAR_RESOLUTION);
+    assert!(written.text.contains("ELLIPSE"));
+}
+
+#[test]
+fn a_twisted_sweep_is_fitted_within_the_accuracy() {
+    let square = polygon(&[
+        Vec3::new(-0.5, -0.5, 0.0),
+        Vec3::new(0.5, -0.5, 0.0),
+        Vec3::new(0.5, 0.5, 0.0),
+        Vec3::new(-0.5, 0.5, 0.0),
+    ]);
+    let path = SweepPath {
+        chain: CurveChain::new(
+            vec![ChainPiece::new(
+                Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)),
+                0.0,
+                3.0,
+                false,
+            )],
+            false,
+        ),
+        normal: Vec3::Y,
+        twist: FRAC_PI_2 / 3.0,
+    };
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[square]);
+    let solid = world
+        .sweep(profile, &path, named(Token::Body, 1), by_cell())
+        .expect("a twisted prism");
+    world.remove_body(profile);
+    assert_eq!(
+        world
+            .body(solid)
+            .faces()
+            .filter(|f| matches!(f.surface(), Surface::Sweep(_)))
+            .count(),
+        4
+    );
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!(written.fitted_faces, 4);
+    assert!(written.fitted_edges > 0, "the side edges are curves on the sweep");
+}
+
+#[test]
+fn a_loft_is_fitted_within_the_accuracy() {
+    // A square below, a smaller one turned by 30° above: every side is a ruled loft surface.
+    let square = |world: &mut World, side: f64, z: f64, turn: f64| {
+        let h = side / 2.0;
+        let (s, c) = sin_cos(turn);
+        let corners: Vec<Vec3> = [(-h, -h), (h, -h), (h, h), (-h, h)]
+            .iter()
+            .map(|&(x, y)| Vec3::new(c * x - s * y, s * x + c * y, z))
+            .collect();
+        let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
+        world
+            .planar_sheet(
+                plane,
+                &[polygon(&corners)],
+                named(Token::Region, 0),
+                named(Token::Body, 0),
+            )
+            .expect("a square")
+    };
+    let mut world = World::new();
+    let (below, above) = (
+        square(&mut world, 4.0, 0.0, 0.0),
+        square(&mut world, 2.0, 3.0, PI / 6.0),
+    );
+    let mut sides = 0;
+    let solid = world
+        .loft(
+            &[below, above],
+            None,
+            &[],
+            &[],
+            named(Token::Body, 2),
+            |_, cell| match cell {
+                LoftCell::Side(..) => {
+                    sides += 1;
+                    Some(named(Token::Side, sides))
+                }
+                LoftCell::Cap(_, SweepEnd::Start) => Some(named(Token::Start, 0)),
+                LoftCell::Cap(_, SweepEnd::End) => Some(named(Token::End, 0)),
+                _ => None,
+            },
+        )
+        .expect("a loft");
+    world.remove_body(below);
+    world.remove_body(above);
+    let lofts = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Loft(_)))
+        .count();
+    assert_eq!(lofts, 4);
+    let (written, _, _) = round_trip(&world, &[solid]);
+    assert_eq!(written.fitted_faces, 4);
+}
+
+/// The unit cube with its top face on a bilinear NURBS patch over exactly that face, as a file would give it.
+fn cube_with_a_nurbs_top() -> BoundarySpec {
+    let corner = |i: usize| Vec3::new((i & 1) as f64, ((i >> 1) & 1) as f64, (i >> 2) as f64);
+    let vertices: Vec<Vec3> = (0..8).map(corner).collect();
+    let mut edges = Vec::new();
+    let mut index = std::collections::BTreeMap::new();
+    for a in 0..8usize {
+        for bit in [1usize, 2, 4] {
+            if a & bit == 0 {
+                let d = vertices[a | bit] - vertices[a];
+                index.insert((a, a | bit), edges.len());
+                edges.push(BoundaryEdge {
+                    curve: Curve::Line(Line::new(vertices[a], d)),
+                    start: a,
+                    end: a | bit,
+                });
+            }
+        }
+    }
+    let lanes = |corners: [usize; 4]| -> Vec<(usize, Direction)> {
+        (0..4)
+            .map(|k| {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                match index.get(&(a, b)) {
+                    Some(&e) => (e, Direction::Along),
+                    None => (index[&(b, a)], Direction::Against),
+                }
+            })
+            .collect()
+    };
+    let plane = |origin: Vec3, normal: Vec3, x: Vec3| {
+        Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+    };
+    let linear = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid"));
+    let top = NurbsSurface::new(
+        Arc::clone(&linear),
+        linear,
+        vec![vertices[4], vertices[6], vertices[5], vertices[7]],
+        Vec::new(),
+    )
+    .expect("a flat patch");
+    let face = |surface: Surface, corners: [usize; 4]| BoundaryFace {
+        surface,
+        facing: Facing::Outward,
+        loops: vec![lanes(corners)],
+        points: Vec::new(),
+    };
+    let faces = vec![
+        face(plane(Vec3::ZERO, -Vec3::Z, Vec3::X), [0, 2, 3, 1]),
+        face(Surface::Nurbs(Arc::new(top)), [4, 5, 7, 6]),
+        face(plane(Vec3::ZERO, -Vec3::Y, Vec3::X), [0, 1, 5, 4]),
+        face(plane(Vec3::Y, Vec3::Y, Vec3::X), [2, 6, 7, 3]),
+        face(plane(Vec3::ZERO, -Vec3::X, Vec3::Y), [0, 4, 6, 2]),
+        face(plane(Vec3::X, Vec3::X, Vec3::Y), [1, 3, 7, 5]),
+    ];
+    BoundarySpec {
+        vertices,
+        edges,
+        solids: vec![BoundarySolid { shells: vec![faces] }],
+    }
+}
+
+#[test]
+fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
+    let mut world = World::new();
+    let solid = world
+        .import_solids(&cube_with_a_nurbs_top(), import_name)
+        .expect("a cube")[0];
+    let (written, read, back) = round_trip(&world, &[solid]);
+    assert_eq!((written.exact_faces, written.fitted_faces), (6, 0));
+    let surfaces = |w: &World, b: BodyId| -> Vec<Surface> { w.body(b).faces().map(|f| f.surface().clone()).collect() };
+    let (before, after) = (surfaces(&world, solid), surfaces(&read, back[0]));
+    assert_eq!(before[1], after[1], "the same B-spline, bit for bit");
+}
+
+#[test]
+fn the_file_is_deterministic_and_carries_the_header_of_the_caller() {
+    let (world, solid) = revolved(&[half_disc(2.0)], 2.0);
+    let body = [StepBody {
+        body: solid,
+        name: "Kugel – Bügel's",
+    }];
+    let first = write_step(&world, &body, &HEADER).expect("written");
+    let second = write_step(&world, &body, &HEADER).expect("written");
+    assert_eq!(first, second);
+    let text = &first.text;
+    assert!(text.starts_with("ISO-10303-21;\nHEADER;\n"));
+    assert!(text.contains("FILE_NAME('test.step','2026-11-14T12:00:00',"));
+    assert!(text.contains(&format!("FILE_SCHEMA(('{}'));", crate::STEP_SCHEMA)));
+    assert!(text.contains("SI_UNIT(.MILLI.,.METRE.)"));
+    assert!(
+        text.contains("'Kugel \\X2\\2013\\X0\\ B\\X2\\00FC\\X0\\gel''s'"),
+        "the name escaped"
+    );
+    assert!(text.contains("UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-5)"));
+}
+
+#[test]
+fn nothing_or_a_sheet_is_refused() {
+    let mut world = World::new();
+    let square = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ]);
+    let profile = sheet(&mut world, &[square]);
+    assert_eq!(write_step(&world, &[], &HEADER), Err(StepWriteError::NoSolid));
+    assert_eq!(
+        write_step(
+            &world,
+            &[StepBody {
+                body: profile,
+                name: "sheet"
+            }],
+            &HEADER
+        ),
+        Err(StepWriteError::NotSolid(profile))
+    );
+}

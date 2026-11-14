@@ -1,7 +1,13 @@
 //! The exchange structure of STEP (ISO 10303-21): the instances of the data section as records with their
-//! parameters, without the meaning of any entity. Reading the meaning is the business of the mapping onto the kernel.
+//! parameters, without the meaning of any entity, read from text ([`Part21::parse`]) and written as text
+//! ([`Part21::to_text`]). Reading and writing the meaning is the business of the mapping onto the kernel.
+//!
+//! Written text reads back to the same instances: a real as the shortest decimal that parses to the same bits, a
+//! string with the apostrophe doubled. Characters outside the printable ASCII of the basic alphabet are written as the
+//! standard's escapes (`\X2\…\X0\`, a backslash doubled), which the reader keeps as written.
 
 use std::collections::BTreeMap;
+use std::fmt::{self, Write};
 
 /// A parameter of an instance.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +82,66 @@ pub struct Instance {
 }
 
 impl Instance {
+    /// A simple instance: one entity with its parameters.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the entity, in upper case, e.g. `CARTESIAN_POINT`.
+    /// - `parameters`: its parameters in the order of the schema.
+    ///
+    /// # Returns
+    /// The instance.
+    ///
+    /// # Preconditions
+    /// `name` is upper case, letters, digits and `_`, starting with a letter.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_exchange::{Instance, Parameter};
+    ///
+    /// let point = Instance::simple("CARTESIAN_POINT", vec![Parameter::String(String::new())]);
+    /// assert_eq!(point.simple_name(), Some("CARTESIAN_POINT"));
+    /// ```
+    pub fn simple(name: &str, parameters: Vec<Parameter>) -> Instance {
+        assert_entity_name(name);
+        Instance {
+            parts: vec![(name.to_string(), parameters)],
+        }
+    }
+
+    /// A complex instance: several partial entities, each with its own parameters, sorted by name as the standard
+    /// orders them, e.g. a rational B-spline curve.
+    ///
+    /// # Parameters
+    /// - `parts`: the partial entities with their parameters, in any order.
+    ///
+    /// # Returns
+    /// The instance with its parts sorted by name.
+    ///
+    /// # Preconditions
+    /// At least two parts, with distinct names as for [`Instance::simple`].
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_exchange::{Instance, Parameter};
+    ///
+    /// let si = vec![Parameter::Enumeration("MILLI".to_string()), Parameter::Enumeration("METRE".to_string())];
+    /// let unit = Instance::complex(vec![("SI_UNIT".to_string(), si), ("LENGTH_UNIT".to_string(), Vec::new())]);
+    /// assert_eq!(unit.parts()[0].0, "LENGTH_UNIT");
+    /// assert_eq!(unit.simple_name(), None);
+    /// ```
+    pub fn complex(mut parts: Vec<(String, Vec<Parameter>)>) -> Instance {
+        assert!(parts.len() >= 2, "a complex instance has at least two parts");
+        parts.sort_by(|a, b| a.0.cmp(&b.0));
+        assert!(
+            parts.windows(2).all(|w| w[0].0 != w[1].0),
+            "the parts of a complex instance have distinct names"
+        );
+        for (name, _) in &parts {
+            assert_entity_name(name);
+        }
+        Instance { parts }
+    }
+
     /// The partial entities: name in upper case and parameters, at least one.
     pub fn parts(&self) -> &[(String, Vec<Parameter>)] {
         &self.parts
@@ -173,6 +239,164 @@ impl Part21 {
     pub fn instances(&self) -> impl Iterator<Item = (u64, &Instance)> + '_ {
         self.instances.iter().map(|(&n, i)| (n, i))
     }
+
+    /// Adds an instance with the next number, one more than the largest so far (1 for the first).
+    ///
+    /// # Parameters
+    /// - `instance`: the instance; its references may name instances added later.
+    ///
+    /// # Returns
+    /// Its number, for the references of others.
+    ///
+    /// # Cost
+    /// O(log instances).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_exchange::{Instance, Parameter, Part21};
+    ///
+    /// let mut file = Part21::default();
+    /// let a = file.push(Instance::simple("DIRECTION", vec![Parameter::String(String::new())]));
+    /// let b = file.push(Instance::simple("VECTOR", vec![Parameter::Reference(a)]));
+    /// assert_eq!((a, b), (1, 2));
+    /// ```
+    pub fn push(&mut self, instance: Instance) -> u64 {
+        let number = self.instances.last_key_value().map_or(1, |(&n, _)| n + 1);
+        self.instances.insert(number, instance);
+        number
+    }
+
+    /// The exchange structure as text: the header section with the instances `header` (e.g. `FILE_DESCRIPTION`,
+    /// `FILE_NAME`, `FILE_SCHEMA`, which have no numbers), then one data section with every instance by its number,
+    /// one per line.
+    ///
+    /// # Parameters
+    /// - `header`: the instances of the header section, in order.
+    ///
+    /// # Returns
+    /// The text, which [`Part21::parse`] reads back to the same instances.
+    ///
+    /// # Preconditions
+    /// Every real of the instances is finite.
+    ///
+    /// # Cost
+    /// O(size of the text), one allocation that grows with it.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_exchange::{Instance, Parameter, Part21};
+    ///
+    /// let mut file = Part21::default();
+    /// file.push(Instance::simple("CARTESIAN_POINT", vec![Parameter::String(String::new())]));
+    /// let text = file.to_text(&[]);
+    /// assert!(text.contains("#1=CARTESIAN_POINT('');"));
+    /// assert_eq!(Part21::parse(text.as_bytes()).expect("well formed").instances().count(), 1);
+    /// ```
+    pub fn to_text(&self, header: &[Instance]) -> String {
+        let mut text = String::from("ISO-10303-21;\nHEADER;\n");
+        for instance in header {
+            writeln!(text, "{instance};").expect("writing to a string does not fail");
+        }
+        text.push_str("ENDSEC;\nDATA;\n");
+        for (number, instance) in &self.instances {
+            writeln!(text, "#{number}={instance};").expect("writing to a string does not fail");
+        }
+        text.push_str("ENDSEC;\nEND-ISO-10303-21;\n");
+        text
+    }
+}
+
+/// Asserts that `name` is a name of an entity as the standard writes it: an upper-case letter, then upper-case letters,
+/// digits and underscores.
+fn assert_entity_name(name: &str) {
+    let mut chars = name.chars();
+    assert!(
+        chars.next().is_some_and(|c| c.is_ascii_uppercase())
+            && chars.all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'),
+        "an entity is named in upper case, got {name:?}"
+    );
+}
+
+/// A parameter as the standard writes it.
+impl fmt::Display for Parameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Parameter::Integer(i) => write!(f, "{i}"),
+            Parameter::Real(r) => write_real(f, *r),
+            Parameter::String(s) => write_string(f, s),
+            Parameter::Binary(hex) => write!(f, "\"{hex}\""),
+            Parameter::Enumeration(e) => write!(f, ".{e}."),
+            Parameter::Reference(n) => write!(f, "#{n}"),
+            Parameter::List(items) => write_list(f, items),
+            Parameter::Typed(name, value) => write!(f, "{name}({value})"),
+            Parameter::Unset => f.write_str("$"),
+            Parameter::Derived => f.write_str("*"),
+        }
+    }
+}
+
+/// An instance as the standard writes it: `NAME(…)`, or a complex one as `(A(…)B(…))`.
+impl fmt::Display for Instance {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let complex = self.parts.len() > 1;
+        if complex {
+            f.write_str("(")?;
+        }
+        for (name, parameters) in &self.parts {
+            f.write_str(name)?;
+            write_list(f, parameters)?;
+        }
+        if complex {
+            f.write_str(")")?;
+        }
+        Ok(())
+    }
+}
+
+/// `(a,b,…)`.
+fn write_list(f: &mut fmt::Formatter<'_>, items: &[Parameter]) -> fmt::Result {
+    f.write_str("(")?;
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            f.write_str(",")?;
+        }
+        write!(f, "{item}")?;
+    }
+    f.write_str(")")
+}
+
+/// A real with a decimal point, as the standard requires, and the shortest digits that read back to the same bits:
+/// the exponent form of the language, which prints the shortest such digits, with the point inserted after a single
+/// digit (`1E-5` → `1.E-5`).
+///
+/// # Preconditions
+/// `r` is finite: the standard has no form for infinity or NaN.
+fn write_real(f: &mut fmt::Formatter<'_>, r: f64) -> fmt::Result {
+    assert!(r.is_finite(), "a real of a STEP file is finite, got {r}");
+    let text = format!("{r:E}");
+    let (mantissa, exponent) = text.split_once('E').expect("the exponent form has an exponent");
+    if mantissa.contains('.') {
+        write!(f, "{mantissa}E{exponent}")
+    } else {
+        write!(f, "{mantissa}.E{exponent}")
+    }
+}
+
+/// A string in apostrophes: an apostrophe doubled, a backslash doubled, and every character outside the printable
+/// ASCII as the escape of its code point, `\X2\00FC\X0\` for ü, `\X4\0001F600\X0\` beyond the 16 bits of the first,
+/// as the standard writes the characters beyond its basic alphabet.
+fn write_string(f: &mut fmt::Formatter<'_>, s: &str) -> fmt::Result {
+    f.write_str("'")?;
+    for c in s.chars() {
+        match c {
+            '\'' => f.write_str("''")?,
+            '\\' => f.write_str("\\\\")?,
+            ' '..='~' => f.write_char(c)?,
+            _ if u32::from(c) > u32::from(u16::MAX) => write!(f, "\\X4\\{:08X}\\X0\\", u32::from(c))?,
+            _ => write!(f, "\\X2\\{:04X}\\X0\\", u32::from(c))?,
+        }
+    }
+    f.write_str("'")
 }
 
 /// A token of the exchange structure.
@@ -571,5 +795,132 @@ END-ISO-10303-21;
         assert_eq!(error.expected, "a real number within the range of f64");
         let large = b"DATA;\n#1=CARTESIAN_POINT('',(1.E300,-1.E-300,0.));\nENDSEC;";
         assert!(Part21::parse(large).is_ok(), "finite reals of any size are read");
+    }
+
+    /// The first instance of `text` as read back.
+    fn read_back(file: &Part21) -> Part21 {
+        Part21::parse(file.to_text(&[]).as_bytes()).expect("written text is well formed")
+    }
+
+    #[test]
+    fn written_reals_read_back_to_the_same_bits() {
+        let reals = [
+            0.0,
+            -0.0,
+            1.0,
+            -2.5,
+            0.1,
+            1e-5,
+            std::f64::consts::PI,
+            123_456_789.123_456_78,
+            f64::MIN_POSITIVE,
+            f64::MAX,
+            -f64::MAX,
+            5e-324,
+            1.0 / 3.0,
+        ];
+        let mut file = Part21::default();
+        let coordinates = reals.iter().map(|&r| Parameter::Real(r)).collect();
+        file.push(Instance::simple("CARTESIAN_POINT", vec![Parameter::List(coordinates)]));
+        let back = read_back(&file);
+        let list = back.get(1).expect("the point").first_part().1[0]
+            .as_list()
+            .expect("a list");
+        for (written, read) in reals.iter().zip(list) {
+            let read = read.as_number().expect("a real");
+            assert_eq!(read.to_bits(), written.to_bits(), "{written} came back as {read}");
+        }
+        assert!(file.to_text(&[]).contains("(0.E0,-0.E0,1.E0,-2.5E0,1.E-1,1.E-5,"));
+    }
+
+    #[test]
+    fn written_instances_read_back_to_the_same_instances() {
+        let mut file = Part21::default();
+        let unit = Instance::complex(vec![
+            (
+                "SI_UNIT".to_string(),
+                vec![
+                    Parameter::Enumeration("MILLI".to_string()),
+                    Parameter::Enumeration("METRE".to_string()),
+                ],
+            ),
+            ("NAMED_UNIT".to_string(), vec![Parameter::Derived]),
+            ("LENGTH_UNIT".to_string(), Vec::new()),
+        ]);
+        let first = file.push(unit.clone());
+        let measure = Instance::simple(
+            "UNCERTAINTY_MEASURE_WITH_UNIT",
+            vec![
+                Parameter::Typed("LENGTH_MEASURE".to_string(), Box::new(Parameter::Real(1e-5))),
+                Parameter::Reference(first),
+                Parameter::String("it's the gap".to_string()),
+                Parameter::Unset,
+                Parameter::List(vec![Parameter::Integer(-3), Parameter::Binary("0F".to_string())]),
+            ],
+        );
+        file.push(measure.clone());
+        let back = read_back(&file);
+        assert_eq!(back.get(1), Some(&unit));
+        assert_eq!(back.get(2), Some(&measure));
+        assert_eq!(back.instances().count(), 2);
+        let text = file.to_text(&[]);
+        assert!(
+            text.contains("#1=(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.));"),
+            "{text}"
+        );
+        assert!(text.contains("'it''s the gap'"));
+    }
+
+    #[test]
+    fn the_header_comes_before_the_data_and_the_text_ends_with_its_sections() {
+        let mut file = Part21::default();
+        file.push(Instance::simple("DIRECTION", vec![Parameter::String(String::new())]));
+        let schema = Instance::simple(
+            "FILE_SCHEMA",
+            vec![Parameter::List(vec![Parameter::String("S".to_string())])],
+        );
+        let text = file.to_text(&[schema]);
+        assert_eq!(
+            text,
+            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('S'));\nENDSEC;\nDATA;\n#1=DIRECTION('');\nENDSEC;\nEND-ISO-10303-21;\n"
+        );
+        assert_eq!(
+            file.push(Instance::simple("VECTOR", Vec::new())),
+            2,
+            "numbers go on from the largest"
+        );
+    }
+
+    #[test]
+    fn characters_beyond_the_basic_alphabet_are_escaped() {
+        let mut file = Part21::default();
+        file.push(Instance::simple(
+            "PRODUCT",
+            vec![Parameter::String("Bügel\\2 😀".to_string())],
+        ));
+        let text = file.to_text(&[]);
+        assert!(
+            text.contains("'B\\X2\\00FC\\X0\\gel\\\\2 \\X4\\0001F600\\X0\\'"),
+            "{text}"
+        );
+        assert!(text.is_ascii());
+        assert!(Part21::parse(text.as_bytes()).is_ok());
+    }
+
+    #[test]
+    #[should_panic(expected = "a real of a STEP file is finite")]
+    fn an_infinite_real_is_a_violated_precondition() {
+        let mut file = Part21::default();
+        file.push(Instance::simple(
+            "CARTESIAN_POINT",
+            vec![Parameter::Real(f64::INFINITY)],
+        ));
+        let _ = file.to_text(&[]);
+    }
+
+    #[test]
+    #[should_panic(expected = "an entity is named in upper case")]
+    fn an_entity_in_lower_case_is_a_violated_precondition() {
+        let _ = Instance::simple("point", Vec::new());
     }
 }
