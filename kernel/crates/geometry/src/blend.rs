@@ -627,14 +627,16 @@ pub enum BlendSupport {
     Curve(Arc<CurveSupport>),
 }
 
-/// Why a blend has no cross section through a point ([`Blended::section_through`]).
+/// Why a blend has no cross section through a point ([`Blended::section_through`]), or no ball centred at it
+/// ([`Blended::ball_through`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SectionThroughError {
-    /// Newton found no foot of the point on the edge: the edge has no tangent at an iterate, or Newton did not
-    /// converge to a foot.
+    /// Newton found no plane through the point: it did not converge, converged to a plane that holds the point from
+    /// its back, or (the plane of the edge) the edge has no tangent at an iterate.
     Solve(SolveError),
-    /// The foot lies beyond an end of the course of the edge within the grown range of the search, which ends there for
-    /// this reason: the end of its data where the surface holds no continuation, or why the continuation ends.
+    /// The plane through the point lies beyond an end within the grown range of the search, which ends there for this
+    /// reason: of the data of the surface (a cross section), or of the course of the edge (a ball: the end of its data
+    /// where the surface holds no continuation, or why the continuation ends).
     Ends(DomainLimit),
 }
 
@@ -2769,33 +2771,59 @@ impl Blended {
         })
     }
 
-    /// The parameter u of the cross section through `p`, a point anywhere off the axis of a rotation: the plane
-    /// perpendicular to the edge, or the half plane through the axis; unrolled next to `near_u` for a rotation.
+    /// The parameter u of the cross section through `p`, the inverse of the blend along u: the plane of the cross
+    /// section at u, in which the cross curve at u lies, through `p`; next to `near_u` along a closed edge. Every
+    /// point of the cross curve at u gives u back. For a folded blend the plane perpendicular to the edge or the half
+    /// plane through the axis, in closed form, for any point off the axis of a rotation; for a blend surface the plane
+    /// of its fitted cross section ([`BlendSurface::section_through`]), which is perpendicular to the motion of the
+    /// ball, and to the edge only where the ball moves along it.
     ///
     /// Addition: where a point lies relative to the ball of the blend, e.g. whether a point of another sheet lies in
-    /// it, and where the blend ends at the sphere of a corner.
+    /// it, and at which u a point of the blend or of a support lies, by the cross sections the surface is made of. The
+    /// centre of a ball is asked with [`Blended::ball_through`].
     ///
-    /// For a blend surface the cross section lies in the plane perpendicular to the edge at u: the foot of `p` on the
-    /// edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along the edge, within the range of the blend grown by its
-    /// length on both sides, on the course of the edge as the cross sections read it: its curve, and beyond the end of
-    /// its data the continuation the surface holds ([`BlendSurface::edge_domain`]), as far as it goes. In closed form
-    /// for a folded blend, where that plane is the plane or half plane of the symmetry.
+    /// # Errors
+    /// For a blend surface those of [`BlendSurface::section_through`]; none for a folded blend.
     ///
-    /// Decision: the continuation is asked only on a side across whose end of the data the distance of `p` from the
-    /// edge still falls, where the foot may lie beyond the data; one Newton searches the data and the course on those
-    /// sides, from the same start as over the whole grown range. The data of an intersection end at the end of its
-    /// edge, and searching only them failed for every foot beyond (a round along a swept triangle: 125 of 218 searches
-    /// against 71 where the curve of the edge went on by itself), which the sewing reads as another answer than a foot
-    /// outside the range of the piece. Rejected: the course over the whole grown range for every point, which traces
-    /// the continuation at both ends also where the foot lies on the data; the data first and the course after a
-    /// failure, a second Newton where the first fails (NotConverged rose further, to 2 078 against 1 303 on main over
-    /// the searches that rose); and a range of the data alone with a failure of its own beyond them, another answer
-    /// than the one the sewing was built on.
+    /// # Cost
+    /// Folded O(1); otherwise that of [`BlendSurface::section_through`].
+    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
+        match self.procedural() {
+            Some(b) => b.section_through(p, near_u),
+            None => Ok(self.folded_section_through(p, near_u)),
+        }
+    }
+
+    /// The parameter u of the ball whose centre is `centre`: the plane perpendicular to the edge at u through it, in
+    /// which the centre of the ball at u lies by the definition of the blend (see [`BlendSurface`]); unrolled next to
+    /// `near_u` for a rotation. Whether the ball there has that centre is the question of the caller.
+    ///
+    /// Addition: where a ball that another blend or a corner holds lies along this blend. It is not the cross section
+    /// through the centre ([`Blended::section_through`]) where the radius varies: the circle in which neighbouring
+    /// balls meet lies off their centre then, by r · r′ over the speed of the ball, along its motion, and its plane does
+    /// not hold the centre. For a constant radius both give the same u, on the exact cross sections, and on the fit
+    /// within its accuracy.
+    ///
+    /// For a blend surface the foot of `centre` on the edge, by Newton from `near_u` to [`CORRECTOR_TARGET`] along
+    /// the edge, within the range of the blend grown by its length on both sides, on the course of the edge as the
+    /// cross sections read it: its curve, and beyond the end of its data the continuation the surface holds
+    /// ([`BlendSurface::edge_domain`]), as far as it goes. In closed form for a folded blend, where that plane is the
+    /// plane or half plane of the symmetry, which is the plane of the cross section as well.
+    ///
+    /// Decision: the continuation is asked only on a side across whose end of the data the distance of the point from
+    /// the edge still falls, where the foot may lie beyond the data; one Newton searches the data and the course on
+    /// those sides, from the same start as over the whole grown range. The data of an intersection end at the end of
+    /// its edge, and searching only them failed for every foot beyond (a round along a swept triangle: 125 of 218
+    /// searches against 71 where the curve of the edge went on by itself, measured while the sewing asked its points
+    /// here). Rejected: the course over the whole grown range for every point, which traces the continuation at both
+    /// ends also where the foot lies on the data; the data first and the course after a failure, a second Newton where
+    /// the first fails (NotConverged rose further, to 2 078 against 1 303 over the searches that rose); and a range of
+    /// the data alone with a failure of its own beyond them.
     ///
     /// Where the distance is stationary at an end of the data within the linear resolution, the foot lies up to the
     /// resolution beyond it and the end is that foot, if the distance has a minimum there. Newton, bounded at the end,
     /// cannot converge to it: where it fails, the end is the answer. Before, such a foot 2.25·10⁻⁸ beyond the data of
-    /// an edge failed where main, whose curve went on, found it.
+    /// an edge failed where a curve that went on found it.
     ///
     /// # Errors
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent
@@ -2809,9 +2837,9 @@ impl Blended {
     /// # Cost
     /// Folded O(1); otherwise a few evaluations of the second derivatives of the edge, and where the foot lies beyond
     /// the data the pieces of the continuation up to that end of the grown range, on first use.
-    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
+    pub fn ball_through(&self, centre: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
         if let Some(b) = self.procedural() {
-            let q = b.placement().inverse().apply_point(p);
+            let q = b.placement().inverse().apply_point(centre);
             let (t0, t1) = b.range();
             let grown = (t0 - (t1 - t0), t1 + (t1 - t0));
             let data = b
@@ -2883,6 +2911,19 @@ impl Blended {
                 }
             });
         }
+        Ok(self.folded_section_through(centre, near_u))
+    }
+
+    /// The parameter u of the cross section of a folded blend through `p`, a point off the axis of a rotation: the
+    /// plane perpendicular to the edge or the half plane through the axis, where the symmetry carries the reference
+    /// contact point to; unrolled next to `near_u` for a rotation.
+    ///
+    /// # Preconditions
+    /// The blend is folded.
+    ///
+    /// # Cost
+    /// O(1).
+    fn folded_section_through(&self, p: Vec3, near_u: f64) -> f64 {
         // A contact point on the axis of a rotation has no angle about it (the pole where the ball of a sphere touches
         // the end of a rod): the other contact point tells where the cross section lies. From the pole, the place on an
         // arc of a rim came out off by the angle of its reference, and a point beside the arc counted as inside its
@@ -2893,10 +2934,10 @@ impl Blended {
             SupportSide::Left
         };
         let u = self.t_ref + self.folded().shift(self.contact_ref[reference.index()].position, p);
-        Ok(match self.folded() {
+        match self.folded() {
             Symmetry::Translation(_) => u,
             Symmetry::Rotation(_) => unroll(u, near_u, TAU),
-        })
+        }
     }
 
     /// The path of the centre of the cross section, in the parameter of the edge: a line for a translation, a circle

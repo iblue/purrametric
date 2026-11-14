@@ -4983,10 +4983,10 @@ mod tests {
     }
 
     #[test]
-    fn the_cross_section_through_a_point_beyond_the_data_of_the_edge_lies_on_its_continuation() {
-        // The round along the data of the branch over [−2.5, 3.5] searches the foot of a point within its range grown
-        // by its length, [−8.5, 9.5]: a point of the branch at t = 5 lies beyond the data, on the continuation, and its
-        // foot there is the point itself. Without the continuation the search ends at the data with that reason; a
+    fn the_ball_through_a_point_beyond_the_data_of_the_edge_lies_on_its_continuation() {
+        // The round along the data of the branch over [−2.5, 3.5] searches the ball centred at a point, its foot on the
+        // edge, within its range grown by its length, [−8.5, 9.5]: a point of the branch at t = 5 lies beyond the data,
+        // on the continuation, and its foot there is the point itself. Without the continuation the search ends at the data with that reason; a
         // point beyond the grown range has no foot within it.
         use pm_geometry::{Blended, SectionThroughError};
         let branch = crossed_cylinders();
@@ -4995,7 +4995,7 @@ mod tests {
         let Surface::Blend(b) = &continued.surface else {
             unreachable!("a blend surface")
         };
-        let u = continued.section_through(p, 0.5).expect("the foot on the continuation");
+        let u = continued.ball_through(p, 0.5).expect("the foot on the continuation");
         assert!(u > 3.5 && u < 9.5, "beyond the data, within the grown range: {u}");
         assert!(
             b.edge_derivatives(u, 0).at(0).dist(p) < 1e-6,
@@ -5027,17 +5027,17 @@ mod tests {
             (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
         );
         assert_eq!(
-            bare.section_through(p, 0.5),
+            bare.ball_through(p, 0.5),
             Err(SectionThroughError::Ends(DomainLimit::EndOfData))
         );
         assert_eq!(
-            continued.section_through(branch.eval(12.0), 0.5),
+            continued.ball_through(branch.eval(12.0), 0.5),
             Err(SectionThroughError::Solve(pm_numerics::SolveError::Beyond))
         );
     }
 
     #[test]
-    fn the_cross_section_through_a_point_whose_foot_lies_within_the_resolution_beyond_the_data_is_their_end() {
+    fn the_ball_through_a_point_whose_foot_lies_within_the_resolution_beyond_the_data_is_their_end() {
         // The round along the data of the branch over [−2.5, 3.5]: a point 1 off the edge in the plane normal to it at
         // a parameter t beyond the end of the data at 3.5, searched from 0.5. Where the foot lies within the linear
         // resolution beyond the end (the distance is stationary there within it), the end is the foot, over the whole
@@ -5061,7 +5061,7 @@ mod tests {
         for share in [2.25e-3, 3.12e-2, 0.9] {
             // The foot `share` of the linear resolution beyond the end, as a length along the edge.
             let t = end + share * LINEAR_RESOLUTION / speed;
-            let u = blended.section_through(point_with_foot_at(t), 0.5);
+            let u = blended.ball_through(point_with_foot_at(t), 0.5);
             assert_eq!(
                 u,
                 Ok(end),
@@ -5069,11 +5069,11 @@ mod tests {
             );
         }
         let beyond = blended
-            .section_through(point_with_foot_at(end + 0.5), 0.5)
+            .ball_through(point_with_foot_at(end + 0.5), 0.5)
             .expect("the foot on the continuation");
         assert!((beyond - (end + 0.5)).abs() < 1e-6, "on the continuation: {beyond}");
         let before = blended
-            .section_through(point_with_foot_at(end - 0.5), 0.5)
+            .ball_through(point_with_foot_at(end - 0.5), 0.5)
             .expect("the foot on the data");
         assert!((before - (end - 0.5)).abs() < 1e-6, "on the data: {before}");
     }

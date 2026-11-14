@@ -9,6 +9,13 @@
 //! reaches beyond the contact points (the whole circle), so that v measures the place on the cross section
 //! independently of them; the face of a blend is the band between its contact curves.
 //!
+//! **Two planes at u.** The circle lies in the plane perpendicular to the motion of the ball, at its centre M, which
+//! lies off the centre of the ball by r · r′ over the speed of the ball, along that motion. The centre of the ball lies
+//! in the plane perpendicular to the edge at u. Both planes agree only where the ball moves along the edge: a constant
+//! radius between supports that keep their shape along a line or about an axis. Which cross section a point lies on is
+//! a question of the first plane ([`BlendSurface::section_through`]), which ball has its centre at a point one of the
+//! second (`Blended::ball_through`).
+//!
 //! **Evaluation and build.** The surface is its definition and its data ([`BlendDefinition`], [`BlendData`]); this
 //! module evaluates them and solves no cross section. The build of the data (the exact cross sections, the march along
 //! the edge, the limits at the run-outs and the fit in chunks) lies in the crate of the geometric algorithms, which
@@ -85,15 +92,16 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
-    SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2, bernstein_value_and_slope,
-    clamp_exact, classify, compare_exact, compare_parameters, cos, cos_sin_derivative_of, equal_exact, is_sliver,
-    larger_exact, largest_exact, same_parameter, sin, sin_cos, smaller_exact, sqrt, total_order_key,
+    ANGULAR_RESOLUTION, BitHash, Box2, Box3, CORRECTOR_TARGET, Comparison, InnerProductSpace, LINEAR_RESOLUTION,
+    Newton, Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2,
+    bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cos,
+    cos_sin_derivative_of, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
+    smaller_exact, sqrt, total_order_key,
 };
 
 use crate::approximation::HigherDerivativeBounds;
 use crate::bernstein::{Coordinates, Patch, cross_product_cone, derivative_coefficient_ranges};
-use crate::blend::{BlendSection, BlendSupport, ContactPoint, SupportSide};
+use crate::blend::{BlendSection, BlendSupport, ContactPoint, SectionThroughError, SupportSide};
 use crate::circle::Circle;
 use crate::continued::ContinuedPieces;
 use crate::curve::Curve;
@@ -1546,6 +1554,171 @@ impl BlendSurface {
     /// One evaluation of the fit.
     fn local_circle(&self, u: f64) -> SectionCircle {
         self.definition.section_line(&self.shaped(u, 0)[0])
+    }
+
+    /// The parameter u of the cross section whose plane holds `p`: the plane of the fitted cross section at u, through
+    /// its centre M(u) and spanned by its axes X(u) and Y(u), in which the line u = const of the surface lies. Every
+    /// point S(u, v) of the surface gives its own u back, and so does every point of the plane at u off the surface, as
+    /// near as the plane at u lies to it. Sought by Newton from `near_u` (clamped into the reach) to
+    /// [`CORRECTOR_TARGET`] over the reach: the range of the blend grown by its length on both sides, cut to the data of
+    /// an open edge ([`BlendSurface::data_range`]), beyond which the surface has no cross section to ask; for a closed
+    /// edge the period about `near_u`. A point far off the band may lie in the planes of several cross sections, in
+    /// front of each; the search finds one next to `near_u`.
+    ///
+    /// The plane is that of the envelope of the balls (see the module): perpendicular to the motion of the ball, not to
+    /// the edge. The centre of the ball at u lies in the plane perpendicular to the edge at u, and the two planes agree
+    /// only where the ball moves along the edge (a constant radius along a line between planes, or about the axis of a
+    /// rotation); elsewhere the cross section through a point of the surface lies at another u than the plane of the
+    /// edge through it: by up to 0.09 along the rim of a hole in a round, rounded with r = 1, and by 0.23 at the
+    /// shoulder of a radius growing from 1 to 3 along the edge of a box.
+    ///
+    /// The point lies in front of the plane at u by g(u) = (p − M) · n, with n the unit normal of the plane in the
+    /// direction in which the cross sections move; g′ = −M′ · n + (p − M) · n′. The plane passes through the point
+    /// going forward where g′ < 0: the point lies nearer to the plane than the line about which the planes turn
+    /// (M′ · n over |n′| away), the counterpart of the foot of a point on a curve, which lies nearer to it than its
+    /// centre of curvature. Beyond that line the plane through the point is the plane at u seen from its back, which
+    /// holds the cross section on the other side of the line (the half plane half a turn on about the axis of a ring):
+    /// no cross section through the point. Within the linear resolution times |n′| of it the side is not decided. The
+    /// search minimizes φ with φ′ = −g, whose minimum is that place ([`Newton::minimize`]), with φ″ = −g′ where the point
+    /// lies in front of the line about which the plane at the iterate turns (φ″ > 0), and with M′ · n, the motion of the
+    /// plane alone, where it lies beyond that line: the step then still moves the plane towards the point, by the
+    /// distance of the point from the plane over its speed, instead of away from it.
+    ///
+    /// Decision: Newton from the start the caller names, which every caller had for the plane of the edge before. A
+    /// point far beyond the band, in the sector of one cross section, may lie nearer to the centres at an end of the
+    /// data, beyond which the plane through it lies: the end face of a boss under a round of r = 55 that passes under
+    /// it lies in the sector of a cross section 66 from the end of the data nearest to it. Rejected: the nearest centre
+    /// as the start ([`BlendSurface::spine_foot`]), which found the plane beyond that end, so that the face lost under
+    /// the round lay in no sector, a bug of the check. Rejected: the exact Newton alone, whose step from a plane that
+    /// holds the point behind its line of turning points away from it: 80 along a piece of length 224, from its middle,
+    /// it did not converge for a point between an edge and its contact curve.
+    ///
+    /// Where the plane at an end of the reach lies within the linear resolution of the point, the point lies on the
+    /// cross section there up to the resolution beyond it, which Newton, held at that end, may not reach: where it
+    /// fails, that end is the answer (the one nearer to the start where both are).
+    ///
+    /// # Preconditions
+    /// `near_u` is finite.
+    ///
+    /// # Errors
+    /// [`SectionThroughError::Solve`] with [`SolveError::NotConverged`] where Newton does not converge or converges to
+    /// a plane that holds the point from its back (a point beyond the line about which the planes turn, e.g. near the
+    /// axis of a ring), and with [`SolveError::Beyond`] where Newton ends held on an end of the grown range, beyond
+    /// which the cross section lies; [`SectionThroughError::Ends`] with the reason where it ends held on an end of the
+    /// data inside the grown range with the point in front of the plane there (beyond it): the cross section, if there
+    /// is one, lies beyond the data.
+    ///
+    /// # Cost
+    /// A few evaluations of the first derivatives of the fit; on a failure two more at the ends.
+    pub fn section_through(&self, p: Vec3, near_u: f64) -> Result<f64, SectionThroughError> {
+        assert!(
+            near_u.is_finite(),
+            "a cross section is sought from a finite start, got {near_u}"
+        );
+        let q = self.placement.inverse().apply_point(p);
+        let (t0, t1) = self.range();
+        let (lo, hi) = (t0 - (t1 - t0), t1 + (t1 - t0));
+        // An open edge has data only over their range: an end of the data inside the grown range bounds the search
+        // with its reason. A closed edge repeats its data, and u lies next to `near_u`.
+        let (reach, limits) = if self.is_closed() {
+            let half = (t1 - t0) / 2.0;
+            ((near_u - half, near_u + half), [None, None])
+        } else {
+            let (d0, d1) = self.data_range();
+            let inside = |end: f64, bound: f64| {
+                compare_exact(
+                    end,
+                    bound,
+                    "an end of the data against the bound of the search, both as built",
+                ) != Ordering::Equal
+            };
+            let reach = (
+                larger_exact(
+                    d0,
+                    lo,
+                    "the lower end of the data or of the grown range, the later of which bounds",
+                ),
+                smaller_exact(
+                    d1,
+                    hi,
+                    "the upper end of the data or of the grown range, the earlier of which bounds",
+                ),
+            );
+            let limits = [
+                self.data.fits.ends[0].filter(|_| inside(reach.0, lo)),
+                self.data.fits.ends[1].filter(|_| inside(reach.1, hi)),
+            ];
+            (reach, limits)
+        };
+        // X × Y points against the motion of the ball on a circle (Y a quarter turn from X towards e × a, see the
+        // build), along it on a chord (X from the left to the right contact point, Y away from the centre of the ball).
+        let along_motion = if self.is_chord() { 1.0 } else { -1.0 };
+        // The plane at u: (g, (q − M) · n′, M′ · n, |n′|).
+        let plane = |u: f64| {
+            let [s, rate, ..] = self.shaped(u, 1);
+            let axis = s.x.cross(s.y) * along_motion;
+            let axis_rate = (rate.x.cross(s.y) + s.x.cross(rate.y)) * along_motion;
+            let length = axis.length();
+            let n = axis
+                .normalized()
+                .expect("the axes of a fitted cross section are not parallel: a circle has a radius, a chord a width");
+            let n_rate = (axis_rate - n * n.dot(axis_rate)) * (1.0 / length);
+            let d = q - s.centre;
+            (d.dot(n), d.dot(n_rate), rate.centre.dot(n), n_rate.length())
+        };
+        let forward = |u: f64| {
+            let (_, turned, advance, turn) = plane(u);
+            compare_with_tolerance(turned, advance, LINEAR_RESOLUTION * turn) == Comparison::Less
+        };
+        let start = clamp_exact(
+            near_u,
+            reach.0,
+            reach.1,
+            "the start of Newton into the range it searches, whose ends are the bounds of the search",
+        );
+        let solved = Newton::minimize(
+            |x: &[f64; 1]| {
+                let (g, turned, advance, turn) = plane(x[0]);
+                // φ″ = M′ · n − (q − M) · n′ in front of the line of turning, as `forward` decides it, the motion of
+                // the plane alone beyond it (see the documentation); the root is the same, only the steps towards it
+                // differ.
+                let slope = match compare_with_tolerance(turned, advance, LINEAR_RESOLUTION * turn) {
+                    Comparison::Less => advance - turned,
+                    Comparison::Within | Comparison::Greater => advance,
+                };
+                ([-g], [[slope]])
+            },
+            [start],
+            [reach.0],
+            [reach.1],
+            CORRECTOR_TARGET,
+        );
+        let error = match solved {
+            Ok([u]) if forward(u) => return Ok(u),
+            Ok(_) => SolveError::NotConverged,
+            Err(e) => e,
+        };
+        // Per end of the reach whether the point lies beyond its plane, away from the reach (Greater), on it within
+        // the linear resolution (Within), or on the side of the reach (Less).
+        let ends = [reach.0, reach.1];
+        let sides = [0, 1].map(|k| {
+            let (g, ..) = plane(ends[k]);
+            classify(if k == 1 { g } else { -g }, LINEAR_RESOLUTION)
+        });
+        if let Some(limit) = (0..2).find_map(|k| limits[k].filter(|_| sides[k] == Comparison::Greater)) {
+            return Err(SectionThroughError::Ends(limit));
+        }
+        (0..2)
+            .filter(|&k| sides[k] == Comparison::Within && forward(ends[k]))
+            .min_by(|&i, &j| {
+                compare_exact(
+                    (ends[i] - start).abs(),
+                    (ends[j] - start).abs(),
+                    "distances in the parameter from the same start to two ends; a tie keeps the lower end",
+                )
+            })
+            .map(|k| ends[k])
+            .ok_or(SectionThroughError::Solve(error))
     }
 
     /// The first knot of the fit in [u0, u1] at which the band between the contact points does not move forward
@@ -3377,6 +3550,40 @@ mod tests {
             fixtures::growing(),
             fixtures::hole_rim(),
         ])
+    }
+
+    #[test]
+    fn the_cross_section_through_a_point_of_the_surface_is_its_u() {
+        // Every point S(u, v) of the moving blends, also placed by a motion, lies in the plane of its cross section at
+        // u, whatever the start; along a closed edge u lies in the period about the start. Newton stops at a hundredth
+        // of the accuracy of the fit, and the cross sections move by about a millimetre or more per unit of u.
+        let tol = 1e-7;
+        for (b, us) in moving_blends() {
+            let placed = BlendSurface {
+                placement: motion(),
+                ..b.clone()
+            };
+            for s in [b, placed] {
+                for &u in &us {
+                    for v in [-1.0, 0.0, 0.7, 2.0] {
+                        let p = s.eval(u, v);
+                        for near in [u - 0.5, u + 0.5] {
+                            let section = s
+                                .section_through(p, near)
+                                .expect("a cross section through a point of it");
+                            assert!((section - u).abs() < tol, "({u}, {v}) from {near}: {section}");
+                        }
+                    }
+                }
+            }
+        }
+        let closed = crate::test_support::blend_fixtures::closed_rim();
+        let period = closed.definition.t1 - closed.definition.t0;
+        let p = closed.eval(1.0, 0.3);
+        for k in [-1.0, 0.0, 2.0] {
+            let section = closed.section_through(p, 1.2 + k * period).expect("a cross section");
+            assert!((section - (1.0 + k * period)).abs() < tol, "period {k}: {section}");
+        }
     }
 
     #[test]

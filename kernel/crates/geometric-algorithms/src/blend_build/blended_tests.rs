@@ -8,7 +8,9 @@ use pm_geometry::*;
 use pm_numerics::*;
 
 use crate::prelude::*;
-use pm_geometry::test_support::blend_fixtures::{R, chamfer, rim_of_a_bore, rod, section, support};
+use pm_geometry::test_support::blend_fixtures::{
+    R, box_parts, chamfer, circular, rim_of_a_bore, rim_parts, rod, round_and_hole, section, seeds, support,
+};
 use pm_geometry::test_support::{CHORD_RANGE_MARGIN, ON_AXIS, plane};
 
 /// [`Blended::beyond_section`] with the centre and the contact point of its cross section.
@@ -835,7 +837,8 @@ fn the_contact_points_of_the_procedural_blend_match_the_folded_one() {
         assert!((a.x - 0.25).abs() < 1e-12, "in the plane of the cross section");
     }
     // The cross section through a point, the special case of the folded blend against the general one, also
-    // beyond the edge (within the range grown by its length) and off the ball.
+    // beyond the edge (within the range grown by its length, to which the blend surface is extended) and off the ball.
+    let procedural = procedural.extended(-1.0, 2.0);
     for p in [
         Vec3::new(0.25, 1.0, -0.5),
         Vec3::new(-0.8, 5.0, 3.0),
@@ -1011,7 +1014,8 @@ fn the_tangent_of_a_blended_edge_runs_along_its_continuation_beyond_its_data_and
 #[test]
 fn the_cross_section_through_a_point_of_a_procedural_blend_along_an_arc_lies_in_its_radial_plane() {
     // The rim of a disc of radius 5 at the height 3 with its procedural blend: the cross section through a point
-    // lies in the half plane through the axis, at its angle about the axis.
+    // lies in the half plane through the axis, at its angle about the axis, the plane of the fit within the accuracy
+    // of the fit at the point 4 from the axis.
     let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
     let mantle = Surface::Cylinder(Cylinder::new(
         Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"),
@@ -1036,14 +1040,8 @@ fn the_cross_section_through_a_point_of_a_procedural_blend_along_an_arc_lies_in_
     for angle in [0.3, 1.2, 2.9] {
         let p = Vec3::new(4.0 * cos(angle), 4.0 * sin(angle), 2.5);
         let u = b.section_through(p, angle + 0.2).expect("Newton converges");
-        assert!((u - angle).abs() < 1e-9, "{angle}: {u}");
+        assert!((u - angle).abs() * 4.0 < FIT_ACCURACY, "{angle}: {u}");
     }
-    // From the far side of the circle Newton finds the farthest point of the edge, which is no foot.
-    let p = Vec3::new(4.0, 0.0, 2.5);
-    assert_eq!(
-        b.section_through(p, PI - 1e-3),
-        Err(SectionThroughError::Solve(SolveError::NotConverged))
-    );
 }
 
 /// The tolerance of a chord whose direction was not taken as an axis or a radial line: rounding.
@@ -1935,4 +1933,220 @@ fn a_folded_chord_scales_the_places_of_a_procedural_one_by_the_ratio_of_their_wi
     assert!((folded.place_scale_from(&procedural) - sqrt(2.0) / 2.0).abs() < 1e-12);
     let round = blend(BlendSection::Circular(Law::Constant(1.0)), true);
     assert_eq!(round.place_scale_from(&round), 1.0);
+}
+
+/// How far the cross section through a point of a blend surface may lie from the u the point was evaluated at: Newton
+/// stops at a hundredth of the accuracy of the fit, a length, and the cross sections of these blends move by about a
+/// millimetre or more per unit of u.
+const SECTION_THROUGH_U: f64 = 1e-7;
+
+/// The blend surface of `section` between `left` and `right` along `edge` over [t0, t1], started at the edge, as a
+/// blend.
+fn procedural(
+    left: (&Surface, NormalSide),
+    right: (&Surface, NormalSide),
+    section: Arc<BlendSection>,
+    edge: &Curve,
+    (t0, t1): (f64, f64),
+) -> Blended {
+    let start = BlendStart::Edge(seeds(left.0, right.0, edge, t0));
+    let surface = BlendSurface::new(
+        BlendSupport::Surface(left.0.clone(), left.1),
+        BlendSupport::Surface(right.0.clone(), right.1),
+        section,
+        edge.clone(),
+        t0,
+        t1,
+        start,
+    )
+    .expect("a cross section everywhere");
+    Blended::new(surface).expect("a cross section at the start")
+}
+
+/// Blend surfaces whose cross sections move in every way, with places u inside their ranges: along the edge of a box
+/// with a constant radius, a growing radius and a chamfer; along the rim of a cylinder; and along the rim of a hole in
+/// a round (both supports curved, the edge an intersection curve) with a constant radius and a chamfer.
+fn moving_blends() -> Vec<(&'static str, Blended, Vec<f64>)> {
+    let (front, top, edge) = box_parts();
+    let (mantle, rim_top, rim) = rim_parts();
+    let (round, hole, hole_rim) = round_and_hole();
+    let negative = NormalSide::Negative;
+    let growing = circular(Law::linear(vec![
+        Sample { at: 0.0, value: 1.0 },
+        Sample { at: 1.0, value: 3.0 },
+    ]));
+    let on_box = |section| procedural((&front, negative), (&top, negative), section, &edge, (0.0, 10.0));
+    let on_hole = |section| {
+        procedural(
+            (&round, negative),
+            (&hole, NormalSide::Positive),
+            section,
+            &hole_rim,
+            (0.0, 44.0),
+        )
+    };
+    let along_box = vec![1.0, 5.0, 9.0];
+    let along_hole = vec![3.0, 20.0, 41.0];
+    vec![
+        ("box, r = 2", on_box(section(2.0)), along_box.clone()),
+        ("box, r from 1 to 3", on_box(growing), along_box.clone()),
+        ("box, chamfer 1 and 2", on_box(chamfer(1.0, 2.0)), along_box),
+        (
+            "rim, r = 1",
+            procedural(
+                (&mantle, negative),
+                (&rim_top, negative),
+                section(1.0),
+                &rim,
+                (0.0, 2.0),
+            ),
+            vec![0.3, 1.0, 1.7],
+        ),
+        ("hole, r = 1", on_hole(section(1.0)), along_hole.clone()),
+        ("hole, chamfer 0.8", on_hole(chamfer(0.8, 0.8)), along_hole),
+    ]
+}
+
+#[test]
+fn the_cross_section_through_a_point_of_a_blend_surface_is_the_u_it_lies_at() {
+    // Every point of the cross curve at u, between the contact points and beyond them, and every point of the plane
+    // of that cross section off the surface gives u back. The plane of the edge at u holds the centre of the ball but
+    // not the circle where the ball does not move along the edge: the shoulder of the growing radius lay up to 0.23
+    // off in u, the band along the rim of the hole up to 0.09.
+    for (name, b, us) in moving_blends() {
+        let (vl, vr) = b.contact_places();
+        let (lo, hi) = b.section_range();
+        let beyond_band = (vr - vl) / 4.0;
+        let (t0, t1) = b.procedural().expect("a blend surface").range();
+        let middle = (t0 + t1) / 2.0;
+        for u in us {
+            let circle = b.procedural().expect("a blend surface").circle(u);
+            for v in [vl, (vl + vr) / 2.0, vr, vl - beyond_band, vr + beyond_band] {
+                assert!(lo <= v && v <= hi, "{name}: the place {v} lies on the cross section");
+                let s = b.on_surface(u, v);
+                let p = b.surface.eval(s.x, s.y);
+                // From beside u and from the middle of the edge, as the operation asks for a piece.
+                for near in [u + 0.3, middle] {
+                    let section = b
+                        .section_through(p, near)
+                        .expect("a cross section through a point of the blend");
+                    assert!(
+                        (section - u).abs() < SECTION_THROUGH_U,
+                        "{name}: the point at ({u}, {v}) lies on the cross section at {section}, from {near}"
+                    );
+                }
+                // Points of the plane off the surface: outwards from the centre of the circle, and along its axis Y.
+                for off in [p + (p - circle.centre) * 0.5, p + circle.y * 0.5] {
+                    let section = b
+                        .section_through(off, u - 0.3)
+                        .expect("a cross section through a point of its plane");
+                    assert!(
+                        (section - u).abs() < SECTION_THROUGH_U,
+                        "{name}: a point of the plane at {u} beside ({u}, {v}) lies on the cross section at {section}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_ball_through_its_centre_is_the_cross_section_through_it_for_a_constant_radius_only() {
+    // The centre of the ball at u lies in the plane of the edge at u, which the ball is found by; for a constant
+    // radius it is also the centre of the circle of the cross section, whose plane holds it, within the accuracy of
+    // the fit. The circle of a growing radius lies off the centre of its ball along the motion of the ball, by
+    // r · r′ / |B′|, and the cross section through the centre lies at another u.
+    for (name, b, us) in moving_blends() {
+        for u in us {
+            let centre = b.centre_at(u);
+            let ball = b
+                .ball_through(centre, u + 0.3)
+                .expect("the foot of the centre on the edge");
+            assert!(
+                (ball - u).abs() < SECTION_THROUGH_U,
+                "{name}: the ball at {u} lies at {ball}"
+            );
+            let section = b
+                .section_through(centre, u + 0.3)
+                .expect("a cross section through the centre");
+            let along = b.procedural().expect("a blend surface").circle(u);
+            if name == "box, r from 1 to 3" {
+                // B(u) = (u, r, 10 − r) with r = 1 + u / 5: B′ = (1, r′, −r′), r′ = 1 / 5, along the unit a. The
+                // circle lies r · r′ / |B′| behind the centre, towards the smaller balls, in the plane across a. The
+                // plane at w holds B(u) where (B(u) − B(w)) · a = −r(w) · r′ / |B′|, so w − u = r · r′ / (|B′|² − r′²).
+                let (r, rate) = (1.0 + u / 5.0, 0.2);
+                let speed_squared = 1.0 + 2.0 * rate * rate;
+                assert!(
+                    (centre.dist(along.centre) - r * rate / sqrt(speed_squared)).abs() < 1e-6,
+                    "{name}: the circle lies off the centre at {u}"
+                );
+                assert!(
+                    (section - u - r * rate / (speed_squared - rate * rate)).abs() < 1e-6,
+                    "{name}: the cross section through the centre at {u} lies at {section}"
+                );
+            } else {
+                assert!(
+                    (section - u).abs() < 1e-5,
+                    "{name}: the cross section through the centre at {u} lies at {section}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cross_section_through_a_point_beyond_the_data_of_a_blend_surface_ends_with_them() {
+    // The round of radius 2 of the edge of a box over [0, 10] has data over its edge alone: the plane through a point
+    // at x = 12 lies beyond them, and the surface holds no cross section there until it is extended, as far as the
+    // range grown by the length of the edge, [−10, 20]. A point at x = 25 lies beyond that range.
+    let (front, top, edge) = box_parts();
+    let negative = NormalSide::Negative;
+    let b = procedural((&front, negative), (&top, negative), section(2.0), &edge, (0.0, 10.0));
+    let p = |x: f64| Vec3::new(x, 1.0, 9.0);
+    assert_eq!(
+        b.section_through(p(12.0), 5.0),
+        Err(SectionThroughError::Ends(DomainLimit::EndOfData))
+    );
+    let wider = b.extended(-10.0, 30.0);
+    let u = wider
+        .section_through(p(12.0), 5.0)
+        .expect("a cross section on the extension");
+    assert!((u - 12.0).abs() < SECTION_THROUGH_U, "{u}");
+    assert_eq!(
+        wider.section_through(p(25.0), 5.0),
+        Err(SectionThroughError::Solve(SolveError::Beyond))
+    );
+    // Up to the linear resolution beyond the end of the data the point lies on the cross section at the end, which
+    // Newton held there does not reach by its target.
+    let (_, end) = b.procedural().expect("a blend surface").data_range();
+    for share in [2.25e-3, 0.5, 0.9] {
+        assert_eq!(
+            b.section_through(p(end + share * LINEAR_RESOLUTION), 5.0),
+            Ok(end),
+            "{share} of the resolution beyond the end"
+        );
+    }
+}
+
+#[test]
+fn the_cross_section_through_a_point_holds_it_in_front_of_its_plane_only() {
+    // The procedural round of radius 1 of the rim of a disc of radius 5, extended half a turn beyond both ends: its
+    // planes turn about the axis, and the centres of its balls run on the circle of radius 4 at the height 2. A point
+    // at the angle 0.3 lies in the plane at 0.3 + π too, behind the axis, where that plane holds the cross section of
+    // the other side: from a start beside it Newton finds that plane, and the point has no cross section there. A point
+    // on the axis lies in every plane, on the line about which they turn, and in front of none.
+    let (mantle, top, rim) = rim_parts();
+    let negative = NormalSide::Negative;
+    let b = procedural((&mantle, negative), (&top, negative), section(1.0), &rim, (0.0, PI)).extended(-PI, 2.0 * PI);
+    let p = Vec3::new(4.0 * cos(0.3), 4.0 * sin(0.3), 2.5);
+    let u = b.section_through(p, 0.2).expect("the cross section in front");
+    assert!((u - 0.3).abs() < SECTION_THROUGH_U, "{u}");
+    assert_eq!(
+        b.section_through(p, 0.3 + PI - 1e-3),
+        Err(SectionThroughError::Solve(SolveError::NotConverged))
+    );
+    assert_eq!(
+        b.section_through(Vec3::new(0.0, 0.0, 2.5), 0.3),
+        Err(SectionThroughError::Solve(SolveError::NotConverged))
+    );
 }

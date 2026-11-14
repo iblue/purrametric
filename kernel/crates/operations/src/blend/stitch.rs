@@ -3296,7 +3296,8 @@ fn touch_only_at_a_run_out(
 ///
 /// # Cost
 /// Per pair of joints the map of the parameters of two circles: one projection and five evaluations; a blend surface
-/// one evaluation of its fit per joint. Per joint and the other piece a cross section through its centre.
+/// one evaluation of its fit per joint. Per joint and the other piece the place of its ball along that piece
+/// ([`pm_geometry::Blended::ball_through`]).
 fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<IntersectionBranch> {
     let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
     // The ends of a piece at a joint with the range of the circle there, half a turn on each side of its band.
@@ -3311,7 +3312,7 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             .map(|(_, u)| (u, (middle - PI, middle + PI)))
             .collect()
     };
-    // The cross sections of a piece through the centres of the balls at the joints of the other, where it holds them.
+    // The cross sections of a piece at the balls of the joints of the other, where it holds them.
     let through = |piece: &TracedPiece, other: &[(f64, (f64, f64))], beside: &TracedPiece| -> Vec<(f64, (f64, f64))> {
         let (v0, v1) = piece.blended.contact_places();
         let middle = (v0 + v1) / 2.0;
@@ -3320,7 +3321,7 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             .iter()
             .filter_map(|&(u, _)| {
                 let centre = beside.blended.centre_at(u);
-                let at = piece.blended.section_through(centre, (r0 + r1) / 2.0).ok()?;
+                let at = piece.blended.ball_through(centre, (r0 + r1) / 2.0).ok()?;
                 let holds = (piece.is_ring() || inside(r0, r1, at))
                     && piece.blended.centre_at(at).coincides(centre, LINEAR_RESOLUTION);
                 holds.then_some((at, (middle - PI, middle + PI)))

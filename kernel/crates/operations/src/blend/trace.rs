@@ -1757,7 +1757,8 @@ impl InheritedCorner {
 /// is a corner (B5): three or more chains of one convexity end there, every sharp edge at it is blended, and the
 /// options do not ask for mitres. Also includes two earlier rounds of the same section when the final edge
 /// completes their corner ([`inherited_corner`]). With per end of `here` the parameter u of its blend at which it ends:
-/// its cross section through the centre ([`Blended::section_through`]). None if the vertex is no corner; chains of
+/// its ball with that centre ([`Blended::ball_through`]), whose cross section runs through it. None if the vertex is
+/// no corner; chains of
 /// different convexity never end at a vertex of one round (phase A puts them into two).
 ///
 /// The centre is the point at the radius from all faces at the vertex: from three of them by Newton over their
@@ -1769,11 +1770,11 @@ impl InheritedCorner {
 /// # Errors
 /// [`BlendUnsupported::Vertex`] where no sphere fits, which needs the setback patch: the chains have different radii
 /// or one that is not constant, the faces at the vertex are fewer than three, Newton does not converge, another face
-/// lies off the radius, or the centre is no centre of a blend at its cross section through it;
+/// lies off the radius, or the centre is no centre of a ball of a blend;
 /// [`BlendError::CornerFailed`] where a blend would end beyond the far end of its edge or before the vertex.
 ///
 /// # Cost
-/// One Newton of three unknowns, one distance per further face, and per end the cross section through the centre.
+/// One Newton of three unknowns, one distance per further face, and per end the place of the ball with the centre.
 fn sphere_corner(
     world: &World,
     v: VertexId,
@@ -1856,7 +1857,7 @@ fn sphere_corner(
     for &(i, k) in here {
         let blended = &blends[i].blended;
         let u = blended
-            .section_through(centre, end_of((i, k)))
+            .ball_through(centre, end_of((i, k)))
             .map_err(|_| unsupported())?;
         if !blended.centre_at(u).coincides(centre, LINEAR_RESOLUTION) {
             return Err(unsupported());
@@ -2323,7 +2324,8 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
 /// The ball that stands still over the edges `run`, in one chain, on earlier rounds of its radius, at the ends `here`
 /// (piece, end) of the blends joined to the run: its centre is where the path of the centre of a blend meets the path
 /// of the ball of a round ([`where_paths_meet`]). With per end of `here` the parameter u of its blend at which it ends:
-/// its cross section through the centre, before or beyond the vertex of its edge. None where no such point exists, it
+/// its ball with that centre ([`Blended::ball_through`]), before or beyond the vertex of its edge. None where no such
+/// point exists, it
 /// is no centre of every blend, or nothing at an end of the run closes the sphere: the failure of the edge stands then.
 ///
 /// The sphere touches each round along a cross circle, and the supports of the blends in a point each. Its boundary:
@@ -2345,7 +2347,7 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
 /// the round could not be read on 5, the sharp ends not be found on 2, and the rebuild failed on 1.
 ///
 /// # Cost
-/// One intersection of two curves; O(edges at the ends of the run); per end of `here` the cross section through the
+/// One intersection of two curves; O(edges at the ends of the run); per end of `here` the place of the ball with the
 /// centre; [`CORNER_RIM_PARTS`] points per cross curve and two times that per round for the frame of the sphere.
 fn standing_corner(
     world: &World,
@@ -2425,7 +2427,7 @@ fn standing_corner(
     let mut at = Vec::with_capacity(here.len());
     for &(i, k) in here {
         let blended = &blends[i].blended;
-        let u = blended.section_through(centre, end_of((i, k))).ok()?;
+        let u = blended.ball_through(centre, end_of((i, k))).ok()?;
         if !blended.centre_at(u).coincides(centre, LINEAR_RESOLUTION) {
             return None;
         }
