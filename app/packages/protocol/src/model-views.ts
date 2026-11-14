@@ -8,7 +8,9 @@
 // Nothing else copies a mesh.
 import type {
   BodyView,
+  BoundsView,
   FaceMesh,
+  LookView,
   MeshEdge,
   ModelView,
   NameId,
@@ -30,6 +32,13 @@ export interface ComposedView {
   readonly planes: readonly Revived<PlaneDisplay>[];
   /** The cosmetic threads on the faces of the view, by the features that made them in the order of regeneration. */
   readonly threads: readonly Revived<ThreadView>[];
+  /**
+   * The look of every face that has one, by the face's name; a face without one shows the default. The kernel has
+   * decided the precedence of the looks of face, feature and part.
+   */
+  readonly looks: ReadonlyMap<NameId, Revived<LookView>>;
+  /** A box along the world axes that holds every body, conservative; none without a body. */
+  readonly bounds: Revived<BoundsView> | null;
 }
 
 /** The views of all kinds. */
@@ -39,7 +48,15 @@ export type ModelViews = Readonly<Record<ViewKind, ComposedView>>;
 export const VIEW_KINDS: readonly ViewKind[] = ['Main', 'Preview', 'Base', 'Reference'];
 
 /** A view with nothing in it. */
-export const EMPTY_VIEW: ComposedView = { bodies: [], faces: new Map(), sketches: [], planes: [], threads: [] };
+export const EMPTY_VIEW: ComposedView = {
+  bodies: [],
+  faces: new Map(),
+  sketches: [],
+  planes: [],
+  threads: [],
+  looks: new Map(),
+  bounds: null,
+};
 
 /** The views before the kernel sent any. */
 export const EMPTY_VIEWS: ModelViews = {
@@ -52,13 +69,15 @@ export const EMPTY_VIEWS: ModelViews = {
 /**
  * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds
  * copies of the changed ones or replaces them by those (a replaced face keeps its place in the order), and takes
- * bodies, sketches, construction planes and threads as they are (the kernel always sends them complete).
+ * bodies, sketches, construction planes, threads, looks and bounds as they are (the kernel always sends them complete).
+ * The looks of the faces are resolved from their places in the change's table of looks.
  *
  * # Preconditions
- * `change` refers to the view the kernel sent last for its kind, which `view` is.
+ * `change` refers to the view the kernel sent last for its kind, which `view` is; every look of a face is a place in
+ * the change's looks.
  *
  * # Cost
- * O(faces of the view) for the copy of the map, plus O(size of the changed meshes) for their copies.
+ * O(faces of the view) for the copy of the map and the looks, plus O(size of the changed meshes) for their copies.
  */
 export function composeView(view: ComposedView, change: Revived<ModelView>): ComposedView {
   const faces = new Map(change.reset ? [] : view.faces);
@@ -68,7 +87,23 @@ export function composeView(view: ComposedView, change: Revived<ModelView>): Com
   for (const mesh of change.faces) {
     faces.set(mesh.face, copiedMesh(mesh));
   }
-  return { bodies: change.bodies, faces, sketches: change.sketches, planes: change.planes, threads: change.threads };
+  const looks = new Map<NameId, Revived<LookView>>();
+  for (const { face, look } of change.faceLooks) {
+    const shown = change.looks[look];
+    if (shown === undefined) {
+      throw new Error(`the look ${look} of face ${face} is no place among the ${change.looks.length} looks sent`);
+    }
+    looks.set(face, shown);
+  }
+  return {
+    bodies: change.bodies,
+    faces,
+    sketches: change.sketches,
+    planes: change.planes,
+    threads: change.threads,
+    looks,
+    bounds: change.bounds,
+  };
 }
 
 /** The changes of the views a reply carries, in their order; none for a reply without views. */

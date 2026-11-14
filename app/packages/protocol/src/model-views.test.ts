@@ -68,6 +68,42 @@ describe('composeView', () => {
     expect(next.planes).toEqual([]);
   });
 
+  it('resolves the look of every face from the table of looks, and takes the bounds as they are', () => {
+    const plain = {
+      color: null,
+      roughness: null,
+      layer: null,
+      buildDirection: null,
+      axis: null,
+      toolDiameter: null,
+      scale: null,
+    };
+    const gold = { material: 'gold', ...plain };
+    const wood = { material: 'wood', ...plain };
+    const bounds = { min: [0, 0, 0], max: [1, 2, 3] } as const;
+    const view = composeView(
+      EMPTY_VIEW,
+      change({
+        faces: [mesh(1, 9), mesh(2, 9), mesh(3, 9)],
+        looks: [gold, wood],
+        faceLooks: [
+          { face: 1, look: 1 },
+          { face: 3, look: 0 },
+        ],
+        bounds,
+      }),
+    );
+    expect([...view.looks]).toEqual([
+      [1, wood],
+      [3, gold],
+    ]);
+    expect(view.bounds).toBe(bounds);
+    expect(composeView(view, change({})).looks.size).toBe(0);
+    expect(() => composeView(EMPTY_VIEW, change({ looks: [gold], faceLooks: [{ face: 1, look: 1 }] }))).toThrow(
+      'the look 1 of face 1 is no place among the 1 looks sent',
+    );
+  });
+
   it('copies the meshes, so that they hold nothing of the received envelope', () => {
     const received = mesh(1, 9);
     const kept = composeView(EMPTY_VIEW, change({ faces: [received] })).faces.get(1);

@@ -267,11 +267,6 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
-  setLooks(looks: ReadonlyMap<NameId, Look>): void {
-    this.scene.setLooks(looks);
-    this.requestRender();
-  }
-
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
     this.scene.previewLooks(looks);
     this.requestRender();

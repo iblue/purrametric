@@ -232,7 +232,7 @@ export type LookAxisKind = 'brush' | 'tool' | 'turn' | 'grain' | 'veins';
  * A look as the kernel stores it: a key of the library and the settings the user chose, each none for the library's
  * default; the colour is linear RGB. Settings a look does not take are ignored; an unknown material is shown as paint.
  */
-export type Look = LookView;
+export type Look = Revived<LookView>;
 
 export type { BuildDirection, LookAxis };
 
@@ -406,7 +406,14 @@ export interface OverlayContext {
 export interface Viewer {
   /**
    * Shows the model views as the store composed them from the kernel's changes. A face whose mesh is the one shown
-   * keeps what the viewer derived from it; the same views again change nothing.
+   * keeps what the viewer derived from it; the same views again change nothing. Faces are shown in the looks of the
+   * views, as the kernel resolved the part's appearance; faces without one keep the default look of their body
+   * (`DEFAULT_SOLID_LOOK`, `DEFAULT_SHEET_LOOK`). Looks whose shading is still being compiled are shown without their
+   * pattern until it is ready.
+   *
+   * # Cost
+   * O(f) for f faces whose meshes changed; when the looks changed, O(f + l) for f faces with a look and l distinct
+   * looks, and the slot states of the views are written anew.
    */
   setModelViews(views: ModelViews): void;
   /** Chooses the view that is drawn shaded and picked; the main view until chosen. */
@@ -436,16 +443,7 @@ export interface Viewer {
   /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
   setEmphasis(sets: readonly EmphasisSet[]): void;
   /**
-   * Shows faces in looks, by face name, as the kernel resolved the part's appearance; faces not named keep the default
-   * look of their body (`DEFAULT_SOLID_LOOK`, `DEFAULT_SHEET_LOOK`). Looks whose shading is still being compiled are
-   * shown without their pattern until it is ready. None until set.
-   *
-   * # Cost
-   * O(f + l) for f faces named and l distinct looks; the slot states of the views are written anew.
-   */
-  setLooks(looks: ReadonlyMap<NameId, Look>): void;
-  /**
-   * Shows faces in other looks than those of `setLooks` while a dialog of the appearance is open, without the kernel:
+   * Shows faces in other looks than those of the model views while a dialog of the appearance is open, without the kernel:
    * the faces named here take these looks; none ends the preview.
    */
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void;

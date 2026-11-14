@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { linearOfPacked } from '../render/materials';
 import { look } from '../testing/looks';
 
-import { composeView, type FaceMesh, type Revived, type ThreadView } from '@purrametric/protocol';
+import { composeView, EMPTY_VIEW, type FaceMesh, type Revived, type ThreadView } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
 import { element, ViewerBug } from '../bug';
@@ -413,7 +413,7 @@ describe('Scene', () => {
     const gold = look('gold');
     const red = look('plasticGlossy', { color: linearOfPacked(0xff0000) });
     const revision = scene.lookRevision;
-    scene.setLooks(new Map([[10, gold]]));
+    scene.setModelViews(modelViews({ Main: { ...EMPTY_VIEW, looks: new Map([[10, gold]]) } }));
     expect(scene.lookRevision).toBeGreaterThan(revision);
     expect(scene.lookOf(10)).toBe(gold);
     expect(scene.lookOf(11)).toBeUndefined();
@@ -428,6 +428,26 @@ describe('Scene', () => {
     expect(scene.lookRowOf(10, false)).toBe(scene.lookTable().rowOf(red));
     scene.previewLooks(null);
     expect(scene.lookOf(10)).toBe(gold);
+    // The same looks again change nothing; the main view's look counts over another view's.
+    const main = { ...EMPTY_VIEW, looks: new Map([[10, gold]]) };
+    scene.setModelViews(modelViews({ Main: main }));
+    const unchanged = scene.lookRevision;
+    scene.setModelViews(modelViews({ Main: main }));
+    expect(scene.lookRevision).toBe(unchanged);
+    scene.setModelViews(
+      modelViews({
+        Main: main,
+        Preview: {
+          ...EMPTY_VIEW,
+          looks: new Map([
+            [10, red],
+            [12, red],
+          ]),
+        },
+      }),
+    );
+    expect(scene.lookOf(10)).toBe(gold);
+    expect(scene.lookOf(12)).toBe(red);
   });
 
   it('holds the marks of the analyses and reaches over them in depth', () => {

@@ -28,6 +28,9 @@ import { LookTable } from '../render/looks';
 import type { LookRowOf } from './view-geometry';
 import { defaultLookRow } from './view-geometry';
 
+/** The views whose looks the faces take, the main view last, so that its look counts where views differ. */
+const LOOK_PRECEDENCE: readonly ViewKind[] = ['Reference', 'Base', 'Preview', 'Main'];
+
 /** What a hidden model shows: an empty view, assembled once. */
 const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
 
@@ -74,6 +77,8 @@ export class Scene {
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
   private looks: ReadonlyMap<NameId, Look> = new Map();
+  /** The looks of the views as last taken, in the order of `LOOK_PRECEDENCE`. */
+  private viewLooks: readonly ReadonlyMap<NameId, Look>[] = [];
   private lookPreview: ReadonlyMap<NameId, Look> | null = null;
   private lookRevisionNumber = 0;
   private lookTableCache: LookTable | null = null;
@@ -87,6 +92,7 @@ export class Scene {
   setModelViews(views: ModelViews): void {
     const preview = this.views.get('Preview').revision;
     this.views.set(views);
+    this.takeLooks(views);
     // The planes among the ghost come from the preview view.
     if (preview !== this.views.get('Preview').revision && this.ghost.length > 0) this.planeRevisionNumber++;
   }
@@ -220,9 +226,25 @@ export class Scene {
     return this.emphasisRevisionNumber;
   }
 
-  /** Shows faces in looks, by name; see `Viewer.setLooks`. */
-  setLooks(looks: ReadonlyMap<NameId, Look>): void {
-    this.looks = looks;
+  /**
+   * Takes the looks of the faces from the views, if any view's looks changed. A face is one name in every view it is
+   * in, and its look the same there, as the kernel decides it for the part; where views still differ (an answer of
+   * one view not yet followed by the other), the main view's look counts.
+   */
+  private takeLooks(views: ModelViews): void {
+    const shown = LOOK_PRECEDENCE.map((kind) => views[kind].looks);
+    if (shown.every((looks, i) => looks === this.viewLooks[i])) {
+      return;
+    }
+    this.viewLooks = shown;
+    // Later maps win: the main view's last.
+    const merged = new Map<NameId, Look>();
+    for (const looks of shown) {
+      for (const [face, look] of looks) {
+        merged.set(face, look);
+      }
+    }
+    this.looks = merged;
     this.lookTableCache = null;
     this.lookRevisionNumber++;
   }
@@ -239,13 +261,13 @@ export class Scene {
     return this.lookRevisionNumber;
   }
 
-  /** The look a face is shown in, the preview's before the set one, or none for its body's default look. */
+  /** The look a face is shown in, the previewed before that of the views, or none for its body's default look. */
   lookOf(face: NameId): Look | undefined {
     return this.lookPreview?.get(face) ?? this.looks.get(face);
   }
 
   /**
-   * The table of the looks shown: the defaults and every look set or previewed.
+   * The table of the looks shown: the defaults and every look of the views or previewed.
    *
    * # Cost
    * O(1) until the looks change, else O(l) for l looks named (see `LookTable`).

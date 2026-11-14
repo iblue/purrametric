@@ -428,11 +428,6 @@ export class ViewerDouble implements Viewer {
   setSection(section: Section | null): void {
     this.section = section;
   }
-  /** The looks of the faces, as the last call of `setLooks` left them. */
-  looks: ReadonlyMap<number, Look> = new Map();
-  setLooks(looks: ReadonlyMap<number, Look>): void {
-    this.looks = looks;
-  }
   /** The looks previewed, as the last call of `previewLooks` left them. */
   lookPreview: ReadonlyMap<number, Look> | null = null;
   previewLooks(looks: ReadonlyMap<number, Look> | null): void {
