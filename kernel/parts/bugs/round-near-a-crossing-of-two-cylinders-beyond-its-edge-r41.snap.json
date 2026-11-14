@@ -297,10 +297,10 @@
         "NewtonSolves": 4,
         "NewtonSteps": 12,
         "Projections": 1212,
-        "QuadratureIntervals": 5912,
+        "QuadratureIntervals": 5516,
         "RootSteps": 4390,
         "SubdivisionPairs": 334,
-        "SurfaceEvaluations": 35283,
+        "SurfaceEvaluations": 34987,
         "SurfaceIntersections": 49
       }
     }

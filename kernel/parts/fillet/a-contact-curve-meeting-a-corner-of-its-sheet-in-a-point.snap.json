@@ -110,21 +110,21 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 438,
-        "CurveEvaluations": 18407,
-        "CurveSurfaceIntersections": 462,
+        "Classifications": 437,
+        "CurveEvaluations": 18399,
+        "CurveSurfaceIntersections": 458,
         "Fits": 3,
-        "IsolationParts": 26070,
+        "IsolationParts": 25748,
         "LeafCopies": 151,
         "MarchingSteps": 172,
         "NewtonSolves": 1234,
         "NewtonSteps": 1587,
-        "Projections": 2349,
+        "Projections": 2347,
         "QuadratureIntervals": 337,
-        "RootSteps": 1182,
+        "RootSteps": 1178,
         "SubdivisionPairs": 30,
-        "SurfaceEvaluations": 19114,
-        "SurfaceIntersections": 75
+        "SurfaceEvaluations": 19103,
+        "SurfaceIntersections": 74
       }
     }
   ]

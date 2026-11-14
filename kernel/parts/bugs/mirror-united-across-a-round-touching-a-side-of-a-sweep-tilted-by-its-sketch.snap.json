@@ -563,7 +563,7 @@
         "LeafCopies": 88,
         "Projections": 592,
         "RootSteps": 56,
-        "SurfaceEvaluations": 3436,
+        "SurfaceEvaluations": 3420,
         "SurfaceIntersections": 16
       }
     },
@@ -572,15 +572,15 @@
       "counters": {
         "Classifications": 100,
         "CurveEvaluations": 9356,
-        "CurveSurfaceIntersections": 124,
+        "CurveSurfaceIntersections": 104,
         "IsolationParts": 1456,
         "LeafCopies": 129,
         "NewtonSolves": 172,
         "NewtonSteps": 144,
         "Projections": 932,
         "RootSteps": 72,
-        "SurfaceEvaluations": 7200,
-        "SurfaceIntersections": 20
+        "SurfaceEvaluations": 7152,
+        "SurfaceIntersections": 16
       }
     },
     {

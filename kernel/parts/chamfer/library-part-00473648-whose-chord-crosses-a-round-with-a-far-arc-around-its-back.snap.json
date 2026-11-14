@@ -99,7 +99,7 @@
         "LeafCopies": 25,
         "Projections": 312,
         "RootSteps": 32,
-        "SurfaceEvaluations": 2148,
+        "SurfaceEvaluations": 2132,
         "SurfaceIntersections": 12
       }
     },
@@ -167,17 +167,17 @@
     {
       "feature": "Chamfer 2",
       "counters": {
-        "Classifications": 99,
-        "CurveEvaluations": 9324,
+        "Classifications": 97,
+        "CurveEvaluations": 9312,
         "CurveSurfaceIntersections": 315,
         "IsolationParts": 1602,
         "LeafCopies": 45,
         "NewtonSolves": 198,
         "NewtonSteps": 158,
-        "Projections": 822,
+        "Projections": 820,
         "QuadratureIntervals": 12,
         "RootSteps": 90,
-        "SurfaceEvaluations": 5487,
+        "SurfaceEvaluations": 5461,
         "SurfaceIntersections": 44
       }
     }

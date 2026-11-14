@@ -133,21 +133,21 @@
       "counters": {
         "BandParts": 1,
         "BlendSections": 266,
-        "Classifications": 55,
-        "CurveEvaluations": 34762,
+        "Classifications": 54,
+        "CurveEvaluations": 30257,
         "CurveSurfaceIntersections": 53,
         "Fits": 13,
         "IsolationParts": 1367,
         "LeafCopies": 27,
         "MarchingSteps": 200,
-        "NewtonSolves": 1434,
-        "NewtonSteps": 1569,
+        "NewtonSolves": 1187,
+        "NewtonSteps": 1398,
         "NotConverged": 25,
-        "Projections": 4254,
+        "Projections": 3840,
         "QuadratureIntervals": 1964,
-        "RootSteps": 685,
+        "RootSteps": 452,
         "SubdivisionPairs": 960,
-        "SurfaceEvaluations": 47043,
+        "SurfaceEvaluations": 46970,
         "SurfaceIntersections": 9
       }
     }

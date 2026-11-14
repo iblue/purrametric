@@ -517,15 +517,15 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // (below).
     //
     // Decision: the trial on a copy (a clone of a world is O(1); its imprint takes IDs of the family of the world,
-    // since an ID is never assigned twice, so the pieces of C4 get later IDs), not the imprint of C4 moved before the
-    // cuts. The cuts are asked of the faces of the body as they are, a support whole; split into its pieces, the hints,
-    // the ranges and the judgment of every cut of a support would change with it. Rejected: the neighbours of the
-    // supports of the piece across an edge, the former rule of the search: of the 14,700 intersections of a piece with
-    // a face in the part tests, 9,600 were of such neighbours that grow nowhere, 3.4 s of the 5 s of these
-    // intersections, with the slowest of the kernel among them (233 ms of a round with a guided loft whose surface it
-    // continued far beside the face), and every branch beside the face was dropped later; and faces that grow beside
-    // the support of another piece were not searched beyond themselves at all. The faces on the surface of a support at
-    // another place of it ([`at_other_places`]) are no exception either: they grow where they border a strip.
+    // since an ID is never assigned twice, so the pieces of C4 get later IDs: only their numbers shift, no ID enters a
+    // name or a result, and the trial alone before the former search changed no snapshot but its counters), not the
+    // imprint of C4 moved before the cuts. The cuts are asked of the faces of the body as they are, a support whole;
+    // split into its pieces, the hints, the ranges and the judgment of every cut of a support would change with it.
+    // Rejected: every neighbour of a support of the piece across an edge within the reach, the former rule: of the
+    // 14,700 intersections of a piece with a face in the part tests, 9,600 were of such neighbours that grow nowhere,
+    // 3.4 s of the 5 s of these intersections, with the slowest of the kernel among them (233 ms of a round with a
+    // guided loft whose surface it continued far beside the face), and every branch beside the face was dropped later.
+    // The neighbours stay the place of the search beyond a face (below), the faces that grow among them its reach.
     //
     // Decision: where the trial closes no ring on a support, every face beside a support may grow. A contact curve
     // may end at a corner of the sheet that lies at a vertex of the support only within the tolerances, joined to it
@@ -633,23 +633,38 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 continue;
             }
             let face = world.face(f);
-            // Only a face that may grow up to the sheet (`may_grow`) is searched within the reach of the piece.
-            // Every other face is cut where it is, within the tolerances of both (each at most `MAX_LOCAL_TOL`), and
-            // not at all where its box misses the box of the band. A cut that meets such a face is kept whole, also
-            // where it runs on beyond the face ([`lies_beyond_its_face`]): where a branch of that narrow search meets
-            // the face and leaves the range of the search ([`leaves_its_range`]), the face is searched again within
-            // the reach, and its branches there are those of the search within the reach.
+            // A face is searched beyond itself only beside the piece: across an edge from a support of the piece (the
+            // wall beyond the end of a chain, the rib a round rolls onto), or on the surface of a support at another
+            // place of it. Such a face that may grow up to the sheet (`may_grow`) is searched within the reach of the
+            // piece. Every other face is cut where it is, within the tolerances of both (each at most
+            // `MAX_LOCAL_TOL`), and not at all where its box misses the box of the band. A cut that meets a face beside
+            // the piece is kept whole, also where it runs on beyond the face ([`lies_beyond_its_face`]): where a
+            // branch of the narrow search of such a face meets it and leaves the range of the search
+            // ([`leaves_its_range`]), the face is searched again within the reach.
             //
-            // Decision: a cut of a face that does not grow searched whole, not cut off at the rim of the narrow
-            // search. The cut of the round of one side of a pentagon with a slight kink with the plane of the next
-            // side runs on beyond that side across the edge between them, up to the rim of the piece, and splits the
-            // piece there; cut off at the rim of the narrow search it ended in the air, and two edges of the result
-            // were missing (bug of the rounds of a pentagon with a slight kink, r = 6; seven more part tests changed
-            // their result the same way, chamfers among them). Rejected: the narrow search alone for every face that
-            // does not grow; and dropping the parts of a cut beyond such a face that meet it only at an end, which
-            // changed the results of the same tests: those parts bound the piece where the face beyond them is a
-            // support, which the piece only touches.
-            let grows = may_grow.contains(&f);
+            // Decision: beside the piece, from the topology at the piece. A face grows up to the sheet over a strip,
+            // a piece of a support of the piece whose sheet it reaches, so it borders that support; and away from the
+            // supports every edge of a face that the piece crosses is pierced, its cut ends there, and the face beyond
+            // bounds the piece with a cut of its own. Rejected: every face that may grow, for every piece, and the
+            // search again for every face: the same results in the part tests, but 0.65 s more over them, a round
+            // with a guided loft searched again at six faces beside it for branches that became no cut (97 → 182 ms,
+            // report 021225 at r = 49), and a call of 257 ms of a round with a face that grows beside another piece
+            // (report 224052).
+            //
+            // Decision: a cut of a face beside the piece searched whole, not cut off at the rim of the narrow search.
+            // The cut of the round of one side of a pentagon with a slight kink with the plane of the next side runs
+            // on beyond that side across the edge between them, up to the rim of the piece, and splits the piece
+            // there; cut off at the rim of the narrow search it ended in the air, and two edges of the result were
+            // missing (bug of the rounds of a pentagon with a slight kink, r = 6; seven more part tests changed their
+            // result the same way, chamfers among them). Rejected: the narrow search alone for every face that does
+            // not grow; and dropping the parts of a cut beyond such a face that meet it only at an end, which changed
+            // the results of the same tests: those parts bound the piece where the face beyond them is a support,
+            // which the piece only touches.
+            let beside = at_other_places.contains(&f)
+                || face
+                    .lanes()
+                    .any(|l| l.edge().lanes().any(|o| piece.supports.contains(&o.face().id())));
+            let grows = beside && may_grow.contains(&f);
             let near = if grows {
                 space
             } else {
@@ -773,6 +788,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     .intersect(face.surface(), &search, &hints, tol)
                     .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
                 if within_reach
+                    || !beside
                     || !leaves_its_range(face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
                 {
                     break (x, through);

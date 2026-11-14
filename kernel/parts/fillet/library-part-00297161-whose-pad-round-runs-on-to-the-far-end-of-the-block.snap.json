@@ -315,8 +315,8 @@
         "BandParts": 2,
         "BlendSections": 363,
         "Classifications": 272,
-        "CurveEvaluations": 23783,
-        "CurveSurfaceIntersections": 136,
+        "CurveEvaluations": 23767,
+        "CurveSurfaceIntersections": 130,
         "Fits": 47,
         "IsolationParts": 6446,
         "LeafCopies": 35,
@@ -324,12 +324,12 @@
         "NewtonSolves": 2714,
         "NewtonSteps": 2089,
         "NotConverged": 4,
-        "Projections": 6287,
+        "Projections": 6283,
         "QuadratureIntervals": 33,
         "RootSteps": 795,
         "SubdivisionPairs": 32,
-        "SurfaceEvaluations": 23710,
-        "SurfaceIntersections": 20
+        "SurfaceEvaluations": 23700,
+        "SurfaceIntersections": 19
       }
     },
     {

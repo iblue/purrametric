@@ -79,9 +79,9 @@
         "IsolationParts": 1006,
         "LeafCopies": 16,
         "Projections": 187,
-        "QuadratureIntervals": 52,
+        "QuadratureIntervals": 44,
         "RootSteps": 24,
-        "SurfaceEvaluations": 1779,
+        "SurfaceEvaluations": 1763,
         "SurfaceIntersections": 9
       }
     },

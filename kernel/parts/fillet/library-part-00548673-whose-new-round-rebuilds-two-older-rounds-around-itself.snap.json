@@ -123,19 +123,19 @@
       "feature": "Fillet 3",
       "counters": {
         "BandParts": 312,
-        "Classifications": 806,
-        "CurveEvaluations": 187164,
+        "Classifications": 774,
+        "CurveEvaluations": 186564,
         "CurveSurfaceIntersections": 924,
         "IsolationParts": 14820,
         "LeafCopies": 256,
         "MarchingSteps": 6936,
         "NewtonSolves": 34742,
         "NewtonSteps": 27215,
-        "Projections": 20563,
+        "Projections": 20387,
         "QuadratureIntervals": 2168,
         "RootSteps": 10976,
         "SubdivisionPairs": 792,
-        "SurfaceEvaluations": 240063,
+        "SurfaceEvaluations": 239967,
         "SurfaceIntersections": 124
       }
     }

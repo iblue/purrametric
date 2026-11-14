@@ -88,7 +88,7 @@
         "CurveEvaluations": 853,
         "LeafCopies": 15,
         "Projections": 69,
-        "SurfaceEvaluations": 648,
+        "SurfaceEvaluations": 644,
         "SurfaceIntersections": 4
       }
     },
@@ -106,7 +106,7 @@
         "QuadratureIntervals": 329,
         "RootSteps": 2,
         "SubdivisionPairs": 128,
-        "SurfaceEvaluations": 20410,
+        "SurfaceEvaluations": 20406,
         "SurfaceIntersections": 1
       }
     },
@@ -118,7 +118,7 @@
         "LeafCopies": 10,
         "Projections": 4,
         "QuadratureIntervals": 329,
-        "SurfaceEvaluations": 16678,
+        "SurfaceEvaluations": 16674,
         "SurfaceIntersections": 1
       }
     },
@@ -132,7 +132,7 @@
         "Projections": 76,
         "QuadratureIntervals": 329,
         "SubdivisionPairs": 130,
-        "SurfaceEvaluations": 17014,
+        "SurfaceEvaluations": 16994,
         "SurfaceIntersections": 6
       }
     }

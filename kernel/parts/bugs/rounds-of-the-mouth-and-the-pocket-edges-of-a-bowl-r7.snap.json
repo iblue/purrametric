@@ -96,22 +96,22 @@
       "counters": {
         "BandParts": 38,
         "BlendSections": 460,
-        "Classifications": 177,
-        "CurveEvaluations": 43019,
-        "CurveSurfaceIntersections": 240,
+        "Classifications": 172,
+        "CurveEvaluations": 41395,
+        "CurveSurfaceIntersections": 232,
         "Fits": 16,
-        "IsolationParts": 2861,
+        "IsolationParts": 2654,
         "LeafCopies": 44,
-        "MarchingSteps": 1894,
-        "NewtonSolves": 7526,
-        "NewtonSteps": 9034,
+        "MarchingSteps": 1734,
+        "NewtonSolves": 7179,
+        "NewtonSteps": 8647,
         "NotConverged": 15,
-        "Projections": 5115,
+        "Projections": 4626,
         "QuadratureIntervals": 1220,
-        "RootSteps": 2459,
-        "SubdivisionPairs": 2186,
-        "SurfaceEvaluations": 87363,
-        "SurfaceIntersections": 25
+        "RootSteps": 1898,
+        "SubdivisionPairs": 1538,
+        "SurfaceEvaluations": 83634,
+        "SurfaceIntersections": 23
       }
     }
   ]

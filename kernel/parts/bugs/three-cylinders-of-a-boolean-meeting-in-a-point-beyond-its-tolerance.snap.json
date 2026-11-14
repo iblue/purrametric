@@ -467,17 +467,17 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 193,
-        "CurveEvaluations": 5481,
-        "CurveSurfaceIntersections": 346,
+        "CurveEvaluations": 5467,
+        "CurveSurfaceIntersections": 338,
         "IsolationParts": 1800,
         "LeafCopies": 45,
         "NewtonSolves": 34,
         "NewtonSteps": 4,
         "Projections": 1261,
-        "QuadratureIntervals": 2340,
+        "QuadratureIntervals": 2080,
         "RootSteps": 43,
-        "SurfaceEvaluations": 2458,
-        "SurfaceIntersections": 60
+        "SurfaceEvaluations": 2366,
+        "SurfaceIntersections": 58
       }
     }
   ]
