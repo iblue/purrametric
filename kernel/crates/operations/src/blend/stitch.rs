@@ -4179,7 +4179,8 @@ fn reroute(
                 _ => ring_facing_rim(world, traced, c, from, cuts, &inside).ok_or(BlendError::Unclosed(c))?,
             };
             // The face keeps the side of the ring away from its old rim, which lies in the wedge: run the ring so that
-            // the start of the gap lies outside the region it bounds.
+            // the start of the gap lies outside the region it bounds. A ring and a rim that bound nothing together
+            // (around a torus, one winding and one not) leave the face without a side to keep.
             let (edge, pcurve) = match k.checked_sub(n) {
                 None => (
                     cuts[k].edge.expect("every cut is an edge before C5"),
@@ -4194,8 +4195,11 @@ fn reroute(
                     pcurve,
                 }],
             };
-            let rim = world.lane(from).start_uv();
-            vec![(k, face.classify_against(&[ring], rim) != Containment::Inside)]
+            match rim_against_ring(world, from, &ring) {
+                Some(Containment::Inside) => vec![(k, false)],
+                Some(Containment::Outside | Containment::Boundary(..)) => vec![(k, true)],
+                None => return Err(BlendError::Unclosed(c)),
+            }
         } else {
             let (Some(start), Some(end)) = (start, end) else {
                 return Err(BlendError::Unclosed(c));
@@ -4572,7 +4576,10 @@ fn edges_under_links(world: &World, t: &UnderLinkTables<'_>, links: &[Link]) -> 
 
 /// Of the rings `rings` (cuts of the face `c`, or an index beyond them for the other links), where more than one would
 /// close the gap that begins at the lane `from`, the one the face reaches up to. A ring that faces the rim lies inside
-/// the face and leaves the rim there outside the part of the face it keeps: every other ring lies beyond it. A bore
+/// the face and leaves the rim there outside the part of the face it keeps ([`rim_against_ring`]): every other ring
+/// lies beyond it. On a torus a ring around it bounds that part only together with the rim: the round of the tip of a
+/// teardrop revolved into a ring, with a radius beyond that of the round end of the teardrop, cuts the torus of that
+/// end in a circle near each of its rims (bug report 2026-11-06-215646). A bore
 /// through a ring as thin as its rounds meet on both of its rims, each round cutting the wall in a ring close to its
 /// rim, has one such ring, and a ring on the continuation of the surface of the face beyond its other rim is no rest of
 /// it. Without one the face grows, and all rings are candidates. Several candidates choose the nearest to the rim (pegs
@@ -4595,7 +4602,6 @@ fn ring_facing_rim(
         return None;
     }
     let face = world.face(c);
-    let rim = world.lane(from).start_uv();
     let facing: Vec<usize> = rings
         .iter()
         .copied()
@@ -4617,7 +4623,7 @@ fn ring_facing_rim(
                     pcurve: cut.on_other.clone(),
                 }],
             };
-            face.classify_against(&[ring], rim) == Containment::Outside
+            rim_against_ring(world, from, &ring) == Some(Containment::Outside)
         })
         .collect();
     let candidates = if facing.is_empty() { rings } else { &facing[..] };
@@ -4638,6 +4644,67 @@ fn ring_facing_rim(
             "distances of rings from a rim, the nearest of which closes it; a tie keeps the first",
         )
     })
+}
+
+/// Where the rim of a gap lies against the side that a ring inside its face keeps: `Outside` where the ring faces the
+/// rim, so that the rim and the ring, run against that side, bound the part of the face between them; `Inside` where
+/// the ring keeps the side of the rim; `Boundary` where the rim touches the ring. The rim is the loop of the lane
+/// `from`, asked at the start of that lane; `ring` runs with the side it keeps on its left. Empty where the rim and the
+/// ring bound nothing together.
+///
+/// A ring that closes in the parameter plane bounds a disc on every surface, and a ring around a surface with at most
+/// one period (a cylinder, a cone, a sphere) cuts it in two: the rim is classified against the ring alone. A ring
+/// around a surface with two periods (a torus) cuts it nowhere in two, so that the ring alone bounds no region and a
+/// classification against it has no answer; there the windings of the rim and the ring decide
+/// ([`rim_against_ring_around`]).
+///
+/// # Preconditions
+/// `ring` is a planned loop on the face of `from`, inside that face, whose edges exist.
+///
+/// # Cost
+/// A classification against one loop, or on a torus the windings of the ring and the rim.
+fn rim_against_ring(world: &World, from: LaneId, ring: &LoopSpec) -> Option<Containment> {
+    let lane = world.lane(from);
+    let face = lane.face();
+    if face.surface().is_doubly_periodic() && ring.winding(world, face.surface(), face.facing()) != (0, 0) {
+        return rim_against_ring_around(world, from, ring);
+    }
+    Some(face.classify_against(std::slice::from_ref(ring), lane.start_uv()))
+}
+
+/// [`rim_against_ring`] for a ring around the surface, by the windings of the rim and the ring alone. Two loops that run
+/// around the surface the same number of times in each direction, one of them against the other, bound together the
+/// band between them. The face lies on the left of its rim and the ring inside the face, so the band between them in
+/// the face lies on the left of the rim. Where the ring winds as the rim does, the side it keeps (its left) points away
+/// from the rim, which lies outside it; where it winds the other way, its left points back to the rim, which lies
+/// inside. A ring with any other winding (around another direction than the rim, or around a rim that closes in the
+/// parameter plane) bounds nothing with the rim: empty. The windings do not see whether the rim touches the ring:
+/// never `Boundary`.
+///
+/// On a surface with one period the classification against the ring alone tells the same for a rim around the surface
+/// apart from the ring, which the tests compare.
+///
+/// # Preconditions
+/// As for [`rim_against_ring`]; the ring runs around the surface.
+///
+/// # Cost
+/// The windings of the ring and the rim: two evaluations of curves in the parameter plane per lane.
+fn rim_against_ring_around(world: &World, from: LaneId, ring: &LoopSpec) -> Option<Containment> {
+    let rim = world.lane(from).r#loop();
+    let face = rim.face();
+    let (u, v) = ring.winding(world, face.surface(), face.facing());
+    assert!(
+        (u, v) != (0, 0),
+        "a ring that closes in the parameter plane bounds a region alone"
+    );
+    let around = rim.winding();
+    if around == (u, v) {
+        Some(Containment::Outside)
+    } else if around == (-u, -v) {
+        Some(Containment::Inside)
+    } else {
+        None
+    }
 }
 
 /// Whether `path` runs around the back of the surface of `c`, so that it cannot bound the face: the face takes less than
@@ -6173,16 +6240,26 @@ fn beside_a_lane(world: &World, face: FaceId, e: EdgeId) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::TAU;
+    use std::f64::consts::{PI, TAU};
+    use std::sync::Arc;
 
+    use pm_face_algorithms::Containment;
+    use pm_face_algorithms::prelude::*;
     use pm_geometric_algorithms::{Contact, CurveSurfacePoint};
-    use pm_geometry::{Circle, Curve, CurveEval, Cylinder, Frame, Line, Line2, PCurve, Plane, Surface};
+    use pm_geometry::{
+        Circle, Circle2, Curve, CurveEval, Cylinder, Frame, Frame2, Line, Line2, PCurve, PCurveEval, Plane, Surface,
+        SurfaceCurve, SurfaceEval,
+    };
+    use pm_naming::Token;
     use pm_numerics::{Box2, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3};
+    use pm_oriented_geometry::prelude::*;
+    use pm_topology::{BodyId, Direction, FaceId, LaneId, LaneSpec, LoopSpec, World};
 
-    use pm_topology::{Direction, World};
-
-    use super::{CutPlace, SewCut, SewOther, check_sheet, paths_between, split_cuts};
-    use crate::imprint::{GroupMember, PointGroups};
+    use super::{
+        CutPlace, SewCut, SewOther, check_sheet, paths_between, rim_against_ring, rim_against_ring_around, split_cuts,
+    };
+    use crate::imprint::{GroupMember, ImprintEdge, PointGroups};
+    use crate::prelude::*;
 
     #[test]
     fn the_paths_between_two_vertices_are_every_way_along_the_cuts_once_each() {
@@ -6550,5 +6627,255 @@ mod tests {
             pieces(&out),
             vec![(1.0, 2.0, Some([2, 3])), (2.0, 1.0 + TAU, Some([3, 2]))]
         );
+    }
+
+    /// The radius of the circle about which the tube of [`torus_band`] runs, and that of its tube: a ring torus.
+    const TORUS_RADII: (f64, f64) = (3.0, 1.0);
+
+    /// The radius and the height of the cylinder of [`cylinder_band`].
+    const CYLINDER: (f64, f64) = (1.0, 2.0);
+
+    /// The turn of the band of [`torus_band`] in the tests that need two rims: more than half a turn, so that the band
+    /// lies between the levels of its rims, and less than a full one.
+    const BAND_TURN: f64 = 5.0;
+
+    /// Where between its rims a ring of a band lies, as a share of the way from one rim to the other: well inside the
+    /// band, and a ring at the share and one at 1 minus it lie apart.
+    const RING_SHARE: f64 = 0.2;
+
+    /// The radius in the parameter plane of a ring that closes there, small against the band of [`torus_band`].
+    const SMALL_RING: f64 = 0.3;
+
+    /// The tube of [`TORUS_RADII`] about the y axis, turned by `angle` from the ground plane: the face on the torus, a
+    /// band between the two rim circles of the tube for less than a full turn, the whole torus without loops for a full
+    /// one. The rims lie at constant u and run around the tube in v.
+    fn torus_band(world: &mut World, angle: f64) -> FaceId {
+        let (major, minor) = TORUS_RADII;
+        let profile = crate::tests::circle(Vec3::new(major, 0.0, 0.0), minor, Direction::Along);
+        let sheet = crate::tests::sheet(world, std::slice::from_ref(&profile));
+        let body = world
+            .revolve(
+                sheet,
+                &Line::new(Vec3::ZERO, Vec3::Y),
+                angle,
+                crate::tests::name(Token::Body, 1),
+                |_, _| Some(crate::tests::name(Token::Revolve, 1)),
+            )
+            .expect("a piece of a torus");
+        world.remove_body(sheet);
+        face_on(world, body, |s| matches!(s, Surface::Torus(_)))
+    }
+
+    /// The mantle of the cylinder of [`CYLINDER`] about the z axis, up from the ground plane: a band between its two
+    /// rim circles, which lie at constant v and run around it in u.
+    fn cylinder_band(world: &mut World) -> FaceId {
+        let (radius, height) = CYLINDER;
+        let profile = crate::tests::circle(Vec3::ZERO, radius, Direction::Along);
+        let sheet = crate::tests::sheet(world, std::slice::from_ref(&profile));
+        let body = world
+            .extrude(
+                sheet,
+                Vec3::new(0.0, 0.0, height),
+                crate::tests::name(Token::Body, 1),
+                |_, _| Some(crate::tests::name(Token::Extrude, 1)),
+            )
+            .expect("a cylinder");
+        world.remove_body(sheet);
+        face_on(world, body, |s| matches!(s, Surface::Cylinder(_)))
+    }
+
+    /// The face of `body` on a surface of the kind `kind`.
+    fn face_on(world: &World, body: BodyId, kind: impl Fn(&Surface) -> bool) -> FaceId {
+        world
+            .body(body)
+            .faces()
+            .find(|f| kind(f.surface()))
+            .expect("a face on that surface")
+            .id()
+    }
+
+    /// A closed edge on the surface of `face` along `pcurve` from 0 to `end`, as a planned loop of one lane.
+    fn ring_of(world: &mut World, face: FaceId, pcurve: PCurve, end: f64) -> LoopSpec {
+        let surface = world.face(face).surface().clone();
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface, pcurve.clone())));
+        let edge = world.add_edge(curve, 0.0, end, None, None, None, None);
+        LoopSpec {
+            lanes: vec![LaneSpec {
+                edge,
+                direction: Direction::Along,
+                pcurve,
+            }],
+        }
+    }
+
+    /// The ring of `face` along the parameter line at `level` of the parameter `across` (0 for u, 1 for v), once around
+    /// the other parameter, forward along it or back.
+    fn ring_at(world: &mut World, face: FaceId, across: usize, level: f64, forward: bool) -> LoopSpec {
+        let sense = if forward { 1.0 } else { -1.0 };
+        let (origin, direction) = if across == 0 {
+            (Vec2::new(level, 0.0), Vec2::new(0.0, sense))
+        } else {
+            (Vec2::new(0.0, level), Vec2::new(sense, 0.0))
+        };
+        ring_of(world, face, PCurve::Line2(Line2::new(origin, direction)), TAU)
+    }
+
+    /// Per rim loop of `face` its first lane and the level of the parameter `across` it lies at, ascending.
+    fn rims(world: &World, face: FaceId, across: usize) -> Vec<(LaneId, f64)> {
+        let mut rims: Vec<(LaneId, f64)> = world
+            .face(face)
+            .loops()
+            .map(|l| {
+                let lane = l.lanes().next().expect("a rim lane");
+                let level = lane.start_uv();
+                (lane.id(), if across == 0 { level.x } else { level.y })
+            })
+            .collect();
+        rims.sort_by(|a, b| a.1.total_cmp(&b.1));
+        rims
+    }
+
+    /// Whether the side that `ring` keeps, its left seen from the normal of `face`, points at its parameter `t` along
+    /// `toward` in the parameter plane: measured on the derivatives of the surface, without a classification.
+    fn keeps_toward(world: &World, face: FaceId, ring: &LoopSpec, t: f64, toward: Vec2) -> bool {
+        let lane = &ring.lanes[0];
+        let uv = lane.pcurve.eval(t);
+        let f = world.face(face);
+        let d = f.surface().derivatives(uv.x, uv.y, 1);
+        let tangent = world.edge(lane.edge).curve().derivative(t);
+        let left = f.normal(uv).cross(tangent);
+        left.dot(d.at(1, 0) * toward.x + d.at(0, 1) * toward.y) > 0.0
+    }
+
+    /// The side of a rim at `rim` against a ring at `ring` across a band that keeps the side of the larger levels
+    /// (`larger`) or the other.
+    fn expected_side(rim: f64, ring: f64, larger: bool) -> Containment {
+        if (rim < ring) == larger {
+            Containment::Outside
+        } else {
+            Containment::Inside
+        }
+    }
+
+    /// The rings across a band at [`RING_SHARE`] from each of its rims, both ways around: (level, forward, ring).
+    fn rings_across(world: &mut World, face: FaceId, across: usize, low: f64, high: f64) -> Vec<(f64, LoopSpec)> {
+        let mut out = Vec::new();
+        for level in [low + RING_SHARE * (high - low), high - RING_SHARE * (high - low)] {
+            for forward in [true, false] {
+                let ring = ring_at(world, face, across, level, forward);
+                let middle = ring.lanes[0].pcurve.eval(TAU / 2.0);
+                assert_eq!(
+                    world.face(face).classify(middle),
+                    Containment::Inside,
+                    "the ring lies inside the band"
+                );
+                out.push((level, ring));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn a_ring_around_a_torus_faces_the_rim_it_winds_alike_with() {
+        // A band over most of the turn: both rims and the rings across it run around the tube.
+        let mut world = World::new();
+        let face = torus_band(&mut world, BAND_TURN);
+        let rims = rims(&world, face, 0);
+        let [(_, low), (_, high)] = rims[..] else {
+            panic!("a band between two rims, got {rims:?}");
+        };
+        assert!(high - low > PI, "the band lies between the levels of its rims");
+        for (level, ring) in rings_across(&mut world, face, 0, low, high) {
+            let larger = keeps_toward(&world, face, &ring, 1.0, Vec2::new(1.0, 0.0));
+            for &(rim, at) in &rims {
+                assert_eq!(
+                    rim_against_ring(&world, rim, &ring),
+                    Some(expected_side(at, level, larger)),
+                    "the rim at u = {at} against the ring at u = {level}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_around_a_cylinder_tells_by_its_winding_what_its_classification_tells() {
+        // The surface of one period, where a ring around it bounds a region alone: the windings, which a torus needs,
+        // against the classification.
+        let mut world = World::new();
+        let face = cylinder_band(&mut world);
+        let rims = rims(&world, face, 1);
+        let [(_, low), (_, high)] = rims[..] else {
+            panic!("a band between two rims, got {rims:?}");
+        };
+        for (level, ring) in rings_across(&mut world, face, 1, low, high) {
+            let larger = keeps_toward(&world, face, &ring, 1.0, Vec2::new(0.0, 1.0));
+            for &(rim, at) in &rims {
+                let classified = rim_against_ring(&world, rim, &ring);
+                assert_eq!(
+                    classified,
+                    Some(expected_side(at, level, larger)),
+                    "v = {at} against v = {level}"
+                );
+                assert_eq!(
+                    rim_against_ring_around(&world, rim, &ring),
+                    classified,
+                    "v = {at} against v = {level}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_that_closes_on_a_torus_is_classified_alone() {
+        let mut world = World::new();
+        let face = torus_band(&mut world, BAND_TURN);
+        let rims = rims(&world, face, 0);
+        let [(_, low), (_, high)] = rims[..] else {
+            panic!("a band between two rims, got {rims:?}");
+        };
+        let centre = Vec2::new((low + high) / 2.0, PI);
+        for sense in [1.0, -1.0] {
+            let frame = Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, sense));
+            let ring = ring_of(&mut world, face, PCurve::Circle2(Circle2::new(frame, SMALL_RING)), TAU);
+            let at = ring.lanes[0].pcurve.eval(1.0);
+            // Keeping the disc it bounds, the ring leaves both rims outside; keeping the rest, inside.
+            let side = if keeps_toward(&world, face, &ring, 1.0, centre - at) {
+                Containment::Outside
+            } else {
+                Containment::Inside
+            };
+            for &(rim, _) in &rims {
+                assert_eq!(rim_against_ring(&world, rim, &ring), Some(side), "sense {sense}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_ring_around_a_torus_bounds_nothing_with_a_rim_that_closes() {
+        // The whole torus with a disc cut out of it: its rim closes in the parameter plane, and a ring around the tube
+        // on the far side of the torus runs around a hole of genus one with it, bounding nothing.
+        let mut world = World::new();
+        let whole = torus_band(&mut world, TAU);
+        let centre = Vec2::new(PI, PI);
+        let frame = Frame2::new(centre, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+        let disc = ring_of(&mut world, whole, PCurve::Circle2(Circle2::new(frame, SMALL_RING)), TAU);
+        let lane = &disc.lanes[0];
+        let pieces = world.imprint_face(
+            whole,
+            &[ImprintEdge {
+                edge: lane.edge,
+                pcurve: lane.pcurve.clone(),
+            }],
+        );
+        let rest = pieces
+            .into_iter()
+            .find(|&f| world.face(f).classify(centre) == Containment::Outside)
+            .expect("the torus without the disc");
+        let rim = world.face(rest).lanes().next().expect("the rim of the disc").id();
+        assert_eq!(world.lane(rim).r#loop().winding(), (0, 0));
+        for forward in [true, false] {
+            let ring = ring_at(&mut world, rest, 0, 0.0, forward);
+            assert_eq!(rim_against_ring(&world, rim, &ring), None, "forward {forward}");
+        }
     }
 }
