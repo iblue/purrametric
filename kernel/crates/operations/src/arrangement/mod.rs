@@ -13,7 +13,9 @@
 //! | 6 Joining | after the selection: counterparts joined, fans at vertices separated, slits removed | `join` |
 //!
 //! Every answer belongs to exactly one pair of objects of two participants, so the participants enter the phases only
-//! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings).
+//! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings). The
+//! boolean has two; more meet in one table only where no three of them meet at a point inside their faces, because no
+//! cut piece of two is asked against a face of a third ([`table::Table::build`]).
 //!
 //! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
 //! no operation.
@@ -175,17 +177,17 @@ fn disjoint<T: Ord>(a: &[T], b: &[T]) -> bool {
 /// with the smaller index comes first; in a boolean, the target's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CandidatePair {
-    /// A vertex of one participant and one of another, the first participant's first (in a boolean, the target's).
+    /// A vertex of one participant and one of another, the smaller participant's first (in a boolean, the target's).
     VertexVertex(VertexId, VertexId),
     /// A vertex of one participant and an edge of another.
     VertexEdge(VertexId, EdgeId),
-    /// An edge of one participant and one of another, the first participant's first (in a boolean, the target's).
+    /// An edge of one participant and one of another, the smaller participant's first (in a boolean, the target's).
     EdgeEdge(EdgeId, EdgeId),
     /// A vertex of one participant and a face of another.
     VertexFace(VertexId, FaceId),
     /// An edge of one participant and a face of another.
     EdgeFace(EdgeId, FaceId),
-    /// A face of one participant and one of another, the first participant's first (in a boolean, the target's).
+    /// A face of one participant and one of another, the smaller participant's first (in a boolean, the target's).
     FaceFace(FaceId, FaceId),
 }
 

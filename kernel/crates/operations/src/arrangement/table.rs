@@ -75,7 +75,10 @@ impl Carrier {
     }
 }
 
-/// A point where two participants meet, with where it lies on both (index 0 the first participant, 1 the second).
+/// A point where two participants meet, with where it lies on both.
+///
+/// Invariant: `of[0] < of[1]`, and `on[k]` lies on an object of the participant `of[k]`. Established by
+/// [`Table::build`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Event {
     pub(crate) position: Vec3,
@@ -83,14 +86,16 @@ pub(crate) struct Event {
     /// point of each carrier.
     pub(crate) tol: f64,
     pub(crate) on: [Carrier; 2],
+    /// The participants the carriers lie on.
+    pub(crate) of: [ParticipantId; 2],
 }
 
 /// What a section lies on in the other participant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SectionPartner {
-    /// An edge of the second participant (the section's edge is of the first). `pcurves`: the curve of the section's
-    /// edge on the surfaces of the faces of `edge`, by face, from the sections of edge against face along a lane;
-    /// joining needs them to move the lanes of the second participant onto the edge of the first.
+    /// An edge of a participant with a greater index than that of the section's edge. `pcurves`: the curve of the
+    /// section's edge on the surfaces of the faces of `edge`, by face, from the sections of edge against face along a
+    /// lane; joining needs them to move the lanes of `edge` onto the section's edge.
     OnEdge {
         edge: EdgeId,
         same_direction: bool,
@@ -103,7 +108,7 @@ pub(crate) enum SectionPartner {
 /// A piece of an edge that lies on an edge or a face of another participant.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Section {
-    /// The edge; of the first participant for a partner on an edge.
+    /// The edge; of the participant with the smaller index for a partner on an edge.
     pub(crate) edge: EdgeId,
     pub(crate) t0: f64,
     pub(crate) t1: f64,
@@ -114,10 +119,14 @@ pub(crate) struct Section {
 }
 
 /// A piece of a cut curve that lies in a face of each of two participants.
+///
+/// Invariant: `of[0] < of[1]`, and `faces[k]` belongs to the participant `of[k]`. Established by [`Table::build`].
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CutPiece {
-    /// The face of the first participant and the face of the second.
+    /// The faces it lies in.
     pub(crate) faces: [FaceId; 2],
+    /// The participants of the faces.
+    pub(crate) of: [ParticipantId; 2],
     pub(crate) curve: Curve,
     /// The curve on the surface of each face, in the parameter of `curve`.
     pub(crate) pcurves: [PCurve; 2],
@@ -132,7 +141,8 @@ pub(crate) struct CutPiece {
     pub(crate) imprinted: bool,
 }
 
-/// A face of the first participant and one of the second that lie on each other in a region bounded by sections.
+/// Faces of two participants, the one of the smaller index first, that lie on each other in a region bounded by
+/// sections.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct CoincidentFaces {
     pub(crate) faces: [FaceId; 2],
@@ -168,17 +178,27 @@ pub(crate) struct Table {
     /// are complete (after phase 2): a section on a face under that face with each face at its edge, a section on an
     /// edge under each face at its edge with each face at the other edge. Ascending.
     sections_by_pair: BTreeMap<(FaceId, FaceId), Vec<usize>>,
-    /// Per side of the carriers of the events, the events whose carrier on that side lies on a face, under that face:
-    /// built after phase 2 and kept up to date as phase 3 adds events, so that a pair of faces finds the events it
-    /// carries without testing all of them. Ascending.
-    events_by_face: Option<[BTreeMap<FaceId, Vec<usize>>; 2]>,
+    /// Per participant, the events whose carrier on that participant lies on a face, under that face: built after
+    /// phase 2 and kept up to date as phase 3 adds events, so that a pair of faces finds the events it carries without
+    /// testing all of them. Ascending.
+    events_by_face: Option<Vec<BTreeMap<FaceId, Vec<usize>>>>,
 }
 
 impl Table {
-    /// Phases 1 to 4 for the participants.
+    /// Phases 1 to 4 for the participants. Every question is one of a pair of objects of two participants, asked in
+    /// the order of the pairs ([`CandidatePair`]); with two participants that is the order of the boolean.
+    ///
+    /// # Preconditions
+    /// No cut piece of two participants crosses a face of a third in its interior: the table asks no question of a
+    /// cut piece against a third face, so such a crossing, a point where three faces meet, would have no event. Two
+    /// participants cannot violate it. More than two meet that only where no three of them meet at a point inside
+    /// their faces.
     ///
     /// # Errors
     /// [`ArrangementError::IntersectionFailed`] for a pair whose intersection fails; the errors of the groups.
+    ///
+    /// # Cost
+    /// Phase 1 O(N log N) for N objects; per pair one question; phase 4 O(events · log vertices).
     pub(crate) fn build(world: &World, participants: &Participants) -> Result<Table, ArrangementError> {
         let pairs = candidates(world, participants);
         Trace::count(Counter::CandidatePairs, pairs.len() as u64);
@@ -208,10 +228,10 @@ impl Table {
         }
         table.parameterize_sections(world)?;
         table.index_sections(world);
-        table.index_events(world);
+        table.index_events(world, participants.list.len());
         for (a, b) in faces {
             table
-                .cut(world, a, b)
+                .cut(world, participants, a, b)
                 .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
         }
         table.group(world, participants)?;
@@ -227,35 +247,43 @@ impl Table {
     /// event is at least the linear resolution and at least the distance of `position` from where the event lies on
     /// each carrier ([`Carrier::point`]): the vertex of its group must lie within its tolerance of both, and the
     /// questions answer with the sum of the tolerances, so a point where an edge touches a face lies up to that sum
-    /// off the face. A vertex carrier needs no such distance, because it joins the group as a member of its own.
-    fn event(&mut self, world: &World, position: Vec3, tol: f64, on: [Carrier; 2]) -> usize {
+    /// off the face. A vertex carrier needs no such distance, because it joins the group as a member of its own. `on`
+    /// and `of` as in [`Event`], from [`sided`].
+    fn event(
+        &mut self,
+        world: &World,
+        position: Vec3,
+        tol: f64,
+        (on, of): ([Carrier; 2], [ParticipantId; 2]),
+    ) -> usize {
         let off = largest_tolerance(on.iter().map(|c| c.point(world).map_or(0.0, |p| p.dist(position))));
         self.events.push(Event {
             position,
             tol: larger_tolerance(tol, off),
             on,
+            of,
         });
         let index = self.events.len() - 1;
         if let Some(by_face) = &mut self.events_by_face {
-            for (side, carrier) in on.iter().enumerate() {
+            for (carrier, participant) in on.iter().zip(of) {
                 for face in carrier.faces(world) {
-                    by_face[side].entry(face).or_default().push(index);
+                    by_face[participant.0].entry(face).or_default().push(index);
                 }
             }
         }
         index
     }
 
-    /// Indexes the events by the faces their carriers lie on, see `events_by_face`.
+    /// Indexes the events by the faces their carriers lie on, see `events_by_face`, for `participants` participants.
     ///
     /// # Cost
     /// O(events · faces around a carrier · log faces).
-    fn index_events(&mut self, world: &World) {
-        let mut by_face: [BTreeMap<FaceId, Vec<usize>>; 2] = [BTreeMap::new(), BTreeMap::new()];
+    fn index_events(&mut self, world: &World, participants: usize) {
+        let mut by_face: Vec<BTreeMap<FaceId, Vec<usize>>> = vec![BTreeMap::new(); participants];
         for (i, event) in self.events.iter().enumerate() {
-            for (side, carrier) in event.on.iter().enumerate() {
+            for (carrier, participant) in event.on.iter().zip(event.of) {
                 for face in carrier.faces(world) {
-                    by_face[side].entry(face).or_default().push(i);
+                    by_face[participant.0].entry(face).or_default().push(i);
                 }
             }
         }
@@ -274,36 +302,37 @@ impl Table {
                 let (va, vb) = (world.vertex(a), world.vertex(b));
                 if va.point().coincides(vb.point(), va.tolerance() + vb.tolerance()) {
                     let tol = larger_tolerance(va.tolerance(), vb.tolerance());
-                    self.event(world, va.point(), tol, [Carrier::OnVertex(a), Carrier::OnVertex(b)]);
+                    let (pa, pb) = (side(participants.of_vertex(a)), side(participants.of_vertex(b)));
+                    let on = sided(pa, pb, Carrier::OnVertex(a), Carrier::OnVertex(b));
+                    self.event(world, va.point(), tol, on);
                 }
             }
             CandidatePair::VertexEdge(v, e) => {
                 let (vertex, edge) = (world.vertex(v), world.edge(e));
                 if let Some(t) = vertex.on_edge(edge) {
-                    let side = side(participants.of_vertex(v));
-                    let on = sided(side, Carrier::OnVertex(v), Carrier::OnEdge(e, t));
+                    let (pv, pe) = (side(participants.of_vertex(v)), side(participants.of_edge(e)));
+                    let on = sided(pv, pe, Carrier::OnVertex(v), Carrier::OnEdge(e, t));
                     let tol = larger_tolerance(vertex.tolerance(), edge.tolerance());
                     self.event(world, vertex.point(), tol, on);
                 }
             }
             CandidatePair::EdgeEdge(a, b) => {
                 let (ea, eb) = (world.edge(a), world.edge(b));
+                // `a` is of the participant with the smaller index (see `CandidatePair`), so the carriers keep the
+                // order of the edges, and so does a section of `a` on `b`.
+                let (pa, pb) = (side(participants.of_edge(a)), side(participants.of_edge(b)));
                 let x = ea.intersect_edge(eb)?;
                 let tol = larger_tolerance(ea.tolerance(), eb.tolerance());
                 for p in &x.points {
-                    self.event(
-                        world,
-                        p.position,
-                        tol,
-                        [Carrier::OnEdge(a, p.t), Carrier::OnEdge(b, p.s)],
-                    );
+                    let on = sided(pa, pb, Carrier::OnEdge(a, p.t), Carrier::OnEdge(b, p.s));
+                    self.event(world, p.position, tol, on);
                 }
                 for o in &x.overlaps {
                     let whole = ea.is_ring() && eb.is_ring() && same_parameter(o.t1 - o.t0, ea.t1() - ea.t0());
                     let ends = (!whole).then(|| {
                         let at = |t: f64, s: f64| {
                             let p = ea.curve().eval(t);
-                            [on_edge(ea, t, p), on_edge(eb, s, p)]
+                            sided(pa, pb, on_edge(ea, t, p), on_edge(eb, s, p))
                         };
                         let start = self.event(world, ea.curve().eval(o.t0), tol, at(o.t0, o.s0));
                         let end = self.event(world, ea.curve().eval(o.t1), tol, at(o.t1, o.s1));
@@ -326,23 +355,26 @@ impl Table {
             CandidatePair::VertexFace(v, f) => {
                 let vertex = world.vertex(v);
                 if let Some(uv) = vertex.on_face(world.face(f)) {
-                    let side = side(participants.of_vertex(v));
-                    let on = sided(side, Carrier::OnVertex(v), Carrier::OnFace(f, uv));
+                    let (pv, pf) = (side(participants.of_vertex(v)), side(participants.of_face(f)));
+                    let on = sided(pv, pf, Carrier::OnVertex(v), Carrier::OnFace(f, uv));
                     self.event(world, vertex.point(), vertex.tolerance(), on);
                 }
             }
             CandidatePair::EdgeFace(e, f) => {
                 let (edge, face) = (world.edge(e), world.face(f));
-                let side = side(participants.of_edge(e));
+                let (pe, pf) = (side(participants.of_edge(e)), side(participants.of_face(f)));
                 let x = edge.intersect_face(face)?;
                 for p in &x.points {
-                    let on = sided(side, Carrier::OnEdge(e, p.t), Carrier::OnFace(f, p.uv));
+                    let on = sided(pe, pf, Carrier::OnEdge(e, p.t), Carrier::OnFace(f, p.uv));
                     self.event(world, p.position, edge.tolerance(), on);
                 }
                 for s in &x.sections {
                     match s.along {
                         Some(lane) => {
-                            if side == 0 {
+                            // The section of `e` on the edge of the lane is that of the pair of both edges, which
+                            // holds the edge of the participant with the smaller index; only its question gives
+                            // that edge its curves on the faces of the other.
+                            if pe < pf {
                                 let partner = face.lane_at(lane).edge().id();
                                 self.attach_partner_curve(e, partner, f, s.t0, s.t1, &s.pcurve);
                             }
@@ -352,7 +384,7 @@ impl Table {
                             let ends = (!whole).then(|| {
                                 let at = |t: f64| {
                                     let p = edge.curve().eval(t);
-                                    sided(side, on_edge(edge, t, p), Carrier::OnFace(f, s.pcurve.eval(t)))
+                                    sided(pe, pf, on_edge(edge, t, p), Carrier::OnFace(f, s.pcurve.eval(t)))
                                 };
                                 let tol = edge.tolerance();
                                 let start = self.event(world, edge.curve().eval(s.t0), tol, at(s.t0));
@@ -379,7 +411,7 @@ impl Table {
         Ok(())
     }
 
-    /// Gives the section of the edge `edge` of the first participant on the edge `partner` of the second that overlaps
+    /// Gives the section of the edge `edge` on the edge `partner`, of a participant with a greater index, that overlaps
     /// [t0, t1] the curve of `edge` on the surface of `face`, a face of `partner`.
     fn attach_partner_curve(&mut self, edge: EdgeId, partner: EdgeId, face: FaceId, t0: f64, t1: f64, pcurve: &PCurve) {
         for s in &mut self.sections {
@@ -463,9 +495,9 @@ impl Table {
         self.sections_by_pair = by_pair;
     }
 
-    /// The sections that lie on the pair of faces (a of the first participant, b of the second), ascending: edges of
-    /// one on the other face, and edges of a on edges of b. Taken from the sections indexed under the pair, so that
-    /// phase 3 costs O(log pairs) per pair instead of O(sections).
+    /// The sections that lie on the pair of faces a and b of two participants, ascending: edges of one on the other
+    /// face, and edges of one on edges of the other. Taken from the sections indexed under the pair, so that phase 3
+    /// costs O(log pairs) per pair instead of O(sections).
     fn sections_on(&self, a: FaceId, b: FaceId) -> Vec<usize> {
         self.sections_by_pair
             .get(&(a.min(b), a.max(b)))
@@ -500,18 +532,18 @@ impl Table {
         false
     }
 
-    /// The events whose carrier on the first participant lies on `a` and whose carrier on the second lies on `b`,
-    /// ascending: from the index of the events by face.
+    /// The events whose carrier on the participant `of[0]` lies on `a` and whose carrier on the participant `of[1]`
+    /// lies on `b`, ascending: from the index of the events by face.
     ///
     /// Decision: an index instead of testing every event against the faces of every pair, which with a thousand
     /// tools cut at once (a pattern of holes) tested every event against every pair, the face of the plate with a
     /// thousand holes walking all its lanes each time.
-    fn events_on(&self, a: FaceId, b: FaceId) -> Vec<usize> {
+    fn events_on(&self, a: FaceId, b: FaceId, of: [ParticipantId; 2]) -> Vec<usize> {
         let by_face = self
             .events_by_face
             .as_ref()
             .expect("the events are indexed after phase 2, before the pairs of faces");
-        let (Some(on_a), Some(on_b)) = (by_face[0].get(&a), by_face[1].get(&b)) else {
+        let (Some(on_a), Some(on_b)) = (by_face[of[0].0].get(&a), by_face[of[1].0].get(&b)) else {
             return Vec::new();
         };
         let mut both = Vec::new();
@@ -533,11 +565,18 @@ impl Table {
     /// Phase 3 for a pair of faces: lying on each other if the sections on the pair form a ring and the faces lie on
     /// each other inside it; otherwise the pieces of the cut curves, with the events of the pair as points and the
     /// sections as known branches. The sections are the known branches of both questions, which bound the common
-    /// region with their curves on both faces.
-    fn cut(&mut self, world: &World, a: FaceId, b: FaceId) -> Result<(), IntersectionError> {
+    /// region with their curves on both faces. `a` is of the participant with the smaller index.
+    fn cut(
+        &mut self,
+        world: &World,
+        participants: &Participants,
+        a: FaceId,
+        b: FaceId,
+    ) -> Result<(), IntersectionError> {
         let (fa, fb) = (world.face(a), world.face(b));
+        let of = [side(participants.of_face(a)), side(participants.of_face(b))];
         let on_pair = self.sections_on(a, b);
-        let mut through: Vec<usize> = self.events_on(a, b);
+        let mut through: Vec<usize> = self.events_on(a, b, of);
         let mut known = Vec::with_capacity(on_pair.len());
         for &i in &on_pair {
             let s = &self.sections[i];
@@ -639,7 +678,7 @@ impl Table {
                                 }
                                 None => {
                                     let on = self.carriers_of_end(world, &on_pair, p, [a, b], piece.tolerance());
-                                    self.event(world, p.position, piece.tolerance(), on)
+                                    self.event(world, p.position, piece.tolerance(), (on, of))
                                 }
                             };
                             event_of_point.insert(k, ev);
@@ -651,6 +690,7 @@ impl Table {
             };
             self.pieces.push(CutPiece {
                 faces: [a, b],
+                of,
                 curve: piece.curve.clone(),
                 pcurves: [piece.pcurve_a.clone(), piece.pcurve_b.clone()],
                 t0,
@@ -783,7 +823,7 @@ impl Table {
         on
     }
 
-    /// Phase 4: the events with their positions and tolerances, without a vertex; the vertices of both participants
+    /// Phase 4: the events with their positions and tolerances, without a vertex; the vertices of all participants
     /// whose box meets the box of an event, grown by the tolerances, by ID with the participant as owner; every event
     /// linked with
     /// the vertices it lies on. Then which groups are used, and which tangential pieces are imprinted.
@@ -791,8 +831,11 @@ impl Table {
     /// # Errors
     /// [`ArrangementError::ToleranceExceeded`] and [`ArrangementError::BelowMinimumSize`] from the groups.
     fn group(&mut self, world: &World, participants: &Participants) -> Result<(), ArrangementError> {
-        let all: Vec<(VertexId, usize)> = (0..2)
-            .flat_map(|s| participants.list[s].vertices.iter().map(move |&v| (v, s)))
+        let all: Vec<(VertexId, usize)> = participants
+            .list
+            .iter()
+            .enumerate()
+            .flat_map(|(s, p)| p.vertices.iter().map(move |&v| (v, s)))
             .collect();
         let boxes: Vec<Box3> = all
             .iter()
@@ -958,14 +1001,27 @@ fn overlaps(a: (f64, f64), b: (f64, f64)) -> bool {
 }
 
 /// The participant of an object of a candidate pair, as found by [`Participants::of_vertex`] and its siblings.
-fn side(side: Option<ParticipantId>) -> usize {
+fn side(side: Option<ParticipantId>) -> ParticipantId {
     side.expect("every object of a candidate pair belongs to one of the participants")
-        .0
 }
 
-/// The carriers of an event: `own` on the participant `side` of the object of lower dimension, `other` on the other.
-fn sided(side: usize, own: Carrier, other: Carrier) -> [Carrier; 2] {
-    if side == 0 { [own, other] } else { [other, own] }
+/// The carriers of an event and their participants, ordered by participant ([`Event`]): `own` on the participant
+/// `side`, `other` on the participant `other_side`.
+///
+/// # Preconditions
+/// The participants differ: every pair is one of objects of two participants.
+fn sided(
+    side: ParticipantId,
+    other_side: ParticipantId,
+    own: Carrier,
+    other: Carrier,
+) -> ([Carrier; 2], [ParticipantId; 2]) {
+    assert!(side != other_side, "a pair of objects of one participant, {side:?}");
+    if side < other_side {
+        ([own, other], [side, other_side])
+    } else {
+        ([other, own], [other_side, side])
+    }
 }
 
 /// The carrier of a point at t of an edge: its vertex if the point lies within the tolerance of one of its vertices,
@@ -989,9 +1045,14 @@ fn lane_pcurve(face: FaceRef<'_>, edge: EdgeId) -> PCurve {
         })
 }
 
-/// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of both participants, each grown by its
-/// tolerance (a face by the linear resolution); the boxes of the participant with fewer faces in box trees, those of
-/// the other queried against them. Sorted by kind in the order of the dimensions and then by IDs.
+/// Phase 1: the candidate pairs. Boxes of every vertex, edge and face of the participants, each grown by its
+/// tolerance (a face by the linear resolution); per two participants the boxes of the one with fewer faces (on a tie
+/// the later one) in box trees, built once per participant, those of the other queried against them. Sorted by kind
+/// in the order of the dimensions and then by IDs.
+///
+/// # Cost
+/// O(N log N) for the N objects of the participants and the pairs found; per two participants a query per object of
+/// the one not in trees.
 fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> {
     let list = &participants.list;
     let vertex_box = |v: VertexId| {
@@ -1006,66 +1067,67 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
         let face = world.face(f);
         face.space_box().expanded(LINEAR_RESOLUTION)
     };
-    let small = if list[1].faces.len() <= list[0].faces.len() {
-        1
-    } else {
-        0
-    };
-    let large = 1 - small;
-    let tree = |boxes: Vec<Box3>| BoxTree::new(boxes);
-    let vt = tree(list[small].vertices.iter().map(|&v| vertex_box(v)).collect());
-    let et = tree(list[small].edges.iter().map(|&e| edge_box(e)).collect());
-    let ft = tree(list[small].faces.iter().map(|&f| face_box(f)).collect());
+    let mut trees: Vec<Option<[BoxTree; 3]>> = (0..list.len()).map(|_| None).collect();
     let mut pairs = Vec::new();
-    for &v in &list[large].vertices {
-        let b = vertex_box(v);
-        for i in vt.query(&b) {
-            let (a, c) = ordered(large, v, list[small].vertices[i]);
-            pairs.push(CandidatePair::VertexVertex(a, c));
-        }
-        pairs.extend(
-            et.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::VertexEdge(v, list[small].edges[i])),
-        );
-        pairs.extend(
-            ft.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::VertexFace(v, list[small].faces[i])),
-        );
-    }
-    for &e in &list[large].edges {
-        let b = edge_box(e);
-        pairs.extend(
-            vt.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::VertexEdge(list[small].vertices[i], e)),
-        );
-        for i in et.query(&b) {
-            let (a, c) = ordered(large, e, list[small].edges[i]);
-            pairs.push(CandidatePair::EdgeEdge(a, c));
-        }
-        pairs.extend(
-            ft.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::EdgeFace(e, list[small].faces[i])),
-        );
-    }
-    for &f in &list[large].faces {
-        let b = face_box(f);
-        pairs.extend(
-            vt.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::VertexFace(list[small].vertices[i], f)),
-        );
-        pairs.extend(
-            et.query(&b)
-                .into_iter()
-                .map(|i| CandidatePair::EdgeFace(list[small].edges[i], f)),
-        );
-        for i in ft.query(&b) {
-            let (a, c) = ordered(large, f, list[small].faces[i]);
-            pairs.push(CandidatePair::FaceFace(a, c));
+    for first in 0..list.len() {
+        for second in first + 1..list.len() {
+            let (small, large) = if list[second].faces.len() <= list[first].faces.len() {
+                (second, first)
+            } else {
+                (first, second)
+            };
+            let [vt, et, ft] = &*trees[small].get_or_insert_with(|| {
+                let p = &list[small];
+                [
+                    BoxTree::new(p.vertices.iter().map(|&v| vertex_box(v)).collect()),
+                    BoxTree::new(p.edges.iter().map(|&e| edge_box(e)).collect()),
+                    BoxTree::new(p.faces.iter().map(|&f| face_box(f)).collect()),
+                ]
+            });
+            let (small_first, s) = (small < large, &list[small]);
+            for &v in &list[large].vertices {
+                let b = vertex_box(v);
+                for i in vt.query(&b) {
+                    let (a, c) = ordered(small_first, v, s.vertices[i]);
+                    pairs.push(CandidatePair::VertexVertex(a, c));
+                }
+                pairs.extend(
+                    et.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::VertexEdge(v, s.edges[i])),
+                );
+                pairs.extend(
+                    ft.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::VertexFace(v, s.faces[i])),
+                );
+            }
+            for &e in &list[large].edges {
+                let b = edge_box(e);
+                pairs.extend(
+                    vt.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::VertexEdge(s.vertices[i], e)),
+                );
+                for i in et.query(&b) {
+                    let (a, c) = ordered(small_first, e, s.edges[i]);
+                    pairs.push(CandidatePair::EdgeEdge(a, c));
+                }
+                pairs.extend(ft.query(&b).into_iter().map(|i| CandidatePair::EdgeFace(e, s.faces[i])));
+            }
+            for &f in &list[large].faces {
+                let b = face_box(f);
+                pairs.extend(
+                    vt.query(&b)
+                        .into_iter()
+                        .map(|i| CandidatePair::VertexFace(s.vertices[i], f)),
+                );
+                pairs.extend(et.query(&b).into_iter().map(|i| CandidatePair::EdgeFace(s.edges[i], f)));
+                for i in ft.query(&b) {
+                    let (a, c) = ordered(small_first, f, s.faces[i]);
+                    pairs.push(CandidatePair::FaceFace(a, c));
+                }
+            }
         }
     }
     pairs.sort_unstable();
@@ -1073,10 +1135,10 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
     pairs
 }
 
-/// A pair of objects of the same kind, `x` of the participant `large` and `y` of the other, the first participant's
-/// first.
-fn ordered<T>(large: usize, x: T, y: T) -> (T, T) {
-    if large == 0 { (x, y) } else { (y, x) }
+/// A pair of objects of the same kind of two participants, `x` of the one queried and `y` of the one in trees, the
+/// object of the participant with the smaller index first: `y` first if `trees_first`.
+fn ordered<T>(trees_first: bool, x: T, y: T) -> (T, T) {
+    if trees_first { (y, x) } else { (x, y) }
 }
 
 #[cfg(test)]
@@ -1084,11 +1146,11 @@ mod tests {
     use pm_geometry::{Circle, Frame};
     use pm_naming::{Name, Token};
     use pm_numerics::sin_cos;
-    use pm_topology::Direction;
+    use pm_topology::{BodyId, Direction};
 
     use super::*;
     use crate::arrangement::tests::imprinted;
-    use crate::boolean_tests::extruded;
+    use crate::boolean_tests::{block, extruded};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
 
@@ -1149,5 +1211,118 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// What a table found between the participants `of`: its events, then its cut pieces with the positions of the
+    /// events at their ends instead of their indices, each in the order of the table.
+    #[allow(clippy::type_complexity, reason = "a tuple per answer, compared as a whole")]
+    fn between(
+        table: &Table,
+        of: [ParticipantId; 2],
+    ) -> (
+        Vec<(Vec3, f64, [Carrier; 2])>,
+        Vec<([FaceId; 2], Curve, f64, f64, Option<(Vec3, Vec3)>, bool)>,
+    ) {
+        let events = table
+            .events
+            .iter()
+            .filter(|e| e.of == of)
+            .map(|e| (e.position, e.tol, e.on))
+            .collect();
+        let at = |i: usize| table.events[i].position;
+        let pieces = table
+            .pieces
+            .iter()
+            .filter(|p| p.of == of)
+            .map(|p| {
+                (
+                    p.faces,
+                    p.curve.clone(),
+                    p.t0,
+                    p.t1,
+                    p.ends.map(|(a, b)| (at(a), at(b))),
+                    p.imprinted,
+                )
+            })
+            .collect();
+        (events, pieces)
+    }
+
+    #[test]
+    fn three_participants_find_what_the_arrangements_of_each_two_find() {
+        // Three blocks in a row: B pokes into A and into C, A and C lie apart. No three faces meet at a point, so
+        // the table of three is complete (the precondition of `Table::build`), and it must hold exactly the answers
+        // of the two arrangements of two, as the boolean builds them: A with B, B with C.
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+        let b = block(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
+        let c = block(&mut world, 3, Vec3::new(2.5, 0.25, 0.25), Vec3::new(4.0, 1.75, 1.75));
+        let table = |bodies: &[BodyId]| {
+            let participants = Participants::new(&world, imprinted(world.faces_of_bodies(bodies)));
+            Table::build(&world, &participants).expect("blocks in general position")
+        };
+        let (all, ab, bc) = (table(&[a, b, c]), table(&[a, b]), table(&[b, c]));
+        let p = ParticipantId;
+        let first = between(&ab, [p(0), p(1)]);
+        let second = between(&bc, [p(0), p(1)]);
+        // The four sides of B cross a face of A and one of C: a ring of four cut pieces each, ending at the four
+        // points where the long edges of B pass through that face.
+        assert_eq!(
+            (first.1.len(), second.1.len()),
+            (4, 4),
+            "a ring of four cut pieces per two blocks"
+        );
+        assert_eq!(
+            (first.0.len(), second.0.len()),
+            (4, 4),
+            "an edge of B through a face of the other, four times"
+        );
+        assert_eq!(between(&all, [p(0), p(1)]), first);
+        assert_eq!(between(&all, [p(1), p(2)]), second);
+        assert!(all.events.iter().all(|e| e.of != [p(0), p(2)]), "A and C lie apart");
+        assert_eq!(all.events.len(), ab.events.len() + bc.events.len());
+        assert_eq!(all.pieces.len(), ab.pieces.len() + bc.pieces.len());
+        assert_eq!(all.groups.groups.len(), ab.groups.groups.len() + bc.groups.groups.len());
+        let used = |t: &Table| t.used.iter().filter(|&&u| u).count();
+        assert_eq!(used(&all), used(&ab) + used(&bc));
+        // Every group holds at most one vertex per participant.
+        for group in &all.groups.groups {
+            let owners: Vec<usize> = group.members.iter().filter_map(|&m| all.members[m].owner).collect();
+            let mut distinct = owners.clone();
+            distinct.sort_unstable();
+            distinct.dedup();
+            assert_eq!(owners.len(), distinct.len());
+        }
+    }
+
+    #[test]
+    fn the_carriers_of_an_event_go_in_the_order_of_their_participants() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let faces = world.faces_of_bodies(&[a]).remove(0);
+        let (_, vertices) = world.edges_and_vertices(&faces);
+        let (own, other) = (
+            Carrier::OnVertex(vertices[0]),
+            Carrier::OnFace(faces[0], Vec2::new(0.25, 0.5)),
+        );
+        let (p, q) = (ParticipantId(0), ParticipantId(2));
+        assert_eq!(sided(p, q, own, other), ([own, other], [p, q]));
+        assert_eq!(sided(q, p, own, other), ([other, own], [p, q]));
+    }
+
+    #[test]
+    #[should_panic(expected = "a pair of objects of one participant")]
+    fn an_event_within_one_participant_is_a_bug() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let faces = world.faces_of_bodies(&[a]).remove(0);
+        let f = Carrier::OnFace(faces[0], Vec2::new(0.25, 0.5));
+        sided(ParticipantId(1), ParticipantId(1), f, f);
+    }
+
+    #[test]
+    fn a_pair_of_objects_of_one_kind_puts_the_one_of_the_smaller_participant_first() {
+        assert_eq!(ordered(false, 1, 2), (1, 2));
+        assert_eq!(ordered(true, 1, 2), (2, 1));
     }
 }

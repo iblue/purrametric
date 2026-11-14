@@ -2,7 +2,8 @@
 //! edge and its counterpart ([`EdgePair`]) of which both sides still have lanes, two together, becomes one edge: first
 //! the vertices at its ends, then the edges, the edge of the first participant surviving. A pair that would get more
 //! than two lanes stays apart, and so do groups at which no joined edge ends; whether such a touch is allowed, the
-//! operation decides by the bodies the sides end in.
+//! operation decides by the bodies the sides end in. Of a pair, the first participant is the one of `edges[0]`, the
+//! one with the smaller index (in a boolean, the target), the second the other.
 //!
 //! **Touching pieces.** Where four faces meet along a pair, two of each participant, the lanes of each participant
 //! bound a wedge of material only if the pieces touch from outside, as two cubes united along a common edge; where a
