@@ -587,7 +587,9 @@ fn intersected(
 /// larger distance of the two from it. On a periodic curve the end is the first parameter of the end vertex after
 /// the start, one whole period for a closed edge. A closed edge on a curve without a period whose natural range is
 /// bounded (a B-spline that ends where it starts, as a file writes a closed curve without a periodic form) runs over
-/// that whole range, from its start round to its end, both at the vertex. An edge whose two vertices project to the
+/// that whole range, from its start round to its end, both at the vertex; an edge on such a curve that ends at the
+/// point where it closes ends at the end of the range, one that starts there starts at its start. An edge whose two
+/// vertices project to the
 /// same parameter within the parameter resolution (on a periodic curve modulo the period), or whose end lies before
 /// its start, has no length: [`ImportError::EmptyEdge`].
 ///
@@ -623,6 +625,28 @@ fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), Import
             (t1, distance)
         }
         None => e.curve.project(spec.vertices[e.end], lo, hi),
+    };
+    // On a curve that closes without a period (a B-spline that ends where it starts), the point where it closes is
+    // both ends of its range, and a projection gives either. An edge that runs up to that point from inside the range
+    // ends at its end; one that starts there and runs into the range starts at its start.
+    let at_closing = |t: f64, other: f64, vertex: usize| -> Option<f64> {
+        let closes = e.curve.period().is_none()
+            && lo.is_finite()
+            && hi.is_finite()
+            && e.curve.eval(lo).coincides(e.curve.eval(hi), MAX_LOCAL_TOL);
+        let (within, end) = (compare_parameters(other, lo), compare_parameters(other, hi));
+        let inside = within == Comparison::Greater && end == Comparison::Less;
+        (closes && inside).then(|| e.curve.eval(t).dist(spec.vertices[vertex]))
+    };
+    let ends_at_closing = compare_parameters(t1, lo) == Comparison::Within;
+    let starts_at_closing = compare_parameters(t0, hi) == Comparison::Within;
+    let (t0, start, t1, end) = match (
+        ends_at_closing.then(|| at_closing(hi, t0, e.end)).flatten(),
+        starts_at_closing.then(|| at_closing(lo, t1, e.start)).flatten(),
+    ) {
+        (Some(end), _) => (t0, start, hi, end),
+        (None, Some(start)) => (lo, start, t1, end),
+        (None, None) => (t0, start, t1, end),
     };
     match compare_parameters(t1, t0) {
         // Before the start, or at it within the parameter resolution: no length.
@@ -1055,6 +1079,11 @@ mod tests {
         let ((t0, t1), _) = spec.edge_range(0).expect("an edge with a length");
         assert_eq!(t0, 0.0);
         assert!((t1 - 1.0).abs() < 1e-9, "{t1}");
+        // From the middle up to the point where the curve closes: the end of its range, where a projection would give
+        // its start.
+        (spec.edges[0].start, spec.edges[0].end) = (1, 0);
+        let ((t0, t1), _) = spec.edge_range(0).expect("an edge with a length");
+        assert!((t0 - 1.0).abs() < 1e-9 && t1 == 2.0, "{t0}, {t1}");
     }
 
     #[test]
