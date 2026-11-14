@@ -1865,9 +1865,15 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
         one_period(region.min.y, region.max.y, pv),
     ];
     let exact = |u: f64, v: f64| -> Result<Vec3, SolveError> { Ok(surface.eval(u, v)) };
+    let across = |lo: f64, hi: f64| [lo, (lo + hi) / 2.0, hi];
+    // The chords of a piece between two parameters along u or v, at the sides and the middle of the region across.
+    let chord_u =
+        |a: f64, b: f64| across(region.min.y, region.max.y).map(|v| surface.eval(a, v).dist(surface.eval(b, v)));
+    let chord_v =
+        |a: f64, b: f64| across(region.min.x, region.max.x).map(|u| surface.eval(u, a).dist(surface.eval(u, b)));
     NurbsSurface::fit(
-        surface_fit_breaks(&u_spans, region.min.x, region.max.x),
-        surface_fit_breaks(&v_spans, region.min.y, region.max.y),
+        surface_fit_breaks(&u_spans, region.min.x, region.max.x, chord_u),
+        surface_fit_breaks(&v_spans, region.min.y, region.max.y, chord_v),
         closed,
         exact,
     )
@@ -1875,20 +1881,42 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
 }
 
 /// The breaks of the fit of [`fitted_surface`] along one direction over [lo, hi]: the boundaries of the spans of the
-/// surface, without one within the parameter resolution of the break before it or of the end, as the fit requires.
+/// surface, without one within the parameter resolution of the break before it or of the end, as the fit requires,
+/// and without one that bounds a piece whose `chords` across the region (the distances in space between its ends at
+/// a few places) are none longer than [`FIT_ACCURACY`] from the break before it or to the end; that piece joins the
+/// span beside it, as the breaks of a curve do ([`fit_breaks`]).
+///
+/// Why: the region of a face reaches beyond a boundary of the spans by the rounding of the boxes of its curves in the
+/// parameter plane, e.g. a period of an extrusion of an ellipse from −π/2 − 1.2 · 10⁻¹¹, which left a span of that width
+/// at its end; halving it brought knots within the parameter resolution, and the fit failed.
 ///
 /// # Preconditions
 /// lo < hi by more than the parameter resolution.
 ///
 /// # Cost
-/// One allocation.
-fn surface_fit_breaks(spans: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+/// Six evaluations of the surface per inner boundary; one allocation.
+fn surface_fit_breaks<const N: usize>(
+    spans: &[f64],
+    lo: f64,
+    hi: f64,
+    chords: impl Fn(f64, f64) -> [f64; N],
+) -> Vec<f64> {
+    let longer = |a: f64, b: f64| {
+        chords(a, b).into_iter().any(|chord| {
+            compare_exact(
+                chord,
+                FIT_ACCURACY,
+                "a chord against the accuracy of the fit, which is the decision: a piece within it holds nothing the \
+                 fit could tell apart from the span beside it",
+            ) == Ordering::Greater
+        })
+    };
     let mut breaks = vec![lo];
     for &b in spans {
         let last = *breaks.last().expect("the breaks start with the start of the range");
         let inside =
             compare_parameters(b, last) == Comparison::Greater && compare_parameters(b, hi) == Comparison::Less;
-        if inside {
+        if inside && longer(last, b) && longer(b, hi) {
             breaks.push(b);
         }
     }
@@ -2053,10 +2081,15 @@ mod tests {
 
     #[test]
     fn the_breaks_of_a_surface_fit_drop_a_boundary_a_rounding_beside_another() {
-        // A span boundary a rounding inside the start, one inside, one beyond the end: only the one inside stays.
-        let breaks = surface_fit_breaks(&[1e-14, 0.5, 1.0 + 1e-13, 2.0], 0.0, 1.0);
+        // A span boundary a rounding inside the start, one inside, one beyond the end: only the one inside stays. The
+        // chords of a piece are its width times 10 here.
+        let chords = |a: f64, b: f64| [10.0 * (b - a); 1];
+        let breaks = surface_fit_breaks(&[1e-14, 0.5, 1.0 + 1e-13, 2.0], 0.0, 1.0, chords);
         assert_eq!(breaks, vec![0.0, 0.5, 1.0]);
-        assert_eq!(surface_fit_breaks(&[0.0, 1.0], 0.0, 1.0), vec![0.0, 1.0]);
+        assert_eq!(surface_fit_breaks(&[0.0, 1.0], 0.0, 1.0, chords), vec![0.0, 1.0]);
+        // A boundary above the parameter resolution from the end but within the accuracy of the fit in space goes.
+        let breaks = surface_fit_breaks(&[0.25, 1.0 - 1e-8], 0.0, 1.0, chords);
+        assert_eq!(breaks, vec![0.0, 0.25, 1.0]);
     }
 
     #[test]
