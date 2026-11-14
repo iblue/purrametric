@@ -451,16 +451,16 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 46,
-        "CurveEvaluations": 3490,
+        "CurveEvaluations": 3472,
         "CurveSurfaceIntersections": 32,
         "IsolationParts": 1288,
         "LeafCopies": 32,
         "NewtonSolves": 49,
         "NewtonSteps": 22,
-        "Projections": 517,
+        "Projections": 511,
         "RootSteps": 20,
-        "SurfaceEvaluations": 2215,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 2213,
+        "SurfaceIntersections": 4
       }
     },
     {

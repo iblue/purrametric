@@ -116,9 +116,9 @@
         "Projections": 1896,
         "QuadratureIntervals": 4376,
         "RootSteps": 2319,
-        "SubdivisionPairs": 1115,
-        "SurfaceEvaluations": 77821,
-        "SurfaceIntersections": 17
+        "SubdivisionPairs": 1083,
+        "SurfaceEvaluations": 77789,
+        "SurfaceIntersections": 16
       }
     }
   ]
