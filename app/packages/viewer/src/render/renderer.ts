@@ -16,7 +16,7 @@
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
 // studio light are ready, then the shadow and the occlusion as their programs come.
-import type { DisplayStyle, Look, Section, Vec3 } from '../api';
+import type { DisplayStyle, Look, MarkStyle, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -28,6 +28,7 @@ import { ProgramCache } from './gl/program';
 import type { ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
+import type { MarkBuffers } from './mark-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import type { LookTable } from './looks';
 import type { SectionPlane } from '../scene/section';
@@ -55,6 +56,8 @@ import {
   GHOST_EDGE_WIDTH,
   GHOST_OPACITY_FACING,
   GHOST_OPACITY_GRAZING,
+  MARK_BEHIND_OPACITY,
+  MARK_BEHIND_WIDTH_SHARE,
   opaque,
   REGION_FILL,
   SKETCH_STROKE,
@@ -106,6 +109,8 @@ export interface FrameInput {
   readonly planes: PlaneBuffers | null;
   /** The debug values, or none. */
   readonly debug: DebugBuffers | null;
+  /** The marks of the analyses, or none. */
+  readonly marks: MarkBuffers | null;
   /** The looks the slot states of the faces refer to. */
   readonly looks: LookTable;
   /** The section the model is cut by (with a unit normal), or none. */
@@ -125,15 +130,31 @@ function uniformTable<T>(entry: T): EmphasisTable<T> {
 /** How a pass of lines meets the depth: hidden by faces, over everything, or over everything by emphasis. */
 type LineDepth = 'scene' | 'over' | 'layered';
 
-/** A table of colours and one of widths, packed for the line program. */
+/** A table of colours and one of widths, packed for the line program, and the dashes in CSS pixels (zero: solid). */
 interface LineStyle {
   readonly colors: Float32Array<ArrayBuffer>;
   readonly widths: Float32Array<ArrayBuffer>;
+  readonly dash: readonly [number, number];
 }
 
-/** The style of lines from their colours and widths by emphasis. */
-function lineStyle(colors: EmphasisTable<Rgba>, widths: EmphasisTable<number>): LineStyle {
-  return { colors: packColors(colors), widths: new Float32Array(widths) };
+/** No dashes: a solid line. */
+const SOLID: readonly [number, number] = [0, 0];
+
+/** The style of lines from their colours and widths by emphasis, solid or with dashes. */
+function lineStyle(
+  colors: EmphasisTable<Rgba>,
+  widths: EmphasisTable<number>,
+  dash: readonly [number, number] = SOLID,
+): LineStyle {
+  return { colors: packColors(colors), widths: new Float32Array(widths), dash };
+}
+
+/** The style of the marks of an analysis, or of them where faces lie in front (fainter and thinner). */
+function markStyle(style: MarkStyle, behind: boolean): LineStyle {
+  const [r, g, b, a] = style.color;
+  const color: Rgba = behind ? [r, g, b, a * MARK_BEHIND_OPACITY] : style.color;
+  const width = behind ? style.width * MARK_BEHIND_WIDTH_SHARE : style.width;
+  return lineStyle(uniformTable(color), uniformTable(width), style.dash ?? SOLID);
 }
 
 /**
@@ -165,7 +186,8 @@ type LineUniforms =
   | 'uViewport'
   | 'uPull'
   | 'uLayered'
-  | 'uSection';
+  | 'uSection'
+  | 'uDash';
 
 const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uViewProjection',
@@ -177,6 +199,7 @@ const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uPull',
   'uLayered',
   'uSection',
+  'uDash',
 ];
 
 type GhostUniforms =
@@ -389,6 +412,9 @@ export class Renderer {
       this.drawLines(buffers.curves, buffers.states, this.curveStyle, lines, 'over');
       gl.enable(gl.DEPTH_TEST);
     }
+    if (frame.marks !== null) {
+      this.drawMarks(frame.marks, lines);
+    }
     if (frame.debug !== null) {
       this.drawDebug(frame.debug, view, lines);
     }
@@ -536,6 +562,7 @@ export class Renderer {
     gl.uniform1f(l.uniforms.uPull, frame.pull);
     gl.uniform1i(l.uniforms.uLayered, depth === 'layered' ? 1 : 0);
     gl.uniform4fv(l.uniforms.uSection, cut ? frame.lineSection : NO_SECTION);
+    gl.uniform2f(l.uniforms.uDash, style.dash[0] * frame.pixelRatio, style.dash[1] * frame.pixelRatio);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(l.uniforms.uSlotStates, UNIT_SLOT_STATES);
     if (depth === 'over') {
@@ -544,6 +571,22 @@ export class Renderer {
     buffer.draw();
     gl.enable(gl.DEPTH_TEST);
     unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+  }
+
+  /**
+   * The marks of the analyses, style by style, hidden where faces lie in front of them; those that show behind the
+   * faces are drawn there first, fainter and thinner.
+   *
+   * # Cost
+   * One draw per style, two for one that shows behind the faces; a few allocations per style.
+   */
+  private drawMarks(marks: MarkBuffers, lines: LineFrame): void {
+    for (const layer of marks.layers) {
+      if (layer.style.behind === 'faint') {
+        this.drawLines(layer.segments, marks.states, markStyle(layer.style, true), lines, 'over');
+      }
+      this.drawLines(layer.segments, marks.states, markStyle(layer.style, false), lines, 'scene');
+    }
   }
 
   /**

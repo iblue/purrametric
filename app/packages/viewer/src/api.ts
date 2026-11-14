@@ -18,6 +18,9 @@ import type {
 /** A point or direction in world coordinates, millimetres. */
 export type Vec3 = readonly [number, number, number];
 
+/** An sRGB colour with opacity, components in [0, 1], the opacity last. */
+export type Rgba = readonly [number, number, number, number];
+
 /** A position on the canvas in CSS pixels, origin top left. */
 export interface ScreenPoint {
   readonly x: number;
@@ -279,6 +282,41 @@ export interface Section {
   readonly offset: number;
 }
 
+/** How the marks of an analysis are drawn. */
+export interface MarkStyle {
+  readonly color: Rgba;
+  /** The width of a line, or the diameter of a point, in CSS pixels. */
+  readonly width: number;
+  /**
+   * The length of a dash and of the gap after it in CSS pixels, for a dashed line; solid without. The dashes start
+   * anew at every point of a polyline.
+   */
+  readonly dash?: readonly [number, number];
+  /**
+   * What faces in front of a mark do: `hidden` hides it there; `faint` shows it there fainter and thinner, so that a
+   * mark on the back of the model is still found. Hidden without.
+   */
+  readonly behind?: 'hidden' | 'faint';
+}
+
+/** A polyline of an analysis in world coordinates (a tooth or the envelope of a comb, an edge, a measured distance). */
+export interface MarkLine {
+  readonly points: readonly Vec3[];
+  readonly style: MarkStyle;
+}
+
+/** A point of an analysis in world coordinates, drawn as a round dot. */
+export interface MarkPoint {
+  readonly point: Vec3;
+  readonly style: MarkStyle;
+}
+
+/** The marks of the analyses on the model, drawn with depth, so that the model hides them where it lies in front. */
+export interface AnalysisMarks {
+  readonly lines: readonly MarkLine[];
+  readonly points: readonly MarkPoint[];
+}
+
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';
 
@@ -398,6 +436,23 @@ export interface Viewer {
    * Throws `ViewerBug` otherwise.
    */
   setSection(section: Section | null): void;
+  /**
+   * Shows the marks of the analyses (combs, the edges and plots of continuity, the line of a measure) as lines and
+   * points with depth, or hides them with none. They are cut by the section; what labels them the UI draws with
+   * `addOverlay`, e.g. hidden where `occluded` says the model lies in front. None until set.
+   *
+   * # Cost
+   * One draw per distinct style (two where the marks show behind the faces), one upload when they change.
+   */
+  setAnalysisMarks(marks: AnalysisMarks | null): void;
+  /**
+   * Whether the faces of the shown model (as they are picked, without what the section cuts away) lie in front of a
+   * point in world coordinates, beyond a few pixels of depth, as seen now; e.g. to hide the label of a mark there.
+   *
+   * # Cost
+   * O(t) for the t triangles of the faces whose boxes the ray to the point passes.
+   */
+  occluded(point: Vec3): boolean;
   /** Restricts picking to the given kinds; an empty list turns picking off. */
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */

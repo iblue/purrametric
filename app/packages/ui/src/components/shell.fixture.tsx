@@ -25,6 +25,7 @@ import {
   type PartTests,
 } from '@purrametric/store';
 import type {
+  AnalysisMarks,
   CameraState,
   DisplayStyle,
   EmphasisSet,
@@ -389,6 +390,16 @@ export class ViewerDouble implements Viewer {
   }
   setReferenceView(kind: Parameters<Viewer['setReferenceView']>[0]): void {
     this.reference = kind;
+  }
+  /** The marks of the analyses, as the last call of `setAnalysisMarks` left them. */
+  marks: AnalysisMarks | null = null;
+  setAnalysisMarks(marks: AnalysisMarks | null): void {
+    this.marks = marks;
+  }
+  /** Whether points are hidden by the model, as `occluded` answers. */
+  occludes = false;
+  occluded(): boolean {
+    return this.occludes;
   }
   /** The section, as the last call of `setSection` left it. */
   section: Section | null = null;

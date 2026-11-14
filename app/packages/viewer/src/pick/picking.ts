@@ -44,6 +44,14 @@ const OCCLUSION_PIXELS = 3;
 /** The least depth tolerance of the occlusion test, in millimetres, for views zoomed in far. */
 const OCCLUSION_MIN_DEPTH = 1e-3;
 
+/**
+ * How far behind the nearest face a point may lie and still count as visible, in millimetres, for a view whose CSS
+ * pixel is `pixel` millimetres: [`OCCLUSION_PIXELS`] of depth, at least [`OCCLUSION_MIN_DEPTH`].
+ */
+export function occlusionTolerance(pixel: number): number {
+  return Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
+}
+
 /** The margin of the boxes around faces and regions, in millimetres: rounding never culls a hit on a box's side. */
 const BOX_MARGIN = 1e-6;
 
@@ -283,7 +291,7 @@ export function pick(
       return hit;
     }
   }
-  const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
+  const tolerance = occlusionTolerance(pixel);
   // A point cut away by the section is not taken; one on the plane is, within the tolerance of the occlusion.
   const kept = (point: Vec3): boolean => keeps(section, point, tolerance);
   const keptAlongRay = (t: number): boolean => kept(pointOnRay(ray, t));
@@ -347,4 +355,19 @@ export function pick(
       : { kind: 'plane', name: owner.name, point };
   }
   return surface?.hit ?? null;
+}
+
+/**
+ * Whether faces of `geometry` lie in front of a point as the camera sees it, by more than the tolerance of the occlusion
+ * (see [`occlusionTolerance`]); faces cut away by `section` (with a unit normal) hide nothing.
+ *
+ * # Cost
+ * O(t) for the t triangles of the faces whose boxes the ray through the point passes.
+ */
+export function occluded(geometry: ViewGeometry, camera: PickCamera, point: Vec3, section: Section | null): boolean {
+  const at = new ScreenProjection(camera.pose, camera.viewport).point(point);
+  const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
+  const tolerance = occlusionTolerance(pixelSize(camera.pose, camera.viewport));
+  const hit = nearestMeshHit(ray, geometry.faces, (t) => keeps(section, pointOnRay(ray, t), tolerance));
+  return hit !== null && hit.t < dot(sub(point, ray.origin), ray.direction) - tolerance;
 }

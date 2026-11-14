@@ -1,13 +1,12 @@
 // The colours of the view (background, edges, base planes, regions, sketches, the tints of emphasis) and the
 // widths of its lines. Colours are sRGB with components in [0, 1]; the four-component ones carry their opacity last.
 // Widths are in CSS pixels.
-import type { ArrowHeadShape, DisplayStyle, Emphasis, Vec3 } from '../api';
+import type { ArrowHeadShape, DisplayStyle, Emphasis, Rgba, Vec3 } from '../api';
 import { check } from '../bug';
 import type { EmphasisTable } from '../emphasis';
 import { PACKED_COLOR_MAX, rgb } from './materials';
 
-/** An sRGB colour with opacity. */
-export type Rgba = readonly [number, number, number, number];
+export type { Rgba } from '../api';
 
 /** Fully opaque. */
 const OPAQUE = 1;
@@ -129,6 +128,15 @@ export const TRIANGLE_SIDE_WIDTH = 0.75;
  * cut faces of a sectioned drawing are often coloured, far from the greys of the model and the colours of emphasis.
  */
 export const CAP_COLOR: Vec3 = [0.85, 0.42, 0.35];
+
+/**
+ * How much of its opacity a mark of an analysis keeps where faces lie in front of it, if it shows there: little, so
+ * that it reads as behind the model.
+ */
+export const MARK_BEHIND_OPACITY = 0.35;
+
+/** How much of its width a mark of an analysis keeps where faces lie in front of it, if it shows there. */
+export const MARK_BEHIND_WIDTH_SHARE = 0.5;
 
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];

@@ -21,7 +21,15 @@ import {
 } from '../testing/fixtures';
 import { near } from '../testing/matchers';
 import type { PickCamera } from './picking';
-import { EDGE_PICK_RADIUS, nearestMeshHit, nearestPlaneHit, pick, POINT_PICK_RADIUS } from './picking';
+import {
+  EDGE_PICK_RADIUS,
+  nearestMeshHit,
+  nearestPlaneHit,
+  occluded,
+  occlusionTolerance,
+  pick,
+  POINT_PICK_RADIUS,
+} from './picking';
 
 const VIEWPORT: Viewport = { width: 1000, height: 1000 };
 const ALL: ReadonlySet<PickKind> = new Set(['face', 'edge', 'vertex', 'region', 'sketchCurve', 'basePlane', 'plane']);
@@ -285,5 +293,32 @@ describe('nearestPlaneHit', () => {
     expect(hit?.nearBorder).toBe(true);
     const middle = nearestPlaneHit(screenRay(TOP, VIEWPORT, 100, screen(TOP, [20, 20, 0])), planes, 0.1);
     expect(middle?.nearBorder).toBe(false);
+  });
+});
+
+describe('occluded', () => {
+  const { body, faces } = cube([-10, -10, 0], [10, 10, 20]);
+  const geometry = geometryOf({ bodies: [body], faces });
+
+  it('finds a point behind the faces in front of it, and none on the faces it lies on', () => {
+    expect(occluded(geometry, camera(TOP), [0, 0, 0], null)).toBe(true);
+    expect(occluded(geometry, camera(TOP), [0, 0, 10], null)).toBe(true);
+    expect(occluded(geometry, camera(TOP), [2, 3, 20], null)).toBe(false);
+    expect(occluded(geometry, camera(TOP), [20, 0, 0], null)).toBe(false);
+  });
+
+  it('lets faces cut away by a section hide nothing', () => {
+    const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
+    // The top face is cut away: inside the cube nothing lies in front any more, below it the bottom face does.
+    expect(occluded(geometry, camera(TOP), [0, 0, 5], section)).toBe(false);
+    expect(occluded(geometry, camera(TOP), [0, 0, 0], section)).toBe(false);
+    expect(occluded(geometry, camera(TOP), [0, 0, -5], section)).toBe(true);
+  });
+});
+
+describe('occlusionTolerance', () => {
+  it('grows with the size of a pixel, from a least depth on', () => {
+    expect(occlusionTolerance(1)).toBeGreaterThan(occlusionTolerance(0.1));
+    expect(occlusionTolerance(0)).toBeGreaterThan(0);
   });
 });

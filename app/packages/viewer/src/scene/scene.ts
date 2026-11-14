@@ -10,7 +10,7 @@ import {
   type ViewKind,
 } from '@purrametric/protocol';
 
-import type { Emphasis, EmphasisSet, Look, ShownDebugValue, Vec3 } from '../api';
+import type { AnalysisMarks, Emphasis, EmphasisSet, Look, ShownDebugValue, Vec3 } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
@@ -18,6 +18,8 @@ import { boundsCenter, boundsCorners, BoundsBuilder } from '../math/bounds';
 import type { PlaneOwner, PlaneShape } from './plane-shapes';
 import { basePlaneShape, constructionPlaneShape, planeCorners, planeHalfSize } from './plane-shapes';
 import type { DebugGeometry } from './debug-geometry';
+import type { MarkGeometry } from './marks';
+import { assembleMarks } from './marks';
 import { assembleDebugGeometry } from './debug-geometry';
 import type { TriangleSides, ViewGeometry } from './view-geometry';
 import { assembleTriangleSides, assembleViewGeometry } from './view-geometry';
@@ -66,6 +68,7 @@ export class Scene {
   private planes: readonly Revived<BasePlaneView>[] = [];
   private constructionPlanesShown = true;
   private debugGeometry: DebugGeometry | null = null;
+  private markGeometry: MarkGeometry | null = null;
   /** The sides of the triangles of the geometry they were assembled from, the one last asked for. */
   private sides: { readonly geometry: ViewGeometry; readonly sides: TriangleSides } | null = null;
   private emphasisRevisionNumber = 0;
@@ -283,6 +286,16 @@ export class Scene {
     this.debugGeometry = values.length === 0 ? null : assembleDebugGeometry(values);
   }
 
+  /** Replaces the marks of the analyses; none hides them. */
+  setAnalysisMarks(marks: AnalysisMarks | null): void {
+    this.markGeometry = marks === null ? null : assembleMarks(marks);
+  }
+
+  /** The marks of the analyses, assembled, or none if none are shown. */
+  get marks(): MarkGeometry | null {
+    return this.markGeometry;
+  }
+
   /** The debug values, assembled, or none if none are shown. */
   get debug(): DebugGeometry | null {
     return this.debugGeometry;
@@ -372,10 +385,11 @@ export class Scene {
     return builder.build();
   }
 
-  /** The box around everything drawn, the planes included, or none if nothing is. */
+  /** The box around everything drawn, the planes and the marks included, or none if nothing is. */
   sceneBounds(): Bounds | null {
     const builder = new BoundsBuilder();
     builder.addBounds(this.modelBounds());
+    builder.addBounds(this.markGeometry?.bounds ?? null);
     for (const layer of this.referenceOverlays()) builder.addBounds(layer.geometry.bounds);
     for (const shape of this.planeShapes()) {
       for (const [x, y, z] of planeCorners(shape)) {

@@ -4,6 +4,7 @@
 import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
+  AnalysisMarks,
   AxisLabels,
   BasePlaneLabels,
   CameraState,
@@ -44,10 +45,12 @@ import { pointOnRay, rayPlane } from './math/ray';
 import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
-import { pick } from './pick/picking';
+import { occluded, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
+import { MarkBuffers } from './render/mark-buffers';
+import type { MarkGeometry } from './scene/marks';
 import { drawsTriangleSides, Renderer } from './render/renderer';
 import { PlaneBuffers, ViewBuffers } from './render/view-buffers';
 import { type ReferenceOverlay, Scene } from './scene/scene';
@@ -145,6 +148,9 @@ class ViewerImpl implements Viewer {
   private debugBuffers: DebugBuffers | null = null;
   /** The debug values last uploaded. */
   private debugUploaded: DebugGeometry | null = null;
+  private markBuffers: MarkBuffers | null = null;
+  /** The marks last uploaded. */
+  private marksUploaded: MarkGeometry | null = null;
   private originShown = true;
   /** The place of an error to mark, or none. */
   private errorMarker: Vec3 | null = null;
@@ -278,6 +284,17 @@ class ViewerImpl implements Viewer {
   setSection(section: Section | null): void {
     this.section = section === null ? null : normalizedSection(section);
     this.requestRender();
+  }
+
+  setAnalysisMarks(marks: AnalysisMarks | null): void {
+    this.scene.setAnalysisMarks(marks);
+    this.requestRender();
+  }
+
+  occluded(point: Vec3): boolean {
+    const pose = this.currentPose();
+    const camera = { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) };
+    return occluded(this.scene.pickingGeometry(), camera, point, this.section);
   }
 
   setPickable(kinds: readonly PickKind[]): void {
@@ -484,6 +501,8 @@ class ViewerImpl implements Viewer {
     this.planeBuffers.dispose();
     this.debugBuffers?.dispose();
     this.debugBuffers = null;
+    this.markBuffers?.dispose();
+    this.markBuffers = null;
     this.renderer.dispose();
     this.painters.clear();
     this.pixelListeners.clear();
@@ -614,6 +633,20 @@ class ViewerImpl implements Viewer {
     return this.debugBuffers;
   }
 
+  /** The GPU copy of the marks of the analyses, brought up to date, or none without marks. */
+  private prepareMarks(): MarkBuffers | null {
+    const marks = this.scene.marks;
+    if (marks === null) {
+      return null;
+    }
+    this.markBuffers ??= new MarkBuffers(this.gl);
+    if (this.marksUploaded !== marks) {
+      this.markBuffers.upload(marks);
+      this.marksUploaded = marks;
+    }
+    return this.markBuffers;
+  }
+
   /** Renders one frame and, while a transition runs, asks for the next. */
   private render(): void {
     const now = performance.now();
@@ -649,6 +682,7 @@ class ViewerImpl implements Viewer {
       references: references.map((layer) => this.prepare(layer.geometry, layer.key, null)),
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
+      marks: this.prepareMarks(),
       looks: this.scene.lookTable(),
       section: this.section,
     });

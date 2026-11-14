@@ -30,6 +30,8 @@ import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
 import { FloatTableTexture } from './gpu-buffers';
+import { MarkBuffers } from './mark-buffers';
+import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
 import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame } from '../testing/frames';
@@ -249,5 +251,48 @@ describe('FloatTableTexture', () => {
     expect(() => {
       table.upload(new Float32Array(5), 2);
     }).toThrow(ViewerBug);
+  });
+});
+
+describe('the marks of a renderer', () => {
+  it('draws each style of marks once, and those that show behind the faces twice', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const marks = new MarkBuffers(fake.gl);
+    marks.upload(
+      assembleMarks({
+        lines: [
+          {
+            points: [
+              [0, 0, 0],
+              [1, 0, 0],
+            ],
+            style: { color: [0, 0, 1, 1], width: 1 },
+          },
+          {
+            points: [
+              [0, 0, 0],
+              [0, 1, 0],
+            ],
+            style: { color: [1, 0, 0, 1], width: 1, behind: 'faint' },
+          },
+        ],
+        points: [],
+      }),
+    );
+    const frame = { ...cubeFrame(fake.gl), style: 'shaded' as const };
+    const lineDraws = (draw: () => void): number => {
+      fake.calls.length = 0;
+      draw();
+      return fake.calls.filter((name) => name === 'drawArraysInstanced').length;
+    };
+    renderer.draw(frame);
+    const without = lineDraws(() => {
+      renderer.draw(frame);
+    });
+    const withMarks = lineDraws(() => {
+      renderer.draw({ ...frame, marks });
+    });
+    expect(withMarks - without).toBe(3);
   });
 });

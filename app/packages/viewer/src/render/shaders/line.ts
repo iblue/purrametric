@@ -1,6 +1,6 @@
-// GLSL of lines: every line of the view (edges, borders of base planes, debug values, sketch curves) as screen
-// space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their coverage of each
-// pixel, as a 2D canvas strokes a path with round caps and joins.
+// GLSL of lines: every line of the view (edges, borders of base planes, debug values, sketch curves, the marks of
+// analyses) as screen space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their
+// coverage of each pixel, as a 2D canvas strokes a path with round caps and joins, solid or dashed.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 
@@ -83,6 +83,7 @@ void main() {
 /**
  * The fragment shader of lines: the share of the pixel the line covers, from its distance to the segment (a capsule
  * of the half width, which gives round caps and, where segments meet, round joins), with a falloff one pixel wide.
+ * With `uDash` (the length of a dash and of a gap, in device pixels) the gaps along each segment are left out.
  */
 export const LINE_FRAGMENT = `${HEADER}
 ${SECTION}
@@ -91,9 +92,11 @@ in vec3 vWorld;
 flat in float vLength;
 flat in float vHalfWidth;
 flat in vec4 vColor;
+uniform vec2 uDash;
 out vec4 outColor;
 void main() {
   if (cutAway(vWorld)) discard;
+  if (uDash.x > 0.0 && mod(max(vLocal.x, 0.0), uDash.x + uDash.y) > uDash.x) discard;
   float beyond = max(max(-vLocal.x, vLocal.x - vLength), 0.0);
   float distance = length(vec2(beyond, vLocal.y));
   float coverage = clamp(vHalfWidth + 0.5 - distance, 0.0, 1.0);
