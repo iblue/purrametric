@@ -73,7 +73,7 @@ pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
 
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurfaceError, Blended, Carrier, Continuation, Curve,
-    CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, Plane, Surface, Twist,
+    CurveContinuation, CurveEval, DomainLimit, Frame, Line, NurbsCurve, NurbsSurface, PCurve, Plane, Surface, Twist,
 };
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -250,6 +250,54 @@ pub trait GeometricAlgorithmsCurve {
     /// A table of the inverse at [`pm_geometry::FIT_SAMPLES_PER_SPAN`] places per span of the curve, refined where it
     /// turns fast, and the fit: a few rounds of least squares with the inverse at twice as many places per span.
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError>;
+
+    /// The curve over [t0, t1] as a cubic NURBS curve with the same parameter, fitted until it lies within
+    /// [`pm_numerics::FIT_ACCURACY`] of the curve in space ([`pm_geometry::Nurbs::fit`]); with `closed` periodic over
+    /// the range ([`pm_geometry::Nurbs::fit_closed`]). With the largest deviation measured. For a curve that has no
+    /// form where it goes, e.g. a curve on a surface written to a file. The fit starts at the breaks of
+    /// [`GeometricAlgorithmsCurve::pcurve_on`]: the spans of the curve, without one shorter in space than the accuracy.
+    ///
+    /// # Parameters
+    /// - `t0`: the start of the range fitted.
+    /// - `t1`: its end.
+    /// - `closed`: the range is one period after which the curve repeats ([`CurveEval::repeat`]); the fit is then
+    ///   periodic, so that it runs on across t1 as the curve does.
+    ///
+    /// # Returns
+    /// The NURBS curve, its knots over [t0, t1], and the largest deviation measured.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve is defined over the range; with `closed`, the curve repeats after t1 − t0.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of the range if the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// The spans of the curve and a few rounds of least squares with the curve at
+    /// 2 · [`pm_geometry::FIT_SAMPLES_PER_SPAN`] places per span.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, CurveEval, Cylinder, Frame, NurbsCurve2, PCurve, Surface, SurfaceCurve};
+    /// use pm_numerics::{FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A helix as a curve on a cylinder: a line in its parameter plane, no form in space but its points.
+    /// let cylinder = Surface::Cylinder(Cylinder::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 5.0));
+    /// let line = NurbsCurve2::from_c2_quintics(
+    ///     &[0.0, 1.0],
+    ///     &[std::array::from_fn(|k| Vec2::new(k as f64, 0.6 * k as f64))],
+    ///     None,
+    /// )
+    /// .expect("regular");
+    /// let helix = Curve::Surface(Arc::new(SurfaceCurve::new(cylinder, PCurve::Nurbs2(Arc::new(line)))));
+    /// let (fitted, error) = helix.fitted(0.0, 1.0, false).expect("a smooth curve");
+    /// assert!(error <= FIT_ACCURACY);
+    /// assert!(fitted.eval(0.3).dist(helix.eval(0.3)) < 2.0 * FIT_ACCURACY);
+    /// ```
+    fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError>;
 
     /// The curve of this curve on `surface` over `range` = [t0, t1] that continues `pcurve`, a curve of it on the
     /// surface that holds at `at` (the curve of a lane, at the end of its edge from which the range reaches beyond it):
@@ -1030,6 +1078,44 @@ pub trait GeometricAlgorithmsSurface {
         opening: Option<Vec3>,
         continuation: Option<Arc<dyn Continuation>>,
     ) -> Result<Blended, BlendSurfaceError>;
+
+    /// The surface over `region` as a bicubic NURBS surface with the same parameters, fitted until it lies within
+    /// [`pm_numerics::FIT_ACCURACY`] of the surface in space ([`NurbsSurface::fit`]), periodic in a direction in which
+    /// `region` is one period of the surface. With the largest deviation measured. For a surface that has no form
+    /// where it goes, e.g. a procedural surface written to a file. The fit starts at the spans of the surface, without
+    /// a boundary within the parameter resolution of the one before or of the end.
+    ///
+    /// # Parameters
+    /// - `region`: the region of the parameter plane fitted, the knot range of the result.
+    ///
+    /// # Returns
+    /// The NURBS surface and the largest deviation measured.
+    ///
+    /// # Preconditions
+    /// `region` is bounded, lies in the domain of the surface and has a width in both directions.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] at the middle of `region` if the fit does not reach its accuracy, e.g. at a
+    /// pole the fit can only come close to.
+    ///
+    /// # Cost
+    /// That of [`NurbsSurface::fit`], with the surface as the exact points.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Sphere, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, FIT_ACCURACY, Vec2, Vec3};
+    ///
+    /// // A zone of a sphere, all the way around: periodic in u, fitted to the accuracy.
+    /// let sphere = Surface::Sphere(Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame"), 10.0));
+    /// let zone = Box2::new(Vec2::new(0.0, -0.5), Vec2::new(std::f64::consts::TAU, 0.5));
+    /// let (fitted, error) = sphere.fitted(zone).expect("a smooth surface");
+    /// assert!(error <= FIT_ACCURACY);
+    /// assert!(fitted.u_knots().is_periodic());
+    /// assert!(fitted.eval(1.0, 0.2).dist(sphere.eval(1.0, 0.2)) < 2.0 * FIT_ACCURACY);
+    /// ```
+    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -1118,6 +1204,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn pcurve_on(&self, surface: &Surface, t0: f64, t1: f64, closed: bool) -> Result<(PCurve, f64), IntersectionError> {
         create::pcurve_on(self, surface, t0, t1, closed)
+    }
+
+    fn fitted(&self, t0: f64, t1: f64, closed: bool) -> Result<(NurbsCurve, f64), IntersectionError> {
+        create::fitted_curve(self, t0, t1, closed)
     }
 
     fn continued_pcurve(
@@ -1348,6 +1438,10 @@ impl GeometricAlgorithmsSurface for Surface {
             opening,
             continuation,
         )
+    }
+
+    fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
+        create::fitted_surface(self, region)
     }
 }
 

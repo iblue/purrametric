@@ -13,14 +13,14 @@ use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
-    Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve2,
-    NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve, SurfaceEval,
-    SweepSurface, Torus, Twist, periods_between, representative_from,
+    Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
+    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
+    SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, sin_cos,
-    smaller_exact,
+    compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, same_parameter,
+    sin_cos, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -1821,6 +1821,81 @@ fn fit_breaks(curve: &Curve, t0: f64, t1: f64) -> Vec<f64> {
     breaks
 }
 
+/// See [`crate::GeometricAlgorithmsCurve::fitted`].
+pub(crate) fn fitted_curve(
+    curve: &Curve,
+    t0: f64,
+    t1: f64,
+    closed: bool,
+) -> Result<(NurbsCurve, f64), IntersectionError> {
+    assert!(
+        compare_exact(
+            t0,
+            t1,
+            "the ends of a range, whose order is a precondition checked as given"
+        ) == Ordering::Less
+            && t0.is_finite()
+            && t1.is_finite(),
+        "a curve is fitted over a finite range, got [{t0}, {t1}]"
+    );
+    let exact = |t: f64| -> Result<Vec3, SolveError> { Ok(curve.eval(t)) };
+    let deviation = |_: f64, fitted: Vec3, exact: Vec3| fitted.dist(exact);
+    let breaks = fit_breaks(curve, t0, t1);
+    let fit = if closed {
+        NurbsCurve::fit_closed(breaks, Vec3::ZERO, exact, deviation)
+    } else {
+        NurbsCurve::fit(breaks, exact, deviation)
+    };
+    fit.map_err(|_| IntersectionError::NotConverged(curve.eval((t0 + t1) / 2.0)))
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::fitted`].
+pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
+    assert!(
+        region.is_finite()
+            && compare_parameters(region.min.x, region.max.x) == Comparison::Less
+            && compare_parameters(region.min.y, region.max.y) == Comparison::Less,
+        "a surface is fitted over a bounded region with a width in both directions, got {region:?}"
+    );
+    let (u_spans, v_spans) = surface.spans(region);
+    let (pu, pv) = surface.periods();
+    let one_period = |lo: f64, hi: f64, period: Option<f64>| period.is_some_and(|p| same_parameter(hi - lo, p));
+    let closed = [
+        one_period(region.min.x, region.max.x, pu),
+        one_period(region.min.y, region.max.y, pv),
+    ];
+    let exact = |u: f64, v: f64| -> Result<Vec3, SolveError> { Ok(surface.eval(u, v)) };
+    NurbsSurface::fit(
+        surface_fit_breaks(&u_spans, region.min.x, region.max.x),
+        surface_fit_breaks(&v_spans, region.min.y, region.max.y),
+        closed,
+        exact,
+    )
+    .map_err(|_| IntersectionError::NotConverged(surface.eval(region.center().x, region.center().y)))
+}
+
+/// The breaks of the fit of [`fitted_surface`] along one direction over [lo, hi]: the boundaries of the spans of the
+/// surface, without one within the parameter resolution of the break before it or of the end, as the fit requires.
+///
+/// # Preconditions
+/// lo < hi by more than the parameter resolution.
+///
+/// # Cost
+/// One allocation.
+fn surface_fit_breaks(spans: &[f64], lo: f64, hi: f64) -> Vec<f64> {
+    let mut breaks = vec![lo];
+    for &b in spans {
+        let last = *breaks.last().expect("the breaks start with the start of the range");
+        let inside =
+            compare_parameters(b, last) == Comparison::Greater && compare_parameters(b, hi) == Comparison::Less;
+        if inside {
+            breaks.push(b);
+        }
+    }
+    breaks.push(hi);
+    breaks
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::continued_pcurve`].
 pub(crate) fn continued_pcurve(
     curve: &Curve,
@@ -1959,6 +2034,39 @@ mod tests {
     use crate::GeometricAlgorithmsCurve;
 
     use pm_geometry::{ChainPiece, CurveChain, LoftAnchor, NurbsCurve};
+
+    #[test]
+    fn a_closed_curve_is_fitted_periodic_and_runs_on_across_its_end() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(0.0, 1.0, 1.0), Vec3::X).expect("not parallel");
+        let ellipse = Curve::Ellipse(Ellipse::new(frame, 4.0, 1.5));
+        let (fitted, error) = fitted_curve(&ellipse, 0.0, TAU, true).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY, "{error}");
+        assert_eq!(fitted.knots().period(), Some(TAU));
+        for t in [-1.0, 0.0, 2.5, TAU, 7.0] {
+            assert!(fitted.eval(t).dist(ellipse.eval(t)) < 2.0 * FIT_ACCURACY, "at {t}");
+        }
+        // Open over a part: clamped, over the range.
+        let (open, error) = fitted_curve(&ellipse, 0.5, 2.0, false).expect("a smooth curve");
+        assert!(error <= FIT_ACCURACY && !open.knots().is_periodic());
+        assert_eq!(open.knots().range(), (0.5, 2.0));
+    }
+
+    #[test]
+    fn the_breaks_of_a_surface_fit_drop_a_boundary_a_rounding_beside_another() {
+        // A span boundary a rounding inside the start, one inside, one beyond the end: only the one inside stays.
+        let breaks = surface_fit_breaks(&[1e-14, 0.5, 1.0 + 1e-13, 2.0], 0.0, 1.0);
+        assert_eq!(breaks, vec![0.0, 0.5, 1.0]);
+        assert_eq!(surface_fit_breaks(&[0.0, 1.0], 0.0, 1.0), vec![0.0, 1.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "a surface is fitted over a bounded region")]
+    fn a_surface_fit_over_an_unbounded_region_is_a_violated_precondition() {
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let _ = fitted_surface(&plane, Box2::unbounded());
+    }
 
     /// The guide along the whole `curve` with its parameters at the sections, a chain of one piece over their hull.
     fn guide(curve: Curve, parameters: Vec<f64>) -> LoftGuide {
