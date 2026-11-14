@@ -5,7 +5,8 @@
 //! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
 //!   the pieces. Then every piece against every face of the body near it that does not lie on the surface of one of
 //!   its supports (with the corners on the edges of that face, the events on its edges and on the curves of the sheet
-//!   on its surface, and the places where the free rims of the piece meet its surface as hints), and against every
+//!   on its surface, and the places where the free rims of the piece meet its surface as hints; beyond the face only
+//!   where it may grow up to the sheet, which a trial imprint of the supports tells before the cuts), and against every
 //!   other piece near it (with the events of the rims of each on the other); of each branch the parts inside the piece
 //!   (and inside the other piece) stay. At every event of a curve on a piece, the side of the curve in the wedge of
 //!   that piece is no rim. Deviation: the architecture leaves out the supports and their edges; the faces on their
@@ -50,6 +51,7 @@ use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, PointKind, SearchRegion,
+    SurfaceIntersection,
 };
 use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -61,7 +63,9 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, EdgeRef, FaceId, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{
+    BodyId, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, LaneId, LaneSpec, LoopSpec, VertexId, World,
+};
 use pm_trace::Module;
 
 use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
@@ -316,9 +320,10 @@ pub(super) struct Sewn {
 /// [`BlendError::Breakthrough`] (C6); [`BlendError::SplitsBody`] (C7).
 ///
 /// # Cost
-/// C2 one intersection of surfaces per piece and face near it and per pair of pieces near each other, the rims
-/// against the faces; C3 O(n log n) in the points; C4 an imprint per support; C5 O(lanes) per crossing face and a
-/// search over its cuts; C6 O(regions + edges) for the choice.
+/// C2 an imprint per support on a copy of the world for the faces that may grow, then one intersection of surfaces
+/// per piece and face near it (two where a cut of a face that does not grow leaves the narrow search) and per pair of
+/// pieces near each other, the rims against the faces; C3 O(n log n) in the points; C4 an imprint per support; C5
+/// O(lanes) per crossing face and a search over its cuts; C6 O(regions + edges) for the choice.
 pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     let sheet = &traced.sheet;
     let body = world.face(sheet.supports[0]).body().id();
@@ -504,6 +509,46 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         })
         .collect();
     let events = rim_events(world, traced, &on_supports, &curve_edges, &mut points)?;
+    // The faces whose cuts are searched beyond them, within the reach of the piece: those that may grow up to the
+    // sheet ([`growing_faces`]), as far as that is known before the cuts. The strips that decide it are those of C4,
+    // found on a copy of the world imprinted with the curves of the sheet as C1 left them: the splits of C4 at the
+    // points of C2 and C3 split edges, no region of a support, so the strips are the same faces (in 1,740 sewings of
+    // the part tests without exception), unless the groups of C3 join the end of a contact curve to its support
+    // (below).
+    //
+    // Decision: the trial on a copy (a clone of a world is O(1)), not the imprint of C4 moved before the cuts. The
+    // cuts are asked of the faces of the body as they are, a support whole; split into its pieces, the hints, the
+    // ranges and the judgment of every cut of a support would change with it. Rejected: the neighbours of the supports
+    // of the piece across an edge, the former rule of the search: of the 14,700 intersections of a piece with a face
+    // in the part tests, 9,600 were of such neighbours that grow nowhere, 3.4 s of the 5 s of these intersections,
+    // with the slowest of the kernel among them (233 ms of a round with a guided loft whose surface it continued far
+    // beside the face), and every branch beside the face was dropped later; and faces that grow beside the support
+    // of another piece were not searched beyond themselves at all. The faces on the surface of a support at another
+    // place of it ([`at_other_places`]) are no exception either: they grow where they border a strip.
+    //
+    // Decision: where the trial closes no ring on a support, every face beside a support may grow. A contact curve
+    // may end at a corner of the sheet that lies at a vertex of the support only within the tolerances, joined to it
+    // by the groups of C3 (a round as wide as its rim): before the cuts its chain ends apart from the loops of the
+    // support. A strip is a piece of a support, so a face that grows borders a support across one of its edges.
+    let strip_barriers_now = strip_barriers(sheet, &curve_edges, &split_pieces, &events);
+    let may_grow: BTreeSet<FaceId> = {
+        let mut trial = world.clone();
+        match imprint_supports(&mut trial, traced, &curve_edges, &split_pieces) {
+            Ok(imprinted) => growing_faces(&trial, body, &imprinted, &strip_barriers_now),
+            Err(_) => world
+                .body(body)
+                .faces()
+                .filter(|f| {
+                    f.lanes().any(|l| {
+                        l.edge()
+                            .lanes()
+                            .any(|o| o.face().id() != f.id() && sheet.supports.contains(&o.face().id()))
+                    })
+                })
+                .map(|f| f.id())
+                .collect(),
+        }
+    };
     let mut cuts: Vec<SewCut> = Vec::new();
     for (i, piece) in traced.pieces.iter().enumerate() {
         // The band of the piece (with its margin), as the architecture asks and as for the cuts between pieces:
@@ -587,21 +632,23 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                 continue;
             }
             let face = world.face(f);
-            // Only a face that may grow up to the sheet is searched within the reach of the piece: a neighbour of a
-            // support across an edge (the wall beyond the end of a chain, the rib a round rolls onto) and a face on
-            // the surface of a support at another place of it. Every other face is cut where it is, within the
-            // tolerances of both (each at most `MAX_LOCAL_TOL`), and not at all where its box misses the box of the
-            // band: a branch on the continuation of its surface bounds nothing.
+            // Only a face that may grow up to the sheet (`may_grow`) is searched within the reach of the piece.
+            // Every other face is cut where it is, within the tolerances of both (each at most `MAX_LOCAL_TOL`), and
+            // not at all where its box misses the box of the band. A cut that meets such a face is kept whole, also
+            // where it runs on beyond the face ([`lies_beyond_its_face`]): where a branch of that narrow search meets
+            // the face and leaves the range of the search ([`leaves_its_range`]), the face is searched again within
+            // the reach, and its branches there are those of the search within the reach.
             //
-            // Decision: from the topology at the piece, which the sheet grows into, not from the distance alone. A
-            // round of radius 53 reaches 106 mm, and faces of a guided loft within that reach but nowhere near the
-            // band cost the intersection of the blend with the continuation of their surfaces, 20 to 85 ms each,
-            // for branches that were all dropped. Rejected: the box of the band alone for every face, which loses
-            // the cuts of the faces beside a support that grow up to the sheet beyond the band.
-            let grows = at_other_places.contains(&f)
-                || face
-                    .lanes()
-                    .any(|l| l.edge().lanes().any(|o| piece.supports.contains(&o.face().id())));
+            // Decision: a cut of a face that does not grow searched whole, not cut off at the rim of the narrow
+            // search. The cut of the round of one side of a pentagon with a slight kink with the plane of the next
+            // side runs on beyond that side across the edge between them, up to the rim of the piece, and splits the
+            // piece there; cut off at the rim of the narrow search it ended in the air, and two edges of the result
+            // were missing (bug of the rounds of a pentagon with a slight kink, r = 6; seven more part tests changed
+            // their result the same way, chamfers among them). Rejected: the narrow search alone for every face that
+            // does not grow; and dropping the parts of a cut beyond such a face that meet it only at an end, which
+            // changed the results of the same tests: those parts bound the piece where the face beyond them is a
+            // support, which the piece only touches.
+            let grows = may_grow.contains(&f);
             let near = if grows {
                 space
             } else {
@@ -610,112 +657,127 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             if !face.space_box().intersects(&near) {
                 continue;
             }
-            let face_region = if grows {
-                face.surface().grown_range(face.uv_box(), reach)
-            } else {
-                face.surface().grown_range(face.uv_box(), 2.0 * MAX_LOCAL_TOL)
-            };
-            let mut through: Vec<(Vec3, usize)> = Vec::new();
-            for (k, c) in sheet.corners.iter().enumerate() {
-                let on_face = match c.on {
-                    // On an edge of a support that leaves the face at a vertex and runs on along its surface, the face
-                    // grows along it up to the sheet ([`rim_links`]).
-                    CornerOn::Edge(e, _) => {
-                        face_edges[&f].contains(&e)
-                            || (own_corners.contains(&k)
-                                && world.vertex(corner_vertex(k, &points)).edges().any(|x| {
-                                    x.vertices().any(|v| face_vertices[&f].contains(&v.id()))
-                                        && x.faces().any(|o| on_supports[i].binary_search(&o.id()).is_ok())
-                                })
-                                && classify(
-                                    face.surface().project(c.position, face_region).1,
-                                    c.tol + LINEAR_RESOLUTION,
-                                ) != Comparison::Greater)
-                    }
-                    CornerOn::Vertex(v) => face_vertices[&f].contains(&v),
-                    CornerOn::Nothing => beyond.get(&f).is_some_and(|b| b.contains(&k)),
-                };
-                if on_face && own_corners.contains(&k) {
-                    through.push((c.position, k));
-                }
-            }
-            for &(e, position, k) in &pierced {
-                if face_edges[&f].contains(&e) && points[k].hint {
-                    through.push((position, k));
-                }
-            }
-            // The curves of the other pieces on the surface of the face become its edges in C4 or bound it where it
-            // grows (the contact curves and the rims of end faces on it, and the contact curves beyond it): where the
-            // piece meets one, its cut with the face ends (two cuts of a mitre of different radii meet there).
-            for (&(_, k), found) in events.range((i, 0)..(i + 1, 0)) {
-                if sheet.curves[k].kind.surface_of() == Some(f) {
-                    through.extend(
-                        found
-                            .iter()
-                            .filter(|&&q| points[q].hint)
-                            .map(|&q| (points[q].position, q)),
-                    );
-                }
-            }
-            for &rim in &rims {
-                let c = &sheet.curves[rim];
-                // A contact curve beyond its support on the surface of the face lies on it: a known branch, no hint.
-                if matches!(&c.kind, SheetCurveKind::Off(g, _) if world.face(*g).surface() == face.surface()) {
-                    continue;
-                }
-                let x = c
-                    .curve
-                    .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
-                    .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
-                for p in x.points {
-                    // A hit at a corner of the curve that is a hint of this cut already (within the tolerances of
-                    // both) is no hint of its own: the corner is the place, and C3 groups the two.
-                    let at_corner = [c.start, c.end].into_iter().flatten().any(|k| {
-                        through.iter().any(|&(_, q)| q == k)
-                            && sheet.corners[k]
-                                .position
-                                .coincides(p.position, sheet.corners[k].tol + c.tol)
-                    });
-                    points.push(SewPoint {
-                        position: p.position,
-                        tol: c.tol,
-                        vertex: None,
-                        on_edge: Some((curve_edges[rim], p.t)),
-                        hint: !at_corner,
-                    });
-                    if !at_corner {
-                        through.push((p.position, points.len() - 1));
-                    }
-                }
-            }
-            let search = SearchRegion {
-                uv_a: region,
-                uv_b: face_region,
-                space: space.union(&face.space_box().expanded(reach)),
-            };
-            // The face lies on the surface of no support of the piece, or meets itself where the piece reaches it,
-            // and continues no support across a joint, the faces the piece touches by its construction; it touches the
-            // piece only beside a smooth edge of a support that the contact curve passes without crossing it, at the
-            // points after those of `through`, and along the contact curves of the piece on its surface, the known
-            // branches.
             let tol = face.largest_edge_tolerance();
-            let known = if at_other_places.contains(&f) && piece.supports.contains(&f) {
-                known_contacts(world, traced, i, face.surface(), &mut through)
-            } else {
-                Vec::new()
-            };
             let touches =
                 touches_beyond(world, piece, f, tol).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
-            let hints = Hints {
-                through: through.iter().map(|&(p, _)| p).chain(touches.iter().copied()).collect(),
-                known,
-                touching: (through.len()..through.len() + touches.len()).collect(),
+            let first_point = points.len();
+            let mut within_reach = grows;
+            let (x, through) = loop {
+                // The points the rims of the piece gave in a narrow search searched again: those of the search within
+                // the reach replace them.
+                points.truncate(first_point);
+                let face_region = if within_reach {
+                    face.surface().grown_range(face.uv_box(), reach)
+                } else {
+                    face.surface().grown_range(face.uv_box(), 2.0 * MAX_LOCAL_TOL)
+                };
+                let mut through: Vec<(Vec3, usize)> = Vec::new();
+                for (k, c) in sheet.corners.iter().enumerate() {
+                    let on_face = match c.on {
+                        // On an edge of a support that leaves the face at a vertex and runs on along its surface, the
+                        // face grows along it up to the sheet ([`rim_links`]).
+                        CornerOn::Edge(e, _) => {
+                            face_edges[&f].contains(&e)
+                                || (own_corners.contains(&k)
+                                    && world.vertex(corner_vertex(k, &points)).edges().any(|x| {
+                                        x.vertices().any(|v| face_vertices[&f].contains(&v.id()))
+                                            && x.faces().any(|o| on_supports[i].binary_search(&o.id()).is_ok())
+                                    })
+                                    && classify(
+                                        face.surface().project(c.position, face_region).1,
+                                        c.tol + LINEAR_RESOLUTION,
+                                    ) != Comparison::Greater)
+                        }
+                        CornerOn::Vertex(v) => face_vertices[&f].contains(&v),
+                        CornerOn::Nothing => beyond.get(&f).is_some_and(|b| b.contains(&k)),
+                    };
+                    if on_face && own_corners.contains(&k) {
+                        through.push((c.position, k));
+                    }
+                }
+                for &(e, position, k) in &pierced {
+                    if face_edges[&f].contains(&e) && points[k].hint {
+                        through.push((position, k));
+                    }
+                }
+                // The curves of the other pieces on the surface of the face become its edges in C4 or bound it where
+                // it grows (the contact curves and the rims of end faces on it, and the contact curves beyond it):
+                // where the piece meets one, its cut with the face ends (two cuts of a mitre of different radii meet
+                // there).
+                for (&(_, k), found) in events.range((i, 0)..(i + 1, 0)) {
+                    if sheet.curves[k].kind.surface_of() == Some(f) {
+                        through.extend(
+                            found
+                                .iter()
+                                .filter(|&&q| points[q].hint)
+                                .map(|&q| (points[q].position, q)),
+                        );
+                    }
+                }
+                for &rim in &rims {
+                    let c = &sheet.curves[rim];
+                    // A contact curve beyond its support on the surface of the face lies on it: a known branch, no
+                    // hint.
+                    if matches!(&c.kind, SheetCurveKind::Off(g, _) if world.face(*g).surface() == face.surface()) {
+                        continue;
+                    }
+                    let x = c
+                        .curve
+                        .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
+                        .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                    for p in x.points {
+                        // A hit at a corner of the curve that is a hint of this cut already (within the tolerances of
+                        // both) is no hint of its own: the corner is the place, and C3 groups the two.
+                        let at_corner = [c.start, c.end].into_iter().flatten().any(|k| {
+                            through.iter().any(|&(_, q)| q == k)
+                                && sheet.corners[k]
+                                    .position
+                                    .coincides(p.position, sheet.corners[k].tol + c.tol)
+                        });
+                        points.push(SewPoint {
+                            position: p.position,
+                            tol: c.tol,
+                            vertex: None,
+                            on_edge: Some((curve_edges[rim], p.t)),
+                            hint: !at_corner,
+                        });
+                        if !at_corner {
+                            through.push((p.position, points.len() - 1));
+                        }
+                    }
+                }
+                let search = SearchRegion {
+                    uv_a: region,
+                    uv_b: face_region,
+                    space: space.union(&face.space_box().expanded(reach)),
+                };
+                // The face lies on the surface of no support of the piece, or meets itself where the piece reaches
+                // it, and continues no support across a joint, the faces the piece touches by its construction; it
+                // touches the piece only beside a smooth edge of a support that the contact curve passes without
+                // crossing it, at the points after those of `through`, and along the contact curves of the piece on
+                // its surface, the known branches.
+                let known = if at_other_places.contains(&f) && piece.supports.contains(&f) {
+                    known_contacts(world, traced, i, face.surface(), &mut through)
+                } else {
+                    Vec::new()
+                };
+                let hints = Hints {
+                    through: through.iter().map(|&(p, _)| p).chain(touches.iter().copied()).collect(),
+                    known,
+                    touching: (through.len()..through.len() + touches.len()).collect(),
+                };
+                let x = piece
+                    .blended
+                    .surface
+                    .intersect(face.surface(), &search, &hints, tol)
+                    .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                if within_reach
+                    || !leaves_its_range(face, &x).map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?
+                {
+                    break (x, through);
+                }
+                within_reach = true;
             };
-            let x = piece
-                .blended
-                .surface
-                .intersect(face.surface(), &search, &hints, tol)
-                .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
             // Per branch, whether it becomes a cut that needs an end in an undecided region: what the rule for the
             // regions asks of the branches. A cut is kept where it lies on the face (`lies_beyond_its_face`), so an end
             // of it beside the face is no end of an edge; one on the face would be.
@@ -916,12 +978,20 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         &split_pieces,
         &edge_ranges,
     );
+    let imprinted = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
+    // The faces that grow, for the judgment of the cuts: where the trial before the cuts closed, the same as there.
+    let growing = growing_faces(
+        world,
+        body,
+        &imprinted,
+        &strip_barriers(sheet, &curve_edges, &split_pieces, &events),
+    );
     let Imprinted {
         support_pieces,
         origin,
         links,
         strips,
-    } = imprint_supports(world, traced, &curve_edges, &split_pieces)?;
+    } = imprinted;
     // The pieces of the curves of the sheet in the wedge of another piece are no links: the face is rerouted across
     // them as across its strip.
     let mut links: Vec<Link> = links.into_iter().filter(|l| !wedged.contains(&l.edge)).collect();
@@ -969,7 +1039,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .collect();
     let mut beyond_faces: Vec<bool> = Vec::with_capacity(cuts.len());
     for cut in &cuts {
-        beyond_faces.push(lies_beyond_its_face(world, traced, cut, &crossing, &support_pieces)?);
+        beyond_faces.push(lies_beyond_its_face(world, traced, cut, &growing, &support_pieces)?);
     }
     for k in handed_over(world, &cuts, &crossing, &support_pieces, &beyond_faces) {
         beyond_faces[k] = true;
@@ -1610,6 +1680,74 @@ fn imprint_supports(
         links,
         strips,
     })
+}
+
+/// The edges across which a strip bounds no face that grows ([`growing_faces`]): every piece of the edges of the curves
+/// of the sheet (`curve_edges`, split as `split_pieces` says), but those of a curve on an edge of the body that meets
+/// another piece (an event of `events`, [`rim_events`]).
+///
+/// A curve of the sheet imprinted on a support has pieces of that support on both sides, and a face rerouted across
+/// it (a piece of it in the wedge of another piece, see [`wedged`]) grows over a strip of its own support, within
+/// that face as the cuts know it. A curve on an edge of the body has the face beyond that edge on its other side,
+/// which grows beyond itself where a piece of the curve lies in a wedge. Which pieces do follows from the groups of
+/// C3; that a curve has an event on another piece is known before the cuts, and only such a curve has a piece in a
+/// wedge.
+///
+/// # Cost
+/// O(curves · splits) for the pieces and O(events) for the curves met.
+fn strip_barriers(
+    sheet: &Sheet,
+    curve_edges: &[EdgeId],
+    split_pieces: &[EdgePieces],
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+) -> BTreeSet<EdgeId> {
+    let met: BTreeSet<usize> = events.keys().map(|&(_, k)| k).collect();
+    sheet
+        .curves
+        .iter()
+        .enumerate()
+        .filter(|(k, c)| !(matches!(c.kind, SheetCurveKind::OnEdge(_)) && met.contains(k)))
+        .flat_map(|(k, _)| pieces_of(split_pieces, curve_edges[k]))
+        .collect()
+}
+
+/// The faces of the body that grow up to the sheet: those a piece of which, no strip itself, borders a strip across
+/// an edge that is no barrier (`barriers`, [`strip_barriers`]). The strip goes in C5, and the face grows over its
+/// place along its cuts with the sheet, also beyond its own boundary, on the continuation of its surface. Each face as
+/// it was before C4: a support by the support its pieces come from (`imprinted`, [`imprint_supports`]).
+///
+/// The crossing faces of C5 are these but for two kinds, which grow nowhere beyond themselves: a face that borders a
+/// strip only across a piece of a curve imprinted on its own support that lies in the wedge of another piece (see
+/// [`strip_barriers`]), and a face at an edge of the body that a link of its path replaces ([`edges_under_links`]),
+/// which exchanges that edge for the link along it. Besides them these hold the faces beyond a curve on an edge of
+/// the body that meets another piece, which grow where a piece of that curve lies in its wedge, known only after C3.
+///
+/// Decision: one notion for the search of the cuts (which reaches beyond these faces) and their judgment (which keeps
+/// a cut beside the face only for these, [`lies_beyond_its_face`]), found from the strips alone, which do not depend
+/// on the cuts, so that the search knows it before them. Rejected: the crossing faces of C5, which depend on the cuts
+/// through the edges under links and the wedges; the hand-over of a cut at a common end ([`handed_over`]) asks about
+/// them, the faces rerouted in C5 (a face at an edge under a link among them: the riser of a low step under the end of
+/// a round shrinks to its cut, and as a face that does not grow it took the hand-over of the cuts of the faces beside
+/// it, which lost the round of library part 00225097).
+///
+/// # Cost
+/// Per face of the body its lanes and the lanes of their edges, a binary search in the strips each.
+fn growing_faces(world: &World, body: BodyId, imprinted: &Imprinted, barriers: &BTreeSet<EdgeId>) -> BTreeSet<FaceId> {
+    let is_strip = |f: FaceId| imprinted.strips.binary_search(&f).is_ok();
+    world
+        .body(body)
+        .faces()
+        .filter(|f| !is_strip(f.id()))
+        .filter(|f| {
+            f.lanes().any(|l| {
+                !barriers.contains(&l.edge().id())
+                    && l.edge()
+                        .lanes()
+                        .any(|o| o.face().id() != f.id() && is_strip(o.face().id()))
+            })
+        })
+        .map(|f| imprinted.origin.get(&f.id()).copied().unwrap_or(f.id()))
+        .collect()
 }
 
 /// Merges the regions of a chord that stayed on both sides of a cut: a cut between two regions of one piece bounds no
@@ -3497,9 +3635,9 @@ fn beyond_contacts_at(traced: &Traced, i: usize, u: f64, edge_range: (f64, f64))
 }
 
 /// Whether `cut` lies wholly on the continuation of the surface of a face beyond that face, which stays as it is: a
-/// face no piece of which is a crossing face (`crossing`, which the sheet reroutes and may grow up to it), whose
-/// boundary the cut does not meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches
-/// beyond every face that may grow.
+/// face that does not grow up to the sheet (not in `growing`, [`growing_faces`]), whose boundary the cut does not
+/// meet. Such a cut bounds nothing. It comes from the search for cuts, which reaches beyond every face that may grow
+/// and follows every branch that meets a face as far as it runs.
 ///
 /// Decision: the pieces are not split at such a cut; its edge goes with the other edges no lane uses in C7. As a chord
 /// it would cut the piece apart at a place where nothing bounds it (the outer corner of a thin frame, rounded with
@@ -3515,18 +3653,18 @@ fn lies_beyond_its_face(
     world: &World,
     traced: &Traced,
     cut: &SewCut,
-    crossing: &[FaceId],
+    growing: &BTreeSet<FaceId>,
     support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
 ) -> Result<bool, BlendError> {
     let SewOther::Face(f) = cut.other else {
         return Ok(false);
     };
+    if growing.contains(&f) {
+        return Ok(false);
+    }
     // A support of another blend is split by its imprint, into the pieces its cuts are asked of.
     let single = [f];
     let faces: &[FaceId] = support_pieces.get(&f).map_or(&single, Vec::as_slice);
-    if faces.iter().any(|g| crossing.contains(g)) {
-        return Ok(false);
-    }
     for &g in faces {
         let Some(face) = world.faces().try_get(g).map(|_| world.face(g)) else {
             continue;
@@ -3545,6 +3683,40 @@ fn lies_beyond_its_face(
         }
     }
     Ok(true)
+}
+
+/// Whether a branch of `x`, the intersection of a piece with `face` within the range of the face grown by twice the
+/// largest local tolerance (the narrow search of C2), meets the face ([`FaceAlgorithmsFaceRef::meets`]) and ends at
+/// the rim of that range: at a point where only the search region ends (a `Boundary` without a reason), off the range
+/// of the face grown by one such tolerance. Its cut with the face runs on beyond the rim, and the judgment keeps it
+/// whole ([`lies_beyond_its_face`]).
+///
+/// Decision: an end off the range grown by one tolerance, half the margin, not an end on the rim itself: a point at
+/// the rim of the search is computed, and the margin between both ranges decides without a tolerance of its own. An
+/// end of the search region in that margin that lies short of its rim (the rim of the band of the piece, which ends
+/// there too) asks for the search within the reach where it was not needed, which finds the same cuts.
+///
+/// # Errors
+/// [`IntersectionError::NotConverged`] if the crossings of a branch with the boundary of the face fail.
+///
+/// # Cost
+/// Per branch with such an end a classification and, off the face, its crossings with the boundary of the face.
+fn leaves_its_range(face: FaceRef<'_>, x: &SurfaceIntersection) -> Result<bool, IntersectionError> {
+    let face_range = face.surface().grown_range(face.uv_box(), MAX_LOCAL_TOL);
+    for branch in &x.branches {
+        let BranchEnds::Open(start, end) = branch.ends else {
+            continue;
+        };
+        let at_rim = [start, end].iter().any(|&k| {
+            let p = &x.points[k];
+            matches!(p.kind, PointKind::Boundary(None)) && !face_range.contains(p.uv_b)
+        });
+        let tol = floored_tolerance(branch.tolerance());
+        if at_rim && face.meets(&branch.curve, &branch.pcurve_b, branch.t0, branch.t1, tol)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// The cuts of crossing faces that leave a common end with the cut of a face that does not grow, which bounds the
