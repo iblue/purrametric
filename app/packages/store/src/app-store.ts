@@ -22,7 +22,6 @@ import {
   type DimensionCandidate,
   type FeatureEdit,
   type FeatureView,
-  type MassPropertiesView,
   composeView,
   EMPTY_VIEWS,
   type MeshQualityView,
@@ -64,8 +63,12 @@ export const SKETCH_PREVIEW_TAG = 'sketchPreview';
 /** The replace tag of questions about the points to snap to: only the newest question waiting is sent. */
 const SNAP_POINTS_TAG = 'snapPoints';
 
-/** The replace tag of measurements: only the newest waiting density or body selection needs integrating. */
-const MASS_PROPERTIES_TAG = 'massProperties';
+/**
+ * The prefix of the replace tags of evaluations, one tag per kind: only the newest waiting question of a kind needs
+ * answering (e.g. the newest density or body selection of the mass properties), while questions of different kinds
+ * (the measure and the curvature map shown together) do not replace each other.
+ */
+const EVALUATION_TAG = 'evaluate.';
 
 /** The replace tag of drag steps in the sketch: only the newest pointer position waiting is sent. */
 export const DRAG_TAG = 'drag';
@@ -135,33 +138,64 @@ export interface AppState {
   readonly requestLog: readonly RequestLogEntry[];
   /** What the kernel told about the object the inspector of the debug tools shows, or none. */
   readonly inspection: Inspected | null;
-  /** The mass properties as last asked of the kernel, with their answer once it is there, or none. */
-  readonly massProperties: MassMeasurement | null;
-}
-
-/** What a measurement of mass properties asks: of which bodies, at which density. */
-export interface MassQuery {
-  /** The bodies; none for every body of the part. */
-  readonly bodies: readonly NameId[];
-  /** The density of every solid in g/mm³, above 0; the kernel answers in grams. */
-  readonly density: number;
+  /** The evaluations of the model as last asked of the kernel, by kind, with their answers once they are there. */
+  readonly evaluations: Evaluations;
 }
 
 /**
- * A measurement of mass properties: what was asked, and how it ended.
+ * The questions about the model that the Evaluate tools ask the kernel, each answered by a reply of the same type: mass
+ * properties, the measure of picked objects, the direction of a plane or line, the continuity of edges, curvature
+ * combs, the curvature map of the shown meshes, and the curvature at a point.
+ */
+export type EvaluationKind =
+  'massProperties' | 'measure' | 'direction' | 'continuity' | 'comb' | 'curvatureMap' | 'curvatureAt';
+
+/** The kinds of evaluations, each once. */
+export const EVALUATION_KINDS: readonly EvaluationKind[] = [
+  'massProperties',
+  'measure',
+  'direction',
+  'continuity',
+  'comb',
+  'curvatureMap',
+  'curvatureAt',
+];
+
+/** The request of an evaluation of kind `K`. */
+export type EvaluationQuery<K extends EvaluationKind> = Extract<Revived<RequestBody>, { readonly type: K }>;
+
+/** The reply to an evaluation of kind `K`. */
+export type EvaluationAnswer<K extends EvaluationKind> = Extract<Revived<ReplyBody>, { readonly type: K }>;
+
+/**
+ * An evaluation: what was asked, and how it ended.
  *
  * Invariant: `value` and `error` are both none while `pending`, and not both set afterwards; both none after a
  * request that got no answer (cancelled, or no kernel).
  */
-export interface MassMeasurement {
-  readonly query: MassQuery;
+export interface Evaluation<K extends EvaluationKind> {
+  readonly query: EvaluationQuery<K>;
   /** Whether the answer is still awaited. */
   readonly pending: boolean;
-  /** What the kernel measured, of the applied part as it was when asked. */
-  readonly value: Revived<MassPropertiesView> | null;
-  /** Why the kernel refused to measure, e.g. a body whose integrals do not converge. */
+  /** What the kernel answered, of the part as it was when asked. */
+  readonly value: EvaluationAnswer<K> | null;
+  /** Why the kernel refused, e.g. a body whose integrals do not converge or an object without a direction. */
   readonly error: Revived<RequestError> | null;
 }
+
+/** The evaluations by kind; none where nothing is asked. */
+export type Evaluations = { readonly [K in EvaluationKind]: Evaluation<K> | null };
+
+/** No evaluation asked. */
+export const NO_EVALUATIONS: Evaluations = {
+  massProperties: null,
+  measure: null,
+  direction: null,
+  continuity: null,
+  comb: null,
+  curvatureMap: null,
+  curvatureAt: null,
+};
 
 /** An object of the main view and what the kernel knows about it. */
 export interface Inspected {
@@ -253,12 +287,15 @@ export interface AppActions {
    */
   inspect(object: NameId | null): Promise<void>;
   /**
-   * Asks the kernel for the mass properties of bodies of the applied part and keeps the measurement in
-   * `massProperties`: pending at once, with its answer or the kernel's refusal when it is there. None ends the
-   * measurement without a request. A later call replaces an answer still awaited. A refusal is kept for whoever shows
-   * the measurement and not reported as a notice.
+   * Asks the kernel an evaluation of kind `kind` and keeps it in `evaluations`: pending at once, with its answer or
+   * the kernel's refusal when it is there. None ends the evaluation of that kind without a request. A later call of the
+   * same kind replaces an answer still awaited; kinds do not affect each other. A refusal is kept for whoever shows the
+   * evaluation and not reported as a notice.
+   *
+   * # Preconditions
+   * `query.type` is `kind`.
    */
-  measureMass(query: MassQuery | null): Promise<void>;
+  evaluate<K extends EvaluationKind>(kind: K, query: EvaluationQuery<K> | null): Promise<void>;
   /** Replaces the selection. */
   select(names: readonly NameId[]): void;
   /** Adds an object to the selection, or removes it if it is selected. */
@@ -404,10 +441,15 @@ const INITIAL_STATE: AppState = {
   notices: [],
   requestLog: [],
   inspection: null,
-  massProperties: null,
+  evaluations: NO_EVALUATIONS,
   unopened: null,
   document: UNNAMED,
 };
+
+/** Whether a reply answers an evaluation of kind `kind`: replies of evaluations have the type of their request. */
+function isAnswerOf<K extends EvaluationKind>(kind: K, body: Revived<ReplyBody>): body is EvaluationAnswer<K> {
+  return body.type === kind;
+}
 
 /**
  * Checks that a name is a part name.
@@ -480,9 +522,15 @@ export function createApp(dependencies: AppDependencies): App {
     store.setState({ views: next });
   };
 
+  /** Counts the evaluations by kind, so that the answer to an earlier one does not replace a later one. */
+  const evaluationCounts = new Map<EvaluationKind, number>();
+
   /** Drops everything of the dead session: names and views are invalid in the new one. */
   const resetSession = () => {
-    measurements += 1;
+    // Answers still running belong to the dead session.
+    for (const kind of EVALUATION_KINDS) {
+      evaluationCounts.set(kind, (evaluationCounts.get(kind) ?? 0) + 1);
+    }
     store.setState({
       names: EMPTY_NAMES,
       views: EMPTY_VIEWS,
@@ -493,7 +541,7 @@ export function createApp(dependencies: AppDependencies): App {
       sketch: null,
       part: null,
       inspection: null,
-      massProperties: null,
+      evaluations: NO_EVALUATIONS,
     });
   };
 
@@ -645,28 +693,27 @@ export function createApp(dependencies: AppDependencies): App {
     }
   };
 
-  /** Counts the measurements, so that the answer to an earlier one does not replace a later one. */
-  let measurements = 0;
+  /** Keeps an evaluation of kind `kind`; the generic setter keeps `Evaluations` sound for every kind. */
+  const keepEvaluation = <K extends EvaluationKind>(kind: K, evaluation: Evaluation<K> | null): void => {
+    store.setState((state) => ({ evaluations: { ...state.evaluations, [kind]: evaluation } }));
+  };
 
-  /** See `AppActions.measureMass`. */
-  const measureMass = async (query: MassQuery | null): Promise<void> => {
-    measurements += 1;
-    const asked = measurements;
+  /** See `AppActions.evaluate`. */
+  const evaluate = async <K extends EvaluationKind>(kind: K, query: EvaluationQuery<K> | null): Promise<void> => {
+    const asked = (evaluationCounts.get(kind) ?? 0) + 1;
+    evaluationCounts.set(kind, asked);
+    const tag = `${EVALUATION_TAG}${kind}`;
     if (query === null) {
-      client.discardPending(MASS_PROPERTIES_TAG);
-      store.setState({ massProperties: null });
+      client.discardPending(tag);
+      keepEvaluation(kind, null);
       return;
     }
-    store.setState({ massProperties: { query, pending: true, value: null, error: null } });
-    const outcome = await send(
-      { type: 'massProperties', bodies: [...query.bodies], density: query.density },
-      { replace: MASS_PROPERTIES_TAG },
-      false,
-    );
-    if (asked === measurements) {
-      const value = outcome.kind === 'ok' && outcome.body.type === 'massProperties' ? outcome.body.properties : null;
+    keepEvaluation(kind, { query, pending: true, value: null, error: null });
+    const outcome = await send(query, { replace: tag }, false);
+    if (asked === evaluationCounts.get(kind)) {
+      const value = outcome.kind === 'ok' && isAnswerOf(kind, outcome.body) ? outcome.body : null;
       const error = outcome.kind === 'failed' ? outcome.error : null;
-      store.setState({ massProperties: { query, pending: false, value, error } });
+      keepEvaluation(kind, { query, pending: false, value, error });
     }
   };
 
@@ -1064,7 +1111,7 @@ export function createApp(dependencies: AppDependencies): App {
 
     inspect,
 
-    measureMass,
+    evaluate,
 
     select(names) {
       store.setState({ selection: names });

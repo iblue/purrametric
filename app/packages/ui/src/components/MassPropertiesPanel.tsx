@@ -1,7 +1,7 @@
 // The mass properties of the applied part or of the bodies owning the selection. The kernel measures; this panel
 // chooses the bodies, requests the measurement and formats the answer.
 import type { MassPropertiesView, Revived } from '@purrametric/protocol';
-import { bodiesOf } from '@purrametric/store';
+import { bodiesOf, type EvaluationQuery } from '@purrametric/store';
 import { useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -83,18 +83,20 @@ export function MassPropertiesPanel() {
   );
   const part = useAppState((state) => state.part);
   const ready = useAppState((state) => state.connection.status === 'ready' && state.mode.kind === 'model');
-  const measurement = useAppState((state) => state.massProperties);
+  const measurement = useAppState((state) => state.evaluations.massProperties);
   const density = useUi((state) => state.massDensity);
-  const query = useMemo(() => {
-    return !ready || part === null || !hasBodies || (hasSelection && bodies.length === 0) ? null : { bodies, density };
+  const query = useMemo((): EvaluationQuery<'massProperties'> | null => {
+    return !ready || part === null || !hasBodies || (hasSelection && bodies.length === 0)
+      ? null
+      : { type: 'massProperties', bodies, density };
   }, [bodies, hasBodies, hasSelection, part, ready, density]);
   useEffect(() => {
-    void app.actions.measureMass(query);
-    return () => void app.actions.measureMass(null);
+    void app.actions.evaluate('massProperties', query);
+    return () => void app.actions.evaluate('massProperties', null);
   }, [app, query]);
   // The first render after a changed selection must not show the preceding measurement before its effect runs.
   const current = measurement?.query === query ? measurement : null;
-  const value = current?.value ?? null;
+  const value = current?.value?.properties ?? null;
   const groups = value === null ? [] : measureGroups(value, locale, t);
   const scope =
     query === null

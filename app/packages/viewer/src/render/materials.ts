@@ -65,3 +65,16 @@ export function srgbColor(c: Vec3): Vec3 {
 export function normalReflectance(ior: number): number {
   return ((ior - 1) / (ior + 1)) ** 2;
 }
+
+/**
+ * The linear colour of a packed sRGB colour, as a look stores it: e.g. a tint of the library or a colour the user typed.
+ */
+export function linearOfPacked(packed: number): [number, number, number] {
+  const [r, g, b] = linearColor(rgb(packed));
+  return [r, g, b];
+}
+
+/** The packed sRGB colour of a linear colour, e.g. a look's stored colour for a colour input. */
+export function packedOfLinear(c: Vec3): number {
+  return packRgb(srgbColor(c));
+}

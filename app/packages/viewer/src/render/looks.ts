@@ -4,7 +4,7 @@
 // as a key of this library with the settings the user chose, and the viewer alone gives it its meaning.
 import type { BuildDirection, Look, LookAxis, LookAxisKind, LookGroup, LookId, LookProperties, Vec3 } from '../api';
 import { check } from '../bug';
-import { linearColor, normalReflectance, packRgb, rgb, srgbColor } from './materials';
+import { linearOfPacked, normalReflectance, packedOfLinear, packRgb, srgbColor } from './materials';
 
 /**
  * The surface patterns of the looks, each drawn by the shading from the position on the face: grains of a blasted or
@@ -505,23 +505,37 @@ function definitionOf(material: string): LookDefinition {
   return isLookId(material) ? LIBRARY[material] : LIBRARY.paint;
 }
 
+/** A look of the library with every setting at the library's default. */
+export function plainLook(material: string): Look {
+  return {
+    material,
+    color: null,
+    roughness: null,
+    layer: null,
+    buildDirection: null,
+    axis: null,
+    toolDiameter: null,
+    scale: null,
+  };
+}
+
 /** The look of the faces of a solid without an appearance: a glossy paint in a cool light grey. */
-export const DEFAULT_SOLID_LOOK: Look = { material: 'paint', color: 0xb8bfcc };
+export const DEFAULT_SOLID_LOOK: Look = { ...plainLook('paint'), color: linearOfPacked(0xb8bfcc) };
 
 /** The look of the faces of a sheet without an appearance: the same paint in a pale ochre, apart from the solids. */
-export const DEFAULT_SHEET_LOOK: Look = { material: 'paint', color: 0xdbc78c };
+export const DEFAULT_SHEET_LOOK: Look = { ...plainLook('paint'), color: linearOfPacked(0xdbc78c) };
 
 /** The build direction of a print until the user chooses one: up the y axis, the up of most printers' parts. */
-export const DEFAULT_BUILD_DIRECTION: BuildDirection = '+y';
+export const DEFAULT_BUILD_DIRECTION: BuildDirection = 'plusY';
 
 /** The world directions of the build directions. */
 const BUILD_DIRECTIONS: Readonly<Record<BuildDirection, Vec3>> = {
-  '+x': [1, 0, 0],
-  '-x': [-1, 0, 0],
-  '+y': [0, 1, 0],
-  '-y': [0, -1, 0],
-  '+z': [0, 0, 1],
-  '-z': [0, 0, -1],
+  plusX: [1, 0, 0],
+  minusX: [-1, 0, 0],
+  plusY: [0, 1, 0],
+  minusY: [0, -1, 0],
+  plusZ: [0, 0, 1],
+  minusZ: [0, 0, -1],
 };
 
 /** The world directions of the axes. */
@@ -556,7 +570,7 @@ export const MIN_TOOL_DIAMETER = 0.5;
 /** The colour a look shows in, sRGB packed: the chosen one where the look takes one, else the library's. */
 export function lookColor(look: Look): number {
   const d = definitionOf(look.material);
-  return d.tints !== undefined && look.color !== undefined ? look.color : d.color;
+  return d.tints !== undefined && look.color !== null ? packedOfLinear(look.color) : d.color;
 }
 
 /**
@@ -567,23 +581,14 @@ export function lookColor(look: Look): number {
 export function switchLook(previous: Look, material: LookId): Look {
   const from = definitionOf(previous.material);
   const to = LIBRARY[material];
+  const printed = from.layer !== undefined && to.layer !== undefined;
   return {
-    material,
-    ...(from.tints !== undefined && to.tints !== undefined && from.group === to.group && previous.color !== undefined
-      ? { color: previous.color }
-      : {}),
-    ...(from.layer !== undefined && to.layer !== undefined && previous.layer !== undefined
-      ? { layer: previous.layer }
-      : {}),
-    ...(from.layer !== undefined && to.layer !== undefined && previous.buildDirection !== undefined
-      ? { buildDirection: previous.buildDirection }
-      : {}),
-    ...(from.axis !== undefined && to.axis?.kind === from.axis.kind && previous.axis !== undefined
-      ? { axis: previous.axis }
-      : {}),
-    ...(from.toolDiameter !== undefined && to.toolDiameter !== undefined && previous.toolDiameter !== undefined
-      ? { toolDiameter: previous.toolDiameter }
-      : {}),
+    ...plainLook(material),
+    color: from.tints !== undefined && to.tints !== undefined && from.group === to.group ? previous.color : null,
+    layer: printed ? previous.layer : null,
+    buildDirection: printed ? previous.buildDirection : null,
+    axis: from.axis !== undefined && to.axis?.kind === from.axis.kind ? previous.axis : null,
+    toolDiameter: from.toolDiameter !== undefined && to.toolDiameter !== undefined ? previous.toolDiameter : null,
   };
 }
 
@@ -643,7 +648,7 @@ export const SCALE_RANGE = 64;
  */
 export function resolveLook(look: Look): ResolvedLook {
   const d = definitionOf(look.material);
-  const color = linearColor(rgb(lookColor(look)));
+  const color = d.tints !== undefined && look.color !== null ? look.color : linearOfPacked(d.color);
   const metallic = d.reflectance !== undefined || d.anodized === true ? 1 : (d.metallic ?? 0);
   // Anodized aluminium: the dye tints the metal under the clear oxide.
   const base: Vec3 =
@@ -694,8 +699,8 @@ export function resolveLook(look: Look): ResolvedLook {
 }
 
 /** A value, or the fallback if it is absent or not finite. */
-function finiteOr(value: number | undefined, fallback: number): number {
-  return value !== undefined && Number.isFinite(value) ? value : fallback;
+function finiteOr(value: number | null, fallback: number): number {
+  return value !== null && Number.isFinite(value) ? value : fallback;
 }
 
 /** A value clamped to [0, 1]; 0 for one that is not finite. */

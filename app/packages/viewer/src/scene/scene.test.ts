@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { linearOfPacked } from '../render/materials';
+import { look } from '../testing/looks';
+
 import { composeView, type FaceMesh, type Revived, type ThreadView } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -407,8 +410,8 @@ describe('Scene', () => {
 
   it('shows faces in their looks, the previewed ones over the set ones, and the others in the defaults', () => {
     const scene = new Scene();
-    const gold = { material: 'gold' };
-    const red = { material: 'plasticGlossy', color: 0xff0000 };
+    const gold = look('gold');
+    const red = look('plasticGlossy', { color: linearOfPacked(0xff0000) });
     const revision = scene.lookRevision;
     scene.setLooks(new Map([[10, gold]]));
     expect(scene.lookRevision).toBeGreaterThan(revision);

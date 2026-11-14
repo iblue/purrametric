@@ -66,7 +66,9 @@ describe('MassPropertiesPanel', () => {
     const { app, transport } = await openMass();
     await screen.findByRole('table', { name: 'Measures' });
     fireEvent.change(screen.getByLabelText('Density'), { target: { value: '7.85' } });
-    await waitFor(() => expect(app.store.getState().massProperties?.value?.density).toBeCloseTo(0.00785));
+    await waitFor(() =>
+      expect(app.store.getState().evaluations.massProperties?.value?.properties.density).toBeCloseTo(0.00785),
+    );
     await act(async () => app.actions.select([13, 15, 14]));
     await waitFor(() => expect(transport.requestsOf('massProperties').at(-1)?.bodies).toEqual([14]));
     expect(transport.requestsOf('massProperties').at(-1)?.density).toBeCloseTo(0.00785);
@@ -77,7 +79,7 @@ describe('MassPropertiesPanel', () => {
     expect(screen.getByLabelText('Density').getAttribute('aria-invalid')).toBe('true');
     expect(transport.requestsOf('massProperties').at(-1)?.density).toBeCloseTo(0.00785);
     fireEvent.click(screen.getByRole('button', { name: 'Mass properties' }));
-    await waitFor(() => expect(app.store.getState().massProperties).toBeNull());
+    await waitFor(() => expect(app.store.getState().evaluations.massProperties).toBeNull());
     fireEvent.click(screen.getByRole('button', { name: 'Mass properties' }));
     await screen.findByRole('table', { name: 'Measures' });
     expect(screen.getByLabelText<HTMLInputElement>('Density').value).toBe('7.85');
@@ -99,13 +101,13 @@ describe('MassPropertiesPanel', () => {
     const { app, transport } = await openMass();
     await screen.findByRole('table', { name: 'Measures' });
     const before = transport.requestsOf('massProperties').length;
-    const value = app.store.getState().massProperties?.value;
+    const value = app.store.getState().evaluations.massProperties?.value;
     await act(async () => {
       const views = app.store.getState().views;
       app.store.setState({ views: { ...views, Main: { ...views.Main, bodies: [...views.Main.bodies] } } });
     });
     expect(transport.requestsOf('massProperties')).toHaveLength(before);
-    expect(app.store.getState().massProperties?.value).toBe(value);
+    expect(app.store.getState().evaluations.massProperties?.value).toBe(value);
   });
 
   it('does not measure the whole part for an unrelated selection, and resumes when it is cleared', async () => {
@@ -114,7 +116,7 @@ describe('MassPropertiesPanel', () => {
     const before = transport.requestsOf('massProperties').length;
     await act(async () => app.actions.select([17]));
     expect(screen.queryByRole('table', { name: 'Measures' })).toBeNull();
-    expect(app.store.getState().massProperties).toBeNull();
+    expect(app.store.getState().evaluations.massProperties).toBeNull();
     expect(transport.requestsOf('massProperties')).toHaveLength(before);
     await act(async () => app.actions.select([]));
     await screen.findByRole('table', { name: 'Measures' });

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { look } from '../testing/looks';
+
 import { ViewerBug } from '../bug';
 import { cameraBasis } from '../camera/camera';
 import { element } from '../bug';
@@ -62,7 +64,7 @@ describe('the swatches of a renderer', () => {
       return 'data:image/png;base64,';
     });
     const frame = cubeFrame(fake.gl);
-    const swatch = renderer.lookSwatch({ material: 'aluBrushed' }, 8);
+    const swatch = renderer.lookSwatch(look('aluBrushed'), 8);
     renderer.draw(frame);
     renderer.draw(frame);
     renderer.draw(frame);
@@ -79,8 +81,8 @@ describe('the swatches of a renderer', () => {
   it('rejects a swatch of no size, and the waiting ones when disposed', async () => {
     const fake = fakeGl({ parallel: true, complete: () => false });
     const renderer = new Renderer(fake.gl, () => '');
-    expect(() => renderer.lookSwatch({ material: 'gold' }, 0)).toThrow(ViewerBug);
-    const swatch = renderer.lookSwatch({ material: 'gold' }, 4);
+    expect(() => renderer.lookSwatch(look('gold'), 0)).toThrow(ViewerBug);
+    const swatch = renderer.lookSwatch(look('gold'), 4);
     renderer.dispose();
     await expect(swatch).rejects.toThrow(Error);
   });

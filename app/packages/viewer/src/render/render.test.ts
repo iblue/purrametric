@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { look } from '../testing/looks';
+
 import { near } from '../testing/matchers';
 import type { Vec3 } from '../api';
 import { cameraBasis, INITIAL_POSE } from '../camera/camera';
@@ -334,7 +336,7 @@ describe('glass', () => {
   it('is drawn over a copy of the opaque image once the variant with transmission is ready', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl);
-    const frame = { ...cubeFrame(fake.gl), looks: new LookTable([{ material: 'glass' }]) };
+    const frame = { ...cubeFrame(fake.gl), looks: new LookTable([look('glass')]) };
     for (let i = 0; i < 3; i++) {
       renderer.draw(frame);
     }

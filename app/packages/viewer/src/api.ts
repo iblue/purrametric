@@ -6,9 +6,12 @@
 import type {
   BasePlane,
   BasePlaneView,
+  BuildDirection,
   DebugObject,
   DebugValue,
   FrameView,
+  LookAxis,
+  LookView,
   ModelViews,
   NameId,
   Revived,
@@ -219,40 +222,19 @@ export type LookId =
 /** The groups of the library: prints, metals, machined metals, plastics and coatings, glass, others. */
 export type LookGroup = 'print' | 'metal' | 'machined' | 'plastic' | 'glass' | 'other';
 
-/** An axis of the world, along which a look's pattern runs. */
-export type LookAxis = 'x' | 'y' | 'z';
-
 /**
  * What a look's axis means, which names its field in the UI: the direction of brushing, the axis of a milling cutter,
  * the axis of turning, the direction of a wood's grain, the run of a marble's veins.
  */
 export type LookAxisKind = 'brush' | 'tool' | 'turn' | 'grain' | 'veins';
 
-/** The direction a print was built in, along a world axis, with its sign. */
-export type BuildDirection = '+x' | '-x' | '+y' | '-y' | '+z' | '-z';
-
 /**
- * A look as the kernel stores it: a key of the library and the settings the user chose, each absent for the library's
- * default. Settings a look does not take are ignored; an unknown material is shown as paint.
+ * A look as the kernel stores it: a key of the library and the settings the user chose, each none for the library's
+ * default; the colour is linear RGB. Settings a look does not take are ignored; an unknown material is shown as paint.
  */
-export interface Look {
-  /** The key of the look in the library (a `LookId` for every look the viewer knows). */
-  readonly material: string;
-  /** The colour, sRGB packed as 0xRRGGBB, for a look that takes one. */
-  readonly color?: number;
-  /** The perceptual roughness in [0, 1]. */
-  readonly roughness?: number;
-  /** The layer height of a print, in millimetres. */
-  readonly layer?: number;
-  /** The build direction of a print. */
-  readonly buildDirection?: BuildDirection;
-  /** The axis of a look with one (see `LookAxisKind`). */
-  readonly axis?: LookAxis;
-  /** The diameter of the cutter of a milled look, in millimetres. */
-  readonly toolDiameter?: number;
-  /** The size of the texture (of the flakes of a metallic paint), in millimetres. */
-  readonly scale?: number;
-}
+export type Look = LookView;
+
+export type { BuildDirection, LookAxis };
 
 /** What a look of the library lets the user set, with the library's defaults. */
 export interface LookProperties {
@@ -671,6 +653,8 @@ export {
   lookProperties,
   MIN_LAYER_HEIGHT,
   MIN_TOOL_DIAMETER,
+  plainLook,
   SCALE_RANGE,
   switchLook,
 } from './render/looks';
+export { linearOfPacked, packedOfLinear } from './render/materials';
