@@ -25,6 +25,7 @@
 //! with its cosmetic thread, the construction plane and the mirror of bodies.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+mod appearance;
 mod blend_targets;
 mod boolean_feature;
 mod chamfer;
@@ -51,6 +52,7 @@ mod sweep_feature;
 mod thread;
 mod tool;
 
+pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use error::{
@@ -87,6 +89,8 @@ pub mod prelude {
 /// crate of the kernel. A build that needs to tell commits apart sets the version of the workspace.
 pub const KERNEL_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+#[cfg(test)]
+mod appearance_tests;
 #[cfg(test)]
 mod chamfer_tests;
 #[cfg(test)]

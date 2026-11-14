@@ -9,6 +9,7 @@ use pm_naming::{Name, NameBody, NameCounters, Token};
 use pm_trace::{Clock, Module, Span, Trace, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 
 use crate::KERNEL_VERSION;
+use crate::appearance::{Appearance, AppearanceTarget, Look, LookError};
 use crate::error::{BugFile, BugReport, BugSink, FeatureError, FeatureFailure, FeatureWarning, OperationKind};
 use crate::feature::Feature;
 use crate::reference::{FeaturesReference, Resolution};
@@ -57,6 +58,7 @@ pub struct Part {
     trace_sink: Option<Arc<Mutex<dyn TraceSink>>>,
     clock: Clock,
     revision: u64,
+    appearance: Arc<Appearance>,
 }
 
 impl Part {
@@ -74,6 +76,7 @@ impl Part {
             trace_sink: None,
             clock: monotonic_clock,
             revision: 0,
+            appearance: Arc::new(Appearance::default()),
         }
     }
 
@@ -282,7 +285,15 @@ impl Part {
     /// # Preconditions
     /// `at` is a feature.
     pub fn remove(&mut self, at: usize) {
-        Arc::make_mut(&mut self.features).remove(at);
+        let removed = Arc::make_mut(&mut self.features).remove(at);
+        if self
+            .appearance
+            .features()
+            .iter()
+            .any(|(name, _)| name == removed.name())
+        {
+            Arc::make_mut(&mut self.appearance).forget_feature(removed.name());
+        }
         Arc::make_mut(&mut self.states).remove(at);
         if at < self.rollback {
             self.rollback -= 1;
@@ -318,6 +329,36 @@ impl Part {
             Arc::make_mut(&mut self.features)[at].set_hidden(hidden);
             self.revision += 1;
         }
+    }
+
+    /// The looks of the part, its features and its faces.
+    pub fn appearance(&self) -> &Appearance {
+        &self.appearance
+    }
+
+    /// Sets `look` for `target`, or clears the looks of `target` where `look` is none ([`Appearance::set`]). No state
+    /// changes, so the cache stays; the revision counts, because the part changed. Fills a gap: the user gives the
+    /// part, features and faces a look, which the views show and the file keeps.
+    ///
+    /// # Errors
+    /// [`LookError`] if the look is not valid ([`Look::check`]); nothing changes then.
+    ///
+    /// # Cost
+    /// O(looks) to find the entries of the target; a copy of the looks if a clone of the part shares them.
+    pub fn set_appearance(&mut self, target: &AppearanceTarget, look: Option<&Look>) -> Result<(), LookError> {
+        if let Some(look) = look {
+            look.check()?;
+        }
+        Arc::make_mut(&mut self.appearance).set(target, look);
+        self.revision += 1;
+        Ok(())
+    }
+
+    /// Replaces every look of the part by `appearance`: none for a reset, the stored looks for a part read from a
+    /// file. The cache stays; the revision counts.
+    pub fn replace_appearance(&mut self, appearance: Appearance) {
+        self.appearance = Arc::new(appearance);
+        self.revision += 1;
     }
 
     /// The names of the features whose sketches or planes are hidden, in the order of the features.
