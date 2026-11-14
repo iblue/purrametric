@@ -3,7 +3,8 @@
 //! the vertices at its ends, then the edges, the edge of the first participant surviving. A pair that would get more
 //! than two lanes stays apart, and so do groups at which no joined edge ends; whether such a touch is allowed, the
 //! operation decides by the bodies the sides end in. Of a pair, the first participant is the one of `edges[0]`, the
-//! one with the smaller index (in a boolean, the target), the second the other.
+//! one with the smaller index (in a boolean, the target), the second the other; both are one participant for a cut
+//! between two of its faces (two pieces of the sheet of a blend), which joins like any other pair.
 //!
 //! **Touching pieces.** Where four faces meet along a pair, two of each participant, the lanes of each participant
 //! bound a wedge of material only if the pieces touch from outside, as two cubes united along a common edge; where a
@@ -193,9 +194,10 @@ fn merge_ends(world: &mut World, pair: &EdgePair) -> Vec<VertexId> {
     vec![sa, ta]
 }
 
-/// Merges `edges[1]` of the second participant, whose ends are merged already, into `edges[0]` of the first, together
-/// at most two lanes, as the sides of `pair`: the moved lanes get the curves of the pair on their faces (which then go
-/// into `moved`), and the edge is smooth exactly if the pair is tangential.
+/// Merges `edges[1]` of the second participant (or of the first, for a cut between two of its faces), whose ends are
+/// merged already, into `edges[0]` of the first, together at most two lanes, as the sides of `pair`: the moved lanes
+/// get the curves of the pair on their faces (which then go into `moved`), and the edge is smooth exactly if the pair
+/// is tangential.
 ///
 /// The joined edge keeps the curve of the first participant's edge, so it lies on the faces of the second only as near
 /// as the two edges lie to each other: its tolerance is at least the deviation of the pair. Two edges of tolerance 10⁻⁵
@@ -361,6 +363,7 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::f64::consts::PI;
 
     use pm_face_algorithms::Containment3;
@@ -979,6 +982,40 @@ mod tests {
                 "each edge keeps the lanes of its own body"
             );
         }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn a_pair_of_two_edges_of_one_participant_joins_like_any_other() {
+        // A cut between two faces of one participant has an edge in each: here an edge of a block whose lanes were
+        // parted onto two edges, one lane each, as the two pieces of a sheet hold a cut between them.
+        let mut world = World::new();
+        let cube = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let first = world.body(cube).edges().next().expect("an edge").id();
+        let lane = world.edge(first).data().lanes().nth(1).expect("two lanes");
+        let second = world.detach_lane(lane);
+        let faces: BTreeSet<FaceId> = [first, second]
+            .iter()
+            .flat_map(|&e| world.edge(e).faces().map(|f| f.id()))
+            .collect();
+        let pair = EdgePair {
+            edges: [first, second],
+            opposite: false,
+            pcurves: Vec::new(),
+            tangential: false,
+            deviation: 0.0,
+        };
+        let stamped = Stamped {
+            pairs: vec![pair],
+            root: BTreeMap::new(),
+            group_vertex: vec![BTreeMap::new()],
+            lonely: BTreeSet::new(),
+        };
+        let joined = join(&mut world, &stamped);
+        assert!(joined.apart.is_empty() && joined.anew.is_empty());
+        assert!(world.edges().try_get(second).is_none(), "the second edge goes");
+        let at: BTreeSet<FaceId> = world.edge(first).faces().map(|f| f.id()).collect();
+        assert_eq!(at, faces, "the first edge holds the lanes of both");
         assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
     }
 

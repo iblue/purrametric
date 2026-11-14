@@ -26,7 +26,9 @@ use crate::imprint::{EdgeSplit, ImprintEdge, NoRing, try_imprint_face};
 
 /// An edge of one participant and its counterpart in another: the same cut piece, or an edge and the section on it.
 ///
-/// Invariant: the participant of `edges[0]` has the smaller index. Established by [`Stamping::plan`].
+/// Invariant: the participant of `edges[0]` has an index not larger than that of `edges[1]`, the same for a cut between
+/// two faces of one participant (two pieces of the sheet of a blend, whose sewing builds its pairs itself until it
+/// stamps through this module). Established by [`Stamping::plan`], which pairs edges of different participants only.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct EdgePair {
     /// The two edges, the one of the participant with the smaller index first.
