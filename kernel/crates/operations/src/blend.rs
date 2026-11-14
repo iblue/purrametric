@@ -82,6 +82,7 @@ mod chamfer_corner;
 mod definition;
 mod reblend;
 mod sheet;
+mod sheet_body;
 mod stitch;
 mod trace;
 

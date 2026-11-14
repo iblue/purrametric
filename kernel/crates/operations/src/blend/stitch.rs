@@ -1,7 +1,13 @@
 //! Phase C of the blend in general: the sheet of phase B sewn into the body.
 //!
-//! - **C1 Rim:** the corners and curves of the sheet become vertices and edges; edges of the body are split at the
-//!   corners on them; the pieces are planned faces, loops of lanes not yet entered into their edges.
+//! The sheet becomes a body of its own, of kind sheet ([`SheetBody`]): its regions are faces with their own vertices
+//! and edges, paired with the edges of the same curves on the side of the body, and joined to the body after the
+//! choice as the boolean joins its operands ([`crate::arrangement::join::join`]). The side of the body keeps an edge
+//! for every curve of the sheet among its own edges, on which the sewing finds its points and imprints the supports.
+//!
+//! - **C1 Rim:** the corners and curves of the sheet become vertices and edges among those of the body; edges of the
+//!   body are split at the corners on them. The sheet body gets a copy of each edge of a curve that bounds a piece,
+//!   between twins of its vertices.
 //! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
 //!   the pieces. Then every piece against every face of the body near it that does not lie on the surface of one of
 //!   its supports (with the corners on the edges of that face, the events on its edges and on the curves of the sheet
@@ -11,19 +17,27 @@
 //!   (and inside the other piece) stay. At every event of a curve on a piece, the side of the curve in the wedge of
 //!   that piece is no rim. Deviation: the architecture leaves out the supports and their edges; the faces on their
 //!   surfaces are left out with them ([`super::is_on_a_support`]).
-//! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once.
-//! - **C4 Imprint:** edges split at the groups on them, every support imprinted with its contact curves, the strips
-//!   found by reaching from the blended edges.
+//! - **C3 Groups:** all points of the table and the vertices of the body near them grouped once; the twins of the
+//!   vertices of a group merged as the vertices are.
+//! - **C4 Imprint:** edges split at the groups on them, on both sides alike, every support imprinted with its contact
+//!   curves, the strips found by reaching from the blended edges.
 //! - **C5 Reroute:** every crossing face (a face with a lane on an edge whose other lane lies in a strip) gets the
 //!   path along its cuts with the sheet (and along the continuations of its edges and the contact curves beyond it)
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
 //!   only on them.
-//! - **C6 Choice:** every piece split by its cuts into regions; a region at a free rim (or at a contact curve beyond
-//!   its support that no face grew over) goes, a region in the wedge of another blend goes, at a cut with another
-//!   piece outside a mitre inside a common support the region on the side of the edge of that piece goes, and from
-//!   there every edge asks for exactly two lanes.
-//! - **C7 Assembly:** the lost faces removed, the chosen regions added, the edges nobody uses removed, the tangential
-//!   edges marked smooth.
+//! - **C6 Choice:** every piece split by its cuts into regions, each a face of the sheet body (before C5, which changes
+//!   only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face grew over)
+//!   goes, a region in the wedge of another blend goes, at a cut with another piece outside a mitre inside a common
+//!   support the region on the side of the edge of that piece goes, and from there every place of an edge asks for
+//!   exactly two lanes, counted over the edge and its counterpart.
+//! - **C7 Assembly:** the regions that go and the lost faces removed, the rest of the sheet joined to the body along the
+//!   pairs and moved into it, the edges nobody uses removed, the tangential edges marked smooth.
+//!
+//! The pieces are planned before they become faces and split on the plan by chords and rings of cuts, not by
+//! imprinting the cuts into faces of the sheet: the cuts of a piece may cross without a common vertex (on the
+//! continuations of faces beyond their rims) or lie on each other (where an edge of the body lies on the blend), and
+//! the split decides those by the order of its search, which imprinting a face, made for a net of cuts that meet only
+//! at vertices, does not reproduce.
 //!
 //! Deviation: a piece before C6 is the band of its blend between its contact and cross curves; whether a point lies in
 //! it or on its rim follows from its place on the blend ([`super::trace::TracedPiece::locate`]), and the face algorithms are not asked about
@@ -69,9 +83,12 @@ use pm_topology::{
 use pm_trace::Module;
 
 use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
+use super::sheet_body::SheetBody;
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
+use crate::arrangement::join::join;
+use crate::arrangement::{inconsistent, names_at};
 use crate::imprint::{
     EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, NoRing, PointGroups, split_edges, try_imprint_face,
 };
@@ -115,8 +132,11 @@ struct SewCut {
     /// The points at its ends, empty for a closed cut.
     ends: Option<[usize; 2]>,
     deviation: f64,
-    /// Its edge, once it is one.
+    /// Its edge on the side of the other (on the face, or on the other piece), once it is one: every cut with a face
+    /// (C5 paths along it), a cut between pieces where it splits a piece.
     edge: Option<EdgeId>,
+    /// Its edge on its piece, where it splits it; the edge of the sheet paired with `edge`.
+    own: Option<EdgeId>,
 }
 
 impl SewCut {
@@ -258,12 +278,12 @@ impl PlannedLane {
 
 /// A region of a piece: planned loops, the first the outer one.
 #[derive(Clone, Debug)]
-struct Region {
+struct PlannedRegion {
     piece: usize,
     loops: Vec<Vec<PlannedLane>>,
 }
 
-impl Region {
+impl PlannedRegion {
     /// The boundary specifications for the shared face algorithms and for committing the region to the topology.
     ///
     /// # Cost
@@ -276,6 +296,18 @@ impl Region {
             })
             .collect()
     }
+}
+
+/// A region of a piece: a face of the sheet once its piece is split at its cuts, with the lanes of its loops, the first
+/// the outer one.
+///
+/// Invariant: `loops` are the loops of `face` as it was made; the face and its loops do not change from the split of
+/// the pieces to the assembly (C5 changes faces of the body only). Established by [`split_at_cuts`].
+#[derive(Clone, Debug)]
+struct Region {
+    piece: usize,
+    face: FaceId,
+    loops: Vec<Vec<PlannedLane>>,
 }
 
 /// What sewing a sheet into the body did, for the rounds that follow: the new faces and how the edges and faces of
@@ -294,17 +326,14 @@ pub(super) struct Sewn {
 /// edges and supports.
 ///
 /// Deviation from the order of the steps (C5, then C6): the first step of C6, every cut an edge and every piece split
-/// at its cuts into regions, runs before C5, and C6 chooses among the regions after it. C5 changes the world: a strip
-/// beside a path goes at once, and `reroute_loop` removes the replaced lanes, each edge left without lanes with them.
-/// Among those edges are pieces of curves of the sheet in the wedge of another piece (C2), which the planned loops of
-/// the pieces still hold, since a planned lane is no lane of the world; splitting the pieces after C5 walked their
-/// loops through removed edges (the rounds of two edges of the revolved rings of a bug report, from r = 4 on, aborted
-/// with an invalid ID in the search for a chord). So the regions are split while every edge they hold is alive, and
-/// after C5 the topology is read once, not taken from before: an edge of a region that C5 removed borders nothing
-/// (both its lanes went with lost faces), like a free curve, and the region at it goes in C6. Which cuts bound the
-/// lost faces (`spread_lost`) is no longer whether a cut has an edge, since all have one, but whether it lies on a path
-/// of C5. Rejected: following the removals in the planned loops, which leaves loops with holes that no chord can
-/// split; and keeping the edges alive against the cascade of the world, which knows no planned lanes.
+/// at its cuts into regions, the faces of the sheet body, runs before C5, and C6 chooses among the regions after it.
+/// C5 changes the world: a strip beside a path goes at once, and `reroute_loop` removes the replaced lanes, each edge
+/// left without lanes with them. The regions hold edges of the sheet, which C5 does not touch, but which cuts bound the
+/// faces of the body that C5 gives up decides which cuts split the pieces (`off_its_face` asks the pieces of the
+/// supports as C4 left them). After C5 the topology is read once, not taken from before: a region whose edge has lost
+/// its counterpart in C5 (both lanes of that edge went with lost faces) borders nothing, like a free curve, and goes in
+/// C6. Which cuts bound the lost faces (`spread_lost`) is no longer whether a cut has an edge, but whether it lies on a
+/// path of C5.
 ///
 /// Deviation: the architecture regroups the shells in C7 where one fell apart and keeps them. A body is one connected
 /// piece, so a result with more shells than the body had fails ([`BlendError::SplitsBody`]); the regrouping stays,
@@ -431,27 +460,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         curve_edges.push(edge);
     }
-    let mut regions: Vec<Region> = sheet
-        .pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| Region {
-            piece: i,
-            loops: p
-                .loops
-                .iter()
-                .map(|uses| {
-                    uses.iter()
-                        .map(|u| PlannedLane {
-                            edge: curve_edges[u.curve],
-                            direction: u.direction,
-                            pcurve: u.pcurve.clone(),
-                        })
-                        .collect()
-                })
-                .collect(),
-        })
-        .collect();
+    // The sheet as a body of its own, beside the curves among the edges of the body; its faces after the groups.
+    let mut sheet_body = SheetBody::new(world, body, sheet, &curve_edges);
 
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C1", || {
         (
@@ -866,6 +876,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     ends,
                     deviation: tol,
                     edge: None,
+                    own: None,
                 });
             }
             // The search reaches beyond the face (its box, grown up to the sheet): a region the intersection left
@@ -941,6 +952,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
         world.vertex_mut(keep).raise_tol(g.tol);
+        sheet_body.merge_twins(world, keep, &vertices);
         group_vertex.push(keep);
     }
     for (i, p) in points.iter_mut().enumerate() {
@@ -980,12 +992,32 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         ))
     });
     let late = split_edges(world, &late_splits);
-    for r in &mut regions {
-        for l in &mut r.loops {
-            *l = with_pieces(world, l, &late);
-        }
-    }
+    sheet_body.split(world, sheet, &curve_edges, &late_splits, &late);
     split_pieces.extend(late);
+    // The pieces, planned on the edges of the sheet.
+    let regions: Vec<PlannedRegion> = sheet
+        .pieces
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PlannedRegion {
+            piece: i,
+            loops: p
+                .loops
+                .iter()
+                .map(|uses| {
+                    let lanes: Vec<PlannedLane> = uses
+                        .iter()
+                        .map(|u| PlannedLane {
+                            edge: sheet_body.curve_edge(u.curve).expect("a curve with a use has its edge"),
+                            direction: u.direction,
+                            pcurve: u.pcurve.clone(),
+                        })
+                        .collect();
+                    with_pieces(world, &lanes, sheet_body.splits())
+                })
+                .collect(),
+        })
+        .collect();
     let wedged = wedged(
         world,
         traced,
@@ -1066,49 +1098,55 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         .map(|c| beyond_its_contacts(traced, c, &edge_ranges))
         .collect();
 
-    // C6, step 1, before C5 changes the world: every cut an edge, every piece split at its cuts into regions.
-    for cut in cuts.iter_mut() {
-        if cut.edge.is_none() {
-            cut.edge = Some(cut_edge(world, cut, &points)?);
-        }
-    }
+    // C6, step 1, before C5 changes the world: the cuts that split a piece, every cut an edge on each side where a
+    // piece takes it or a face of the body (whose path in C5 may run along it).
     let mitres_beyond = mitres_beyond_contacts(world, sheet, &cuts, &beyond_contacts, &edge_vertices, &support_pieces);
     let is_mitre_beyond = |c: &SewCut| match c.other {
         SewOther::Piece(j) => mitres_beyond.contains(&[c.piece.min(j), c.piece.max(j)]),
         SewOther::Face(_) => false,
     };
-    let on_a_face = |edge: EdgeId| {
-        cuts.iter()
-            .find(|c| c.edge == Some(edge))
-            .is_some_and(|c| !off_its_face(world, c, &support_pieces))
-    };
-    let mut all_regions: Vec<Region> = Vec::new();
-    for r in regions {
-        let on_piece: Vec<&SewCut> = cuts
-            .iter()
-            .enumerate()
-            .filter(|&(k, c)| {
-                let between_pieces = matches!(c.other, SewOther::Piece(_));
-                !beyond_faces[k]
-                    && !(between_pieces && beyond_contacts[k] && !is_mitre_beyond(c))
-                    && (c.piece == r.piece || c.other == SewOther::Piece(r.piece))
-            })
-            .map(|(_, c)| c)
-            .collect();
-        // Decision: a piece with such a mitre splits first at the cuts on its faces. The surface of a face goes on
-        // beyond the face, and a cut there crosses the mitre without a common vertex: as a chord it would split the
-        // piece across the place the mitre bounds. Rejected: asking this of every piece, a classification per cut
-        // of every blend for the rare case, or leaving such cuts out, which a face that grows needs.
-        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c)) {
-            on_piece
-                .into_iter()
-                .partition(|c| !off_its_face(world, c, &support_pieces))
-        } else {
-            (on_piece, Vec::new())
-        };
-        all_regions.extend(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
+    let splits_piece: Vec<bool> = cuts
+        .iter()
+        .enumerate()
+        .map(|(k, c)| {
+            let between_pieces = matches!(c.other, SewOther::Piece(_));
+            !beyond_faces[k] && !(between_pieces && beyond_contacts[k] && !is_mitre_beyond(c))
+        })
+        .collect();
+    for (k, cut) in cuts.iter_mut().enumerate() {
+        let ends = cut
+            .ends
+            .map_or([None, None], |[a, b]| [points[a].vertex, points[b].vertex]);
+        let curve = cut.curve.clone();
+        let geometry = (&curve, cut.t0, cut.t1);
+        match cut.other {
+            SewOther::Face(_) => {
+                let tol = cut_tolerance(cut)?;
+                let edge = world.add_edge(curve.clone(), cut.t0, cut.t1, ends[0], ends[1], Some(tol), None);
+                cut.edge = Some(edge);
+                if splits_piece[k] {
+                    cut.own = Some(sheet_body.add_cut(world, geometry, ends, tol, Some(edge)));
+                }
+            }
+            SewOther::Piece(_) if splits_piece[k] => {
+                let tol = cut_tolerance(cut)?;
+                let edge = sheet_body.add_cut(world, geometry, ends, tol, None);
+                cut.edge = Some(edge);
+                cut.own = Some(sheet_body.add_cut(world, geometry, ends, tol, Some(edge)));
+            }
+            SewOther::Piece(_) => {}
+        }
     }
-
+    let all_regions = split_at_cuts(
+        world,
+        traced,
+        &mut sheet_body,
+        regions,
+        (&cuts, &splits_piece),
+        &is_mitre_beyond,
+        &support_pieces,
+        &names,
+    )?;
     // C5: crossing faces rerouted along their cuts.
     let sheet_vertices: BTreeSet<VertexId> = points.iter().filter_map(|p| p.vertex).collect();
     let mut rerouted: BTreeSet<FaceId> = BTreeSet::new();
@@ -1230,7 +1268,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // region that C5 removed.
     let mut free_edges: BTreeSet<EdgeId> = all_regions
         .iter()
-        .flat_map(|r| r.loops.iter().flatten().map(|l| l.edge))
+        .flat_map(|r| r.loops.iter().flatten().map(|l| sheet_body.key(l.edge)))
         .filter(|&e| world.edges().try_get(e).is_none())
         .collect();
     for (i, c) in sheet.curves.iter().enumerate() {
@@ -1252,6 +1290,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         &cuts,
         &free_edges,
         &edge_ranges,
+        &|e| sheet_body.key(e),
     );
     let chosen = if consumed {
         let first = traced.pieces.first().expect("a blend with strips has pieces");
@@ -1263,7 +1302,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         chosen
     };
     let stays = chosen.as_deref().ok();
-    if let Some(f) = broken_into(world, traced, (&all_regions, stays), &lost, &cuts, &on_paths) {
+    if let Some(f) = broken_into(world, traced, (&all_regions, stays), (&lost, &on_paths), &cuts, &|e| {
+        sheet_body.key(e)
+    }) {
         return Err(BlendError::Breakthrough(f));
     }
     let chosen = chosen?;
@@ -1284,79 +1325,60 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         (format!("{} regions, {kept} kept", all_regions.len()), values)
     });
 
-    // C7: assembly.
-    keep_edges_of_regions(world, &mut all_regions, &chosen, &lost);
+    // C7: assembly. The regions that go and the lost faces removed, the rest of the sheet joined to the body along
+    // the pairs, then its faces moved into the body.
+    for (r, _) in all_regions.iter().zip(&chosen).filter(|&(_, &stays)| !stays) {
+        world.remove_face(r.face);
+    }
     for &f in &lost {
         if world.faces().try_get(f).is_some() {
             world.remove_face(f);
         }
     }
+    let mut root: BTreeMap<FaceId, FaceId> = origin.clone();
+    root.extend(all_regions.iter().map(|r| (r.face, r.face)));
+    let stamped = sheet_body.stamped(root, &group_vertex);
+    let joined = join(world, &stamped);
+    if !joined.apart.is_empty() {
+        // The choice gave every place of the sheet exactly two lanes, so no pair holds more.
+        inconsistent(
+            joined.apart.iter().flat_map(|&[a, _]| names_at(world, a)).collect(),
+            format!(
+                "the pairs {:?} of the sewing hold more than two lanes after the choice",
+                joined.apart
+            ),
+        );
+    }
+    let shell = world
+        .body(body)
+        .shells()
+        .next()
+        .expect("a body keeps its shells while its faces go")
+        .id();
+    sheet_body.dissolve(world, shell);
     let mut faces = Vec::new();
-    let mut names = names;
     // The rims of end faces a face of the body grew over: another face beyond such a rim may lie on the same plane.
     let mut flush_rims: Vec<EdgeId> = Vec::new();
     let mut grown: Vec<(FaceId, FaceId)> = Vec::new();
-    // A region joins the shell of a face it borders, of the body or of a region added before it, so a region whose
-    // edges all wait for regions behind it comes later: a small region at a place where three surfaces meet just off a
-    // corner (the corner of the arc of a D-shaped block at r = 2.25) borders only others of the sheet.
-    let mut pending: Vec<usize> = (0..all_regions.len()).filter(|&k| chosen[k]).collect();
-    while !pending.is_empty() {
-        let shell_of = |k: usize| {
-            all_regions[k]
-                .loops
-                .iter()
-                .flatten()
-                .find_map(|l| world.edge(l.edge).lanes().next().map(|x| x.face().shell().id()))
-        };
-        // With every face of the body lost the first region starts the shell that the lost faces left empty.
-        let start = |world: &World| {
-            consumed
-                .then(|| world.body(body).shells().next().map(|s| s.id()))
-                .flatten()
-                .filter(|_| world.body(body).faces().next().is_none())
-        };
-        let Some((at, shell)) = pending
-            .iter()
-            .enumerate()
-            .find_map(|(at, &k)| shell_of(k).map(|shell| (at, shell)))
-            .or_else(|| start(world).map(|shell| (0, shell)))
-        else {
-            // The rest borders nothing that stays: it would be a shell of its own.
-            let first = traced.pieces.first().expect("a blend with regions has pieces");
-            return Err(BlendError::SplitsBody(first.edge));
-        };
-        let k = pending.remove(at);
-        let r = &all_regions[k];
-        let piece = &sheet.pieces[r.piece];
-        let loops = r.loop_specs();
+    for (r, _) in all_regions.iter().zip(&chosen).filter(|&(_, &stays)| stays) {
         // An end face over which a face of the body grows becomes part of that face, with its name.
         let grows = traced.end_face(r.piece).and_then(|end| {
             end.grows.into_iter().flatten().find(|&g| {
                 world.faces().try_get(g).is_some()
-                    && r.loops
-                        .iter()
-                        .flatten()
-                        .any(|l| world.edge(l.edge).lanes().any(|o| o.face().id() == g))
+                    && world
+                        .face(r.face)
+                        .lanes()
+                        .any(|l| l.edge().lanes().any(|o| o.face().id() == g))
             })
         });
-        let name = match grows {
-            Some(g) => world.face(g).name().clone(),
-            None => names[r.piece].clone(),
-        };
-        let face = world.add_face(
-            shell,
-            piece.surface.clone(),
-            piece.facing,
-            name,
-            Some(piece.blend.clone()),
-            loops,
-        );
         match grows {
             Some(g) => {
-                grown.push((g, face));
-                flush_rims.extend(r.loops.iter().flatten().map(|l| l.edge));
+                let name = world.face(g).name().clone();
+                world.face_mut(r.face).set_name(name);
+                grown.push((g, r.face));
+                flush_rims.extend(world.face(r.face).edges().map(|e| e.id()));
             }
-            None => faces.push((r.piece, face)),
+            None => faces.push((r.piece, r.face)),
         }
     }
     // After the last region: a merge removes the edges between the two faces, which another region may hold (the two
@@ -1365,7 +1387,6 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         world.merge_faces(g, face, Vec::new());
     }
     merge_regions_of_chords(world, traced, &mut faces);
-    names.clear();
     let created: Vec<EdgeId> = curve_edges
         .iter()
         .copied()
@@ -2740,6 +2761,7 @@ fn cut_pieces(
                     ends,
                     deviation: tol,
                     edge: None,
+                    own: None,
                 });
             }
         }
@@ -3858,9 +3880,8 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
         .all(|&g| world.face(g).classify(middle) == Containment::Outside)
 }
 
-/// The edge of a cut between the vertices of its ends (a ring edge for a closed cut), once. Its tolerance is the
-/// deviation of the branch, at least the distance of its curve from its curves on both surfaces as the check of an
-/// edge measures it.
+/// The tolerance of the edges of a cut, on each side: the deviation of the branch, at least the distance of its curve
+/// from its curves on both surfaces as the check of an edge measures it.
 ///
 /// Deviation: the architecture takes the deviation of the branch as the tolerance of the edge. The deviation of a
 /// traced branch is that of its pieces at their middles, which bounds the error of the interpolation away from places
@@ -3872,15 +3893,11 @@ fn off_its_face(world: &World, cut: &SewCut, support_pieces: &BTreeMap<FaceId, V
 /// takes such an edge as a bug, and the operation fails instead of aborting.
 ///
 /// # Errors
-/// [`BlendError::ToleranceExceeded`] if the tolerance of the edge would exceed the largest local tolerance.
+/// [`BlendError::ToleranceExceeded`] if the tolerance would exceed the largest local tolerance.
 ///
 /// # Cost
 /// Per surface one evaluation of the curve and of its curve on the surface per sample of the check.
-fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<EdgeId, BlendError> {
-    let (start, end) = match cut.ends {
-        Some([a, b]) => (points[a].vertex, points[b].vertex),
-        None => (None, None),
-    };
+fn cut_tolerance(cut: &SewCut) -> Result<f64, BlendError> {
     let lanes = [&cut.on_piece, &cut.on_other];
     let tol = cut
         .surfaces
@@ -3894,7 +3911,84 @@ fn cut_edge(world: &mut World, cut: &SewCut, points: &[SewPoint]) -> Result<Edge
             tol,
         ));
     }
-    Ok(world.add_edge(cut.curve.clone(), cut.t0, cut.t1, start, end, Some(tol), None))
+    Ok(tol)
+}
+
+/// C6, step 1, the split: every piece split at the cuts that split it (`splits_piece`, per cut of `cuts`) into regions
+/// by [`split_region`], planned on the edges of the sheet, then every region made a face of the sheet body, named by
+/// `names` (one per piece). A cut that no region took splits nothing; its edge on the sheet goes.
+///
+/// Decision: a piece with a mitre beyond the contact curves (`is_mitre_beyond`) splits first at the cuts on their
+/// faces. The surface of a face goes on beyond the face, and a cut there crosses the mitre without a common vertex: as
+/// a chord it would split the piece across the place the mitre bounds. Rejected: asking this of every piece, a
+/// classification per cut of every blend for the rare case, or leaving such cuts out, which a face that grows needs.
+///
+/// # Errors
+/// As [`split_region`].
+///
+/// # Cost
+/// The split of every piece ([`split_region`]), a face per region, a lookup per cut edge.
+#[allow(clippy::too_many_arguments, reason = "the tables of the sewing the split reads")]
+fn split_at_cuts(
+    world: &mut World,
+    traced: &Traced,
+    sheet_body: &mut SheetBody,
+    regions: Vec<PlannedRegion>,
+    (cuts, splits_piece): (&[SewCut], &[bool]),
+    is_mitre_beyond: &dyn Fn(&SewCut) -> bool,
+    support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
+    names: &[Name],
+) -> Result<Vec<Region>, BlendError> {
+    let on_a_face = |edge: EdgeId| {
+        cuts.iter()
+            .find(|c| c.edge == Some(edge) || c.own == Some(edge))
+            .is_some_and(|c| !off_its_face(world, c, support_pieces))
+    };
+    let mut planned: Vec<PlannedRegion> = Vec::new();
+    for r in regions {
+        let on_piece: Vec<&SewCut> = cuts
+            .iter()
+            .enumerate()
+            .filter(|&(k, c)| splits_piece[k] && (c.piece == r.piece || c.other == SewOther::Piece(r.piece)))
+            .map(|(_, c)| c)
+            .collect();
+        let (on_faces, off_faces): (Vec<&SewCut>, Vec<&SewCut>) = if on_piece.iter().any(|c| is_mitre_beyond(c)) {
+            on_piece
+                .into_iter()
+                .partition(|c| !off_its_face(world, c, support_pieces))
+        } else {
+            (on_piece, Vec::new())
+        };
+        planned.extend(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
+    }
+    let regions: Vec<Region> = planned
+        .into_iter()
+        .map(|r| {
+            let face = sheet_body.add_region(world, &traced.sheet, r.piece, names[r.piece].clone(), r.loop_specs());
+            Region {
+                piece: r.piece,
+                face,
+                loops: r.loops,
+            }
+        })
+        .collect();
+    // The edges on the sheet of the cuts no region took: of a cut with a face its edge on the piece, of a cut between
+    // two pieces both where neither took it (one of them alone is the place the other is counted at).
+    let unused = |world: &World, e: Option<EdgeId>| e.is_some_and(|e| world.edge(e).lanes().next().is_none());
+    let mut bare: Vec<EdgeId> = Vec::new();
+    for c in cuts {
+        match c.other {
+            SewOther::Face(_) => bare.extend(c.own.filter(|&e| unused(world, Some(e)))),
+            SewOther::Piece(_) if unused(world, c.own) && unused(world, c.edge) => {
+                bare.extend(c.own.into_iter().chain(c.edge));
+            }
+            SewOther::Piece(_) => {}
+        }
+    }
+    for e in bare {
+        sheet_body.discard(world, e);
+    }
+    Ok(regions)
 }
 
 /// What a gap in a loop of a crossing face is bounded by (C5).
@@ -4390,36 +4484,6 @@ type AnchorPast = (LaneId, VertexId);
 
 /// The vertex at one end of a lane, if the lane has ends.
 type VertexOfLane = fn(pm_topology::LaneRef<'_>) -> Option<VertexId>;
-
-/// The edges the chosen regions hold whose lanes all lie in lost faces get a copy without lanes, which the regions hold
-/// instead: the lost faces take their edges with them. Such an edge lies between two regions: the rim of the end faces
-/// of two blends that end at one vertex, along the edge between their strips.
-///
-/// # Cost
-/// A walk over the lanes of the chosen regions; one edge per such edge.
-fn keep_edges_of_regions(world: &mut World, regions: &mut [Region], chosen: &[bool], lost: &BTreeSet<FaceId>) {
-    let mut copies: BTreeMap<EdgeId, EdgeId> = BTreeMap::new();
-    for (r, _) in regions.iter_mut().zip(chosen).filter(|&(_, &c)| c) {
-        for l in r.loops.iter_mut().flatten() {
-            let e = world.edge(l.edge);
-            let goes = e.lanes().count() > 0 && e.lanes().all(|o| lost.contains(&o.face().id()));
-            if !goes && !copies.contains_key(&l.edge) {
-                continue;
-            }
-            let copy = match copies.get(&l.edge) {
-                Some(&copy) => copy,
-                None => {
-                    let (curve, t0, t1, tol) = (e.curve().clone(), e.t0(), e.t1(), e.tolerance());
-                    let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
-                    let copy = world.add_edge(curve, t0, t1, start, end, Some(tol), None);
-                    copies.insert(l.edge, copy);
-                    copy
-                }
-            };
-            l.edge = copy;
-        }
-    }
-}
 
 /// The vertices where the open cuts with the face `source` end.
 fn cut_ends<'a>(cuts: &'a [SewCut], points: &'a [SewPoint], source: FaceId) -> impl Iterator<Item = VertexId> + 'a {
@@ -4946,7 +5010,8 @@ fn cavities_in_spandrels(world: &World, traced: &Traced, body: BodyId, cuts: &[S
 /// A face of the body that the sheet breaks into (C6, step 3): a cut with a face that stays, on no path of C5, whose
 /// middle lies inside that face and in a region of the sheet that stays, on its rim or inside it (the cuts around a
 /// cavity meet inside the piece and split nothing). `chosen` says which of `regions` stay, none where the choice
-/// failed: that such a cut split the sheet is then the reason.
+/// failed: that such a cut split the sheet is then the reason. A region holds the cut on its rim where the key of one of
+/// its edges (`key`, see [`choose`]) is the edge of the cut.
 ///
 /// # Cost
 /// O(cuts · lanes of the regions), a classification per cut with a face that stays.
@@ -4954,9 +5019,9 @@ fn broken_into(
     world: &World,
     traced: &Traced,
     (regions, chosen): (&[Region], Option<&[bool]>),
-    lost: &BTreeSet<FaceId>,
+    (lost, on_paths): (&BTreeSet<FaceId>, &BTreeSet<EdgeId>),
     cuts: &[SewCut],
-    on_paths: &BTreeSet<EdgeId>,
+    key: &dyn Fn(EdgeId) -> EdgeId,
 ) -> Option<FaceId> {
     cuts.iter().find_map(|cut| {
         let (SewOther::Face(f), Some(edge)) = (cut.other, cut.edge) else {
@@ -4973,12 +5038,105 @@ fn broken_into(
             .enumerate()
             .filter(|&(k, r)| r.piece == cut.piece && chosen.is_none_or(|c| c[k]))
             .any(|(_, r)| {
-                r.loops.iter().flatten().any(|l| l.edge == edge)
+                r.loops.iter().flatten().any(|l| key(l.edge) == edge)
                     || r.loops.first().is_some_and(|outer| holds(world, surface, outer, probe))
             });
         // The face may be rerouted already, with loops that leave no path to the place.
         let inside = world.face(f).try_classify(cut.on_other.eval(middle)) == Some(Containment::Inside);
         (in_a_region && inside).then_some(f)
+    })
+}
+
+/// The net drift of a loop in the parameter plane: what its lanes add up to along their direction of travel, zero for
+/// a loop that closes there, a whole period in a direction in which it runs around the surface.
+fn loop_drift(world: &World, lanes: &[PlannedLane]) -> Vec2 {
+    lanes.iter().fold(Vec2::ZERO, |drift, l| {
+        let e = world.edge(l.edge);
+        let (from, to) = match l.direction {
+            Direction::Along => (e.t0(), e.t1()),
+            Direction::Against => (e.t1(), e.t0()),
+        };
+        drift + (l.pcurve.eval(to) - l.pcurve.eval(from))
+    })
+}
+
+/// Whether the net drift `d` of a loop in one parameter is at least one `period` of the surface there: a drift is a
+/// whole number of periods up to rounding, and half a period lies far from every such number.
+fn drifts_a_period(d: f64, period: Option<f64>) -> bool {
+    period.is_some_and(|p| {
+        compare_exact(
+            d.abs(),
+            p / 2.0,
+            "a whole number of periods against half a period, never near each other",
+        ) == Ordering::Greater
+    })
+}
+
+/// Whether the net drift of a loop on `surface` is that of a loop around it ([`loop_drift`]).
+fn is_around(surface: &Surface, drift: Vec2) -> bool {
+    let (pu, pv) = surface.periods();
+    drifts_a_period(drift.x, pu) || drifts_a_period(drift.y, pv)
+}
+
+/// Points per lane of the polygon by which [`winds_around`] decides whether a loop holds a point: the loops of a piece
+/// are bounded by its contact curves, its cross curves and its cuts, none of which turns by more than a quarter turn
+/// within a lane on the blend (a cut by a plane across a blend is an arc of its cross section), so that 16 chords per
+/// lane stay within a small fraction of the width of the piece from the lane; a ring of cuts lies well inside.
+const WINDING_SAMPLES: usize = 16;
+
+/// Whether the loop, as a polygon through [`WINDING_SAMPLES`] points per lane in the parameter plane, winds around
+/// `probe` (non-zero winding number). For the choice of the region that holds a ring of cuts inside a piece.
+fn winds_around(world: &World, lanes: &[PlannedLane], probe: Vec2) -> bool {
+    let mut polygon = Vec::with_capacity(lanes.len() * WINDING_SAMPLES);
+    for l in lanes {
+        let e = world.edge(l.edge);
+        for k in 0..WINDING_SAMPLES {
+            let t = match l.direction {
+                Direction::Along => part_bound(e.t0(), e.t1(), WINDING_SAMPLES, k),
+                Direction::Against => part_bound(e.t1(), e.t0(), WINDING_SAMPLES, k),
+            };
+            polygon.push(l.pcurve.eval(t));
+        }
+    }
+    // The winding number of the polygon itself, exactly: the polygon stands in for the loop, and its winding number is
+    // a property of its points, which a tolerance would make inconsistent between neighbouring chords. A chord counts
+    // where it runs upwards through the height of the probe (its lower end included, its upper end not, so that a
+    // corner at that height counts once) and the probe lies strictly to its left, downwards alike to its right; a probe
+    // on a chord is counted by neither.
+    let mut winding = 0i32;
+    let below = |y: f64| {
+        compare_exact(
+            y,
+            probe.y,
+            "heights of the corners of a polygon, whose winding number is exact",
+        ) != Ordering::Greater
+    };
+    for (k, &a) in polygon.iter().enumerate() {
+        let b = polygon[(k + 1) % polygon.len()];
+        let side = orient(a, b, probe);
+        if below(a.y) && !below(b.y) && side == Ordering::Greater {
+            winding += 1;
+        } else if !below(a.y) && below(b.y) && side == Ordering::Less {
+            winding -= 1;
+        }
+    }
+    winding != 0
+}
+
+/// Whether the loop holds `probe` on the surface: [`winds_around`] for the probe moved by up to one period in each
+/// periodic direction, since the curves of a loop and of a cut may lie a period apart in the parameter plane.
+fn holds(world: &World, surface: &Surface, lanes: &[PlannedLane], probe: Vec2) -> bool {
+    let (pu, pv) = surface.periods();
+    let shifts = |period: Option<f64>| -> Vec<f64> {
+        match period {
+            Some(p) => vec![0.0, -p, p],
+            None => vec![0.0],
+        }
+    };
+    shifts(pu).into_iter().any(|du| {
+        shifts(pv)
+            .into_iter()
+            .any(|dv| winds_around(world, lanes, probe + Vec2::new(du, dv)))
     })
 }
 
@@ -4993,15 +5151,15 @@ fn broken_into(
 fn split_region(
     world: &World,
     traced: &Traced,
-    region: Region,
+    region: PlannedRegion,
     cuts: &[&SewCut],
     later: &[&SewCut],
     on_a_face: &impl Fn(EdgeId) -> bool,
-) -> Result<Vec<Region>, BlendError> {
+) -> Result<Vec<PlannedRegion>, BlendError> {
     let piece = region.piece;
     let surface = &traced.sheet.pieces[piece].surface;
     let lane_of = |c: &SewCut| PlannedLane {
-        edge: c.edge.expect("a cut on a piece is an edge"),
+        edge: if c.piece == piece { c.own } else { c.edge }.expect("a cut on a piece has its edge there"),
         direction: Direction::Along,
         pcurve: if c.piece == piece {
             c.on_piece.clone()
@@ -5073,7 +5231,7 @@ fn split_region(
         first.extend(chord.iter().cloned());
         let mut second = run(i, j);
         second.extend(chord.iter().rev().map(PlannedLane::reversed));
-        let mut halves = [first, second].map(|lanes| Region {
+        let mut halves = [first, second].map(|lanes| PlannedRegion {
             piece,
             loops: vec![align(surface, &lanes, world, None, facing)],
         });
@@ -5115,7 +5273,7 @@ fn split_region(
         if is_around(surface, loop_drift(world, &lanes)) {
             continue;
         }
-        let inside = |r: &Region| {
+        let inside = |r: &PlannedRegion| {
             let loops = r.loop_specs();
             PlannedFace::new(world, surface, facing, &loops).try_classify(probe) == Some(Containment::Inside)
         };
@@ -5126,7 +5284,7 @@ fn split_region(
         regions[holder]
             .loops
             .push(ring.iter().rev().map(PlannedLane::reversed).collect());
-        regions.push(Region {
+        regions.push(PlannedRegion {
             piece,
             loops: vec![ring],
         });
@@ -5151,7 +5309,7 @@ fn split_region(
             .unwrap_or(0);
         let ring = oriented_ring(world, traced, (piece, facing), &regions[holder], ring);
         regions[holder].loops.push(vec![ring.reversed()]);
-        regions.push(Region {
+        regions.push(PlannedRegion {
             piece,
             loops: vec![vec![ring]],
         });
@@ -5168,14 +5326,14 @@ fn around_its_inside(
     world: &World,
     surface: &Surface,
     facing: Facing,
-    holder: &Region,
+    holder: &PlannedRegion,
     lanes: Vec<PlannedLane>,
 ) -> Vec<PlannedLane> {
     let ring = align(surface, &lanes, world, None, facing);
     let rim = &holder.loops[0][0];
     let edge = world.edge(rim.edge);
     let on_rim = rim.pcurve.eval((edge.t0() + edge.t1()) / 2.0);
-    let alone = Region {
+    let alone = PlannedRegion {
         piece: holder.piece,
         loops: vec![ring.clone()],
     };
@@ -5297,7 +5455,7 @@ fn oriented_ring(
     world: &World,
     traced: &Traced,
     (piece, facing): (usize, Facing),
-    holder: &Region,
+    holder: &PlannedRegion,
     ring: PlannedLane,
 ) -> PlannedLane {
     let surface = &traced.sheet.pieces[piece].surface;
@@ -5330,7 +5488,7 @@ fn oriented_ring(
     };
     let edge = world.edge(rim.edge);
     let on_rim = rim.pcurve.eval((edge.t0() + edge.t1()) / 2.0);
-    let alone = Region {
+    let alone = PlannedRegion {
         piece,
         loops: vec![vec![ring.clone()]],
     };
@@ -5341,35 +5499,100 @@ fn oriented_ring(
     }
 }
 
-/// The net drift of a loop in the parameter plane: what its lanes add up to along their direction of travel, zero for
-/// a loop that closes there, a whole period in a direction in which it runs around the surface.
-fn loop_drift(world: &World, lanes: &[PlannedLane]) -> Vec2 {
-    lanes.iter().fold(Vec2::ZERO, |drift, l| {
-        let e = world.edge(l.edge);
-        let (from, to) = match l.direction {
-            Direction::Along => (e.t0(), e.t1()),
-            Direction::Against => (e.t1(), e.t0()),
-        };
-        drift + (l.pcurve.eval(to) - l.pcurve.eval(from))
-    })
+/// A simple path of open cuts across one boundary of a region. `used` indexes the supplied cuts in ascending order;
+/// `lanes` follows the path. Established by `find_chord` from shared vertices and classification in the whole region.
+struct RegionChord {
+    region: usize,
+    boundary: usize,
+    lanes: Vec<PlannedLane>,
+    used: Vec<usize>,
 }
 
-/// Whether the net drift `d` of a loop in one parameter is at least one `period` of the surface there: a drift is a
-/// whole number of periods up to rounding, and half a period lies far from every such number.
-fn drifts_a_period(d: f64, period: Option<f64>) -> bool {
-    period.is_some_and(|p| {
-        compare_exact(
-            d.abs(),
-            p / 2.0,
-            "a whole number of periods against half a period, never near each other",
-        ) == Ordering::Greater
-    })
-}
-
-/// Whether the net drift of a loop on `surface` is that of a loop around it ([`loop_drift`]).
-fn is_around(surface: &Surface, drift: Vec2) -> bool {
-    let (pu, pv) = surface.periods();
-    drifts_a_period(drift.x, pu) || drifts_a_period(drift.y, pv)
+/// A chord of one region along the open cuts, on any boundary loop. A candidate's first lane must lie inside the
+/// whole region or on its boundary within tolerance; a path outside a periodic band splits nothing. Testing one loop
+/// alone cannot classify a band, whose rims do not enclose polygons in the parameter plane.
+///
+/// # Errors
+/// [`BlendError::NotManifold`] if a planned boundary cannot be classified.
+///
+/// # Cost
+/// O(boundary lanes) cloned lane specifications, then a search over the paths of the cuts and a classification per
+/// candidate. A piece has a handful of cuts; the classifier is shared with created faces.
+fn find_chord(
+    world: &World,
+    surface: &Surface,
+    facing: Facing,
+    regions: &[PlannedRegion],
+    open: &[PlannedLane],
+) -> Result<Option<RegionChord>, BlendError> {
+    let plans: Vec<Vec<LoopSpec>> = regions.iter().map(PlannedRegion::loop_specs).collect();
+    let rims: Vec<(usize, usize, BTreeSet<VertexId>)> = regions
+        .iter()
+        .enumerate()
+        .flat_map(|(at, r)| {
+            r.loops
+                .iter()
+                .enumerate()
+                .map(move |(boundary, lanes)| (at, boundary, lanes.iter().filter_map(|l| l.start(world)).collect()))
+        })
+        .collect();
+    for (at, boundary, rim) in &rims {
+        let mut stack: Vec<Vec<(usize, bool)>> = Vec::new();
+        for (k, cut) in open.iter().enumerate() {
+            for forward in [true, false] {
+                let lane = if forward { cut.clone() } else { cut.reversed() };
+                if lane.start(world).is_some_and(|v| rim.contains(&v)) {
+                    stack.push(vec![(k, forward)]);
+                }
+            }
+        }
+        while let Some(path) = stack.pop() {
+            let lanes: Vec<PlannedLane> = path
+                .iter()
+                .map(|&(k, forward)| if forward { open[k].clone() } else { open[k].reversed() })
+                .collect();
+            let start = lanes[0].start(world).expect("checked above");
+            let end = lanes[lanes.len() - 1].end(world).expect("an open cut has vertices");
+            if rim.contains(&end) {
+                let e = world.edge(lanes[0].edge);
+                let probe = lanes[0].pcurve.eval((e.t0() + e.t1()) / 2.0);
+                let plan = PlannedFace::new(world, surface, facing, &plans[*at]);
+                let place = plan
+                    .try_classify(probe)
+                    .ok_or_else(|| BlendError::NotManifold(vec![surface.eval(probe.x, probe.y)]))?;
+                if end != start && place != Containment::Outside {
+                    let mut used: Vec<usize> = path.iter().map(|&(k, _)| k).collect();
+                    used.sort_unstable();
+                    return Ok(Some(RegionChord {
+                        region: *at,
+                        boundary: *boundary,
+                        lanes,
+                        used,
+                    }));
+                }
+                continue;
+            }
+            for (k, cut) in open.iter().enumerate() {
+                if path.iter().any(|&(x, _)| x == k) {
+                    continue;
+                }
+                for forward in [true, false] {
+                    let lane = if forward { cut.clone() } else { cut.reversed() };
+                    // A chord passes a vertex once: one that came back to it (four cuts meet where three blends do)
+                    // would be no cut of the region in two.
+                    let again = lane
+                        .end(world)
+                        .is_some_and(|v| lanes.iter().any(|l| l.start(world) == Some(v)));
+                    if lane.start(world) == Some(end) && !again {
+                        let mut next = path.clone();
+                        next.push((k, forward));
+                        stack.push(next);
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Splits the region of a ring piece that holds the closed cut `ring` around the surface in two: a cut around the band
@@ -5384,7 +5607,7 @@ fn split_at_ring_around(
     world: &World,
     traced: &Traced,
     surface: &Surface,
-    regions: &mut Vec<Region>,
+    regions: &mut Vec<PlannedRegion>,
     ring: PlannedLane,
 ) {
     let e = world.edge(ring.edge);
@@ -5459,166 +5682,8 @@ fn split_at_ring_around(
     };
     for (mut loops, ring) in [(low, low_ring), (high, high_ring)] {
         loops.push(vec![ring]);
-        regions.push(Region { piece, loops });
+        regions.push(PlannedRegion { piece, loops });
     }
-}
-
-/// A simple path of open cuts across one boundary of a region. `used` indexes the supplied cuts in ascending order;
-/// `lanes` follows the path. Established by `find_chord` from shared vertices and classification in the whole region.
-struct RegionChord {
-    region: usize,
-    boundary: usize,
-    lanes: Vec<PlannedLane>,
-    used: Vec<usize>,
-}
-
-/// A chord of one region along the open cuts, on any boundary loop. A candidate's first lane must lie inside the
-/// whole region or on its boundary within tolerance; a path outside a periodic band splits nothing. Testing one loop
-/// alone cannot classify a band, whose rims do not enclose polygons in the parameter plane.
-///
-/// # Errors
-/// [`BlendError::NotManifold`] if a planned boundary cannot be classified.
-///
-/// # Cost
-/// O(boundary lanes) cloned lane specifications, then a search over the paths of the cuts and a classification per
-/// candidate. A piece has a handful of cuts; the classifier is shared with created faces.
-fn find_chord(
-    world: &World,
-    surface: &Surface,
-    facing: Facing,
-    regions: &[Region],
-    open: &[PlannedLane],
-) -> Result<Option<RegionChord>, BlendError> {
-    let plans: Vec<Vec<LoopSpec>> = regions.iter().map(Region::loop_specs).collect();
-    let rims: Vec<(usize, usize, BTreeSet<VertexId>)> = regions
-        .iter()
-        .enumerate()
-        .flat_map(|(at, r)| {
-            r.loops
-                .iter()
-                .enumerate()
-                .map(move |(boundary, lanes)| (at, boundary, lanes.iter().filter_map(|l| l.start(world)).collect()))
-        })
-        .collect();
-    for (at, boundary, rim) in &rims {
-        let mut stack: Vec<Vec<(usize, bool)>> = Vec::new();
-        for (k, cut) in open.iter().enumerate() {
-            for forward in [true, false] {
-                let lane = if forward { cut.clone() } else { cut.reversed() };
-                if lane.start(world).is_some_and(|v| rim.contains(&v)) {
-                    stack.push(vec![(k, forward)]);
-                }
-            }
-        }
-        while let Some(path) = stack.pop() {
-            let lanes: Vec<PlannedLane> = path
-                .iter()
-                .map(|&(k, forward)| if forward { open[k].clone() } else { open[k].reversed() })
-                .collect();
-            let start = lanes[0].start(world).expect("checked above");
-            let end = lanes[lanes.len() - 1].end(world).expect("an open cut has vertices");
-            if rim.contains(&end) {
-                let e = world.edge(lanes[0].edge);
-                let probe = lanes[0].pcurve.eval((e.t0() + e.t1()) / 2.0);
-                let plan = PlannedFace::new(world, surface, facing, &plans[*at]);
-                let place = plan
-                    .try_classify(probe)
-                    .ok_or_else(|| BlendError::NotManifold(vec![surface.eval(probe.x, probe.y)]))?;
-                if end != start && place != Containment::Outside {
-                    let mut used: Vec<usize> = path.iter().map(|&(k, _)| k).collect();
-                    used.sort_unstable();
-                    return Ok(Some(RegionChord {
-                        region: *at,
-                        boundary: *boundary,
-                        lanes,
-                        used,
-                    }));
-                }
-                continue;
-            }
-            for (k, cut) in open.iter().enumerate() {
-                if path.iter().any(|&(x, _)| x == k) {
-                    continue;
-                }
-                for forward in [true, false] {
-                    let lane = if forward { cut.clone() } else { cut.reversed() };
-                    // A chord passes a vertex once: one that came back to it (four cuts meet where three blends do)
-                    // would be no cut of the region in two.
-                    let again = lane
-                        .end(world)
-                        .is_some_and(|v| lanes.iter().any(|l| l.start(world) == Some(v)));
-                    if lane.start(world) == Some(end) && !again {
-                        let mut next = path.clone();
-                        next.push((k, forward));
-                        stack.push(next);
-                    }
-                }
-            }
-        }
-    }
-    Ok(None)
-}
-
-/// Points per lane of the polygon by which [`winds_around`] decides whether a loop holds a point: the loops of a piece
-/// are bounded by its contact curves, its cross curves and its cuts, none of which turns by more than a quarter turn
-/// within a lane on the blend (a cut by a plane across a blend is an arc of its cross section), so that 16 chords per
-/// lane stay within a small fraction of the width of the piece from the lane; a ring of cuts lies well inside.
-const WINDING_SAMPLES: usize = 16;
-
-/// Whether the loop, as a polygon through [`WINDING_SAMPLES`] points per lane in the parameter plane, winds around
-/// `probe` (non-zero winding number). For the choice of the region that holds a ring of cuts inside a piece.
-fn winds_around(world: &World, lanes: &[PlannedLane], probe: Vec2) -> bool {
-    let mut polygon = Vec::with_capacity(lanes.len() * WINDING_SAMPLES);
-    for l in lanes {
-        let e = world.edge(l.edge);
-        for k in 0..WINDING_SAMPLES {
-            let t = match l.direction {
-                Direction::Along => part_bound(e.t0(), e.t1(), WINDING_SAMPLES, k),
-                Direction::Against => part_bound(e.t1(), e.t0(), WINDING_SAMPLES, k),
-            };
-            polygon.push(l.pcurve.eval(t));
-        }
-    }
-    // The winding number of the polygon itself, exactly: the polygon stands in for the loop, and its winding number is
-    // a property of its points, which a tolerance would make inconsistent between neighbouring chords. A chord counts
-    // where it runs upwards through the height of the probe (its lower end included, its upper end not, so that a
-    // corner at that height counts once) and the probe lies strictly to its left, downwards alike to its right; a probe
-    // on a chord is counted by neither.
-    let mut winding = 0i32;
-    let below = |y: f64| {
-        compare_exact(
-            y,
-            probe.y,
-            "heights of the corners of a polygon, whose winding number is exact",
-        ) != Ordering::Greater
-    };
-    for (k, &a) in polygon.iter().enumerate() {
-        let b = polygon[(k + 1) % polygon.len()];
-        let side = orient(a, b, probe);
-        if below(a.y) && !below(b.y) && side == Ordering::Greater {
-            winding += 1;
-        } else if !below(a.y) && below(b.y) && side == Ordering::Less {
-            winding -= 1;
-        }
-    }
-    winding != 0
-}
-
-/// Whether the loop holds `probe` on the surface: [`winds_around`] for the probe moved by up to one period in each
-/// periodic direction, since the curves of a loop and of a cut may lie a period apart in the parameter plane.
-fn holds(world: &World, surface: &Surface, lanes: &[PlannedLane], probe: Vec2) -> bool {
-    let (pu, pv) = surface.periods();
-    let shifts = |period: Option<f64>| -> Vec<f64> {
-        match period {
-            Some(p) => vec![0.0, -p, p],
-            None => vec![0.0],
-        }
-    };
-    shifts(pu).into_iter().any(|du| {
-        shifts(pv)
-            .into_iter()
-            .any(|dv| winds_around(world, lanes, probe + Vec2::new(du, dv)))
-    })
 }
 
 /// The lanes of a loop or a path with their curves in the parameter plane moved by whole periods so that they form a
@@ -5671,6 +5736,10 @@ pub(super) fn align(
 /// edge stays the second rule for the regions the wedge leaves open, except at a mitre inside a common support, where
 /// the region that stays lies on the side of the edge of the other.
 ///
+/// The regions are faces of the sheet, their places the keys of their edges (`key`, the edge of the counterpart on the
+/// side of the body, or of a cut between two pieces the edge of one of them): at a place it counts the lanes of the
+/// faces of the body that stay and the lanes of the regions on the edges of that key, which run as the key does.
+///
 /// # Errors
 /// [`BlendError::NotManifold`] with the middles of the edges whose lanes do not come out at two.
 #[allow(clippy::too_many_arguments, reason = "the tables of the sewing the choice reads")]
@@ -5683,12 +5752,13 @@ fn choose(
     cuts: &[SewCut],
     free_edges: &BTreeSet<EdgeId>,
     edge_ranges: &[(f64, f64)],
+    key: &dyn Fn(EdgeId) -> EdgeId,
 ) -> Result<Vec<bool>, BlendError> {
     let consumed = world.body(body).faces().all(|f| lost.contains(&f.id()));
     // None: undecided.
     let mut state: Vec<Option<bool>> = vec![None; regions.len()];
     for (k, r) in regions.iter().enumerate() {
-        if r.loops.iter().flatten().any(|l| free_edges.contains(&l.edge)) {
+        if r.loops.iter().flatten().any(|l| free_edges.contains(&key(l.edge))) {
             state[k] = Some(false);
         }
     }
@@ -5718,7 +5788,7 @@ fn choose(
                 if r.piece != me {
                     continue;
                 }
-                let Some(l) = r.loops.iter().flatten().find(|l| l.edge == edge) else {
+                let Some(l) = r.loops.iter().flatten().find(|l| key(l.edge) == edge) else {
                     continue;
                 };
                 // The direction into the region, perpendicular to the edge in the tangent plane of the piece: the
@@ -5742,11 +5812,13 @@ fn choose(
             }
         }
     }
+    // The lanes of the body at a place, those of the faces that stay: the place of a cut between two pieces is an edge
+    // of the sheet, whose lanes are those of regions.
     let lanes_of = |e: EdgeId| -> Vec<Direction> {
         world
             .edge(e)
             .lanes()
-            .filter(|l| !lost.contains(&l.face().id()))
+            .filter(|l| l.face().body().id() == body && !lost.contains(&l.face().id()))
             .map(|l| l.direction())
             .collect()
     };
@@ -5759,7 +5831,7 @@ fn choose(
                 continue;
             }
             for l in r.loops.iter().flatten() {
-                at_edge.entry(l.edge).or_default().push((k, l.direction));
+                at_edge.entry(key(l.edge)).or_default().push((k, l.direction));
             }
         }
         for (&e, candidates) in &at_edge {
@@ -5826,7 +5898,7 @@ fn choose(
             continue;
         }
         for l in r.loops.iter().flatten() {
-            *at_edge.entry(l.edge).or_default() += 1;
+            *at_edge.entry(key(l.edge)).or_default() += 1;
         }
     }
     for (&e, &n) in &at_edge {
@@ -5863,8 +5935,7 @@ fn choose(
 /// Per other piece the cross section through the point and its centre and contact points.
 fn in_another_wedge(world: &World, traced: &Traced, region: &Region, edge_ranges: &[(f64, f64)]) -> bool {
     let me = &traced.pieces[region.piece];
-    let facing = traced.sheet.pieces[region.piece].facing;
-    let Some(uv) = probe(world, &me.blended.surface, facing, region) else {
+    let Some(uv) = probe(world, &me.blended.surface, region) else {
         return false;
     };
     in_wedge_of_another(traced, region.piece, me.blended.surface.eval(uv.x, uv.y), edge_ranges)
@@ -6088,10 +6159,10 @@ const PROBE_SAMPLES: usize = WINDING_SAMPLES;
 /// surface ([`PROBE_SAMPLES`] points per lane), if the loop holds it; empty for a region whose polygon has no area or
 /// whose centroid lies outside it (a crescent). An outer loop around the surface closes no polygon there: the region is
 /// a band, whose point comes from [`band_probe`].
-fn probe(world: &World, surface: &Surface, facing: Facing, region: &Region) -> Option<Vec2> {
+fn probe(world: &World, surface: &Surface, region: &Region) -> Option<Vec2> {
     let drift = loop_drift(world, &region.loops[0]);
     if is_around(surface, drift) {
-        return band_probe(world, surface, facing, region, drift);
+        return band_probe(world, surface, region, drift);
     }
     let mut polygon = Vec::new();
     for l in &region.loops[0] {
@@ -6136,7 +6207,7 @@ fn probe(world: &World, surface: &Surface, facing: Facing, region: &Region) -> O
 /// # Cost
 /// [`PROBE_SAMPLES`] points per lane of the other loops; per lane tried one search among them and, on a band that cuts
 /// have split, one classification.
-fn band_probe(world: &World, surface: &Surface, facing: Facing, region: &Region, drift: Vec2) -> Option<Vec2> {
+fn band_probe(world: &World, surface: &Surface, region: &Region, drift: Vec2) -> Option<Vec2> {
     let (period_u, period_v) = surface.periods();
     let around_u = drifts_a_period(drift.x, period_u);
     let period = if around_u { period_u } else { period_v }?;
@@ -6152,8 +6223,7 @@ fn band_probe(world: &World, surface: &Surface, facing: Facing, region: &Region,
         .collect();
     // Two closed rims and nothing else: a place halfway across lies between them by construction.
     let uncut = region.loops.iter().all(|l| l.len() == 1);
-    let loops = region.loop_specs();
-    let plan = PlannedFace::new(world, surface, facing, &loops);
+    let face = world.face(region.face);
     region.loops[0].iter().find_map(|l| {
         let e = world.edge(l.edge);
         let middle = l.pcurve.eval((e.t0() + e.t1()) / 2.0);
@@ -6180,7 +6250,7 @@ fn band_probe(world: &World, surface: &Surface, facing: Facing, region: &Region,
         } else {
             Vec2::new(halfway, middle.y)
         };
-        (uncut || plan.try_classify(inside_band) == Some(Containment::Inside)).then_some(inside_band)
+        (uncut || face.try_classify(inside_band) == Some(Containment::Inside)).then_some(inside_band)
     })
 }
 
@@ -6310,6 +6380,7 @@ mod tests {
             ends: Some([3, 7]),
             deviation: LINEAR_RESOLUTION,
             edge: None,
+            own: None,
         };
         let uv = Box2::new(Vec2::new(-1.0, -2.0), Vec2::new(1.0, 2.0));
         let hit = |t: f64, contact: Contact| CurveSurfacePoint {
@@ -6449,6 +6520,7 @@ mod tests {
             ends,
             deviation: TOL,
             edge: None,
+            own: None,
         }
     }
 
