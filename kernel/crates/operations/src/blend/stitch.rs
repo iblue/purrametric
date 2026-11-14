@@ -1142,7 +1142,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         traced,
         &mut sheet_body,
         regions,
-        (&cuts, &splits_piece),
+        (&mut cuts, &splits_piece),
         &is_mitre_beyond,
         &support_pieces,
         &names,
@@ -1254,10 +1254,13 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             .copied()
             .filter(|&f| world.faces().try_get(f).is_some())
             .collect();
+        // The body as C5 left it, without the regions of the sheet beside it: those that go may reach far beyond the
+        // body (the free ends of the sheets), and drawing them shows nothing the choice has kept.
+        let of_body: Vec<FaceId> = world.body(body).faces().map(|f| f.id()).collect();
         (
             format!("rerouted {rerouted:?}, lost {lost:?}"),
             vec![
-                pm_trace::Tagged::value("world", pm_analysis::TracedWorld::new(world.clone())),
+                pm_trace::Tagged::value("world", pm_analysis::TracedWorld::faces(world.clone(), of_body)),
                 pm_trace::Tagged::value("lost", pm_analysis::TracedWorld::faces(world.clone(), lost_now)),
                 pm_trace::Tagged::value("rerouted", pm_analysis::TracedWorld::faces(world.clone(), rerouted_now)),
             ],
@@ -3916,7 +3919,8 @@ fn cut_tolerance(cut: &SewCut) -> Result<f64, BlendError> {
 
 /// C6, step 1, the split: every piece split at the cuts that split it (`splits_piece`, per cut of `cuts`) into regions
 /// by [`split_region`], planned on the edges of the sheet, then every region made a face of the sheet body, named by
-/// `names` (one per piece). A cut that no region took splits nothing; its edge on the sheet goes.
+/// `names` (one per piece). A cut that no region took splits nothing; its edges on the sheet go, and it keeps none
+/// there (its edge on a face stays, a path of C5 may run along it).
 ///
 /// Decision: a piece with a mitre beyond the contact curves (`is_mitre_beyond`) splits first at the cuts on their
 /// faces. The surface of a face goes on beyond the face, and a cut there crosses the mitre without a common vertex: as
@@ -3934,7 +3938,7 @@ fn split_at_cuts(
     traced: &Traced,
     sheet_body: &mut SheetBody,
     regions: Vec<PlannedRegion>,
-    (cuts, splits_piece): (&[SewCut], &[bool]),
+    (cuts, splits_piece): (&mut [SewCut], &[bool]),
     is_mitre_beyond: &dyn Fn(&SewCut) -> bool,
     support_pieces: &BTreeMap<FaceId, Vec<FaceId>>,
     names: &[Name],
@@ -3975,18 +3979,22 @@ fn split_at_cuts(
     // The edges on the sheet of the cuts no region took: of a cut with a face its edge on the piece, of a cut between
     // two pieces both where neither took it (one of them alone is the place the other is counted at).
     let unused = |world: &World, e: Option<EdgeId>| e.is_some_and(|e| world.edge(e).lanes().next().is_none());
-    let mut bare: Vec<EdgeId> = Vec::new();
-    for c in cuts {
-        match c.other {
-            SewOther::Face(_) => bare.extend(c.own.filter(|&e| unused(world, Some(e)))),
+    for c in cuts.iter_mut() {
+        let bare: Vec<EdgeId> = match c.other {
+            SewOther::Face(_) => c.own.filter(|&e| unused(world, Some(e))).into_iter().collect(),
             SewOther::Piece(_) if unused(world, c.own) && unused(world, c.edge) => {
-                bare.extend(c.own.into_iter().chain(c.edge));
+                c.own.into_iter().chain(c.edge).collect()
             }
-            SewOther::Piece(_) => {}
+            SewOther::Piece(_) => Vec::new(),
+        };
+        for e in bare {
+            sheet_body.discard(world, e);
+            for side in [&mut c.edge, &mut c.own] {
+                if *side == Some(e) {
+                    *side = None;
+                }
+            }
         }
-    }
-    for e in bare {
-        sheet_body.discard(world, e);
     }
     Ok(regions)
 }
