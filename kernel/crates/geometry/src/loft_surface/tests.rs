@@ -940,3 +940,84 @@ fn the_weights_are_smooth_between_their_nodes_and_not_across_an_inner_one() {
     // Two nodes: the weights are lines, smooth between them.
     assert!(LoftBlend::new(&[0.0, 1.0]).smooth_over(0.1, 0.9));
 }
+
+/// The maps of the sections of two lofts between an arc and a line, over which rounds marched beyond the folds of the
+/// maps: the line of the first, under a map that folds 0.85 beyond its end; the arc and the line of the second, under
+/// maps that fold 0.28 and 0.26 before their start.
+fn maps_that_fold() -> [SectionMap; 3] {
+    [
+        SectionMap::Hermite {
+            t_start: 65.05575391182158,
+            t_end: 0.0,
+            slope_start: -48.50412218271841,
+            slope_end: -48.50412218271841,
+        },
+        SectionMap::Hermite {
+            t_start: 7.322466293268844,
+            t_end: 5.050503580741316,
+            slope_start: -1.414129250600992,
+            slope_end: -1.0326005608379365,
+        },
+        SectionMap::Hermite {
+            t_start: 65.05575391182158,
+            t_end: 0.0,
+            slope_start: -37.25406810001258,
+            slope_end: -37.25406810001258,
+        },
+    ]
+}
+
+#[test]
+fn the_span_of_a_section_holds_u_also_beyond_where_its_map_folds() {
+    // Beyond a fold the map is not regular and gives the curve no parameter: the span there is the one that begins at
+    // the fold (before the start the one that ends there), cut where the map changes its piece. Mapped back from the
+    // curve, the span of the line at u = 9.97, 8 beyond its fold at 1.85, was [2, 1.85].
+    let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 60.0), Vec3::X));
+    let circle = Curve::Circle(Circle::new(level(0.0, Vec3::X), 10.0));
+    let reported = [9.969377661740651, 10.255358114183533, -0.7548384586729943];
+    for map in maps_that_fold() {
+        let regular = map.regular_range();
+        assert!(regular.lo().is_finite() || regular.hi().is_finite(), "{map:?} folds");
+        for curve in [&line, &circle] {
+            let section = LoftSection::new(curve.clone(), map);
+            let ends = [regular.lo(), regular.hi()].into_iter().filter(|e| e.is_finite());
+            let near_ends = ends.flat_map(|e| [e.next_down(), e, e.next_up()]);
+            let grid = (-48..=48).map(|k| f64::from(k) * 0.25);
+            for u in near_ends.chain(reported).chain(grid) {
+                let (lo, hi) = section.span_at(u);
+                assert!(lo <= u && u < hi, "{map:?} at {u}: [{lo}, {hi}]");
+            }
+            if regular.hi().is_finite() {
+                assert_eq!(section.span_at(regular.hi()).0, regular.hi(), "{map:?}");
+            }
+            if regular.lo().is_finite() {
+                assert_eq!(section.span_at(regular.lo().next_down()).1, regular.lo(), "{map:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn beyond_the_folds_of_its_sections_a_loft_spans_their_common_span_and_a_search_takes_the_whole_domain() {
+    // Both sections fold before the start, at −0.28 and −0.26: at u = −0.75 the span of each runs from where the cubic
+    // hands over to the ray (u = −1) to its fold, and the common one to the outer fold. The window of a search about it
+    // lies before the domain, so the search is bounded by the whole domain, which begins at the inner fold.
+    let [_, arc_map, line_map] = maps_that_fold();
+    let arc = Curve::Circle(Circle::new(level(0.0, Vec3::X), 10.0));
+    let line = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 60.0), Vec3::X));
+    let s = LoftSurface::new(
+        vec![LoftSection::new(arc, arc_map), LoftSection::new(line, line_map)],
+        LoftBlend::new(&[0.0, 60.0]),
+    );
+    let (arc_fold, line_fold) = (arc_map.regular_range().lo(), line_map.regular_range().lo());
+    assert!(arc_fold < line_fold, "{arc_fold} {line_fold}");
+    let u = -0.7548384586729943;
+    let width = s.span_widths(u, 30.0);
+    assert!(
+        (width.x - (arc_fold + 1.0)).abs() < 1e-12,
+        "{width:?} against the fold at {arc_fold}"
+    );
+    let bounds = Surface::Loft(Arc::new(s)).search_bounds(Vec2::new(u, 30.0));
+    let end_fold = arc_map.regular_range().hi().min(line_map.regular_range().hi());
+    assert_eq!((bounds.min.x, bounds.max.x), (line_fold, end_fold));
+}

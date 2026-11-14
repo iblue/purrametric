@@ -1142,7 +1142,46 @@ impl LoftSection {
     /// the span that ended at u met the one that began there in no width: a plane through the middle line of a tube
     /// lofted between two ellipses, one read backwards, met it along a rail on such a boundary, and tracing that rail
     /// stopped half way with a step width of zero.
+    ///
+    /// At and beyond an end of the regular range of the map ([`SectionMap::regular_range`]), where it folds and the
+    /// domain of the section ends ([`DomainLimit::Folds`]), the span begins at that end (before the start it ends
+    /// there), cut by the pieces of the map. Decision: answered in u alone. The map is evaluated only in its regular
+    /// range, and beyond it gives the curve no parameter whose span means anything; but a span is asked there, since
+    /// a search may start beyond the end of a domain ([`crate::Surface::search_window`] about the predictor of a
+    /// march, which [`crate::Surface::domain_around`] bounds by the whole domain). The span of the curve at φ(u) mapped
+    /// back did not hold u there: on the line of a loft whose map folds at u = 1.85 it was [2, 1.85] at u = 9.97, and
+    /// the window of a search about it had its ends past each other.
+    ///
+    /// # Returns
+    /// The span [lo, hi) with lo ≤ u < hi.
+    ///
+    /// # Preconditions
+    /// `u` is not NaN.
     fn span_at(&self, u: f64) -> (f64, f64) {
+        let regular = self.map.regular_range();
+        let (lo, hi) = if compare_exact(
+            u,
+            regular.hi(),
+            "a parameter against the end of the regular range, at which a span begins",
+        ) != Ordering::Less
+        {
+            (regular.hi(), f64::INFINITY)
+        } else if compare_exact(
+            u,
+            regular.lo(),
+            "a parameter against the start of the regular range, at which a span ends",
+        ) == Ordering::Less
+        {
+            (f64::NEG_INFINITY, regular.lo())
+        } else {
+            self.regular_span_at(u)
+        };
+        self.cut_at_breaks(u, lo, hi)
+    }
+
+    /// The span of the curve at φ(u) mapped back, for a u in the regular range of the map: the part of
+    /// [`LoftSection::span_at`] before the pieces of the map cut it.
+    fn regular_span_at(&self, u: f64) -> (f64, f64) {
         let increasing = self.map.is_increasing();
         let (a, b) = self.curve.span_at(self.map.eval(u));
         let ordered = |a: f64, b: f64| {
@@ -1179,7 +1218,12 @@ impl LoftSection {
         } else {
             (a, b)
         };
-        let (mut lo, mut hi) = ordered(a, b);
+        ordered(a, b)
+    }
+
+    /// The span [lo, hi] that holds `u` cut where the map changes its piece ([`SectionMap::breaks`]); at a break the
+    /// span that begins there.
+    fn cut_at_breaks(&self, u: f64, mut lo: f64, mut hi: f64) -> (f64, f64) {
         for x in self.map.breaks().into_iter().flatten() {
             if compare_exact(
                 x,
@@ -2240,8 +2284,8 @@ impl SurfaceEval for LoftSurface {
         }
     }
 
-    /// The span of every section at u (that of its curve mapped back, cut by the pieces of a cubic map), intersected;
-    /// the span of the weights at v.
+    /// The span of every section at u (that of its curve mapped back, cut by the pieces of a cubic map; beyond where a
+    /// map folds the one that begins there, [`LoftSection::span_at`]), intersected; the span of the weights at v.
     fn span_widths(&self, u: f64, v: f64) -> Vec2 {
         let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
         for section in &self.sections {
