@@ -6,8 +6,9 @@ import type { NameId } from '@purrametric/protocol';
 import type { PlaneOwner, PlaneShape } from '../scene/plane-shapes';
 import { planeCorners } from '../scene/plane-shapes';
 import type { TriangleSides, ViewGeometry } from '../scene/view-geometry';
-import { SEGMENT_VERTICES, SLOT_STATE_BYTES, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
-import { SegmentBuffer, SlotStateTexture, ThreadTableTexture, VertexBuffer } from './gpu-buffers';
+import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
+import { FloatTableTexture, SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
+import { THREAD_RECORD_TEXELS } from './shaders/common';
 
 /**
  * A view on the GPU. Invariant: the buffers hold the geometry last uploaded; the states match its slots. The sides of
@@ -21,11 +22,11 @@ export class ViewBuffers {
   readonly regions: VertexBuffer;
   readonly curves: SegmentBuffer;
   readonly states: SlotStateTexture;
-  readonly threads: ThreadTableTexture;
+  readonly threads: FloatTableTexture;
 
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
-    this.threads = new ThreadTableTexture(gl);
+    this.threads = new FloatTableTexture(gl, THREAD_RECORD_TEXELS);
     this.edges = new SegmentBuffer(gl);
     this.triangleSides = new SegmentBuffer(gl);
     this.regions = new VertexBuffer(gl, 'slotVertices');
@@ -34,18 +35,19 @@ export class ViewBuffers {
   }
 
   /**
-   * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name).
+   * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name) and `rows` (the rows of the
+   * looks by slot, see `SlotTable.lookRows`).
    *
    * # Cost
    * One upload of the corner records, edge segments, region vertices, curve segments, holes of threads and slot states.
    */
-  upload(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
+  upload(geometry: ViewGeometry, codeOf: (name: NameId) => number, rows: Uint16Array): void {
     this.faces.upload(geometry.corners, geometry.cornerCount);
     this.edges.upload(geometry.edgeSegments, geometry.edgeSegmentCount);
     this.regions.upload(geometry.regionVertices, geometry.regionVertexCount);
     this.curves.upload(geometry.curveSegments, geometry.curveSegmentCount);
     this.threads.upload(geometry.threadHoles, geometry.threadHoleCount);
-    this.writeStates(geometry, codeOf);
+    this.writeStates(geometry, codeOf, rows);
   }
 
   /**
@@ -58,10 +60,10 @@ export class ViewBuffers {
     this.triangleSides.upload(sides.segments, sides.count);
   }
 
-  /** Replaces the slot states of the uploaded geometry. */
-  writeStates(geometry: ViewGeometry, codeOf: (name: NameId) => number): void {
+  /** Replaces the slot states of the uploaded geometry; see [`ViewBuffers.upload`]. */
+  writeStates(geometry: ViewGeometry, codeOf: (name: NameId) => number, rows: Uint16Array): void {
     this.states.write(geometry.slots.count, (target) => {
-      geometry.slots.writeStates(target, codeOf);
+      geometry.slots.writeStates(target, codeOf, rows);
     });
   }
 
@@ -120,7 +122,7 @@ export class PlaneBuffers {
     this.borders.upload(borders, (shapes.length * borderOrder.length) / SEGMENT_VERTICES);
     this.states.write(shapes.length, (target) => {
       shapes.forEach((shape, slot) => {
-        target[slot * SLOT_STATE_BYTES] = codeOf(shape.owner);
+        target[slot * SLOT_STATE_COMPONENTS] = codeOf(shape.owner);
       });
     });
   }

@@ -169,6 +169,107 @@ export interface ViewSelector {
  */
 export type DisplayStyle = 'shadedWithEdges' | 'shadedWithEdgesAndTriangles' | 'shaded' | 'wireframe';
 
+/** The looks of the library, by their key, which the kernel stores as a look's material. */
+export type LookId =
+  | 'abs'
+  | 'pla'
+  | 'resin'
+  | 'sls'
+  | 'aluBlasted'
+  | 'aluBrushed'
+  | 'aluPolished'
+  | 'anodized'
+  | 'chrome'
+  | 'gold'
+  | 'goldMatte'
+  | 'copper'
+  | 'copperMatte'
+  | 'copperEnamelled'
+  | 'brass'
+  | 'brassMatte'
+  | 'stainlessBrushed'
+  | 'stainless'
+  | 'steel'
+  | 'castIron'
+  | 'titanium'
+  | 'aluMilled'
+  | 'steelMilled'
+  | 'stainlessMilled'
+  | 'aluTurned'
+  | 'brassTurned'
+  | 'steelTurned'
+  | 'plasticGlossy'
+  | 'plasticMatte'
+  | 'rubber'
+  | 'carpaint'
+  | 'carbon'
+  | 'glass'
+  | 'glassTinted'
+  | 'glassFrosted'
+  | 'diamond'
+  | 'acrylic'
+  | 'marble'
+  | 'wood'
+  | 'ceramic'
+  | 'paint';
+
+/** The groups of the library: prints, metals, machined metals, plastics and coatings, glass, others. */
+export type LookGroup = 'print' | 'metal' | 'machined' | 'plastic' | 'glass' | 'other';
+
+/** An axis of the world, along which a look's pattern runs. */
+export type LookAxis = 'x' | 'y' | 'z';
+
+/**
+ * What a look's axis means, which names its field in the UI: the direction of brushing, the axis of a milling cutter,
+ * the axis of turning, the direction of a wood's grain, the run of a marble's veins.
+ */
+export type LookAxisKind = 'brush' | 'tool' | 'turn' | 'grain' | 'veins';
+
+/** The direction a print was built in, along a world axis, with its sign. */
+export type BuildDirection = '+x' | '-x' | '+y' | '-y' | '+z' | '-z';
+
+/**
+ * A look as the kernel stores it: a key of the library and the settings the user chose, each absent for the library's
+ * default. Settings a look does not take are ignored; an unknown material is shown as paint.
+ */
+export interface Look {
+  /** The key of the look in the library (a `LookId` for every look the viewer knows). */
+  readonly material: string;
+  /** The colour, sRGB packed as 0xRRGGBB, for a look that takes one. */
+  readonly color?: number;
+  /** The perceptual roughness in [0, 1]. */
+  readonly roughness?: number;
+  /** The layer height of a print, in millimetres. */
+  readonly layer?: number;
+  /** The build direction of a print. */
+  readonly buildDirection?: BuildDirection;
+  /** The axis of a look with one (see `LookAxisKind`). */
+  readonly axis?: LookAxis;
+  /** The diameter of the cutter of a milled look, in millimetres. */
+  readonly toolDiameter?: number;
+  /** The size of the texture (of the flakes of a metallic paint), in millimetres. */
+  readonly scale?: number;
+}
+
+/** What a look of the library lets the user set, with the library's defaults. */
+export interface LookProperties {
+  readonly group: LookGroup;
+  /** The default colour, sRGB packed. */
+  readonly color: number;
+  /** The colours offered, sRGB packed; none for a look of a fixed colour. */
+  readonly tints: readonly number[] | null;
+  /** The default layer height in millimetres of a print, which also takes a build direction; none for others. */
+  readonly layer: number | null;
+  /** The axis of a look with one: what it means and its default. */
+  readonly axis: { readonly kind: LookAxisKind; readonly default: LookAxis } | null;
+  /** The default cutter diameter in millimetres of a milled look. */
+  readonly toolDiameter: number | null;
+  /** The texture size in millimetres of a look with a texture, and what the UI calls it. */
+  readonly scale: { readonly size: number; readonly label: 'textureSize' | 'flakeSize' } | null;
+  /** The default roughness. */
+  readonly roughness: number;
+}
+
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';
 
@@ -240,6 +341,20 @@ export interface Viewer {
   setModelShown(shown: boolean): void;
   /** Replaces the emphasized objects. Objects of earlier calls lose their emphasis. */
   setEmphasis(sets: readonly EmphasisSet[]): void;
+  /**
+   * Shows faces in looks, by face name, as the kernel resolved the part's appearance; faces not named keep the default
+   * look of their body (`DEFAULT_SOLID_LOOK`, `DEFAULT_SHEET_LOOK`). Looks whose shading is still being compiled are
+   * shown without their pattern until it is ready. None until set.
+   *
+   * # Cost
+   * O(f + l) for f faces named and l distinct looks; the slot states of the views are written anew.
+   */
+  setLooks(looks: ReadonlyMap<NameId, Look>): void;
+  /**
+   * Shows faces in other looks than those of `setLooks` while a dialog of the appearance is open, without the kernel:
+   * the faces named here take these looks; none ends the preview.
+   */
+  previewLooks(looks: ReadonlyMap<NameId, Look> | null): void;
   /**
    * Marks the place of an error, in world coordinates, with a crosshair in the colour of errors above everything else
    * of the view, or removes the mark with none. None until set.
@@ -365,4 +480,18 @@ export {
   screenLength,
   segmentParameter,
 } from './math/screen';
-export { debugCssColor, emphasisCssColor, ORIGIN_COLOR } from './render/palette';
+export { cssHexColor, debugCssColor, emphasisCssColor, ORIGIN_COLOR, parseCssHexColor } from './render/palette';
+export {
+  DEFAULT_BUILD_DIRECTION,
+  DEFAULT_SHEET_LOOK,
+  DEFAULT_SOLID_LOOK,
+  isLookId,
+  LOOK_GROUPS,
+  LOOK_IDS,
+  lookColor,
+  lookProperties,
+  MIN_LAYER_HEIGHT,
+  MIN_TOOL_DIAMETER,
+  SCALE_RANGE,
+  switchLook,
+} from './render/looks';

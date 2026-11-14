@@ -1,0 +1,41 @@
+// The texture units of the passes: each texture a program reads has its own unit, so that no two samplers of
+// different types ever refer to the same unit (which WebGL refuses to draw with).
+
+/** The slot states of the drawn objects (an unsigned integer texture). */
+export const UNIT_SLOT_STATES = 0;
+/** The prefiltered reflections of the studio. */
+export const UNIT_SPECULAR = 1;
+/** The irradiance of the studio. */
+export const UNIT_IRRADIANCE = 2;
+/** The table of the specular reflectance. */
+export const UNIT_REFLECTANCE_TABLE = 3;
+/** The key light's shadow map (a comparing depth texture). */
+export const UNIT_SHADOW = 4;
+/** The ambient occlusion. */
+export const UNIT_OCCLUSION = 5;
+/** The holes of the cosmetic threads. */
+export const UNIT_THREADS = 6;
+/** The look table. */
+export const UNIT_LOOKS = 7;
+/** The image of the opaque faces behind glass. */
+export const UNIT_SCENE = 8;
+/** The depth of the nearest glass. */
+export const UNIT_NEAR_GLASS = 9;
+/** The depth of the nearest back face of glass. */
+export const UNIT_BACK_GLASS = 10;
+/** The values of a face analysis per corner (the principal curvatures). */
+export const UNIT_ANALYSIS = 11;
+
+/**
+ * Unbinds textures from their units and leaves unit 0 active.
+ *
+ * # Cost
+ * Two calls per unit.
+ */
+export function unbindTextures(gl: WebGL2RenderingContext, units: readonly (readonly [number, GLenum])[]): void {
+  for (const [unit, target] of units) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(target, null);
+  }
+  gl.activeTexture(gl.TEXTURE0);
+}

@@ -1,6 +1,6 @@
 // The GPU's copies of the geometry: interleaved vertex buffers with their vertex arrays, the textures of the slot
-// states through which the shaders look up each object's emphasis, material and thread, and the table of the holes of
-// the threads.
+// states through which the shaders look up each object's emphasis, look and thread, and the tables of floats the
+// shaders read by record (the holes of the threads, the looks).
 import {
   CORNER_NORMAL,
   CORNER_POSITION,
@@ -10,13 +10,7 @@ import {
   CORNER_SLOT,
   CORNER_STRIDE,
 } from '../scene/face-corners';
-import {
-  SEGMENT_VERTICES,
-  SLOT_STATE_BYTES,
-  SLOT_VERTEX_SLOT,
-  SLOT_VERTEX_STRIDE,
-  THREAD_RECORD_FLOATS,
-} from '../scene/view-geometry';
+import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { check } from '../bug';
 import { createVertexArray } from './gl/resources';
 import {
@@ -28,7 +22,6 @@ import {
   ATTRIBUTE_SIDE_2,
   ATTRIBUTE_SLOT,
   SLOT_TEXTURE_WIDTH,
-  THREAD_RECORD_TEXELS,
 } from './shaders/common';
 
 /** The attributes of a corner record (see `expandFaceCorners`). */
@@ -157,17 +150,18 @@ export class SegmentBuffer extends RecordBuffer {
 }
 
 /**
- * The states of the slots of a set of objects: a texture of four unsigned bytes per slot (emphasis code, material
- * index, number of the hole of a thread in two bytes), [`SLOT_TEXTURE_WIDTH`] slots per row. Invariant: it holds at least
- * one row.
+ * The states of the slots of a set of objects: a texture of four unsigned 16-bit integers per slot (emphasis code, row
+ * of the look, number of the hole of a thread, flags; see `SLOT_STATE_COMPONENTS`), [`SLOT_TEXTURE_WIDTH`] slots per
+ * row. Invariant: it holds at least one row.
  *
- * A change of emphasis (every hover) rewrites four bytes per object instead of the vertex data. Rejected: the state as
- * a vertex attribute, which a hover would rewrite for every corner of the view (a few megabytes for a large part).
+ * A change of emphasis (every hover) rewrites eight bytes per object instead of the vertex data. Rejected: the state as
+ * a vertex attribute, which a hover would rewrite for every corner of the view (a few megabytes for a large part); and
+ * bytes, which would limit a view to 256 looks.
  */
 export class SlotStateTexture {
   /** The texture, read with `texelFetch` from an unsigned integer sampler. */
   readonly texture: WebGLTexture;
-  private data = new Uint8Array(SLOT_TEXTURE_WIDTH * SLOT_STATE_BYTES);
+  private data = new Uint16Array(SLOT_TEXTURE_WIDTH * SLOT_STATE_COMPONENTS);
 
   constructor(private readonly gl: WebGL2RenderingContext) {
     this.texture = gl.createTexture();
@@ -179,19 +173,19 @@ export class SlotStateTexture {
   }
 
   /**
-   * Replaces the states of `count` slots with what `fill` writes into the given bytes (four per slot, see
+   * Replaces the states of `count` slots with what `fill` writes into the given components (four per slot, see
    * `SlotTable.writeStates`); the rest are zero.
    *
    * # Cost
    * O(n) for n slots, an allocation only when the number of rows changes; one upload.
    */
-  write(count: number, fill: (target: Uint8Array) => void): void {
+  write(count: number, fill: (target: Uint16Array) => void): void {
     const rows = Math.max(1, Math.ceil(count / SLOT_TEXTURE_WIDTH));
-    const size = rows * SLOT_TEXTURE_WIDTH * SLOT_STATE_BYTES;
+    const size = rows * SLOT_TEXTURE_WIDTH * SLOT_STATE_COMPONENTS;
     if (this.data.length === size) {
       this.data.fill(0);
     } else {
-      this.data = new Uint8Array(size);
+      this.data = new Uint16Array(size);
     }
     fill(this.data);
     const gl = this.gl;
@@ -200,12 +194,12 @@ export class SlotStateTexture {
     gl.texImage2D(
       gl.TEXTURE_2D,
       0,
-      gl.RGBA8UI,
+      gl.RGBA16UI,
       SLOT_TEXTURE_WIDTH,
       rows,
       0,
       gl.RGBA_INTEGER,
-      gl.UNSIGNED_BYTE,
+      gl.UNSIGNED_SHORT,
       this.data,
     );
     gl.bindTexture(gl.TEXTURE_2D, null);
@@ -217,18 +211,22 @@ export class SlotStateTexture {
   }
 }
 
-/** The floats of a texel of the thread table: red, green, blue and alpha. */
+/** The floats of a texel of a float table: red, green, blue and alpha. */
 const TEXEL_FLOATS = 4;
 
 /**
- * The holes of the cosmetic threads of a view (see `ViewGeometry.threadHoles`): a float texture of
- * [`THREAD_RECORD_TEXELS`] texels per hole, read with `texelFetch`, [`SLOT_TEXTURE_WIDTH`] texels per row. Invariant: it
- * holds at least one row.
+ * A table of records of floats for the shaders (the holes of the threads of a view, the looks): a float texture of
+ * `recordTexels` texels per record, read with `texelFetch`, [`SLOT_TEXTURE_WIDTH`] texels per row, a record's texels
+ * following each other over the ends of rows. Invariant: it holds at least one row.
  */
-export class ThreadTableTexture {
+export class FloatTableTexture {
   readonly texture: WebGLTexture;
 
-  constructor(private readonly gl: WebGL2RenderingContext) {
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    /** The texels of a record. */
+    private readonly recordTexels: number,
+  ) {
     this.texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
@@ -238,19 +236,19 @@ export class ThreadTableTexture {
   }
 
   /**
-   * Replaces the table with `count` records of `holes`.
+   * Replaces the table with `count` records of `records`.
    *
    * # Preconditions
-   * `holes` holds `count · THREAD_RECORD_FLOATS` floats.
+   * `records` holds `count` records of `recordTexels` texels of four floats.
    *
    * # Cost
-   * One allocation of the rows and one upload: 48 bytes per hole.
+   * One allocation of the rows and one upload: 16 bytes per texel.
    */
-  upload(holes: Float32Array, count: number): void {
-    check(holes.length === count * THREAD_RECORD_FLOATS, 'thread table of the wrong length');
-    const rows = Math.max(1, Math.ceil((count * THREAD_RECORD_TEXELS) / SLOT_TEXTURE_WIDTH));
+  upload(records: Float32Array, count: number): void {
+    check(records.length === count * this.recordTexels * TEXEL_FLOATS, 'float table of the wrong length');
+    const rows = Math.max(1, Math.ceil((count * this.recordTexels) / SLOT_TEXTURE_WIDTH));
     const data = new Float32Array(rows * SLOT_TEXTURE_WIDTH * TEXEL_FLOATS);
-    data.set(holes);
+    data.set(records);
     const gl = this.gl;
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);

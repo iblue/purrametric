@@ -1,7 +1,7 @@
 // The viewer: the implementation of the `Viewer` interface on a WebGL2 canvas and a 2D overlay canvas. It ties the
 // scene, the camera, the renderer, the picking, the overlay and the navigation together and renders on demand, once
 // per animation frame.
-import type { BasePlaneView, FrameView, ModelViews, Revived, ViewKind } from '@purrametric/protocol';
+import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } from '@purrametric/protocol';
 
 import type {
   AxisLabels,
@@ -10,6 +10,7 @@ import type {
   CreateViewer,
   DisplayStyle,
   EmphasisSet,
+  Look,
   OverlayPainter,
   PickHit,
   PickKind,
@@ -70,6 +71,10 @@ interface Uploaded {
   geometry: ViewGeometry | null;
   /** The emphasis its states show: the revision of the emphasis, or none for a view shown without emphasis. */
   emphasis: number | null;
+  /** The revision of the looks its states show, or none before any. */
+  looks: number | null;
+  /** The rows of the looks by slot of `geometry`, or none before any. */
+  rows: Uint16Array | null;
   /** The sides of the triangles last uploaded, or none before any. */
   sides: TriangleSides | null;
 }
@@ -242,6 +247,16 @@ class ViewerImpl implements Viewer {
 
   setEmphasis(sets: readonly EmphasisSet[]): void {
     this.scene.setEmphasis(sets);
+    this.requestRender();
+  }
+
+  setLooks(looks: ReadonlyMap<NameId, Look>): void {
+    this.scene.setLooks(looks);
+    this.requestRender();
+  }
+
+  previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
+    this.scene.previewLooks(looks);
     this.requestRender();
   }
 
@@ -520,17 +535,27 @@ class ViewerImpl implements Viewer {
   ): ViewBuffers {
     let entry = this.buffers.get(key);
     if (entry === undefined) {
-      entry = { buffers: new ViewBuffers(this.gl), uploaded: { geometry: null, emphasis: null, sides: null } };
+      entry = {
+        buffers: new ViewBuffers(this.gl),
+        uploaded: { geometry: null, emphasis: null, looks: null, rows: null, sides: null },
+      };
       this.buffers.set(key, entry);
     }
     const { buffers, uploaded } = entry;
     const emphasis = this.scene.emphasisRevision;
+    const looks = this.scene.lookRevision;
     const codeOf = (name: number): number => this.scene.codeOfName(name);
-    if (uploaded.geometry !== geometry) {
-      buffers.upload(geometry, codeOf);
-    } else if (uploaded.emphasis !== emphasis) {
-      buffers.writeStates(geometry, codeOf);
+    let rows = uploaded.rows;
+    if (rows === null || uploaded.geometry !== geometry || uploaded.looks !== looks) {
+      rows = geometry.slots.lookRows(this.scene.lookRowOf);
     }
+    if (uploaded.geometry !== geometry) {
+      buffers.upload(geometry, codeOf, rows);
+    } else if (uploaded.emphasis !== emphasis || uploaded.looks !== looks) {
+      buffers.writeStates(geometry, codeOf, rows);
+    }
+    uploaded.rows = rows;
+    uploaded.looks = looks;
     if (sides !== null && uploaded.sides !== sides) {
       buffers.uploadTriangleSides(sides);
       uploaded.sides = sides;
@@ -608,6 +633,7 @@ class ViewerImpl implements Viewer {
       references: references.map((layer) => this.prepare(layer.geometry, layer.key, null)),
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
+      looks: this.scene.lookTable(),
     });
     // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
     if (this.renderer.pending) {

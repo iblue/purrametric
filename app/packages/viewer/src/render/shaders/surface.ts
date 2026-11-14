@@ -1,25 +1,30 @@
 // GLSL of the shaded faces: physically based shading in the studio light (image based, split sum), the key light with
-// its soft shadow, ambient occlusion, the quadratic normal over each triangle, the relief of cosmetic threads and the
-// tint of emphasized faces.
+// its soft shadow, ambient occlusion, the quadratic normal over each triangle, the relief of cosmetic threads, the
+// looks of the faces (their records in the look table, with the patterns, clear coats, anisotropic reflections,
+// flakes and glass of the variants that need them) and the tint of emphasized faces.
 import { EMPHASIS_LEVELS } from '../../emphasis';
-import { MATERIALS } from '../materials';
-import { ATTRIBUTES, HEADER, MICROFACET, OUTPUT, PIXEL_NOISE, SLOT_STATE, THREAD_RELIEF } from './common';
+import { ATTRIBUTES, HEADER, MICROFACET, OUTPUT, PIXEL_NOISE, SLOT_STATE, TABLE_TEXEL, THREAD_RELIEF } from './common';
+import { featureDefines, LOOK_NOISE, LOOK_PATTERNS, LOOK_TABLE } from './looks';
 
 /**
  * The normal laid quadratically over a triangle from the corner normals and the side corrections (see
  * `expandFaceCorners`): exact at the corners and at the sides' middles, so that large triangles over curved faces
  * shade without facets and mirrored highlights do not bend at their sides.
  */
-const QUADRATIC_NORMAL = `
+export const QUADRATIC_NORMAL = `
 vec3 quadraticNormal(vec3 linear, vec3 side0, vec3 side1, vec3 side2, vec3 b) {
   return linear + 4.0 * (side0 * (b.x * b.y) + side1 * (b.y * b.z) + side2 * (b.z * b.x));
 }
 `;
 
-/** The vertex shader of the shaded faces: world position, normal data and the face's state for the fragments. */
+/**
+ * The vertex shader of the shaded faces: world position, normal data and the face's state for the fragments. Its
+ * position is invariant, so that the passes of glass, which compare depths across programs, see the same depths.
+ */
 export const SURFACE_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
+invariant gl_Position;
 uniform mat4 uViewProjection;
 out vec3 vWorld;
 out vec3 vNormal;
@@ -28,8 +33,9 @@ flat out vec3 vSide0;
 flat out vec3 vSide1;
 flat out vec3 vSide2;
 flat out uint vEmphasis;
-flat out uint vMaterial;
+flat out uint vLook;
 flat out uint vThread;
+flat out uint vFlags;
 void main() {
   // The records are three per triangle, in the order of its corners.
   int corner = gl_VertexID % 3;
@@ -41,25 +47,15 @@ void main() {
   vSide2 = aSide2;
   uvec4 state = slotState(aSlot);
   vEmphasis = state.x;
-  vMaterial = state.y;
+  vLook = state.y;
   vThread = slotThread(state);
+  vFlags = state.w;
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
 `;
 
-/** The number of materials the shader receives. */
-const MATERIAL_COUNT = MATERIALS.length;
-
-/** Width of the shadow map in texels. */
-export const SHADOW_MAP_SIZE = 2048;
-
-/** The fragment shader of the shaded faces. */
-export const SURFACE_FRAGMENT = `${HEADER}
-${MICROFACET}
-${OUTPUT}
-${PIXEL_NOISE}
-${QUADRATIC_NORMAL}
-${THREAD_RELIEF}
+/** The inputs of the fragment shaders on the vertices of `SURFACE_VERTEX`. */
+const SURFACE_INPUTS = `
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;
@@ -67,22 +63,42 @@ flat in vec3 vSide0;
 flat in vec3 vSide1;
 flat in vec3 vSide2;
 flat in uint vEmphasis;
-flat in uint vMaterial;
+flat in uint vLook;
 flat in uint vThread;
+flat in uint vFlags;
+`;
 
-// The materials by index: linear base colour, metalness, perceptual roughness, reflectance at normal incidence.
-const int MATERIAL_COUNT = ${MATERIAL_COUNT};
-uniform vec3 uBaseColor[MATERIAL_COUNT];
-uniform float uMetallic[MATERIAL_COUNT];
-uniform float uRoughness[MATERIAL_COUNT];
-uniform float uReflectance[MATERIAL_COUNT];
+/** Width of the shadow map in texels. */
+export const SHADOW_MAP_SIZE = 2048;
 
-// The tint of emphasized faces by emphasis code, and how much of it shows head-on.
+/** The tint of emphasized faces by emphasis code, and how much of it shows head-on. */
+const EMPHASIS_TINT = `
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 uniform vec3 uTint[EMPHASIS_LEVELS];
 uniform float uTintWeight[EMPHASIS_LEVELS];
-uniform float uTintGrazing;
+`;
 
+/**
+ * The fragment shader of the shaded faces in the variant with the features of `key` (see `featureKey`): the empty
+ * key is the plain physically based shading, which draws every look without its pattern, clear coat, flakes and glass.
+ *
+ * With transmission, the variant draws in two passes (see `uGlassPass`): the opaque pass leaves the glass out; the
+ * glass pass draws only the nearest glass over a copy of the opaque image, refracted through the glass's thickness.
+ */
+export function surfaceFragment(key: string): string {
+  return `${HEADER}${featureDefines(key)}
+${MICROFACET}
+${OUTPUT}
+${PIXEL_NOISE}
+${QUADRATIC_NORMAL}
+${TABLE_TEXEL}
+${THREAD_RELIEF}
+${LOOK_TABLE}
+${LOOK_NOISE}
+${LOOK_PATTERNS}
+${SURFACE_INPUTS}
+${EMPHASIS_TINT}
+uniform float uTintGrazing;
 uniform mat4 uView;
 uniform mat3 uViewRotation;
 uniform float uEyeDistance;
@@ -99,6 +115,16 @@ uniform vec3 uKeyDirection;
 uniform vec3 uKeyColor;
 uniform float uKeyRadius;
 uniform float uExposure;
+#if defined(LOOK_TRANSMISSION)
+// Whether this is the glass pass, the image of the opaque faces it refracts, the depth of the nearest glass and of the
+// nearest back face of glass, the depth range in millimetres per unit of window depth, and the world size of the view.
+uniform bool uGlassPass;
+uniform sampler2D uScene;
+uniform sampler2D uNearGlass;
+uniform sampler2D uBackGlass;
+uniform float uDepthRange;
+uniform vec2 uViewSize;
+#endif
 out vec4 outColor;
 
 // The least GGX roughness: a perfect mirror would make the key light's highlight a single pixel.
@@ -125,6 +151,15 @@ const float KEY_CENTER = 1e-5;
 const float SCHLICK_EXPONENT = 5.0;
 // The mean of Schlick's Fresnel over the hemisphere is f0 + (1 − f0) / 21.
 const float FRESNEL_MEAN_DIVISOR = 21.0;
+// The least footprint of a pixel on the surface, in millimetres, against a division by zero.
+const float MIN_FOOTPRINT = 1e-6;
+// Subsurface scattering of translucent plastics and stones: how far the key light wraps around the terminator per
+// unit of scattering, and how much more saturated the light comes out of the material.
+const float WRAP_PER_SCATTERING = 0.6;
+const float SATURATION_FLOOR = 1e-4;
+const float MIN_PEAK = 1e-3;
+// The reflectance of a clear coat (a lacquer of index 1.5) at normal incidence.
+const float CLEARCOAT_REFLECTANCE = 0.04;
 
 // The soft shadow: a rotated Poisson disk of taps around the point, its radius in shadow texels, the depth bias in
 // texels, and the offset of the point along its normal (in shadow texels, more where the light grazes the face).
@@ -160,8 +195,22 @@ vec3 fresnelSchlick(vec3 f0, float c) {
   return f0 + (1.0 - f0) * pow(1.0 - c, SCHLICK_EXPONENT);
 }
 
-// The key light's highlight: a sphere light by its representative point, the lobe widened by its size.
-vec3 keySpecular(vec3 n, float alpha, vec3 f0) {
+// The anisotropic GGX distribution and Smith visibility, with the roughness at along t and ab along b.
+float distributionGgxAnisotropic(float at, float ab, float ToH, float BoH, float NoH) {
+  float a2 = at * ab;
+  vec3 v = vec3(ab * ToH, at * BoH, a2 * NoH);
+  float w = a2 / dot(v, v);
+  return a2 * w * w / PI;
+}
+float visibilitySmithAnisotropic(float at, float ab, vec3 t, vec3 b, vec3 v, vec3 l, float NoV, float NoL) {
+  float lv = NoL * length(vec3(at * dot(t, v), ab * dot(b, v), NoV));
+  float ll = NoV * length(vec3(at * dot(t, l), ab * dot(b, l), NoL));
+  return 0.5 / (lv + ll);
+}
+
+// The key light's highlight: a sphere light by its representative point, the lobe widened by its size; anisotropic
+// with the roughness at along t and ab along b (the same for an isotropic surface).
+vec3 keySpecular(vec3 n, vec3 t, vec3 b, float at, float ab, vec3 f0) {
   vec3 r = reflect(-V, n);
   vec3 toCenter = dot(uKeyDirection, r) * r - uKeyDirection;
   float distanceToCenter = length(toCenter);
@@ -171,38 +220,167 @@ vec3 keySpecular(vec3 n, float alpha, vec3 f0) {
   if (NoL <= 0.0) return vec3(0.0);
   vec3 H = normalize(V + L);
   float NoV = max(dot(n, V), MIN_NOV), NoH = max(dot(n, H), 0.0), VoH = max(dot(V, H), 0.0);
-  float wide = clamp(alpha + uKeyRadius * KEY_WIDENING, 0.0, 1.0);
-  float normalization = (alpha * alpha) / (wide * wide);
-  float D = distributionGgx(NoH, wide);
-  float visibility = visibilitySmith(NoV, NoL, alpha);
+  float wideT = clamp(at + uKeyRadius * KEY_WIDENING, 0.0, 1.0);
+  float wideB = clamp(ab + uKeyRadius * KEY_WIDENING, 0.0, 1.0);
+  float normalization = (at * ab) / (wideT * wideB);
+#if defined(LOOK_ANISOTROPY)
+  float D = distributionGgxAnisotropic(wideT, wideB, dot(t, H), dot(b, H), NoH);
+  float visibility = visibilitySmithAnisotropic(at, ab, t, b, V, L, NoV, NoL);
+#else
+  float D = distributionGgx(NoH, wideT);
+  float visibility = visibilitySmith(NoV, NoL, at);
+#endif
   return D * visibility * normalization * fresnelSchlick(f0, VoH) * NoL;
 }
 
+vec3 reflection(vec3 R, float roughness) {
+  return textureLod(uSpecular, R, roughness * uSpecularLevels).rgb;
+}
+
+#if defined(LOOK_TRANSMISSION)
+// Glass: the slack of the comparison with the depth of the nearest glass, in window depth, against rounding.
+const float NEAR_GLASS_SLACK = 2e-6;
+// Rays leaving the glass nearly along the screen are cut at this cosine to the view, so that they do not reach across
+// it; the thickness the refraction bends over is at most this share of the depth range.
+const float MIN_RAY_COSINE = 0.35;
+const float MAX_BEND_SHARE = 0.01;
+// How strongly the refraction displaces the image behind, entering and leaving the glass (chosen by eye, as the real
+// displacement depends on what lies how far behind).
+const float ENTER_BEND = 2.2;
+const float LEAVE_BEND = 1.2;
+// Without dispersion, the index still differs a little per colour, so that edges of glass show a faint fringe.
+const float MIN_DISPERSION = 0.012;
+// A rough glass blurs the image behind: the mip level per unit of roughness and its offset; smooth below this.
+const float BLUR_LEVELS = 6.0;
+const float BLUR_OFFSET = 0.5;
+const float SMOOTH_GLASS = 0.02;
+// Where the glass is seen edge on it darkens by this much, from this cosine to the view down to that one.
+const float GRAZING_DARKENING = 0.85;
+const float GRAZING_START = 0.45;
+const float GRAZING_END = 0.05;
+// The least roughness of the reflections inside the glass, which mirror a room the studio does not model.
+const float MIN_INNER_ROUGHNESS = 0.05;
+// The least attenuation colour, which keeps its logarithm finite.
+const float MIN_ATTENUATION_COLOR = 1e-3;
+#endif
+
 void main() {
-  int m = int(vMaterial);
+  // The derivatives first: the patterns branch per fragment, and fragments are discarded.
+  pixelStepX = dFdx(vWorld);
+  pixelStepY = dFdy(vWorld);
+  vec4 m0 = lookTexel(vLook, 0), m1 = lookTexel(vLook, 1), m2 = lookTexel(vLook, 2), m3 = lookTexel(vLook, 3);
+  vec4 m4 = lookTexel(vLook, 4), m5 = lookTexel(vLook, 5), m6 = lookTexel(vLook, 6);
+#if defined(LOOK_TRANSMISSION)
+  float depthSlack = NEAR_GLASS_SLACK + 0.5 * fwidth(gl_FragCoord.z);
+  bool glass = m2.x > 0.0;
+  if (glass != uGlassPass) discard;
+  vec2 screen = gl_FragCoord.xy / uViewport;
+  ivec2 texel = ivec2(gl_FragCoord.xy);
+  if (glass && gl_FragCoord.z > texelFetch(uNearGlass, texel, 0).r + depthSlack) discard;
+#endif
+  footprint = max(max(length(pixelStepX), length(pixelStepY)), MIN_FOOTPRINT);
   // The image is orthographic; shading sees it from an eye at a finite distance in front of every point, so that flat
   // faces catch gradients as in a photograph. The direction to the eye depends on the place in the image alone: an eye
   // at one point would lie inside the model once the view is zoomed in closer than the model is deep.
   vec3 pv = (uView * vec4(vWorld, 1.0)).xyz;
   V = normalize(vec3(-pv.xy, uEyeDistance));
   vec3 ng = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
-  if (!gl_FrontFacing) ng = -ng;
+  bool front = gl_FrontFacing;
+#if defined(LOOK_TRANSMISSION)
+  // Glass is entered or left by the smooth normal: at silhouettes the winding of the facets alternates.
+  if (glass) front = dot(uViewRotation * ng, V) > 0.0;
+#endif
+  if (!front) ng = -ng;
   // The shading sees the relief of a thread; the shadow, which offsets along the normal, the face as it is.
   vec4 relief = threadRelief(vWorld, ng, vThread);
 
-  float roughness = uRoughness[m];
-  float alpha = max(roughness * roughness, MIN_ALPHA);
-  vec3 n = normalize(uViewRotation * relief.xyz);
-  vec3 ngv = n;
+  surfaceBase = m0.rgb;
+  float metal = m0.a;
+  float roughness = m1.x, dielectric = m1.y, clearcoat = m1.z, clearcoatRoughness = m1.w;
+  float ior = m2.y, attenuationDistance = m2.z, subsurface = m2.w;
+  vec3 attenuationColor = m3.rgb;
+  float flakes = m3.a;
+  int pattern = int(m4.x + 0.5);
+  float scale = m4.y, strength = m4.z, anisotropy = m4.w;
+  vec3 direction = m5.xyz;
+  float layer = m5.w, toolDiameter = m6.x, dispersion = m6.y;
+  N = relief.xyz;
+  T = vec3(0.0);
+  varianceAlong = 0.0;
+  varianceAcross = 0.0;
+  albedo = relief.w;
+  float a2 = roughness * roughness * roughness * roughness;
+
+#if defined(LOOK_GRAIN)
+  if (pattern == PATTERN_GRAIN) grainPattern(vWorld, scale, strength, false, a2);
+  if (pattern == PATTERN_STIPPLE) grainPattern(vWorld, scale, strength, true, a2);
+  if (pattern == PATTERN_SLS) grainPattern(vWorld, scale, strength, true, a2);
+#endif
+#if defined(LOOK_BRUSHED)
+  if (pattern == PATTERN_BRUSHED) brushedPattern(vWorld, direction, scale, strength);
+#endif
+#if defined(LOOK_LAYERS)
+  // The sintered powder's layers are half as strong as its grain.
+  if (pattern == PATTERN_FDM || pattern == PATTERN_SLA) layersPattern(vWorld, direction, layer, pattern, strength, a2);
+  if (pattern == PATTERN_SLS) layersPattern(vWorld, direction, layer, pattern, 0.5 * strength, a2);
+#endif
+#if defined(LOOK_CARBON)
+  if (pattern == PATTERN_CARBON) carbonPattern(vWorld, layer, strength);
+#endif
+#if defined(LOOK_MILLED)
+  if (pattern == PATTERN_MILLED) milledPattern(vWorld, direction, toolDiameter, scale);
+#endif
+#if defined(LOOK_TURNED)
+  if (pattern == PATTERN_TURNED) turnedPattern(vWorld, direction, scale);
+#endif
+#if defined(LOOK_MARBLE)
+  if (pattern == PATTERN_MARBLE) marblePattern(vWorld, direction, scale);
+#endif
+#if defined(LOOK_WOOD)
+  if (pattern == PATTERN_WOOD) woodPattern(vWorld, direction, scale, a2);
+#endif
+
+  // The roughness along and across the grooves; an isotropic surface has the same both ways.
+  float alpha = sqrt(max(a2, MIN_ALPHA * MIN_ALPHA));
+  float at = max(sqrt(alpha * alpha * (1.0 - anisotropy) * (1.0 - anisotropy) + varianceAlong), MIN_ALPHA);
+  float ab = max(sqrt(alpha * alpha * (1.0 + anisotropy) * (1.0 + anisotropy) + varianceAcross), MIN_ALPHA);
+  if (dot(T, T) < 0.5) {
+    T = tangentAlong(N, vec3(1.0, 0.0, 0.0));
+    float mean = sqrt(at * ab);
+    at = mean;
+    ab = mean;
+  }
+  T = normalize(T - N * dot(N, T));
+
+  vec3 n = normalize(uViewRotation * N);
+  vec3 t = normalize(uViewRotation * T);
+  vec3 b = cross(n, t);
+  vec3 ngv = normalize(uViewRotation * ng);
   if (dot(n, V) < MIN_FACING) n = normalize(n + V * (MIN_FACING - dot(n, V)));
   float NoV = max(dot(n, V), MIN_NOV);
-  float prefilterRoughness = sqrt(alpha);
+  float prefilterRoughness = sqrt(0.5 * (at + ab));
+#if defined(LOOK_ANISOTROPY)
+  // Anisotropic reflections: the normal bent towards the grooves, so that the reflection streaks along them.
+  float bend = (ab - at) / (ab + at);
+  vec3 anisotropicNormal = cross(cross(t, V), t);
+  const float MAX_BEND = 0.9;
+  const float BEND_PER_ROUGHNESS = 4.0;
+  vec3 bent = normalize(mix(n, anisotropicNormal, clamp(bend * clamp(BEND_PER_ROUGHNESS * prefilterRoughness, 0.0, 1.0),
+    0.0, MAX_BEND)));
+  vec3 R = reflect(-V, bent);
+#else
   vec3 R = reflect(-V, n);
+#endif
   float horizon = clamp(1.0 + HORIZON_FADE * dot(R, ngv), 0.0, 1.0);
 
-  vec3 base = uBaseColor[m] * relief.w;
-  float metal = uMetallic[m];
-  vec3 f0 = mix(vec3(uReflectance[m]), base, metal);
+  vec3 base = surfaceBase * albedo;
+  vec3 f0 = mix(vec3(dielectric), base, metal);
+#if defined(LOOK_FLAKES)
+  // Metallic paint: bright aluminium flakes tinted by the paint.
+  const float FLAKE_BRIGHTNESS = 2.4;
+  const float FLAKE_FLOOR = 0.03;
+  if (flakes > 0.0) f0 = mix(vec3(dielectric), min(base * FLAKE_BRIGHTNESS + FLAKE_FLOOR, vec3(1.0)), metal);
+#endif
   vec3 diffuse = base * (1.0 - metal);
   vec2 table = texture(uReflectanceTable, vec2(NoV, prefilterRoughness)).rg;
   vec3 FssEss = f0 * table.x + table.y;
@@ -215,49 +393,133 @@ void main() {
   float occlusionExponent = exp2(-SPECULAR_OCCLUSION_SHARPNESS * prefilterRoughness - 1.0);
   float specularOcclusion = clamp(pow(NoV + ao, occlusionExponent) - 1.0 + ao, 0.0, 1.0);
   vec3 irradiance = texture(uIrradiance, n).rgb * ao;
-  vec3 reflection = textureLod(uSpecular, R, prefilterRoughness * uSpecularLevels).rgb;
-  vec3 specular = FssEss * reflection * horizon * horizon * specularOcclusion + Fms * (1.0 - Ess) * irradiance;
+  vec3 environment = reflection(R, prefilterRoughness);
+  vec3 specular = FssEss * environment * horizon * horizon * specularOcclusion + Fms * (1.0 - Ess) * irradiance;
   vec3 kD = 1.0 - (FssEss + Fms * (1.0 - Ess));
   vec3 energy = 1.0 + f0 * (1.0 / max(Ess, MIN_ALBEDO) - 1.0);
 
   vec3 lightWorld = transpose(uViewRotation) * uKeyDirection;
   float shadow = keyShadow(vWorld, ng, lightWorld);
-  float NoL = clamp(dot(n, uKeyDirection), 0.0, 1.0);
-  vec3 keyDiffuse = diffuse / PI * NoL * uKeyColor * shadow;
-  vec3 keyHighlight = keySpecular(n, alpha, f0) * energy * uKeyColor * shadow
+  float NoL = dot(n, uKeyDirection);
+  // Light wraps around the terminator of a translucent material and comes out a little more saturated.
+  float wrap = subsurface * WRAP_PER_SCATTERING;
+  float wrapped = clamp((NoL + wrap) / (1.0 + wrap), 0.0, 1.0) / (1.0 + wrap);
+  float peak = max(max(diffuse.r, diffuse.g), diffuse.b);
+  vec3 saturated = sqrt(max(diffuse, SATURATION_FLOOR)) / max(sqrt(peak), MIN_PEAK);
+  vec3 scatterTint = mix(vec3(1.0), saturated, subsurface * (1.0 - clamp(NoL * 2.0, 0.0, 1.0)));
+  vec3 keyDiffuse = diffuse / PI * wrapped * scatterTint * uKeyColor * shadow;
+  vec3 keyHighlight = keySpecular(n, t, b, at, ab, f0) * energy * uKeyColor * shadow
     * step(0.0, dot(ngv, uKeyDirection) + KEY_HORIZON);
 
   vec3 color = diffuse * kD * irradiance + specular + keyDiffuse + keyHighlight;
-  vec3 encoded = encodeSrgb(toneMapNeutral(color * uExposure));
+
+#if defined(LOOK_FLAKES)
+  // Metallic paint: single flakes catching the key light sparkle at any distance, the room's light glitters finely.
+  // The size of the flakes when the look names none, the least roughness of their lobe, the cone of half vectors that
+  // catch the key light, the cells of directions of the half vector per light radius, the probability of a flake to
+  // catch the room, the cells of directions of the normal for it, and the weight of the room's glitter.
+  const float DEFAULT_FLAKE_SIZE = 0.03;
+  const float MIN_FLAKE_ROUGHNESS = 0.05;
+  const float FLAKE_CONE = 0.25;
+  const float MIN_HALF_COSINE = 0.2;
+  const float HALF_CELLS_PER_RADIUS = 2.0;
+  const float ROOM_FLAKE_PROBABILITY = 0.04;
+  const float ROOM_CELLS = 12.0;
+  const float ROOM_GLITTER = 0.3;
+  const float KEY_SEED = 1.0;
+  const float ROOM_SEED = 2.0;
+  if (flakes > 0.0) {
+    float flakeSize = scale > 0.0 ? scale : DEFAULT_FLAKE_SIZE;
+    vec3 Hk = normalize(V + uKeyDirection);
+    float NoH = max(dot(n, Hk), 0.0);
+    float af = max(sqrt(at * ab), MIN_FLAKE_ROUGHNESS);
+    float probability = distributionGgx(NoH, af) * NoH * PI * uKeyRadius * uKeyRadius * FLAKE_CONE;
+    vec2 halfDirection = vec2(dot(Hk, t), dot(Hk, b)) / max(NoH, MIN_HALF_COSINE);
+    vec2 halfCell = floor(halfDirection * HALF_CELLS_PER_RADIUS / uKeyRadius);
+    float keyGlints = glints(vWorld, flakeSize, probability, halfCell, KEY_SEED);
+    float roomGlints = glints(vWorld, flakeSize, ROOM_FLAKE_PROBABILITY, floor(n.xy * ROOM_CELLS), ROOM_SEED);
+    color += (keyHighlight * (keyGlints - 1.0)
+      + FssEss * environment * specularOcclusion * (roomGlints - 1.0) * ROOM_GLITTER) * flakes;
+  }
+#endif
+
+#if defined(LOOK_CLEARCOAT)
+  // A clear coat over the look, by the face's own normal: its reflection of the room and of the key light.
+  if (clearcoat > 0.0) {
+    vec3 nc = ngv;
+    float NoVc = max(dot(nc, V), MIN_NOV);
+    float Fc = fresnelSchlick(vec3(CLEARCOAT_REFLECTANCE), NoVc).r * clearcoat;
+    vec2 coatTable = texture(uReflectanceTable, vec2(NoVc, clearcoatRoughness)).rg;
+    float coatAlpha = max(clearcoatRoughness * clearcoatRoughness, MIN_ALPHA);
+    vec3 coatTangent = normalize(t - nc * dot(nc, t));
+    vec3 coat = reflection(reflect(-V, nc), clearcoatRoughness) * (CLEARCOAT_REFLECTANCE * coatTable.x + coatTable.y)
+      + keySpecular(nc, coatTangent, cross(nc, coatTangent), coatAlpha, coatAlpha, vec3(CLEARCOAT_REFLECTANCE))
+        * uKeyColor * shadow;
+    color = color * (1.0 - Fc) + coat * clearcoat;
+  }
+#endif
+
+  vec3 encoded;
+#if defined(LOOK_TRANSMISSION)
+  if (glass) {
+    // One glass surface over the opaque image: entering (it faces the eye) or leaving the glass (totally reflecting
+    // beyond the critical angle), absorbing along the path to the glass's back when entering.
+    float back = texelFetch(uBackGlass, texel, 0).r;
+    float thickness = back < 1.0 ? max(back - gl_FragCoord.z, 0.0) * uDepthRange : 0.0;
+    vec3 reflectance = vec3(0.0), behind = vec3(0.0);
+    float spread = dispersion > 0.0 ? dispersion : MIN_DISPERSION;
+    for (int c = 0; c < 3; c++) {
+      float index = ior + (float(c) - 1.0) * spread;
+      vec3 ray = refract(-V, n, front ? 1.0 / index : index);
+      if (dot(ray, ray) == 0.0) { reflectance[c] = 1.0; continue; }
+      reflectance[c] = fresnelSchlick(vec3(dielectric), front ? NoV : abs(dot(ray, n))).r;
+      float bendStrength = front ? (1.0 - 1.0 / index) * ENTER_BEND : (index - 1.0) * LEAVE_BEND;
+      vec2 shift = ray.xy / max(abs(ray.z), MIN_RAY_COSINE) * min(thickness, uDepthRange * MAX_BEND_SHARE)
+        * bendStrength / uViewSize;
+      float blur = roughness > SMOOTH_GLASS ? roughness * BLUR_LEVELS + BLUR_OFFSET : 0.0;
+      behind[c] = decodeSrgb(textureLod(uScene, screen + shift, blur).rgb)[c];
+    }
+    vec3 absorption = front && attenuationDistance > 0.0
+      ? pow(max(attenuationColor, MIN_ATTENUATION_COLOR), vec3(thickness / attenuationDistance))
+      : vec3(1.0);
+    vec3 mirrored = front
+      ? FssEss * environment * horizon + keyHighlight
+      : reflectance * reflection(reflect(-V, n), max(prefilterRoughness, MIN_INNER_ROUGHNESS));
+    vec3 through = behind * absorption * (1.0 - reflectance) + toneMapNeutral(mirrored * uExposure);
+    if (front) through *= mix(1.0, GRAZING_DARKENING, smoothstep(GRAZING_START, GRAZING_END, NoV));
+    encoded = encodeSrgb(through);
+  } else {
+    encoded = encodeSrgb(toneMapNeutral(color * uExposure));
+  }
+#else
+  encoded = encodeSrgb(toneMapNeutral(color * uExposure));
+#endif
   int e = int(vEmphasis);
   float tint = e == 0 ? 0.0 : uTintWeight[e] + uTintGrazing * (1.0 - NoV) * (1.0 - NoV);
   outColor = vec4(mix(encoded, uTint[e], tint), 1.0);
 }
 `;
+}
+
+/**
+ * The fragment shader of the shaded faces without the features of any look: the variant of every look until its own
+ * is ready.
+ */
+export const SURFACE_FRAGMENT = surfaceFragment('');
 
 /**
  * The fragment shader of the faces while the physically based shading is being compiled or the studio light is not
- * prefiltered yet, on the vertices of `SURFACE_VERTEX`: the base colour of the face's material lit by two lights fixed
- * to the view, as the translucent triangles are, and the tint of emphasis. Short, so that it is compiled first and the
+ * prefiltered yet, on the vertices of `SURFACE_VERTEX`: the base colour of the face's look lit by two lights fixed to
+ * the view, as the translucent triangles are, and the tint of emphasis. Short, so that it is compiled first and the
  * model shows at once.
  */
 export const PLAIN_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
 ${OUTPUT}
-in vec3 vWorld;
-in vec3 vNormal;
-in vec3 vBarycentric;
-flat in vec3 vSide0;
-flat in vec3 vSide1;
-flat in vec3 vSide2;
-flat in uint vEmphasis;
-flat in uint vMaterial;
-flat in uint vThread;
-const int MATERIAL_COUNT = ${MATERIAL_COUNT};
-uniform vec3 uBaseColor[MATERIAL_COUNT];
-const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
-uniform vec3 uTint[EMPHASIS_LEVELS];
-uniform float uTintWeight[EMPHASIS_LEVELS];
+${TABLE_TEXEL}
+${LOOK_TABLE}
+${SURFACE_INPUTS}
+${EMPHASIS_TINT}
 uniform mat3 uViewRotation;
 out vec4 outColor;
 // The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
@@ -271,9 +533,22 @@ void main() {
   if (!gl_FrontFacing) n = -n;
   float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
     + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0);
-  vec3 encoded = encodeSrgb(uBaseColor[int(vMaterial)] * lit);
+  vec3 encoded = encodeSrgb(lookTexel(vLook, 0).rgb * lit);
   int e = int(vEmphasis);
   outColor = vec4(mix(encoded, uTint[e], e == 0 ? 0.0 : uTintWeight[e]), 1.0);
+}
+`;
+
+/**
+ * The fragment shader of the depth of glass, on the vertices of `SURFACE_VERTEX`: only faces whose look transmits
+ * light write their depth, for the nearest glass and the thickness of glass in the glass pass.
+ */
+export const GLASS_DEPTH_FRAGMENT = `${HEADER}
+${TABLE_TEXEL}
+${LOOK_TABLE}
+${SURFACE_INPUTS}
+void main() {
+  if (lookTexel(vLook, 2).x <= 0.0) discard;
 }
 `;
 
@@ -383,6 +658,7 @@ void main() {
  */
 export const GHOST_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
+${TABLE_TEXEL}
 ${THREAD_RELIEF}
 in vec3 vWorld;
 in vec3 vNormal;

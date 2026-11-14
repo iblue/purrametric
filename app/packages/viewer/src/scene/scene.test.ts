@@ -5,7 +5,7 @@ import { composeView, type FaceMesh, type Revived, type ThreadView } from '@purr
 import type { Vec3 } from '../api';
 import { element, ViewerBug } from '../bug';
 import { EMPHASIS_HOVER, EMPHASIS_NONE, EMPHASIS_SELECTED } from '../emphasis';
-import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
+import { SHEET_LOOK_ROW, SOLID_LOOK_ROW } from '../render/looks';
 import {
   BASE_PLANES,
   basePlaneView,
@@ -41,7 +41,12 @@ import {
   assembleViewGeometry,
   type TriangleSides,
   SEGMENT_VERTICES,
-  SLOT_STATE_BYTES,
+  defaultLookRow,
+  SLOT_FLAG_SHEET,
+  SLOT_STATE_COMPONENTS,
+  SLOT_STATE_FLAGS,
+  SLOT_STATE_LOOK,
+  SLOT_STATE_THREAD,
   SLOT_VERTEX_SLOT,
   SLOT_VERTEX_STRIDE,
   THREAD_RECORD_FLOATS,
@@ -207,7 +212,7 @@ describe('assembleViewGeometry', () => {
     expect(geometry.edgeSegments[SLOT_VERTEX_SLOT]).toBe(6);
   });
 
-  it('gives solids and sheets their materials and writes the emphasis of each slot', () => {
+  it('gives solids and sheets their default looks, flags sheets and writes the emphasis of each slot', () => {
     const sheet = quadFace({ face: 50, body: 5, edges: [51, 52, 53, 54], vertices: [55, 56, 57, 58] }, [
       [0, 0, 0],
       [1, 0, 0],
@@ -217,17 +222,40 @@ describe('assembleViewGeometry', () => {
     const view = new ViewState();
     view.set(composedView({ bodies: [box, body(5, [50], false)], faces: [...faces, sheet] }));
     const geometry = assembleViewGeometry(view);
-    const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
-    geometry.slots.writeStates(states, (name) =>
-      name === 50 ? EMPHASIS_HOVER : name === 20 ? EMPHASIS_SELECTED : EMPHASIS_NONE,
+    const states = new Uint16Array(geometry.slots.count * SLOT_STATE_COMPONENTS);
+    const rows = geometry.slots.lookRows(defaultLookRow);
+    geometry.slots.writeStates(
+      states,
+      (name) => (name === 50 ? EMPHASIS_HOVER : name === 20 ? EMPHASIS_SELECTED : EMPHASIS_NONE),
+      rows,
     );
-    expect(states[1]).toBe(SOLID_MATERIAL_INDEX);
-    expect(states[6 * SLOT_STATE_BYTES]).toBe(EMPHASIS_HOVER);
-    expect(states[6 * SLOT_STATE_BYTES + 1]).toBe(SHEET_MATERIAL_INDEX);
-    expect(states[7 * SLOT_STATE_BYTES]).toBe(EMPHASIS_SELECTED);
+    expect(states[SLOT_STATE_LOOK]).toBe(SOLID_LOOK_ROW);
+    expect(states[SLOT_STATE_FLAGS]).toBe(0);
+    expect(states[6 * SLOT_STATE_COMPONENTS]).toBe(EMPHASIS_HOVER);
+    expect(states[6 * SLOT_STATE_COMPONENTS + SLOT_STATE_LOOK]).toBe(SHEET_LOOK_ROW);
+    expect(states[6 * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS]).toBe(SLOT_FLAG_SHEET);
+    expect(states[7 * SLOT_STATE_COMPONENTS]).toBe(EMPHASIS_SELECTED);
+    expect(states[7 * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS]).toBe(0);
     expect(() => {
-      geometry.slots.writeStates(new Uint8Array(1), () => EMPHASIS_NONE);
+      geometry.slots.writeStates(new Uint16Array(1), () => EMPHASIS_NONE, rows);
     }).toThrow(ViewerBug);
+    expect(() => {
+      geometry.slots.writeStates(states, () => EMPHASIS_NONE, new Uint16Array(1));
+    }).toThrow(ViewerBug);
+  });
+
+  it('takes the rows of the looks of the faces from the given function, and the solid default for the rest', () => {
+    const view = new ViewState();
+    view.set(composedView({ bodies: [box], faces }));
+    const geometry = assembleViewGeometry(view);
+    const seen: [number, boolean][] = [];
+    const rows = geometry.slots.lookRows((name, sheet) => {
+      seen.push([name, sheet]);
+      return name;
+    });
+    expect(seen).toEqual(faces.map((face) => [face.face, false]));
+    expect(Array.from(rows.slice(0, 6))).toEqual(faces.map((face) => face.face));
+    expect(Array.from(rows.slice(6)).every((row) => row === SOLID_LOOK_ROW)).toBe(true);
   });
 
   it('puts the holes of the threads into the table and their numbers into the states of their faces', () => {
@@ -239,11 +267,10 @@ describe('assembleViewGeometry', () => {
       1, 2, 10, 1, 0, 0, -1, 4, 1, 0, 0, 1, 5, 5, 10, 1, 0, 0, -1, 4, 0, 1, 0, 1,
     ]);
     expect(geometry.threadHoles).toHaveLength(2 * THREAD_RECORD_FLOATS);
-    const states = new Uint8Array(geometry.slots.count * SLOT_STATE_BYTES);
-    geometry.slots.writeStates(states, () => EMPHASIS_NONE);
-    // The number of the hole in the last two bytes, low byte first: face 11 of both holes takes the first.
-    const hole = (slot: number) =>
-      element(states, slot * SLOT_STATE_BYTES + 2) + 256 * element(states, slot * SLOT_STATE_BYTES + 3);
+    const states = new Uint16Array(geometry.slots.count * SLOT_STATE_COMPONENTS);
+    geometry.slots.writeStates(states, () => EMPHASIS_NONE, geometry.slots.lookRows(defaultLookRow));
+    // The number of the hole: face 11 of both holes takes the first.
+    const hole = (slot: number) => element(states, slot * SLOT_STATE_COMPONENTS + SLOT_STATE_THREAD);
     expect([0, 1, 2, 3].map(hole)).toEqual([1, 1, 2, 0]);
     // The edges after the faces carry none.
     expect(hole(6)).toBe(0);
@@ -376,6 +403,28 @@ describe('Scene', () => {
     scene.setModelViews(modelViews({ Main: composeView(main, modelView({ bodies: [box], removedFaces: [10] })) }));
     expect(scene.activeGeometry()).not.toBe(first);
     expect(scene.activeGeometry().faces).toHaveLength(5);
+  });
+
+  it('shows faces in their looks, the previewed ones over the set ones, and the others in the defaults', () => {
+    const scene = new Scene();
+    const gold = { material: 'gold' };
+    const red = { material: 'plasticGlossy', color: 0xff0000 };
+    const revision = scene.lookRevision;
+    scene.setLooks(new Map([[10, gold]]));
+    expect(scene.lookRevision).toBeGreaterThan(revision);
+    expect(scene.lookOf(10)).toBe(gold);
+    expect(scene.lookOf(11)).toBeUndefined();
+    const table = scene.lookTable();
+    expect(scene.lookTable()).toBe(table);
+    expect(scene.lookRowOf(10, false)).toBe(table.rowOf(gold));
+    expect(scene.lookRowOf(11, false)).toBe(SOLID_LOOK_ROW);
+    expect(scene.lookRowOf(11, true)).toBe(SHEET_LOOK_ROW);
+    scene.previewLooks(new Map([[10, red]]));
+    expect(scene.lookOf(10)).toBe(red);
+    expect(scene.lookTable()).not.toBe(table);
+    expect(scene.lookRowOf(10, false)).toBe(scene.lookTable().rowOf(red));
+    scene.previewLooks(null);
+    expect(scene.lookOf(10)).toBe(gold);
   });
 
   it('keeps one view per kind and shows the active one', () => {

@@ -18,21 +18,18 @@
 // studio light are ready, then the shadow and the occlusion as their programs come.
 import type { DisplayStyle, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
-import { cameraBasis, pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
+import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsDiagonal } from '../math/bounds';
 import type { Mat4 } from '../math/mat4';
-import { rotationBlock } from '../math/mat4';
-import { AmbientOcclusion, OCCLUSION_MAX_PIXELS, OCCLUSION_SCENE_SHARE } from './ambient-occlusion';
-import { SPECULAR_LEVELS, StudioLight } from './environment';
+import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS, FaceShading } from './face-shading';
 import { ProgramCache } from './gl/program';
 import type { ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
-import { EXPOSURE, KEY_COLOR, KEY_DIRECTION, KEY_RADIUS, keyLightWorld, shadowProjection } from './lighting';
-import { linearColor, MATERIALS, normalReflectance } from './materials';
+import type { LookTable } from './looks';
 import type { Rgba } from './palette';
 import {
   BACKGROUND_BOTTOM,
@@ -49,9 +46,6 @@ import {
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
-  FACE_TINT,
-  FACE_TINT_GRAZING,
-  FACE_TINT_WEIGHT,
   GHOST_COLOR,
   GHOST_EDGE,
   GHOST_EDGE_WIDTH,
@@ -64,20 +58,11 @@ import {
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
-import { ShadowMap } from './shadow-map';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BACKGROUND_FRAGMENT, FLAT_FRAGMENT, FLAT_VERTEX } from './shaders/flat';
 import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
-import {
-  GHOST_FRAGMENT,
-  GHOST_VERTEX,
-  PLAIN_FRAGMENT,
-  SHADOW_MAP_SIZE,
-  SURFACE_FRAGMENT,
-  SURFACE_VERTEX,
-  TRANSLUCENT_FRAGMENT,
-  TRANSLUCENT_VERTEX,
-} from './shaders/surface';
+import { GHOST_FRAGMENT, GHOST_VERTEX, TRANSLUCENT_FRAGMENT, TRANSLUCENT_VERTEX } from './shaders/surface';
+import { UNIT_SLOT_STATES, UNIT_THREADS, unbindTextures } from './texture-units';
 import type { PlaneBuffers, ViewBuffers } from './view-buffers';
 
 /**
@@ -86,28 +71,6 @@ import type { PlaneBuffers, ViewBuffers } from './view-buffers';
  * towards the viewer beside its edge does not cut the line.
  */
 const LINE_PULL_PIXELS = 1.5;
-
-/**
- * The distance of the eye the shading assumes, in heights of the view's larger side: about that of a normal lens for
- * this framing, so that flat faces catch the gentle gradients of a photograph.
- */
-const EYE_DISTANCE_FACTOR = 2.2;
-
-/**
- * The polygon offset of the shaded faces (slope factor, constant units): pushed back a little, so that their edges and
- * the regions on them win the depth test.
- */
-const FACE_OFFSET_FACTOR = 1;
-const FACE_OFFSET_UNITS = 1;
-
-/** Texture units of the passes. */
-const UNIT_SLOT_STATES = 0;
-const UNIT_SPECULAR = 1;
-const UNIT_IRRADIANCE = 2;
-const UNIT_REFLECTANCE_TABLE = 3;
-const UNIT_SHADOW = 4;
-const UNIT_OCCLUSION = 5;
-const UNIT_THREADS = 6;
 
 /**
  * Whether a display style draws the sides of the triangles of the active view's faces, which the frame then takes from
@@ -139,6 +102,8 @@ export interface FrameInput {
   readonly planes: PlaneBuffers | null;
   /** The debug values, or none. */
   readonly debug: DebugBuffers | null;
+  /** The looks the slot states of the faces refer to. */
+  readonly looks: LookTable;
 }
 
 /** The four colours of an emphasis table, packed for a `vec4` array uniform. */
@@ -190,76 +155,8 @@ const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uLayered',
 ];
 
-type SurfaceUniforms =
-  | 'uViewProjection'
-  | 'uSlotStates'
-  | 'uBaseColor'
-  | 'uMetallic'
-  | 'uRoughness'
-  | 'uReflectance'
-  | 'uTint'
-  | 'uTintWeight'
-  | 'uTintGrazing'
-  | 'uView'
-  | 'uViewRotation'
-  | 'uEyeDistance'
-  | 'uSpecular'
-  | 'uIrradiance'
-  | 'uSpecularLevels'
-  | 'uReflectanceTable'
-  | 'uShadow'
-  | 'uShadowMatrix'
-  | 'uShadowTexel'
-  | 'uOcclusion'
-  | 'uViewport'
-  | 'uKeyDirection'
-  | 'uKeyColor'
-  | 'uKeyRadius'
-  | 'uExposure'
-  | 'uThreads';
-
-const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
-  'uViewProjection',
-  'uSlotStates',
-  'uBaseColor',
-  'uMetallic',
-  'uRoughness',
-  'uReflectance',
-  'uTint',
-  'uTintWeight',
-  'uTintGrazing',
-  'uView',
-  'uViewRotation',
-  'uEyeDistance',
-  'uSpecular',
-  'uIrradiance',
-  'uSpecularLevels',
-  'uReflectanceTable',
-  'uShadow',
-  'uShadowMatrix',
-  'uShadowTexel',
-  'uOcclusion',
-  'uViewport',
-  'uKeyDirection',
-  'uKeyColor',
-  'uKeyRadius',
-  'uExposure',
-  'uThreads',
-];
-
 type GhostUniforms =
   'uViewProjection' | 'uView' | 'uColor' | 'uOpacityFacing' | 'uOpacityGrazing' | 'uSlotStates' | 'uThreads';
-
-type PlainUniforms = 'uViewProjection' | 'uSlotStates' | 'uBaseColor' | 'uTint' | 'uTintWeight' | 'uViewRotation';
-
-const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
-  'uViewProjection',
-  'uSlotStates',
-  'uBaseColor',
-  'uTint',
-  'uTintWeight',
-  'uViewRotation',
-];
 
 /**
  * The renderer: its programs and the resources shared by all frames. Invariant: all are valid until disposed; the
@@ -267,12 +164,8 @@ const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
  */
 export class Renderer {
   private readonly programs: ProgramCache;
-  private readonly studio: StudioLight;
-  private readonly occlusion: AmbientOcclusion;
-  private readonly shadowMap: ShadowMap;
+  private readonly faces: FaceShading;
   private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
-  private readonly surface: ProgramRequest<SurfaceUniforms>;
-  private readonly plain: ProgramRequest<PlainUniforms>;
   private readonly translucent: ProgramRequest<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
   private readonly ghost: ProgramRequest<GhostUniforms>;
   private readonly flat: ProgramRequest<'uViewProjection' | 'uSlotStates' | 'uColors'>;
@@ -293,12 +186,6 @@ export class Renderer {
   private readonly curveStyle = lineStyle(opaque(SKETCH_STROKE), SKETCH_STROKE_WIDTH);
   private readonly planeFillColors = packColors(BASE_PLANE_FILL);
   private readonly regionColors = packColors(REGION_FILL);
-  private readonly baseColors = new Float32Array(MATERIALS.flatMap((m) => linearColor(m.baseColor)));
-  private readonly metallic = new Float32Array(MATERIALS.map((m) => m.metallic));
-  private readonly roughness = new Float32Array(MATERIALS.map((m) => m.roughness));
-  private readonly reflectance = new Float32Array(MATERIALS.map((m) => normalReflectance(m.ior)));
-  private readonly tints = new Float32Array(FACE_TINT.flat());
-  private readonly tintWeights = new Float32Array(FACE_TINT_WEIGHT);
 
   /**
    * Requests the programs; none is compiled or asked for here.
@@ -315,7 +202,7 @@ export class Renderer {
       fragment: BACKGROUND_FRAGMENT,
       uniforms: ['uTop', 'uBottom', 'uHeight'],
     });
-    this.plain = programs.request({ vertex: SURFACE_VERTEX, fragment: PLAIN_FRAGMENT, uniforms: PLAIN_UNIFORMS });
+    this.faces = new FaceShading(gl, programs);
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
     this.flat = programs.request({
       vertex: FLAT_VERTEX,
@@ -332,10 +219,6 @@ export class Renderer {
       fragment: GHOST_FRAGMENT,
       uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacityFacing', 'uOpacityGrazing', 'uSlotStates', 'uThreads'],
     });
-    this.surface = programs.request({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT, uniforms: SURFACE_UNIFORMS });
-    this.studio = new StudioLight(gl, programs);
-    this.shadowMap = new ShadowMap(gl, programs);
-    this.occlusion = new AmbientOcclusion(gl, programs);
   }
 
   /**
@@ -389,8 +272,9 @@ export class Renderer {
 
     const active = frame.active;
     const shaded = frame.style !== 'wireframe';
+    this.faces.setLooks(frame.looks);
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
-      this.drawShaded(frame, active.buffers, active.faceBounds, view, viewProjection);
+      this.faces.draw({ ...frame, view, viewProjection }, active.buffers, active.faceBounds);
     }
 
     gl.enable(gl.BLEND);
@@ -524,119 +408,6 @@ export class Renderer {
     gl.colorMask(true, true, true, true);
   }
 
-  /** The shadow, the occlusion and the shaded faces of the active view. */
-  private drawShaded(
-    frame: FrameInput,
-    buffers: ViewBuffers,
-    faceBounds: Bounds,
-    view: Mat4,
-    viewProjection: Mat4,
-  ): void {
-    const gl = this.gl;
-    const drawFaces = (): void => {
-      buffers.faces.draw(gl.TRIANGLES);
-    };
-    const basis = cameraBasis(frame.pose);
-    const shadow = shadowProjection(keyLightWorld(basis), faceBounds, SHADOW_MAP_SIZE);
-    this.shadowMap.render(shadow.viewProjection, frame.width, frame.height, drawFaces);
-    const halfHeight = frame.pose.height / 2;
-    const halfWidth = halfHeight * (frame.viewport.width / frame.viewport.height);
-    const devicePixel = frame.pose.height / frame.height;
-    const occlusion = this.occlusion.render(
-      {
-        width: frame.width,
-        height: frame.height,
-        view,
-        viewProjection,
-        halfWidth,
-        halfHeight,
-        reach: frame.reach,
-        radius: Math.min(boundsDiagonal(faceBounds) * OCCLUSION_SCENE_SHARE, devicePixel * OCCLUSION_MAX_PIXELS),
-      },
-      drawFaces,
-    );
-
-    const studio = this.studio.textures();
-    const s = this.surface.program;
-    if (studio === null || s === null) {
-      this.drawPlain(buffers, viewProjection, view);
-      return;
-    }
-    const u = s.uniforms;
-    gl.useProgram(s.handle);
-    gl.uniformMatrix4fv(u.uViewProjection, false, viewProjection);
-    gl.uniformMatrix4fv(u.uView, false, view);
-    gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view));
-    gl.uniform1f(u.uEyeDistance, EYE_DISTANCE_FACTOR * Math.max(frame.pose.height, halfWidth * 2));
-    gl.uniform3fv(u.uBaseColor, this.baseColors);
-    gl.uniform1fv(u.uMetallic, this.metallic);
-    gl.uniform1fv(u.uRoughness, this.roughness);
-    gl.uniform1fv(u.uReflectance, this.reflectance);
-    gl.uniform3fv(u.uTint, this.tints);
-    gl.uniform1fv(u.uTintWeight, this.tintWeights);
-    gl.uniform1f(u.uTintGrazing, FACE_TINT_GRAZING);
-    gl.uniform1f(u.uSpecularLevels, SPECULAR_LEVELS - 1);
-    gl.uniformMatrix4fv(u.uShadowMatrix, false, shadow.textureMatrix);
-    gl.uniform1f(u.uShadowTexel, shadow.texel);
-    gl.uniform2f(u.uViewport, frame.width, frame.height);
-    gl.uniform3fv(u.uKeyDirection, KEY_DIRECTION);
-    gl.uniform3fv(u.uKeyColor, KEY_COLOR);
-    gl.uniform1f(u.uKeyRadius, KEY_RADIUS);
-    gl.uniform1f(u.uExposure, EXPOSURE);
-    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
-    gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
-    bindTexture(gl, UNIT_SPECULAR, gl.TEXTURE_CUBE_MAP, studio.specular);
-    gl.uniform1i(u.uSpecular, UNIT_SPECULAR);
-    bindTexture(gl, UNIT_IRRADIANCE, gl.TEXTURE_CUBE_MAP, studio.irradiance);
-    gl.uniform1i(u.uIrradiance, UNIT_IRRADIANCE);
-    bindTexture(gl, UNIT_REFLECTANCE_TABLE, gl.TEXTURE_2D, studio.reflectanceTable);
-    gl.uniform1i(u.uReflectanceTable, UNIT_REFLECTANCE_TABLE);
-    bindTexture(gl, UNIT_SHADOW, gl.TEXTURE_2D, this.shadowMap.texture);
-    gl.uniform1i(u.uShadow, UNIT_SHADOW);
-    bindTexture(gl, UNIT_OCCLUSION, gl.TEXTURE_2D, occlusion);
-    gl.uniform1i(u.uOcclusion, UNIT_OCCLUSION);
-    bindTexture(gl, UNIT_THREADS, gl.TEXTURE_2D, buffers.threads.texture);
-    gl.uniform1i(u.uThreads, UNIT_THREADS);
-    gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
-    drawFaces();
-    gl.disable(gl.POLYGON_OFFSET_FILL);
-    this.unbindTextures([
-      [UNIT_OCCLUSION, gl.TEXTURE_2D],
-      [UNIT_SHADOW, gl.TEXTURE_2D],
-      [UNIT_REFLECTANCE_TABLE, gl.TEXTURE_2D],
-      [UNIT_IRRADIANCE, gl.TEXTURE_CUBE_MAP],
-      [UNIT_SPECULAR, gl.TEXTURE_CUBE_MAP],
-      [UNIT_SLOT_STATES, gl.TEXTURE_2D],
-    ]);
-  }
-
-  /**
-   * The faces of the active view in the plain shading, while the physically based one or the studio light is not
-   * ready; nothing while the plain one is being compiled either.
-   */
-  private drawPlain(buffers: ViewBuffers, viewProjection: Mat4, view: Mat4): void {
-    const p = this.plain.program;
-    if (p === null) {
-      return;
-    }
-    const gl = this.gl;
-    const u = p.uniforms;
-    gl.useProgram(p.handle);
-    gl.uniformMatrix4fv(u.uViewProjection, false, viewProjection);
-    gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view));
-    gl.uniform3fv(u.uBaseColor, this.baseColors);
-    gl.uniform3fv(u.uTint, this.tints);
-    gl.uniform1fv(u.uTintWeight, this.tintWeights);
-    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
-    gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
-    gl.enable(gl.POLYGON_OFFSET_FILL);
-    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
-    buffers.faces.draw(gl.TRIANGLES);
-    gl.disable(gl.POLYGON_OFFSET_FILL);
-    this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
-  }
-
   /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`. */
   private drawFlat(
     buffer: VertexBuffer,
@@ -658,7 +429,7 @@ export class Renderer {
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(f.uniforms.uSlotStates, UNIT_SLOT_STATES);
     buffer.draw(gl.TRIANGLES);
-    this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+    unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
   }
 
   /**
@@ -696,7 +467,7 @@ export class Renderer {
     }
     buffer.draw();
     gl.enable(gl.DEPTH_TEST);
-    this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+    unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
   }
 
   /**
@@ -761,20 +532,9 @@ export class Renderer {
     gl.enable(gl.DEPTH_TEST);
   }
 
-  private unbindTextures(units: readonly (readonly [number, GLenum])[]): void {
-    const gl = this.gl;
-    for (const [unit, target] of units) {
-      gl.activeTexture(gl.TEXTURE0 + unit);
-      gl.bindTexture(target, null);
-    }
-    gl.activeTexture(gl.TEXTURE0);
-  }
-
   /** Releases programs and resources. */
   dispose(): void {
-    this.studio.dispose();
-    this.occlusion.dispose();
-    this.shadowMap.dispose();
+    this.faces.dispose();
     this.programs.dispose();
   }
 }

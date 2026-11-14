@@ -1,7 +1,7 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
 // and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
 // sketches' regions, the construction planes, the holes of the cosmetic threads, and the slots by which the GPU looks up
-// each object's emphasis, material and thread.
+// each object's emphasis, look and thread.
 import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -9,7 +9,7 @@ import { check, element } from '../bug';
 import type { Bounds } from '../math/bounds';
 import { BoundsBuilder } from '../math/bounds';
 import { pointAt } from '../math/vec3';
-import { SHEET_MATERIAL_INDEX, SOLID_MATERIAL_INDEX } from '../render/materials';
+import { SHEET_LOOK_ROW, SOLID_LOOK_ROW } from '../render/looks';
 import { CORNER_SLOT, CORNER_STRIDE } from './face-corners';
 import type { ViewState } from './view-state';
 
@@ -20,19 +20,23 @@ export const SLOT_VERTEX_STRIDE = 4;
 export const SLOT_VERTEX_SLOT = 3;
 
 /**
- * Bytes per slot of the state data: the emphasis code, the material index, and the number of the hole of a thread the
- * object lies on (0 for none, else its index in the thread table plus 1) as two bytes, low byte first.
+ * Components per slot of the state data, each an unsigned 16-bit integer: the emphasis code, the row of the look in the
+ * look table, the number of the hole of a thread the object lies on (0 for none, else its index in the thread table
+ * plus 1), and the flags of the slot (see [`SLOT_FLAG_SHEET`]).
  */
-export const SLOT_STATE_BYTES = 4;
+export const SLOT_STATE_COMPONENTS = 4;
+
+/** The offset of the row of the look in the state of a slot. */
+export const SLOT_STATE_LOOK = 1;
 
 /** The offset of the number of the hole of a thread in the state of a slot. */
-const SLOT_STATE_THREAD = 2;
+export const SLOT_STATE_THREAD = 2;
 
-/** The bits of a byte, by which the high byte of the number of a hole is shifted. */
-const BYTE_BITS = 8;
+/** The offset of the flags in the state of a slot. */
+export const SLOT_STATE_FLAGS = 3;
 
-/** The largest byte. */
-const BYTE_MAX = 0xff;
+/** The flag of a face of a sheet, which a section does not cap: a sheet has no inside. */
+export const SLOT_FLAG_SHEET = 1;
 
 /**
  * The most holes of threads a view holds: the numbers of two bytes but 0, which means none. A view with more draws the
@@ -85,22 +89,30 @@ export interface PickPoint extends PointShape {
   readonly name: NameId;
 }
 
+/** The row of the look of a face by its name and whether it is a face of a sheet. */
+export type LookRowOf = (name: NameId, sheet: boolean) => number;
+
+/** The row of the default look of a face: that of solids or of sheets. */
+export const defaultLookRow: LookRowOf = (_name, sheet) => (sheet ? SHEET_LOOK_ROW : SOLID_LOOK_ROW);
+
 /**
  * The numbering of a view's faces, edges and regions for the GPU, which finds an object's state by its slot.
- * Invariant: slots are 0 … `count − 1`, one per name; established by [`assembleViewGeometry`].
+ * Invariant: slots are 0 … `count − 1`, one per name, the faces first; established by [`assembleViewGeometry`].
  */
 export class SlotTable {
   /**
    * Creates the table of the names in slot order.
    *
    * # Preconditions
-   * The names are distinct, and `materials` holds one index per name.
+   * The names are distinct, the faces' names come first, and `sheets` and `threads` hold one entry per name.
    */
   constructor(
     private readonly names: readonly NameId[],
-    /** The material index per slot; 0 for objects other than faces. */
-    private readonly materials: Uint8Array,
-    /** The number of the hole of a thread per slot (see [`SLOT_STATE_BYTES`]); 0 for objects without a thread. */
+    /** The number of faces, whose slots come first. */
+    readonly faceCount: number,
+    /** 1 for a face of a sheet, else 0. */
+    private readonly sheets: Uint8Array,
+    /** The number of the hole of a thread per slot (see [`SLOT_STATE_COMPONENTS`]); 0 for objects without one. */
     private readonly threads: Uint16Array,
   ) {}
 
@@ -110,23 +122,46 @@ export class SlotTable {
   }
 
   /**
-   * Writes the state of every slot into `target`: its emphasis code (from `codeOf`), its material index and the
-   * number of the hole of its thread.
+   * The row of the look of every slot: of each face from `rowOf`, of every other object the default of solids (no
+   * program reads it).
+   *
+   * # Cost
+   * O(n) for n slots, one call of `rowOf` per face; one allocation of two bytes per slot.
+   */
+  lookRows(rowOf: LookRowOf): Uint16Array<ArrayBuffer> {
+    const rows = new Uint16Array(this.names.length).fill(SOLID_LOOK_ROW);
+    for (let slot = 0; slot < this.faceCount; slot++) {
+      rows[slot] = rowOf(this.nameAt(slot), element(this.sheets, slot) === 1);
+    }
+    return rows;
+  }
+
+  /** The name of a slot. */
+  private nameAt(slot: number): NameId {
+    const name = this.names[slot];
+    check(name !== undefined, `no slot ${slot}`);
+    return name;
+  }
+
+  /**
+   * Writes the state of every slot into `target`: its emphasis code (from `codeOf`), the row of its look (from `rows`,
+   * see [`SlotTable.lookRows`]), the number of the hole of its thread and its flags.
    *
    * # Preconditions
-   * `target` holds at least `count · SLOT_STATE_BYTES` bytes.
+   * `target` holds at least `count · SLOT_STATE_COMPONENTS` components; `rows` one per slot.
    *
    * # Cost
    * O(n) for n slots, no allocation.
    */
-  writeStates(target: Uint8Array, codeOf: (name: NameId) => number): void {
-    check(target.length >= this.names.length * SLOT_STATE_BYTES, 'slot state target too short');
+  writeStates(target: Uint16Array, codeOf: (name: NameId) => number, rows: Uint16Array): void {
+    check(target.length >= this.names.length * SLOT_STATE_COMPONENTS, 'slot state target too short');
+    check(rows.length === this.names.length, 'one look row per slot');
     this.names.forEach((name, slot) => {
-      target[slot * SLOT_STATE_BYTES] = codeOf(name);
-      target[slot * SLOT_STATE_BYTES + 1] = element(this.materials, slot);
-      const hole = element(this.threads, slot);
-      target[slot * SLOT_STATE_BYTES + SLOT_STATE_THREAD] = hole & BYTE_MAX;
-      target[slot * SLOT_STATE_BYTES + SLOT_STATE_THREAD + 1] = hole >> BYTE_BITS;
+      const base = slot * SLOT_STATE_COMPONENTS;
+      target[base] = codeOf(name);
+      target[base + SLOT_STATE_LOOK] = element(rows, slot);
+      target[base + SLOT_STATE_THREAD] = element(this.threads, slot);
+      target[base + SLOT_STATE_FLAGS] = slot < this.faceCount && element(this.sheets, slot) === 1 ? SLOT_FLAG_SHEET : 0;
     });
   }
 }
@@ -196,11 +231,10 @@ export function segmentCount(polylines: readonly PolylineShape[]): number {
   return count;
 }
 
-/** The segments of polylines, each polyline with the next slot of `names` (its name appended, its material solid). */
+/** The segments of polylines, each polyline with the next slot of `names` (its name appended). */
 function polylineSegments(
   polylines: readonly PickPolyline[],
   names: NameId[],
-  materials: number[],
 ): { readonly segments: Float32Array<ArrayBuffer>; readonly count: number } {
   const count = segmentCount(polylines);
   const segments = new Float32Array(count * SEGMENT_VERTICES * SLOT_VERTEX_STRIDE);
@@ -208,7 +242,6 @@ function polylineSegments(
   for (const polyline of polylines) {
     vertex = writeSegments(segments, vertex, polyline.points, names.length);
     names.push(polyline.name);
-    materials.push(SOLID_MATERIAL_INDEX);
   }
   return { segments, count };
 }
@@ -244,9 +277,8 @@ function threadTable(view: ViewState): {
   return { holes, count, ofFace };
 }
 
-/** The numbers of the holes per slot: those of the faces, 0 for every later slot (edges, regions, curves). */
-function threadsOfSlots(ofFaces: readonly number[], slots: number): Uint16Array {
-  const out = new Uint16Array(slots);
+/** A value per slot: those of the faces, 0 for every later slot (edges, regions, curves). */
+function perSlot<A extends Uint8Array | Uint16Array>(ofFaces: readonly number[], out: A): A {
   out.set(ofFaces);
   return out;
 }
@@ -293,7 +325,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
   const { holes: threadHoles, count: threadHoleCount, ofFace: holeOf } = threadTable(view);
   const names: NameId[] = [];
-  const materials: number[] = [];
+  const sheets: number[] = [];
   const threads: number[] = [];
 
   let cornerFloats = 0;
@@ -317,7 +349,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     if (faceShown) {
       const slot = names.length;
       names.push(mesh.face);
-      materials.push(isSolid ? SOLID_MATERIAL_INDEX : SHEET_MATERIAL_INDEX);
+      sheets.push(isSolid ? 0 : 1);
       threads.push(holeOf.get(mesh.face) ?? 0);
       corners.set(entry.corners, offset);
       for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
@@ -341,7 +373,8 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     }
   }
 
-  const edgeLines = polylineSegments(edges, names, materials);
+  const faceCount = names.length;
+  const edgeLines = polylineSegments(edges, names);
 
   const bounds = new BoundsBuilder();
   bounds.addBounds(faceBounds.build());
@@ -386,7 +419,6 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   for (const region of regions) {
     const slot = names.length;
     names.push(region.name);
-    materials.push(SOLID_MATERIAL_INDEX);
     const points = gather(region.positions, region.triangles);
     for (let i = 0; i < region.triangles.length; i++) {
       const base = regionVertex * SLOT_VERTEX_STRIDE;
@@ -397,7 +429,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       regionVertex++;
     }
   }
-  const curveLines = polylineSegments(curves, names, materials);
+  const curveLines = polylineSegments(curves, names);
 
   return {
     corners,
@@ -416,7 +448,12 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     regions,
     curves,
     sketchPoints,
-    slots: new SlotTable(names, Uint8Array.from(materials), threadsOfSlots(threads, names.length)),
+    slots: new SlotTable(
+      names,
+      faceCount,
+      perSlot(sheets, new Uint8Array(names.length)),
+      perSlot(threads, new Uint16Array(names.length)),
+    ),
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),

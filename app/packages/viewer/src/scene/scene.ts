@@ -1,6 +1,6 @@
 // What the viewer shows, independent of the GPU: the model views, which of them are visible and how, the emphasis of
-// objects, the base planes and the construction planes, the debug values, and the extents derived from them for the
-// camera.
+// objects, the looks of faces, the base planes and the construction planes, the debug values, and the extents derived
+// from them for the camera.
 import {
   type BasePlaneView,
   type ModelViews,
@@ -10,7 +10,7 @@ import {
   type ViewKind,
 } from '@purrametric/protocol';
 
-import type { Emphasis, EmphasisSet, ShownDebugValue, Vec3 } from '../api';
+import type { Emphasis, EmphasisSet, Look, ShownDebugValue, Vec3 } from '../api';
 import type { ResolvedEmphasis } from '../emphasis';
 import { codeOf, resolveEmphasis } from '../emphasis';
 import type { Bounds } from '../math/bounds';
@@ -22,6 +22,9 @@ import { assembleDebugGeometry } from './debug-geometry';
 import type { TriangleSides, ViewGeometry } from './view-geometry';
 import { assembleTriangleSides, assembleViewGeometry } from './view-geometry';
 import { ViewState, ViewStates } from './view-state';
+import { LookTable } from '../render/looks';
+import type { LookRowOf } from './view-geometry';
+import { defaultLookRow } from './view-geometry';
 
 /** What a hidden model shows: an empty view, assembled once. */
 const HIDDEN_MODEL = assembleViewGeometry(new ViewState());
@@ -67,6 +70,10 @@ export class Scene {
   private sides: { readonly geometry: ViewGeometry; readonly sides: TriangleSides } | null = null;
   private emphasisRevisionNumber = 0;
   private planeRevisionNumber = 0;
+  private looks: ReadonlyMap<NameId, Look> = new Map();
+  private lookPreview: ReadonlyMap<NameId, Look> | null = null;
+  private lookRevisionNumber = 0;
+  private lookTableCache: LookTable | null = null;
 
   /**
    * Shows the composed model views; see `ViewState.set`.
@@ -209,6 +216,47 @@ export class Scene {
   get emphasisRevision(): number {
     return this.emphasisRevisionNumber;
   }
+
+  /** Shows faces in looks, by name; see `Viewer.setLooks`. */
+  setLooks(looks: ReadonlyMap<NameId, Look>): void {
+    this.looks = looks;
+    this.lookTableCache = null;
+    this.lookRevisionNumber++;
+  }
+
+  /** Shows the named faces in other looks while a dialog is open, or ends that with none; see `Viewer.previewLooks`. */
+  previewLooks(looks: ReadonlyMap<NameId, Look> | null): void {
+    this.lookPreview = looks;
+    this.lookTableCache = null;
+    this.lookRevisionNumber++;
+  }
+
+  /** The number of changes of the looks so far. */
+  get lookRevision(): number {
+    return this.lookRevisionNumber;
+  }
+
+  /** The look a face is shown in, the preview's before the set one, or none for its body's default look. */
+  lookOf(face: NameId): Look | undefined {
+    return this.lookPreview?.get(face) ?? this.looks.get(face);
+  }
+
+  /**
+   * The table of the looks shown: the defaults and every look set or previewed.
+   *
+   * # Cost
+   * O(1) until the looks change, else O(l) for l looks named (see `LookTable`).
+   */
+  lookTable(): LookTable {
+    this.lookTableCache ??= new LookTable([...this.looks.values(), ...(this.lookPreview?.values() ?? [])]);
+    return this.lookTableCache;
+  }
+
+  /** The row in [`Scene.lookTable`] of the look of a face. */
+  readonly lookRowOf: LookRowOf = (name, sheet) => {
+    const look = this.lookOf(name);
+    return look === undefined ? defaultLookRow(name, sheet) : this.lookTable().rowOf(look);
+  };
 
   /** Replaces the base planes. */
   setBasePlanes(planes: readonly Revived<BasePlaneView>[]): void {

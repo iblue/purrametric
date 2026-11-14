@@ -28,6 +28,7 @@ import type {
   CameraState,
   DisplayStyle,
   EmphasisSet,
+  Look,
   OverlayContext,
   OverlayPainter,
   PickHit,
@@ -387,6 +388,16 @@ export class ViewerDouble implements Viewer {
   }
   setReferenceView(kind: Parameters<Viewer['setReferenceView']>[0]): void {
     this.reference = kind;
+  }
+  /** The looks of the faces, as the last call of `setLooks` left them. */
+  looks: ReadonlyMap<number, Look> = new Map();
+  setLooks(looks: ReadonlyMap<number, Look>): void {
+    this.looks = looks;
+  }
+  /** The looks previewed, as the last call of `previewLooks` left them. */
+  lookPreview: ReadonlyMap<number, Look> | null = null;
+  previewLooks(looks: ReadonlyMap<number, Look> | null): void {
+    this.lookPreview = looks;
   }
   /** The emphasized objects, as the last call of `setEmphasis` left them. */
   emphasis: readonly EmphasisSet[] = [];

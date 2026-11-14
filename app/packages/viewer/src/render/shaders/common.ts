@@ -37,9 +37,9 @@ layout(location = ${ATTRIBUTE_SLOT}) in float aSlot;
 `;
 
 /**
- * The state of an object by its slot: x the emphasis code, y the material index, z and w the low and the high byte of
- * the number of the hole of its cosmetic thread (0 for none; see `slotThread`). Used in vertex shaders, so that a
- * triangle fetches it once per corner rather than once per pixel.
+ * The state of an object by its slot: x the emphasis code, y the row of its look, z the number of the hole of its
+ * cosmetic thread (0 for none; see `slotThread`), w its flags (see `SLOT_FLAG_SHEET`). Used in vertex shaders, so that
+ * a triangle fetches it once per corner rather than once per pixel.
  */
 export const SLOT_STATE = `
 uniform usampler2D uSlotStates;
@@ -50,7 +50,18 @@ uvec4 slotState(float slot) {
 }
 // The number of the hole of a thread from a slot state: 0 for none, else its index in the thread table plus 1.
 uint slotThread(uvec4 state) {
-  return state.z | (state.w << 8u);
+  return state.z;
+}
+`;
+
+/**
+ * The texel of a table of float records (see `FloatTableTexture`): the texels of all records follow each other in rows
+ * as wide as those of the slot states.
+ */
+export const TABLE_TEXEL = `
+const int TABLE_WIDTH = ${SLOT_TEXTURE_WIDTH};
+vec4 tableTexel(sampler2D table, int texel) {
+  return texelFetch(table, ivec2(texel % TABLE_WIDTH, texel / TABLE_WIDTH), 0);
 }
 `;
 
@@ -66,12 +77,13 @@ export const THREAD_RECORD_TEXELS = 3;
  *
  * Decision: drawn in the viewer from the axis of the hole, which the kernel sends, not built as geometry nor sampled by
  * the kernel: a cosmetic thread is information, and its look is the viewer's.
+ *
+ * # Preconditions
+ * The shader includes `TABLE_TEXEL` before.
  */
 export const THREAD_RELIEF = `
 uniform sampler2D uThreads;
 const int THREAD_RECORD_TEXELS = ${THREAD_RECORD_TEXELS};
-// The table has as many texels per row as the slot states.
-const int THREAD_TABLE_WIDTH = ${SLOT_TEXTURE_WIDTH};
 const float TAU = 6.28318530718;
 // How far the normal tilts along the axis at the steepest of a flank: about the 30 degrees of a metric flank.
 const float THREAD_FLANK_TILT = 0.6;
@@ -81,7 +93,7 @@ const float THREAD_ROOT_SHADE = 0.35;
 const float THREAD_FADE_START = 0.25;
 const float THREAD_FADE_END = 0.5;
 vec4 threadTexel(int texel) {
-  return texelFetch(uThreads, ivec2(texel % THREAD_TABLE_WIDTH, texel / THREAD_TABLE_WIDTH), 0);
+  return tableTexel(uThreads, texel);
 }
 // The normal with the relief of the thread of the hole numbered hole at world, and the factor on the base colour;
 // the normal unchanged and 1 for hole 0. Computed for every fragment alike, so that the derivatives are defined.
@@ -187,6 +199,12 @@ vec3 encodeSrgb(vec3 c) {
   c = clamp(c, 0.0, 1.0);
   vec3 power = (1.0 + SRGB_OFFSET) * pow(c, vec3(1.0 / SRGB_GAMMA)) - SRGB_OFFSET;
   return mix(c * SRGB_LINEAR_SLOPE, power, step(SRGB_LINEAR_LIMIT, c));
+}
+// The inverse of encodeSrgb: below this encoded value the transfer function is linear.
+const float SRGB_ENCODED_LIMIT = 0.04045;
+vec3 decodeSrgb(vec3 c) {
+  vec3 power = pow((c + SRGB_OFFSET) / (1.0 + SRGB_OFFSET), vec3(SRGB_GAMMA));
+  return mix(c / SRGB_LINEAR_SLOPE, power, step(SRGB_ENCODED_LIMIT, c));
 }
 `;
 

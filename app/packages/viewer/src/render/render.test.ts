@@ -10,6 +10,7 @@ import { KEY_DIRECTION, keyLightWorld, shadowProjection } from './lighting';
 import { linearColor, normalReflectance, rgb, srgbToLinear } from './materials';
 import {
   cssColor,
+  cssHexColor,
   DEBUG_COLORS,
   debugColor,
   EDGE_FULL_WIDTH_SHARE,
@@ -19,6 +20,7 @@ import {
   edgeWidths,
   edgeWidthScale,
   opaque,
+  parseCssHexColor,
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
@@ -29,8 +31,11 @@ import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
 import { ViewBuffers } from './view-buffers';
+import { FloatTableTexture } from './gpu-buffers';
+import { ViewerBug } from '../bug';
 import { EMPHASIS_NONE } from '../emphasis';
-import { assembleViewGeometry } from '../scene/view-geometry';
+import { assembleViewGeometry, defaultLookRow } from '../scene/view-geometry';
+import { LookTable } from './looks';
 import { ViewState } from '../scene/view-state';
 import { fakeGl } from '../testing/fake-gl';
 import { composedView, cube } from '../testing/fixtures';
@@ -100,6 +105,14 @@ describe('palette', () => {
       [0, 1, 0, 1],
       [0, 0, 1, 1],
     ]);
+  });
+
+  it('writes and reads CSS hex colours of packed colours', () => {
+    expect(cssHexColor(0x0a0b0c)).toBe('#0a0b0c');
+    expect(parseCssHexColor('#0A0b0C')).toBe(0x0a0b0c);
+    expect(parseCssHexColor(cssHexColor(0xb8bfcc))).toBe(0xb8bfcc);
+    expect(parseCssHexColor('#fff')).toBeNull();
+    expect(parseCssHexColor('red')).toBeNull();
   });
 
   it('writes CSS colours with an opacity, and an opaque one as without', () => {
@@ -184,7 +197,7 @@ function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
   view.set(composedView({ bodies: [solid], faces }));
   const geometry = assembleViewGeometry(view);
   const buffers = new ViewBuffers(gl);
-  buffers.upload(geometry, () => EMPHASIS_NONE);
+  buffers.upload(geometry, () => EMPHASIS_NONE, geometry.slots.lookRows(defaultLookRow));
   return {
     pose: INITIAL_POSE,
     viewport: { width: 200, height: 100 },
@@ -197,6 +210,7 @@ function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
     references: [],
     planes: null,
     debug: null,
+    looks: new LookTable([]),
   };
 }
 
@@ -229,7 +243,7 @@ describe('Renderer', () => {
     expect(renderer.pending).toBe(true);
   });
 
-  it('shades the faces physically once the shading and the studio light are ready, the shadow and occlusion too', () => {
+  it('shades the faces physically once the shading and the studio light are ready, with shadow and occlusion', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
     const renderer = new Renderer(fake.gl);
     const frame = cubeFrame(fake.gl);
@@ -252,5 +266,18 @@ describe('Renderer', () => {
     expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(false);
     expect(renderer.pending).toBe(true);
+  });
+});
+
+describe('FloatTableTexture', () => {
+  it('uploads whole rows of records and rejects data of the wrong length', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const table = new FloatTableTexture(fake.gl, 3);
+    fake.calls.length = 0;
+    table.upload(new Float32Array(2 * 3 * 4), 2);
+    expect(fake.calls).toContain('texImage2D');
+    expect(() => {
+      table.upload(new Float32Array(5), 2);
+    }).toThrow(ViewerBug);
   });
 });

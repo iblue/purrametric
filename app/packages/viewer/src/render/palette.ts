@@ -4,7 +4,7 @@
 import type { ArrowHeadShape, DisplayStyle, Emphasis, Vec3 } from '../api';
 import { check } from '../bug';
 import type { EmphasisTable } from '../emphasis';
-import { rgb } from './materials';
+import { PACKED_COLOR_MAX, rgb } from './materials';
 
 /** An sRGB colour with opacity. */
 export type Rgba = readonly [number, number, number, number];
@@ -381,6 +381,22 @@ function cssChannel(x: number): number {
 export function cssColor(c: Vec3, opacity: number = OPAQUE): string {
   const channels = `${cssChannel(c[0])} ${cssChannel(c[1])} ${cssChannel(c[2])}`;
   return opacity === OPAQUE ? `rgb(${channels})` : `rgb(${channels} / ${opacity})`;
+}
+
+/** The digits of a CSS hex colour without its `#`: two per channel. */
+const CSS_HEX_DIGITS = 6;
+
+/** The base of hexadecimal digits. */
+const HEX_BASE = 16;
+
+/** The CSS hex colour `#rrggbb` of a packed 0xRRGGBB colour, e.g. for a colour input. */
+export function cssHexColor(packed: number): string {
+  return `#${(packed & PACKED_COLOR_MAX).toString(HEX_BASE).padStart(CSS_HEX_DIGITS, '0')}`;
+}
+
+/** The packed 0xRRGGBB colour of a CSS hex colour `#rrggbb` (any case), or none for another text. */
+export function parseCssHexColor(css: string): number | null {
+  return /^#[0-9a-f]{6}$/i.test(css) ? Number.parseInt(css.slice(1), HEX_BASE) : null;
 }
 
 /**
