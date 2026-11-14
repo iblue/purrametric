@@ -1,0 +1,29 @@
+description = "Bug report 2026-11-14-123957: a pyramid over a square of 100 with its apex 100 high, and on its +y face the prism of that triangle, 10 along the normal of the face (added, so that the face is gone); the ridge of the prism from the apex out, convex at the angle of the triangle at the apex, rounded with r = 2 (Fillet 11). At the apex both contact curves leave the sides of the prism right at the plane of the old face, across the edges up to the apex, concave by 0.20 rad: the faces of the pyramid beyond them turn away from the extension of the round, which would run on into the pyramid, and no face lies in that plane. The round ends at its cross section there with an end face of its own; at the far end the cap of the prism caps it. Failed for every radius with Unclosed(Extrude 3 · Side(Sketch 4 / Line 2)): no end at the cross section was looked for where both contact curves leave their supports, and the faces of the pyramid found no path around the spandrel."
+
+# Checked by hand: the pyramid has 100³/3 = 333333.33333, the prism the triangle 100·√(50² + 100²)/2 = 5590.16994
+# times 10, so 389235.03277 before the fillet (the kernel has 389235.03276: the corners of the square are sketched
+# 2.6e-9 off 50, which moves every figure below by the same 1.4e-5). The ridge is 10 long; its faces meet at the angle
+# θ = acos(2/3) of the triangle at the apex, and both ends of the round are square to it (the cap of the prism and the
+# plane of the old face), so the round takes the spandrel r²·(cot(θ/2) − (π − θ)/2) = r²·(√5 − 1.15026) = 4.34322 over
+# the length 10: 389191.60053 (r = 1 and 4 give 389224.17471 and 389061.30381, the kernel 389224.17470 and
+# 389061.30380). Area: the strips of width r·√5 on both sides go, the round of r·(π − θ) comes, the spandrel leaves the
+# cap and comes back as the end face: 35810.16952 − 20·r·√5 + 10·r·(π − θ) = 35766.73728. Centroid from the moments
+# of the pyramid (at a quarter of its height), the prism (the centroid of the triangle moved 5 along the normal) and the
+# spandrel prism (its centroid on the bisector of the corner, at the middle of the ridge): (0, 5.4296008, 26.5097304).
+# 10 faces: the 8 of the body, the round and its end face; 19 edges (14, the ridge gone, the two contact lines, the two
+# arcs, and the two edges up to the apex split at the contact points) and 11 vertices (8, the far vertex of the ridge
+# gone, four contact points): V − E + F = 2, one shell of genus 0.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 19
+vertices = 11
+genus = 0
+volume = 389191.6005173017
+area = 35766.7372773368
+centroid = [-0.000000000000005013931624605207, 5.429600797400858, 26.50973043486864]
+
+[budget.time_ms]
+"Fillet 11" = 30
