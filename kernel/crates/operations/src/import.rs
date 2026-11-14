@@ -585,15 +585,35 @@ fn intersected(
 
 /// The range [t0, t1] of edge `i` on its curve: the parameters of its vertices, projected onto the curve, and the
 /// larger distance of the two from it. On a periodic curve the end is the first parameter of the end vertex after
-/// the start, one whole period for a closed edge. An edge whose two vertices project to the same parameter within the
-/// parameter resolution (on a periodic curve modulo the period), or whose end lies before its start, has no length:
-/// [`ImportError::EmptyEdge`].
+/// the start, one whole period for a closed edge. A closed edge on a curve without a period whose natural range is
+/// bounded (a B-spline that ends where it starts, as a file writes a closed curve without a periodic form) runs over
+/// that whole range, from its start round to its end, both at the vertex. An edge whose two vertices project to the
+/// same parameter within the parameter resolution (on a periodic curve modulo the period), or whose end lies before
+/// its start, has no length: [`ImportError::EmptyEdge`].
+///
+/// Decision: a closed edge on a closed B-spline is the curve's whole range. Projected, its one vertex gives the same
+/// parameter at both ends and the edge no length, although the standard form of a closed edge in a file is exactly
+/// that: one vertex at both ends of a curve that closes. Rejected: requiring a writer to split such an edge in two,
+/// which gives the body a vertex it does not have.
 fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), ImportError> {
     let e = &spec.edges[i];
     let (lo, hi) = natural_range(&e.curve).ok_or(ImportError::UnsupportedCurve(i))?;
     let (t0, start) = e.curve.project(spec.vertices[e.start], lo, hi);
     let (t1, end) = match e.curve.period() {
         Some(period) if e.start == e.end => (t0 + period, start),
+        None if e.start == e.end && lo.is_finite() && hi.is_finite() => {
+            let vertex = spec.vertices[e.start];
+            let (start, end) = (e.curve.eval(lo).dist(vertex), e.curve.eval(hi).dist(vertex));
+            return Ok((
+                (lo, hi),
+                larger_exact(
+                    start,
+                    end,
+                    "distances of the vertex from both ends of the curve, the larger of which bounds both; a tie \
+                     changes nothing",
+                ),
+            ));
+        }
         Some(period) => {
             let (t, distance) = e.curve.project(spec.vertices[e.end], lo, hi);
             let t1 = representative_from(t, t0, period);
@@ -683,7 +703,9 @@ fn lane_curve(spec: &BoundarySpec, e: usize, t0: f64, t1: f64, surface: &Surface
         // Within the linear resolution, the least tolerance of an edge, which the imported edge therefore holds.
         return Ok(pcurve);
     }
-    let closed = edge.start == edge.end;
+    // Periodic over one period of the curve; a closed edge on a curve without a period (a closed B-spline) runs over its
+    // whole range and gets a curve in the parameter plane that ends where it starts, up to the winding.
+    let closed = edge.start == edge.end && edge.curve.period().is_some();
     edge.curve.pcurve_on(surface, t0, t1, closed).map(|(pcurve, _)| pcurve)
 }
 
@@ -1000,6 +1022,39 @@ mod tests {
         spec.vertices[1] = spec.vertices[0];
         let error = World::new().import_solids(&spec, named).expect_err("fails");
         assert!(matches!(error, ImportError::EmptyEdge(_)), "{error:?}");
+    }
+
+    #[test]
+    fn a_closed_edge_on_a_closed_b_spline_runs_over_its_whole_range() {
+        // A loop of a cubic in z = 0 from the origin round to it: one vertex at both ends, as a file writes a closed
+        // curve without a periodic form. Projected, the vertex would give both ends the same parameter.
+        let knots = pm_geometry::KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0], false)
+            .expect("valid knots");
+        let points = vec![
+            Vec3::ZERO,
+            Vec3::new(2.0, -1.0, 0.0),
+            Vec3::new(3.0, 0.0, 0.0),
+            Vec3::new(2.0, 1.0, 0.0),
+            Vec3::ZERO,
+        ];
+        let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
+        let curve = Curve::Nurbs(std::sync::Arc::new(curve));
+        let mut spec = BoundarySpec {
+            vertices: vec![Vec3::new(0.0, 0.0, 1e-7)],
+            edges: vec![BoundaryEdge {
+                curve,
+                start: 0,
+                end: 0,
+            }],
+            solids: Vec::new(),
+        };
+        assert_eq!(spec.edge_range(0), Ok(((0.0, 2.0), 1e-7)));
+        // Between two vertices on the same curve, the edge is still where they project.
+        spec.vertices.push(Vec3::new(3.0, 0.0, 0.0));
+        spec.edges[0].end = 1;
+        let ((t0, t1), _) = spec.edge_range(0).expect("an edge with a length");
+        assert_eq!(t0, 0.0);
+        assert!((t1 - 1.0).abs() < 1e-9, "{t1}");
     }
 
     #[test]
