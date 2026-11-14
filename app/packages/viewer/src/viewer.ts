@@ -260,6 +260,12 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
+  lookSwatch(look: Look, size: number): Promise<string> {
+    const swatch = this.renderer.lookSwatch(look, Math.max(1, Math.round(size * this.pixelRatio)));
+    this.requestRender();
+    return swatch;
+  }
+
   setErrorMarker(position: Vec3 | null): void {
     this.errorMarker = position;
     this.requestRender();

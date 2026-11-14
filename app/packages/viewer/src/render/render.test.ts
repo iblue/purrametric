@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { near } from '../testing/matchers';
 import type { Vec3 } from '../api';
-import { cameraBasis, depthReach, INITIAL_POSE } from '../camera/camera';
+import { cameraBasis, INITIAL_POSE } from '../camera/camera';
 import { transformPoint } from '../testing/transform';
 import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
@@ -24,21 +24,15 @@ import {
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
-import type { FrameInput } from './renderer';
 import { drawsTriangleSides, Renderer } from './renderer';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
-import { ViewBuffers } from './view-buffers';
 import { FloatTableTexture } from './gpu-buffers';
 import { ViewerBug } from '../bug';
-import { EMPHASIS_NONE } from '../emphasis';
-import { assembleViewGeometry, defaultLookRow } from '../scene/view-geometry';
-import { LookTable } from './looks';
-import { ViewState } from '../scene/view-state';
 import { fakeGl } from '../testing/fake-gl';
-import { composedView, cube } from '../testing/fixtures';
+import { cubeFrame } from '../testing/frames';
 
 const PRECISION = 6;
 
@@ -189,30 +183,6 @@ describe('edgeWidthScale', () => {
     expect(edgeWidthScale(0, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
   });
 });
-
-/** A frame of a cube, shaded with edges, on the given context. */
-function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
-  const { body: solid, faces } = cube([0, 0, 0], [10, 10, 10]);
-  const view = new ViewState();
-  view.set(composedView({ bodies: [solid], faces }));
-  const geometry = assembleViewGeometry(view);
-  const buffers = new ViewBuffers(gl);
-  buffers.upload(geometry, () => EMPHASIS_NONE, geometry.slots.lookRows(defaultLookRow));
-  return {
-    pose: INITIAL_POSE,
-    viewport: { width: 200, height: 100 },
-    width: 400,
-    height: 200,
-    reach: depthReach(INITIAL_POSE, geometry.bounds),
-    style: 'shadedWithEdges',
-    active: { buffers, faceBounds: geometry.faceBounds },
-    ghost: null,
-    references: [],
-    planes: null,
-    debug: null,
-    looks: new LookTable([]),
-  };
-}
 
 /** Whether a fragment source is that of a program. */
 const isOf = (fragment: string) => (source: string) => source === fragment;

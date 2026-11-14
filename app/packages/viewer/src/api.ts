@@ -356,6 +356,22 @@ export interface Viewer {
    */
   previewLooks(looks: ReadonlyMap<NameId, Look> | null): void;
   /**
+   * The swatch of a look for the library of the appearance: a sphere in the look in the studio light, on a transparent
+   * background, as a PNG data URL of `size` CSS pixels at the device's pixel ratio. It comes in the first frame in
+   * which the look's shading is compiled, never in a plainer shading; until then the UI shows a placeholder (e.g. a dot
+   * in `lookColor`).
+   *
+   * # Preconditions
+   * `size` > 0.
+   *
+   * # Errors
+   * The promise is rejected when the viewer is disposed before the swatch is rendered.
+   *
+   * # Cost
+   * Per swatch one offscreen draw of a sphere at twice the size (four with glass), a read of its pixels and a PNG.
+   */
+  lookSwatch(look: Look, size: number): Promise<string>;
+  /**
    * Marks the place of an error, in world coordinates, with a crosshair in the colour of errors above everything else
    * of the view, or removes the mark with none. None until set.
    */

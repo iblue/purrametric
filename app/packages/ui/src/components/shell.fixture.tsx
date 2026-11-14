@@ -399,6 +399,12 @@ export class ViewerDouble implements Viewer {
   previewLooks(looks: ReadonlyMap<number, Look> | null): void {
     this.lookPreview = looks;
   }
+  /** The looks whose swatches were asked for, in order. */
+  readonly swatches: Look[] = [];
+  lookSwatch(look: Look): Promise<string> {
+    this.swatches.push(look);
+    return Promise.resolve(`swatch:${look.material}`);
+  }
   /** The emphasized objects, as the last call of `setEmphasis` left them. */
   emphasis: readonly EmphasisSet[] = [];
   setEmphasis(sets: readonly EmphasisSet[]): void {

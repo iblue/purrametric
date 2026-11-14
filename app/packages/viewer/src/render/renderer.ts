@@ -16,7 +16,7 @@
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
 // studio light are ready, then the shadow and the occlusion as their programs come.
-import type { DisplayStyle, Vec3 } from '../api';
+import type { DisplayStyle, Look, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -30,6 +30,8 @@ import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import type { LookTable } from './looks';
+import type { EncodeSwatch } from './swatches';
+import { encodeSwatch, Swatches } from './swatches';
 import type { Rgba } from './palette';
 import {
   BACKGROUND_BOTTOM,
@@ -165,6 +167,7 @@ type GhostUniforms =
 export class Renderer {
   private readonly programs: ProgramCache;
   private readonly faces: FaceShading;
+  private readonly swatches: Swatches;
   private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
   private readonly translucent: ProgramRequest<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
   private readonly ghost: ProgramRequest<GhostUniforms>;
@@ -193,7 +196,11 @@ export class Renderer {
    * # Errors
    * Throws `ViewerBug` if a target is incomplete.
    */
-  constructor(private readonly gl: WebGL2RenderingContext) {
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    /** How swatches are encoded as images; with 2D canvases of the document unless a test gives another way. */
+    encode: EncodeSwatch = encodeSwatch,
+  ) {
     const programs = new ProgramCache(gl);
     this.programs = programs;
     // The background first, then the faces' plain shading: the order in which the browser compiles them.
@@ -203,6 +210,7 @@ export class Renderer {
       uniforms: ['uTop', 'uBottom', 'uHeight'],
     });
     this.faces = new FaceShading(gl, programs);
+    this.swatches = new Swatches(gl, this.faces, encode);
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
     this.flat = programs.request({
       vertex: FLAT_VERTEX,
@@ -226,7 +234,21 @@ export class Renderer {
    * and another frame is needed once it is ready.
    */
   get pending(): boolean {
-    return this.programs.pending;
+    return this.programs.pending || this.swatches.pending;
+  }
+
+  /**
+   * Asks for the swatch of a look: a sphere in the look as a PNG data URL of `size` pixels, rendered in the first frame
+   * in which its programs are ready.
+   *
+   * # Preconditions
+   * `size` is a positive integer.
+   *
+   * # Errors
+   * Throws `ViewerBug` for another size; the promise is rejected when the renderer is disposed first.
+   */
+  lookSwatch(look: Look, size: number): Promise<string> {
+    return this.swatches.request(look, size);
   }
 
   /**
@@ -330,6 +352,7 @@ export class Renderer {
     }
     gl.depthMask(true);
     gl.disable(gl.BLEND);
+    this.swatches.render();
   }
 
   /**
@@ -534,6 +557,7 @@ export class Renderer {
 
   /** Releases programs and resources. */
   dispose(): void {
+    this.swatches.dispose();
     this.faces.dispose();
     this.programs.dispose();
   }
