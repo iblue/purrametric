@@ -90,12 +90,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_errors::{Bug, BugKind};
+use pm_face_algorithms::FaceAlgorithmsFaceRef;
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
-use pm_geometry::{BlendSection, DomainLimit, Surface, SurfaceEval};
+use pm_geometry::{BlendSection, Coincidence, DomainLimit, Surface, SurfaceEval};
 use pm_naming::Name;
 use pm_numerics::{Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_oriented_geometry::OrientedFaceRef;
 use pm_topology::{BodyId, CheckScope, EdgeId, FaceId, LaneRef, VertexId, World};
 
 use crate::EdgePieces;
@@ -1109,17 +1111,28 @@ fn single_convexity(world: &World, tracing: Tracing) -> Result<Traced, BlendErro
 /// with them (C2), as it does not cut it with the supports. Where the contact curve reaches such a face, it leaves its
 /// support across an edge, which phase B sees as a change of support or a cap.
 ///
-/// Decision: the surfaces compared for equality, bit for bit. The pieces of a face keep its surface when a boolean or
-/// an imprint splits it, so the faces of one surface share it exactly; whether two faces with different surfaces lie
-/// on one surface geometrically (coplanar faces of two features) is the question of coincidence, which the face
-/// algorithms answer with a tolerance, and a different one. Before this rule, phase C asked the supports themselves
-/// only, and the round of r = 1 of the edge between a cylinder and the outer wall of a hollow torus of bug report
-/// 2026-10-30-122649 intersected the sheet with the piece of the cylinder inside the hollow, on the surface of its
-/// support: the sheet touches that surface along the contact curve, which lies in the parameter range of the piece
-/// although the piece lies 20 mm away in space, and the intersection failed with `NotConverged` at every radius.
-/// Rejected: handing the contact curve to the intersection as a known branch, machinery for an answer that is known;
-/// and a test of the boxes in space instead of the parameter ranges, which the piece passes, since its box meets that
-/// of the sheet.
+/// Decision: the surfaces compared as sets of points, from their definitions ([`Surface::coincidence`]), with the
+/// directions over the box of both faces and the positions within the tolerance with which the face algorithms
+/// intersect them ([`FaceAlgorithmsFaceRef::intersection_tolerance`]); where the definitions do not tell, the face
+/// lies on another surface, as two different values did before. The pieces of a face keep its surface when a boolean
+/// or an imprint splits it, but the pieces of one profile make faces of one surface with different values: the three
+/// faces of one side of a twisted sweep whose profile line was cut into pieces start their profiles at the ends of
+/// their pieces (y = −29.179 against −32.314), one direction rounded in its last bit (bug report 2026-11-14-125806),
+/// and compared bit for bit, the face beyond the support was another surface that the contact curve touches along its
+/// whole run beyond the support. Within the tolerance of the intersection, because a face on a surface within it of
+/// the surface of a support meets the sheet along the contact curve within it as well, a touch that no intersection
+/// resolves. Rejected: the surfaces sampled against each other, a measurement that decides nothing between its
+/// samples where the definitions decide; and the coincidence of the face algorithms
+/// ([`FaceAlgorithmsFaceRef::shares_surface`]), which knows only planes and surfaces of revolution and asks for the
+/// facing, which does not matter to a touch.
+///
+/// Decision: the faces on the surfaces of the supports, not the supports alone, which phase C asked before: the round
+/// of r = 1 of the edge between a cylinder and the outer wall of a hollow torus of bug report 2026-10-30-122649
+/// intersected the sheet with the piece of the cylinder inside the hollow, on the surface of its support: the sheet
+/// touches that surface along the contact curve, which lies in the parameter range of the piece although the piece lies
+/// 20 mm away in space, and the intersection failed with `NotConverged` at every radius. Rejected: handing the contact
+/// curve to the intersection as a known branch, machinery for an answer that is known; and a test of the boxes in space
+/// instead of the parameter ranges, which the piece passes, since its box meets that of the sheet.
 ///
 /// Decision: a face also lies on the surface of a support where both are pieces of one tube of an earlier blend,
 /// joined across smooth edges: a support whose surface is a blend surface of constant radius, and the faces reached
@@ -1142,14 +1155,24 @@ fn single_convexity(world: &World, tracing: Tracing) -> Result<Traced, BlendErro
 /// `face` and every face of `supports` are faces of `world`.
 ///
 /// # Cost
-/// Per support a comparison of the surfaces: O(1) for an analytic surface, O(data) for a fitted one of the same kind.
-/// For a face on a blend surface of constant radius, per face of its tube joined to it per smooth edge one
-/// comparison of the definitions of two blend surfaces; a face of any other surface, or with no such neighbour, ends
-/// there.
+/// Per support a comparison of the surfaces: O(1) for analytic surfaces and for sweeps with analytic profiles, O(data)
+/// for a fitted one of the same kind; for surfaces that are not equal values the tolerances of the edges of both faces,
+/// O(lanes of both), and where their positions agree and a direction decides, the boxes of both faces in space. For a
+/// face on a blend surface of constant radius, per face of its tube joined to it per smooth edge one comparison of the
+/// definitions of two blend surfaces; a face of any other surface, or with no such neighbour, ends there.
 pub(super) fn is_on_a_support(world: &World, supports: &[FaceId], face: FaceId) -> bool {
     let on_support = |f: FaceId| {
-        let surface = world.face(f).surface();
-        supports.iter().any(|&s| s == f || world.face(s).surface() == surface)
+        let face = world.face(f);
+        supports.iter().any(|&s| {
+            let support = world.face(s);
+            let size = || support.space_box().union(&face.space_box()).diagonal();
+            s == f
+                || support.surface() == face.surface()
+                || support
+                    .surface()
+                    .coincidence(face.surface(), support.intersection_tolerance(face), size)
+                    == Coincidence::Same
+        })
     };
     if on_support(face) {
         return true;

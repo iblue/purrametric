@@ -9,7 +9,7 @@ use std::sync::Arc;
 use pm_face_algorithms::Convexity;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{BlendSection, CurveEval};
+use pm_geometry::{BlendSection, Coincidence, CurveEval};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, MIN_FEATURE_FACTOR, classify, compare_with_tolerance, cos, larger_exact,
     part_bounds,
@@ -428,7 +428,8 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
                 || world
                     .face(g)
                     .surface()
-                    .coincides_over(world.face(face).surface(), radius, tol)
+                    .coincidence(world.face(face).surface(), tol, || radius)
+                    == Coincidence::Same
         })
     };
     if ff.iter().all(|&g| on_a_support(g)) {

@@ -10,7 +10,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{Box2, Comparison, Range, Vec2, classify, compare_exact, compare_parameters};
+use pm_numerics::{Box2, Comparison, Range, Vec2, compare_exact, compare_parameters};
 
 use crate::eval::SurfaceEval;
 use crate::surface::Surface;
@@ -286,23 +286,6 @@ impl Domain {
 }
 
 impl Surface {
-    /// Whether this surface and `other` are one: equal, or planes that coincide within `tol` over the lever `lever`. Two
-    /// faces of one plane made by different features differ by rounding in their frames.
-    ///
-    /// # Cost
-    /// O(1).
-    pub fn coincides_over(&self, other: &Surface, lever: f64, tol: f64) -> bool {
-        if self == other {
-            return true;
-        }
-        let (Surface::Plane(p), Surface::Plane(q)) = (self, other) else {
-            return false;
-        };
-        let (n, m) = (p.frame().z(), q.frame().z());
-        n.is_parallel_within(m, lever, tol)
-            && classify((q.frame().origin() - p.frame().origin()).dot(n), tol) == Comparison::Within
-    }
-
     /// The window about `uv` in which a search that starts there and converges near it may run into an end of the
     /// surface, e.g. the Newton of a foot or of a corrector: [`SEARCH_WINDOW_SPANS`] spans
     /// ([`SurfaceEval::span_widths`]) about `uv` in each direction, unbounded where the spans are.
@@ -453,19 +436,6 @@ mod tests {
         assert!(b.intersection(&ParameterAxis::V.held_band(None)).is_empty());
     }
 
-    #[test]
-    fn two_planes_coincide_over_a_lever_and_other_surfaces_only_when_equal() {
-        let plane = |z: f64, tilt: f64| {
-            Surface::Plane(Plane::new(
-                Frame::new(Vec3::new(0.0, 0.0, z), Vec3::new(tilt, 0.0, 1.0), Vec3::X).expect("not parallel"),
-            ))
-        };
-        let tol = 1e-6;
-        assert!(plane(0.0, 0.0).coincides_over(&plane(0.0, 0.0), 10.0, tol));
-        assert!(plane(0.0, 0.0).coincides_over(&plane(1e-7, 1e-8), 10.0, tol));
-        assert!(!plane(0.0, 0.0).coincides_over(&plane(1e-3, 0.0), 10.0, tol));
-        assert!(!plane(0.0, 0.0).coincides_over(&plane(0.0, 1e-3), 10.0, tol));
-    }
     use crate::cone::Cone;
     use crate::curve::Curve;
     use crate::extrusion::ExtrusionSurface;

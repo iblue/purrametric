@@ -87,8 +87,8 @@
       "counters": {
         "BandParts": 1924,
         "Classifications": 520,
-        "CurveEvaluations": 272478,
-        "CurveSurfaceIntersections": 1504,
+        "CurveEvaluations": 272438,
+        "CurveSurfaceIntersections": 1500,
         "Fits": 8,
         "IsolationParts": 135036,
         "LeafCopies": 61,
@@ -100,7 +100,7 @@
         "QuadratureIntervals": 3920,
         "RootSteps": 14735,
         "SubdivisionPairs": 5320,
-        "SurfaceEvaluations": 162967,
+        "SurfaceEvaluations": 162927,
         "SurfaceIntersections": 104
       }
     }

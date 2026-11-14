@@ -147,7 +147,7 @@
       "counters": {
         "Classifications": 460,
         "CurveEvaluations": 19201,
-        "CurveSurfaceIntersections": 760,
+        "CurveSurfaceIntersections": 752,
         "LeafCopies": 57,
         "NewtonSolves": 256,
         "NewtonSteps": 24,

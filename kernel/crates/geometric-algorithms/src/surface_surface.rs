@@ -1010,6 +1010,56 @@ mod tests {
     }
 
     #[test]
+    fn the_coincidence_of_two_definitions_answers_as_lying_on_each_other_over_the_region() {
+        // The special case without a region against the general one: every pair of analytic kinds that the
+        // definitions decide lies on each other over the region exactly where the definitions are one set of points.
+        use pm_geometry::{Coincidence, Cone, Torus};
+        let z = |o: Vec3, axis: Vec3| frame(o, axis);
+        let cone = |o: Vec3, axis: Vec3, r: f64, a: f64| Surface::Cone(Cone::new(z(o, axis), r, a));
+        let torus = |axis: Vec3, big: f64, small: f64| Surface::Torus(Torus::new(z(Vec3::ZERO, axis), big, small));
+        let sphere = |c: Vec3, r: f64| Surface::Sphere(Sphere::new(z(c, Vec3::Y), r));
+        let tube = |o: Vec3, axis: Vec3, r: f64| Surface::Cylinder(Cylinder::new(z(o, axis), r));
+        let alpha = 0.4;
+        // The same cone from a frame moved up its axis by cot α, where its radius is 1 larger.
+        let (sin, cos) = pm_numerics::sin_cos(alpha);
+        let up = Vec3::Z * (cos / sin);
+        let surfaces = [
+            plane(Vec3::ZERO, Vec3::Z),
+            plane(Vec3::new(2.0, 3.0, 0.5 * TOL), -Vec3::Z),
+            plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z),
+            plane(Vec3::ZERO, Vec3::X),
+            tube(Vec3::ZERO, Vec3::Z, 2.0),
+            tube(Vec3::new(0.0, 0.0, 4.0), -Vec3::Z, 2.0),
+            tube(Vec3::ZERO, Vec3::Z, 2.5),
+            tube(Vec3::new(1.0, 0.0, 0.0), Vec3::Z, 2.0),
+            cone(Vec3::ZERO, Vec3::Z, 1.0, alpha),
+            cone(up, Vec3::Z, 2.0, alpha),
+            cone(Vec3::ZERO, Vec3::Z, 1.0, alpha + 0.1),
+            sphere(Vec3::ZERO, 3.0),
+            sphere(Vec3::new(0.0, 0.0, 0.5), 3.0),
+            torus(Vec3::Z, 5.0, 1.0),
+            torus(-Vec3::Z, 5.0, 1.0),
+            torus(Vec3::Z, 5.0, 1.5),
+            torus(Vec3::Z, 0.5 * TOL, 3.0),
+        ];
+        for a in &surfaces {
+            for b in &surfaces {
+                let r = crate::surface_test_support::region(a, b);
+                let lying = a
+                    .lies_on(b, r.space, || [r.uv_a, r.uv_b], TOL)
+                    .expect("analytic pairs are decided in closed form");
+                match a.coincidence(b, TOL, || r.space.diagonal()) {
+                    Coincidence::Same => {
+                        assert!(lying.is_some(), "{a:?} and {b:?} are one, but do not lie on each other")
+                    }
+                    Coincidence::Apart => assert!(lying.is_none(), "{a:?} and {b:?} are apart, but lie on each other"),
+                    Coincidence::Undecided => panic!("{a:?} and {b:?}: every pair of these kinds is decided"),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn surfaces_without_a_closed_form_for_lying_on_each_other_are_not_traced() {
         // Two cylinders of different radii whose axes cross: only tracing would intersect them.
         let a = cylinder(Vec3::ZERO, 2.0);
