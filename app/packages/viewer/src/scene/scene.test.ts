@@ -427,6 +427,17 @@ describe('Scene', () => {
     expect(scene.lookOf(10)).toBe(gold);
   });
 
+  it('holds the marks of the analyses and reaches over them in depth', () => {
+    const scene = new Scene();
+    expect(scene.marks).toBeNull();
+    scene.setAnalysisMarks({ lines: [], points: [{ point: [100, 0, 0], style: { color: [0, 0, 0, 1], width: 2 } }] });
+    expect(scene.marks?.layers).toHaveLength(1);
+    expect(scene.sceneBounds()?.max[0]).toBe(100);
+    scene.setAnalysisMarks(null);
+    expect(scene.marks).toBeNull();
+    expect(scene.sceneBounds()).toBeNull();
+  });
+
   it('keeps one view per kind and shows the active one', () => {
     const scene = new Scene();
     scene.setModelViews(

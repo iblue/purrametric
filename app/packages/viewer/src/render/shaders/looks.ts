@@ -2,13 +2,7 @@
 // patterns (grain, brushing, the layers of prints, carbon weave, milling, turning, marble, wood) and the glints of
 // metallic flakes. Each pattern is compiled only into the variants of the shading whose looks need it (see
 // `LookFeature`): a pattern's function is guarded by the define of its feature.
-import type { LookFeature } from '../looks';
 import { LOOK_TEXELS, PATTERN_NUMBERS } from '../looks';
-
-/** The define that compiles a feature into a variant of the shading. */
-export function featureDefine(feature: LookFeature): string {
-  return `LOOK_${feature.toUpperCase()}`;
-}
 
 /** The defines of a variant key (see `featureKey`), one line each, to follow the version line of a shader. */
 export function featureDefines(key: string): string {

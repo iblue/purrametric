@@ -23,8 +23,6 @@ export const UNIT_SCENE = 8;
 export const UNIT_NEAR_GLASS = 9;
 /** The depth of the nearest back face of glass. */
 export const UNIT_BACK_GLASS = 10;
-/** The values of a face analysis per corner (the principal curvatures). */
-export const UNIT_ANALYSIS = 11;
 
 /**
  * Unbinds textures from their units and leaves unit 0 active.

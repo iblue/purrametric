@@ -363,7 +363,10 @@ export class FaceShading {
     return this.studio.textures();
   }
 
-  /** The variant of the physically based shading for looks with the features of `key`; none while compiled. */
+  /**
+   * The variant of the physically based shading for looks with the features of `key`, requested now if it was not;
+   * none while it is being compiled.
+   */
   exactSurface(key: string): Program<SurfaceUniforms> | null {
     return this.surfaces.variant(key);
   }

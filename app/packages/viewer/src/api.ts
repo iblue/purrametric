@@ -477,7 +477,8 @@ export interface Viewer {
    * `size` > 0.
    *
    * # Errors
-   * The promise is rejected when the viewer is disposed before the swatch is rendered.
+   * Throws `ViewerBug` for another size. The promise is rejected when the viewer is disposed before the swatch is
+   * rendered.
    *
    * # Cost
    * Per swatch one offscreen draw of a sphere at twice the size (four with glass), a read of its pixels and a PNG.

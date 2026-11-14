@@ -28,7 +28,15 @@ import { drawsTriangleSides, Renderer } from './renderer';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
-import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
+import {
+  DEPTH_FRAGMENT,
+  GLASS_DEPTH_FRAGMENT,
+  PLAIN_FRAGMENT,
+  SURFACE_FRAGMENT,
+  surfaceFragment,
+} from './shaders/surface';
+import { transmits } from './face-shading';
+import { LookTable } from './looks';
 import { CornerValueBuffer, FloatTableTexture, VertexBuffer } from './gpu-buffers';
 import { CORNER_VALUES } from '../scene/corner-values';
 import { MarkBuffers } from './mark-buffers';
@@ -313,5 +321,28 @@ describe('CornerValueBuffer', () => {
     expect(() => {
       values.upload(new Float32Array(4), 3);
     }).toThrow(ViewerBug);
+  });
+});
+
+describe('glass', () => {
+  it('needs its own pass only in variants with transmission', () => {
+    expect(transmits('anisotropy,transmission')).toBe(true);
+    expect(transmits('anisotropy')).toBe(false);
+    expect(transmits('')).toBe(false);
+  });
+
+  it('is drawn over a copy of the opaque image once the variant with transmission is ready', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = { ...cubeFrame(fake.gl), looks: new LookTable([{ material: 'glass' }]) };
+    for (let i = 0; i < 3; i++) {
+      renderer.draw(frame);
+    }
+    fake.calls.length = 0;
+    fake.used.length = 0;
+    renderer.draw(frame);
+    expect(fake.used).toContain(surfaceFragment('transmission'));
+    expect(fake.used).toContain(GLASS_DEPTH_FRAGMENT);
+    expect(fake.calls).toContain('copyTexSubImage2D');
   });
 });

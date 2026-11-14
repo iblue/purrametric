@@ -278,6 +278,7 @@ class ViewerImpl implements Viewer {
   }
 
   lookSwatch(look: Look, size: number): Promise<string> {
+    check(Number.isFinite(size) && size > 0, `a swatch of ${size} CSS pixels`);
     const swatch = this.renderer.lookSwatch(look, Math.max(1, Math.round(size * this.pixelRatio)));
     this.requestRender();
     return swatch;

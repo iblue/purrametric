@@ -1,10 +1,11 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
-// view's faces, its shaded faces, the base planes, its regions, the ghost of an unapplied change, the sides of its
-// triangles, its edges, the debug values, and the sketch curves on top. The faces of cosmetic threads, shaded and in
-// the ghost, show the relief of the thread (see the thread relief of the shaders). The display style decides about
-// faces and edges: shaded with edges draws both, shaded with edges and triangles also the sides of the triangles under
-// the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and occlusion) and every edge
-// over everything, emphasized ones on top.
+// view's faces, its faces shaded in their looks (or coloured by an analysis), the base planes, its regions, the ghost
+// of an unapplied change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the
+// sketch curves on top; then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in
+// every pass. The faces of cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread
+// relief of the shaders). The display style decides about faces and edges: shaded with edges draws both, shaded with
+// edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a wireframe
+// no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
@@ -265,15 +266,13 @@ export class Renderer {
   ) {
     const programs = new ProgramCache(gl);
     this.programs = programs;
-    // The background first, then the faces' plain shading: the order in which the browser compiles them.
+    // In the order the browser compiles them: the short programs first (the background, the lines, the flat fills,
+    // the ghost, the plain shading of the faces), then the long ones (the physically based shading and the studio).
     this.background = programs.request({
       vertex: FULLSCREEN_VERTEX,
       fragment: BACKGROUND_FRAGMENT,
       uniforms: ['uTop', 'uBottom', 'uHeight'],
     });
-    this.faces = new FaceShading(gl, programs);
-    this.analysis = new FaceAnalysisShading(gl, programs);
-    this.swatches = new Swatches(gl, this.faces, encode);
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
     this.flat = programs.request({
       vertex: FLAT_VERTEX,
@@ -299,6 +298,9 @@ export class Renderer {
         'uSection',
       ],
     });
+    this.faces = new FaceShading(gl, programs);
+    this.analysis = new FaceAnalysisShading(gl, programs);
+    this.swatches = new Swatches(gl, this.faces, encode);
   }
 
   /**
