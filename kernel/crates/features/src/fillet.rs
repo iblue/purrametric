@@ -210,12 +210,23 @@ impl FilletFeature {
     ///    their names, so that the order of the chains does not depend on IDs.
     /// 5. **Per body** one blend, a chain per edge with its radius; edges taken along that cannot be rounded (smooth,
     ///    open, slit) are passed over. The overflow of the blend is the policy of [`FilletFeature::overflow`]
-    ///    ([`Overflow::policy`]); keeping the edges is a wish, and a blend that fails with them is built again by
-    ///    convexity. Measured on the library, whose programs ask to keep the edges: 5 of 10,000 parts build what their
-    ///    references hold only so (the ball cannot roll along an edge of the same convexity there, or the sheet with
-    ///    it cannot be sewn), and keeping the edges costs nothing where it builds. A face of the blend is named `Blend` after its edge, a corner `Corner` after its
-    ///    vertex, both with the names in the world before the blend. Then the new faces are merged with their
-    ///    neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
+    ///    ([`Overflow::policy`]), on the older rounds as they are. Where that fails, the other arrangements in turn,
+    ///    each only where the failure says it can change the outcome ([`BlendFailure`]):
+    ///    - where the edges are kept ([`Overflow::KeepEdge`], [`Overflow::KeepEdgeOrFallback`]) and the ball rolled on
+    ///      onto an older round of the opposite convexity, that smooth edge kept as well;
+    ///    - for [`Overflow::KeepEdgeOrFallback`], whose kept edges are a wish, the blend by convexity, and where the
+    ///      sewing of the first blend and of that one found no closed faces, the notch ([`Overflow::KeepSurface`]);
+    ///      [`Overflow::KeepEdge`] does not fall back. Measured on the library, whose programs ask to keep the edges:
+    ///      5 of 10,000 parts build what their references hold only so (the ball cannot roll along an edge of the
+    ///      same convexity there, or the sheet with it cannot be sewn), and keeping the edges costs nothing where it
+    ///      builds;
+    ///    - last, where the failure may come from an older round in the way, the blend with that round rebuilt
+    ///      around the new one ([`OlderRounds::Rebuild`]).
+    ///
+    ///    A failure of all of them is reported as that of the blend by convexity for [`Overflow::KeepEdgeOrFallback`],
+    ///    as that of the first blend otherwise. A face of the blend is named `Blend` after its edge, a corner `Corner`
+    ///    after its vertex, both with the names in the world before the blend. Then the new faces are merged with
+    ///    their neighbours on one surface ([`Regeneration::merge_blended`]), e.g. the two halves of a full round.
     /// 6. **Effect:** no face from all blends together is an error.
     ///
     /// # Errors
@@ -267,19 +278,21 @@ impl FilletFeature {
                 })
                 .collect();
             let name = |world: &World, cell: BlendCell| cell_name(&feature, world, cell);
-            // Keeping every edge is a wish: a blend the sheet cannot build with them overflows by convexity, the
-            // defaults of the blend, and where the ball cannot roll along an edge of the opposite convexity either, it
-            // runs on along its support and the face behind that edge grows up to it: the round of a block past the
-            // foot of a round boss on its side, which grows down to the round. The copy of the world costs nothing, its
-            // arenas are shared until written. A failure of all of them is reported as that by convexity, the defaults.
+            // For `KeepEdgeOrFallback` keeping every edge is a wish: a blend the sheet cannot build with them
+            // overflows by convexity, the defaults of the blend, and where the ball cannot roll along an edge of the
+            // opposite convexity either, it runs on along its support and the face behind that edge grows up to it:
+            // the round of a block past the foot of a round boss on its side, which grows down to the round. The copy
+            // of the world costs nothing, its arenas are shared until written. A failure of all of them is reported as
+            // that by convexity, the defaults. `KeepEdge` falls back to none of them.
             //
-            // Decision: the face grows only where the sewing of both tries found no closed faces, a statement about the
-            // edges kept. Any other failure ends the tries: an intersection that did not converge says nothing about
-            // the shape, so the ball may well roll along that edge, and the grown face would then be a different body,
-            // not the same one built another way: the rim of a washer on a disc whose wall is lower than the radius
-            // rolls along the foot of the wall, and growing the disc moves the foot by 0.05. A blend that consumes the
-            // body is an answer of its own. Rejected: trying every policy on every failure, which replaces a failure by
-            // a wrong body.
+            // Decision: the face grows only where the sewing of the first try and of the try by convexity found no
+            // closed faces, a statement about the edges kept; the try that keeps the rim of an older round as well
+            // keeps more edges and is not asked. Any other failure ends the tries: an intersection that did not
+            // converge says nothing about the shape, so the ball may well roll along that edge, and the grown face
+            // would then be a different body, not the same one built another way: the rim of a washer on a disc whose
+            // wall is lower than the radius rolls along the foot of the wall, and growing the disc moves the foot by
+            // 0.05. A blend that consumes the body is an answer of its own. Rejected: trying every policy on every
+            // failure, which replaces a failure by a wrong body.
             //
             // Decision: an older round is rebuilt around the new one only after all of this failed (the option
             // `older_rounds`): where any overflow closes the body with the rounds as they are, that is the result,

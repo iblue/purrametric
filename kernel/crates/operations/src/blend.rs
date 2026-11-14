@@ -18,10 +18,10 @@
 //! faces of the first as ordinary faces with smooth edges. The first round splits edges of the second and removes
 //! their parts in its strips; the second round builds its chains anew from the surviving pieces, which [`Lineage`]
 //! maps back to the edges of the call, and propagates them over the tangential edges the first round created (the
-//! arc in which the floor caps a convex round at the foot of a web). A single round that fails may be run again in
-//! rounds of its own: chains of different convexity, or a chain on a surface it shares with another ([`run_rounds`]).
-//! Where it still fails on an older round in the way of its ball, that round is taken out and built again after the new
-//! one, as one more round ([`reblend`]).
+//! arc in which the floor caps a convex round at the foot of a web). A single round whose sewing finds no closed faces
+//! may be run again in rounds of its own: chains of different convexity, or a chain on a surface it shares with another
+//! ([`plain_blend`]). Where it still fails on an older round in the way of its ball, that round is taken out and built
+//! again after the new one, as one more round ([`reblend`]).
 //!
 //! The body keeps its ID and name. A failure is found after parts of the body were written, on the working copy of
 //! the feature, which the failed feature discards.
@@ -664,9 +664,10 @@ fn blend_rounds(
         // Decision: chains of different convexity that neither share a vertex nor overlap in their strips go in one
         // round; their sheets may still meet where the wedge of one holds an edge of the other: the frame of a wall
         // thinner than the radius, whose outer round reaches beyond the corner of the cavity, which the inner round
-        // fills. Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given
-        // order first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing
-        // for the rare case. The clone of a world is O(1), and only a failure pays for the second try.
+        // fills. Where the sewing of that round finds no closed faces (`BlendError::is_unsewn`), the two rounds decide
+        // as they do for a corner of mixed convexity, the given order first ([`plain_blend`]); any other failure
+        // stands. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing for
+        // the rare case. The clone of a world is O(1), and only a failure pays for the second try.
         let error = match plain_blend(
             world,
             body,
@@ -1067,9 +1068,11 @@ fn phase_b(
 /// Phase C of a round.
 ///
 /// Decision: a sheet traced only after a retry fails with what made the retry necessary, whatever its sewing says,
-/// since that names the cause. The retries by arrangement (`BlendError::is_unsewn`) then do not run. Measured on the
-/// library with the failure of the sewing passed on: no part changes its outcome, five change only their error, and 16
-/// part tests get slower. Rejected: keeping both errors, one to report and one to decide by, which nothing asks for yet.
+/// since that names the cause. The retries by arrangement (`BlendError::is_unsewn`) then do not run. Measured with the
+/// failure of the sewing passed on: of 10,000 parts of the library none changes its outcome and ten change only their
+/// error; of the 518 part tests and 76 bug reports, where the rule acts in six, three tests and one report change only
+/// their error and one test runs one more arrangement of its blend. Rejected: keeping both errors, one to report and
+/// one to decide by, which nothing asks for yet.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
         stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))
