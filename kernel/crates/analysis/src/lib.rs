@@ -24,6 +24,7 @@ mod inquiry;
 mod mass;
 mod mesh;
 mod parallel;
+mod surface_curvature;
 mod tessellate;
 mod traced;
 
@@ -37,10 +38,16 @@ pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
+pub use surface_curvature::{
+    CURVATURE_FLAT, CURVATURE_PERCENTILES, CURVATURE_POLE_ATTEMPTS, CURVATURE_POLE_STEP, CurvatureRanges,
+    PointCurvature, RADIUS_RANGE_OF_ONE_RADIUS, RADIUS_RANGE_WITHOUT_CURVATURE,
+};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 
+use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
-use pm_numerics::{Box3, SolveError, Transform, Vec3};
+use pm_geometry::{CombTooth, ParameterAxis};
+use pm_numerics::{Box3, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
 
@@ -81,6 +88,55 @@ pub trait AnalysisFaceRef {
     /// The triangulation of the face and the quadrature over its triangles and sides, as for one face of
     /// [`AnalysisBodyRef::area`].
     fn area(self) -> Result<f64, SolveError>;
+
+    /// The principal curvatures of the face at (u, v) with their directions, signed for the face: positive where it
+    /// bulges out of its material (a sphere seen from outside +1/r). Where the surface has no curvature at (u, v) (a
+    /// pole), that of a point moved towards the middle of the range of the face by [`CURVATURE_POLE_STEP`] of the way,
+    /// tenfold further up to [`CURVATURE_POLE_ATTEMPTS`] times; none if every such point is singular too.
+    ///
+    /// # Preconditions
+    /// `uv` lies in the domain of the surface.
+    ///
+    /// # Cost
+    /// One evaluation of the second derivatives, one more per step off a pole.
+    fn curvature_at(self, uv: Vec2) -> Option<PointCurvature>;
+
+    /// The principal curvatures (k1, k2) of the face at every point of `mesh`, in the order of its points, as
+    /// [`AnalysisFaceRef::curvature_at`] gives them at their (u, v); a point without curvature counts as flat (0, 0).
+    ///
+    /// # Preconditions
+    /// `mesh` is a mesh of this face.
+    ///
+    /// # Cost
+    /// One evaluation of the second derivatives per point.
+    fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]>;
+
+    /// The curvature combs of the parameter lines of the face: per axis in `axes` (a u line runs along u at a fixed
+    /// v) `lines` lines spread evenly over the range of the face across them, at the middles of `lines` equal strips;
+    /// of each line the pieces inside the face (between the places where it meets the boundary), each combed by
+    /// [`pm_geometry::Curve::comb`] as the curve on the surface, with its share of `density` teeth by its length in
+    /// the parameter.
+    ///
+    /// # Parameters
+    /// - `axes`: the directions of the lines.
+    /// - `lines`: the number of lines per direction, at least 1.
+    /// - `density`: the teeth per line, at least 1.
+    ///
+    /// # Returns
+    /// The runs of teeth of all pieces, in the order of the axes, the lines and the pieces along them.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] if the crossings of a line with the boundary cannot be found.
+    ///
+    /// # Cost
+    /// Per line its crossings with the boundary ([`FaceAlgorithmsFaceRef::crossings`]) and a classification per piece;
+    /// per tooth one evaluation of the curve on the surface with second derivatives.
+    fn isoline_combs(
+        self,
+        axes: &[ParameterAxis],
+        lines: usize,
+        density: usize,
+    ) -> Result<Vec<Vec<CombTooth>>, IntersectionError>;
 }
 
 /// The extension of [`EdgeRef`].
@@ -131,6 +187,16 @@ pub trait AnalysisEdgeRef {
     /// # Cost
     /// Two normals per probe.
     fn joins_near_smoothly(self) -> bool;
+
+    /// The curvature comb of the curve of the edge over its range ([`pm_geometry::Curve::comb`]): about `density`
+    /// teeth, one run per span.
+    ///
+    /// # Preconditions
+    /// `density` ≥ 1; the range of the edge is not empty.
+    ///
+    /// # Cost
+    /// As [`pm_geometry::Curve::comb`].
+    fn comb(self, density: usize) -> Vec<Vec<CombTooth>>;
 }
 
 /// The extension of [`VertexRef`].
@@ -435,6 +501,23 @@ impl AnalysisFaceRef for FaceRef<'_> {
     fn area(self) -> Result<f64, SolveError> {
         mass::single_face_area(self)
     }
+
+    fn curvature_at(self, uv: Vec2) -> Option<PointCurvature> {
+        surface_curvature::curvature_at(self, uv)
+    }
+
+    fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]> {
+        surface_curvature::mesh_curvatures(self, mesh)
+    }
+
+    fn isoline_combs(
+        self,
+        axes: &[ParameterAxis],
+        lines: usize,
+        density: usize,
+    ) -> Result<Vec<Vec<CombTooth>>, IntersectionError> {
+        surface_curvature::isoline_combs(self, axes, lines, density)
+    }
 }
 
 impl AnalysisEdgeRef for EdgeRef<'_> {
@@ -464,6 +547,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn joins_near_smoothly(self) -> bool {
         continuity::joins_near_smoothly(self)
+    }
+
+    fn comb(self, density: usize) -> Vec<Vec<CombTooth>> {
+        self.curve().comb(self.t0(), self.t1(), density)
     }
 }
 
@@ -548,5 +635,7 @@ pub mod prelude {
 mod continuity_tests;
 #[cfg(test)]
 mod distance_tests;
+#[cfg(test)]
+mod surface_curvature_tests;
 #[cfg(test)]
 mod tests;

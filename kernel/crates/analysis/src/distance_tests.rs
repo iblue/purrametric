@@ -20,7 +20,7 @@ fn frame(origin: Vec3) -> Frame {
 }
 
 /// A square of side `s` from `(x0, y0)` in the plane z = `z`, a sheet of its own, facing up.
-fn square(world: &mut World, x0: f64, y0: f64, z: f64, s: f64, n: u32) -> FaceId {
+pub(crate) fn square(world: &mut World, x0: f64, y0: f64, z: f64, s: f64, n: u32) -> FaceId {
     let body = world.add_body(BodyKind::Sheet, name(n));
     let shell = world.add_shell(body);
     let corners = [
@@ -61,7 +61,7 @@ fn square(world: &mut World, x0: f64, y0: f64, z: f64, s: f64, n: u32) -> FaceId
 }
 
 /// A whole sphere of `radius` about `centre`, one face without loops.
-fn sphere(world: &mut World, centre: Vec3, radius: f64) -> FaceId {
+pub(crate) fn sphere(world: &mut World, centre: Vec3, radius: f64) -> FaceId {
     let body = world.add_body(BodyKind::Solid, name(50));
     let shell = world.add_shell(body);
     let surface = Surface::Sphere(Sphere::new(frame(centre), radius));
@@ -69,7 +69,7 @@ fn sphere(world: &mut World, centre: Vec3, radius: f64) -> FaceId {
 }
 
 /// The mantle of a cylinder of `radius` about the z axis from z = 0 to z = `height`, between two rings.
-fn mantle(world: &mut World, radius: f64, height: f64) -> FaceId {
+pub(crate) fn mantle(world: &mut World, radius: f64, height: f64) -> FaceId {
     let body = world.add_body(BodyKind::Sheet, name(60));
     let shell = world.add_shell(body);
     let ring = |world: &mut World, z: f64| {
