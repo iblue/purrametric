@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 5,
     "name": "Fillet 2",
-    "error": "Operation.Blend.Unclosed"
+    "error": "Operation.Blend.Unsupported.RunOut"
   },
   "hash": "9e196321677f51ce",
   "bodies": [
@@ -178,22 +178,20 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 280,
-        "Classifications": 1102,
-        "CurveEvaluations": 132875,
-        "CurveSurfaceIntersections": 1354,
-        "Fits": 5,
-        "IsolationParts": 24369,
-        "LeafCopies": 563,
-        "MarchingSteps": 8832,
-        "NewtonSolves": 39190,
-        "NewtonSteps": 29569,
-        "NotConverged": 30,
-        "Projections": 11803,
-        "RootSteps": 8934,
-        "SubdivisionPairs": 372,
-        "SurfaceEvaluations": 352709,
-        "SurfaceIntersections": 216
+        "BlendSections": 1889,
+        "Classifications": 684,
+        "CurveEvaluations": 143825,
+        "CurveSurfaceIntersections": 154,
+        "Fits": 25,
+        "IsolationParts": 3453,
+        "LeafCopies": 183,
+        "NewtonSolves": 2526,
+        "NewtonSteps": 9863,
+        "NotConverged": 651,
+        "Projections": 2301,
+        "RootSteps": 105,
+        "SurfaceEvaluations": 255954,
+        "SurfaceIntersections": 44
       }
     }
   ]

@@ -1,0 +1,8 @@
+description = "Bug report 2026-11-11-010626: a swept and mirrored part with chamfers, thirteen edges rounded with r = 2 (Fillet 10), then one concave edge with r = 1 (Fillet 11). At one end of its chain edge 606, between two convex rounds of r = 2, continues it tangentially, but its opening falls from 1.76 to almost 0 at its far end: phase A leaves it out of the chain (a run-out). Beyond that end the contact curves cross smooth edges onto those rounds, which bend away from the ball in the air and touch the sheet in one point only; taken as caps, they had no path in their rims (Operation.Blend.Unclosed). They cap nothing now, and the end fails with the reason why the chain does not go on. Expected: the failure, until run-outs are supported."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
+
+[fails]
+feature = "Fillet 11"
+error = "Operation.Blend.Unsupported.RunOut"

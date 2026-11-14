@@ -32,7 +32,8 @@
 //! stays on the support, with a corner on the edge it touches. A contact curve that crosses a smooth edge, on the edge
 //! or beyond the end of the chain, changes the support of its piece there ([`change_supports`]), and so does one that
 //! crosses the loop of its support in a vertex whose edges on its way are smooth ([`through_vertex`]); beyond the end
-//! of the chain not into a face at its vertex, which caps the blend instead ([`caps_beyond_end`]). An extension split
+//! of the chain not into a face at its vertex that the extension meets, which caps the blend instead
+//! ([`caps_beyond_end`]). An extension split
 //! into parts so is ended per side on the first part, from the end of the chain outwards, that ends its contact curve
 //! ([`Builder::ends_of_extensions`]), and the continuation of the edge at the vertex that caps it there follows a
 //! smooth edge onto the support of that part ([`Across`]). At a joint the support
@@ -69,7 +70,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
     Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
     floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds,
-    same_parameter, smaller_exact, smallest_exact,
+    same_parameter, smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -5139,7 +5140,7 @@ fn changes(
             else {
                 continue;
             };
-            if caps_beyond_end(world, piece, crossing, beyond) {
+            if caps_beyond_end(world, piece, side, crossing, (t, lane_t), (beyond, uv_beyond))? {
                 // The face beyond caps the blend: the contact curve leaves its support there, which the segments
                 // resolve as a cap.
                 continue;
@@ -5317,12 +5318,13 @@ fn smooth_beyond(
     }
 }
 
-/// Whether the face `beyond` that a contact curve of `piece` enters across smooth edges at `crossing`
-/// ([`smooth_beyond`]) caps the blend there instead of becoming its support: the crossing lies at an end of the edge or
-/// wholly beyond it, so that the piece beyond it would lie in the extension beyond the end of the chain, and `beyond`
-/// is a face at the vertex where the chain ends that is no support of the piece. The contact curve then leaves its
-/// support there as across a sharp edge at the end of the chain (B2), and the face beyond is cut against the sheet in
-/// phase C like every face that caps it.
+/// Whether the face `beyond` that the contact curve on `side` of `piece` enters across smooth edges at `crossing`
+/// ([`smooth_beyond`]), at the parameter `t` of the contact curve and `lane_t` of the edge it crosses, caps the blend
+/// there instead of becoming its support: the crossing lies at an end of the edge or wholly beyond it, so that the
+/// piece beyond it would lie in the extension beyond the end of the chain; `beyond` is a face at the vertex where the
+/// chain ends that is no support of the piece; and the extension of the blend meets it ([`meets_the_extension`]). The
+/// contact curve then leaves its support there as across a sharp edge at the end of the chain (B2), and the face beyond
+/// is cut against the sheet in phase C like every face that caps it.
 ///
 /// Why: beyond the end of the chain the sheet is only an extension, and the faces at the vertex other than the
 /// supports cap it (B4): the cut of a cap ends on each contact curve where that curve leaves its support across an
@@ -5348,9 +5350,82 @@ fn smooth_beyond(
 /// before the changes that decide the pieces it cuts; and the change kept, with the piece beyond it found to lie
 /// beyond the cap afterwards, a second answer to where the sheet ends.
 ///
+/// Decision: a face that the extension does not meet caps nothing, whatever it touches: the contact curve changes
+/// its support onto it as before the end, and where nothing else caps the end there, the end fails with the reason
+/// why the chain does not go on ([`Chain::refused`]). Across the edge of the crossing the faces are tangent along the
+/// edge and share its curvature along it, so they differ only in their curvatures across it: where the face beyond
+/// bends towards the ball more than the support there, the cut of the sheet with it runs through the crossing into
+/// the extension, at any angle of the crossing; where it bends away, the sheet touches it in that one point. Through a vertex the faces meet only there, and they are compared along the
+/// continuation of the contact curve, which the extension follows. The round of r = 5 along the rim of a plate
+/// (bug report 2026-11-13-164835): beyond its end the contact curve on the plate crosses the smooth edge to the concave
+/// round of r = 19 at the foot of a wall that continues the rim tangentially; that round bends away from the ball in
+/// the material, the sheet touches it in one point (C2: an isolated touch, no branch), and taken as a cap the round
+/// had no path in its rim (`Unclosed`). The chain ends there because its tangent continuation along the foot of the
+/// wall runs out and folds ([`BlendUnsupported::RunOut`]), which now names the failure; the same for the concave
+/// round of r = 1 beside convex rounds of r = 2 (bug report 2026-11-11-010626). Rejected: the cut of phase C as the
+/// test, which would decide the end of the sheet after the changes of support that depend on it; a test by the
+/// convexity of the face beyond alone, which the curvature of the support decides as much (a plane beyond a convex
+/// round of the mouth of a bowl bends towards the ball of the concave round of the cap edge and caps it).
+///
+/// # Errors
+/// [`BlendUnsupported::Vertex`] at the vertex where the chain ends, where the curvature of the support or of the face
+/// beyond is not defined at the crossing (at a pole of a surface): the end is not decided.
+///
+/// # Cost
+/// The edges at the vertex and their lanes; at a face beyond at the vertex the second derivatives of both surfaces.
+fn caps_beyond_end(
+    world: &World,
+    piece: &TracedPiece,
+    side: usize,
+    crossing: &Crossing,
+    (t, lane_t): (f64, f64),
+    (beyond, uv_beyond): (FaceId, Vec2),
+) -> Result<bool, BlendError> {
+    let Some((v, k)) = end_beyond(world, piece, crossing, beyond) else {
+        return Ok(false);
+    };
+    let support = world.face(piece.supports[side]);
+    let contact = piece.contact(side);
+    // The extension beyond the crossing, up to where the sheet ends beyond the end of the chain.
+    let far = if k == 0 { piece.range.0 } else { piece.range.1 };
+    let reach = contact.curve.eval(t).dist(contact.curve.eval(far));
+    let (at_support, direction, join_tol) = match &crossing.lanes[..] {
+        [span] => {
+            let lane = support.lane_at(span.lane);
+            (lane.pcurve().eval(lane_t), lane.inward(lane_t), lane.edge().tolerance())
+        }
+        _ => {
+            let at = crossing
+                .lanes
+                .iter()
+                .find_map(|span| vertex_at(support.lane_at(span.lane).edge(), span.lane_t0))
+                .expect("a crossing in several lanes that enters a face beyond lies in a vertex (`through_vertex`)");
+            (
+                contact.on_support.eval(t),
+                contact.curve.derivative(t),
+                world.vertex(at).tolerance(),
+            )
+        }
+    };
+    meets_the_extension(
+        world,
+        piece.convex,
+        [(piece.supports[side], at_support), (beyond, uv_beyond)],
+        direction,
+        reach,
+        join_tol + contact.tolerance(),
+    )
+    .ok_or(BlendError::Unsupported(BlendUnsupported::Vertex(v)))
+}
+
+/// The vertex where the chain of `piece` ends, with the end of the blended edge there (0 at t0, 1 at t1), if a crossing
+/// `crossing` of a contact curve into the face `beyond` lies at that end of the blended edge or wholly beyond it and
+/// `beyond` is a face at that vertex that is no support of the piece: the places [`caps_beyond_end`] asks whether the
+/// face beyond caps the blend.
+///
 /// # Cost
 /// The edges at the vertex and their lanes.
-fn caps_beyond_end(world: &World, piece: &TracedPiece, crossing: &Crossing, beyond: FaceId) -> bool {
+fn end_beyond(world: &World, piece: &TracedPiece, crossing: &Crossing, beyond: FaceId) -> Option<(VertexId, usize)> {
     let e = world.edge(piece.edge);
     // Three values with the parameter resolution (`same_parameter`): before or after the end of the edge, or at it,
     // which counts as beyond, since the piece beyond a crossing there lies wholly in the extension.
@@ -5362,17 +5437,57 @@ fn caps_beyond_end(world: &World, piece: &TracedPiece, crossing: &Crossing, beyo
         Comparison::Within | Comparison::Greater => true,
         Comparison::Less => false,
     };
-    let vertex = if before(crossing.t1) {
-        e.start()
+    let (vertex, k) = if before(crossing.t1) {
+        (e.start(), 0)
     } else if after(crossing.t0) {
-        e.end()
+        (e.end(), 1)
     } else {
-        None
+        (None, 0)
     };
-    let Some(v) = vertex else {
-        return false;
-    };
-    !piece.supports.contains(&beyond) && v.edges().any(|x| x.lane_in(beyond).is_some())
+    let v = vertex?;
+    (!piece.supports.contains(&beyond) && v.edges().any(|x| x.lane_in(beyond).is_some())).then(|| (v.id(), k))
+}
+
+/// Whether the extension of a blend beyond the end of its chain meets a face that its support joins smoothly, at a
+/// place where both are tangent (`at`: the support and the face beyond, each with the parameters of that place): the
+/// face beyond does not bend away from the ball against the support in `direction` by more than the tolerance `tol`
+/// within the length `reach` of the extension beyond the place ([`touch_zone`]); bent towards the ball, it cuts the
+/// extension, and within the zone of the touch it runs along it. `convex`: the ball lies in the material, against the
+/// normals of the faces; otherwise in the air, along them. Empty where a curvature is not defined (at a pole).
+///
+/// Decision: within the zone of the touch the face beyond stays within the tolerance of the continuation of the
+/// support over the whole extension, and it meets the extension along the contact curve: it caps the blend as it did
+/// before the bend was asked, and phase C resolves the touch (a face of the plane of the support beside it, which a
+/// union leaves apart without marking the edge between them smooth). Only a face that bends away from the ball beyond
+/// the tolerance touches the sheet in a point. Rejected: the width of the strip as the length, which the cut need not
+/// cross within the tolerance: a round of r = 0.005 along the top of a block ends where the cylinder of r = 3 of a
+/// corner joins its front, which departs from the plane of the front by 8e-6 across the strip, below the tolerance,
+/// but caps the extension of 0.17 that the edge of the corner asks for.
+///
+/// # Cost
+/// The second derivatives of both surfaces at the place.
+fn meets_the_extension(
+    world: &World,
+    convex: bool,
+    at: [(FaceId, Vec2); 2],
+    direction: Vec3,
+    reach: f64,
+    tol: f64,
+) -> Option<bool> {
+    let [support, beyond] = at.map(|(face, uv)| world.face(face).normal_curvature_in(uv, direction));
+    let (support, beyond) = (support?, beyond?);
+    let towards = if convex { support - beyond } else { beyond - support };
+    Some(match touch_zone(reach, towards, tol) {
+        // A length is not negative: none lies before the zone.
+        Comparison::Less | Comparison::Within => true,
+        Comparison::Greater => {
+            compare_exact(
+                towards,
+                0.0,
+                "a difference of curvatures beyond the zone of the touch, which is not zero there",
+            ) == Ordering::Greater
+        }
+    })
 }
 
 /// How far beyond a vertex of its support a contact curve is followed to find the face its continuation enters
@@ -6987,8 +7102,10 @@ impl<'w> Builder<'w> {
             let crossed = self.crossed_edge(support, contact, crossing, piece.width);
             let caps = || {
                 let lane_t = crossing.lanes[0].lane_t0;
-                smooth_beyond(self.world, support, contact, crossing, piece.width, lane_t)
-                    .is_some_and(|(beyond, _)| caps_beyond_end(self.world, piece, crossing, beyond))
+                match smooth_beyond(self.world, support, contact, crossing, piece.width, lane_t) {
+                    Some(beyond) => caps_beyond_end(self.world, piece, side, crossing, (crossing.t0, lane_t), beyond),
+                    None => Ok(false),
+                }
             };
             let along = compare_exact(
                 crossing.t1,
@@ -6997,7 +7114,7 @@ impl<'w> Builder<'w> {
             ) == Ordering::Greater;
             // A contact curve along an edge stops at it and changes no support: the strip fills its support up to the
             // edge (a tab rounded from both ends with half its length, the second round along the first).
-            if !along && crossed.is_smooth() && !caps() {
+            if !along && crossed.is_smooth() && !caps()? {
                 return Err(BlendError::Unsupported(BlendUnsupported::Support(
                     piece.edge,
                     crossed.id(),
@@ -10576,19 +10693,21 @@ mod tests {
     use super::{
         BlendError, BlendSurfaceError, BlendUnsupported, Builder, Change, Containment, Continuations, CornerOn,
         Corners, PieceEnd, PiecePlace, PieceRim, SheetCurveKind, Traced, TracedPiece, Tracing, beyond_vertex,
-        blend_of_edge, cap_reach, caps_beyond_end, change_place, cliff_support, crosses_chain_square, end_widths,
-        first_change, in_a_point, is_own_end, left_along_edge, on_edge_within, support_change, surface_failure, trace,
+        blend_of_edge, cap_reach, change_place, cliff_support, crosses_chain_square, end_beyond, end_widths,
+        first_change, in_a_point, is_own_end, left_along_edge, meets_the_extension, on_edge_within, support_change,
+        surface_failure, trace,
     };
     use crate::blend::BlendOptions;
     use crate::blend::definition::chains;
     use crate::blend::sheet::AcrossTheData;
     use crate::blend::stitch::merge_extension;
-    use crate::blend_tests::{CAP_EDGE_ROUND, rounded_block, rounded_mouth};
+    use crate::blend_tests::{CAP_EDGE_ROUND, MOUTH_ROUND, rounded_block, rounded_mouth};
     use crate::boolean_tests::{block, column, prism};
     use crate::{BLEND_EXTENSION_LIMIT, BlendChainSpec};
     use pm_face_algorithms::Transition;
     use pm_face_algorithms::prelude::*;
     use pm_geometric_algorithms::prelude::*;
+    use pm_oriented_geometry::prelude::*;
 
     /// The radius of the round of the edge of the cube.
     const RADIUS: f64 = 2.0;
@@ -11583,11 +11702,12 @@ mod tests {
     const SQUARE_RING_ROUND: f64 = 0.1;
 
     #[test]
-    fn a_smooth_edge_crossed_at_or_beyond_the_end_into_a_face_at_its_vertex_caps_the_blend() {
+    fn a_smooth_edge_crossed_at_or_beyond_the_end_into_a_face_at_its_vertex_is_where_a_cap_may_end_the_blend() {
         // The piece of the cap edge of `rounded_mouth` on the flank and the round of the mouth: the contact curve on
         // the round crosses the smooth edge to the front, a face at the vertex where the chain ends. At the end of
-        // the chain or beyond it the front caps the blend; before the end, on the edge, the support changes there, the
-        // general case. A face away from the vertex (the back of the pocket) and a support are never caps.
+        // the chain or beyond it the front may cap the blend there (whether it does, its bend decides); before the
+        // end, on the edge, the support changes there, the general case. A face away from the vertex (the back of the
+        // pocket) and a support are never caps.
         let mut world = World::new();
         let (body, cap) = rounded_mouth(&mut world);
         let (chain, front) = cap_edge_chain(&world, body, cap);
@@ -11631,11 +11751,12 @@ mod tests {
             (e.t1(), (e.t1() - e.t0()) / 10.0)
         };
         let point = |t: f64| crossing_on_one_lane(t, t, Transition::Leaving);
-        assert!(caps_beyond_end(&world, &piece, &point(end + step), face_of_front));
-        assert!(caps_beyond_end(&world, &piece, &point(end), face_of_front));
-        assert!(!caps_beyond_end(&world, &piece, &point(end - step), face_of_front));
-        assert!(!caps_beyond_end(&world, &piece, &point(end + step), back));
-        assert!(!caps_beyond_end(&world, &piece, &point(end + step), blend.faces[1]));
+        let at_front = Some((front, usize::from(step > 0.0)));
+        assert_eq!(end_beyond(&world, &piece, &point(end + step), face_of_front), at_front);
+        assert_eq!(end_beyond(&world, &piece, &point(end), face_of_front), at_front);
+        assert_eq!(end_beyond(&world, &piece, &point(end - step), face_of_front), None);
+        assert_eq!(end_beyond(&world, &piece, &point(end + step), back), None);
+        assert_eq!(end_beyond(&world, &piece, &point(end + step), blend.faces[1]), None);
         // A place along the boundary that begins before the end and reaches beyond it: no cap, the part on the edge
         // decides.
         let (lo, hi) = if step < 0.0 {
@@ -11644,7 +11765,54 @@ mod tests {
             (end - step, end + step)
         };
         let along = crossing_on_one_lane(lo, hi, Transition::Leaving);
-        assert!(!caps_beyond_end(&world, &piece, &along, face_of_front));
+        assert_eq!(end_beyond(&world, &piece, &along, face_of_front), None);
+    }
+
+    #[test]
+    fn a_face_beyond_a_smooth_join_meets_the_extension_where_it_bends_towards_the_ball() {
+        // The round of the mouth of `rounded_mouth`, a convex quarter cylinder of r = 2, joins the front x = 0 along
+        // the smooth line at z = 17. Across that line the front bends by 1/2 towards a ball in the air (of a concave
+        // blend standing on the round) and away from a ball in the material: it meets the extension of a concave blend
+        // and not that of a convex one, and the round beyond the front the other way round. Along the line both are
+        // straight, and over an extension shorter than the zone of the touch, √(2 · tol · 2), they part by less than
+        // the tolerance: either runs along an extension there and meets it.
+        let mut world = World::new();
+        let (body, _) = rounded_mouth(&mut world);
+        let on_line = |p: Vec3| p.x.abs() < 1e-9 && (p.z - 17.0).abs() < 1e-9;
+        let line = world
+            .body(body)
+            .edges()
+            .find(|e| e.is_smooth() && e.vertices().all(|v| on_line(v.point())))
+            .expect("the smooth line between the round of the mouth and the front");
+        let t = (line.t0() + line.t1()) / 2.0;
+        let lane_on = |round: bool| {
+            line.lanes()
+                .find(|l| matches!(l.face().surface(), Surface::Cylinder(_)) == round)
+                .expect("a lane in the round and one in the front")
+        };
+        let (round, front) = (lane_on(true), lane_on(false));
+        let on_round = (round.face().id(), round.pcurve().eval(t));
+        let on_front = (front.face().id(), front.pcurve().eval(t));
+        let across = round.inward(t);
+        let tol = line.tolerance();
+        let meets = |convex: bool, at: [(FaceId, Vec2); 2], direction: Vec3, reach: f64| {
+            meets_the_extension(&world, convex, at, direction, reach, tol).expect("no pole")
+        };
+        assert!(meets(false, [on_round, on_front], across, MOUTH_ROUND));
+        assert!(!meets(true, [on_round, on_front], across, MOUTH_ROUND));
+        assert!(!meets(false, [on_front, on_round], across, MOUTH_ROUND));
+        assert!(meets(true, [on_front, on_round], across, MOUTH_ROUND));
+        let along = line.curve().derivative(t);
+        let zone = pm_numerics::second_order_reach(1.0 / MOUTH_ROUND, tol);
+        for convex in [false, true] {
+            assert!(
+                meets(convex, [on_round, on_front], along, MOUTH_ROUND),
+                "both straight along the line"
+            );
+            for at in [[on_round, on_front], [on_front, on_round]] {
+                assert!(meets(convex, at, across, zone / 2.0), "within the zone of the touch");
+            }
+        }
     }
 
     /// An edge of the cut of the twisted square ring by a block across it at three quarters of its path: the data of

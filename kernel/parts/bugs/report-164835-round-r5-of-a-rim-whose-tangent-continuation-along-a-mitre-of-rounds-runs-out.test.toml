@@ -1,0 +1,8 @@
+description = "Bug report 2026-11-13-164835: two extrusions, four edges rounded with r = 19 (Fillet 1), then r = 21 and r = 10, then an edge with r = 5 (Fillet 4, a convex chain of five edges on a plane and a cylinder of r = 47.5). At one end of the chain edge 89 between two concave rounds of r = 19 continues it tangentially, but its opening falls from 0.36 to almost 0 at its far end and the band of r = 5 along it folds: phase A leaves it out of the chain (a run-out). Beyond that end the contact curves cross smooth edges onto rounds of r = 19, which bend away from the ball in the material and touch the sheet in one point only (an isolated touch, no cut); taken as caps, they had no path in their rims (Operation.Blend.Unclosed). They cap nothing now, and the end fails with the reason why the chain does not go on. Expected: the failure, until run-outs are supported."
+
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
+
+[fails]
+feature = "Fillet 4"
+error = "Operation.Blend.Unsupported.RunOut"
