@@ -1161,8 +1161,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.comb': 'Die Krümmung entlang Kanten, Skizzenkurven und Linien auf Flächen als Kamm zeigen.',
   'command.continuity': 'Stetigkeit',
   'tip.continuity': 'Prüfen, wie glatt die Flächen an ihren Kanten aneinanderstoßen, von G0 bis G3.',
-  'command.appearance': 'Aussehen',
-  'tip.appearance': 'Dem Teil, Features oder Flächen das Aussehen eines Materials geben.',
+  'command.appearance': 'Material und Licht',
+  'tip.appearance':
+    'Dem Teil, Features oder Flächen das Aussehen eines Materials geben und das Licht der Ansicht einstellen.',
   'evaluate.reverseDirection': 'Richtung umkehren',
   'evaluate.directionFromSelection': 'Aus der Auswahl übernehmen',
   'pm.factor': '×{factor}',
@@ -1372,7 +1373,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'section.right': 'Rechts',
   'command.materials': 'Material-Darstellung',
   'tip.materials': 'Die Flächen im Aussehen ihrer Materialien zeigen, oder schlicht.',
-  'command.lighting': 'Beleuchtung',
   'lighting.exposure': 'Helligkeit',
   'lighting.stops': '{stops} EV',
   'lighting.keyAzimuth': 'Licht von der Seite',
@@ -1382,4 +1382,5 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'lighting.shadows': 'Schatten',
   'lighting.ambientOcclusion': 'Umgebungsverdeckung',
   'lighting.reset': 'Beleuchtung zurücksetzen',
+  'appearance.light': 'Licht',
 };

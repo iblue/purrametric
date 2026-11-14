@@ -142,7 +142,7 @@ describe('continuity', () => {
 
 describe('appearance', () => {
   it('applies a look of the library to the part at once, as one edit', async () => {
-    const { viewer, transport } = await openTool('Appearance');
+    const { viewer, transport } = await openTool('Material and Light');
     fireEvent.click(screen.getByRole('tab', { name: 'Metal' }));
     fireEvent.click(screen.getByRole('button', { name: /Gold, matte/ }));
     await waitFor(() =>
@@ -157,7 +157,7 @@ describe('appearance', () => {
   });
 
   it('previews a setting while it changes and stores it once it rests', async () => {
-    const { viewer, transport } = await openTool('Appearance');
+    const { viewer, transport } = await openTool('Material and Light');
     fireEvent.click(screen.getByRole('tab', { name: 'Metal' }));
     fireEvent.click(screen.getByRole('button', { name: /Gold, matte/ }));
     await waitFor(() => expect(transport.requestsOf('edit')).toHaveLength(1));
@@ -171,11 +171,10 @@ describe('appearance', () => {
 });
 
 describe('rendering', () => {
-  it('lights the view as the lighting popover sets it, and offers the materials switch only with looks', async () => {
-    const { viewer } = await openTool('Measure');
+  it('lights the view as the page of materials and light sets it, and offers the materials switch only with looks', async () => {
+    const { viewer } = await openTool('Material and Light');
     await waitFor(() => expect(viewer.lighting).not.toBeNull());
     expect(viewer.materialsShown).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Lighting' }));
     fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '1' } });
     await waitFor(() => expect(viewer.lighting?.exposure).toBe(1));
     fireEvent.click(screen.getByLabelText('Shadows'));

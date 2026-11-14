@@ -134,7 +134,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await shoot('comb');
 
   await page.evaluate(() => window.purrametric?.actions.select([]));
-  await openTool(page, 'Appearance');
+  await openTool(page, 'Material and Light');
   await takeLongTasks(page);
   await page.getByRole('tab', { name: 'Glass', exact: true }).click();
   await page.getByRole('button', { name: /Glass, tinted/ }).click();

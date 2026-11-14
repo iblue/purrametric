@@ -33,6 +33,7 @@ import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
 import { ChoiceField, CountField, FactorField, MeasureField, Section } from '../../features/fields';
 import type { MessageKey } from '../../i18n/i18n';
 import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
+import { LightingSettings } from '../LightingSettings';
 
 /** What a look is applied to. */
 type TargetKind = 'part' | 'features' | 'faces';
@@ -415,6 +416,9 @@ export function AppearancePanel() {
           {t('appearance.resetAll')}
         </button>
       </div>
+      <Section title="appearance.light" icon="lighting">
+        <LightingSettings />
+      </Section>
     </EvaluateFrame>
   );
 }

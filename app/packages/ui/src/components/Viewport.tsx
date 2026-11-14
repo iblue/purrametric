@@ -41,7 +41,6 @@ import { useCommandContext } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
-import { LightingSettings } from './LightingMenu';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
@@ -489,15 +488,6 @@ function Hud() {
         icon={displayStyleIcon(context.uiState.displayStyle)}
         commands={hasLooks ? [...DISPLAY_STYLE_COMMANDS, SEPARATOR, 'materials'] : DISPLAY_STYLE_COMMANDS}
       />
-      <HudPopover
-        context={context}
-        label="command.lighting"
-        icon="lighting"
-        closeOnClick={false}
-        className="hud-menu hud-panel"
-      >
-        <LightingSettings />
-      </HudPopover>
       <CommandButton id="basePlanes" context={context} look="hud" />
       <CommandButton id="origin" context={context} look="hud" />
     </div>

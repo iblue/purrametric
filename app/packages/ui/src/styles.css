@@ -1701,17 +1701,12 @@ p.evaluate-legend {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* A separator between groups of a menu of the HUD, and a popover of settings (the lighting). */
+/* A separator between groups of a menu of the HUD, and the settings of the lighting. */
 .hud-separator {
   width: 100%;
   margin: 3px 0;
   border: none;
   border-top: 1px solid var(--line-soft);
-}
-.hud-panel {
-  width: 280px;
-  padding: 10px;
-  cursor: default;
 }
 .lighting-settings {
   display: flex;

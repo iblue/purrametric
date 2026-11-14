@@ -1,4 +1,4 @@
-// The lighting of the 3D view, from a button of the view: the brightness, the direction and strength of the key light,
+// The lighting of the 3D view, set on the page of materials and light: the brightness, the direction and strength of the key light,
 // the strength of the studio around the part, shadows and ambient occlusion. The view takes every change at once; the
 // settings are kept across reloads.
 import { DEFAULT_LIGHTING, type Lighting, LIGHTING_RANGES } from '@purrametric/viewer/api';

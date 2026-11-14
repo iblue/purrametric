@@ -60,8 +60,9 @@ Die Icons gehören zu sechs Familien:
 - **Section** zeigt einen grauen Block, der an einer Ebene aufgeschnitten ist: die Schnittfläche in `ACCENT_MID`, die Ebene als Rahmen im Akzent um sie.
 - **Draft** zeigt einen grauen Pyramidenstumpf, dessen Seitenflächen (die geprüften Flächen) im Akzent schattiert sind, und die Entformungsrichtung als Pfeil im Akzent nach oben.
 - **Continuity** zeigt die obere und die linke Fläche eines grauen Blocks, die Edge zwischen ihnen breit im Akzent und darauf die aufgetragenen Abweichungen als Balken mit ihrer Hüllkurve.
-- **Appearance** zeigt den Würfel von `part` ganz im Akzent mit einem weißen Glanzstreifen auf der oberen Fläche: das Aussehen, das der Befehl gibt.
+- **Material und Licht** (`appearance`) zeigt den Würfel von `part` ganz im Akzent mit einem weißen Glanzstreifen auf der oberen Fläche: das Aussehen, das der Befehl gibt.
 - **Zebra** ist eine Kugel in `GREY_LIGHT` mit gebogenen Streifen in `ACCENT_DARK`, **Curvature** eine Kugel in drei Stufen des Akzents, zur Lichtseite heller, **Comb** eine graue Kurve (`REFERENCE`) mit Zähnen im Akzent und ihrer Hüllkurve breit im Akzent.
+- **Lighting** (Abschnitt Licht) ist eine Sonne: Strahlen in der Textfarbe, die Scheibe im Akzent.
 
 ### Sketch und Constraints
 
