@@ -270,6 +270,15 @@ export interface LookProperties {
   readonly roughness: number;
 }
 
+/**
+ * A section through the model: the points p with `normal · p > offset` are cut away, those on the other side kept.
+ * Invariant: the normal is finite and not zero (its length need not be 1), the offset finite.
+ */
+export interface Section {
+  readonly normal: Vec3;
+  readonly offset: number;
+}
+
 /** How an object is emphasized. */
 export type Emphasis = 'hover' | 'selected' | 'error';
 
@@ -376,6 +385,19 @@ export interface Viewer {
    * of the view, or removes the mark with none. None until set.
    */
   setErrorMarker(position: Vec3 | null): void;
+  /**
+   * Cuts the model by a section, or shows it whole with none. Faces, edges, the ghost, regions and sketch curves are
+   * cut away on the removed side; the back faces of solids seen through the cut are drawn flat in the colour of caps
+   * (those of sheets are not: a sheet has no inside); base planes, debug values placed freely and the overlay are not
+   * cut. Picking ignores what is cut away. None until set.
+   *
+   * # Preconditions
+   * The section's normal is finite and not zero, its offset finite.
+   *
+   * # Errors
+   * Throws `ViewerBug` otherwise.
+   */
+  setSection(section: Section | null): void;
   /** Restricts picking to the given kinds; an empty list turns picking off. */
   setPickable(kinds: readonly PickKind[]): void;
   /** The pickable object under a screen position, nearest to the camera, or none. */

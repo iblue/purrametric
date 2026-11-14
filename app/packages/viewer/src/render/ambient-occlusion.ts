@@ -2,6 +2,7 @@
 // hemisphere of samples around each point, a blur that keeps depth edges. The surface shader darkens the indirect light
 // with it, so that creases and inner corners read.
 import type { Mat4 } from '../math/mat4';
+import type { SectionPlane } from '../scene/section';
 import type { ProgramCache, ProgramRequest } from './gl/program';
 import { bindTexture, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
 import { FULLSCREEN_VERTEX } from './shaders/common';
@@ -75,6 +76,8 @@ export interface OcclusionView {
   readonly reach: number;
   /** The radius of the occlusion in millimetres. */
   readonly radius: number;
+  /** The section the faces are cut by. */
+  readonly section: SectionPlane;
 }
 
 /** The targets at one size. */
@@ -98,7 +101,7 @@ const NO_OCCLUSION = [1, 1, 1, 1] as const;
  * being compiled, the result is no occlusion.
  */
 export class AmbientOcclusion {
-  private readonly normalProgram: ProgramRequest<'uViewProjection' | 'uView'>;
+  private readonly normalProgram: ProgramRequest<'uViewProjection' | 'uView' | 'uSection'>;
   private readonly occlusionProgram: ProgramRequest<
     'uNormals' | 'uDepth' | 'uSize' | 'uHalfWidth' | 'uHalfHeight' | 'uReach' | 'uRadius' | 'uKernel'
   >;
@@ -114,7 +117,7 @@ export class AmbientOcclusion {
     this.normalProgram = cache.request({
       vertex: NORMAL_VERTEX,
       fragment: NORMAL_FRAGMENT,
-      uniforms: ['uViewProjection', 'uView'],
+      uniforms: ['uViewProjection', 'uView', 'uSection'],
     });
     this.occlusionProgram = cache.request({
       vertex: FULLSCREEN_VERTEX,
@@ -188,6 +191,7 @@ export class AmbientOcclusion {
     gl.useProgram(normalProgram.handle);
     gl.uniformMatrix4fv(normalProgram.uniforms.uViewProjection, false, view.viewProjection);
     gl.uniformMatrix4fv(normalProgram.uniforms.uView, false, view.view);
+    gl.uniform4fv(normalProgram.uniforms.uSection, view.section);
     drawFaces();
     gl.disable(gl.DEPTH_TEST);
 

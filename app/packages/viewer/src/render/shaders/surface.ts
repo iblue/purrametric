@@ -3,7 +3,18 @@
 // looks of the faces (their records in the look table, with the patterns, clear coats, anisotropic reflections,
 // flakes and glass of the variants that need them) and the tint of emphasized faces.
 import { EMPHASIS_LEVELS } from '../../emphasis';
-import { ATTRIBUTES, HEADER, MICROFACET, OUTPUT, PIXEL_NOISE, SLOT_STATE, TABLE_TEXEL, THREAD_RELIEF } from './common';
+import {
+  ATTRIBUTES,
+  HEADER,
+  MICROFACET,
+  OUTPUT,
+  PIXEL_NOISE,
+  SECTION,
+  SECTION_CAP,
+  SLOT_STATE,
+  TABLE_TEXEL,
+  THREAD_RELIEF,
+} from './common';
 import { featureDefines, LOOK_NOISE, LOOK_PATTERNS, LOOK_TABLE } from './looks';
 
 /**
@@ -98,6 +109,8 @@ ${LOOK_NOISE}
 ${LOOK_PATTERNS}
 ${SURFACE_INPUTS}
 ${EMPHASIS_TINT}
+${SECTION}
+${SECTION_CAP}
 uniform float uTintGrazing;
 uniform mat4 uView;
 uniform mat3 uViewRotation;
@@ -278,6 +291,11 @@ void main() {
   ivec2 texel = ivec2(gl_FragCoord.xy);
   if (glass && gl_FragCoord.z > texelFetch(uNearGlass, texel, 0).r + depthSlack) discard;
 #endif
+  if (cutAway(vWorld)) discard;
+  if (isCap(vFlags)) {
+    outColor = vec4(uCapColor, 1.0);
+    return;
+  }
   footprint = max(max(length(pixelStepX), length(pixelStepY)), MIN_FOOTPRINT);
   // The image is orthographic; shading sees it from an eye at a finite distance in front of every point, so that flat
   // faces catch gradients as in a photograph. The direction to the eye depends on the place in the image alone: an eye
@@ -520,6 +538,8 @@ ${TABLE_TEXEL}
 ${LOOK_TABLE}
 ${SURFACE_INPUTS}
 ${EMPHASIS_TINT}
+${SECTION}
+${SECTION_CAP}
 uniform mat3 uViewRotation;
 out vec4 outColor;
 // The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
@@ -529,6 +549,11 @@ const float AMBIENT = 0.35;
 const float MAIN_STRENGTH = 0.55;
 const float FILL_STRENGTH = 0.2;
 void main() {
+  if (cutAway(vWorld)) discard;
+  if (isCap(vFlags)) {
+    outColor = vec4(uCapColor, 1.0);
+    return;
+  }
   vec3 n = normalize(uViewRotation * quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) n = -n;
   float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
@@ -547,8 +572,9 @@ export const GLASS_DEPTH_FRAGMENT = `${HEADER}
 ${TABLE_TEXEL}
 ${LOOK_TABLE}
 ${SURFACE_INPUTS}
+${SECTION}
 void main() {
-  if (lookTexel(vLook, 2).x <= 0.0) discard;
+  if (cutAway(vWorld) || lookTexel(vLook, 2).x <= 0.0) discard;
 }
 `;
 
@@ -556,12 +582,20 @@ void main() {
 export const DEPTH_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 uniform mat4 uViewProjection;
-void main() { gl_Position = uViewProjection * vec4(aPosition, 1.0); }
+out vec3 vWorld;
+void main() {
+  vWorld = aPosition;
+  gl_Position = uViewProjection * vec4(aPosition, 1.0);
+}
 `;
 
-/** The fragment shader of the depth-only passes. */
+/** The fragment shader of the depth-only passes: what a section cuts away casts no shadow. */
 export const DEPTH_FRAGMENT = `${HEADER}
-void main() {}
+${SECTION}
+in vec3 vWorld;
+void main() {
+  if (cutAway(vWorld)) discard;
+}
 `;
 
 /** The vertex shader of plainly lit translucent triangles (those of debug values): normal data in view space. */
@@ -569,6 +603,7 @@ export const TRANSLUCENT_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
+out vec3 vWorld;
 out vec3 vNormal;
 out vec3 vBarycentric;
 flat out vec3 vSide0;
@@ -577,6 +612,7 @@ flat out vec3 vSide2;
 void main() {
   int corner = gl_VertexID % 3;
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
+  vWorld = aPosition;
   mat3 rotation = mat3(uView);
   vNormal = rotation * aNormal;
   vSide0 = rotation * aSide0;
@@ -592,6 +628,8 @@ void main() {
  */
 export const TRANSLUCENT_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
+${SECTION}
+in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;
 flat in vec3 vSide0;
@@ -612,6 +650,7 @@ const float SKY_STRENGTH = 0.08;
 const float HIGHLIGHT_EXPONENT = 48.0;
 const float HIGHLIGHT_STRENGTH = 0.35;
 void main() {
+  if (cutAway(vWorld)) discard;
   vec3 n = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) n = -n;
   vec3 main = normalize(MAIN_LIGHT);
@@ -660,6 +699,7 @@ export const GHOST_FRAGMENT = `${HEADER}
 ${QUADRATIC_NORMAL}
 ${TABLE_TEXEL}
 ${THREAD_RELIEF}
+${SECTION}
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;
@@ -681,6 +721,7 @@ const float HIGHLIGHT_STRENGTH = 0.28;
 // How fast the opacity rises towards the silhouette: only near it, so that most of a face stays clear.
 const float GRAZING_EXPONENT = 2.5;
 void main() {
+  if (cutAway(vWorld)) discard;
   vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
   if (!gl_FrontFacing) world = -world;
   mat3 rotation = mat3(uView);
@@ -701,8 +742,10 @@ export const NORMAL_VERTEX = `${HEADER}
 ${ATTRIBUTES}
 uniform mat4 uViewProjection;
 uniform mat4 uView;
+out vec3 vWorld;
 out vec3 vNormal;
 void main() {
+  vWorld = aPosition;
   vNormal = mat3(uView) * aNormal;
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
@@ -710,9 +753,12 @@ void main() {
 
 /** The fragment shader of the view-space normals, encoded into [0, 1]. */
 export const NORMAL_FRAGMENT = `${HEADER}
+${SECTION}
+in vec3 vWorld;
 in vec3 vNormal;
 out vec4 outColor;
 void main() {
+  if (cutAway(vWorld)) discard;
   vec3 n = normalize(vNormal);
   if (!gl_FrontFacing) n = -n;
   outColor = vec4(n * 0.5 + 0.5, 1.0);

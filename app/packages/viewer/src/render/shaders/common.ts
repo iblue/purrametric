@@ -1,5 +1,7 @@
 // GLSL shared by the shaders: the version header, the fixed attribute locations, the microfacet model, sampling of the
-// hemisphere, the slot states, the relief of cosmetic threads, tone mapping and the sRGB encoding of the output.
+// hemisphere, the slot states, the tables of float records, the relief of cosmetic threads, the section and its caps,
+// tone mapping and the sRGB encoding of the output.
+import { SLOT_FLAG_SHEET } from '../../scene/view-geometry';
 
 /** The attribute locations, fixed in every vertex shader, so that one vertex array serves all programs. */
 export const ATTRIBUTE_POSITION = 0;
@@ -216,6 +218,32 @@ export const PIXEL_NOISE = `
 float pixelNoise(vec2 p) {
   const vec3 IGN = vec3(0.06711056, 0.00583715, 52.9829189);
   return fract(IGN.z * fract(dot(p, IGN.xy)));
+}
+`;
+
+/**
+ * The section (see `SectionPlane`): the points p with dot(uSection.xyz, p) > uSection.w are cut away. The plane of no
+ * section has a zero normal and a positive offset, so that it keeps every point.
+ */
+export const SECTION = `
+uniform vec4 uSection;
+bool cutAway(vec3 world) {
+  return dot(uSection.xyz, world) > uSection.w;
+}
+`;
+
+/**
+ * The caps of a section on the faces: the back face of a face of a solid, seen through the cut, is drawn flat in the
+ * colour of caps; a face of a sheet has no inside and is not capped.
+ *
+ * # Preconditions
+ * The shader includes `SECTION` before.
+ */
+export const SECTION_CAP = `
+uniform vec3 uCapColor;
+const uint SLOT_FLAG_SHEET = ${SLOT_FLAG_SHEET}u;
+bool isCap(uint flags) {
+  return uSection.xyz != vec3(0.0) && !gl_FrontFacing && (flags & SLOT_FLAG_SHEET) == 0u;
 }
 `;
 

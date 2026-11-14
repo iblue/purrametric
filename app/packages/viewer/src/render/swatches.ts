@@ -15,6 +15,7 @@ import { transmits } from './face-shading';
 import { createFramebuffer, createTexture2d } from './gl/resources';
 import { FloatTableTexture, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { featureKey, LOOK_TEXELS, LookTable, resolveLook } from './looks';
+import { NO_SECTION } from '../scene/section';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 
 /** The radius of the swatch's sphere in millimetres: the textures of the looks show at the size of a 20 mm ball. */
@@ -349,6 +350,7 @@ export class Swatches {
       reach,
       view: viewMatrix(pose),
       viewProjection: viewProjectionMatrix(pose, viewport, reach),
+      section: NO_SECTION,
     };
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.framebuffer);
     gl.viewport(0, 0, side, side);

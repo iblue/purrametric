@@ -1,7 +1,7 @@
 // What lies under the pointer: vertices, sketch curves and edges by their distance on screen, faces, regions and base
 // planes by the ray through the pointer. Thin objects come before the surfaces they lie on, so that a pointer near an
 // edge takes the edge rather than the face beside it.
-import type { PickHit, PickKind, ScreenPoint, Vec3 } from '../api';
+import type { PickHit, PickKind, ScreenPoint, Section, Vec3 } from '../api';
 import { element } from '../bug';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, ScreenProjection, screenRay } from '../camera/camera';
@@ -11,6 +11,7 @@ import { pointOnRay, rayHitsBox, rayPlane, rayTriangle } from '../math/ray';
 import { nearestOnScreen, segmentParameter } from '../math/screen';
 import { dot, lerp, pointAt, sub } from '../math/vec3';
 import type { PlaneShape } from '../scene/plane-shapes';
+import { keeps } from '../scene/section';
 import type { DebugGeometry } from '../scene/debug-geometry';
 import type { MeshShape, PickPoint, PointShape, PolylineShape, ViewGeometry } from '../scene/view-geometry';
 
@@ -60,13 +61,23 @@ export interface MeshHit<M extends MeshShape> {
   readonly t: number;
 }
 
+/** Takes every hit along a ray. */
+function acceptEveryHit(): boolean {
+  return true;
+}
+
 /**
- * The mesh among `meshes` whose triangle the ray hits first, or none.
+ * The mesh among `meshes` whose triangle the ray hits first at a parameter `accept` takes, or none.
  *
  * # Cost
- * O(t) for the t triangles of the meshes whose boxes the ray passes; no allocation per triangle.
+ * O(t) for the t triangles of the meshes whose boxes the ray passes; no allocation per triangle, a call of `accept` per
+ * hit.
  */
-export function nearestMeshHit<M extends MeshShape>(ray: Ray, meshes: readonly M[]): MeshHit<M> | null {
+export function nearestMeshHit<M extends MeshShape>(
+  ray: Ray,
+  meshes: readonly M[],
+  accept: (t: number) => boolean = acceptEveryHit,
+): MeshHit<M> | null {
   let best: MeshHit<M> | null = null;
   for (const mesh of meshes) {
     if (mesh.bounds === null || !rayHitsBox(ray, mesh.bounds, BOX_MARGIN)) {
@@ -81,7 +92,7 @@ export function nearestMeshHit<M extends MeshShape>(ray: Ray, meshes: readonly M
         element(triangles, i + 1),
         element(triangles, i + 2),
       );
-      if (t !== null && (best === null || t < best.t)) {
+      if (t !== null && (best === null || t < best.t) && accept(t)) {
         best = { mesh, t };
       }
     }
@@ -245,7 +256,9 @@ const WORLD_ORIGIN: PickPoint = { name: 0, point: [0, 0, 0] };
  * where no face hides them if `facesHide`), then
  * the nearest of region, face and plane along the ray. A region wins over a face it lies on; a plane (a base plane, or
  * a construction plane, each pickable as its kind says) wins over a face only near its border, else only where nothing
- * else is hit. Without `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken.
+ * else is hit. Without `facesHide` (a wireframe, which draws no faces) every vertex and edge is seen and taken. What a
+ * `section` (with a unit normal) cuts away is not taken, nor does it hide anything; debug shapes, the origin and the
+ * planes are not cut.
  *
  * # Cost
  * O(t + p) for t triangles of faces, regions and debug meshes whose boxes the ray passes and p points of edges, curves
@@ -259,6 +272,7 @@ export function pick(
   camera: PickCamera,
   at: ScreenPoint,
   facesHide: boolean,
+  section: Section | null = null,
 ): PickHit | null {
   const ray = screenRay(camera.pose, camera.viewport, camera.reach, at);
   const pixel = pixelSize(camera.pose, camera.viewport);
@@ -269,14 +283,18 @@ export function pick(
       return hit;
     }
   }
-  const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces) : null;
   const tolerance = Math.max(OCCLUSION_MIN_DEPTH, pixel * OCCLUSION_PIXELS);
+  // A point cut away by the section is not taken; one on the plane is, within the tolerance of the occlusion.
+  const kept = (point: Vec3): boolean => keeps(section, point, tolerance);
+  const keptAlongRay = (t: number): boolean => kept(pointOnRay(ray, t));
+  const faceHit = geometry !== null && kinds.size > 0 ? nearestMeshHit(ray, geometry.faces, keptAlongRay) : null;
   const visible = (point: Vec3): boolean =>
-    !facesHide || faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance;
+    kept(point) &&
+    (!facesHide || faceHit === null || faceHit.t >= dot(sub(point, ray.origin), ray.direction) - tolerance);
 
   if (geometry !== null && kinds.has('sketchPoint')) {
     // Points of sketches are drawn over the model, as their curves are.
-    const hit = nearestPoint(projection, at, geometry.sketchPoints, POINT_PICK_RADIUS, acceptAll);
+    const hit = nearestPoint(projection, at, geometry.sketchPoints, POINT_PICK_RADIUS, kept);
     if (hit !== null) {
       return { kind: 'sketchPoint', name: hit.item.name, point: hit.point };
     }
@@ -297,7 +315,7 @@ export function pick(
     }
     if (kinds.has('sketchCurve')) {
       // Sketch curves are drawn over the model, so they are taken where faces lie in front of them as well.
-      const hit = nearestPolyline(projection, at, geometry.curves, CURVE_PICK_RADIUS, acceptAll);
+      const hit = nearestPolyline(projection, at, geometry.curves, CURVE_PICK_RADIUS, kept);
       if (hit !== null) {
         return { kind: 'sketchCurve', name: hit.item.name, point: hit.point };
       }
@@ -311,7 +329,7 @@ export function pick(
   }
 
   const face = kinds.has('face') ? faceHit : null;
-  const region = geometry !== null && kinds.has('region') ? nearestMeshHit(ray, geometry.regions) : null;
+  const region = geometry !== null && kinds.has('region') ? nearestMeshHit(ray, geometry.regions, keptAlongRay) : null;
   const pickablePlanes = planes.filter((shape) => kinds.has(shape.owner.kind));
   const plane = pickablePlanes.length > 0 ? nearestPlaneHit(ray, pickablePlanes, pixel) : null;
   let surface: { readonly hit: PickHit; readonly t: number } | null = null;

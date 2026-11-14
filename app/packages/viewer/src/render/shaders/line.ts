@@ -2,7 +2,7 @@
 // space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their coverage of each
 // pixel, as a 2D canvas strokes a path with round caps and joins.
 import { EMPHASIS_LEVELS } from '../../emphasis';
-import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SLOT_STATE } from './common';
+import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 
 /**
  * How far a segment's quad reaches beyond the line's half width, in device pixels: the coverage falls off over the
@@ -47,8 +47,9 @@ uniform float uPixelRatio;
 uniform vec2 uViewport;
 uniform float uPull;
 uniform bool uLayered;
-// Position in device pixels: x along the segment from its start, y across it.
+// Position in device pixels: x along the segment from its start, y across it; and in the world, along the segment.
 out vec2 vLocal;
+out vec3 vWorld;
 flat out float vLength;
 flat out float vHalfWidth;
 flat out vec4 vColor;
@@ -72,6 +73,8 @@ void main() {
   float side = (gl_VertexID & 2) == 0 ? -1.0 : 1.0;
   vLocal = vec2(mix(-reach, vLength + reach, atEnd), side * reach);
   vec2 screen = a + along * vLocal.x + across * vLocal.y;
+  // The world point beside which the corner lies: on the segment's line, beyond its ends by the reach on the screen.
+  vWorld = vLength > 0.0 ? mix(aPosition, aSegmentEnd, vLocal.x / vLength) : aPosition;
   float depth = uLayered ? -float(code) * LAYER_DEPTH : mix(start.z, end.z, atEnd) - uPull;
   gl_Position = vec4(screen / toPixels, depth, 1.0);
 }
@@ -82,12 +85,15 @@ void main() {
  * of the half width, which gives round caps and, where segments meet, round joins), with a falloff one pixel wide.
  */
 export const LINE_FRAGMENT = `${HEADER}
+${SECTION}
 in vec2 vLocal;
+in vec3 vWorld;
 flat in float vLength;
 flat in float vHalfWidth;
 flat in vec4 vColor;
 out vec4 outColor;
 void main() {
+  if (cutAway(vWorld)) discard;
   float beyond = max(max(-vLocal.x, vLocal.x - vLength), 0.0);
   float distance = length(vec2(beyond, vLocal.y));
   float coverage = clamp(vHalfWidth + 0.5 - distance, 0.0, 1.0);

@@ -15,6 +15,7 @@ import type {
   PickHit,
   PickKind,
   ScreenPoint,
+  Section,
   ShownDebugValue,
   StandardView,
   Vec3,
@@ -44,6 +45,7 @@ import { check } from './bug';
 import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { pick } from './pick/picking';
+import { normalizedSection } from './scene/section';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
 import { drawsTriangleSides, Renderer } from './render/renderer';
@@ -147,6 +149,8 @@ class ViewerImpl implements Viewer {
   /** The place of an error to mark, or none. */
   private errorMarker: Vec3 | null = null;
   private displayStyle: DisplayStyle = 'shadedWithEdges';
+  /** The section the model is cut by, with a unit normal, or none. */
+  private section: Section | null = null;
   private axisLabels: AxisLabels | null = null;
   private basePlaneLabels: BasePlaneLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
@@ -271,6 +275,11 @@ class ViewerImpl implements Viewer {
     this.requestRender();
   }
 
+  setSection(section: Section | null): void {
+    this.section = section === null ? null : normalizedSection(section);
+    this.requestRender();
+  }
+
   setPickable(kinds: readonly PickKind[]): void {
     this.pickable = new Set(kinds);
   }
@@ -288,6 +297,7 @@ class ViewerImpl implements Viewer {
       { pose, viewport: this.viewport, reach: depthReach(pose, this.scene.sceneBounds()) },
       at,
       this.displayStyle !== 'wireframe',
+      this.section,
     );
   }
 
@@ -640,6 +650,7 @@ class ViewerImpl implements Viewer {
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
       looks: this.scene.lookTable(),
+      section: this.section,
     });
     // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
     if (this.renderer.pending) {

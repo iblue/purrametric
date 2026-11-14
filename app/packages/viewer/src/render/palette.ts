@@ -124,6 +124,12 @@ export const TRIANGLE_SIDE_COLOR: Rgba = [...rgb(0x1f4e79), 0.45];
  */
 export const TRIANGLE_SIDE_WIDTH = 0.75;
 
+/**
+ * The colour of the caps of a section, where the inside of a solid is seen through the cut: a muted brick red, as the
+ * cut faces of a sectioned drawing are often coloured, far from the greys of the model and the colours of emphasis.
+ */
+export const CAP_COLOR: Vec3 = [0.85, 0.42, 0.35];
+
 /** The colour of a base plane without emphasis: a light blue, like a construction plane on paper. */
 const PLANE: Vec3 = [0.45, 0.66, 0.92];
 

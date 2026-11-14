@@ -18,7 +18,8 @@ import { FloatTableTexture } from './gpu-buffers';
 import { EXPOSURE, KEY_COLOR, KEY_DIRECTION, KEY_RADIUS, keyLightWorld, shadowProjection } from './lighting';
 import type { LookTable } from './looks';
 import { LOOK_TEXELS } from './looks';
-import { FACE_TINT, FACE_TINT_GRAZING, FACE_TINT_WEIGHT } from './palette';
+import { CAP_COLOR, FACE_TINT, FACE_TINT_GRAZING, FACE_TINT_WEIGHT } from './palette';
+import type { SectionPlane } from '../scene/section';
 import { ShadowMap } from './shadow-map';
 import {
   GLASS_DEPTH_FRAGMENT,
@@ -87,7 +88,9 @@ export type SurfaceUniforms =
   | 'uNearGlass'
   | 'uBackGlass'
   | 'uDepthRange'
-  | 'uViewSize';
+  | 'uViewSize'
+  | 'uSection'
+  | 'uCapColor';
 
 const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
   'uViewProjection',
@@ -121,9 +124,12 @@ const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
   'uBackGlass',
   'uDepthRange',
   'uViewSize',
+  'uSection',
+  'uCapColor',
 ];
 
-type PlainUniforms = 'uViewProjection' | 'uSlotStates' | 'uLooks' | 'uTint' | 'uTintWeight' | 'uViewRotation';
+type PlainUniforms =
+  'uViewProjection' | 'uSlotStates' | 'uLooks' | 'uTint' | 'uTintWeight' | 'uViewRotation' | 'uSection' | 'uCapColor';
 
 const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
   'uViewProjection',
@@ -132,9 +138,11 @@ const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
   'uTint',
   'uTintWeight',
   'uViewRotation',
+  'uSection',
+  'uCapColor',
 ];
 
-type GlassDepthUniforms = 'uViewProjection' | 'uSlotStates' | 'uLooks';
+type GlassDepthUniforms = 'uViewProjection' | 'uSlotStates' | 'uLooks' | 'uSection';
 
 /** The camera of a frame as the shading of the faces needs it. */
 export interface ShadingView {
@@ -148,6 +156,8 @@ export interface ShadingView {
   readonly reach: number;
   readonly view: Mat4;
   readonly viewProjection: Mat4;
+  /** The section the faces are cut by (see `sectionPlane`), `NO_SECTION` for none. */
+  readonly section: SectionPlane;
 }
 
 /** What the shading of faces reads of their buffers: the corner records, the slot states and the thread table. */
@@ -264,6 +274,7 @@ export class GlassPass {
     gl.uniformMatrix4fv(depth.uniforms.uViewProjection, false, view.viewProjection);
     gl.uniform1i(depth.uniforms.uSlotStates, UNIT_SLOT_STATES);
     gl.uniform1i(depth.uniforms.uLooks, UNIT_LOOKS);
+    gl.uniform4fv(depth.uniforms.uSection, view.section);
     gl.depthFunc(gl.LESS);
     gl.colorMask(false, false, false, false);
     gl.bindFramebuffer(gl.FRAMEBUFFER, targets.nearPass);
@@ -336,7 +347,7 @@ export class FaceShading {
     this.glassDepth = programs.request({
       vertex: SURFACE_VERTEX,
       fragment: GLASS_DEPTH_FRAGMENT,
-      uniforms: ['uViewProjection', 'uSlotStates', 'uLooks'],
+      uniforms: ['uViewProjection', 'uSlotStates', 'uLooks', 'uSection'],
     });
     this.glass = new GlassPass(gl, this.glassDepth);
     this.lookTexture = new FloatTableTexture(gl, LOOK_TEXELS);
@@ -396,7 +407,7 @@ export class FaceShading {
     };
     const basis = cameraBasis(view.pose);
     const shadow = shadowProjection(keyLightWorld(basis), faceBounds, SHADOW_MAP_SIZE);
-    this.shadowMap.render(shadow.viewProjection, view.width, view.height, drawFaces);
+    this.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, drawFaces);
     const halfHeight = view.pose.height / 2;
     const halfWidth = halfHeight * (view.viewport.width / view.viewport.height);
     const devicePixel = view.pose.height / view.height;
@@ -410,6 +421,7 @@ export class FaceShading {
         halfHeight,
         reach: view.reach,
         radius: Math.min(boundsDiagonal(faceBounds) * OCCLUSION_SCENE_SHARE, devicePixel * OCCLUSION_MAX_PIXELS),
+        section: view.section,
       },
       drawFaces,
     );
@@ -480,6 +492,8 @@ export class FaceShading {
     gl.uniform1f(u.uDepthRange, 2 * view.reach);
     gl.uniform2f(u.uViewSize, 2 * halfWidth, view.pose.height);
     gl.uniform1i(u.uGlassPass, 0);
+    gl.uniform4fv(u.uSection, view.section);
+    gl.uniform3fv(u.uCapColor, CAP_COLOR);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
     bindTexture(gl, UNIT_LOOKS, gl.TEXTURE_2D, looks);
@@ -532,6 +546,8 @@ export class FaceShading {
     gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
     gl.uniform3fv(u.uTint, this.tints);
     gl.uniform1fv(u.uTintWeight, this.tintWeights);
+    gl.uniform4fv(u.uSection, view.section);
+    gl.uniform3fv(u.uCapColor, CAP_COLOR);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
     bindTexture(gl, UNIT_LOOKS, gl.TEXTURE_2D, this.lookTexture.texture);

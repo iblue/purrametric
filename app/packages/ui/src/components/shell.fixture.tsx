@@ -33,6 +33,7 @@ import type {
   OverlayPainter,
   PickHit,
   ScreenPoint,
+  Section,
   StandardView,
   Viewer,
   ViewSelector,
@@ -388,6 +389,11 @@ export class ViewerDouble implements Viewer {
   }
   setReferenceView(kind: Parameters<Viewer['setReferenceView']>[0]): void {
     this.reference = kind;
+  }
+  /** The section, as the last call of `setSection` left it. */
+  section: Section | null = null;
+  setSection(section: Section | null): void {
+    this.section = section;
   }
   /** The looks of the faces, as the last call of `setLooks` left them. */
   looks: ReadonlyMap<number, Look> = new Map();

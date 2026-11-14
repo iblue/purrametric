@@ -72,6 +72,28 @@ describe('pick', () => {
     expect(hit?.point[0]).toBeCloseTo(2, 6);
   });
 
+  it('takes no face, edge or vertex a section cuts away, and lets the cut faces hide nothing', () => {
+    // Cut at z = 10: the top face (z = 20) and its edges are gone; the bottom face (z = 0) is seen through the cut.
+    const section = { normal: [0, 0, 1] as Vec3, offset: 10 };
+    const face = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]), true, section);
+    expect(picked(face)).toBe('face 10');
+    expect(face?.point[2]).toBeCloseTo(0, 6);
+    const edge = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [0, 10 - 0.3, 20]), true, section);
+    expect(edge?.kind).toBe('edge');
+    expect(edge?.point[2]).toBeCloseTo(0, 4);
+    // Cut away the whole cube: nothing of it is taken.
+    const below = { normal: [0, 0, -1] as Vec3, offset: -30 };
+    expect(pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [2, 3, 20]), true, below)).toBeNull();
+  });
+
+  it('keeps every hit of a mesh that the accepting function takes', () => {
+    const ray = screenRay(TOP, VIEWPORT, depthReach(TOP, null), screen(TOP, [2, 3, 20]));
+    const first = nearestMeshHit(ray, geometry.faces);
+    const beyond = nearestMeshHit(ray, geometry.faces, (t) => first === null || t > first.t);
+    expect(first?.mesh.name).toBe(11);
+    expect(beyond?.mesh.name).toBe(10);
+  });
+
   it('prefers an edge near the pointer to the face under it', () => {
     // 3 pixels from the edge along y = 10 of the top face.
     const at = screen(TOP, [0, 10 - 0.3, 20]);

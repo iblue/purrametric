@@ -1,7 +1,7 @@
 // GLSL of flat-coloured geometry: regions and base planes as translucent fills, each object coloured by its emphasis;
 // and the background gradient. Lines have their own shader.
 import { EMPHASIS_LEVELS } from '../../emphasis';
-import { ATTRIBUTES, HEADER, SLOT_STATE } from './common';
+import { ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 
 /** The vertex shader of flat geometry: the colour by the object's emphasis. */
 export const FLAT_VERTEX = `${HEADER}
@@ -11,17 +11,24 @@ const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 uniform mat4 uViewProjection;
 uniform vec4 uColors[EMPHASIS_LEVELS];
 flat out vec4 vColor;
+out vec3 vWorld;
 void main() {
   vColor = uColors[slotState(aSlot).x];
+  vWorld = aPosition;
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
 `;
 
 /** The fragment shader of flat geometry. */
 export const FLAT_FRAGMENT = `${HEADER}
+${SECTION}
 flat in vec4 vColor;
+in vec3 vWorld;
 out vec4 outColor;
-void main() { outColor = vColor; }
+void main() {
+  if (cutAway(vWorld)) discard;
+  outColor = vColor;
+}
 `;
 
 /** The background: a vertical gradient between two sRGB colours, as a CSS gradient blends them. */

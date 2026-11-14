@@ -16,7 +16,7 @@
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
 // studio light are ready, then the shadow and the occlusion as their programs come.
-import type { DisplayStyle, Look, Vec3 } from '../api';
+import type { DisplayStyle, Look, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
@@ -30,6 +30,8 @@ import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import type { LookTable } from './looks';
+import type { SectionPlane } from '../scene/section';
+import { NO_SECTION, sectionPlane } from '../scene/section';
 import type { EncodeSwatch } from './swatches';
 import { encodeSwatch, Swatches } from './swatches';
 import type { Rgba } from './palette';
@@ -106,6 +108,8 @@ export interface FrameInput {
   readonly debug: DebugBuffers | null;
   /** The looks the slot states of the faces refer to. */
   readonly looks: LookTable;
+  /** The section the model is cut by (with a unit normal), or none. */
+  readonly section: Section | null;
 }
 
 /** The four colours of an emphasis table, packed for a `vec4` array uniform. */
@@ -132,9 +136,18 @@ function lineStyle(colors: EmphasisTable<Rgba>, widths: EmphasisTable<number>): 
   return { colors: packColors(colors), widths: new Float32Array(widths) };
 }
 
+/**
+ * How far lines are kept beyond the plane of a section, in CSS pixels: an edge that lies in the plane (of a face the
+ * section coincides with) is not cut away by rounding.
+ */
+const SECTION_LINE_SLACK_PIXELS = 1;
+
 /** What every pass of lines in a frame shares. */
 interface LineFrame {
   readonly viewProjection: Mat4;
+  /** The section of the faces and the triangles, and that of the lines, moved by their slack (see `sectionPlane`). */
+  readonly faceSection: SectionPlane;
+  readonly lineSection: SectionPlane;
   /** The pull of lines towards the viewer, a share of the depth range. */
   readonly pull: number;
   /** Device pixels per CSS pixel. */
@@ -144,7 +157,15 @@ interface LineFrame {
 }
 
 type LineUniforms =
-  'uViewProjection' | 'uSlotStates' | 'uColors' | 'uWidths' | 'uPixelRatio' | 'uViewport' | 'uPull' | 'uLayered';
+  | 'uViewProjection'
+  | 'uSlotStates'
+  | 'uColors'
+  | 'uWidths'
+  | 'uPixelRatio'
+  | 'uViewport'
+  | 'uPull'
+  | 'uLayered'
+  | 'uSection';
 
 const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uViewProjection',
@@ -155,10 +176,22 @@ const LINE_UNIFORMS: readonly LineUniforms[] = [
   'uViewport',
   'uPull',
   'uLayered',
+  'uSection',
 ];
 
 type GhostUniforms =
-  'uViewProjection' | 'uView' | 'uColor' | 'uOpacityFacing' | 'uOpacityGrazing' | 'uSlotStates' | 'uThreads';
+  | 'uViewProjection'
+  | 'uView'
+  | 'uColor'
+  | 'uOpacityFacing'
+  | 'uOpacityGrazing'
+  | 'uSlotStates'
+  | 'uThreads'
+  | 'uSection';
+
+type TranslucentUniforms = 'uViewProjection' | 'uView' | 'uColor' | 'uOpacity' | 'uSection';
+
+type FlatUniforms = 'uViewProjection' | 'uSlotStates' | 'uColors' | 'uSection';
 
 /**
  * The renderer: its programs and the resources shared by all frames. Invariant: all are valid until disposed; the
@@ -169,9 +202,9 @@ export class Renderer {
   private readonly faces: FaceShading;
   private readonly swatches: Swatches;
   private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
-  private readonly translucent: ProgramRequest<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
+  private readonly translucent: ProgramRequest<TranslucentUniforms>;
   private readonly ghost: ProgramRequest<GhostUniforms>;
-  private readonly flat: ProgramRequest<'uViewProjection' | 'uSlotStates' | 'uColors'>;
+  private readonly flat: ProgramRequest<FlatUniforms>;
   private readonly line: ProgramRequest<LineUniforms>;
   /**
    * The edges' style; its widths are those of the display style (see `edgeWidths`) scaled for the model's size on
@@ -215,17 +248,26 @@ export class Renderer {
     this.flat = programs.request({
       vertex: FLAT_VERTEX,
       fragment: FLAT_FRAGMENT,
-      uniforms: ['uViewProjection', 'uSlotStates', 'uColors'],
+      uniforms: ['uViewProjection', 'uSlotStates', 'uColors', 'uSection'],
     });
     this.translucent = programs.request({
       vertex: TRANSLUCENT_VERTEX,
       fragment: TRANSLUCENT_FRAGMENT,
-      uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacity'],
+      uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacity', 'uSection'],
     });
     this.ghost = programs.request({
       vertex: GHOST_VERTEX,
       fragment: GHOST_FRAGMENT,
-      uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacityFacing', 'uOpacityGrazing', 'uSlotStates', 'uThreads'],
+      uniforms: [
+        'uViewProjection',
+        'uView',
+        'uColor',
+        'uOpacityFacing',
+        'uOpacityGrazing',
+        'uSlotStates',
+        'uThreads',
+        'uSection',
+      ],
     });
   }
 
@@ -284,9 +326,12 @@ export class Renderer {
 
     const view = viewMatrix(frame.pose);
     const viewProjection = viewProjectionMatrix(frame.pose, frame.viewport, frame.reach);
+    const pixel = pixelSize(frame.pose, frame.viewport);
     const lines: LineFrame = {
       viewProjection,
-      pull: (LINE_PULL_PIXELS * pixelSize(frame.pose, frame.viewport)) / frame.reach,
+      faceSection: sectionPlane(frame.section),
+      lineSection: sectionPlane(frame.section, SECTION_LINE_SLACK_PIXELS * pixel),
+      pull: (LINE_PULL_PIXELS * pixel) / frame.reach,
       pixelRatio: frame.width / frame.viewport.width,
       width: frame.width,
       height: frame.height,
@@ -296,7 +341,8 @@ export class Renderer {
     const shaded = frame.style !== 'wireframe';
     this.faces.setLooks(frame.looks);
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
-      this.faces.draw({ ...frame, view, viewProjection }, active.buffers, active.faceBounds);
+      const shading = { ...frame, view, viewProjection, section: lines.faceSection };
+      this.faces.draw(shading, active.buffers, active.faceBounds);
     }
 
     gl.enable(gl.BLEND);
@@ -304,11 +350,12 @@ export class Renderer {
     gl.depthMask(false);
     if (frame.planes !== null) {
       const { fills, borders, states } = frame.planes;
-      this.drawFlat(fills, states, this.planeFillColors, viewProjection);
-      this.drawLines(borders, states, this.planeBorderStyle, lines, 'scene');
+      // The planes are not cut: they show where the section lies.
+      this.drawFlat(fills, states, this.planeFillColors, lines, false);
+      this.drawLines(borders, states, this.planeBorderStyle, lines, 'scene', false);
     }
     if (active !== null) {
-      this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, viewProjection);
+      this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, lines, true);
     }
     if (frame.ghost !== null) {
       this.drawGhost(frame.ghost, shaded ? (active?.buffers.faces ?? null) : null, view, lines);
@@ -336,8 +383,8 @@ export class Renderer {
     }
     for (const buffers of frame.references) {
       gl.disable(gl.DEPTH_TEST);
-      this.drawFlat(buffers.faces, buffers.states, this.regionColors, viewProjection);
-      this.drawFlat(buffers.regions, buffers.states, this.regionColors, viewProjection);
+      this.drawFlat(buffers.faces, buffers.states, this.regionColors, lines, true);
+      this.drawFlat(buffers.regions, buffers.states, this.regionColors, lines, true);
       this.drawLines(buffers.edges, buffers.states, this.edgeStyle, lines, 'over');
       this.drawLines(buffers.curves, buffers.states, this.curveStyle, lines, 'over');
       gl.enable(gl.DEPTH_TEST);
@@ -386,6 +433,7 @@ export class Renderer {
     gl.uniform3fv(g.uniforms.uColor, GHOST_COLOR);
     gl.uniform1f(g.uniforms.uOpacityFacing, GHOST_OPACITY_FACING);
     gl.uniform1f(g.uniforms.uOpacityGrazing, GHOST_OPACITY_GRAZING);
+    gl.uniform4fv(g.uniforms.uSection, lines.faceSection);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, ghost.states.texture);
     gl.uniform1i(g.uniforms.uSlotStates, UNIT_SLOT_STATES);
     bindTexture(gl, UNIT_THREADS, gl.TEXTURE_2D, ghost.threads.texture);
@@ -426,17 +474,19 @@ export class Renderer {
     gl.useProgram(t.handle);
     gl.uniformMatrix4fv(t.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(t.uniforms.uView, false, view);
+    gl.uniform4fv(t.uniforms.uSection, lines.faceSection);
     gl.colorMask(false, false, false, false);
     faces.draw(gl.TRIANGLES);
     gl.colorMask(true, true, true, true);
   }
 
-  /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`. */
+  /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`, cut by the section if `cut`. */
   private drawFlat(
     buffer: VertexBuffer,
     states: SlotStateTexture,
     colors: Float32Array<ArrayBuffer>,
-    viewProjection: Mat4,
+    frame: LineFrame,
+    cut: boolean,
   ): void {
     if (buffer.count === 0) {
       return;
@@ -447,8 +497,9 @@ export class Renderer {
       return;
     }
     gl.useProgram(f.handle);
-    gl.uniformMatrix4fv(f.uniforms.uViewProjection, false, viewProjection);
+    gl.uniformMatrix4fv(f.uniforms.uViewProjection, false, frame.viewProjection);
     gl.uniform4fv(f.uniforms.uColors, colors);
+    gl.uniform4fv(f.uniforms.uSection, cut ? frame.faceSection : NO_SECTION);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(f.uniforms.uSlotStates, UNIT_SLOT_STATES);
     buffer.draw(gl.TRIANGLES);
@@ -458,7 +509,7 @@ export class Renderer {
   /**
    * Lines, coloured and sized by their slots' emphasis from `style`. With `scene` faces in front hide them; with `over`
    * nothing does; with `layered` nothing does either, but each writes its emphasis as depth, so that the depth buffer
-   * must have been cleared before and depth writes be on.
+   * must have been cleared before and depth writes be on. Cut by the section unless `cut` is false.
    */
   private drawLines(
     buffer: SegmentBuffer,
@@ -466,6 +517,7 @@ export class Renderer {
     style: LineStyle,
     frame: LineFrame,
     depth: LineDepth,
+    cut = true,
   ): void {
     if (buffer.count === 0) {
       return;
@@ -483,6 +535,7 @@ export class Renderer {
     gl.uniform2f(l.uniforms.uViewport, frame.width, frame.height);
     gl.uniform1f(l.uniforms.uPull, frame.pull);
     gl.uniform1i(l.uniforms.uLayered, depth === 'layered' ? 1 : 0);
+    gl.uniform4fv(l.uniforms.uSection, cut ? frame.lineSection : NO_SECTION);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, states.texture);
     gl.uniform1i(l.uniforms.uSlotStates, UNIT_SLOT_STATES);
     if (depth === 'over') {
@@ -495,8 +548,8 @@ export class Renderer {
 
   /**
    * The debug values, each in its colour as its placement says: placed freely, its triangles translucent (see
-   * `drawTranslucent`) and its lines over everything; on the model, its lines and dots thin and hidden where faces lie
-   * in front, as the edges.
+   * `drawTranslucent`) and its lines over everything, never cut by a section; on the model, its lines and dots thin and
+   * hidden where faces lie in front, and cut, as the edges.
    *
    * # Cost
    * Per value two draws of the triangles and one of the lines, or one of the lines and one of the dots.
@@ -506,7 +559,8 @@ export class Renderer {
       const color = opaque(uniformTable(layer.color));
       if (layer.placement === 'free') {
         this.drawTranslucent(layer.triangles, layer.color, DEBUG_OPACITY_FRONT, DEBUG_OPACITY_BEHIND, view, lines);
-        this.drawLines(layer.lines, debug.states, lineStyle(color, uniformTable(DEBUG_STROKE_WIDTH)), lines, 'over');
+        const stroke = lineStyle(color, uniformTable(DEBUG_STROKE_WIDTH));
+        this.drawLines(layer.lines, debug.states, stroke, lines, 'over', false);
       } else {
         const stroke = lineStyle(color, uniformTable(DEBUG_ON_MODEL_STROKE_WIDTH));
         this.drawLines(layer.lines, debug.states, stroke, lines, 'scene');
@@ -540,6 +594,7 @@ export class Renderer {
     gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(g.uniforms.uView, false, view);
     gl.uniform3fv(g.uniforms.uColor, color);
+    gl.uniform4fv(g.uniforms.uSection, NO_SECTION);
     for (const [depthTest, opacity] of [
       [true, front],
       [false, behind],
