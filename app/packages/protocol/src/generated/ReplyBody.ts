@@ -39,6 +39,10 @@ basePlanes: Array<BasePlaneView>, } | { "type": "partFile",
 /**
  * The content of the file.
  */
+content: string, } | { "type": "stepFile", 
+/**
+ * The content of the file.
+ */
 content: string, } | { "type": "resynced", 
 /**
  * The numbers of the names in this session, in the order asked for.

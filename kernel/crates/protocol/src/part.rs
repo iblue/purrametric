@@ -47,6 +47,18 @@ pub enum RequestBody {
     },
     /// Write the session's part in the kernel's file format.
     SavePart,
+    /// Write solids of the part in the state the main view shows as a STEP file (AP214, in millimetres), for other
+    /// systems. Changes nothing. The reply is [`ReplyBody::StepFile`].
+    ExportStep {
+        /// The name of the file, which its header records, e.g. `bracket.step`.
+        file_name: String,
+        /// When the file is written, as ISO 8601, which its header records: the kernel has no clock.
+        time_stamp: String,
+        /// The name of the product that holds the solids, e.g. the name of the part.
+        product: String,
+        /// The solids, each with the name the file gives it (as the user sees it), in the order of the file.
+        bodies: Vec<NamedBody>,
+    },
     /// Replace the session's part by one read from the kernel's file format and regenerate it.
     OpenPart {
         /// The content of a file written by [`RequestBody::SavePart`].
@@ -263,6 +275,18 @@ pub enum RequestBody {
     },
 }
 
+/// A body with the name a file written for other systems gives it, e.g. in [`RequestBody::ExportStep`]: the text the
+/// user sees for the body, which the UI words, as the kernel has no text for the user.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct NamedBody {
+    /// The body.
+    pub body: NameId,
+    /// Its name in the file.
+    pub name: String,
+}
+
 /// A name of the session with its text, as a bug report keeps it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -395,6 +419,11 @@ pub enum ReplyBody {
     },
     /// The part in the kernel's file format. The UI stores it as it is; only the kernel reads it.
     PartFile {
+        /// The content of the file.
+        content: String,
+    },
+    /// The answer to [`RequestBody::ExportStep`]: the STEP file. The UI saves it as it is.
+    StepFile {
         /// The content of the file.
         content: String,
     },

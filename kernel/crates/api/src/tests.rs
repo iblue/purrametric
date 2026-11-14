@@ -16,7 +16,9 @@ use pm_protocol::feature::{
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
 use pm_protocol::name::NameBody;
-use pm_protocol::part::{FeatureEdit, FeatureStatus, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody};
+use pm_protocol::part::{
+    FeatureEdit, FeatureStatus, NamedBody, PartView, Reply, ReplyBody, ReplyResult, Request, RequestBody,
+};
 use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, EntitySpec, ShapeSpec, SketchOp, SketchPointView, SketchRef, SketchView, SnapKindView,
     SnapPointView,
@@ -4817,4 +4819,54 @@ fn a_measurement_refuses_what_is_no_body_and_a_density_that_is_none() {
     let nothing = mass_properties(&mut empty, Vec::new(), 1.0);
     assert!(nothing.bodies.is_empty() && nothing.solids.is_none());
     assert_eq!(nothing.area, 0.0);
+}
+
+/// The request of a STEP file of `bodies`.
+fn export_step(bodies: Vec<NamedBody>) -> RequestBody {
+    RequestBody::ExportStep {
+        file_name: "block.step".to_string(),
+        time_stamp: "2026-11-14T12:00:00".to_string(),
+        product: "Block".to_string(),
+        bodies,
+    }
+}
+
+#[test]
+fn the_solids_of_the_part_are_exported_as_a_step_file_that_reads_back() {
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let named = |body: NameId| NamedBody {
+        body,
+        name: "Körper 1".to_string(),
+    };
+    let ReplyBody::StepFile { content } = ui.send(export_step(vec![named(body)])) else {
+        panic!("a STEP file");
+    };
+    assert!(content.contains("FILE_NAME('block.step','2026-11-14T12:00:00',"));
+    assert!(content.contains("PRODUCT('Block','Block',"));
+    assert!(content.contains("MANIFOLD_SOLID_BREP('K\\X2\\00F6\\X0\\rper 1',"));
+    let mut world = pm_topology::World::new();
+    let name = |cell| {
+        let index = match cell {
+            pm_exchange::ImportCell::Body(i)
+            | pm_exchange::ImportCell::Face(i)
+            | pm_exchange::ImportCell::Edge(i)
+            | pm_exchange::ImportCell::Vertex(i) => i,
+        };
+        let number = u32::try_from(index).expect("few objects") + 1;
+        Some(pm_naming::Name::numbered(None, pm_naming::Token::Import, number))
+    };
+    let read = pm_exchange::read_step(content.as_bytes(), &mut world, name).expect("the file reads back");
+    assert_eq!(read.len(), 1);
+    assert_eq!(world.body(read[0]).faces().count(), 6);
+    // What is no body is a bad request; no body at all is refused by the writer.
+    assert!(matches!(
+        ui.refused(export_step(vec![named(region)])),
+        RequestError::BadRequest { .. }
+    ));
+    let RequestError::Refused { error } = ui.refused(export_step(Vec::new())) else {
+        panic!("refused for a reason of the model");
+    };
+    assert_eq!(error.code, "Export.NoSolid");
 }

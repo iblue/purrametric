@@ -94,6 +94,7 @@ export * from './ModelView';
 export * from './NameBody';
 export * from './NameId';
 export * from './NameNode';
+export * from './NamedBody';
 export * from './OutlinePointView';
 export * from './Overflow';
 export * from './ParameterGeometryView';

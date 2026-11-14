@@ -8,6 +8,7 @@ import type { IsolineDirections } from "./IsolineDirections";
 import type { MeshQualityView } from "./MeshQualityView";
 import type { NameId } from "./NameId";
 import type { NameNode } from "./NameNode";
+import type { NamedBody } from "./NamedBody";
 import type { SketchOp } from "./SketchOp";
 import type { ViewKind } from "./ViewKind";
 
@@ -22,7 +23,23 @@ version: number, } | { "type": "newPart",
 /**
  * The quality of the meshes of the views the reply changes; none for the kernel's default.
  */
-quality: MeshQualityView | null, } | { "type": "savePart" } | { "type": "openPart", 
+quality: MeshQualityView | null, } | { "type": "savePart" } | { "type": "exportStep", 
+/**
+ * The name of the file, which its header records, e.g. `bracket.step`.
+ */
+fileName: string, 
+/**
+ * When the file is written, as ISO 8601, which its header records: the kernel has no clock.
+ */
+timeStamp: string, 
+/**
+ * The name of the product that holds the solids, e.g. the name of the part.
+ */
+product: string, 
+/**
+ * The solids, each with the name the file gives it (as the user sees it), in the order of the file.
+ */
+bodies: Array<NamedBody>, } | { "type": "openPart", 
 /**
  * The content of a file written by [`RequestBody::SavePart`].
  */

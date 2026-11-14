@@ -16,6 +16,7 @@
 
 use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
+use pm_exchange::StepWriteError;
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
     BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
@@ -769,6 +770,10 @@ pub enum Refusal {
     /// A look is not valid. Its code is `Look.<field>`, with the value that is not valid as a number (none for the
     /// code of the material).
     Look(LookError),
+    /// The solids could not be written as a file for other systems. Its code is `Export.<variant>` of the error of the
+    /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`), with the name of the body, the
+    /// face or the edge it names, if it names one that has a name.
+    Export(StepWriteError, Option<Name>),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -834,6 +839,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Look(error) => RequestError::Refused {
             error: error_view(error, names),
         },
+        Refusal::Export(error, object) => RequestError::Refused {
+            error: error_view(&Unexported(error, object.as_ref()), names),
+        },
     }
 }
 
@@ -848,6 +856,21 @@ pub enum InspectError {
     Crossings,
     /// The curvature of a face, whose surface is singular around the point.
     Curvature,
+}
+
+/// Solids that could not be written as a file for other systems: `Export.<variant>` with the object it names.
+struct Unexported<'a>(&'a StepWriteError, Option<&'a Name>);
+
+impl Coded for Unexported<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Export").segment(match self.0 {
+            StepWriteError::NoSolid => "NoSolid",
+            StepWriteError::NotSolid(_) => "NotSolid",
+            StepWriteError::Surface(_) => "Surface",
+            StepWriteError::Curve(_) => "Curve",
+        });
+        data.objects(self.1);
+    }
 }
 
 /// An object that could not be measured: `Measure.<computation>` with the object.
@@ -1192,6 +1215,36 @@ mod tests {
         assert_eq!(view.code, "Sweep.SelfIntersecting");
         assert_eq!(view.objects.len(), 1);
         assert!(view.numbers.is_empty() && view.position.is_none());
+    }
+
+    #[test]
+    fn an_export_that_fails_is_refused_with_the_variant_of_the_writer_and_its_object() {
+        use pm_arena::Id;
+        use pm_topology::{BodyId, EdgeId, FaceId};
+
+        let mut names = NameTable::new();
+        let cases = [
+            (StepWriteError::NoSolid, None, "Export.NoSolid"),
+            (
+                StepWriteError::NotSolid(BodyId::from_index(0)),
+                Some(face()),
+                "Export.NotSolid",
+            ),
+            (
+                StepWriteError::Surface(FaceId::from_index(2)),
+                Some(face()),
+                "Export.Surface",
+            ),
+            (StepWriteError::Curve(EdgeId::from_index(5)), None, "Export.Curve"),
+        ];
+        for (error, object, code) in cases {
+            let refusal = Refusal::Export(error, object.clone());
+            let RequestError::Refused { error } = request_error(&refusal, &mut names) else {
+                panic!("a refusal for a reason of the model");
+            };
+            assert_eq!(error.code, code);
+            assert_eq!(error.objects, names.ids(object.as_slice()));
+        }
     }
 
     #[test]

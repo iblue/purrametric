@@ -23,6 +23,7 @@ use crate::errors::{Refusal, error_view, request_error};
 use crate::evaluate::{
     comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
 };
+use crate::export::step_file;
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, names_in_edit, parameter_views,
     part_view, sketch_feature,
@@ -385,6 +386,16 @@ impl SessionState {
             RequestBody::SavePart => Ok(ReplyBody::PartFile {
                 content: write_part(&self.history.current().part),
             }),
+            RequestBody::ExportStep {
+                file_name,
+                time_stamp,
+                product,
+                bodies,
+            } => {
+                let state = self.history.current().part.current();
+                let content = step_file(state, file_name, time_stamp, product, bodies, &mut self.names)?;
+                Ok(ReplyBody::StepFile { content })
+            }
             RequestBody::OpenPart { content, quality } => {
                 let quality = mesh_quality(*quality)?;
                 let opened = read_part(content)?;
