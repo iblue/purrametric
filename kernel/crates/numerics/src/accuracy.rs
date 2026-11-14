@@ -84,6 +84,15 @@ pub const MEASURE_ACCURACY: f64 = 1e-9;
 /// causes over the extent that matters (angle times length at most a tolerance).
 pub const ANGULAR_RESOLUTION: f64 = 1e-11;
 
+/// Two principal curvatures of a surface closer than this, relative to the larger of their magnitudes, are equal: the
+/// point is umbilic and every direction in it is principal.
+///
+/// The principal directions are the eigenvectors of the shape operator, which turn by about δ / (2 Δκ) under a
+/// perturbation δ of its entries. The entries round to a few units of 10⁻¹⁶ of their size, so above this the directions
+/// hold to some 10⁻⁷ rad, below anything a direction is drawn or compared with; below it the direction would be the
+/// choice of the rounding. Relative, because a curvature has the unit 1/mm and the threshold scales with it.
+pub const UMBILIC_RESOLUTION: f64 = 1e-8;
+
 /// Two parameters a and b are equal if |a − b| ≤ `PARAMETER_RESOLUTION` · (1 + max(|a|, |b|)). Relative, because
 /// parameters have no unit.
 pub const PARAMETER_RESOLUTION: f64 = 1e-12;

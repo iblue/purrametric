@@ -3,7 +3,9 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::{ANGULAR_RESOLUTION, Comparison, Vec2, Vec3, classify, compare_exact};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Comparison, SymmetricEigen2, UMBILIC_RESOLUTION, Vec2, Vec3, classify, compare_exact, sqrt,
+};
 
 use crate::domain::ParameterAxis;
 
@@ -168,6 +170,15 @@ impl SurfaceDerivatives {
             m: self.at(1, 1).dot(n),
             n: self.at(0, 2).dot(n),
         })
+    }
+
+    /// The image S_u · d.x + S_v · d.y of a change d of the parameters: the direction in space it stands for, e.g. a
+    /// principal direction of [`FundamentalForms::principal`], whose image is a unit vector.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 1.
+    pub fn image(&self, d: Vec2) -> Vec3 {
+        self.at(1, 0) * d.x + self.at(0, 1) * d.y
     }
 
     /// The change (du, dv) of the parameters whose image S_u · du + S_v · dv comes nearest to `w`: the solution of the
@@ -338,6 +349,88 @@ impl FundamentalForms {
         (self.l * self.n - self.m * self.m) / first
     }
 
+    /// The principal curvatures k1 ≥ k2 and their directions, for the normal of the forms.
+    ///
+    /// The first form is factored as L·Lᵀ (Cholesky, L lower triangular with the diagonal √e and √(e·g − f²) / √e), so
+    /// that the shape operator becomes the symmetric matrix L⁻¹ · II · L⁻ᵀ in coordinates orthonormal in space; its
+    /// eigenvalues are the principal curvatures ([`SymmetricEigen2`]) and an eigenvector w gives the direction L⁻ᵀ · w
+    /// in the parameter plane, of length 1 in the first form. Where the curvatures agree within
+    /// [`UMBILIC_RESOLUTION`] of the larger magnitude (a plane, a sphere, an umbilic of a free form), every direction
+    /// is principal: then both are the mean curvature, and the directions are the u line and the direction
+    /// perpendicular to it.
+    ///
+    /// # Returns
+    /// The curvatures and directions, [`Principal`].
+    ///
+    /// # Preconditions
+    /// As for [`FundamentalForms::mean_curvature`]: e·g − f² > 0 (a regular point).
+    ///
+    /// # Cost
+    /// Two square roots and one arctangent with its sine and cosine; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::FundamentalForms;
+    ///
+    /// // A cylinder of radius 2 with u around (|S_u| = 2) and v along the axis, the normal outwards: around it bends
+    /// // away from the normal (−1/2), along the axis not at all.
+    /// let forms = FundamentalForms { e: 4.0, f: 0.0, g: 1.0, l: -2.0, m: 0.0, n: 0.0 };
+    /// let principal = forms.principal();
+    /// assert_eq!((principal.k1, principal.k2), (0.0, -0.5));
+    /// assert!(!principal.umbilic);
+    /// // The direction of k2 runs around: along u, of length 1/2 in the parameter so that its image is a unit vector.
+    /// assert!((principal.d2.x.abs() - 0.5).abs() < 1e-15 && principal.d2.y.abs() < 1e-15);
+    /// ```
+    pub fn principal(&self) -> Principal {
+        let first = self.e * self.g - self.f * self.f;
+        assert!(
+            compare_exact(first, 0.0, "a squared area as computed, checked as the precondition") == Ordering::Greater
+                && compare_exact(self.e, 0.0, "a squared length, positive where the area is") == Ordering::Greater,
+            "principal curvatures need a regular point, got the first form ({}, {}, {})",
+            self.e,
+            self.f,
+            self.g
+        );
+        // L = [[a, 0], [b, c]] with L·Lᵀ the first form.
+        let a = sqrt(self.e);
+        let b = self.f / a;
+        let c = sqrt(first) / a;
+        // S = L⁻¹ · II · L⁻ᵀ, written out.
+        let s11 = self.l / (a * a);
+        let s12 = (self.m - self.l * b / a) / (a * c);
+        let s22 = (self.n - 2.0 * b * self.m / a + b * b * self.l / (a * a)) / (c * c);
+        let eigen = SymmetricEigen2::new(s11, s12, s22);
+        // From orthonormal coordinates w to the parameter plane: L⁻ᵀ · w.
+        let to_parameters = |w: Vec2| Vec2::new(w.x / a - b * w.y / (a * c), w.y / c);
+        let scale = eigen.mean().abs() + eigen.radius();
+        let umbilic = compare_exact(
+            eigen.radius(),
+            0.0,
+            "a radius of eigenvalues, not negative: exactly zero for a multiple of the identity",
+        ) == Ordering::Equal
+            || match classify(eigen.radius(), UMBILIC_RESOLUTION * scale) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            };
+        if umbilic {
+            return Principal {
+                k1: eigen.mean(),
+                k2: eigen.mean(),
+                d1: to_parameters(Vec2::new(1.0, 0.0)),
+                d2: to_parameters(Vec2::new(0.0, 1.0)),
+                umbilic,
+            };
+        }
+        let w = eigen.axis();
+        Principal {
+            k1: eigen.larger(),
+            k2: eigen.smaller(),
+            d1: to_parameters(w),
+            d2: to_parameters(w.perpendicular()),
+            umbilic,
+        }
+    }
+
     /// The normal curvature in the direction (du, dv): (l du² + 2 m du dv + n dv²) / (e du² + 2 f du dv + g dv²),
     /// positive where the surface bends towards the normal.
     ///
@@ -351,6 +444,55 @@ impl FundamentalForms {
             "a normal curvature needs a direction, got {direction:?}"
         );
         (self.l * du * du + 2.0 * self.m * du * dv + self.n * dv * dv) / first
+    }
+}
+
+/// The principal curvatures of a surface at a point and their directions in the parameter plane
+/// ([`FundamentalForms::principal`]), for the normal of the forms: positive where the surface bends towards it.
+///
+/// Invariant: `k1` ≥ `k2`; `d1` and `d2` are unit vectors in the first fundamental form and perpendicular in it, `d1`
+/// the direction of `k1`; `umbilic` exactly where the curvatures are equal within [`UMBILIC_RESOLUTION`], and then
+/// `k1` = `k2` and the directions are those of the parameter lines made perpendicular (every direction is principal).
+/// Established by [`FundamentalForms::principal`].
+///
+/// # Cost
+/// 56 bytes, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Principal {
+    /// The larger principal curvature, in 1/mm.
+    pub k1: f64,
+    /// The smaller principal curvature, in 1/mm.
+    pub k2: f64,
+    /// The direction of `k1` in the parameter plane, of length 1 in the first fundamental form: its image
+    /// S_u · d1.x + S_v · d1.y is a unit vector in space.
+    pub d1: Vec2,
+    /// The direction of `k2`, as `d1`.
+    pub d2: Vec2,
+    /// True where both curvatures are equal (a plane, a sphere, the umbilics of a general surface).
+    pub umbilic: bool,
+}
+
+impl Principal {
+    /// The curvatures and directions for the opposite normal: −k2 and −k1 swap places with their directions, so that
+    /// `k1` stays the larger. E.g. for the normal of a face where it points against the normal of its surface.
+    pub fn negated(&self) -> Principal {
+        Principal {
+            k1: -self.k2,
+            k2: -self.k1,
+            d1: self.d2,
+            d2: self.d1,
+            umbilic: self.umbilic,
+        }
+    }
+
+    /// The mean curvature (k1 + k2) / 2.
+    pub fn mean(&self) -> f64 {
+        (self.k1 + self.k2) / 2.0
+    }
+
+    /// The Gaussian curvature k1 · k2.
+    pub fn gaussian(&self) -> f64 {
+        self.k1 * self.k2
     }
 }
 
@@ -798,5 +940,128 @@ mod tests {
     #[should_panic(expected = "up to the order")]
     fn an_order_above_the_maximum_is_a_bug() {
         SurfaceDerivatives::new(MAX_DERIVATIVE_ORDER + 1);
+    }
+
+    /// The principal curvatures of `surface` at (u, v) with their directions in space, for the normal S_u × S_v.
+    fn principal_at(surface: &crate::Surface, u: f64, v: f64) -> (Principal, Vec3, Vec3) {
+        use crate::SurfaceEval;
+        let d = surface.derivatives(u, v, 2);
+        let principal = d.fundamental_forms().expect("a regular point").principal();
+        (principal, d.image(principal.d1), d.image(principal.d2))
+    }
+
+    fn close(a: f64, b: f64) -> bool {
+        (a - b).abs() < 1e-12
+    }
+
+    #[test]
+    fn a_sphere_is_umbilic_with_the_inverse_radius_bending_away_from_its_outward_normal() {
+        let frame = crate::Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = crate::Surface::Sphere(crate::Sphere::new(frame, 4.0));
+        let (principal, d1, d2) = principal_at(&sphere, 0.7, 0.4);
+        assert!(principal.umbilic);
+        assert!(close(principal.k1, -0.25) && close(principal.k2, -0.25));
+        // Every direction is principal; the two given are unit vectors and perpendicular in space.
+        assert!(close(d1.length(), 1.0) && close(d2.length(), 1.0) && d1.dot(d2).abs() < 1e-12);
+        assert!(close(principal.gaussian(), 1.0 / 16.0) && close(principal.mean(), -0.25));
+    }
+
+    #[test]
+    fn a_cylinder_bends_around_its_axis_and_not_along_it() {
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = crate::Surface::Cylinder(crate::Cylinder::new(frame, 2.0));
+        let (principal, d1, d2) = principal_at(&cylinder, 1.1, 5.0);
+        assert!(!principal.umbilic);
+        assert!(close(principal.k1, 0.0) && close(principal.k2, -0.5));
+        assert!(
+            d1.is_parallel_within(Vec3::Z, 1.0, 1e-12),
+            "k1 along the axis, got {d1:?}"
+        );
+        assert!(d2.is_perpendicular_within(Vec3::Z, 1.0, 1e-12));
+        // The opposite normal swaps them: the cylinder seen from inside bends towards it around the axis.
+        let inside = principal.negated();
+        assert!(close(inside.k1, 0.5) && close(inside.k2, 0.0) && inside.d1 == principal.d2);
+    }
+
+    #[test]
+    fn a_torus_bends_by_its_tube_and_by_its_circle_about_the_axis() {
+        // R = 5, r = 2 at v = 0.3 on the tube: around the tube −1/r, around the axis −cos v / (R + r cos v).
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let v = 0.3_f64;
+        let (principal, _, d2) = principal_at(&torus, 0.2, v);
+        let about_axis = -pm_numerics::cos(v) / (5.0 + 2.0 * pm_numerics::cos(v));
+        assert!(close(principal.k1, about_axis), "{principal:?}");
+        assert!(close(principal.k2, -0.5), "{principal:?}");
+        // The tube bends in the plane through the axis, so its direction has no part about the axis.
+        let about = crate::SurfaceEval::derivatives(&torus, 0.2, v, 1)
+            .at(1, 0)
+            .normalized()
+            .expect("regular");
+        assert!(d2.is_perpendicular_within(about, 1.0, 1e-12));
+        // On the inside of the ring (v = π) the circle about the axis bends the other way: a saddle.
+        let (inner, _, _) = principal_at(&torus, 0.2, std::f64::consts::PI);
+        assert!(close(inner.k1, 1.0 / 3.0) && close(inner.k2, -0.5) && inner.gaussian() < 0.0);
+    }
+
+    #[test]
+    fn the_principal_curvatures_agree_with_the_mean_and_gaussian_curvature_of_a_skew_parametrization() {
+        // The general form against the closed forms of H and K on a skewed cylinder and a saddle.
+        let mut d = SurfaceDerivatives::new(2);
+        d.set(1, 0, Vec3::new(0.0, 2.0, 0.0));
+        d.set(0, 1, Vec3::new(0.0, 1.0, 3.0));
+        d.set(2, 0, Vec3::new(-2.0, 0.0, 0.0));
+        d.set(1, 1, Vec3::new(-1.0, 0.0, 0.0));
+        d.set(0, 2, Vec3::new(-0.5, 0.0, 0.0));
+        let mut saddle = SurfaceDerivatives::new(2);
+        saddle.set(1, 0, Vec3::X);
+        saddle.set(0, 1, Vec3::new(0.5, 1.0, 0.0));
+        saddle.set(1, 1, Vec3::Z);
+        for derivatives in [d, saddle] {
+            let forms = derivatives.fundamental_forms().expect("regular");
+            let principal = forms.principal();
+            assert!(close(principal.mean(), forms.mean_curvature()), "{principal:?}");
+            assert!(close(principal.gaussian(), forms.gaussian_curvature()), "{principal:?}");
+            // Each direction has its curvature as normal curvature, and they are perpendicular in space.
+            assert!(close(forms.normal_curvature(principal.d1), principal.k1));
+            assert!(close(forms.normal_curvature(principal.d2), principal.k2));
+            assert!(
+                derivatives
+                    .image(principal.d1)
+                    .dot(derivatives.image(principal.d2))
+                    .abs()
+                    < 1e-12
+            );
+            assert!(close(derivatives.image(principal.d1).length(), 1.0));
+        }
+    }
+
+    #[test]
+    fn a_plane_is_umbilic_without_curvature() {
+        let forms = FundamentalForms {
+            e: 1.0,
+            f: 0.5,
+            g: 2.0,
+            l: 0.0,
+            m: 0.0,
+            n: 0.0,
+        };
+        let principal = forms.principal();
+        assert!(principal.umbilic);
+        assert_eq!((principal.k1, principal.k2), (0.0, 0.0));
+    }
+
+    #[test]
+    #[should_panic(expected = "regular point")]
+    fn principal_curvatures_of_a_singular_point_are_a_bug() {
+        let forms = FundamentalForms {
+            e: 1.0,
+            f: 1.0,
+            g: 1.0,
+            l: 0.0,
+            m: 0.0,
+            n: 0.0,
+        };
+        forms.principal();
     }
 }
