@@ -7,6 +7,8 @@
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
 //! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
+//! pm-testing step [--out <dir>] [<test>…]                       the solids of every part test that builds written as
+//!                                                               STEP (kept in <dir>), read back and compared
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
 //!                                                             input, on standard output, preserving source directions
@@ -96,7 +98,7 @@ use pm_testing::{
     BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_WORST, FeatureScriptTranslator,
     IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
     PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts,
-    unmatched_filters,
+    step_round_trip_report, step_round_trips, step_round_trips_agree, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -565,6 +567,39 @@ fn main() -> ExitCode {
             Err(message) => {
                 eprintln!("{message}");
                 ExitCode::FAILURE
+            }
+        };
+    }
+    if args.peek().map(String::as_str) == Some("step") {
+        args.next();
+        let (mut filters, mut out) = (Vec::new(), None);
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--out" => match args.next() {
+                    Some(directory) => out = Some(PathBuf::from(directory)),
+                    None => {
+                        eprintln!("--out needs a directory");
+                        return ExitCode::from(NOT_RUN);
+                    }
+                },
+                _ => filters.push(arg),
+            }
+        }
+        // A bug while writing or reading is reported for its test; the hook would print it as well.
+        std::panic::set_hook(Box::new(|_| {}));
+        let runner = TestRunner::new(repository_parts(), Timing::Reported);
+        return match step_round_trips(&runner, &filters, out.as_deref()) {
+            Ok(results) => {
+                print!("{}", step_round_trip_report(&results));
+                if step_round_trips_agree(&results) {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                }
+            }
+            Err(message) => {
+                eprintln!("{message}");
+                ExitCode::from(NOT_RUN)
             }
         };
     }

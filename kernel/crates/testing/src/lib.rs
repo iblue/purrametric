@@ -13,6 +13,7 @@
 //!   holds for every pair.
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
+//! - [`step_round_trip`]: the solids of a part test written as STEP and read back, compared with what they were.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
 //!   tools of the UI; the integration test of this crate runs every test with `cargo test`.
 //!
@@ -30,6 +31,7 @@ mod library;
 pub mod robust;
 mod runner;
 mod sketch_sources;
+mod step_round_trip;
 mod test;
 mod translator;
 
@@ -47,6 +49,9 @@ pub use library::{
 };
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
 pub use sketch_sources::SketchSources;
+pub use step_round_trip::{
+    BodyRoundTrip, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips, step_round_trips_agree,
+};
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,
     unmatched_filters,
