@@ -2614,16 +2614,10 @@ const CORNER_MIN_CHAINS: usize = 3;
 /// at `v`. A corner face needs that: its rim runs over the cross curves of the blends and would be broken by an edge
 /// left sharp.
 pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) -> bool {
-    world.vertex(v).edges().all(|x| {
-        blended.contains(&x.id()) || x.is_smooth() || {
-            let t = if x.start().map(|s| s.id()) == Some(v) {
-                x.t0()
-            } else {
-                x.t1()
-            };
-            x.convexity(t) == Convexity::Smooth
-        }
-    })
+    world
+        .vertex(v)
+        .edges()
+        .all(|x| blended.contains(&x.id()) || x.joins_smoothly_at(x.leaving(v).0))
 }
 
 /// The end of a chain at a vertex that no face of the body caps (B4, the fallback after the search for a cap): the
@@ -10570,7 +10564,7 @@ fn support_change(
     let on_edge = world.face(a).lanes().find_map(|lane| {
         let e = lane.edge();
         let between = e.lane_in(b).is_some();
-        let smooth = e.is_smooth() || e.convexity((e.t0() + e.t1()) / 2.0) == Convexity::Smooth;
+        let smooth = e.joins_smoothly_at((e.t0() + e.t1()) / 2.0);
         if !between || !smooth {
             return None;
         }
