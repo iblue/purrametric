@@ -488,7 +488,7 @@ fn some_point(world: &World, element: Element) -> Vec3 {
 }
 
 /// The box of an element in space: of its vertex, of its curve over its range, of its face.
-fn element_box(world: &World, element: Element) -> Box3 {
+pub(crate) fn element_box(world: &World, element: Element) -> Box3 {
     match element {
         Element::Vertex(v) => Box3::from_point(world.vertex(v).point()),
         Element::Edge(e) => world.edge(e).space_box(),

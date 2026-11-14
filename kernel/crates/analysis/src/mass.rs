@@ -44,7 +44,7 @@ use pm_numerics::{
     larger_exact, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyKind, BodyRef, FaceId, FaceRef};
+use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef};
 use pm_trace::{Module, Span, Trace};
 
 use crate::mesh::MeshQuality;
@@ -451,14 +451,20 @@ fn surface_integral<T: Integrand + Send>(
 /// # Cost
 /// An evaluation per span bound of every edge; a box per face without an edge.
 pub(crate) fn extent(body: BodyRef<'_>) -> Box3 {
+    extent_of(body.edges(), body.faces())
+}
+
+/// The box of the points of `edges` at the boundaries of their spans, with the boxes of those of `faces` without
+/// loops: the extent of [`extent`] for any set of edges and the faces they bound.
+fn extent_of<'w>(edges: impl Iterator<Item = EdgeRef<'w>>, faces: impl Iterator<Item = FaceRef<'w>>) -> Box3 {
     let mut b = Box3::empty();
-    for edge in body.edges() {
+    for edge in edges {
         let curve = edge.curve();
         for t in curve.spans(edge.t0(), edge.t1()) {
             b = b.union(&Box3::from_point(curve.eval(t)));
         }
     }
-    for face in body.faces() {
+    for face in faces {
         if face.loops().next().is_none() {
             b = b.union(&face.space_box());
         }
@@ -491,18 +497,33 @@ pub(crate) fn per_face<R: Send>(
     f: impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> Result<R, SolveError> + Sync,
 ) -> Vec<Result<R, SolveError>> {
     let world = body.world();
-    map_slots(Module::Analysis, faces, |&id| {
-        let face = world.face(id);
-        let mut angle = MASS_BOUNDARY_ANGLE;
-        let mut result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
-        for _ in 0..MASS_BOUNDARY_REFINEMENTS {
-            if !matches!(result, Err(SolveError::NotConverged)) {
-                break;
-            }
-            angle /= 2.0;
-            result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
+    map_slots(Module::Analysis, faces, |&id| with_region(world.face(id), chord, &f))
+}
+
+/// `f` of `face` with its triangulation for integrals, as [`per_face`] makes it for each face: the boundary sampled
+/// with chords of at most `chord`, finer up to [`MASS_BOUNDARY_REFINEMENTS`] times where `f` fails on it.
+fn with_region<R>(
+    face: FaceRef<'_>,
+    chord: f64,
+    f: &impl Fn(FaceRef<'_>, &PlaneRegion<'_>) -> Result<R, SolveError>,
+) -> Result<R, SolveError> {
+    let mut angle = MASS_BOUNDARY_ANGLE;
+    let mut result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
+    for _ in 0..MASS_BOUNDARY_REFINEMENTS {
+        if !matches!(result, Err(SolveError::NotConverged)) {
+            break;
         }
-        result
+        angle /= 2.0;
+        result = f(face, &PlaneRegion::new(face, MeshQuality::new(chord, angle)));
+    }
+    result
+}
+
+/// See [`crate::AnalysisFaceRef::area`].
+pub(crate) fn single_face_area(face: FaceRef<'_>) -> Result<f64, SolveError> {
+    let size = extent_of(face.edges(), std::iter::once(face)).diagonal();
+    with_region(face, size, &|face, region| {
+        face_area(face, region, MEASURE_ACCURACY * size * size)
     })
 }
 

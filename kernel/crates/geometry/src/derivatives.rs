@@ -172,6 +172,75 @@ impl SurfaceDerivatives {
         })
     }
 
+    /// The normal curvature in the unit tangent direction `direction` and its derivative by arc length along the
+    /// geodesic that leaves the point in that direction, for the normal oriented like `normal` (positive where the
+    /// surface bends towards it): (κ_n, dκ_n/ds). E.g. the curvature across an edge of a face and how it changes
+    /// stepping into the face, whose sum with that of the neighbouring face tells a G3 joint.
+    ///
+    /// Along the geodesic γ with γ′ = `direction` (in the parameter plane δ, with S_u δ_u + S_v δ_v = `direction`) the
+    /// speed stays 1 and the parameters turn by δ′, the part of −S_ij δ_i δ_j in the tangent plane mapped back into the
+    /// parameter plane, so κ_n = II(δ, δ) and dκ_n/ds = n′ · A + n · (T + 2·B), with A = S_ij δ_i δ_j, T = S_ijk δ_i
+    /// δ_j δ_k, B = S_ij δ_i δ′_j and n′ = n_u δ_u + n_v δ_v by Weingarten's rule
+    /// ([`SurfaceDerivatives::oriented_normal`]). Every path with the same tangent and no geodesic curvature at the
+    /// point has the same rate, the normal section through `direction` among them: it is the rate of the curvature of
+    /// the section across an edge.
+    ///
+    /// # Parameters
+    /// - `normal`: the normal the curvature is signed by, parallel to S_u × S_v.
+    /// - `direction`: the unit tangent the geodesic leaves in, in the tangent plane.
+    ///
+    /// # Returns
+    /// The normal curvature in 1/mm and its rate in 1/mm²; none where the normal vanishes (a pole) or `direction` has
+    /// no resolved change of the parameters ([`SurfaceDerivatives::resolved_parameters_of`]).
+    ///
+    /// # Preconditions
+    /// `order` = [`MAX_DERIVATIVE_ORDER`]; `normal` is parallel to N = S_u × S_v where N does not vanish; `direction`
+    /// is a unit vector.
+    ///
+    /// # Cost
+    /// A few dozen products and two solutions of the first fundamental form; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // On a sphere of radius 2 every normal section is a great circle: κ_n = −1/2 for the outward normal, constant.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let sphere = Sphere::new(frame, 2.0);
+    /// let d = sphere.derivatives(0.3, 0.4, 3);
+    /// let normal = d.normal().expect("regular");
+    /// let direction = d.at(1, 0).normalized().expect("regular");
+    /// let (curvature, rate) = d.normal_curvature_rate(normal, direction).expect("regular");
+    /// assert!((curvature + 0.5).abs() < 1e-12 && rate.abs() < 1e-12);
+    /// ```
+    pub fn normal_curvature_rate(&self, normal: Vec3, direction: Vec3) -> Option<(f64, f64)> {
+        assert!(
+            self.order == MAX_DERIVATIVE_ORDER,
+            "the rate of a curvature needs the order {MAX_DERIVATIVE_ORDER}, got {}",
+            self.order
+        );
+        let oriented = self.oriented_normal(normal)?;
+        let n = oriented.n;
+        let delta = self.resolved_parameters_of(direction)?;
+        let (du, dv) = (delta.x, delta.y);
+        let second = |a: Vec2, b: Vec2| {
+            self.at(2, 0) * (a.x * b.x) + self.at(1, 1) * (a.x * b.y + a.y * b.x) + self.at(0, 2) * (a.y * b.y)
+        };
+        let a = second(delta, delta);
+        // The geodesic turns its parameters so that its acceleration is normal to the surface.
+        let turn = self.parameters_of(-(a - n * n.dot(a)))?;
+        let third = self.at(3, 0) * (du * du * du)
+            + self.at(2, 1) * (3.0 * du * du * dv)
+            + self.at(1, 2) * (3.0 * du * dv * dv)
+            + self.at(0, 3) * (dv * dv * dv);
+        let b = second(delta, turn);
+        let dn = oriented.nu * du + oriented.nv * dv;
+        let forms = self.fundamental_forms()?;
+        let curvature = forms.normal_curvature(delta) * oriented.sign;
+        Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
+    }
+
     /// The image S_u · d.x + S_v · d.y of a change d of the parameters: the direction in space it stands for, e.g. a
     /// principal direction of [`FundamentalForms::principal`], whose image is a unit vector.
     ///
@@ -1063,5 +1132,60 @@ mod tests {
             n: 0.0,
         };
         forms.principal();
+    }
+
+    #[test]
+    fn the_rate_of_the_normal_curvature_is_that_of_finite_differences_along_the_geodesic() {
+        // A torus at a general point, leaving in a direction between its principal ones, and the surface seen from
+        // inside: the analytic rate against the central difference of κ_n along the path that follows the geodesic
+        // to the second order, uv(s) = uv₀ + δ s + δ′ s² / 2 (the cubic term of the path changes κ_n by an even
+        // amount in s, which the central difference cancels).
+        use crate::SurfaceEval;
+        let frame = crate::Frame::new(Vec3::new(0.5, -1.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let (u, v) = (0.4, 0.7);
+        let d = torus.derivatives(u, v, 3);
+        for flip in [1.0, -1.0] {
+            let normal = d.normal().expect("regular") * flip;
+            let (su, sv) = (
+                d.at(1, 0).normalized().expect("regular"),
+                d.at(0, 1).normalized().expect("regular"),
+            );
+            let direction = (su * 0.8 + sv * 0.6).normalized().expect("not parallel");
+            let (curvature, rate) = d.normal_curvature_rate(normal, direction).expect("regular");
+            let delta = d.parameters_of(direction).expect("regular");
+            let second = d.at(2, 0) * (delta.x * delta.x)
+                + d.at(1, 1) * (2.0 * delta.x * delta.y)
+                + d.at(0, 2) * (delta.y * delta.y);
+            let n = normal.normalized().expect("unit");
+            let turn = d.parameters_of(-(second - n * n.dot(second))).expect("regular");
+            let kappa = |s: f64| {
+                let at = Vec2::new(u, v) + delta * s + turn * (s * s / 2.0);
+                let forms = torus.derivatives(at.x, at.y, 2).fundamental_forms().expect("regular");
+                forms.normal_curvature(delta + turn * s) * flip
+            };
+            assert!((kappa(0.0) - curvature).abs() < 1e-12);
+            let h = 1e-4;
+            let difference = (kappa(h) - kappa(-h)) / (2.0 * h);
+            assert!((difference - rate).abs() < 1e-7, "{difference} against {rate}");
+            assert!(rate.abs() > 1e-3, "a rate worth testing, {rate}");
+        }
+    }
+
+    #[test]
+    fn the_normal_curvature_along_a_tube_of_a_torus_does_not_change() {
+        // Around the tube the normal section is the circle of the tube at every point.
+        use crate::SurfaceEval;
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = crate::Surface::Torus(crate::Torus::new(frame, 5.0, 2.0));
+        let d = torus.derivatives(1.0, 0.3, 3);
+        let along_tube = d.at(0, 1).normalized().expect("regular");
+        let (curvature, rate) = d
+            .normal_curvature_rate(d.normal().expect("regular"), along_tube)
+            .expect("regular");
+        assert!(
+            (curvature + 0.5).abs() < 1e-12 && rate.abs() < 1e-12,
+            "{curvature} {rate}"
+        );
     }
 }

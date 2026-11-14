@@ -9,7 +9,7 @@ use pm_numerics::{Vec2, Vec3, sqrt};
 use pm_topology::{BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
 use crate::prelude::*;
-use crate::{DISTANCE_MAX_PAIRS, Distance, Element};
+use crate::{DISTANCE_MAX_PAIRS, Distance, Element, Shape};
 
 fn name(n: u32) -> Name {
     Name::numbered(None, Token::Extrude, n)
@@ -289,4 +289,77 @@ fn a_cylinder_beside_a_plane_ends_with_a_proven_bound_near_the_distance() {
     assert!((found.distance - 2.0).abs() < 1e-9, "{found:?}");
     assert!(found.lower <= found.distance && found.lower >= 2.0 - 1e-4, "{found:?}");
     let _ = DISTANCE_MAX_PAIRS;
+}
+
+#[test]
+fn a_square_is_a_plane_with_its_normal_and_area_and_its_side_a_line_with_its_length() {
+    let mut world = World::new();
+    let face = square(&mut world, 0.0, 0.0, 2.0, 10.0, 1);
+    let Shape::Plane { origin, normal } = world.shape(Element::Face(face)) else {
+        panic!("a plane")
+    };
+    assert_eq!(normal, Vec3::Z);
+    assert!((origin.z - 2.0).abs() < 1e-12);
+    let area = world.face(face).area().expect("converges");
+    assert!((area - 100.0).abs() < 1e-9, "{area}");
+    let side = world.face(face).edges().next().expect("a side");
+    let Shape::Line { direction, .. } = world.shape(Element::Edge(side.id())) else {
+        panic!("a line")
+    };
+    assert!(direction.is_unit());
+    assert_eq!(world.shape(Element::Face(face)).direction(), Some(Vec3::Z));
+}
+
+#[test]
+fn a_mantle_is_a_cylinder_centred_on_its_axis_level_with_its_middle() {
+    let mut world = World::new();
+    let cylinder = mantle(&mut world, 1.5, 4.0);
+    let shape = world.shape(Element::Face(cylinder));
+    assert_eq!(shape.radius(), Some(1.5));
+    assert_eq!(shape.axis(), Some(Vec3::Z));
+    assert!(shape.centre().expect("a centre").dist(Vec3::new(0.0, 0.0, 2.0)) < 1e-12);
+    assert_eq!(shape.direction(), None);
+    let area = world.face(cylinder).area().expect("converges");
+    assert!((area - TAU * 1.5 * 4.0).abs() < 1e-6, "{area}");
+}
+
+#[test]
+fn two_parallel_planes_measure_their_normal_distance_and_no_angle() {
+    let mut world = World::new();
+    let low = square(&mut world, 0.0, 0.0, 0.0, 10.0, 1);
+    let high = square(&mut world, 30.0, 4.0, 5.0, 10.0, 3);
+    let measured = world.measure_pair(Element::Face(low), Element::Face(high));
+    assert_eq!(measured.angle, Some(0.0));
+    assert!((measured.normal_distance.expect("parallel") - 5.0).abs() < 1e-12);
+    // Apart sideways, the minimum distance exceeds the normal one: the corners (10, y, 0) and (30, y, 5).
+    assert!((measured.distance.distance - sqrt(425.0)).abs() < 1e-9, "{measured:?}");
+    assert_eq!(measured.centre_distance, None);
+}
+
+#[test]
+fn a_line_against_a_plane_measures_the_complement_of_its_angle_to_the_normal() {
+    let mut world = World::new();
+    let face = square(&mut world, 0.0, 0.0, 0.0, 10.0, 1);
+    // A line climbing at 30° above the plane: 30° between them.
+    let (s, c) = (0.5, sqrt(3.0) / 2.0);
+    let climbing = segment(&mut world, Vec3::new(20.0, 0.0, 1.0), Vec3::new(20.0 + c, 0.0, 1.0 + s));
+    let measured = world.measure_pair(Element::Edge(climbing), Element::Face(face));
+    let angle = measured.angle.expect("a line and a plane");
+    assert!((angle - std::f64::consts::FRAC_PI_6).abs() < 1e-12, "{angle}");
+    assert_eq!(measured.normal_distance, None);
+}
+
+#[test]
+fn centres_measure_between_parallel_axes_or_between_points() {
+    // The ring of the mantle at its bottom and the mantle itself share their axis: 0 apart. A sphere has a centre
+    // without an axis: the distance of the points.
+    let mut world = World::new();
+    let cylinder = mantle(&mut world, 1.5, 4.0);
+    let ring = world.face(cylinder).edges().next().expect("a ring").id();
+    let measured = world.measure_pair(Element::Edge(ring), Element::Face(cylinder));
+    assert!(measured.centre_distance.expect("parallel axes").abs() < 1e-12);
+    let ball = sphere(&mut world, Vec3::new(3.0, 4.0, 2.0), 0.5);
+    let measured = world.measure_pair(Element::Face(ball), Element::Face(cylinder));
+    assert!((measured.centre_distance.expect("a centre each") - 5.0).abs() < 1e-12);
+    assert_eq!(measured.angle, None);
 }

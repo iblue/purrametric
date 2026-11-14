@@ -1,0 +1,166 @@
+//! Tests of the continuity across edges on two squares hinged at a shared edge: flat, kinked a little, folded to a
+//! corner, and the open edges of one square.
+
+use pm_geometry::{Curve, Frame, Line, Line2, PCurve, Plane, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::{Vec2, Vec3, cos, sin};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, World};
+
+use crate::prelude::*;
+use crate::{ContinuityLevel, ContinuityStatus, ContinuityTolerances, EdgeKind};
+
+fn name(n: u32) -> Name {
+    Name::numbered(None, Token::Extrude, n)
+}
+
+/// The usual tolerances: 0.01 mm, 0.1°, 5 %, 10 %.
+fn tolerances() -> ContinuityTolerances {
+    ContinuityTolerances {
+        gap: 0.01,
+        angle: 0.1_f64.to_radians(),
+        curvature: 0.05,
+        rate: 0.1,
+    }
+}
+
+/// Two squares of side 10 in one sheet sharing the edge from (0, 0, 0) to (0, 10, 0): one in z = 0 towards +x, the
+/// other turned about the y axis by `fold` from z = 0 towards −x (0 for a flat sheet). Returns the world, the shared
+/// edge and an open edge of the first square.
+fn hinge(fold: f64) -> (World, EdgeId, EdgeId) {
+    let mut world = World::new();
+    let body = world.add_body(BodyKind::Sheet, name(1));
+    let shell = world.add_shell(body);
+    let across = Vec3::new(-cos(fold), 0.0, sin(fold));
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        across * 10.0,
+        across * 10.0 + Vec3::new(0.0, 10.0, 0.0),
+    ];
+    let v: Vec<_> = corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let edge = |world: &mut World, i: usize, j: usize| {
+        let (a, b) = (corners[i], corners[j]);
+        let d = (b - a) * 0.1;
+        world.add_edge(
+            Curve::Line(Line::new(a, d)),
+            0.0,
+            10.0,
+            Some(v[i]),
+            Some(v[j]),
+            None,
+            None,
+        )
+    };
+    let shared = edge(&mut world, 0, 1);
+    let first = [edge(&mut world, 0, 2), edge(&mut world, 2, 3), edge(&mut world, 1, 3)];
+    let second = [edge(&mut world, 0, 4), edge(&mut world, 4, 5), edge(&mut world, 1, 5)];
+    // A face on the plane of `frame` bounded by the loop of (edge, direction), each lane on the plane.
+    let face = |world: &mut World, frame: Frame, lanes: &[(EdgeId, Direction)], n: u32| {
+        let lanes = lanes
+            .iter()
+            .map(|&(edge, direction)| {
+                let e = world.edge(edge);
+                let (a, b) = (e.point(e.t0()), e.point(e.t1()));
+                let (ua, ub) = (frame.local(a), frame.local(b));
+                let d = (ub - ua) * 0.1;
+                LaneSpec {
+                    edge,
+                    direction,
+                    pcurve: PCurve::Line2(Line2::new(Vec2::new(ua.x, ua.y), Vec2::new(d.x, d.y))),
+                }
+            })
+            .collect();
+        let plane = Surface::Plane(Plane::new(frame));
+        world.add_face(shell, plane, Facing::Outward, name(n), None, vec![LoopSpec { lanes }]);
+    };
+    use Direction::{Against, Along};
+    let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    // Counterclockwise about +z: (0,0) → (10,0) → (10,10) → (0,10) → back along the shared edge.
+    face(
+        &mut world,
+        flat,
+        &[
+            (first[0], Along),
+            (first[1], Along),
+            (first[2], Against),
+            (shared, Against),
+        ],
+        2,
+    );
+    // The second square: its normal is the turned +z, so that both normals agree for the flat sheet.
+    let normal = Vec3::Y.cross(across);
+    let turned = Frame::new(Vec3::ZERO, normal, across).expect("not parallel");
+    face(
+        &mut world,
+        turned,
+        &[
+            (shared, Along),
+            (second[2], Along),
+            (second[1], Against),
+            (second[0], Against),
+        ],
+        3,
+    );
+    (world, shared, first[1])
+}
+
+#[test]
+fn a_flat_sheet_joins_continuously_at_every_level() {
+    let (world, shared, _) = hinge(0.0);
+    let result = world.continuity(&[shared], ContinuityLevel::G3, &tolerances(), 8);
+    let edge = result[0].as_ref().expect("measured");
+    assert_eq!(edge.kind, EdgeKind::Judged);
+    assert_eq!(edge.status, Some(ContinuityStatus::Ok));
+    assert_eq!(edge.samples.len(), 9);
+    assert!((edge.length - 10.0).abs() < 1e-12);
+    assert!((edge.samples[8].along - 10.0).abs() < 1e-9);
+    for sample in &edge.samples {
+        assert!(sample.gap < 1e-12 && sample.angle < 1e-12, "{sample:?}");
+        assert_eq!(sample.g2, Some(0.0));
+        assert_eq!(sample.status, Some(ContinuityStatus::Ok));
+    }
+    assert!(world.edge(shared).joins_near_smoothly());
+}
+
+#[test]
+fn a_slight_kink_warns_or_fails_at_g1_by_its_angle() {
+    // 0.2° is twice the tolerance: a warning; 1° is ten times: a failure. G0 holds either way.
+    for (fold, status) in [(0.2_f64, ContinuityStatus::Warn), (1.0, ContinuityStatus::Fail)] {
+        let (world, shared, _) = hinge(fold.to_radians());
+        let result = world.continuity(&[shared], ContinuityLevel::G2, &tolerances(), 4);
+        let edge = result[0].as_ref().expect("measured");
+        assert_eq!(edge.kind, EdgeKind::Judged);
+        assert_eq!(edge.status, Some(status));
+        let worst = edge.worst.expect("judged");
+        assert_eq!(worst.level, ContinuityLevel::G1);
+        assert!((worst.value - fold.to_radians()).abs() < 1e-9);
+        assert!((edge.max[1].expect("G0 holds") - fold.to_radians()).abs() < 1e-9);
+        assert!(edge.max[0].expect("a gap") < 1e-12);
+        // Judged only up to G0, the kink passes.
+        let lenient = world.continuity(&[shared], ContinuityLevel::G0, &tolerances(), 4);
+        assert_eq!(
+            lenient[0].as_ref().expect("measured").status,
+            Some(ContinuityStatus::Ok)
+        );
+        assert!(world.edge(shared).joins_near_smoothly());
+    }
+}
+
+#[test]
+fn a_fold_is_a_corner_and_a_single_face_leaves_its_edge_open() {
+    let (world, shared, open) = hinge(std::f64::consts::FRAC_PI_2);
+    let result = world.continuity(&[shared, open], ContinuityLevel::G1, &tolerances(), 4);
+    let corner = result[0].as_ref().expect("measured");
+    assert_eq!(
+        (corner.kind, corner.status, corner.worst),
+        (EdgeKind::Corner, None, None)
+    );
+    assert_eq!(corner.samples.len(), 5);
+    let edge = result[1].as_ref().expect("measured");
+    assert_eq!((edge.kind, edge.status), (EdgeKind::Open, None));
+    assert!(edge.samples.is_empty() && edge.faces.len() == 1);
+    assert!(!world.edge(shared).joins_near_smoothly() && !world.edge(open).joins_near_smoothly());
+}

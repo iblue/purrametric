@@ -17,8 +17,10 @@
 
 mod boundary;
 mod check;
+mod continuity;
 mod curvature;
 mod distance;
+mod inquiry;
 mod mass;
 mod mesh;
 mod parallel;
@@ -26,7 +28,13 @@ mod tessellate;
 mod traced;
 
 pub use check::DeepCheckError;
+pub use continuity::{
+    CONTINUITY_CORNER_FACTOR, CONTINUITY_CURVATURE_FLOOR, CONTINUITY_NEAR_SMOOTH_ANGLE, CONTINUITY_NEAR_SMOOTH_PROBES,
+    CONTINUITY_RATE_FLOOR, CONTINUITY_REFINEMENT, CONTINUITY_WARN_FACTOR, ContinuityLevel, ContinuitySample,
+    ContinuityStatus, ContinuityTolerances, EdgeContinuity, EdgeKind, Worst,
+};
 pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
+pub use inquiry::{PairMeasure, Shape};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
@@ -34,7 +42,7 @@ pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 use pm_geometric_algorithms::prelude::*;
 use pm_numerics::{Box3, SolveError, Transform, Vec3};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyRef, EdgeRef, FaceId, FaceRef, VertexRef, World};
+use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
 
 use crate::boundary::Boundaries;
 
@@ -58,6 +66,21 @@ pub trait AnalysisFaceRef {
     /// The tessellation of the face, O(points · log points), plus a triangulation of the boundary of every face of
     /// its body and O(faces of the world) to find them.
     fn mesh(self, quality: MeshQuality) -> FaceMesh;
+
+    /// The area of the face, to the accuracy of a measurement relative to its box ([`pm_numerics::MEASURE_ACCURACY`]
+    /// times L², L the diagonal of the box of its edges), integrated as [`AnalysisBodyRef::area`] integrates every
+    /// face.
+    ///
+    /// # Preconditions
+    /// The face is valid (its loops are closed).
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature does not reach the accuracy.
+    ///
+    /// # Cost
+    /// The triangulation of the face and the quadrature over its triangles and sides, as for one face of
+    /// [`AnalysisBodyRef::area`].
+    fn area(self) -> Result<f64, SolveError>;
 }
 
 /// The extension of [`EdgeRef`].
@@ -100,6 +123,14 @@ pub trait AnalysisEdgeRef {
     /// # Cost
     /// Per lane a few evaluations per span of the edge.
     fn deviation(self) -> f64;
+
+    /// Whether the edge joins two faces whose normals come within [`CONTINUITY_NEAR_SMOOTH_ANGLE`] of each other at
+    /// one of [`CONTINUITY_NEAR_SMOOTH_PROBES`] probes along it, or that are stored as joining smoothly: the edges a
+    /// judgement of continuity over a whole body takes. False for an edge with one face and for a slit.
+    ///
+    /// # Cost
+    /// Two normals per probe.
+    fn joins_near_smoothly(self) -> bool;
 }
 
 /// The extension of [`VertexRef`].
@@ -317,6 +348,73 @@ pub trait AnalysisWorld {
     /// some ten pairs per halving of its pieces; at most [`DISTANCE_MAX_PAIRS`] pairs. One allocation per pair in the
     /// queue.
     fn distance(&self, a: Element, b: Element) -> Distance;
+
+    /// The shape of `element`: the kind of its geometry and its measures (a plane with its normal out of the
+    /// material, a cylinder with its radius and axis, a circle with its centre, a line with its direction, a vertex
+    /// with its point), [`Shape::Free`] for a free form.
+    ///
+    /// # Preconditions
+    /// The element exists in the world.
+    ///
+    /// # Cost
+    /// O(1); for a face on a surface of revolution the range of the face ([`OrientedFaceRef::uv_box`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_analysis::{Element, Shape};
+    /// use pm_numerics::Vec3;
+    /// use pm_topology::World;
+    ///
+    /// let mut world = World::new();
+    /// let v = world.add_vertex(Vec3::new(1.0, 2.0, 3.0), None, None);
+    /// assert_eq!(world.shape(Element::Vertex(v)), Shape::Point(Vec3::new(1.0, 2.0, 3.0)));
+    /// ```
+    fn shape(&self, element: Element) -> Shape;
+
+    /// What `a` and `b` measure against each other: their distance ([`AnalysisWorld::distance`]), the angle between
+    /// planes and lines, the distance of parallel planes and of centres or axes ([`PairMeasure`]). Parallel means
+    /// parallel within the sum of the tolerances of both over the diagonal of their box.
+    ///
+    /// # Preconditions
+    /// As for [`AnalysisWorld::distance`].
+    ///
+    /// # Cost
+    /// That of [`AnalysisWorld::distance`] and of two shapes.
+    fn measure_pair(&self, a: Element, b: Element) -> PairMeasure;
+
+    /// The continuity of the faces across each of `edges`, sampled at `segments` + 1 parameters evenly spaced over
+    /// the range of the edge and judged up to `required` against `tolerances`: per sample the gap (G0), the angle of
+    /// the normals (G1), the curvatures across the edge (G2) and their rates (G3, from third derivatives); per edge
+    /// its kind (an open edge and a corner are not judged), its worst judgement, the largest value of each level where
+    /// the lower ones hold and its worst place, both refined between their neighbouring samples by Brent's method. See
+    /// the module `continuity`.
+    ///
+    /// # Parameters
+    /// - `edges`: the edges, in the order of the result.
+    /// - `required`: the highest level judged.
+    /// - `tolerances`: the tolerance of each level.
+    /// - `segments`: the number of segments each edge is sampled in.
+    ///
+    /// # Returns
+    /// The continuity of each edge, in the order of `edges`.
+    ///
+    /// # Preconditions
+    /// The edges exist; every tolerance is positive and finite; `segments` ≥ 1.
+    ///
+    /// # Errors
+    /// Per edge [`SolveError::NotConverged`] if the quadrature of the length of a segment does not converge.
+    ///
+    /// # Cost
+    /// Per edge `segments` + 1 samples of two evaluations of third derivatives each, and the length of every segment;
+    /// per level a refinement of up to [`pm_numerics::EXTREMUM_MAX_STEPS`] samples. The edges in parallel.
+    fn continuity(
+        &self,
+        edges: &[EdgeId],
+        required: ContinuityLevel,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>>;
 }
 
 impl AnalysisFaceRef for FaceRef<'_> {
@@ -332,6 +430,10 @@ impl AnalysisFaceRef for FaceRef<'_> {
             .find(|(f, _)| *f == self.id())
             .expect("a face is a face of its body");
         region.mesh(quality)
+    }
+
+    fn area(self) -> Result<f64, SolveError> {
+        mass::single_face_area(self)
     }
 }
 
@@ -358,6 +460,10 @@ impl AnalysisEdgeRef for EdgeRef<'_> {
 
     fn deviation(self) -> f64 {
         check::edge_deviation(self)
+    }
+
+    fn joins_near_smoothly(self) -> bool {
+        continuity::joins_near_smoothly(self)
     }
 }
 
@@ -413,6 +519,24 @@ impl AnalysisWorld for World {
     fn distance(&self, a: Element, b: Element) -> Distance {
         distance::distance(self, a, b)
     }
+
+    fn shape(&self, element: Element) -> Shape {
+        inquiry::shape(self, element)
+    }
+
+    fn measure_pair(&self, a: Element, b: Element) -> PairMeasure {
+        inquiry::measure_pair(self, a, b)
+    }
+
+    fn continuity(
+        &self,
+        edges: &[EdgeId],
+        required: ContinuityLevel,
+        tolerances: &ContinuityTolerances,
+        segments: usize,
+    ) -> Vec<Result<EdgeContinuity, SolveError>> {
+        continuity::continuity(self, edges, required, tolerances, segments)
+    }
 }
 
 /// The extensions of this layer, to import with `use pm_analysis::prelude::*`.
@@ -420,6 +544,8 @@ pub mod prelude {
     pub use crate::{AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisVertexRef, AnalysisWorld};
 }
 
+#[cfg(test)]
+mod continuity_tests;
 #[cfg(test)]
 mod distance_tests;
 #[cfg(test)]

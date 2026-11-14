@@ -46,6 +46,7 @@ mod compare;
 #[cfg(test)]
 mod enclosure_tests;
 mod exact;
+mod extremum;
 mod graphs;
 mod hasher;
 mod jet;
@@ -88,6 +89,7 @@ pub use compare::{
     Comparison, clamp_exact, classify, compare_exact, compare_with_tolerance, equal_exact, first_of_least,
     larger_exact, largest_exact, least_ordered_assignment, nearest_approaches, smaller_exact, smallest_exact,
 };
+pub use extremum::{EXTREMUM_MAX_STEPS, Extremum};
 pub use graphs::bridges;
 pub use hasher::{SplitMix64, StableHasher};
 pub use jet::{Bounded, Jet, Jet3, JetScalar, composed};
