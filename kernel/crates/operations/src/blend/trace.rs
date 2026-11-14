@@ -5467,23 +5467,40 @@ fn end_beyond(world: &World, piece: &TracedPiece, crossing: &Crossing, beyond: F
 }
 
 /// Whether the extension of a blend beyond the end of its chain meets a face that its support joins smoothly, at a
-/// place where both are tangent (`at`: the support and the face beyond, each with the parameters of that place): the
-/// face beyond does not bend away from the ball against the support in `direction` by more than the tolerance `tol`
-/// within the length `reach` of the extension beyond the place ([`touch_zone`]); bent towards the ball, it cuts the
-/// extension, and within the zone of the touch it runs along it. `convex`: the ball lies in the material, against the
-/// normals of the faces; otherwise in the air, along them. Empty where a curvature is not defined (at a pole).
+/// place where both are tangent (`at`: the support and the face beyond, each with the parameters of that place), so
+/// that the face caps it: the face beyond bends towards the ball against the support in `direction` by more than the
+/// tolerance `tol` within the length `reach` of the extension beyond the place ([`touch_zone`]) and cuts the extension;
+/// or it bends neither way beyond the tolerance there and lies on the surface of the support
+/// ([`super::is_on_a_support`]). `convex`: the ball lies in the material, against the normals of the faces; otherwise
+/// in the air, along them. Empty where a curvature is not defined (at a pole).
 ///
-/// Decision: within the zone of the touch the face beyond stays within the tolerance of the continuation of the
-/// support over the whole extension, and it meets the extension along the contact curve: it caps the blend as it did
-/// before the bend was asked, and phase C resolves the touch (a face of the plane of the support beside it, which a
-/// union leaves apart without marking the edge between them smooth). Only a face that bends away from the ball beyond
+/// Decision: within the zone of the touch, a cap only on the surface of the support. There the face beyond stays
+/// within the tolerance of the continuation of the support over the whole extension, so the sheet, which touches that
+/// continuation along the continued contact curve, touches the face along it within the tolerance as well: no curve
+/// crosses the extension, and the cut that makes a face a cap is not defined within the tolerance. Phase C knows the
+/// touch only on the surface of the support, by construction: the contact curve lies on that surface, the sewing does
+/// not intersect the sheet with a face on it (C2) and the curves of the sheet on it become its edges. With a face on
+/// another surface it would intersect the sheet along a touch as long as the extension, which no intersection
+/// resolves: the round of r = 1 of a mirrored loft (bug report 2026-11-14-151941), whose contact curves cross smooth
+/// edges 0.0185 behind the end of the chain into faces of the loft that bend away from the ball by 4.3·10⁻⁵ per mm,
+/// a zone of 0.96 against an extension of 0.19; taken as caps, phase C intersected the sheet with a face within an
+/// angle of 0.0011 to 0.0027 of it over the whole end, gave up after 10,487 pairs of subdivision (`NotConverged`), and
+/// the fillet failed with `IntersectionFailed`. Capping nothing, the contact curve changes its support onto such a
+/// face as before the end, which continues the support within the tolerance, and where nothing else caps the end, it
+/// fails with the reason why the chain does not go on ([`Chain::refused`]), there the run-out of its tangent
+/// continuation. Rejected: every face within the zone as a cap, the rule before; and none, which takes a face of the
+/// surface of the support beside it (a face of the plane of the support that a union leaves apart without marking the
+/// edge between them smooth) for a support the contact curve changes onto, although its touch is known.
+///
+/// Decision: beyond the zone, only a face that bends towards the ball caps it; one that bends away from the ball beyond
 /// the tolerance touches the sheet in a point. Rejected: the width of the strip as the length, which the cut need not
 /// cross within the tolerance: a round of r = 0.005 along the top of a block ends where the cylinder of r = 3 of a
-/// corner joins its front, which departs from the plane of the front by 8e-6 across the strip, below the tolerance,
-/// but caps the extension of 0.17 that the edge of the corner asks for.
+/// corner joins its front, which departs from the plane of the front by 8e-6 across the strip, below the tolerance, but
+/// caps the extension of 0.17 that the edge of the corner asks for.
 ///
 /// # Cost
-/// The second derivatives of both surfaces at the place.
+/// The second derivatives of both surfaces at the place; within the zone of the touch that of
+/// [`super::is_on_a_support`].
 fn meets_the_extension(
     world: &World,
     convex: bool,
@@ -5497,7 +5514,10 @@ fn meets_the_extension(
     let towards = if convex { support - beyond } else { beyond - support };
     Some(match touch_zone(reach, towards, tol) {
         // A length is not negative: none lies before the zone.
-        Comparison::Less | Comparison::Within => true,
+        Comparison::Less | Comparison::Within => {
+            let [(support, _), (beyond, _)] = at;
+            super::is_on_a_support(world, &[support], beyond)
+        }
         Comparison::Greater => {
             compare_exact(
                 towards,
@@ -11793,7 +11813,8 @@ mod tests {
         // blend standing on the round) and away from a ball in the material: it meets the extension of a concave blend
         // and not that of a convex one, and the round beyond the front the other way round. Along the line both are
         // straight, and over an extension shorter than the zone of the touch, √(2 · tol · 2), they part by less than
-        // the tolerance: either runs along an extension there and meets it.
+        // the tolerance: either runs along an extension there and touches it without a cut, which caps nothing, as
+        // the two lie on different surfaces.
         let mut world = World::new();
         let (body, _) = rounded_mouth(&mut world);
         let on_line = |p: Vec3| p.x.abs() < 1e-9 && (p.z - 17.0).abs() < 1e-9;
@@ -11824,11 +11845,19 @@ mod tests {
         let zone = pm_numerics::second_order_reach(1.0 / MOUTH_ROUND, tol);
         for convex in [false, true] {
             assert!(
-                meets(convex, [on_round, on_front], along, MOUTH_ROUND),
-                "both straight along the line"
+                !meets(convex, [on_round, on_front], along, MOUTH_ROUND),
+                "both straight along the line: the extension runs along the front, which it touches and does not cut"
             );
             for at in [[on_round, on_front], [on_front, on_round]] {
-                assert!(meets(convex, at, across, zone / 2.0), "within the zone of the touch");
+                assert!(
+                    !meets(convex, at, across, zone / 2.0),
+                    "within the zone of the touch on another surface: a touch along the extension, no cut"
+                );
+            }
+            // A face of the surface of the support, here the support itself: the touch is the contact curve, which
+            // phase C knows; it caps within the zone, whatever the extension.
+            for at in [[on_round, on_round], [on_front, on_front]] {
+                assert!(meets(convex, at, across, MOUTH_ROUND), "on the surface of the support");
             }
         }
     }

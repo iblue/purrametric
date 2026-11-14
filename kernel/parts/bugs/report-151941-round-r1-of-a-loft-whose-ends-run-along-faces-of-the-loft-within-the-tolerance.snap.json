@@ -1,0 +1,114 @@
+{
+  "test": "bugs/report-151941-round-r1-of-a-loft-whose-ends-run-along-faces-of-the-loft-within-the-tolerance",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 5,
+    "name": "Fillet 4",
+    "error": "Operation.Blend.Unsupported.RunOut"
+  },
+  "hash": "e7659559daee5f4f",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 444290.32301939355,
+      "area": 32732.02451617936,
+      "centroid": [
+        -0.0009801261330276113,
+        0.43654305124895865,
+        -2.4969003141220025e-15
+      ],
+      "min": [
+        -41.107681338207776,
+        -63.39895273444845,
+        -60.00000000006189
+      ],
+      "max": [
+        41.107681338241946,
+        66.26724676459493,
+        60.00000000006189
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Right, Sketch 2 / Arc 2 Right)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Mirror 1 · Copy(Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Right, Sketch 2 / Arc 2 Right)›))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 2))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 17834,
+        "Fits": 8,
+        "QuadratureIntervals": 18,
+        "RootSteps": 14636,
+        "SurfaceEvaluations": 11338
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 161,
+        "Classifications": 154,
+        "CurveEvaluations": 401420,
+        "CurveSurfaceIntersections": 64,
+        "FaceIntersections": 20,
+        "Fits": 16,
+        "IsolationParts": 5818,
+        "LeafCopies": 7,
+        "MarchingSteps": 180,
+        "NewtonSolves": 8218,
+        "NewtonSteps": 14952,
+        "NotConverged": 144,
+        "Projections": 3319,
+        "RootSteps": 236820,
+        "SubdivisionPairs": 1888,
+        "SurfaceEvaluations": 194481,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "BlendSections": 216,
+        "Classifications": 24,
+        "CurveEvaluations": 20536,
+        "Fits": 22,
+        "NewtonSolves": 790,
+        "NewtonSteps": 402,
+        "Projections": 1059,
+        "RootSteps": 9955,
+        "SurfaceEvaluations": 9471
+      }
+    }
+  ]
+}
