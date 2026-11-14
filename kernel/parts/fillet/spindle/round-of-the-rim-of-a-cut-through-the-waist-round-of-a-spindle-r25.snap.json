@@ -187,7 +187,7 @@
       "feature": "Fillet 12",
       "counters": {
         "BlendSections": 166,
-        "CurveEvaluations": 1467,
+        "CurveEvaluations": 1391,
         "Fits": 1,
         "NewtonSolves": 177,
         "NewtonSteps": 239,

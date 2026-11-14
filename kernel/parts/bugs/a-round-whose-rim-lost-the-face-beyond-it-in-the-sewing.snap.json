@@ -201,23 +201,23 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "BandParts": 522,
-        "BlendSections": 8892,
-        "Classifications": 423,
-        "CurveEvaluations": 941120,
-        "CurveSurfaceIntersections": 180,
-        "Fits": 84,
-        "IsolationParts": 116850,
-        "LeafCopies": 84,
-        "MarchingSteps": 1722,
-        "NewtonSolves": 27480,
-        "NewtonSteps": 49515,
-        "NotConverged": 2016,
-        "Projections": 10935,
-        "RootSteps": 6819,
-        "SubdivisionPairs": 1416,
-        "SurfaceEvaluations": 430986,
-        "SurfaceIntersections": 42
+        "BandParts": 348,
+        "BlendSections": 5928,
+        "Classifications": 282,
+        "CurveEvaluations": 627339,
+        "CurveSurfaceIntersections": 120,
+        "Fits": 56,
+        "IsolationParts": 77900,
+        "LeafCopies": 56,
+        "MarchingSteps": 1148,
+        "NewtonSolves": 18320,
+        "NewtonSteps": 33010,
+        "NotConverged": 1344,
+        "Projections": 7290,
+        "RootSteps": 4546,
+        "SubdivisionPairs": 944,
+        "SurfaceEvaluations": 287324,
+        "SurfaceIntersections": 28
       }
     }
   ]

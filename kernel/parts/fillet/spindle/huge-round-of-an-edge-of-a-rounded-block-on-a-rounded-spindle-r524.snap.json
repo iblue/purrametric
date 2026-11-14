@@ -174,7 +174,7 @@
       "feature": "Fillet 21",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 1944,
+        "CurveEvaluations": 1920,
         "NewtonSolves": 102,
         "NewtonSteps": 36,
         "Projections": 194,
