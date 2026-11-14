@@ -288,7 +288,7 @@
       "counters": {
         "BandParts": 432,
         "Classifications": 750,
-        "CurveEvaluations": 117471,
+        "CurveEvaluations": 117447,
         "CurveSurfaceIntersections": 976,
         "IsolationParts": 10092,
         "LeafCopies": 295,

@@ -2685,11 +2685,10 @@ struct SectionEnd {
 }
 
 impl SectionEnd {
-    /// True if this end at a wall that grows over one side only ([`Builder::section_end_before_caps`]) does not end the
-    /// `piece` because another blend of the operation takes part at it: an edge of a chain through its vertex (the
-    /// wall itself is rounded there, also by a later round of the operation), or the contact curve on the support it
-    /// stays on lying on that of another piece (two rounds share the whole face between them and leave nothing for the
-    /// rim).
+    /// True if this end at a wall that grows over one side only ([`Builder::flush_end`]) does not end the `piece`
+    /// because another blend of the operation takes part at it: an edge of a chain through its vertex (the wall itself
+    /// is rounded there, also by a later round of the operation), or the contact curve on the support it stays on lying
+    /// on that of another piece (two rounds share the whole face between them and leave nothing for the rim).
     ///
     /// Decision: the search for a cap decides such an end, whose sheets cut each other as at any meeting of two blends.
     /// Rejected: the rim on the shared contact curve, which would need a corner no cross section of the other blend
@@ -2774,11 +2773,10 @@ fn rims_passing_each_other(world: &World, sections: &BTreeMap<(usize, usize), Se
 enum SectionAsked {
     /// After the search for a cap found none: a contact curve stays on its support up to the end of the sheet.
     Fallback,
-    /// Before the loops: both contact curves leave their supports at the vertex, across edges of the convexity opposite
-    /// to the blend's, whose faces turn away from the extension of the sheet ([`Builder::section_end_before_caps`]).
-    TurnedAway,
+    /// Before the loops: both contact curves leave their supports at the vertex, onto faces flush with the section.
+    Flush,
     /// Before the loops: one contact curve leaves its support at the vertex, the other lies inside its support there,
-    /// whatever ends it farther on ([`Builder::section_end_before_caps`]).
+    /// whatever ends it farther on ([`Builder::flush_end`]).
     GrowingWall,
 }
 
@@ -3169,7 +3167,7 @@ fn trace_reaching(
             let PieceEnd::Open(v) = *end else {
                 continue;
             };
-            if let Some(section) = builder.section_end_before_caps((i, &traced[i]), k, v, &meets)? {
+            if let Some(section) = builder.flush_end((i, &traced[i]), k, v, &meets)? {
                 sections.insert((i, k), section);
             }
         }
@@ -4710,20 +4708,7 @@ fn rolls_onto_opposite_round(
 /// # Cost
 /// The convexity of the edge at its middle.
 pub(super) fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool {
-    of_opposite_convexity_at(convex, crossed, (crossed.t0() + crossed.t1()) / 2.0)
-}
-
-/// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex` at its parameter `at`
-/// (see [`of_opposite_convexity`]). An edge whose faces join tangentially there ([`Convexity::Smooth`], within the
-/// angular resolution) has no convexity and is of neither.
-///
-/// # Preconditions
-/// `crossed` has two lanes in different faces, and `at` lies in its range.
-///
-/// # Cost
-/// The normals of the two faces at `at`.
-pub(super) fn of_opposite_convexity_at(convex: bool, crossed: EdgeRef<'_>, at: f64) -> bool {
-    match crossed.convexity(at) {
+    match crossed.convexity((crossed.t0() + crossed.t1()) / 2.0) {
         Convexity::Convex(_) => !convex,
         Convexity::Concave(_) => convex,
         Convexity::Smooth => false,
@@ -8671,10 +8656,8 @@ impl<'w> Builder<'w> {
     }
 
     /// Decides the end `k` of the piece `index` at the vertex `v` where its chain ends, asked where no cap was found
-    /// there: none if beyond v every contact curve leaves its support or is ended by the continuation of an edge (this
-    /// fallback is for a contact curve that nothing ends; whether the faces at the vertex cap such an end in phase C
-    /// was decided before the loops, [`Builder::section_end_before_caps`]: not where both contact curves leave right at
-    /// the end across edges of the opposite convexity), if the last place of a contact curve at that end is a meeting
+    /// there: none if beyond v every contact curve leaves its support or is ended by the continuation of an edge (the
+    /// faces at the vertex cap the blend, in phase C), if the last place of a contact curve at that end is a meeting
     /// with the contact curve of another blend (a mitre, left to the segments), or if the piece at that end lies
     /// beyond a change of support at or past the vertex; the end at the cross section ([`SectionEnd`]) if a contact
     /// curve stays on its support there and the end face can close the blend: the other contact curve leaves its
@@ -8698,46 +8681,17 @@ impl<'w> Builder<'w> {
         self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Fallback)
     }
 
-    /// The end `k` of the piece `index` at the vertex `v` where its chain ends, decided before the loops as a
-    /// [`SectionEnd`] where no face of the body at `v` caps the blend, or where a cap beyond would cut through what the
-    /// blend does not concern. Two cases:
+    /// The end `k` of the piece `index` at the vertex `v` where its chain ends, if a plane face at `v` lies flush with
+    /// the cross section and no cap of the blend lies nearer. Two cases, decided before the loops as a [`SectionEnd`]:
     ///
-    /// - Both contact curves leave their supports right at the end of the chain, each across an edge through v of the
-    ///   convexity opposite to the blend's (the foot of a wall under a convex round, the rim of a block under a concave
-    ///   one), and no single face of the body lies in the plane of the cross section beyond both of them.
+    /// - Both contact curves leave their supports right there, and a face beyond their edges lies flush with the cross
+    ///   section. No face caps such a blend: two faces on one plane meet in v (the walls of an arm and of the column on
+    ///   it, at the foot of the column), the cross section of the blend lies in that plane, and the spandrel between it
+    ///   and v closes the plane between them. The search for a cap finds nothing wrong there, since the contact curves
+    ///   do leave their supports, and the faces find no path around the spandrel in C5.
     /// - One contact curve leaves its support right there into a wall that grows over the end face, and the other lies
     ///   inside its support there, whatever ends it farther on: the wall and the material behind it go on beyond the
     ///   vertex, on both sides of the support the first curve left.
-    ///
-    /// Why the first case: the blend takes away (convex) or adds (concave) the wedge between its supports and the
-    /// ball along the chain, and beyond the end of the chain a face caps it only where it closes that wedge. In the
-    /// plane square to an edge x that a contact curve leaves its support across at the cross section through v, the
-    /// face beyond x leaves x at the angle γ from the support, measured through the side of the wedge (the material of
-    /// a convex blend, the air of a concave one): below 90° it lies over the chain and cuts the blend before its end;
-    /// at 90° it lies in the plane of the cross section on the side of the wedge, the face that caps a corner of a
-    /// box; between 90° and 180° it turns into the extension of the sheet beyond v and cuts it there; at 180° x is
-    /// smooth, a change of support; beyond 180°, an edge of the opposite convexity, it turns away from the extension,
-    /// which runs beside x into the material (convex) or the air (concave) beyond v, and nothing there ends it, while
-    /// its surface continued over the chain side of the plane runs into the wedge: grown there it would cap the blend
-    /// before the end of the chain and keep what the ball sweeps there. Where both faces turn away, the wedge ends
-    /// where the ball stops, at the cross section through v: the end face in its plane, between v, the two crossings
-    /// and the arc of the ball, has beyond it what lies beyond the edges, the material of a convex blend (the pyramid
-    /// under the ridge of a prism added on one of its faces, bug report 2026-11-14-123957) or the air of a concave
-    /// one. A face beyond an edge that lies in that plane (γ = 270°: the walls of an arm and of the column on it, at
-    /// the foot of the column) grows over the end face in phase C. One face in that plane beyond both edges caps the
-    /// blend itself, as at 90°: its surface holds the cross curve, and it grows over the spandrel in phase C (the floor
-    /// at the foot of a boss); that end is left to the search for a cap, as one where an edge has the convexity of the
-    /// blend on either side, whose face may cap the extension (a chamfer whose chord runs into the face beyond a convex
-    /// edge on one side and a concave one on the other).
-    ///
-    /// Decision: the first case comes before the search for a cap, which finds nothing wrong there, since the contact
-    /// curves do leave their supports; the faces at v then find no path around the spandrel in C5 (`Unclosed`), or
-    /// grow up into the wedge and cap the blend short of the end of its chain (a right-angled rib on a prism leaning
-    /// by 0.54 rad under its edges kept 0.258 of the 8.584 its round of r = 2 takes over the height 10). Rejected: the
-    /// faces at v as caps whatever the convexity of the edges, the reading of such an end before. Not asked: the other
-    /// faces at v. As for every end at a cross section, the spandrel is taken to have the wedge in front of it and
-    /// what lies beyond the edges behind it; a face at v that crossed the plane of the cross section inside the
-    /// spandrel would cut the strip at the end of the chain.
     ///
     /// Decision: the second case comes before the search for a cap, which would run the blend on along the support that
     /// goes on and find a cap beyond the wall, through material the blend does not concern: a plate that carries a
@@ -8748,10 +8702,8 @@ impl<'w> Builder<'w> {
     /// [`BlendError::IntersectionFailed`] if a crossing or a continuation fails.
     ///
     /// # Cost
-    /// The crossings of both contact curves (kept for the segments) and the convexity of the edges they leave their
-    /// supports across right at the end; the rest of [`Builder::section_end`] only where both are of the opposite
-    /// convexity, and once more only with a plane face at the vertex across the edge.
-    fn section_end_before_caps(
+    /// That of [`Builder::section_end`], at most twice; only with a plane face at the vertex across the edge.
+    fn flush_end(
         &mut self,
         (index, piece): (usize, &TracedPiece),
         k: usize,
@@ -8763,11 +8715,6 @@ impl<'w> Builder<'w> {
         let Some(tangent) = edge.curve().derivative(u).normalized() else {
             return Ok(None);
         };
-        match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::TurnedAway) {
-            Ok(Some(section)) => return Ok(Some(section)),
-            Ok(None) | Err(BlendError::NoCap(_)) => {}
-            Err(other) => return Err(other),
-        }
         let across = |f: &FaceRef<'_>| match f.surface() {
             Surface::Plane(plane) => plane
                 .frame()
@@ -8775,7 +8722,19 @@ impl<'w> Builder<'w> {
                 .is_parallel_within(tangent, piece.width, LINEAR_RESOLUTION),
             _ => false,
         };
-        if !self.world.vertex(v).faces().any(|f| across(&f)) {
+        let flush_faces = self.world.vertex(v).faces().filter(across).count();
+        if flush_faces >= 2 {
+            match self.end_at_cross_section((index, piece), k, v, meets, SectionAsked::Flush) {
+                Ok(section) => {
+                    if let Some(section) = section.filter(|s| matches!(s.grows, [Some(a), Some(b)] if a != b)) {
+                        return Ok(Some(section));
+                    }
+                }
+                Err(BlendError::NoCap(_)) => {}
+                Err(other) => return Err(other),
+            }
+        }
+        if flush_faces == 0 {
             return Ok(None);
         }
         // A plain cap: the face meets both supports along edges towards their contact points. Most ends stop here. The
@@ -8849,72 +8808,8 @@ impl<'w> Builder<'w> {
         })
     }
 
-    /// The edges through the vertex `v` at the end `k` of the piece `index` that its two contact curves leave their
-    /// supports across right at the end of the chain, where both turn the faces beyond them away from the extension of
-    /// the sheet beyond v: edges between two faces of the convexity opposite to the blend's
-    /// ([`Builder::section_end_before_caps`] derives why), at both ends of the rim an end face would have along each,
-    /// at v and at the crossing. None if a side has no contact curve on its support (at a pole, or rolling along a
-    /// cliff edge, whose faces at the ends of the edge cut it, [`Builder::cliff_segments`]), if a contact curve does
-    /// not leave its support right at the end, or if an edge does not turn its face away: one whose faces join
-    /// tangentially there has no convexity (the support continues across it), and one of the convexity of the blend
-    /// turns its face into the extension.
-    ///
-    /// Decision: the convexity at the two ends of a rim, not along it: the rim of an end face is a line in the plane of
-    /// the cross section ([`Builder::end_at_cross_section`]), along which the normals of a plane, a cylinder or a cone
-    /// do not change; on other faces the two ends stand for the rim. Rejected: the convexity at the middle of the edge
-    /// ([`of_opposite_convexity`]), which may lie beyond the rim.
-    ///
-    /// # Errors
-    /// [`BlendError::IntersectionFailed`] if the crossings of a contact curve fail.
-    ///
-    /// # Cost
-    /// Per side the crossings of its contact curve (kept for the segments); per edge left right at the end two
-    /// convexities, four normals.
-    fn edges_turned_away(
-        &mut self,
-        (index, piece): (usize, &TracedPiece),
-        k: usize,
-        v: VertexId,
-    ) -> Result<Option<[EdgeId; 2]>, BlendError> {
-        let edge = self.world.edge(piece.edge);
-        let u = if k == 0 { edge.t0() } else { edge.t1() };
-        if piece.contacts.iter().any(Option::is_none) || piece.rolls_on.iter().any(Option::is_some) {
-            return Ok(None);
-        }
-        // Each side sets its own below, or the end is none.
-        let mut edges = [piece.edge; 2];
-        for (side, crossed) in edges.iter_mut().enumerate() {
-            let crossings = self.contact_crossings((index, piece), side)?;
-            let Some(crossing) = crossings
-                .iter()
-                .find(|c| same_parameter(c.t0, u) && same_parameter(c.t1, u))
-            else {
-                return Ok(None);
-            };
-            let span = crossing.lanes[0];
-            let x = self.world.face(piece.supports[side]).lane_at(span.lane).edge();
-            let s_v = if x.start().is_some_and(|w| w.id() == v) {
-                x.t0()
-            } else if x.end().is_some_and(|w| w.id() == v) {
-                x.t1()
-            } else {
-                return Ok(None);
-            };
-            let turns_away = x.lanes().count() == 2
-                && !x.is_slit()
-                && of_opposite_convexity_at(piece.convex, x, s_v)
-                && of_opposite_convexity_at(piece.convex, x, span.lane_t0);
-            if !turns_away {
-                return Ok(None);
-            }
-            *crossed = x.id();
-        }
-        Ok(Some(edges))
-    }
-
-    /// [`Builder::section_end`] (`Fallback`), and the same for an end where both contact curves leave their supports
-    /// across edges that turn their faces away from the extension (`TurnedAway`), or where one leaves into a wall that
-    /// grows over the end face while the other stays (`GrowingWall`), see [`Builder::section_end_before_caps`].
+    /// [`Builder::section_end`], and with `flush` the same for an end where both contact curves leave their supports
+    /// instead of one that stays ([`Builder::flush_end`]).
     fn end_at_cross_section(
         &mut self,
         (index, piece): (usize, &TracedPiece),
@@ -8934,26 +8829,8 @@ impl<'w> Builder<'w> {
             // section at the vertex is no cross section of it.
             return Ok(None);
         }
-        if asked != SectionAsked::TurnedAway && self.wall_turned_away(piece, k, v) {
+        if asked != SectionAsked::Flush && self.wall_turned_away(piece, k, v) {
             return Ok(None);
-        }
-        if asked == SectionAsked::TurnedAway {
-            let Some(edges) = self.edges_turned_away((index, piece), k, v)? else {
-                return Ok(None);
-            };
-            // One plane face beyond both edges holds both rims and so the plane of the cross section through v: its
-            // surface holds the cross curve, and it caps the blend, growing over the spandrel in phase C.
-            let [a, b] = edges.map(|x| {
-                self.world
-                    .edge(x)
-                    .faces()
-                    .find(|f| !piece.supports.contains(&f.id()))
-                    .map(|f| f.id())
-            });
-            let plane = |f: FaceId| matches!(self.world.face(f).surface(), Surface::Plane(_));
-            if matches!((a, b), (Some(a), Some(b)) if a == b && plane(a)) {
-                return Ok(None);
-            }
         }
         let mut crossings: [Vec<Crossing>; 2] = [Vec::new(), Vec::new()];
         let mut stays = [false; 2];
@@ -9006,7 +8883,7 @@ impl<'w> Builder<'w> {
         }
         let asked_for = match asked {
             SectionAsked::Fallback => stays.contains(&true),
-            SectionAsked::TurnedAway => !stays.contains(&true),
+            SectionAsked::Flush => !stays.contains(&true),
             SectionAsked::GrowingWall => stays[0] != stays[1],
         };
         if !asked_for {

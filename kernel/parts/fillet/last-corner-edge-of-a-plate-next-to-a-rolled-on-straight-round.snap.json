@@ -216,7 +216,7 @@
         "BandParts": 13,
         "BlendSections": 1562,
         "Classifications": 170,
-        "CurveEvaluations": 142191,
+        "CurveEvaluations": 142183,
         "CurveSurfaceIntersections": 123,
         "Fits": 37,
         "IsolationParts": 9328,
@@ -237,7 +237,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 138,
-        "CurveEvaluations": 21513,
+        "CurveEvaluations": 21509,
         "CurveSurfaceIntersections": 84,
         "Fits": 19,
         "IsolationParts": 15813,

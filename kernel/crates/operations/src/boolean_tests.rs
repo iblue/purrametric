@@ -37,19 +37,13 @@ pub(crate) fn extruded(world: &mut World, n: u32, z: f64, loops: &[ProfileLoop],
 
 /// Extrudes `loops` in the plane z = 0 of `frame` by `height` along its z axis into a solid named after `n`.
 pub(crate) fn extruded_from(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop], height: f64) -> BodyId {
-    extruded_along(world, n, frame, loops, frame.z() * height)
-}
-
-/// Extrudes `loops` in the plane z = 0 of `frame` by the vector `along`, which may lean against the z axis of the
-/// frame (an oblique prism), into a solid named after `n`.
-pub(crate) fn extruded_along(world: &mut World, n: u32, frame: Frame, loops: &[ProfileLoop], along: Vec3) -> BodyId {
     let plane = Plane::new(frame);
     let sheet = world
         .planar_sheet(plane, loops, name(Token::Region, n), name(Token::Body, n))
         .expect("a valid profile");
     let feature = name(Token::Extrude, n);
     let solid = world
-        .extrude(sheet, along, name(Token::Body, n), |w, cell| {
+        .extrude(sheet, frame.z() * height, name(Token::Body, n), |w, cell| {
             let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
             match cell {
                 SweepCell::Side(e, _) => created(Token::Side, vec![w.edge(e).name().cloned().expect("named")]),

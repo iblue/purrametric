@@ -126,7 +126,7 @@
       "feature": "Fillet 8",
       "counters": {
         "Classifications": 22,
-        "CurveEvaluations": 14934,
+        "CurveEvaluations": 14930,
         "CurveSurfaceIntersections": 22,
         "Fits": 2,
         "IsolationParts": 635,

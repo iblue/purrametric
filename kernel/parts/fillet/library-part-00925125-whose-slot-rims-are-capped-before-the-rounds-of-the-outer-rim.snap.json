@@ -74,7 +74,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 150,
-        "CurveEvaluations": 4948,
+        "CurveEvaluations": 4940,
         "CurveSurfaceIntersections": 72,
         "IsolationParts": 6320,
         "LeafCopies": 28,
@@ -92,7 +92,7 @@
       "counters": {
         "BlendSections": 668,
         "Classifications": 314,
-        "CurveEvaluations": 64746,
+        "CurveEvaluations": 64738,
         "CurveSurfaceIntersections": 476,
         "Fits": 76,
         "IsolationParts": 13697,
