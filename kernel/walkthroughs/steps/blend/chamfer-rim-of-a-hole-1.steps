@@ -8,50 +8,10 @@ blend.B4 | edge over [0.000, 6.283], piece over [0.000, 6.283]
 blend.B2 | piece 0 side 0 on FaceId(2): []; piece 0 side 1 on FaceId(11): []
 blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(11)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with cone r=3.5 half angle=0.7853981633974483 as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=2.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | circle r=4.5 intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.closed-form | cone r=3.5 half angle=0.7853981633974483 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
 blend.C2 | 0 cuts: ; 0 points
 blend.C3 | 0 points in 0 groups
-blend.C4 | 2 strips: [FaceId(11), FaceId(16)]
-blend.C5 | rerouted {}, lost {FaceId(11), FaceId(16)}
+blend.C4 | 2 strips: [FaceId(11), FaceId(24)]
+blend.C5 | rerouted {}, lost {FaceId(11), FaceId(24)}
 blend.C6 | 1 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

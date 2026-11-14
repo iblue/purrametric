@@ -19,33 +19,18 @@ blend.B2 | piece 0 side 0 on FaceId(1): [Entering]; piece 0 side 1 on FaceId(4):
 blend.B6 | 4 pieces, 18 curves, 15 corners, supports [FaceId(0), FaceId(1), FaceId(4)]
 blend.C1 | 15 corners became vertices, 6 edges of the body split at them, 18 curves became edges
 ssi.no-closed-form | cylinder r=2 x nurbs surface degree (3, 3) with 6 × 6 points, rational: no closed form applies to this position
-ssi.region | a = cylinder r=2, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.11106369466006967, y: -0.11108170809829687 }, max: Vec2 { x: 3.111063694658177, y: 3.1110817080959947 } }
+ssi.region | a = cylinder r=2, b = nurbs surface degree (3, 3) with 6 × 6 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -5.5531853224103966e-5, y: -5.554086061588433e-5 }, max: Vec2 { x: 3.0000555318513316, y: 3.0000555408583134 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 1: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 2: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 3 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 3: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 4: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 5: 1 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 6: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 7: 0 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 8: 1 away, 1 split, 2 leaf, 0 suspicious
-ssi.subdivide | level 9: 0 away, 1 split, 1 leaf, 0 suspicious
-ssi.subdivide | level 10: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 11: 1 away, 1 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 12: 2 away, 0 split, 0 leaf, 0 suspicious
-ssi.rim-zones | rim over [-0.111064, 0.090319] on its patch, deviation 1.9629418882960287e-2: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111064, -0.010372] on its patch, deviation 2.0709308771915055e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.090319, 0.291702] on its patch, deviation 1.8679998805458772e-2: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111064, 0.090319] on its patch, deviation 1.9629418882960287e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111064, -0.010372] on its patch, deviation 2.0709308771915055e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.090319, 0.291702] on its patch, deviation 1.8679998805458772e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 1.8679998805458772e-2: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.090304, 0.291689] on its patch, deviation 1.9629418882960287e-2: 1 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 1.8679998805458772e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 2.0709308771915055e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [-0.111082, 0.090304] on its patch, deviation 2.0709308771915055e-2: 0 zones, 0 approximations of zones
-ssi.rim-zones | rim over [0.090304, 0.291689] on its patch, deviation 1.9629418882960287e-2: 0 zones, 0 approximations of zones
-ssi.roots | 12 rims of leaves, 0 zeros of the distance along them
+ssi.subdivide | level 7: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 8: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 9: 1 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 10: 2 away, 0 split, 0 leaf, 0 suspicious
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
@@ -76,20 +61,6 @@ ssi.skip | start at [60.0, 2.9472082582871706, 21.760106268502472] lies on a bra
 ssi.skip | start at [60.00000000000179, 1.6616045365953112, 21.96998632199866] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.04975587484074971, y: -1.525113801420028 }, max: Vec2 { x: 3.093593353305421, y: 1.5318000234103528 } }
-ssi.subdivide | level 0: 310 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.053247094840529724, y: -1.6834835697641286 }, max: Vec2 { x: 3.12088508645664, y: 1.6900288099629033 } }
-ssi.subdivide | level 0: 648 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.053247094840529724, y: -1.6834835697641286 }, max: Vec2 { x: 3.12088508645664, y: 1.6900288099629033 } }
 ssi.subdivide | level 0: 641 away, 0 split, 7 leaf, 0 suspicious

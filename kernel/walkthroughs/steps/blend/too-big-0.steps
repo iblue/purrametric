@@ -16,10 +16,14 @@ ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=6 x plane: a closed form applies, 1 branches
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 12 points
 blend.C3 | 12 points in 8 groups
-blend.C4 | 2 strips: [FaceId(6), FaceId(8)]
-blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(6), FaceId(8)}
+blend.C4 | 2 strips: [FaceId(6), FaceId(16)]
+blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(6), FaceId(16)}
 blend.C6 | 3 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

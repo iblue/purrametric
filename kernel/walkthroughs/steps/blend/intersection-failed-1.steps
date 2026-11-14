@@ -13,12 +13,6 @@ blend.B4 | edge over [1.267, 1.811], piece over [0.897, 2.181]; edge over [-171.
 blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(16): [Entering, Leaving]; piece 1 side 0 on FaceId(12): [Leaving, Entering, Leaving]; piece 1 side 1 on FaceId(16): [Entering, Leaving]
 blend.B6 | 2 pieces, 16 curves, 16 corners, supports [FaceId(3), FaceId(12), FaceId(16)]
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 16 curves became edges
-ssi.no-closed-form | torus R=207.0563463949262 r=28.3 x plane: no closed form applies to this position
-ssi.region | a = torus R=207.0563463949262 r=28.3, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.8966369825310976, y: -2.532868204965693 }, max: Vec2 { x: 2.1812899184271437, y: 1.3154193077174927 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=207.0563463949262 r=28.3 x torus R=249.76314129215703 r=65.88792545139958: no closed form applies to this position
 ssi.region | a = torus R=207.0563463949262 r=28.3, b = torus R=249.76314129215703 r=65.88792545139958, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4092946137713587, y: -0.8796723630794525 }, max: Vec2 { x: 1.2971733685063809, y: 4.021265016604708 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious

@@ -13,12 +13,6 @@ blend.B4 | edge over [1.267, 1.811], piece over [0.899, 2.179]; edge over [-171.
 blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(16): [Entering, Leaving]; piece 1 side 0 on FaceId(12): [Leaving, Entering, Leaving]; piece 1 side 1 on FaceId(16): [Entering, Leaving]
 blend.B6 | 2 pieces, 16 curves, 16 corners, supports [FaceId(3), FaceId(12), FaceId(16)]
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 16 curves became edges
-ssi.no-closed-form | torus R=207.19951353072747 r=28.2 x plane: no closed form applies to this position
-ssi.region | a = torus R=207.19951353072747 r=28.2, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.8992689154675022, y: -2.53090243706501 }, max: Vec2 { x: 2.178657985490739, y: 1.3095220040154447 } }
-ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=207.19951353072747 r=28.2 x torus R=249.76314129215703 r=65.88792545139958: no closed form applies to this position
 ssi.region | a = torus R=207.19951353072747 r=28.2, b = torus R=249.76314129215703 r=65.88792545139958, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.4066875154594987, y: -0.872296347952652 }, max: Vec2 { x: 1.294566270194521, y: 4.0138890014779145 } }
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
@@ -921,13 +915,6 @@ ssi.skip | start at [55.68048602390882, -74.53527252883109, 1.7763568394002505e-
 ssi.skip | start at [56.05113192609507, -81.69135169792068, 3.552713678800501e-15] lies on a branch already traced
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 7 branches, points [Junction, Junction, Junction, Junction, Junction, Junction, Junction, Boundary(None)]
-ssi.no-closed-form | blend along nurbs degree 5 with 87 points x plane: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 87 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -285.71041614054354, y: -2.604805858138995 }, max: Vec2 { x: 125.13421509102086, y: 2.3956394813086535 } }
-ssi.subdivide | level 0: 1160 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=207.19951353072747 r=28.2 x blend along nurbs degree 5 with 87 points: no closed form applies to this position
 ssi.region | a = torus R=207.19951353072747 r=28.2, b = blend along nurbs degree 5 with 87 points, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -285.71041614054354, y: -2.604805858138995 }, max: Vec2 { x: 125.13421509102086, y: 2.3956394813086535 } }
 ssi.subdivide | level 0: 712 away, 334 split, 114 leaf, 0 suspicious
@@ -5456,8 +5443,8 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 8 cuts: piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 0 x Piece(1); 28 points
 blend.C3 | 28 points in 20 groups
-blend.C4 | 5 strips: [FaceId(16), FaceId(24), FaceId(25), FaceId(26), FaceId(27)]
-blend.C5 | rerouted {FaceId(3), FaceId(12)}, lost {FaceId(16), FaceId(24), FaceId(25), FaceId(26), FaceId(27)}
+blend.C4 | 5 strips: [FaceId(16), FaceId(32), FaceId(33), FaceId(34), FaceId(35)]
+blend.C5 | rerouted {FaceId(3), FaceId(12)}, lost {FaceId(16), FaceId(32), FaceId(33), FaceId(34), FaceId(35)}
 blend.C6 | 9 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors

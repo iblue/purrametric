@@ -17,5 +17,5 @@ fold.declined | EdgeNotOnSupports
 procedural.first | start Section(132.42787476926085, [Vec2 { x: 132.42787476926077, y: -86.29959756668322 }, Vec2 { x: 56.48549905324542, y: 0.23732218538388553 }]), radius 150
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 4 spans, deviation 2.991e-8, of the contact points 2.331e-8
-blend.B2 | piece 0 side 0 on FaceId(27): []; piece 0 side 1 on FaceId(26): [Entering]; piece 1 side 0 on FaceId(27): []; piece 1 side 1 on FaceId(53): []; piece 2 side 0 on FaceId(27): []; piece 2 side 1 on FaceId(59): []; piece 3 side 0 on FaceId(27): []; piece 3 side 1 on FaceId(57): []
+blend.B2 | piece 0 side 0 on FaceId(35): []; piece 0 side 1 on FaceId(34): [Entering]; piece 1 side 0 on FaceId(35): []; piece 1 side 1 on FaceId(69): []; piece 2 side 0 on FaceId(35): []; piece 2 side 1 on FaceId(75): []; piece 3 side 0 on FaceId(35): []; piece 3 side 1 on FaceId(73): []
 blend.failed | CannotExtend(Edge(EdgeId(29)), NoSection)

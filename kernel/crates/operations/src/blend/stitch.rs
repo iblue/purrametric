@@ -516,15 +516,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     // the part tests without exception), unless the groups of C3 join the end of a contact curve to its support
     // (below).
     //
-    // Decision: the trial on a copy (a clone of a world is O(1)), not the imprint of C4 moved before the cuts. The
-    // cuts are asked of the faces of the body as they are, a support whole; split into its pieces, the hints, the
-    // ranges and the judgment of every cut of a support would change with it. Rejected: the neighbours of the supports
-    // of the piece across an edge, the former rule of the search: of the 14,700 intersections of a piece with a face
-    // in the part tests, 9,600 were of such neighbours that grow nowhere, 3.4 s of the 5 s of these intersections,
-    // with the slowest of the kernel among them (233 ms of a round with a guided loft whose surface it continued far
-    // beside the face), and every branch beside the face was dropped later; and faces that grow beside the support
-    // of another piece were not searched beyond themselves at all. The faces on the surface of a support at another
-    // place of it ([`at_other_places`]) are no exception either: they grow where they border a strip.
+    // Decision: the trial on a copy (a clone of a world is O(1); its imprint takes IDs of the family of the world,
+    // since an ID is never assigned twice, so the pieces of C4 get later IDs), not the imprint of C4 moved before the
+    // cuts. The cuts are asked of the faces of the body as they are, a support whole; split into its pieces, the hints,
+    // the ranges and the judgment of every cut of a support would change with it. Rejected: the neighbours of the
+    // supports of the piece across an edge, the former rule of the search: of the 14,700 intersections of a piece with
+    // a face in the part tests, 9,600 were of such neighbours that grow nowhere, 3.4 s of the 5 s of these
+    // intersections, with the slowest of the kernel among them (233 ms of a round with a guided loft whose surface it
+    // continued far beside the face), and every branch beside the face was dropped later; and faces that grow beside
+    // the support of another piece were not searched beyond themselves at all. The faces on the surface of a support at
+    // another place of it ([`at_other_places`]) are no exception either: they grow where they border a strip.
     //
     // Decision: where the trial closes no ring on a support, every face beside a support may grow. A contact curve
     // may end at a corner of the sheet that lies at a vertex of the support only within the tolerances, joined to it

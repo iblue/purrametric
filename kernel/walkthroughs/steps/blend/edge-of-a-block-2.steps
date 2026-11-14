@@ -8,16 +8,14 @@ blend.B4 | edge over [0.000, 20.000], piece over [-4.000, 24.000]
 blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering, Leaving]
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
-ssi.closed-form | cylinder r=2 x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)); 12 points
 blend.C3 | 12 points in 8 groups
-blend.C4 | 2 strips: [FaceId(2), FaceId(9)]
-blend.C5 | rerouted {FaceId(4), FaceId(6)}, lost {FaceId(2), FaceId(9)}
+blend.C4 | 2 strips: [FaceId(2), FaceId(17)]
+blend.C5 | rerouted {FaceId(4), FaceId(6)}, lost {FaceId(2), FaceId(17)}
 blend.C6 | 3 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

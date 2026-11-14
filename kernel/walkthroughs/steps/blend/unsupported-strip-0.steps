@@ -46,8 +46,14 @@ ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 2 branches
 ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.3556: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.1905: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
@@ -70,6 +76,8 @@ ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 2 branches
 ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
@@ -479,8 +487,14 @@ ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 2 branches
 ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.3556: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x cylinder r=0.1905: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
@@ -503,6 +517,8 @@ ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 2 branches
 ssi.assemble | 2 branches, points [Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
+ssi.assemble | 0 branches, points []
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=0.635 x plane: a closed form applies, 0 branches
