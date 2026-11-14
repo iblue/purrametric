@@ -120,17 +120,17 @@
       "feature": "Fillet 3",
       "counters": {
         "BandParts": 22,
-        "BlendSections": 1367,
+        "BlendSections": 1375,
         "Classifications": 94,
-        "CurveEvaluations": 37934,
+        "CurveEvaluations": 37982,
         "CurveSurfaceIntersections": 2,
         "Fits": 142,
-        "NewtonSolves": 3072,
-        "NewtonSteps": 2814,
+        "NewtonSolves": 3088,
+        "NewtonSteps": 2822,
         "Projections": 3125,
         "QuadratureIntervals": 153,
         "RootSteps": 685,
-        "SurfaceEvaluations": 39067
+        "SurfaceEvaluations": 39163
       }
     }
   ]

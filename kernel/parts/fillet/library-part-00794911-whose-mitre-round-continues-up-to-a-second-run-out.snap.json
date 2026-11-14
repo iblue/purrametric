@@ -164,22 +164,22 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "BlendSections": 3274,
+        "BlendSections": 3434,
         "Classifications": 540,
-        "CurveEvaluations": 203824,
+        "CurveEvaluations": 204784,
         "CurveSurfaceIntersections": 480,
         "Fits": 120,
         "IsolationParts": 8788,
         "LeafCopies": 182,
         "MarchingSteps": 1920,
-        "NewtonSolves": 28343,
-        "NewtonSteps": 56952,
+        "NewtonSolves": 28663,
+        "NewtonSteps": 57112,
         "NotConverged": 2250,
         "Projections": 13149,
         "QuadratureIntervals": 2272,
         "RootSteps": 5778,
         "SubdivisionPairs": 3720,
-        "SurfaceEvaluations": 371625,
+        "SurfaceEvaluations": 373625,
         "SurfaceIntersections": 40
       }
     },
