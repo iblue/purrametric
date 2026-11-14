@@ -174,7 +174,7 @@
       "counters": {
         "BlendSections": 283,
         "Classifications": 40,
-        "CurveEvaluations": 18708,
+        "CurveEvaluations": 18714,
         "CurveSurfaceIntersections": 90,
         "Fits": 9,
         "IsolationParts": 706,
@@ -187,7 +187,7 @@
         "QuadratureIntervals": 370,
         "RootSteps": 857,
         "SubdivisionPairs": 2222,
-        "SurfaceEvaluations": 39179,
+        "SurfaceEvaluations": 39187,
         "SurfaceIntersections": 7
       }
     }
