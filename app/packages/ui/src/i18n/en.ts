@@ -189,7 +189,8 @@ export const en = {
   'tip.fit': 'Show the whole model.',
   'tip.normalTo': 'Look straight at the plane of the sketch.',
   'tip.lookAtPlane': 'Look straight at the plane.',
-  'tip.basePlanes': 'Show or hide the base planes.',
+  'tip.basePlanes':
+    'Show the base planes always. Otherwise they show while the part has no body, where a plane is picked, and when hovered.',
   'tip.origin': 'Show or hide the origin, of the model and of the open sketch.',
   'tip.standardView': 'Look at the model from a standard direction.',
   'tip.viewSelector':

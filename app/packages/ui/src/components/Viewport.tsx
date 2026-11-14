@@ -22,9 +22,11 @@ import { useAppState, useBugReporterState, useTranslate, useUi, useUiContext } f
 import type { MessageKey } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 import { fieldBasePlanes, placementCommands, SPEC_NAMES } from '../features/registry';
+import { pickableIn } from '../features/pages';
 import { MODES } from '../modes/registry';
 import type { ModeController, PointerInput, WheelInput } from '../modes/controller';
 import { bugReportController } from '../modes/model-controller';
+import { shownBasePlanes } from './base-planes';
 import { BusyBadge } from './BusyBadge';
 import { CommandButton } from './CommandButton';
 import { ConnectionBanner } from './ConnectionBanner';
@@ -123,6 +125,7 @@ function useViewerState(viewer: Viewer | null) {
   const connection = useAppState((state) => state.connection);
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
+  const activeField = useUi((state) => state.activeField);
   // The error of the feature being edited, as its preview shows it: its objects emphasized, its place marked.
   const shownError = useMemo(() => {
     const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
@@ -167,10 +170,14 @@ function useViewerState(viewer: Viewer | null) {
     ];
     viewer?.setEmphasis(sets);
   }, [viewer, selection, hovered, hoverPlane, errorObjects, placedOn, inFields, hoverReference, mode]);
+  const hasBody = views.Main.bodies.length > 0;
+  const pickable = useMemo(() => pickableIn(mode, activeField).includes('basePlane'), [mode, activeField]);
   useEffect(() => {
     const planes = mode.kind === 'sketch' ? [] : basePlanesOf(connection);
-    viewer?.setBasePlanes(basePlanesShown ? planes : planes.filter((plane) => plane.plane === hoverPlane));
-  }, [viewer, connection, basePlanesShown, mode.kind, hoverPlane]);
+    viewer?.setBasePlanes(
+      shownBasePlanes(planes, { always: basePlanesShown, hasBody, pickable, hovered: hoverPlane, held: placedOn }),
+    );
+  }, [viewer, connection, basePlanesShown, mode.kind, hasBody, pickable, hoverPlane, placedOn]);
   // The construction planes leave the view with the base planes while a sketch is edited; a plane in the plane of the
   // sketch would lie over it.
   useEffect(() => {
@@ -179,6 +186,7 @@ function useViewerState(viewer: Viewer | null) {
   const t = useTranslate();
   useEffect(() => {
     viewer?.setAxisLabels([t('axis.x'), t('axis.y'), t('axis.z')]);
+    viewer?.setBasePlaneLabels({ Front: t('plane.Front'), Top: t('plane.Top'), Right: t('plane.Right') });
   }, [viewer, t]);
   // In the sketcher the sketch draws its own origin (see the sketch painter), in the sketch's frame.
   const originShown = useUi((state) => state.originShown);

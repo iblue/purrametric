@@ -50,7 +50,7 @@ import type { PartLibrary, StoredPart, StoreResult } from './part-library';
 import { shownAnswer } from './selectors';
 import type { Op, SketchOpResult, SketchPosition } from './sketch-batch';
 import { dragQuality, fineQuality } from './mesh-quality';
-import { isTopologyOf } from './views';
+import { isTopologyOf, sketchProfile } from './views';
 
 /** The replace tag of previews: a newer preview, or the end of the preview, supersedes one still waiting. */
 export const PREVIEW_TAG = 'preview';
@@ -340,7 +340,7 @@ export interface AppActions {
   endDrag(): Promise<SketchOpResult>;
   undoSketch(): Promise<void>;
   redoSketch(): Promise<void>;
-  /** Closes the open sketch; its feature takes the edited sketch. */
+  /** Closes the open sketch; its feature takes the edited sketch, and the sketch's profile as a whole is selected. */
   finishSketch(): Promise<void>;
   /** Closes the open sketch and drops its changes. */
   cancelSketch(): Promise<void>;
@@ -764,6 +764,23 @@ export function createApp(dependencies: AppDependencies): App {
   const closeSketch = async (body: Revived<RequestBody>) => {
     if (await sendPartChange(body)) {
       toModel();
+    }
+  };
+
+  /**
+   * Closes the open sketch with `finishSketch` and selects the profile of the sketch as a whole as the main view shows
+   * it, so that the next feature takes it as its profile, as a closed sketch stays selected in common modellers. The
+   * sketch's view comes with the reply, before the model is shown.
+   */
+  const finishSketch = async () => {
+    const { mode } = store.getState();
+    const feature = mode.kind === 'sketch' ? mode.feature : null;
+    if (!(await sendPartChange({ type: 'finishSketch', quality: shown }))) {
+      return;
+    }
+    toModel();
+    if (feature !== null) {
+      store.setState((state) => ({ selection: sketchProfile(state.views.Main, feature) }));
     }
   };
 
@@ -1225,9 +1242,7 @@ export function createApp(dependencies: AppDependencies): App {
       await sketchRequest({ type: 'redoSketch' });
     },
 
-    finishSketch() {
-      return closeSketch({ type: 'finishSketch', quality: shown });
-    },
+    finishSketch,
 
     cancelSketch() {
       return closeSketch({ type: 'cancelSketch' });

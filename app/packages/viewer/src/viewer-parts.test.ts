@@ -14,10 +14,11 @@ import {
   resolveEmphasis,
 } from './emphasis';
 import { CLICK_TOLERANCE_PX, dragZoomFactor, gestureFor, staysClick, wheelZoomFactor } from './navigation';
-import { paintTriad, projectForOverlay, type TriadContext } from './overlay';
+import { paintPlaneLabels, paintTriad, type PlaneLabelContext, projectForOverlay, type TriadContext } from './overlay';
 import {
   DEBUG_ARROW_HEAD_ANGLE,
   DEBUG_ARROW_HEAD_PIXELS,
+  PLANE_LABEL_INSET,
   TRIAD_AXIS_PIXELS,
   TRIAD_LABEL_GAP,
   TRIAD_MARGIN,
@@ -191,6 +192,49 @@ describe('paintTriad', () => {
     expect(texts.map(([text]) => text)).toEqual(['X', 'Y', 'Z']);
     const x = texts[0]?.[1];
     expect(x?.x).toBeCloseTo(center.x + TRIAD_AXIS_PIXELS + TRIAD_LABEL_GAP, 9);
+  });
+});
+
+/** A context that records the texts with their place and alignment. */
+function labelRecorder() {
+  const texts: { text: string; at: ScreenPoint; align: string; baseline: string }[] = [];
+  const context: PlaneLabelContext = {
+    save: () => undefined,
+    restore: () => undefined,
+    fillText: (text, x, y) =>
+      texts.push({ text, at: { x, y }, align: context.textAlign, baseline: context.textBaseline }),
+    font: '',
+    textAlign: 'start',
+    textBaseline: 'alphabetic',
+    fillStyle: '',
+  };
+  return { context, texts };
+}
+
+describe('paintPlaneLabels', () => {
+  const top = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
+  const front = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 0, 1], z: [0, -1, 0] } as const;
+  const label = (plane: 'Top' | 'Front', frame: typeof top | typeof front) => ({
+    shape: { owner: { kind: 'basePlane' as const, plane }, frame, halfSize: 10 },
+    text: plane,
+    code: EMPHASIS_NONE,
+  });
+
+  it('labels a plane inside its corner nearest the top left of the view, and leaves out one seen edge on', () => {
+    // Seen from the top at 2.5 pixels per millimetre: the top plane faces the viewer, the front plane is a line.
+    const pose: CameraPose = { orientation: standardOrientation('top'), target: [0, 0, 0], height: 40 };
+    const projection = new ScreenProjection(pose, { width: 200, height: 100 });
+    const { context, texts } = labelRecorder();
+    paintPlaneLabels(context, projection, [label('Top', top), label('Front', front)]);
+    const corner = projection.point([-10, 10, 0]);
+    expect(texts).toEqual([
+      {
+        text: 'Top',
+        at: { x: corner.x + PLANE_LABEL_INSET, y: corner.y + PLANE_LABEL_INSET },
+        align: 'left',
+        baseline: 'top',
+      },
+    ]);
   });
 });
 

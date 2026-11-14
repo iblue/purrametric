@@ -420,7 +420,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
   const empty = new Float32Array(0);
   const edge = { edge: 5, curve: 'line' as const, indices: new Uint32Array(0), tangents: empty, curvatures: empty };
   const frame = { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const;
-  const region = { name: 6, positions: empty, triangles: new Uint32Array(0) };
+  const region = { name: 6, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true };
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
     reset: true,

@@ -387,6 +387,50 @@ fn a_region_lies_in_a_hole_of_the_region_around_it_and_not_beside_it() {
         assert!(!r.lies_in_hole_of(r), "no region lies in its own hole");
         assert!(!ring.lies_in_hole_of(r), "the ring lies in no hole");
     }
+    assert_nesting_counts_holes(&regions);
+}
+
+/// Checks that the nesting of every region counts the regions it lies in a hole of, and that it belongs to the profile
+/// of the sketch as a whole exactly when that count is even.
+fn assert_nesting_counts_holes(regions: &[Region]) {
+    for r in regions {
+        let around = regions.iter().filter(|o| r.lies_in_hole_of(o)).count();
+        assert_eq!(r.nesting, around, "{:?}", r.bounding_box);
+        assert_eq!(r.in_sketch_profile(), around % 2 == 0, "{:?}", r.bounding_box);
+    }
+}
+
+#[test]
+fn contours_nested_three_deep_alternate_between_solid_and_hole() {
+    // A rectangle around a circle around a smaller circle: the ring of the rectangle is solid, the ring between the
+    // circles is its hole, the small disc is solid again.
+    let mut edits = rectangle(-20.0, -20.0, 20.0, 20.0);
+    edits.extend(circle_edits(12, 0.0, 0.0, 10.0));
+    edits.extend(circle_edits(14, 0.0, 0.0, 4.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 3, "the outer ring, the inner ring, the disc");
+    let mut by_size: Vec<&Region> = regions.iter().collect();
+    by_size.sort_by(|a, b| b.bounding_box.max.x.total_cmp(&a.bounding_box.max.x));
+    assert_eq!(by_size.iter().map(|r| r.nesting).collect::<Vec<_>>(), [0, 1, 2]);
+    assert_eq!(
+        by_size.iter().map(|r| r.in_sketch_profile()).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert_nesting_counts_holes(&regions);
+}
+
+#[test]
+fn the_regions_of_a_divided_contour_share_its_nesting() {
+    // A rectangle halved by a line, beside a circle: two halves and a disc, none inside another.
+    let mut edits = rectangle(0.0, 0.0, 10.0, 6.0);
+    edits.extend(line_edits(12, 5.0, 0.0, 5.0, 6.0));
+    edits.extend(circle_edits(15, 20.0, 3.0, 2.0));
+    let (s, _) = build(&edits);
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 3, "two halves, a disc");
+    assert!(regions.iter().all(|r| r.nesting == 0 && r.in_sketch_profile()));
+    assert_nesting_counts_holes(&regions);
 }
 
 #[test]
@@ -405,6 +449,7 @@ fn a_half_disc_on_the_outer_contour_lies_in_no_hole_although_no_ray_decides() {
         let small = r.bounding_box.max.y < 20.0 - 5.0;
         assert_eq!(r.lies_in_hole_of(holed), small, "{:?}", r.bounding_box);
     }
+    assert_nesting_counts_holes(&regions);
 }
 
 #[test]
@@ -421,6 +466,7 @@ fn a_crescent_tapering_to_a_tip_lies_in_the_hole_of_a_large_region() {
     let inside: Vec<&Region> = regions.iter().filter(|r| r.loops.len() == 1).collect();
     assert!(inside.iter().all(|r| r.lies_in_hole_of(ring)));
     assert!(inside.iter().all(|r| inside.iter().all(|o| !r.lies_in_hole_of(o))));
+    assert_nesting_counts_holes(&regions);
 }
 
 #[test]

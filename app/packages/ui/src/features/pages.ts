@@ -1,6 +1,6 @@
 // Opening a feature's page and changing its draft, with the module of the feature's kind deciding about the preview
 // and the first active selection field.
-import type { App, FeatureDraft, Spec } from '@purrametric/store';
+import type { App, FeatureDraft, Mode, Spec } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -66,8 +66,17 @@ export function pickIntoDraft(app: App, ui: StoreApi<UiState>, hit: PickedObject
  * None; without a page or an active field, nothing.
  */
 export function pickableOnPage(app: App, ui: StoreApi<UiState>): readonly PickKind[] {
-  const { mode } = app.store.getState();
-  const active = ui.getState().activeField;
+  return pickableIn(app.store.getState().mode, ui.getState().activeField);
+}
+
+/**
+ * What the 3D view lets the user pick in the mode `mode` with the active field `active`: the kinds of that field of
+ * the open page.
+ *
+ * # Preconditions
+ * None; without a page or an active field, nothing.
+ */
+export function pickableIn(mode: Mode, active: string | null): readonly PickKind[] {
   if (mode.kind !== 'editFeature' || active === null) {
     return [];
   }

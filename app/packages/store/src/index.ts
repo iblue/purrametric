@@ -136,4 +136,12 @@ export {
   type SketchOpResult,
   type SketchPosition,
 } from './sketch-batch';
-export { bodyOfFace, isTopologyOf, sketchOfRegion, type ViewObject, viewObjects, viewPolyline } from './views';
+export {
+  bodyOfFace,
+  isTopologyOf,
+  sketchOfRegion,
+  sketchProfile,
+  type ViewObject,
+  viewObjects,
+  viewPolyline,
+} from './views';

@@ -1,5 +1,5 @@
-// The 2D overlay above the model: the viewer's own markers (dots on emphasized vertices, the origin of the world, the
-// points and frames of debug values) and the painters of the UI, each frame, with a projection from world or frame
+// The 2D overlay above the model: the viewer's own markers (dots on emphasized vertices, the labels of the base
+// planes, the origin of the world, the points and frames of debug values) and the painters of the UI, each frame, with a projection from world or frame
 // coordinates to the screen. Lines of the model, sketch curves and debug values among them, are drawn by the
 // renderer.
 import type { NameId } from '@purrametric/protocol';
@@ -14,8 +14,12 @@ import { paintErrorMarker, paintOriginAxes } from './marks';
 import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
+  BASE_PLANE_BORDER,
   cssColor,
   ORIGIN_COLOR,
+  PLANE_LABEL_FONT,
+  PLANE_LABEL_INSET,
+  PLANE_LABEL_MIN_FACING,
   SKETCH_STROKE,
   TRIAD_AXIS_PIXELS,
   TRIAD_LABEL_FONT,
@@ -25,6 +29,7 @@ import {
   VERTEX_DOT_RADIUS,
 } from './render/palette';
 import type { DebugGeometry } from './scene/debug-geometry';
+import { planeCorners, type PlaneShape } from './scene/plane-shapes';
 import type { PickPoint } from './scene/view-geometry';
 import { paintViewSelector, type SelectorFace } from './view-selector';
 
@@ -34,6 +39,13 @@ export interface ShownSelector {
   readonly faces: readonly SelectorFace[];
   /** The view whose face is drawn in the colour of the hover, or none. */
   readonly highlighted: StandardView | null;
+}
+
+/** The label of a shown base plane: its shape, its text and the emphasis code it is drawn in. */
+export interface PlaneLabel {
+  readonly shape: PlaneShape;
+  readonly text: string;
+  readonly code: number;
 }
 
 /** What the overlay of a frame shows besides the painters. */
@@ -49,6 +61,8 @@ export interface OverlayScene {
   readonly pixel: number;
   /** Whether the origin of the world is drawn. */
   readonly originShown: boolean;
+  /** The labels of the shown base planes. */
+  readonly planeLabels: readonly PlaneLabel[];
   /** The labels of the triad's axes x, y and z, in the UI's language, or none to draw them without. */
   readonly axisLabels: AxisLabels | null;
   /** The place of an error to mark, in world coordinates, or none. */
@@ -126,6 +140,52 @@ export function paintTriad(
   context.restore();
 }
 
+/** What drawing the labels of the planes needs of a 2D context. */
+export type PlaneLabelContext = Pick<
+  CanvasRenderingContext2D,
+  'save' | 'restore' | 'fillText' | 'font' | 'textAlign' | 'textBaseline' | 'fillStyle'
+>;
+
+/**
+ * Draws the label of every plane in the corner of its square nearest the top left of the view (the least sum of the
+ * screen coordinates), [`PLANE_LABEL_INSET`] pixels inside it towards the plane's middle, in the colour of the plane's
+ * border by its emphasis. A plane seen nearly edge on (its normal less than [`PLANE_LABEL_MIN_FACING`] towards the
+ * viewer) gets no label, which would lie on a line.
+ *
+ * # Cost
+ * O(labels), no allocation besides the corners of each plane.
+ */
+export function paintPlaneLabels(
+  context: PlaneLabelContext,
+  projection: ScreenProjection,
+  labels: readonly PlaneLabel[],
+): void {
+  context.save();
+  context.font = PLANE_LABEL_FONT;
+  for (const { shape, text, code } of labels) {
+    const origin = frameToWorld(shape.frame, [0, 0, 0]);
+    const normal = frameToWorld(shape.frame, [0, 0, 1]);
+    const facing =
+      projection.depth(normal[0], normal[1], normal[2]) - projection.depth(origin[0], origin[1], origin[2]);
+    if (Math.abs(facing) < PLANE_LABEL_MIN_FACING) {
+      continue;
+    }
+    const corners = planeCorners(shape).map((corner) => projection.point(corner));
+    const middle = projection.point(origin);
+    const corner = corners.reduce((best, candidate) =>
+      candidate.x + candidate.y < best.x + best.y ? candidate : best,
+    );
+    const inward = { x: Math.sign(middle.x - corner.x), y: Math.sign(middle.y - corner.y) };
+    const [r, g, b] = entryFor(BASE_PLANE_BORDER, code);
+    context.fillStyle = cssColor([r, g, b]);
+    // The text extends from the corner into the plane: to the side of the middle, horizontally and vertically.
+    context.textAlign = inward.x < 0 ? 'right' : 'left';
+    context.textBaseline = inward.y < 0 ? 'bottom' : 'top';
+    context.fillText(text, corner.x + inward.x * PLANE_LABEL_INSET, corner.y + inward.y * PLANE_LABEL_INSET);
+  }
+  context.restore();
+}
+
 /** Draws the origin of the world: its three axes with arrows, [`ORIGIN_AXIS_PIXELS`] long across the view. */
 function paintWorldOrigin(overlay: OverlayContext): void {
   paintOriginAxes(overlay.context, overlay.pixel, (point) => overlay.project(point), WORLD_AXES, ORIGIN_COLOR);
@@ -183,8 +243,8 @@ function clearOverlay(context: CanvasRenderingContext2D): void {
 }
 
 /**
- * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the triad of the
- * axes, the origin of the world if shown, the markers of the debug values, then the painters in the order they were
+ * Clears the overlay and draws a frame of it: dots on the emphasized vertices and the points to pick, the labels of
+ * the base planes, the triad of the axes, the origin of the world if shown, the markers of the debug values, then the painters in the order they were
  * added, each with its own state of the 2D context, the view selector over all of them, as it surrounds the model, and
  * last the marker of the place of an error, which nothing covers. Everything is drawn in CSS pixels, each `pixelRatio`
  * device pixels of the canvas. A marker behind the camera is left out.
@@ -226,6 +286,7 @@ export function paintOverlay(
     context.fill();
   }
   context.restore();
+  paintPlaneLabels(context, projection, scene.planeLabels);
   paintTriad(context, projection, scene.pixel, scene.axisLabels, context.canvas.height / pixelRatio);
   if (scene.originShown) {
     paintWorldOrigin(overlay);

@@ -195,7 +195,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.fit': 'Das ganze Modell zeigen.',
   'tip.normalTo': 'Senkrecht auf die Ebene der Skizze schauen.',
   'tip.lookAtPlane': 'Senkrecht auf die Ebene schauen.',
-  'tip.basePlanes': 'Die Grundebenen zeigen oder verbergen.',
+  'tip.basePlanes':
+    'Die Grundebenen immer zeigen. Sonst erscheinen sie, solange das Bauteil keinen Körper hat, wo eine Ebene gewählt wird, und beim Hover.',
   'tip.origin': 'Den Ursprung zeigen oder verbergen, im Modell und im offenen Sketch.',
   'tip.standardView': 'Das Modell aus einer Standardrichtung ansehen.',
   'tip.viewSelector':

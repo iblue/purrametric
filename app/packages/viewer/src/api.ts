@@ -185,6 +185,9 @@ export interface EmphasisSet {
 /** The labels of the axes x, y and z, in this order. */
 export type AxisLabels = readonly [string, string, string];
 
+/** The labels of the base planes, by plane. */
+export type BasePlaneLabels = Readonly<Record<BasePlane, string>>;
+
 /** Draws into the overlay, called on every frame the viewer renders. */
 export type OverlayPainter = (overlay: OverlayContext) => void;
 
@@ -225,6 +228,11 @@ export interface Viewer {
   setOriginShown(shown: boolean): void;
   /** Labels the axes of the triad in the corner of the view, in the UI's language. Unlabelled until labelled. */
   setAxisLabels(labels: AxisLabels): void;
+  /**
+   * Labels the base planes in the UI's language: each shown plane carries its label in its corner nearest the top
+   * left of the view, unless the view looks along it. Unlabelled until labelled.
+   */
+  setBasePlaneLabels(labels: BasePlaneLabels): void;
   /**
    * Shows or hides the model (the active view), e.g. so that the debug values are seen without the part;
    * base planes and debug values stay. Shown until hidden.

@@ -777,4 +777,7 @@ pub struct RegionView {
     pub positions: F32Buffer,
     /// Indices into `positions`, three per triangle.
     pub triangles: U32Buffer,
+    /// Whether the region belongs to the profile of the sketch as a whole, which a feature takes when no region is
+    /// chosen: by the even-odd rule, a contour inside another one is a hole of it, and one inside that hole is solid.
+    pub in_sketch_profile: bool,
 }

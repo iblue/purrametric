@@ -1,5 +1,5 @@
 // Questions about the model views as the store holds them (composed by `composeView` of the protocol): the body of a
-// face, the sketch of a region, and the objects of a view by name.
+// face, the sketch of a region, the profile of a sketch, and the objects of a view by name.
 import type { ComposedView, CurveKind, NameId } from '@purrametric/protocol';
 
 /**
@@ -37,6 +37,18 @@ export function sketchOfRegion(view: ComposedView, region: NameId): NameId | nul
     }
   }
   return null;
+}
+
+/**
+ * The regions of a sketch of the view that form its profile as a whole (the kernel's even-odd rule: a contour inside
+ * another one is a hole of it), in the view's order; none if the view does not show the sketch.
+ *
+ * # Cost
+ * O(sketches + regions of the sketch).
+ */
+export function sketchProfile(view: ComposedView, sketch: NameId): readonly NameId[] {
+  const display = view.sketches.find((candidate) => candidate.feature === sketch);
+  return display?.regions.filter((region) => region.inSketchProfile).map((region) => region.name) ?? [];
 }
 
 /**

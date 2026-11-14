@@ -1195,6 +1195,7 @@ fn region_view(
         name: names.id(&region.name),
         positions: writer.push_f32(&flat(&points, frame)),
         triangles: writer.push_u32(&triangles),
+        in_sketch_profile: region.in_sketch_profile(),
     }
 }
 

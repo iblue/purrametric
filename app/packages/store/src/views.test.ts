@@ -8,7 +8,7 @@ import { type AppState, createApp } from './app-store';
 import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
-import { bodyOfFace, isTopologyOf, sketchOfRegion, viewObjects, viewPolyline } from './views';
+import { bodyOfFace, isTopologyOf, sketchOfRegion, sketchProfile, viewObjects, viewPolyline } from './views';
 
 describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
@@ -23,7 +23,7 @@ describe('the questions about a view', () => {
             frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] },
             curves: [],
             points: [],
-            regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0) }],
+            regions: [{ name: 21, positions: empty, triangles: new Uint32Array(0), inSketchProfile: true }],
           },
         ],
       }),
@@ -32,6 +32,42 @@ describe('the questions about a view', () => {
     expect(bodyOfFace(view, 2)).toBeNull();
     expect(sketchOfRegion(view, 21)).toBe(20);
     expect(sketchOfRegion(view, 1)).toBeNull();
+  });
+});
+
+describe('sketchProfile', () => {
+  const empty = new Float32Array(0);
+  const region = (name: number, inSketchProfile: boolean) => ({
+    name,
+    positions: empty,
+    triangles: new Uint32Array(0),
+    inSketchProfile,
+  });
+  const sketch = (feature: number, regions: ReturnType<typeof region>[]) => ({
+    feature,
+    frame: { origin: [0, 0, 0], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } as const,
+    curves: [],
+    points: [],
+    regions,
+  });
+  const view = composeView(
+    EMPTY_VIEW,
+    change({
+      sketches: [
+        // A plate with a hole whose disc is no part of the profile, and an island in the hole that is.
+        sketch(20, [region(21, true), region(22, false), region(23, true)]),
+        sketch(30, [region(31, true)]),
+      ],
+    }),
+  );
+
+  it('is the regions of the sketch that its profile as a whole has, in the order of the view', () => {
+    expect(sketchProfile(view, 20)).toEqual([21, 23]);
+    expect(sketchProfile(view, 30)).toEqual([31]);
+  });
+
+  it('is empty for a sketch the view does not show', () => {
+    expect(sketchProfile(view, 40)).toEqual([]);
   });
 });
 

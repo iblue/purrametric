@@ -5,6 +5,7 @@ import type { BasePlaneView, FrameView, ModelViews, Revived, ViewKind } from '@p
 
 import type {
   AxisLabels,
+  BasePlaneLabels,
   CameraState,
   CreateViewer,
   DisplayStyle,
@@ -40,7 +41,7 @@ import { worldToFrame } from './math/frame';
 import { pointOnRay, rayPlane } from './math/ray';
 import { check } from './bug';
 import { Navigation } from './navigation';
-import { overlayContext, paintOverlay, projectForOverlay } from './overlay';
+import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { pick } from './pick/picking';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
@@ -142,6 +143,7 @@ class ViewerImpl implements Viewer {
   private errorMarker: Vec3 | null = null;
   private displayStyle: DisplayStyle = 'shadedWithEdges';
   private axisLabels: AxisLabels | null = null;
+  private basePlaneLabels: BasePlaneLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
   private animation: CameraAnimation | null = null;
   private viewport: Viewport = { width: 1, height: 1 };
@@ -182,6 +184,26 @@ class ViewerImpl implements Viewer {
   setAxisLabels(labels: AxisLabels): void {
     this.axisLabels = labels;
     this.requestRender();
+  }
+
+  setBasePlaneLabels(labels: BasePlaneLabels): void {
+    this.basePlaneLabels = labels;
+    this.requestRender();
+  }
+
+  /** The labels of the base planes as drawn, or none until they are labelled. */
+  private planeLabels(): readonly PlaneLabel[] {
+    const labels = this.basePlaneLabels;
+    if (labels === null) {
+      return [];
+    }
+    return this.scene
+      .planeShapes()
+      .flatMap((shape) =>
+        shape.owner.kind === 'basePlane'
+          ? [{ shape, text: labels[shape.owner.plane], code: this.scene.codeOfPlane(shape.owner) }]
+          : [],
+      );
   }
 
   setDisplayStyle(style: DisplayStyle): void {
@@ -617,6 +639,7 @@ class ViewerImpl implements Viewer {
         debug: this.scene.debug,
         pixel,
         originShown: this.originShown,
+        planeLabels: this.planeLabels(),
         axisLabels: this.axisLabels,
         errorMarker: this.errorMarker,
         selector: selector === null ? null : { faces: selectorFaces, highlighted: selector.highlighted },

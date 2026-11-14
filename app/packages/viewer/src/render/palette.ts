@@ -151,6 +151,18 @@ export const BASE_PLANE_BORDER_WIDTHS: EmphasisTable<number> = [
   EMPHASIZED_WIDTH,
 ];
 
+/** The font of the labels of the base planes: that of the triad's labels, without bold, below the model's weight. */
+export const PLANE_LABEL_FONT = '11px system-ui, sans-serif';
+
+/** How far the label of a base plane sits inside the plane from its corner, in CSS pixels along both screen axes. */
+export const PLANE_LABEL_INSET = 6;
+
+/**
+ * The least cosine between the normal of a base plane and the direction of view at which the plane is labelled: about
+ * 80° away from facing the viewer, a plane is seen nearly edge on, and its label would lie on a line.
+ */
+export const PLANE_LABEL_MIN_FACING = 0.17;
+
 /** The plain colour of sketch curves: a dark slate, distinct from the black edges of the model. */
 const SKETCH: Vec3 = rgb(0x3d4b63);
 

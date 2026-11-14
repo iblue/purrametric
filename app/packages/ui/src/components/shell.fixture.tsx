@@ -348,6 +348,9 @@ export class ViewerDouble implements Viewer {
   setAxisLabels(): void {
     this.calls.push('setAxisLabels');
   }
+  setBasePlaneLabels(): void {
+    this.calls.push('setBasePlaneLabels');
+  }
 
   setOriginShown(shown: boolean): void {
     this.originShown = shown;

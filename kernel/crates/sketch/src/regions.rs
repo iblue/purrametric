@@ -19,7 +19,9 @@
 //!    −1): 1 inside, 0 outside. If the ray meets a node, touches an edge or crosses one within the linear resolution
 //!    of the point, the middle of the next edge is taken; if every middle is degenerate, the quarters of the edges,
 //!    then the eighths, and so on (`CONTAINMENT_PROBE_DEPTH`). Two components never intersect, so the cycles nest.
-//! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge.
+//! 10. **Regions:** every positive cycle with its holes, as loops of one segment per edge. Its nesting is the number
+//!     of components around its own: 0 if the negative cycle of its component is a hole of none, else one more than
+//!     the nesting of the region that has it as a hole.
 //! 11. **Bounds:** every entity of every edge with the side the region lies on, seen in its direction.
 //! 12. **Names:** `Region(sketch)` with a link `Twin` whose key is `Evidence::Bounded(bounds)`; regions with equal
 //!     bounds are ranked by their box, and all regions share one split group of their keys and boxes.
@@ -103,6 +105,9 @@ pub struct Region {
     pub loops: Vec<SketchLoop>,
     /// The box of the outer contour, in the coordinates of the sketch.
     pub bounding_box: Box3,
+    /// The number of connected components of the sketch whose areas surround this region's component (step 10): 0 for
+    /// a region of an outermost contour, 1 for one in a hole of such a region, and so on.
+    pub nesting: usize,
 }
 
 impl Region {
@@ -179,6 +184,16 @@ impl Region {
                     .map(|k| on + inward * (size / (4_u32.pow(k) as f64)))
                     .find(|&p| self.contains_point(p) == Some(true))
             })
+    }
+
+    /// True if the region belongs to the profile of the sketch as a whole: by the even-odd rule, a region whose nesting
+    /// is even. A contour inside another one is a hole of it, a contour inside that hole is solid again; the regions
+    /// that divide one contour (e.g. by a line through it) all belong to it.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn in_sketch_profile(&self) -> bool {
+        self.nesting.is_multiple_of(2)
     }
 
     /// True if this region lies in a hole of `other`: `other` has holes, and this region lies inside its outer contour,
@@ -326,6 +341,9 @@ impl Sketch {
         let arrangement = self.arrangement()?;
         let cycles = cycles(&arrangement)?;
         let mut holes: Vec<Vec<usize>> = vec![Vec::new(); cycles.len()];
+        // The positive cycle whose hole the negative cycle of a component is, by component; none for an outermost one.
+        let components = cycles.iter().map(|c| c.component + 1).max().unwrap_or(0);
+        let mut surrounding: Vec<Option<usize>> = vec![None; components];
         // Only a positive cycle whose box meets the box of a negative one can contain it: a tree over the boxes of
         // the positive cycles finds those, so that a sketch of thousands of holes does not test every pair.
         let positives: Vec<usize> = (0..cycles.len()).filter(|&c| cycles[c].positive).collect();
@@ -350,9 +368,11 @@ impl Sketch {
             }
             if let Some(c) = container {
                 holes[c].push(n);
+                surrounding[negative.component] = Some(c);
             }
         }
-        let mut regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)> = Vec::new();
+        let nesting = nestings(&cycles, &surrounding);
+        let mut regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3, usize)> = Vec::new();
         for (p, outer) in cycles.iter().enumerate().filter(|(_, c)| c.positive) {
             let members: Vec<&Cycle> = std::iter::once(outer)
                 .chain(holes[p].iter().map(|&h| &cycles[h]))
@@ -378,13 +398,13 @@ impl Sketch {
                 unreachable!("Evidence::bounded builds bounds");
             };
             let loops = members.iter().map(|c| c.lane.clone()).collect();
-            regions.push((bounds, loops, outer.bounding_box));
+            regions.push((bounds, loops, outer.bounding_box, nesting[outer.component]));
         }
         Ok(self.named(regions))
     }
 
     /// Step 12: names the regions and sorts them by name.
-    fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3)>) -> Vec<Region> {
+    fn named(&self, regions: Vec<(Vec<Bound>, Vec<SketchLoop>, Box3, usize)>) -> Vec<Region> {
         let base = Name::created(self.name().clone(), Token::Region, Vec::new());
         let evidence = regions.iter().map(|r| Evidence::Bounded(r.0.clone())).collect();
         let boxes = regions.iter().map(|r| r.2).collect();
@@ -393,7 +413,7 @@ impl Sketch {
         let mut named: Vec<Region> = regions
             .into_iter()
             .zip(keys)
-            .map(|((bounds, loops, bounding_box), key)| Region {
+            .map(|((bounds, loops, bounding_box, nesting), key)| Region {
                 name: Name::linked(
                     base.clone(),
                     Link::new(LinkKind::Twin, self.name().clone(), key, Some(Arc::clone(&group))),
@@ -401,11 +421,34 @@ impl Sketch {
                 bounds,
                 loops,
                 bounding_box,
+                nesting,
             })
             .collect();
         named.sort_by(|a, b| a.name.cmp(&b.name));
         named
     }
+}
+
+/// Step 10: the nesting of every component, by component: 0 if it lies in no other, else one more than the nesting of
+/// the component of the positive cycle that surrounds it (`surrounding`, by component).
+///
+/// The surroundings form a forest: a component lies in the smallest positive cycle of another component that contains
+/// it, whose area is larger than its own, so no chain returns to where it began.
+///
+/// # Cost
+/// O(c · d) for c components nested d deep, no allocation besides the result.
+fn nestings(cycles: &[Cycle], surrounding: &[Option<usize>]) -> Vec<usize> {
+    (0..surrounding.len())
+        .map(|component| {
+            let mut nesting = 0;
+            let mut current = surrounding[component];
+            while let Some(c) = current {
+                nesting += 1;
+                current = surrounding[cycles[c].component];
+            }
+            nesting
+        })
+        .collect()
 }
 
 /// Steps 6 to 8 and the components of step 9: every cycle of the arrangement with its loop, area and component.

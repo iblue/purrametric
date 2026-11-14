@@ -10,6 +10,7 @@ import {
   type PartView,
   PROTOCOL_VERSION,
   type Request,
+  type SketchDisplay,
   type SketchView,
   type SnapPointView,
 } from '@purrametric/protocol';
@@ -33,6 +34,12 @@ const PARAMETER: ParameterView = {
 };
 
 /** A view change that resets the view to nothing of the kind. */
+/** The region of the closed sketch of the double that its profile as a whole has: a plate with a hole. */
+const PLATE = 70;
+
+/** The region in the hole of the plate, which the profile of the sketch as a whole leaves out. */
+const DISC = 71;
+
 function emptyView(kind: ModelView['kind']): ModelView {
   return { kind, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], threads: [] };
 }
@@ -81,6 +88,25 @@ class FakeKernel {
   /** A view of the kind that resets it to the meshes of the double. */
   view(kind: ModelView['kind']): ModelView {
     return { ...emptyView(kind), faces: this.meshes };
+  }
+
+  /**
+   * The display of a closed sketch: a plate (`PLATE`) whose hole holds a disc (`DISC`), which the profile of the sketch
+   * as a whole leaves out.
+   */
+  closedSketch(feature: number): SketchDisplay {
+    const f32 = { $buffer: 'f32', offset: 0, len: 0 } as const;
+    const u32 = { $buffer: 'u32', offset: 0, len: 0 } as const;
+    return {
+      feature,
+      frame: FRAME,
+      curves: [],
+      points: [],
+      regions: [
+        { name: PLATE, positions: f32, triangles: u32, inSketchProfile: true },
+        { name: DISC, positions: f32, triangles: u32, inSketchProfile: false },
+      ],
+    };
   }
 
   part(): PartView {
@@ -228,7 +254,15 @@ class FakeKernel {
         return this.sketch
           ? { kind: 'ok', body: { type: 'sketch', sketch: this.sketch, views: [] } }
           : { kind: 'failed', error: { type: 'wrongState', code: 'SketchOpen' } };
-      case 'finishSketch':
+      case 'finishSketch': {
+        const feature = this.sketch?.feature ?? null;
+        this.sketch = null;
+        const sketches = feature === null ? [] : [this.closedSketch(feature)];
+        return {
+          kind: 'ok',
+          body: { type: 'sketchClosed', part: this.part(), views: [{ ...emptyView('Main'), sketches }] },
+        };
+      }
       case 'cancelSketch':
         this.sketch = null;
         return { kind: 'ok', body: { type: 'sketchClosed', part: this.part(), views: [] } };
@@ -770,6 +804,20 @@ describe('createApp', () => {
     expect(app.store.getState().mode.kind).toBe('model');
     expect(app.store.getState().sketch).toBeNull();
     expect(app.store.getState().part?.features).toHaveLength(1);
+  });
+
+  it('selects the profile of the sketch as a whole when it is closed, so that the next feature takes it', async () => {
+    const { app } = await started();
+    await openNewSketch(app);
+    await app.actions.finishSketch();
+    expect(app.store.getState().selection).toEqual([PLATE]);
+  });
+
+  it('selects nothing when the sketch is cancelled', async () => {
+    const { app } = await started();
+    await openNewSketch(app);
+    await app.actions.cancelSketch();
+    expect(app.store.getState().selection).toEqual([]);
   });
 
   it('shows the preview of a batch on the sketch until it ends, and tells the refusal only to the caller', async () => {

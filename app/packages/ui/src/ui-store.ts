@@ -88,7 +88,10 @@ export interface UiState {
    * any).
    */
   readonly allConnectors: boolean;
-  /** Whether the base planes are shown where a sketch can be placed. */
+  /**
+   * Whether the base planes are shown always; otherwise only where they are needed (see `shownBasePlanes`). Not until
+   * asked.
+   */
   readonly basePlanesShown: boolean;
   /** Whether the origin is shown: that of the world in the model, that of the open sketch in the sketcher. */
   readonly originShown: boolean;
@@ -251,7 +254,7 @@ export function createUiStore(
     angleRaster: false,
     activeField: null,
     allConnectors: false,
-    basePlanesShown: recalled?.basePlanesShown ?? true,
+    basePlanesShown: recalled?.basePlanesShown ?? false,
     originShown: recalled?.originShown ?? true,
     displayStyle: recalled?.displayStyle ?? 'shadedWithEdges',
     logOpen: false,
