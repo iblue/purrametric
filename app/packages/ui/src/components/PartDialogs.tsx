@@ -1,15 +1,15 @@
 // The dialogs about the part as the user's document: the library of the parts stored in the browser, to open one from
-// (or a file instead) and to remove parts from, and the naming of an unnamed part before it is stored or downloaded.
-// Both are modal: they take the keys while they are open (the shortcuts of the commands wait), and Escape closes them
-// wherever the focus is.
+// (or a file instead) and to remove parts from, and the naming of an unnamed part before it is stored, downloaded or
+// exported. Both are modal: they take the keys while they are open (the shortcuts of the commands wait), and Escape
+// closes them wherever the focus is.
 import { partName, type StoredPart } from '@purrametric/store';
 import { useEffect, useState } from 'react';
 
 import { nameAnd, openFromFile } from '../commands/part-document';
 import { useUi, useUiContext } from '../context';
-import { formatTime } from '../i18n/i18n';
-import { Icon } from '../icons';
-import type { PartDialog } from '../ui-store';
+import { formatTime, type MessageKey } from '../i18n/i18n';
+import { Icon, type IconName } from '../icons';
+import type { NamingPurpose, PartDialog } from '../ui-store';
 import { useCommandContext } from './use-commands';
 
 /** The open dialog about the part, or nothing. */
@@ -138,16 +138,25 @@ interface NamingDialogProps {
   readonly dialog: Extract<PartDialog, { readonly kind: 'naming' }>;
 }
 
-/** The name an unnamed part gets, then it is stored or downloaded; the dialog stays if that is not done. */
+/** The icon, the title and the button of the naming dialog for what follows the naming. */
+const NAMING_TEXTS: Readonly<
+  Record<NamingPurpose, { readonly icon: IconName; readonly title: MessageKey; readonly button: MessageKey }>
+> = {
+  store: { icon: 'save', title: 'naming.titleStore', button: 'command.savePart' },
+  download: { icon: 'download', title: 'naming.titleDownload', button: 'command.downloadPart' },
+  exportStep: { icon: 'exportStep', title: 'naming.titleExportStep', button: 'command.exportStep' },
+};
+
+/** The name an unnamed part gets, then it is stored, downloaded or exported; the dialog stays if that is not done. */
 function NamingDialog({ dialog }: NamingDialogProps) {
   const context = useCommandContext();
   const { ui, t } = context;
   const [text, setText] = useState(dialog.suggestion);
-  /** Set while the part is stored or downloaded. */
+  /** Set while the part is stored, downloaded or exported. */
   const [working, setWorking] = useState(false);
   const name = partName(text);
   const close = () => ui.setState({ partDialog: null });
-  const storing = dialog.purpose === 'store';
+  const texts = NAMING_TEXTS[dialog.purpose];
   return (
     <div className="dialog-backdrop">
       <form
@@ -165,8 +174,8 @@ function NamingDialog({ dialog }: NamingDialogProps) {
         }}
       >
         <h2 id="naming-title" className="dialog-title">
-          <Icon name={storing ? 'save' : 'download'} />
-          {t(storing ? 'naming.titleStore' : 'naming.titleDownload')}
+          <Icon name={texts.icon} />
+          {t(texts.title)}
         </h2>
         <label className="dialog-label">
           {t('naming.name')}
@@ -182,7 +191,7 @@ function NamingDialog({ dialog }: NamingDialogProps) {
         </label>
         <div className="dialog-buttons">
           <button type="submit" className="dialog-button primary" disabled={name === null || working}>
-            {t(storing ? 'command.savePart' : 'command.downloadPart')}
+            {t(texts.button)}
           </button>
           <button type="button" className="dialog-button" onClick={close}>
             {t('common.cancel')}

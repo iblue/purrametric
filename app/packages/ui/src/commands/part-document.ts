@@ -1,9 +1,11 @@
-// The part as the user's document in the UI: the file a part is downloaded as, the name a file gives the part it
-// holds, the name an unnamed part is offered, and the flows the commands and dialogs share (storing, renaming,
-// downloading, opening a file), with the questions they ask on the way.
-import { partName, type StoredPart } from '@purrametric/store';
+// The part as the user's document in the UI: the files a part is downloaded and exported as, the name a file gives
+// the part it holds, the name an unnamed part is offered, and the flows the commands and dialogs share (storing,
+// renaming, downloading, exporting, opening a file), with the questions they ask on the way.
+import { nameLabel, partName, type StoredPart } from '@purrametric/store';
 
 import type { Translate } from '../i18n/i18n';
+import { nameVocabulary } from '../i18n/vocabulary';
+import type { NamingPurpose } from '../ui-store';
 import type { CommandContext } from './command';
 
 /**
@@ -11,6 +13,9 @@ import type { CommandContext } from './command';
  * the user's parts.
  */
 export const PART_FILE_EXTENSION = '.purr';
+
+/** The extension of the STEP files a part is exported as, for other systems. */
+export const STEP_FILE_EXTENSION = '.step';
 
 /**
  * The characters a file name cannot hold on the common systems: control characters, and those Windows reserves, among
@@ -22,6 +27,17 @@ const RESERVED_IN_FILE_NAMES = /[\p{Cc}"*/:<>?\\|]/gu;
 const RESERVED_REPLACEMENT = '_';
 
 /**
+ * The name of a file of the part named `name` with `extension`: the name with the characters a file name cannot hold
+ * replaced, and the extension.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+function fileNameOf(name: string, extension: string): string {
+  return `${name.replace(RESERVED_IN_FILE_NAMES, RESERVED_REPLACEMENT)}${extension}`;
+}
+
+/**
  * The name of the file a part named `name` is downloaded as: the name with the characters a file name cannot hold
  * replaced, and the extension of part files.
  *
@@ -29,7 +45,17 @@ const RESERVED_REPLACEMENT = '_';
  * `name` is a part name.
  */
 export function partFileName(name: string): string {
-  return `${name.replace(RESERVED_IN_FILE_NAMES, RESERVED_REPLACEMENT)}${PART_FILE_EXTENSION}`;
+  return fileNameOf(name, PART_FILE_EXTENSION);
+}
+
+/**
+ * The name of the STEP file a part named `name` is exported as, made safe as `partFileName` makes it.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export function stepFileName(name: string): string {
+  return fileNameOf(name, STEP_FILE_EXTENSION);
 }
 
 /**
@@ -113,31 +139,56 @@ export async function downloadAs({ app, environment }: CommandContext, name: str
 }
 
 /**
- * Names an unnamed part and does what it was named for: stores it under the name, or renames it and downloads it.
- * Resolves whether it was done; it is not if the user kept another stored part of the name, or something failed.
+ * Exports the solids of the applied part as the STEP file of `name` (see `stepFileName`), each named as the user sees
+ * it and the file stamped with the time now; nothing if the kernel refused (the store tells the user why).
  *
  * # Preconditions
  * `name` is a part name.
  */
-export async function nameAnd(context: CommandContext, name: string, purpose: 'store' | 'download'): Promise<boolean> {
+export async function exportStepAs({ app, environment, state, uiState }: CommandContext, name: string): Promise<void> {
+  const vocabulary = nameVocabulary(uiState.locale);
+  const bodies = state.views.Main.bodies
+    .filter((body) => body.solid)
+    .map((body) => ({ body: body.name, name: nameLabel(state.names, body.name, vocabulary) }));
+  const fileName = stepFileName(name);
+  const content = await app.actions.exportStep({
+    fileName,
+    timeStamp: new Date().toISOString(),
+    product: name,
+    bodies,
+  });
+  if (content !== null) {
+    environment.saveFile(content, fileName);
+  }
+}
+
+/**
+ * Names an unnamed part and does what it was named for: stores it under the name, or renames it and downloads or
+ * exports it. Resolves whether it was done; it is not if the user kept another stored part of the name, or something
+ * failed.
+ *
+ * # Preconditions
+ * `name` is a part name.
+ */
+export async function nameAnd(context: CommandContext, name: string, purpose: NamingPurpose): Promise<boolean> {
   if (purpose === 'store') {
     return storeUnder(context, name);
   }
   if (!(await renameTo(context, name))) {
     return false;
   }
-  await downloadAs(context, name);
+  await (purpose === 'download' ? downloadAs(context, name) : exportStepAs(context, name));
   return true;
 }
 
 /**
- * Opens the dialog that names the unnamed part before it is stored or downloaded (`purpose`), offering a name no
- * stored part has.
+ * Opens the dialog that names the unnamed part before it is stored, downloaded or exported (`purpose`), offering a
+ * name no stored part has.
  *
  * # Preconditions
  * None.
  */
-export async function askName({ app, ui, t }: CommandContext, purpose: 'store' | 'download'): Promise<void> {
+export async function askName({ app, ui, t }: CommandContext, purpose: NamingPurpose): Promise<void> {
   const stored = (await app.actions.listStored()) ?? [];
   ui.setState({ partDialog: { kind: 'naming', purpose, suggestion: suggestedName(stored, t) } });
 }

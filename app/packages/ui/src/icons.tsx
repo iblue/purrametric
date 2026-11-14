@@ -96,6 +96,9 @@ const BODIES = {
   download:
     `<path d="M4.5 14.5v4a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-4"/>` +
     `<path d="M12 4v11M7.5 10.5L12 15l4.5-4.5" stroke="${A}" stroke-width="1.8"/>`,
+  exportStep:
+    `<path d="M13 20.5H5.5a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1H13l4.5 4.5v4"/><path d="M12.5 3.5V8h5"/>` +
+    `<path d="M10.5 16h10M17 12.5l3.5 3.5-3.5 3.5" stroke="${A}" stroke-width="1.8"/>`,
   undo: `<path d="M5 10h9.5a5 5 0 0 1 0 10H9"/><path d="M8.5 6.5L5 10l3.5 3.5"/>`,
   redo: `<path d="M19 10H9.5a5 5 0 0 0 0 10H15"/><path d="M15.5 6.5L19 10l-3.5 3.5"/>`,
   log:

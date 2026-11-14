@@ -242,6 +242,8 @@ export function answer(request: Request): ScriptedAnswer {
       };
     case 'savePart':
       return { kind: 'ok', body: { type: 'partFile', content: 'saved' } };
+    case 'exportStep':
+      return { kind: 'ok', body: { type: 'stepFile', content: `ISO-10303-21; ${body.product}` } };
     case 'resync':
       return { kind: 'ok', body: { type: 'resynced', names: body.names } };
     case 'captureBug':

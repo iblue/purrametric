@@ -30,7 +30,7 @@ Die Icons gehören zu sechs Familien:
 | Analysen | flach, mit dem, was die Analyse zeigt, im Akzent | `zebra`, `curvature`, `comb` |
 | Sketch und Constraints | flach; Referenz dünn und grau (`REFERENCE`), das Erzeugte bzw. Eingeschränkte breit (`ACTION`) im Akzent, Punkte als dunkle Scheiben mit weißem Rand | `line`, `rect`, `circle`, `arc`, `threePointArc`, `point`, `trim`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `concentric`, `fix` |
 | Operationen auf Körpern | flach wie ein Venn-Diagramm: die Körper als Kreise, die Referenz dünn in `REFERENCE`, das Ergebnis mit Rand `ACTION` im Akzent und gefüllt in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
-| Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `download`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
+| Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `download`, `exportStep`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
 | Zustände | feste Signalfarben, unabhängig vom Theme | `ok`, `cancel`, `warning`, `error`, `info` |
 
 `origin` folgt der Farbregel wie die anderen Schalter der Ansicht (`planes`): Die Achsen, die der Befehl zeigt, sind im Akzent, der Ursprung ist ein Punkt in `INK`. Der Ursprung in der 3D-Ansicht behält seine eigene Farbe.
@@ -73,7 +73,7 @@ Die Icons gehören zu sechs Familien:
 ### Bedienelemente und Zustände
 
 - Linien in `currentColor` mit der Breite `LINE_WIDTH` (das ist der Standard der Komponente, ein Element braucht dann keine eigenen Attribute), runde Enden und Ecken.
-- Ein Akzent markiert das, worum es geht (das Plus von `new`, der Inhalt von `save`, die Pfeile der Debugger-Schritte). Füllungen nur in `ACCENT_LIGHT`, damit das Icon auf hellem und dunklem Grund funktioniert.
+- Ein Akzent markiert das, worum es geht (das Plus von `new`, der Inhalt von `save`, der Pfeil von `exportStep`, der aus der Datei hinaus zu einem anderen System führt, die Pfeile der Debugger-Schritte). Füllungen nur in `ACCENT_LIGHT`, damit das Icon auf hellem und dunklem Grund funktioniert.
 - Zustände: Bestätigen in `OK`, Abbrechen und Fehler in `ERR`, Warnung in `WARN` auf `WARN_FILL`. Symbole auf farbigen Scheiben (Ausrufezeichen, Häkchen) in `PAPER`.
 
 ### Farben und Breiten

@@ -146,6 +146,18 @@ class FakeKernel {
         return { kind: 'ok', body: { type: 'part', part: this.part(), views: [emptyView('Main')] } };
       case 'savePart':
         return { kind: 'ok', body: { type: 'partFile', content: `part with ${this.features.length}` } };
+      case 'exportStep':
+        if (body.bodies.length === 0) {
+          const error = { code: 'Export.NoSolid', objects: [], numbers: [], position: null };
+          return { kind: 'failed', error: { type: 'refused', error } };
+        }
+        return {
+          kind: 'ok',
+          body: {
+            type: 'stepFile',
+            content: `${body.fileName} ${body.timeStamp} ${body.product}: ${body.bodies.length}`,
+          },
+        };
       case 'resync':
         return { kind: 'ok', body: { type: 'resynced', names: body.names } };
       case 'captureBug':
@@ -707,6 +719,26 @@ describe('createApp', () => {
     await settle();
     expect(transport.requestsOf('featureInput')).toHaveLength(1);
     expect(transport.requestsOf('preview')).toHaveLength(1);
+  });
+
+  it('exports solids as a STEP file and tells the user why the kernel refused one', async () => {
+    const { app, transport } = await started();
+    const request = {
+      fileName: 'bracket.step',
+      timeStamp: '2026-11-14T12:00:00.000Z',
+      product: 'bracket',
+      bodies: [{ body: 4, name: 'Body of Extrude 1' }],
+    };
+    await expect(app.actions.exportStep(request)).resolves.toBe('bracket.step 2026-11-14T12:00:00.000Z bracket: 1');
+    expect(transport.requestsOf('exportStep')).toEqual([{ type: 'exportStep', ...request }]);
+    expect(app.store.getState().notices).toEqual([]);
+    await expect(app.actions.exportStep({ ...request, bodies: [] })).resolves.toBeNull();
+    expect(app.store.getState().notices.map((n) => n.message)).toEqual([
+      {
+        kind: 'requestFailed',
+        error: { type: 'refused', error: { code: 'Export.NoSolid', objects: [], numbers: [], position: null } },
+      },
+    ]);
   });
 
   it('captures the part for a bug report with the draft of the open page', async () => {

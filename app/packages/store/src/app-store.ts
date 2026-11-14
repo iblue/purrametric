@@ -161,6 +161,9 @@ export const EVALUATION_KINDS: readonly EvaluationKind[] = [
   'curvatureAt',
 ];
 
+/** What a STEP file holds and is called: the request of `exportStep` without its type. */
+export type StepExport = Omit<Extract<Revived<RequestBody>, { readonly type: 'exportStep' }>, 'type'>;
+
 /** The request of an evaluation of kind `K`. */
 export type EvaluationQuery<K extends EvaluationKind> = Extract<Revived<RequestBody>, { readonly type: K }>;
 
@@ -217,6 +220,11 @@ export interface AppActions {
   newPart(): Promise<void>;
   /** The part in the kernel's file format, or none if the kernel could not write it. */
   savePart(): Promise<string | null>;
+  /**
+   * Solids of the applied part as a STEP file for other systems, as `request` names them and the file: its text, or
+   * none if the kernel refused (the user is told why, e.g. a surface it could not approximate). Changes nothing.
+   */
+  exportStep(request: StepExport): Promise<string | null>;
   /**
    * The part for a bug report: the applied part and the part with what the user tries now (the open sketch as it is,
    * or the draft of the open page applied), both in the kernel's file format, and what the kernel knows about the
@@ -985,6 +993,11 @@ export function createApp(dependencies: AppDependencies): App {
     async savePart() {
       const outcome = await send({ type: 'savePart' });
       return outcome.kind === 'ok' && outcome.body.type === 'partFile' ? outcome.body.content : null;
+    },
+
+    async exportStep(request) {
+      const outcome = await send({ type: 'exportStep', ...request });
+      return outcome.kind === 'ok' && outcome.body.type === 'stepFile' ? outcome.body.content : null;
     },
 
     async captureBug(objects) {

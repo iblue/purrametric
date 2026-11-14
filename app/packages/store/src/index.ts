@@ -31,6 +31,7 @@ export {
   PREVIEW_TAG,
   REFRESH_DELAY_MS,
   REFRESH_TAG,
+  type StepExport,
 } from './app-store';
 export { documentLabel, labelledDocument, type PartDocument, partName, UNNAMED } from './document';
 export {

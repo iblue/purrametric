@@ -120,6 +120,11 @@ export function hasBody(state: AppState): boolean {
   return state.views.Main.bodies.length > 0;
 }
 
+/** Whether the applied part has a solid body, as the kernel says of its bodies. */
+export function hasSolid(state: AppState): boolean {
+  return state.views.Main.bodies.some((body) => body.solid);
+}
+
 /** A key without modifiers. */
 export function key(name: string): Shortcut {
   return { key: name, ctrl: false, shift: false };

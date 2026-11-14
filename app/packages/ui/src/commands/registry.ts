@@ -28,13 +28,14 @@ import {
   type CommandContext,
   ctrl,
   DELETE_KEY,
+  hasSolid,
   inModel,
   key,
   SEPARATOR,
   SPACE_KEY,
   type Shortcut,
 } from './command';
-import { askName, downloadAs, storeUnder } from './part-document';
+import { askName, downloadAs, exportStepAs, storeUnder } from './part-document';
 
 /** Step out: Shift with the key of step into, as in common debuggers. */
 const STEP_OUT_SHORTCUT: Shortcut = { key: 'f11', ctrl: false, shift: true };
@@ -135,6 +136,17 @@ const FILE_COMMANDS: readonly Command[] = [
     run(context) {
       const { name } = context.state.document;
       void (name === null ? askName(context, 'download') : downloadAs(context, name));
+    },
+  }),
+  command({
+    id: 'exportStep',
+    icon: 'exportStep',
+    label: 'command.exportStep',
+    tip: 'tip.exportStep',
+    enabled: (context) => inModel(context) && hasSolid(context.state),
+    run(context) {
+      const { name } = context.state.document;
+      void (name === null ? askName(context, 'exportStep') : exportStepAs(context, name));
     },
   }),
   command({
@@ -849,6 +861,7 @@ export const TITLE_COMMANDS: readonly string[] = [
   'openPart',
   'savePart',
   'downloadPart',
+  'exportStep',
   SEPARATOR,
   'undo',
   'redo',

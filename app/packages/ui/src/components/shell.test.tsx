@@ -11,6 +11,7 @@ import {
   dragQuality,
   fineQuality,
   memoryLibrary,
+  nameText,
   partName,
   type PartTests,
 } from '@purrametric/store';
@@ -19,6 +20,7 @@ import { encodeEnvelope, type PartTestResult, type Request } from '@purrametric/
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
+import { nameVocabulary } from '../i18n/vocabulary';
 import type { Preferences } from '../ui-store';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH } from '../features/chamfer-feature';
 import { DEFAULT_FILLET_RADIUS } from '../features/fillet-feature';
@@ -576,6 +578,16 @@ async function renameInTitle(name: string) {
   fireEvent.keyDown(field, { key: 'Enter' });
 }
 
+/** A kernel as for the test part that refuses a STEP file for the side face of the extrusion (15). */
+function refusingSurfaces(request: Request): ScriptedAnswer {
+  return request.body.type === 'exportStep'
+    ? {
+        kind: 'failed',
+        error: { type: 'refused', error: { code: 'Export.Surface', objects: [15], numbers: [], position: null } },
+      }
+    : answer(request);
+}
+
 describe('The part as a document', () => {
   it('shows an unnamed part in the title bar and the tree', async () => {
     renderShell();
@@ -641,6 +653,38 @@ describe('The part as a document', () => {
     await waitFor(() => expect(title().textContent).toBe('Bracket 1/2'));
     fireEvent.click(screen.getByRole('button', { name: t('command.downloadPart') }));
     await waitFor(() => expect(environment.saved).toEqual([{ content: 'saved', fileName: 'Bracket 1_2.purr' }]));
+  });
+
+  it('exports the solid bodies as a STEP file named after the part, each body named as the user sees it', async () => {
+    const { environment, transport } = renderShell();
+    await row(feature('Sketch', 1));
+    await renameInTitle('Bracket 1/2');
+    await waitFor(() => expect(title().textContent).toBe('Bracket 1/2'));
+    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    await waitFor(() =>
+      expect(environment.saved).toEqual([{ content: 'ISO-10303-21; Bracket 1/2', fileName: 'Bracket 1_2.step' }]),
+    );
+    const [request] = transport.requestsOf('exportStep');
+    const body = t('name.owned', { part: t('token.Body'), whole: feature('Extrude', 1) });
+    expect(request).toMatchObject({
+      fileName: 'Bracket 1_2.step',
+      product: 'Bracket 1/2',
+      bodies: [{ body: 14, name: body }],
+    });
+    expect(Number.isNaN(Date.parse(request?.timeStamp ?? ''))).toBe(false);
+  });
+
+  it('names an unnamed part before it is exported, and tells why the kernel refused the file', async () => {
+    const { app, environment } = renderShell({ answer: refusingSurfaces });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    expect(await screen.findByText(t('naming.titleExportStep'))).toBeDefined();
+    fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(title().textContent).toBe(t('document.defaultName', { number: 1 }));
+    const side = nameText(app.store.getState().names, 15, nameVocabulary('de'));
+    expect(await screen.findByText(t('error.Export.Surface', { o0: side }))).toBeDefined();
+    expect(environment.saved).toEqual([]);
   });
 
   it('names an unnamed part before it is downloaded', async () => {

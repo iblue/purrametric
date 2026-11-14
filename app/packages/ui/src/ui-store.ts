@@ -56,16 +56,19 @@ export interface ViewSelectorState {
 /** The view selector as it is first shown: the pointer on none of its faces yet. */
 export const VIEW_SELECTOR_SHOWN: ViewSelectorState = { hover: null };
 
+/** What follows once an unnamed part has its name: it is stored, downloaded, or exported as STEP. */
+export type NamingPurpose = 'store' | 'download' | 'exportStep';
+
 /**
  * A dialog about the part as the user's document, which takes the keys while it is open: the library of stored parts
- * to open one from, or the name an unnamed part gets before it is stored or downloaded.
+ * to open one from, or the name an unnamed part gets before it is stored, downloaded or exported.
  */
 export type PartDialog =
   | { readonly kind: 'library' }
   | {
       readonly kind: 'naming';
       /** What follows once the part has its name. */
-      readonly purpose: 'store' | 'download';
+      readonly purpose: NamingPurpose;
       /** The name the dialog offers to begin with. */
       readonly suggestion: string;
     };
