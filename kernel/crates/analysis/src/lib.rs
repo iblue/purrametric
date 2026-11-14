@@ -18,6 +18,7 @@
 mod boundary;
 mod check;
 mod curvature;
+mod distance;
 mod mass;
 mod mesh;
 mod parallel;
@@ -25,6 +26,7 @@ mod tessellate;
 mod traced;
 
 pub use check::DeepCheckError;
+pub use distance::{DISTANCE_MAX_PAIRS, Distance, Element};
 pub use mass::{BodyMeasure, MassProperties, MeasureError};
 pub use mesh::{FaceMesh, MeshEdge, MeshQuality, MeshVertex, Tessellation};
 pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
@@ -289,6 +291,32 @@ pub trait AnalysisWorld {
     /// along a fold about four cells per halving down to the minimum size, up to the first fold. One layout of the face
     /// for its range.
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
+
+    /// The minimum distance between the elements `a` and `b` (a face trimmed by its loops, an edge over its range or a
+    /// vertex, in any pairing) and the two nearest points, by branch and bound over pieces of both with lower bounds
+    /// from enclosures of second order and upper bounds from Newton on the squared distance; see the module
+    /// `distance`. The distance is that of the feet, a local minimum to the rounding of Newton; the search proves that
+    /// no pair of points lies closer by more than [`pm_numerics::MEASURE_ACCURACY`] times the diagonal of the box of
+    /// both, unless the nearest points form a curve or an area and the search ends at [`DISTANCE_MAX_PAIRS`] with the
+    /// bound it proved ([`Distance::lower`]).
+    ///
+    /// # Parameters
+    /// - `a`: the first element; the first foot lies on it.
+    /// - `b`: the second element; the second foot lies on it.
+    ///
+    /// # Returns
+    /// The distance, the feet and the proven lower bound.
+    ///
+    /// # Preconditions
+    /// Both elements exist in the world; the faces are bounded (their ranges in the parameter plane are finite).
+    ///
+    /// # Cost
+    /// Per pair of pieces taken from the queue: the enclosures of two halves (a bound of the derivatives, a cone and a
+    /// box each), a Newton solve of up to four unknowns with second derivatives, and for a piece of a face not yet
+    /// classified a projection onto each nearby edge of the face and one classification. An isolated minimum takes
+    /// some ten pairs per halving of its pieces; at most [`DISTANCE_MAX_PAIRS`] pairs. One allocation per pair in the
+    /// queue.
+    fn distance(&self, a: Element, b: Element) -> Distance;
 }
 
 impl AnalysisFaceRef for FaceRef<'_> {
@@ -381,6 +409,10 @@ impl AnalysisWorld for World {
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
         check::fold_check(self, body)
     }
+
+    fn distance(&self, a: Element, b: Element) -> Distance {
+        distance::distance(self, a, b)
+    }
 }
 
 /// The extensions of this layer, to import with `use pm_analysis::prelude::*`.
@@ -388,5 +420,7 @@ pub mod prelude {
     pub use crate::{AnalysisBodyRef, AnalysisEdgeRef, AnalysisFaceRef, AnalysisVertexRef, AnalysisWorld};
 }
 
+#[cfg(test)]
+mod distance_tests;
 #[cfg(test)]
 mod tests;
