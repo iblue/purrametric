@@ -41,7 +41,7 @@ use pm_geometric_algorithms::{
     IntersectionBranch, IntersectionContinuation, IntersectionError, IntersectionPoint, Orientation, SearchRegion,
     UncertainRegion,
 };
-use pm_geometry::{Continuation, Curve, CurveContinuation, DomainLimit, Line, PCurve, Plane, Surface};
+use pm_geometry::{Continuation, Curve, CurveContinuation, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
 use pm_oriented_geometry::{OrientedFaceRef, PlannedFace};
 use pm_topology::{BodyRef, EdgeRef, FaceId, FaceRef, LanePos, LoopSpec, ShellRef, VertexRef};
@@ -500,6 +500,21 @@ pub trait FaceAlgorithmsFaceRef {
         t1: f64,
         tol: f64,
     ) -> Result<Vec<Crossing>, IntersectionError>;
+
+    /// True if `curve` over [t0, t1], whose curve on the surface of the face is `pcurve`, has a point on the face:
+    /// its middle on the face or on its boundary, or a place where it meets the boundary
+    /// ([`FaceAlgorithmsFaceRef::crossings`], with the tolerance `tol` of the curve). A curve that meets no boundary
+    /// lies wholly on one side of it, the side of its middle.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::crossings`].
+    ///
+    /// # Cost
+    /// One classification; where the middle lies outside, the crossings.
+    fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError>;
 
     /// The pieces of the intersection curves of this face (a) and `other` (b) that lie in both: the intersection of
     /// the surfaces within the ranges of both faces and the meet of their boxes grown by the tolerance, with the
@@ -970,6 +985,13 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
         tol: f64,
     ) -> Result<Vec<Crossing>, IntersectionError> {
         crossings::crossings(self, curve, pcurve, t0, t1, tol)
+    }
+
+    fn meets(self, curve: &Curve, pcurve: &PCurve, t0: f64, t1: f64, tol: f64) -> Result<bool, IntersectionError> {
+        if self.classify(pcurve.eval((t0 + t1) / 2.0)) != Containment::Outside {
+            return Ok(true);
+        }
+        Ok(!self.crossings(curve, pcurve, t0, t1, tol)?.is_empty())
     }
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {

@@ -3531,11 +3531,8 @@ fn lies_beyond_its_face(
         let Some(face) = world.faces().try_get(g).map(|_| world.face(g)) else {
             continue;
         };
-        if face.classify(cut.on_other.eval((cut.t0 + cut.t1) / 2.0)) != Containment::Outside {
-            return Ok(false);
-        }
-        let crossings = face
-            .crossings(
+        let meets = face
+            .meets(
                 &cut.curve,
                 &cut.on_other,
                 cut.t0,
@@ -3543,7 +3540,7 @@ fn lies_beyond_its_face(
                 floored_tolerance(cut.deviation),
             )
             .map_err(|why| failed(traced.pieces[cut.piece].edge, SewPartner::Face(g), why))?;
-        if !crossings.is_empty() {
+        if meets {
             return Ok(false);
         }
     }

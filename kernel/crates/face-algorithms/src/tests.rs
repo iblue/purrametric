@@ -1029,6 +1029,44 @@ fn a_curve_crossing_a_face_enters_and_leaves() {
 }
 
 #[test]
+fn a_curve_meets_a_face_by_its_middle_by_a_crossing_or_by_an_end_on_its_boundary_and_else_not() {
+    // The top of the unit cube, z = 1 over [0, 1]²: a line inside, a line across the boundary with its middle outside,
+    // a line beside the face, and a line beside it that ends on its boundary.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let top = box_face(&world, body, 1);
+    let Surface::Plane(plane) = world.face(top).surface().clone() else {
+        panic!("a planar face");
+    };
+    let meets = |origin: Vec3, direction: Vec3, length: f64| {
+        let line = Curve::Line(Line::new(origin, direction));
+        let (pcurve, _) = line.on_plane(&plane, 0.0, length);
+        world
+            .face(top)
+            .meets(&line, &pcurve, 0.0, length, LINEAR_RESOLUTION)
+            .expect("lines")
+    };
+    assert!(meets(Vec3::new(0.25, 0.5, 1.0), Vec3::X, 0.5), "inside the face");
+    assert!(
+        meets(Vec3::new(0.75, 0.5, 1.0), Vec3::X, 2.0),
+        "its middle beyond the face, its start on it"
+    );
+    assert!(!meets(Vec3::new(2.0, 0.5, 1.0), Vec3::X, 1.0), "beside the face");
+    assert!(
+        meets(Vec3::new(1.0, 0.5, 1.0), Vec3::X, 1.0),
+        "beside the face from a point of its boundary"
+    );
+    // The general case of a crossing: the curve meets the face exactly where the crossings find a place.
+    let line = Curve::Line(Line::new(Vec3::new(0.75, 0.5, 1.0), Vec3::X));
+    let (pcurve, _) = line.on_plane(&plane, 0.0, 2.0);
+    let places = world
+        .face(top)
+        .crossings(&line, &pcurve, 0.0, 2.0, LINEAR_RESOLUTION)
+        .expect("lines");
+    assert_eq!(places.len(), 1, "{places:?}");
+}
+
+#[test]
 fn a_curve_that_begins_on_a_lane_within_its_tolerance_crosses_it_from_its_start() {
     // The edge y = 0 of the top of the unit cube with a tolerance of 10⁻³, and a line beginning 2·10⁻⁴ outside it
     // that enters the face at 20°, as a piece of a round rolled on from a change of support begins on the smooth edge
