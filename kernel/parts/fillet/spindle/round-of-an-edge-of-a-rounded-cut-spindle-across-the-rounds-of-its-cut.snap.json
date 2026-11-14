@@ -6,7 +6,7 @@
     "name": "Fillet 18",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "4b921d3d3a300c83",
+  "hash": "7726adedc917312b",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -162,7 +162,7 @@
         "CurveSurfaceIntersections": 112,
         "Fits": 194,
         "IsolationParts": 602,
-        "LeafCopies": 57,
+        "LeafCopies": 61,
         "MarchingSteps": 1004,
         "NewtonSolves": 11617,
         "NewtonSteps": 21233,

@@ -6,7 +6,7 @@
     "name": "Extrude 4",
     "error": "Operation.Boolean.Unresolved"
   },
-  "hash": "11a9d8de97715ac5",
+  "hash": "cc7019c17e23bcee",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -158,7 +158,7 @@
         "CurveEvaluations": 1488,
         "CurveSurfaceIntersections": 52,
         "FaceIntersections": 26,
-        "LeafCopies": 15,
+        "LeafCopies": 16,
         "Projections": 702,
         "SurfaceEvaluations": 344,
         "SurfaceIntersections": 26

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "ac82424d1d2edb3b",
+  "hash": "6f304c7d58f4fc55",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -148,7 +148,7 @@
         "CurveSurfaceIntersections": 52,
         "Fits": 30,
         "IsolationParts": 567,
-        "LeafCopies": 36,
+        "LeafCopies": 37,
         "MarchingSteps": 164,
         "NewtonSolves": 1484,
         "NewtonSteps": 1484,

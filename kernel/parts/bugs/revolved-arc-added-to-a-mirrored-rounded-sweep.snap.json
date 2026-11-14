@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "15702f287c6d6845",
+  "hash": "2ac4f9f8d57a88f7",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -223,7 +223,7 @@
         "Classifications": 134,
         "CurveEvaluations": 7256,
         "CurveSurfaceIntersections": 44,
-        "LeafCopies": 102,
+        "LeafCopies": 108,
         "Projections": 1312,
         "QuadratureIntervals": 144,
         "RootSteps": 584,
@@ -242,7 +242,7 @@
         "Classifications": 134,
         "CurveEvaluations": 8773,
         "CurveSurfaceIntersections": 96,
-        "LeafCopies": 119,
+        "LeafCopies": 120,
         "Projections": 1504,
         "QuadratureIntervals": 1296,
         "RootSteps": 1081,

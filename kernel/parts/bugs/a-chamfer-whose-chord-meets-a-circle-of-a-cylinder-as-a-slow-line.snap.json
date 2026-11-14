@@ -6,7 +6,7 @@
     "name": "Chamfer 2",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "22e0e329202459e7",
+  "hash": "62eee52f3fe958b4",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -212,7 +212,7 @@
         "CurveSurfaceIntersections": 80,
         "Fits": 12,
         "IsolationParts": 2158,
-        "LeafCopies": 56,
+        "LeafCopies": 57,
         "MarchingSteps": 100,
         "NewtonSolves": 3224,
         "NewtonSteps": 2401,

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "338b460b29c9bca3",
+  "hash": "ac408e52a6eacaa2",
   "bodies": [
     {
       "name": "Loft 2 · Body()",
@@ -105,7 +105,7 @@
         "CurveSurfaceIntersections": 212,
         "Fits": 9,
         "IsolationParts": 430,
-        "LeafCopies": 31,
+        "LeafCopies": 33,
         "MarchingSteps": 3236,
         "NewtonSolves": 11733,
         "NewtonSteps": 9510,

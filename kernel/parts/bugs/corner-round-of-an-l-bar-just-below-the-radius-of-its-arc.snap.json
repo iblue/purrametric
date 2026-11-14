@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.NotManifold"
   },
-  "hash": "f20e990e7c2118a2",
+  "hash": "90a4bd5918b27349",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -84,7 +84,7 @@
         "CurveEvaluations": 1246,
         "CurveSurfaceIntersections": 17,
         "IsolationParts": 1922,
-        "LeafCopies": 46,
+        "LeafCopies": 49,
         "NewtonSolves": 4,
         "NewtonSteps": 1,
         "Projections": 236,

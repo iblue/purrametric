@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "7ca2c544426dcd7c",
+  "hash": "59e2a69d09ab52f2",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -106,10 +106,10 @@
       "counters": {
         "BandParts": 184,
         "Classifications": 120,
-        "CurveEvaluations": 33196,
+        "CurveEvaluations": 32996,
         "CurveSurfaceIntersections": 260,
         "IsolationParts": 19932,
-        "LeafCopies": 38,
+        "LeafCopies": 40,
         "MarchingSteps": 1459,
         "NewtonSolves": 4428,
         "NewtonSteps": 6308,
@@ -117,7 +117,7 @@
         "QuadratureIntervals": 838,
         "RootSteps": 2892,
         "SubdivisionPairs": 390,
-        "SurfaceEvaluations": 40385,
+        "SurfaceEvaluations": 40189,
         "SurfaceIntersections": 27
       }
     }

@@ -6,7 +6,7 @@
     "name": "Fillet 11",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "b776e0ee9c7cee34",
+  "hash": "6aa62015af7fa225",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -275,7 +275,7 @@
         "CurveSurfaceIntersections": 404,
         "FaceIntersections": 120,
         "IsolationParts": 17000,
-        "LeafCopies": 87,
+        "LeafCopies": 90,
         "Projections": 11871,
         "RootSteps": 302,
         "SubdivisionPairs": 8,
@@ -291,7 +291,7 @@
         "CurveEvaluations": 117447,
         "CurveSurfaceIntersections": 976,
         "IsolationParts": 10092,
-        "LeafCopies": 295,
+        "LeafCopies": 301,
         "MarchingSteps": 2892,
         "NewtonSolves": 11226,
         "NewtonSteps": 10956,

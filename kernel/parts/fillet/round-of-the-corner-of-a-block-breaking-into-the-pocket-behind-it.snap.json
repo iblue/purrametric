@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Breakthrough"
   },
-  "hash": "8745691b90f21985",
+  "hash": "e42794abc0eb78a9",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -108,7 +108,7 @@
         "CurveEvaluations": 1765,
         "CurveSurfaceIntersections": 29,
         "IsolationParts": 1270,
-        "LeafCopies": 39,
+        "LeafCopies": 45,
         "Projections": 316,
         "RootSteps": 20,
         "SubdivisionPairs": 2,

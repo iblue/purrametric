@@ -6,7 +6,7 @@
     "name": "Fillet 4",
     "error": "Operation.Blend.Overflow"
   },
-  "hash": "1ae92a0f2429e8e7",
+  "hash": "33af012b6b2b7591",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -87,7 +87,7 @@
       "counters": {
         "BandParts": 176,
         "Classifications": 142,
-        "CurveEvaluations": 57085,
+        "CurveEvaluations": 57013,
         "CurveSurfaceIntersections": 255,
         "IsolationParts": 38636,
         "LeafCopies": 35,
@@ -98,7 +98,7 @@
         "QuadratureIntervals": 194,
         "RootSteps": 2277,
         "SubdivisionPairs": 656,
-        "SurfaceEvaluations": 23413,
+        "SurfaceEvaluations": 23345,
         "SurfaceIntersections": 18
       }
     },

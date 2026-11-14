@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "afcc72a9c736b449",
+  "hash": "c0a1aed92fba4546",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -98,7 +98,7 @@
         "FaceIntersections": 33,
         "Fits": 2,
         "IsolationParts": 11780,
-        "LeafCopies": 27,
+        "LeafCopies": 31,
         "MarchingSteps": 96,
         "NewtonSolves": 347,
         "NewtonSteps": 337,

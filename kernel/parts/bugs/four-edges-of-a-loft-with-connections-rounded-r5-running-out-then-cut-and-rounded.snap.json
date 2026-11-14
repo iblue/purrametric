@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "c2d6c585ab2f011c",
+  "hash": "9f999cf275c48bfc",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -129,7 +129,7 @@
         "CurveSurfaceIntersections": 74,
         "Fits": 143,
         "IsolationParts": 3,
-        "LeafCopies": 37,
+        "LeafCopies": 40,
         "MarchingSteps": 56,
         "NewtonSolves": 5989,
         "NewtonSteps": 9905,

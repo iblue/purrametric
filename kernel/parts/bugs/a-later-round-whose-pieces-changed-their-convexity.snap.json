@@ -6,7 +6,7 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "9e196321677f51ce",
+  "hash": "d071731f9a033cc4",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -164,7 +164,7 @@
         "CurveEvaluations": 81987,
         "CurveSurfaceIntersections": 1248,
         "IsolationParts": 53229,
-        "LeafCopies": 110,
+        "LeafCopies": 111,
         "NewtonSolves": 4777,
         "NewtonSteps": 3276,
         "Projections": 11900,
@@ -184,7 +184,7 @@
         "CurveSurfaceIntersections": 154,
         "Fits": 25,
         "IsolationParts": 3453,
-        "LeafCopies": 183,
+        "LeafCopies": 230,
         "NewtonSolves": 2526,
         "NewtonSteps": 9863,
         "NotConverged": 651,
