@@ -224,16 +224,16 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 10583,
-        "CurveEvaluations": 593264,
-        "CurveSurfaceIntersections": 41714,
-        "LeafCopies": 419,
+        "Classifications": 12906,
+        "CurveEvaluations": 618209,
+        "CurveSurfaceIntersections": 37355,
+        "LeafCopies": 1230,
         "NewtonSolves": 76,
         "NewtonSteps": 8,
-        "Projections": 180404,
+        "Projections": 188077,
         "RootSteps": 8,
-        "SurfaceEvaluations": 108704,
-        "SurfaceIntersections": 5043
+        "SurfaceEvaluations": 100903,
+        "SurfaceIntersections": 4697
       }
     }
   ]

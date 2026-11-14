@@ -9,13 +9,17 @@ description = "Bug report 2026-11-10-182044: a twisted sweep with an extruded bo
 # 722471.58013 and the area 68908.89704 the same in twelve digits. The cut removes 207 686 of the 930 157 before it,
 # 38 % of the cylinder of the circle over its depth (543 188), a body about 30 thick under the circle. The part is
 # rolled back behind Extrude 2, as reported; the fillets after it are not part of the test.
+# One edge and one vertex fewer (67, 43) since the sewing searches the cuts of a face that does not grow up to the
+# sheet within the range of the face: a round of the sweep left a vertex at (-96.99, -26.02, 35.63) between two edges of
+# one curve between the same two faces, the end of cuts of the face beside it that lay beyond that face and went. The
+# volume, the area and the centroid are the same in every digit.
 
 [[bodies]]
 name = "Sweep 1 · Body()"
 shells = 1
 faces = 26
-edges = 68
-vertices = 44
+edges = 67
+vertices = 43
 genus = 0
 volume = 722471.5801321164
 area = 68908.89703762221

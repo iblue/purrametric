@@ -76,15 +76,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 15,
-        "CurveEvaluations": 910,
-        "CurveSurfaceIntersections": 8,
-        "IsolationParts": 644,
-        "LeafCopies": 14,
-        "Projections": 39,
-        "RootSteps": 8,
-        "SurfaceEvaluations": 741,
-        "SurfaceIntersections": 2
+        "Classifications": 19,
+        "CurveEvaluations": 976,
+        "CurveSurfaceIntersections": 12,
+        "IsolationParts": 1138,
+        "LeafCopies": 23,
+        "Projections": 61,
+        "RootSteps": 16,
+        "SurfaceEvaluations": 769,
+        "SurfaceIntersections": 3
       }
     }
   ]

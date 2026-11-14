@@ -55,10 +55,10 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 5,
-        "CurveEvaluations": 256,
-        "LeafCopies": 4,
-        "Projections": 8,
+        "Classifications": 6,
+        "CurveEvaluations": 264,
+        "LeafCopies": 7,
+        "Projections": 10,
         "SurfaceEvaluations": 210
       }
     }

@@ -121,15 +121,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 154,
-        "CurveEvaluations": 8782,
-        "CurveSurfaceIntersections": 328,
-        "IsolationParts": 5152,
+        "Classifications": 160,
+        "CurveEvaluations": 9296,
+        "CurveSurfaceIntersections": 292,
+        "IsolationParts": 8336,
         "LeafCopies": 36,
-        "Projections": 1599,
-        "RootSteps": 265,
-        "SurfaceEvaluations": 4234,
-        "SurfaceIntersections": 44
+        "Projections": 1587,
+        "RootSteps": 313,
+        "SurfaceEvaluations": 4564,
+        "SurfaceIntersections": 36
       }
     }
   ]

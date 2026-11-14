@@ -100,19 +100,19 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 214,
-        "CurveEvaluations": 8785,
-        "CurveSurfaceIntersections": 242,
-        "IsolationParts": 4712,
-        "LeafCopies": 35,
+        "Classifications": 308,
+        "CurveEvaluations": 9647,
+        "CurveSurfaceIntersections": 158,
+        "IsolationParts": 4616,
+        "LeafCopies": 68,
         "MarchingSteps": 384,
         "NewtonSolves": 732,
         "NewtonSteps": 1284,
-        "Projections": 914,
-        "RootSteps": 1618,
-        "SubdivisionPairs": 224,
-        "SurfaceEvaluations": 9566,
-        "SurfaceIntersections": 84
+        "Projections": 1053,
+        "RootSteps": 1454,
+        "SubdivisionPairs": 112,
+        "SurfaceEvaluations": 9669,
+        "SurfaceIntersections": 40
       }
     }
   ]

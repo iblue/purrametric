@@ -59,28 +59,28 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 14,
-        "CurveEvaluations": 562,
-        "LeafCopies": 6,
-        "Projections": 31,
-        "SurfaceEvaluations": 431,
+        "Classifications": 20,
+        "CurveEvaluations": 599,
+        "LeafCopies": 10,
+        "Projections": 37,
+        "SurfaceEvaluations": 442,
         "SurfaceIntersections": 2
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 18,
-        "CurveEvaluations": 2049,
+        "Classifications": 15,
+        "CurveEvaluations": 1902,
         "CurveSurfaceIntersections": 2,
         "Fits": 2,
-        "LeafCopies": 8,
+        "LeafCopies": 11,
         "NewtonSolves": 30,
         "NewtonSteps": 10,
-        "Projections": 307,
+        "Projections": 313,
         "RootSteps": 4,
-        "SurfaceEvaluations": 1212,
-        "SurfaceIntersections": 7
+        "SurfaceEvaluations": 1085,
+        "SurfaceIntersections": 5
       }
     }
   ]

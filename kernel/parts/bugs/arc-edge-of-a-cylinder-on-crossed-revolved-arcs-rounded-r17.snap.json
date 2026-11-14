@@ -118,21 +118,21 @@
     {
       "feature": "Fillet 27",
       "counters": {
-        "Classifications": 31,
-        "CurveEvaluations": 13834,
-        "CurveSurfaceIntersections": 44,
-        "IsolationParts": 2137,
-        "LeafCopies": 24,
-        "MarchingSteps": 268,
-        "NewtonSolves": 890,
-        "NewtonSteps": 976,
+        "Classifications": 30,
+        "CurveEvaluations": 13159,
+        "CurveSurfaceIntersections": 25,
+        "IsolationParts": 1463,
+        "LeafCopies": 37,
+        "MarchingSteps": 220,
+        "NewtonSolves": 773,
+        "NewtonSteps": 813,
         "NotConverged": 1,
-        "Projections": 1047,
-        "QuadratureIntervals": 1037,
-        "RootSteps": 1822,
-        "SubdivisionPairs": 176,
-        "SurfaceEvaluations": 9582,
-        "SurfaceIntersections": 5
+        "Projections": 972,
+        "QuadratureIntervals": 979,
+        "RootSteps": 1402,
+        "SubdivisionPairs": 127,
+        "SurfaceEvaluations": 8639,
+        "SurfaceIntersections": 3
       }
     }
   ]

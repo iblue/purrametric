@@ -58,13 +58,13 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 35,
-        "CurveEvaluations": 1148,
-        "CurveSurfaceIntersections": 44,
-        "LeafCopies": 9,
-        "Projections": 124,
-        "SurfaceEvaluations": 583,
-        "SurfaceIntersections": 7
+        "Classifications": 37,
+        "CurveEvaluations": 1176,
+        "CurveSurfaceIntersections": 32,
+        "LeafCopies": 17,
+        "Projections": 132,
+        "SurfaceEvaluations": 587,
+        "SurfaceIntersections": 5
       }
     }
   ]

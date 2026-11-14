@@ -101,19 +101,19 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 17371,
+        "CurveEvaluations": 17375,
         "CurveSurfaceIntersections": 6,
         "Fits": 2,
         "IsolationParts": 466,
-        "LeafCopies": 9,
+        "LeafCopies": 17,
         "MarchingSteps": 120,
         "NewtonSolves": 855,
         "NewtonSteps": 824,
-        "Projections": 1291,
+        "Projections": 1295,
         "QuadratureIntervals": 267,
         "RootSteps": 497,
         "SubdivisionPairs": 19,
-        "SurfaceEvaluations": 45011,
+        "SurfaceEvaluations": 45113,
         "SurfaceIntersections": 1
       }
     }

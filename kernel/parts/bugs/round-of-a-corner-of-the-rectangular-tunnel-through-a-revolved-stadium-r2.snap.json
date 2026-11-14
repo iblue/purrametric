@@ -66,14 +66,14 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 18,
-        "CurveEvaluations": 2038,
+        "CurveEvaluations": 2046,
         "CurveSurfaceIntersections": 57,
         "IsolationParts": 372,
-        "LeafCopies": 10,
-        "Projections": 133,
-        "QuadratureIntervals": 44,
+        "LeafCopies": 16,
+        "Projections": 141,
+        "QuadratureIntervals": 52,
         "RootSteps": 8,
-        "SurfaceEvaluations": 1684,
+        "SurfaceEvaluations": 1720,
         "SurfaceIntersections": 8
       }
     }

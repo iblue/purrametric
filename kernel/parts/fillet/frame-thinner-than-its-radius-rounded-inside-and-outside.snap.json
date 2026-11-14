@@ -401,15 +401,15 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 513,
-        "CurveEvaluations": 14826,
-        "CurveSurfaceIntersections": 572,
+        "Classifications": 639,
+        "CurveEvaluations": 16437,
+        "CurveSurfaceIntersections": 716,
         "IsolationParts": 12880,
-        "LeafCopies": 40,
-        "Projections": 2300,
+        "LeafCopies": 103,
+        "Projections": 2896,
         "RootSteps": 160,
-        "SurfaceEvaluations": 6498,
-        "SurfaceIntersections": 72
+        "SurfaceEvaluations": 7297,
+        "SurfaceIntersections": 96
       }
     }
   ]

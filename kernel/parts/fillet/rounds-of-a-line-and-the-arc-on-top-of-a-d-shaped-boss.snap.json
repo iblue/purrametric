@@ -89,20 +89,20 @@
       "feature": "Fillet 2",
       "counters": {
         "BandParts": 44,
-        "Classifications": 52,
-        "CurveEvaluations": 7851,
-        "CurveSurfaceIntersections": 68,
-        "IsolationParts": 4166,
-        "LeafCopies": 10,
+        "Classifications": 56,
+        "CurveEvaluations": 8122,
+        "CurveSurfaceIntersections": 54,
+        "IsolationParts": 4503,
+        "LeafCopies": 17,
         "MarchingSteps": 236,
-        "NewtonSolves": 795,
-        "NewtonSteps": 996,
-        "Projections": 391,
+        "NewtonSolves": 794,
+        "NewtonSteps": 995,
+        "Projections": 379,
         "QuadratureIntervals": 113,
-        "RootSteps": 424,
-        "SubdivisionPairs": 91,
-        "SurfaceEvaluations": 8342,
-        "SurfaceIntersections": 7
+        "RootSteps": 381,
+        "SubdivisionPairs": 59,
+        "SurfaceEvaluations": 8349,
+        "SurfaceIntersections": 5
       }
     }
   ]

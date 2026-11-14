@@ -145,19 +145,19 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 3179,
-        "CurveEvaluations": 411161,
-        "CurveSurfaceIntersections": 13608,
+        "Classifications": 3734,
+        "CurveEvaluations": 414880,
+        "CurveSurfaceIntersections": 10064,
         "Fits": 112,
-        "IsolationParts": 680132,
-        "LeafCopies": 200,
+        "IsolationParts": 788230,
+        "LeafCopies": 286,
         "NewtonSolves": 520,
         "NewtonSteps": 144,
-        "Projections": 81742,
+        "Projections": 82396,
         "QuadratureIntervals": 414,
-        "RootSteps": 53659,
-        "SurfaceEvaluations": 105565,
-        "SurfaceIntersections": 2168
+        "RootSteps": 41851,
+        "SurfaceEvaluations": 94117,
+        "SurfaceIntersections": 1424
       }
     }
   ]

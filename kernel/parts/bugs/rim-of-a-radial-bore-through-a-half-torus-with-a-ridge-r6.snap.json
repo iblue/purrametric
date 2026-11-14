@@ -96,22 +96,22 @@
       "feature": "Fillet 6",
       "counters": {
         "BlendSections": 549,
-        "Classifications": 54,
-        "CurveEvaluations": 43111,
-        "CurveSurfaceIntersections": 12,
+        "Classifications": 55,
+        "CurveEvaluations": 44000,
+        "CurveSurfaceIntersections": 10,
         "Fits": 33,
         "IsolationParts": 156,
-        "LeafCopies": 28,
+        "LeafCopies": 46,
         "MarchingSteps": 252,
-        "NewtonSolves": 2459,
-        "NewtonSteps": 2375,
+        "NewtonSolves": 2483,
+        "NewtonSteps": 2394,
         "NotConverged": 11,
-        "Projections": 3186,
+        "Projections": 2968,
         "QuadratureIntervals": 1221,
         "RootSteps": 1259,
-        "SubdivisionPairs": 1240,
-        "SurfaceEvaluations": 66179,
-        "SurfaceIntersections": 6
+        "SubdivisionPairs": 848,
+        "SurfaceEvaluations": 66448,
+        "SurfaceIntersections": 5
       }
     }
   ]

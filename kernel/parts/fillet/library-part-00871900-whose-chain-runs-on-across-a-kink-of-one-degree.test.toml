@@ -1,6 +1,11 @@
 # Not checked against a reference: a later feature of the part is a transform, which is not translated.
 description = "Library part 00871900 up to its fillet: tangent propagation goes on across a kink of about one degree."
 
+# Two edges and two vertices fewer in Revolve 2 (64, 40) since the sewing searches the cut of a face that grows up to
+# the sheet beside the support of another piece within the reach: the vertices at (4.824, -2.379, ±3.864) lay between
+# two edges of one curve between the same two faces (the torus and the cylinder of the round), which the merge after
+# the blend now joins, the curves being pieces of one cut. Volume and area within 10⁻¹² of the former body.
+
 [[bodies]]
 name = "Revolve 1 · Body()"
 shells = 1
@@ -16,8 +21,8 @@ centroid = [-0.00000000000000017463322342240705, 0.00000000000000002097422526744
 name = "Revolve 2 · Body()"
 shells = 1
 faces = 27
-edges = 66
-vertices = 42
+edges = 64
+vertices = 40
 genus = 1
 volume = 1617.7818873063468
 area = 1087.643085241307

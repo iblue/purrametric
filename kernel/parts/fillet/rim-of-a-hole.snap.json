@@ -80,13 +80,11 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 6,
-        "CurveEvaluations": 494,
-        "LeafCopies": 7,
-        "Projections": 9,
-        "SubdivisionPairs": 4,
-        "SurfaceEvaluations": 491,
-        "SurfaceIntersections": 4
+        "Classifications": 8,
+        "CurveEvaluations": 510,
+        "LeafCopies": 13,
+        "Projections": 10,
+        "SurfaceEvaluations": 476
       }
     }
   ]

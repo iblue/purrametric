@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "42fe026dbf3a3194",
+  "hash": "a9cc5eb00388753d",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -85,36 +85,34 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 81,
-        "CurveEvaluations": 2869,
-        "CurveSurfaceIntersections": 78,
+        "Classifications": 90,
+        "CurveEvaluations": 2990,
+        "CurveSurfaceIntersections": 48,
         "IsolationParts": 1436,
-        "LeafCopies": 12,
-        "Projections": 345,
+        "LeafCopies": 26,
+        "Projections": 391,
         "RootSteps": 32,
-        "SurfaceEvaluations": 1477,
-        "SurfaceIntersections": 13
+        "SurfaceEvaluations": 1490,
+        "SurfaceIntersections": 8
       }
     },
     {
       "feature": "Fillet 2",
       "counters": {
-        "Classifications": 122,
-        "CurveEvaluations": 11921,
-        "CurveSurfaceIntersections": 176,
+        "Classifications": 132,
+        "CurveEvaluations": 11411,
+        "CurveSurfaceIntersections": 24,
         "Fits": 6,
-        "IsolationParts": 11133,
-        "LeafCopies": 34,
-        "MarchingSteps": 96,
-        "NewtonSolves": 206,
-        "NewtonSteps": 324,
-        "NotConverged": 2,
-        "Projections": 1019,
-        "QuadratureIntervals": 596,
-        "RootSteps": 1844,
-        "SubdivisionPairs": 168,
-        "SurfaceEvaluations": 15626,
-        "SurfaceIntersections": 74
+        "IsolationParts": 4000,
+        "LeafCopies": 62,
+        "MarchingSteps": 32,
+        "NewtonSolves": 86,
+        "NewtonSteps": 139,
+        "Projections": 855,
+        "QuadratureIntervals": 592,
+        "RootSteps": 695,
+        "SurfaceEvaluations": 14340,
+        "SurfaceIntersections": 14
       }
     },
     {
@@ -136,7 +134,7 @@
         "FaceIntersections": 41,
         "Fits": 1,
         "IsolationParts": 2420,
-        "LeafCopies": 26,
+        "LeafCopies": 25,
         "NewtonSolves": 4,
         "Projections": 1352,
         "QuadratureIntervals": 1384,
@@ -149,12 +147,12 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "Classifications": 55,
-        "CurveEvaluations": 4738,
-        "LeafCopies": 37,
-        "Projections": 366,
+        "Classifications": 60,
+        "CurveEvaluations": 4823,
+        "LeafCopies": 65,
+        "Projections": 418,
         "QuadratureIntervals": 1520,
-        "SurfaceEvaluations": 4060
+        "SurfaceEvaluations": 4120
       }
     }
   ]

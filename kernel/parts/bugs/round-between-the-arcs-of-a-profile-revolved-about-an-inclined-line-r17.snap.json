@@ -61,9 +61,9 @@
         "Classifications": 4,
         "CurveEvaluations": 439,
         "CurveSurfaceIntersections": 1,
-        "LeafCopies": 5,
+        "LeafCopies": 10,
         "Projections": 10,
-        "SurfaceEvaluations": 384,
+        "SurfaceEvaluations": 392,
         "SurfaceIntersections": 2
       }
     }

@@ -63,15 +63,15 @@
       "feature": "Chamfer 1",
       "counters": {
         "BlendSections": 751,
-        "Classifications": 3,
-        "CurveEvaluations": 143526,
+        "Classifications": 4,
+        "CurveEvaluations": 143709,
         "Fits": 3,
-        "LeafCopies": 4,
-        "NewtonSolves": 2406,
-        "NewtonSteps": 4988,
-        "Projections": 997,
+        "LeafCopies": 8,
+        "NewtonSolves": 2414,
+        "NewtonSteps": 4994,
+        "Projections": 1010,
         "QuadratureIntervals": 1892,
-        "SurfaceEvaluations": 140917
+        "SurfaceEvaluations": 140976
       }
     }
   ]

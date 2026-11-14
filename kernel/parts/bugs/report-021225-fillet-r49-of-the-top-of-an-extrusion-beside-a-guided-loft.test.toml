@@ -13,13 +13,19 @@ volume = 603627.9254543489
 area = 46582.711239277814
 centroid = [-16.453751436414866, -14.829564701248799, 58.31767026644979]
 
+# Budget raised (marching 513 → 681, Newton 2743 → 3643, subdivision 4531 → 6951; Fillet 7 97 → 182 ms) since the
+# sewing keeps the cut of a face that does not grow up to the sheet whole: branches of the round with six faces beside
+# it (four of the loft) meet those faces and leave the narrow search at its rim, so those faces are searched again within
+# the reach of the round. The branches lie in the margin of the band, beside the piece, and become no cut; the body is
+# the same.
+
 [budget]
 surface_evaluations = 145000
-subdivision_pairs = 5000
-marching_steps = 560
-newton_solves = 3200
+subdivision_pairs = 7600
+marching_steps = 750
+newton_solves = 4000
 
 [budget.time_ms]
 "Extrude 3" = 60
 "Fillet 6" = 50
-"Fillet 7" = 120
+"Fillet 7" = 200

@@ -70,20 +70,19 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "Classifications": 26,
-        "CurveEvaluations": 1895,
-        "CurveSurfaceIntersections": 21,
-        "IsolationParts": 467,
-        "LeafCopies": 11,
-        "MarchingSteps": 48,
-        "NewtonSolves": 352,
-        "NewtonSteps": 562,
-        "NotConverged": 5,
-        "Projections": 289,
+        "Classifications": 24,
+        "CurveEvaluations": 1048,
+        "CurveSurfaceIntersections": 8,
+        "IsolationParts": 334,
+        "LeafCopies": 19,
+        "NewtonSolves": 8,
+        "NewtonSteps": 6,
+        "NotConverged": 1,
+        "Projections": 186,
         "QuadratureIntervals": 12,
-        "RootSteps": 43,
-        "SubdivisionPairs": 45,
-        "SurfaceEvaluations": 3614,
+        "RootSteps": 6,
+        "SubdivisionPairs": 21,
+        "SurfaceEvaluations": 788,
         "SurfaceIntersections": 2
       }
     }

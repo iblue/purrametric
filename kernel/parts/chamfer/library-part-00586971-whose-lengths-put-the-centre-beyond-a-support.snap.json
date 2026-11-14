@@ -63,29 +63,29 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 17,
-        "CurveEvaluations": 1100,
-        "CurveSurfaceIntersections": 30,
+        "Classifications": 18,
+        "CurveEvaluations": 1120,
+        "CurveSurfaceIntersections": 24,
         "IsolationParts": 792,
-        "LeafCopies": 9,
-        "Projections": 110,
+        "LeafCopies": 16,
+        "Projections": 120,
         "RootSteps": 12,
-        "SurfaceEvaluations": 812,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 828,
+        "SurfaceIntersections": 4
       }
     },
     {
       "feature": "Chamfer 2",
       "counters": {
-        "Classifications": 17,
-        "CurveEvaluations": 1179,
-        "CurveSurfaceIntersections": 30,
+        "Classifications": 18,
+        "CurveEvaluations": 1198,
+        "CurveSurfaceIntersections": 24,
         "IsolationParts": 820,
-        "LeafCopies": 10,
-        "Projections": 110,
+        "LeafCopies": 18,
+        "Projections": 118,
         "RootSteps": 14,
-        "SurfaceEvaluations": 882,
-        "SurfaceIntersections": 5
+        "SurfaceEvaluations": 898,
+        "SurfaceIntersections": 4
       }
     }
   ]

@@ -65,11 +65,11 @@
     {
       "feature": "Chamfer 1",
       "counters": {
-        "Classifications": 4,
-        "CurveEvaluations": 414,
-        "LeafCopies": 6,
-        "Projections": 16,
-        "SurfaceEvaluations": 345,
+        "Classifications": 6,
+        "CurveEvaluations": 430,
+        "LeafCopies": 10,
+        "Projections": 21,
+        "SurfaceEvaluations": 350,
         "SurfaceIntersections": 1
       }
     },
