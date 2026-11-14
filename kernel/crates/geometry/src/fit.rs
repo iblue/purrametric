@@ -736,11 +736,11 @@ impl Progress {
     }
 }
 
-/// The most patches (pairs of a span in u and a span in v) of a fit of a surface. Guards against endless refinement where
-/// a fit does not converge, and bounds its memory: the exact points of a round, about 4 · [`FIT_SAMPLES_PER_SPAN`]²
-/// per patch at 56 bytes with their key, stay below 256 MB. Sized by the largest smooth case: a face of a blend about a
-/// circular edge at the edge of the model space needs about half of [`FIT_MAX_SPANS`] spans along the edge (see there)
-/// and a few dozen across, the arc of its section; the limit leaves twice that as reserve.
+/// The most patches (pairs of a span in u and a span in v) of a fit of a surface. Guards against endless refinement
+/// where a fit does not converge, and bounds its memory: the exact points of a round, about 4 ·
+/// [`FIT_SAMPLES_PER_SPAN`]² per patch at 56 bytes with their key, stay below 256 MB. Sized by the largest smooth case:
+/// a face of a blend about a circular edge at the edge of the model space needs about half of [`FIT_MAX_SPANS`] spans
+/// along the edge (see there) and a few dozen across, the arc of its section; the limit leaves twice that as reserve.
 pub const FIT_MAX_PATCHES: usize = 1 << 16;
 
 /// The places of the samples along one direction of a round of a fit of a surface: [`FIT_SAMPLES_PER_SPAN`] per span

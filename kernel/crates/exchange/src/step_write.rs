@@ -653,12 +653,12 @@ impl Writer {
     /// The surface of a face and whether its normal as STEP defines it is the kernel's: exact where it has a form,
     /// fitted over the region of the face otherwise.
     ///
-    /// The analytic surfaces are placed by the right-handed frame with the kernel's origin, z and x axes. On a cylinder,
-    /// a cone, a sphere and a torus the kernel's normal is σ times the outward normal of the formula of a right-handed
-    /// frame, σ = −1 for a mirrored one ([`Frame::sigma`]), and STEP's is that outward normal; the frame of a plane is
-    /// right-handed with z the normal in both. The inner sheet of a degenerate torus (a lemon, the kernel's negative
-    /// major radius) has STEP's normal turned against the kernel's, as the reader takes it. B-splines, exact or
-    /// fitted, have the kernel's parameters and so its normal S_u × S_v.
+    /// The analytic surfaces are placed by the right-handed frame with the kernel's origin, z and x axes. On a
+    /// cylinder, a cone, a sphere and a torus the kernel's normal is σ times the outward normal of the formula of a
+    /// right-handed frame, σ = −1 for a mirrored one ([`Frame::sigma`]), and STEP's is that outward normal; the frame
+    /// of a plane is right-handed with z the normal in both. The inner sheet of a degenerate torus (a lemon, the
+    /// kernel's negative major radius) has STEP's normal turned against the kernel's, as the reader takes it. B-splines,
+    /// exact or fitted, have the kernel's parameters and so its normal S_u × S_v.
     fn surface(&mut self, face: FaceRef<'_>) -> Result<(u64, bool), StepWriteError> {
         let outward = |frame: &Frame| compare_exact(frame.sigma(), 0.0, "σ is ±1") == Ordering::Greater;
         let exact = match face.surface() {
@@ -911,8 +911,8 @@ fn winds_not(nurbs: &NurbsCurve) -> bool {
     ) == Ordering::Equal
 }
 
-/// The region of the parameter plane the loops of a face cover: the union of the boxes of the curves of its lanes; for a
-/// face without loops the principal region of its surface.
+/// The region of the parameter plane the loops of a face cover: the union of the boxes of the curves of its lanes; for
+/// a face without loops the principal region of its surface.
 fn face_region(face: FaceRef<'_>) -> Box2 {
     let region = face.lanes().fold(Box2::empty(), |b, lane| b.union(&lane.uv_box()));
     if region.is_empty() {

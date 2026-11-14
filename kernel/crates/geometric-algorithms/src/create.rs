@@ -1887,8 +1887,8 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
 /// span beside it, as the breaks of a curve do ([`fit_breaks`]).
 ///
 /// Why: the region of a face reaches beyond a boundary of the spans by the rounding of the boxes of its curves in the
-/// parameter plane, e.g. a period of an extrusion of an ellipse from −π/2 − 1.2 · 10⁻¹¹, which left a span of that width
-/// at its end; halving it brought knots within the parameter resolution, and the fit failed.
+/// parameter plane, e.g. a period of an extrusion of an ellipse from −π/2 − 1.2 · 10⁻¹¹, which left a span of that
+/// width at its end; halving it brought knots within the parameter resolution, and the fit failed.
 ///
 /// # Preconditions
 /// lo < hi by more than the parameter resolution.

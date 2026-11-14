@@ -882,7 +882,10 @@ END-ISO-10303-21;
         let text = file.to_text(&[schema]);
         assert_eq!(
             text,
-            "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('S'));\nENDSEC;\nDATA;\n#1=DIRECTION('');\nENDSEC;\nEND-ISO-10303-21;\n"
+            concat!(
+                "ISO-10303-21;\nHEADER;\nFILE_SCHEMA(('S'));\nENDSEC;\n",
+                "DATA;\n#1=DIRECTION('');\nENDSEC;\nEND-ISO-10303-21;\n"
+            )
         );
         assert_eq!(
             file.push(Instance::simple("VECTOR", Vec::new())),

@@ -727,8 +727,8 @@ fn lane_curve(spec: &BoundarySpec, e: usize, t0: f64, t1: f64, surface: &Surface
         // Within the linear resolution, the least tolerance of an edge, which the imported edge therefore holds.
         return Ok(pcurve);
     }
-    // Periodic over one period of the curve; a closed edge on a curve without a period (a closed B-spline) runs over its
-    // whole range and gets a curve in the parameter plane that ends where it starts, up to the winding.
+    // Periodic over one period of the curve; a closed edge on a curve without a period (a closed B-spline) runs over
+    // its whole range and gets a curve in the parameter plane that ends where it starts, up to the winding.
     let closed = edge.start == edge.end && edge.curve.period().is_some();
     edge.curve.pcurve_on(surface, t0, t1, closed).map(|(pcurve, _)| pcurve)
 }
