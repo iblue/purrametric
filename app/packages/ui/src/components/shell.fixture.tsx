@@ -29,6 +29,7 @@ import type {
   CameraState,
   DisplayStyle,
   EmphasisSet,
+  FaceAnalysis,
   Look,
   OverlayContext,
   OverlayPainter,
@@ -390,6 +391,11 @@ export class ViewerDouble implements Viewer {
   }
   setReferenceView(kind: Parameters<Viewer['setReferenceView']>[0]): void {
     this.reference = kind;
+  }
+  /** The analysis of the faces, as the last call of `setFaceAnalysis` left it. */
+  analysis: FaceAnalysis | null = null;
+  setFaceAnalysis(analysis: FaceAnalysis | null): void {
+    this.analysis = analysis;
   }
   /** The marks of the analyses, as the last call of `setAnalysisMarks` left them. */
   marks: AnalysisMarks | null = null;

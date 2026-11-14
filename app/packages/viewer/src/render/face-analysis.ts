@@ -1,0 +1,179 @@
+// The face analyses (zebra stripes, draft analysis, curvature maps): the drawing of the faces in an analysis with the
+// variant of its kind, compiled when the analysis is first shown.
+import type { FaceAnalysis, Vec3 } from '../api';
+import { check } from '../bug';
+import { rotationBlock } from '../math/mat4';
+import { length, scale } from '../math/vec3';
+import type { FaceBuffers, ShadingView } from './face-shading';
+import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS } from './face-shading';
+import type { Program, ProgramCache } from './gl/program';
+import { ProgramVariants } from './gl/program';
+import { bindTexture } from './gl/resources';
+import type { CornerValueBuffer } from './gpu-buffers';
+import { ANALYSIS_TINT_WEIGHT, CAP_COLOR, DRAFT_NEEDED, DRAFT_NEGATIVE, DRAFT_POSITIVE, FACE_TINT } from './palette';
+import { CURVATURE_QUANTITIES } from './curvature';
+import { analysisFragment, analysisVertex } from './shaders/analysis';
+import { UNIT_SLOT_STATES, unbindTextures } from './texture-units';
+
+/** A direction of an analysis as a unit vector. */
+function unit(direction: Vec3): Vec3 {
+  const l = length(direction);
+  check(Number.isFinite(l) && l > 0, 'a direction of an analysis needs a length');
+  return scale(direction, 1 / l);
+}
+
+/**
+ * An analysis with its directions of unit length.
+ *
+ * # Preconditions
+ * The light of zebra stripes and the pull of a draft analysis are finite and not zero.
+ *
+ * # Errors
+ * Throws `ViewerBug` otherwise.
+ */
+export function normalizedAnalysis(analysis: FaceAnalysis): FaceAnalysis {
+  switch (analysis.kind) {
+    case 'zebra':
+      return { ...analysis, light: unit(analysis.light) };
+    case 'draft':
+      return { ...analysis, pull: unit(analysis.pull) };
+    case 'curvature':
+      return analysis;
+  }
+}
+
+type AnalysisUniforms =
+  | 'uViewProjection'
+  | 'uSlotStates'
+  | 'uTint'
+  | 'uTintWeight'
+  | 'uViewRotation'
+  | 'uOpacity'
+  | 'uSection'
+  | 'uCapColor'
+  | 'uIsophote'
+  | 'uLight'
+  | 'uStripes'
+  | 'uDarkShare'
+  | 'uTurned'
+  | 'uPull'
+  | 'uDraftSine'
+  | 'uPositive'
+  | 'uNegative'
+  | 'uNeeded'
+  | 'uQuantity'
+  | 'uRange'
+  | 'uBands';
+
+const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
+  'uViewProjection',
+  'uSlotStates',
+  'uTint',
+  'uTintWeight',
+  'uViewRotation',
+  'uOpacity',
+  'uSection',
+  'uCapColor',
+  'uIsophote',
+  'uLight',
+  'uStripes',
+  'uDarkShare',
+  'uTurned',
+  'uPull',
+  'uDraftSine',
+  'uPositive',
+  'uNegative',
+  'uNeeded',
+  'uQuantity',
+  'uRange',
+  'uBands',
+];
+
+/** The faces drawn in an analysis: their buffers and, for a curvature map, their values per corner. */
+export interface AnalysedFaces {
+  readonly buffers: FaceBuffers;
+  readonly values: CornerValueBuffer;
+}
+
+/** The shading of the faces in analyses: a variant per kind, requested when an analysis of the kind is first shown. */
+export class FaceAnalysisShading {
+  private readonly variants: ProgramVariants<AnalysisUniforms>;
+  private readonly tints = new Float32Array(FACE_TINT.flat());
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    programs: ProgramCache,
+  ) {
+    this.variants = new ProgramVariants(programs, (kind) => {
+      check(kind === 'zebra' || kind === 'draft' || kind === 'curvature', `no analysis ${kind}`);
+      return { vertex: analysisVertex(kind), fragment: analysisFragment(kind), uniforms: ANALYSIS_UNIFORMS };
+    });
+  }
+
+  /** The variant of an analysis, requested now if it was not; none while it is being compiled. */
+  program(analysis: FaceAnalysis): Program<AnalysisUniforms> | null {
+    return this.variants.variant(analysis.kind);
+  }
+
+  /**
+   * Draws faces in an analysis with its variant `p` (see [`FaceAnalysisShading.program`]) at an opacity, pushed back
+   * as the shaded faces are, so that their edges stay on top.
+   *
+   * # Preconditions
+   * The analysis is normalized (see [`normalizedAnalysis`]); for a curvature map, `faces.values` holds the values of
+   * the corners of `faces.buffers`.
+   *
+   * # Cost
+   * One draw of the faces.
+   */
+  draw(
+    p: Program<AnalysisUniforms>,
+    analysis: FaceAnalysis,
+    view: ShadingView,
+    faces: AnalysedFaces,
+    opacity: number,
+  ): void {
+    const gl = this.gl;
+    const u = p.uniforms;
+    gl.useProgram(p.handle);
+    gl.uniformMatrix4fv(u.uViewProjection, false, view.viewProjection);
+    gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view.view));
+    gl.uniform3fv(u.uTint, this.tints);
+    gl.uniform1f(u.uTintWeight, ANALYSIS_TINT_WEIGHT);
+    gl.uniform1f(u.uOpacity, opacity);
+    gl.uniform4fv(u.uSection, view.section);
+    gl.uniform3fv(u.uCapColor, CAP_COLOR);
+    switch (analysis.kind) {
+      case 'zebra':
+        gl.uniform1i(u.uIsophote, analysis.mode === 'isophote' ? 1 : 0);
+        gl.uniform3fv(u.uLight, analysis.light);
+        gl.uniform1f(u.uStripes, analysis.stripes);
+        gl.uniform1f(u.uDarkShare, analysis.width);
+        gl.uniform1i(u.uTurned, analysis.turned ? 1 : 0);
+        break;
+      case 'draft':
+        gl.uniform3fv(u.uPull, analysis.pull);
+        gl.uniform1f(u.uDraftSine, Math.sin(analysis.angle));
+        gl.uniform3fv(u.uPositive, DRAFT_POSITIVE);
+        gl.uniform3fv(u.uNegative, DRAFT_NEGATIVE);
+        gl.uniform3fv(u.uNeeded, DRAFT_NEEDED);
+        break;
+      case 'curvature':
+        gl.uniform1i(u.uQuantity, CURVATURE_QUANTITIES[analysis.quantity]);
+        gl.uniform2f(u.uRange, analysis.range.min, analysis.range.max);
+        gl.uniform1f(u.uBands, analysis.bands);
+        break;
+    }
+    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, faces.buffers.states.texture);
+    gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
+    if (analysis.kind === 'curvature') {
+      faces.values.draw();
+    } else {
+      faces.buffers.faces.draw(gl.TRIANGLES);
+    }
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+  }
+}

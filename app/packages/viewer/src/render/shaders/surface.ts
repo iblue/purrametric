@@ -4,6 +4,7 @@
 // flakes and glass of the variants that need them) and the tint of emphasized faces.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import {
+  ATTRIBUTE_VALUES,
   ATTRIBUTES,
   HEADER,
   MICROFACET,
@@ -29,12 +30,15 @@ vec3 quadraticNormal(vec3 linear, vec3 side0, vec3 side1, vec3 side2, vec3 b) {
 `;
 
 /**
- * The vertex shader of the shaded faces: world position, normal data and the face's state for the fragments. Its
- * position is invariant, so that the passes of glass, which compare depths across programs, see the same depths.
+ * The vertex shader of the faces: world position, normal data and the face's state for the fragments. Its position is
+ * invariant, so that the passes of glass, which compare depths across programs, see the same depths. With `values`
+ * it also hands on the values of a face analysis per corner (see `CornerValueBuffer`) as `vValues`.
  */
-export const SURFACE_VERTEX = `${HEADER}
+export function faceVertex(values: boolean): string {
+  return `${HEADER}
 ${ATTRIBUTES}
 ${SLOT_STATE}
+${values ? `layout(location = ${ATTRIBUTE_VALUES}) in vec3 aValues;\nout vec3 vValues;` : ''}
 invariant gl_Position;
 uniform mat4 uViewProjection;
 out vec3 vWorld;
@@ -61,12 +65,17 @@ void main() {
   vLook = state.y;
   vThread = slotThread(state);
   vFlags = state.w;
+  ${values ? 'vValues = aValues;' : ''}
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
 `;
+}
+
+/** The vertex shader of the shaded faces: see `faceVertex`. */
+export const SURFACE_VERTEX = faceVertex(false);
 
 /** The inputs of the fragment shaders on the vertices of `SURFACE_VERTEX`. */
-const SURFACE_INPUTS = `
+export const SURFACE_INPUTS = `
 in vec3 vWorld;
 in vec3 vNormal;
 in vec3 vBarycentric;

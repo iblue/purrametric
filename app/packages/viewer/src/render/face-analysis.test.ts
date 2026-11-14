@@ -1,0 +1,127 @@
+import { describe, expect, it } from 'vitest';
+
+import type { FaceAnalysis } from '../api';
+import { ViewerBug } from '../bug';
+import { fakeGl } from '../testing/fake-gl';
+import { cubeFrame } from '../testing/frames';
+import { near } from '../testing/matchers';
+import { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './curvature';
+import { normalizedAnalysis } from './face-analysis';
+import { CURVATURE_RAMP, CURVATURE_RAMP_CSS, cssColor, DRAFT_CSS_COLORS, DRAFT_POSITIVE } from './palette';
+import { Renderer } from './renderer';
+import { analysisFragment } from './shaders/analysis';
+import { SURFACE_FRAGMENT } from './shaders/surface';
+
+describe('curvatureValue', () => {
+  it('gives each quantity of the principal curvatures', () => {
+    expect(curvatureValue(0.5, -0.25, 'gaussian')).toBeCloseTo(-0.125);
+    expect(curvatureValue(0.5, -0.25, 'mean')).toBeCloseTo(0.125);
+    expect(curvatureValue(0.5, -0.25, 'max')).toBe(0.5);
+    expect(curvatureValue(0.5, -0.25, 'min')).toBe(-0.25);
+    expect(curvatureValue(0.1, -0.25, 'radius')).toBeCloseTo(4);
+  });
+
+  it('gives a flat region an infinite radius', () => {
+    expect(curvatureValue(CURVATURE_FLAT_LIMIT / 2, 0, 'radius')).toBe(Number.POSITIVE_INFINITY);
+    expect(curvatureValue(CURVATURE_FLAT_LIMIT * 2, 0, 'radius')).toBeCloseTo(1 / (CURVATURE_FLAT_LIMIT * 2));
+  });
+});
+
+describe('curvaturePosition', () => {
+  const range = { min: -2, max: 4 };
+
+  it('puts 0 of a signed range around it in the middle and scales each half on its own', () => {
+    expect(curvaturePosition(0, 'mean', range)).toBe(0.5);
+    expect(curvaturePosition(-1, 'mean', range)).toBeCloseTo(0.25);
+    expect(curvaturePosition(2, 'mean', range)).toBeCloseTo(0.75);
+    expect(curvaturePosition(4, 'gaussian', range)).toBe(1);
+  });
+
+  it('runs linearly over a range on one side of 0, clamped at its ends', () => {
+    expect(curvaturePosition(2, 'max', { min: 1, max: 3 })).toBeCloseTo(0.5);
+    expect(curvaturePosition(9, 'max', { min: 1, max: 3 })).toBe(1);
+    expect(curvaturePosition(-9, 'max', { min: 1, max: 3 })).toBe(0);
+  });
+
+  it('puts small radii at the high end and flat regions nowhere', () => {
+    expect(curvaturePosition(1, 'radius', { min: 1, max: 11 })).toBe(1);
+    expect(curvaturePosition(11, 'radius', { min: 1, max: 11 })).toBe(0);
+    expect(curvaturePosition(Number.POSITIVE_INFINITY, 'radius', { min: 1, max: 11 })).toBeNull();
+  });
+
+  it('snaps to the middle of its band', () => {
+    expect(curvaturePosition(0.33, 'max', { min: 0, max: 1 }, 10)).toBeCloseTo(0.35);
+    expect(curvaturePosition(1, 'max', { min: 0, max: 1 }, 10)).toBeCloseTo(0.95);
+  });
+});
+
+describe('the colours of the analyses', () => {
+  it('gives the legends the colours the shader draws', () => {
+    expect(CURVATURE_RAMP_CSS).toEqual(CURVATURE_RAMP.map((c) => cssColor(c)));
+    expect(DRAFT_CSS_COLORS.positive).toBe(cssColor(DRAFT_POSITIVE));
+  });
+});
+
+describe('normalizedAnalysis', () => {
+  it('gives the directions unit length and keeps the rest', () => {
+    const zebra = normalizedAnalysis({
+      kind: 'zebra',
+      mode: 'isophote',
+      light: [0, 0, 3],
+      stripes: 8,
+      width: 0.5,
+      turned: false,
+    });
+    expect(zebra.kind === 'zebra' ? zebra.light : null).toEqual(near([0, 0, 1]));
+    const draft = normalizedAnalysis({ kind: 'draft', pull: [2, 0, 0], angle: 0.1 });
+    expect(draft.kind === 'draft' ? draft.pull : null).toEqual(near([1, 0, 0]));
+    const curvature: FaceAnalysis = {
+      kind: 'curvature',
+      quantity: 'mean',
+      range: { min: -1, max: 1 },
+      bands: 0,
+      values: new Map(),
+    };
+    expect(normalizedAnalysis(curvature)).toBe(curvature);
+  });
+
+  it('rejects a direction without length', () => {
+    expect(() => normalizedAnalysis({ kind: 'draft', pull: [0, 0, 0], angle: 0 })).toThrow(ViewerBug);
+  });
+});
+
+describe('the analyses of a renderer', () => {
+  const draft: FaceAnalysis = { kind: 'draft', pull: [0, 0, 1], angle: 0.05 };
+
+  it('keeps the shading of the faces until the variant of the analysis is ready, then colours them by it', () => {
+    let ready = false;
+    const fragment = analysisFragment('draft');
+    const fake = fakeGl({ parallel: true, complete: (source) => source !== fragment || ready });
+    const renderer = new Renderer(fake.gl);
+    const frame = { ...cubeFrame(fake.gl), analysis: draft };
+    renderer.draw(frame);
+    renderer.draw(frame);
+    renderer.draw(frame);
+    expect(fake.used).toContain(SURFACE_FRAGMENT);
+    expect(fake.used).not.toContain(fragment);
+    ready = true;
+    fake.used.length = 0;
+    renderer.draw(frame);
+    expect(fake.used).toContain(fragment);
+    expect(fake.used).not.toContain(SURFACE_FRAGMENT);
+  });
+
+  it('draws the ghost in the analysis, faint behind the model and opaque before it', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    const ghost = cubeFrame(fake.gl).active?.buffers ?? null;
+    const analysed = { ...frame, analysis: draft, ghost };
+    renderer.draw(analysed);
+    renderer.draw(analysed);
+    fake.used.length = 0;
+    renderer.draw(analysed);
+    // The model, then the ghost twice.
+    expect(fake.used.filter((source) => source === analysisFragment('draft'))).toHaveLength(3);
+  });
+});

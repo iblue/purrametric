@@ -1,6 +1,6 @@
 // GLSL of lines: every line of the view (edges, borders of base planes, debug values, sketch curves, the marks of
-// analyses) as screen space quads, one per segment, coloured and sized by the object's emphasis and antialiased by their
-// coverage of each pixel, as a 2D canvas strokes a path with round caps and joins, solid or dashed.
+// analyses) as screen space quads, one per segment, coloured and sized by the object's emphasis and antialiased by
+// their coverage of each pixel, as a 2D canvas strokes a path with round caps and joins, solid or dashed.
 import { EMPHASIS_LEVELS } from '../../emphasis';
 import { ATTRIBUTE_SEGMENT_END, ATTRIBUTES, HEADER, SECTION, SLOT_STATE } from './common';
 

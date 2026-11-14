@@ -358,8 +358,8 @@ export function pick(
 }
 
 /**
- * Whether faces of `geometry` lie in front of a point as the camera sees it, by more than the tolerance of the occlusion
- * (see [`occlusionTolerance`]); faces cut away by `section` (with a unit normal) hide nothing.
+ * Whether faces of `geometry` lie in front of a point as the camera sees it, by more than the tolerance of the
+ * occlusion (see [`occlusionTolerance`]); faces cut away by `section` (with a unit normal) hide nothing.
  *
  * # Cost
  * O(t) for the t triangles of the faces whose boxes the ray through the point passes.

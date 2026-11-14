@@ -29,7 +29,8 @@ import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
 import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
-import { FloatTableTexture } from './gpu-buffers';
+import { CornerValueBuffer, FloatTableTexture, VertexBuffer } from './gpu-buffers';
+import { CORNER_VALUES } from '../scene/corner-values';
 import { MarkBuffers } from './mark-buffers';
 import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
@@ -294,5 +295,23 @@ describe('the marks of a renderer', () => {
       renderer.draw({ ...frame, marks });
     });
     expect(withMarks - without).toBe(3);
+  });
+});
+
+describe('CornerValueBuffer', () => {
+  it('draws its corners with their values, and rejects values of the wrong length', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const faces = new VertexBuffer(fake.gl, 'corners');
+    const values = new CornerValueBuffer(fake.gl, faces);
+    fake.calls.length = 0;
+    values.draw();
+    expect(fake.calls).not.toContain('drawArrays');
+    values.upload(new Float32Array(3 * CORNER_VALUES), 3);
+    expect(values.count).toBe(3);
+    values.draw();
+    expect(fake.calls).toContain('drawArrays');
+    expect(() => {
+      values.upload(new Float32Array(4), 3);
+    }).toThrow(ViewerBug);
   });
 });

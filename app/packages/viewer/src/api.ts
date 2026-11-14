@@ -282,6 +282,71 @@ export interface Section {
   readonly offset: number;
 }
 
+/**
+ * Zebra stripes: the reflection of a room of parallel stripes (`reflection`, fixed to the view, so that the stripes
+ * flow over the faces as the view turns) or isophotes (`isophote`, fixed to the model: lines of equal angle between the
+ * normal and a light direction). A kink of the faces breaks the stripes, a jump of curvature bends them sharply.
+ */
+export interface ZebraAnalysis {
+  readonly kind: 'zebra';
+  readonly mode: 'reflection' | 'isophote';
+  /** The direction of the light of isophotes, in world coordinates (any length but zero); unused for reflections. */
+  readonly light: Vec3;
+  /** The number of stripes over half a turn of the normal, ≥ 1. */
+  readonly stripes: number;
+  /** The share of a stripe that is dark, in (0, 1). */
+  readonly width: number;
+  /** Turns the reflected stripes a quarter, from across the view to along it. */
+  readonly turned: boolean;
+}
+
+/**
+ * Draft analysis: every face in the colour of the angle between its normal and the pull direction: at least `angle`
+ * towards the pull positive, at least `angle` away from it negative, between them in need of draft (see
+ * `DRAFT_CSS_COLORS`).
+ */
+export interface DraftAnalysis {
+  readonly kind: 'draft';
+  /** The pull direction, in world coordinates (any length but zero). */
+  readonly pull: Vec3;
+  /** The least draft angle, in radians, in [0, π/2). */
+  readonly angle: number;
+}
+
+/**
+ * The quantity a curvature map shows: the Gaussian curvature k1·k2 (1/mm²), the mean curvature (k1 + k2)/2, the
+ * largest or the smallest principal curvature (1/mm), or the smallest radius 1/max(|k1|, |k2|) (mm).
+ */
+export type CurvatureQuantity = 'gaussian' | 'mean' | 'max' | 'min' | 'radius';
+
+/** A range of values of an analysis. Invariant: `min` < `max`, both finite. */
+export interface ValueRange {
+  readonly min: number;
+  readonly max: number;
+}
+
+/**
+ * Curvature map: the faces coloured by a quantity of their principal curvatures on the ramp of `CURVATURE_RAMP_CSS`
+ * over `range` (see `curvaturePosition`), the curvatures interpolated over the triangles. Faces without values are
+ * grey (`CURVATURE_NONE_CSS`); flat regions of the radius white (`CURVATURE_FLAT_CSS`).
+ */
+export interface CurvatureAnalysis {
+  readonly kind: 'curvature';
+  readonly quantity: CurvatureQuantity;
+  readonly range: ValueRange;
+  /** The number of bands the ramp is cut into, 0 for a continuous ramp. */
+  readonly bands: number;
+  /**
+   * The principal curvatures k1 ≥ k2 at the points of each face's mesh, by face name: two floats per point, in the
+   * order of the points of the mesh the viewer shows, signed positive where the face bulges out. A face whose values
+   * do not match its mesh (sent for an earlier mesh) is shown without values.
+   */
+  readonly values: ReadonlyMap<NameId, Float32Array>;
+}
+
+/** An analysis that colours the faces, one at a time. */
+export type FaceAnalysis = ZebraAnalysis | DraftAnalysis | CurvatureAnalysis;
+
 /** How the marks of an analysis are drawn. */
 export interface MarkStyle {
   readonly color: Rgba;
@@ -437,6 +502,15 @@ export interface Viewer {
    */
   setSection(section: Section | null): void;
   /**
+   * Colours the faces by an analysis instead of their looks, or shows the looks again with none: the shown faces and
+   * the ghost of a change (faint where the model lies in front of it). Until the analysis's shading is compiled, the faces
+   * keep their shading. None until set.
+   *
+   * # Cost
+   * A curvature map uploads 12 bytes per corner of the faces when its values or the meshes change.
+   */
+  setFaceAnalysis(analysis: FaceAnalysis | null): void;
+  /**
    * Shows the marks of the analyses (combs, the edges and plots of continuity, the line of a measure) as lines and
    * points with depth, or hides them with none. They are cut by the section; what labels them the UI draws with
    * `addOverlay`, e.g. hidden where `occluded` says the model lies in front. None until set.
@@ -573,7 +647,18 @@ export {
   screenLength,
   segmentParameter,
 } from './math/screen';
-export { cssHexColor, debugCssColor, emphasisCssColor, ORIGIN_COLOR, parseCssHexColor } from './render/palette';
+export {
+  CURVATURE_FLAT_CSS,
+  CURVATURE_NONE_CSS,
+  CURVATURE_RAMP_CSS,
+  cssHexColor,
+  debugCssColor,
+  DRAFT_CSS_COLORS,
+  emphasisCssColor,
+  ORIGIN_COLOR,
+  parseCssHexColor,
+} from './render/palette';
+export { CURVATURE_FLAT_LIMIT, curvaturePosition, curvatureValue } from './render/curvature';
 export {
   DEFAULT_BUILD_DIRECTION,
   DEFAULT_SHEET_LOOK,

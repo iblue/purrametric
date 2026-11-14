@@ -437,3 +437,55 @@ export const GHOST_EDGE: Rgba = [...rgb(0x06756b), 0.9];
 
 /** The width of the edges of a ghost: that of a plain edge of the model (`EDGE_WIDTHS`), which it stands beside. */
 export const GHOST_EDGE_WIDTH = 1.25;
+
+/** The dark and the light of zebra stripes: near black and near white, the highest contrast that keeps a shading. */
+export const ZEBRA_DARK: Vec3 = [0.07, 0.07, 0.07];
+export const ZEBRA_LIGHT: Vec3 = [0.97, 0.97, 0.97];
+
+/** The colours of a draft analysis: drafted towards the pull green, away from it red, in need of draft yellow. */
+export const DRAFT_POSITIVE: Vec3 = [0.25, 0.68, 0.36];
+export const DRAFT_NEGATIVE: Vec3 = [0.85, 0.27, 0.24];
+export const DRAFT_NEEDED: Vec3 = [0.95, 0.78, 0.2];
+
+/** The CSS colours of a draft analysis, for its legend. */
+export const DRAFT_CSS_COLORS = {
+  positive: cssColor(DRAFT_POSITIVE),
+  negative: cssColor(DRAFT_NEGATIVE),
+  needed: cssColor(DRAFT_NEEDED),
+} as const;
+
+/**
+ * The ramp of a curvature map, from its low end to its high end in equal steps: blue, cyan, green, yellow, red, so
+ * that 0 of a range around it is green and the signs read as cold and warm.
+ */
+export const CURVATURE_RAMP: readonly Vec3[] = [
+  [0.15, 0.32, 0.92],
+  [0.1, 0.72, 0.9],
+  [0.2, 0.74, 0.3],
+  [0.97, 0.83, 0.15],
+  [0.88, 0.18, 0.14],
+];
+
+/** The colour of flat regions of a curvature map of the radius, which has no radius there: white. */
+export const CURVATURE_FLAT: Vec3 = [0.97, 0.97, 0.97];
+
+/** The colour of faces without curvatures in a curvature map: a neutral grey, apart from every colour of the ramp. */
+export const CURVATURE_NONE: Vec3 = [0.62, 0.64, 0.67];
+
+/** The CSS colours of the ramp of a curvature map, from its low end to its high end, for its legend. */
+export const CURVATURE_RAMP_CSS: readonly string[] = CURVATURE_RAMP.map((c) => cssColor(c));
+
+/** The CSS colour of flat regions of a curvature map of the radius. */
+export const CURVATURE_FLAT_CSS = cssColor(CURVATURE_FLAT);
+
+/** The CSS colour of faces without curvatures in a curvature map. */
+export const CURVATURE_NONE_CSS = cssColor(CURVATURE_NONE);
+
+/**
+ * How much of the colour of emphasis a face shows in an analysis: more than in the shading (see `FACE_TINT_WEIGHT`),
+ * as the analysis's colours are flat and strong.
+ */
+export const ANALYSIS_TINT_WEIGHT = 0.45;
+
+/** The opacity of the ghost of a change in an analysis where the model lies in front of it. */
+export const GHOST_ANALYSIS_BEHIND_OPACITY = 0.22;

@@ -16,13 +16,15 @@
 // programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
 // passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
 // studio light are ready, then the shadow and the occlusion as their programs come.
-import type { DisplayStyle, Look, MarkStyle, Section, Vec3 } from '../api';
+import type { DisplayStyle, FaceAnalysis, Look, MarkStyle, Section, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
 import type { EmphasisTable } from '../emphasis';
 import type { Bounds } from '../math/bounds';
 import { boundsDiagonal } from '../math/bounds';
 import type { Mat4 } from '../math/mat4';
+import { FaceAnalysisShading } from './face-analysis';
+import type { ShadingView } from './face-shading';
 import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS, FaceShading } from './face-shading';
 import { ProgramCache } from './gl/program';
 import type { ProgramRequest } from './gl/program';
@@ -51,6 +53,7 @@ import {
   EDGE_WIDTHS,
   edgeWidths,
   edgeWidthScale,
+  GHOST_ANALYSIS_BEHIND_OPACITY,
   GHOST_COLOR,
   GHOST_EDGE,
   GHOST_EDGE_WIDTH,
@@ -115,6 +118,8 @@ export interface FrameInput {
   readonly looks: LookTable;
   /** The section the model is cut by (with a unit normal), or none. */
   readonly section: Section | null;
+  /** The analysis the faces are coloured by (normalized, see `normalizedAnalysis`), or none for their looks. */
+  readonly analysis: FaceAnalysis | null;
 }
 
 /** The four colours of an emphasis table, packed for a `vec4` array uniform. */
@@ -223,6 +228,7 @@ type FlatUniforms = 'uViewProjection' | 'uSlotStates' | 'uColors' | 'uSection';
 export class Renderer {
   private readonly programs: ProgramCache;
   private readonly faces: FaceShading;
+  private readonly analysis: FaceAnalysisShading;
   private readonly swatches: Swatches;
   private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
   private readonly translucent: ProgramRequest<TranslucentUniforms>;
@@ -266,6 +272,7 @@ export class Renderer {
       uniforms: ['uTop', 'uBottom', 'uHeight'],
     });
     this.faces = new FaceShading(gl, programs);
+    this.analysis = new FaceAnalysisShading(gl, programs);
     this.swatches = new Swatches(gl, this.faces, encode);
     this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
     this.flat = programs.request({
@@ -363,9 +370,17 @@ export class Renderer {
     const active = frame.active;
     const shaded = frame.style !== 'wireframe';
     this.faces.setLooks(frame.looks);
+    const shading: ShadingView = { ...frame, view, viewProjection, section: lines.faceSection };
+    // An analysis replaces the shading once its variant is ready; until then the faces keep their looks.
+    const analysis = frame.analysis;
+    const analysisProgram = analysis === null ? null : this.analysis.program(analysis);
     if (shaded && active !== null && active.buffers.faces.count > 0 && active.faceBounds !== null) {
-      const shading = { ...frame, view, viewProjection, section: lines.faceSection };
-      this.faces.draw(shading, active.buffers, active.faceBounds);
+      if (analysis !== null && analysisProgram !== null) {
+        const faces = { buffers: active.buffers, values: active.buffers.values };
+        this.analysis.draw(analysisProgram, analysis, shading, faces, 1);
+      } else {
+        this.faces.draw(shading, active.buffers, active.faceBounds);
+      }
     }
 
     gl.enable(gl.BLEND);
@@ -381,7 +396,22 @@ export class Renderer {
       this.drawFlat(active.buffers.regions, active.buffers.states, this.regionColors, lines, true);
     }
     if (frame.ghost !== null) {
-      this.drawGhost(frame.ghost, shaded ? (active?.buffers.faces ?? null) : null, view, lines);
+      if (analysis !== null && analysisProgram !== null) {
+        const ghost = frame.ghost;
+        this.drawAnalysisGhost(
+          ghost,
+          () => {
+            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1);
+          },
+          () => {
+            const faint = GHOST_ANALYSIS_BEHIND_OPACITY;
+            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, faint);
+          },
+          lines,
+        );
+      } else {
+        this.drawGhost(frame.ghost, shaded ? (active?.buffers.faces ?? null) : null, view, lines);
+      }
     }
     if (active !== null) {
       const scale =
@@ -470,6 +500,27 @@ export class Renderer {
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.restoreModelDepth(modelFaces, view, lines);
+  }
+
+  /**
+   * The ghost in an analysis, over the model in the analysis: its faces faint (`drawFaint`) where the model lies in
+   * front of them, opaque (`drawOpaque`) where it does not, with their depth, then its edges.
+   *
+   * # Preconditions
+   * Blending is on and depth writes are off, as they are in this part of a frame; the depth buffer holds the model.
+   *
+   * # Cost
+   * Two draws of the ghost's faces and one of its edges.
+   */
+  private drawAnalysisGhost(ghost: ViewBuffers, drawOpaque: () => void, drawFaint: () => void, lines: LineFrame): void {
+    const gl = this.gl;
+    gl.depthFunc(gl.GREATER);
+    drawFaint();
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(true);
+    drawOpaque();
+    gl.depthMask(false);
+    this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
   }
 
   /**

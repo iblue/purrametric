@@ -12,6 +12,7 @@ import {
 } from '../scene/face-corners';
 import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
 import { check } from '../bug';
+import { CORNER_VALUES } from '../scene/corner-values';
 import { createVertexArray } from './gl/resources';
 import {
   ATTRIBUTE_NORMAL,
@@ -21,6 +22,7 @@ import {
   ATTRIBUTE_SIDE_1,
   ATTRIBUTE_SIDE_2,
   ATTRIBUTE_SLOT,
+  ATTRIBUTE_VALUES,
   SLOT_TEXTURE_WIDTH,
 } from './shaders/common';
 
@@ -64,7 +66,8 @@ export type VertexLayout = 'corners' | 'slotVertices';
  * records lie in the buffer.
  */
 abstract class RecordBuffer {
-  private readonly buffer: WebGLBuffer;
+  /** The buffer, which other vertex arrays may read alongside their own (see `CornerValueBuffer`). */
+  readonly buffer: WebGLBuffer;
   /** The vertex array, bound for drawing. */
   protected readonly vertexArray: WebGLVertexArrayObject;
   private records = 0;
@@ -108,8 +111,8 @@ export class VertexBuffer extends RecordBuffer {
   constructor(gl: WebGL2RenderingContext, layout: VertexLayout) {
     super(gl, (buffer) =>
       layout === 'corners'
-        ? createVertexArray(gl, buffer, CORNER_STRIDE, CORNER_ATTRIBUTES)
-        : createVertexArray(gl, buffer, SLOT_VERTEX_STRIDE, SLOT_VERTEX_ATTRIBUTES),
+        ? createVertexArray(gl, [{ buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES }])
+        : createVertexArray(gl, [{ buffer, stride: SLOT_VERTEX_STRIDE, attributes: SLOT_VERTEX_ATTRIBUTES }]),
     );
   }
 
@@ -134,7 +137,9 @@ export class VertexBuffer extends RecordBuffer {
  */
 export class SegmentBuffer extends RecordBuffer {
   constructor(gl: WebGL2RenderingContext) {
-    super(gl, (buffer) => createVertexArray(gl, buffer, SEGMENT_STRIDE, SEGMENT_ATTRIBUTES, true));
+    super(gl, (buffer) =>
+      createVertexArray(gl, [{ buffer, stride: SEGMENT_STRIDE, attributes: SEGMENT_ATTRIBUTES, perInstance: true }]),
+    );
   }
 
   /** Draws all segments with the bound program, the line program. */
@@ -146,6 +151,68 @@ export class SegmentBuffer extends RecordBuffer {
     gl.bindVertexArray(this.vertexArray);
     gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, SEGMENT_QUAD_CORNERS, this.count);
     gl.bindVertexArray(null);
+  }
+}
+
+/**
+ * Values of a face analysis per corner record of a view's faces (see `expandCornerValues`), drawn with the corner
+ * records through a vertex array of both buffers. Invariant: `count` corners lie in the buffer; they are those of the corner
+ * buffer they were expanded for.
+ */
+export class CornerValueBuffer {
+  private readonly buffer: WebGLBuffer;
+  private readonly vertexArray: WebGLVertexArrayObject;
+  private corners = 0;
+
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    faces: VertexBuffer,
+  ) {
+    this.buffer = gl.createBuffer();
+    this.vertexArray = createVertexArray(gl, [
+      { buffer: faces.buffer, stride: CORNER_STRIDE, attributes: CORNER_ATTRIBUTES },
+      {
+        buffer: this.buffer,
+        stride: CORNER_VALUES,
+        attributes: [{ location: ATTRIBUTE_VALUES, size: CORNER_VALUES, offset: 0 }],
+      },
+    ]);
+  }
+
+  /** The number of corners. */
+  get count(): number {
+    return this.corners;
+  }
+
+  /**
+   * Replaces the values with those of `count` corners.
+   *
+   * # Cost
+   * One upload of 12 bytes per corner.
+   */
+  upload(values: Float32Array<ArrayBuffer>, count: number): void {
+    check(values.length === count * CORNER_VALUES, 'corner values of the wrong length');
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, values, gl.STATIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, null);
+    this.corners = count;
+  }
+
+  /** Draws the corners as triangles with their values, with the bound program. */
+  draw(): void {
+    if (this.corners === 0) {
+      return;
+    }
+    this.gl.bindVertexArray(this.vertexArray);
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, this.corners);
+    this.gl.bindVertexArray(null);
+  }
+
+  /** Releases the buffer and the vertex array. */
+  dispose(): void {
+    this.gl.deleteVertexArray(this.vertexArray);
+    this.gl.deleteBuffer(this.buffer);
   }
 }
 

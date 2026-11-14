@@ -31,5 +31,6 @@ export function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
     marks: null,
     looks: new LookTable([]),
     section: null,
+    analysis: null,
   };
 }

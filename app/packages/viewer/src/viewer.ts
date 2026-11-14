@@ -6,6 +6,7 @@ import type { BasePlaneView, FrameView, ModelViews, NameId, Revived, ViewKind } 
 import type {
   AnalysisMarks,
   AxisLabels,
+  FaceAnalysis,
   BasePlaneLabels,
   CameraState,
   CreateViewer,
@@ -47,6 +48,8 @@ import { Navigation } from './navigation';
 import { overlayContext, paintOverlay, type PlaneLabel, projectForOverlay } from './overlay';
 import { occluded, pick } from './pick/picking';
 import { normalizedSection } from './scene/section';
+import { normalizedAnalysis } from './render/face-analysis';
+import { expandCornerValues } from './scene/corner-values';
 import { createContext, ViewerUnavailableError } from './render/gl/context';
 import { DebugBuffers } from './render/debug-buffers';
 import { MarkBuffers } from './render/mark-buffers';
@@ -82,6 +85,8 @@ interface Uploaded {
   rows: Uint16Array | null;
   /** The sides of the triangles last uploaded, or none before any. */
   sides: TriangleSides | null;
+  /** The values of a face analysis per point last uploaded (expanded for `geometry`), or none. */
+  values: ReadonlyMap<NameId, Float32Array> | null;
 }
 
 /** The size of a drawing buffer in device pixels. */
@@ -157,6 +162,8 @@ class ViewerImpl implements Viewer {
   private displayStyle: DisplayStyle = 'shadedWithEdges';
   /** The section the model is cut by, with a unit normal, or none. */
   private section: Section | null = null;
+  /** The analysis the faces are coloured by, normalized, or none. */
+  private analysis: FaceAnalysis | null = null;
   private axisLabels: AxisLabels | null = null;
   private basePlaneLabels: BasePlaneLabels | null = null;
   private pose: CameraPose = INITIAL_POSE;
@@ -278,6 +285,11 @@ class ViewerImpl implements Viewer {
 
   setErrorMarker(position: Vec3 | null): void {
     this.errorMarker = position;
+    this.requestRender();
+  }
+
+  setFaceAnalysis(analysis: FaceAnalysis | null): void {
+    this.analysis = analysis === null ? null : normalizedAnalysis(analysis);
     this.requestRender();
   }
 
@@ -572,7 +584,7 @@ class ViewerImpl implements Viewer {
     if (entry === undefined) {
       entry = {
         buffers: new ViewBuffers(this.gl),
-        uploaded: { geometry: null, emphasis: null, looks: null, rows: null, sides: null },
+        uploaded: { geometry: null, emphasis: null, looks: null, rows: null, sides: null, values: null },
       };
       this.buffers.set(key, entry);
     }
@@ -591,6 +603,12 @@ class ViewerImpl implements Viewer {
     }
     uploaded.rows = rows;
     uploaded.looks = looks;
+    // The values of a curvature map, expanded for the corners of the geometry.
+    const values = this.analysis?.kind === 'curvature' ? this.analysis.values : null;
+    if (values !== null && (uploaded.values !== values || uploaded.geometry !== geometry)) {
+      buffers.uploadValues(expandCornerValues(geometry, values), geometry.cornerCount);
+      uploaded.values = values;
+    }
     if (sides !== null && uploaded.sides !== sides) {
       buffers.uploadTriangleSides(sides);
       uploaded.sides = sides;
@@ -685,6 +703,7 @@ class ViewerImpl implements Viewer {
       marks: this.prepareMarks(),
       looks: this.scene.lookTable(),
       section: this.section,
+      analysis: this.analysis,
     });
     // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
     if (this.renderer.pending) {

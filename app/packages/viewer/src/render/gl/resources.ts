@@ -75,33 +75,46 @@ export function bindTexture(gl: WebGL2RenderingContext, unit: number, target: GL
   gl.bindTexture(target, texture);
 }
 
+/** An attribute of a vertex array: its location, component count and offset in floats within a record. */
+export interface VertexAttribute {
+  readonly location: number;
+  readonly size: number;
+  readonly offset: number;
+}
+
 /**
- * A vertex array over one interleaved float buffer: for each attribute its location, component count and offset in
- * floats within a record of `stride` floats. With `perInstance` a record is read once per instance instead of once
- * per vertex.
+ * An interleaved float buffer of a vertex array: records of `stride` floats with their attributes, read once per
+ * vertex, or once per instance with `perInstance`.
  */
+export interface VertexBinding {
+  readonly buffer: WebGLBuffer;
+  readonly stride: number;
+  readonly attributes: readonly VertexAttribute[];
+  readonly perInstance?: boolean;
+}
+
+/** A vertex array over interleaved float buffers, each with the attributes it holds. */
 export function createVertexArray(
   gl: WebGL2RenderingContext,
-  buffer: WebGLBuffer,
-  stride: number,
-  attributes: readonly { readonly location: number; readonly size: number; readonly offset: number }[],
-  perInstance = false,
+  bindings: readonly VertexBinding[],
 ): WebGLVertexArrayObject {
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-  for (const { location, size, offset } of attributes) {
-    gl.enableVertexAttribArray(location);
-    gl.vertexAttribPointer(
-      location,
-      size,
-      gl.FLOAT,
-      false,
-      stride * Float32Array.BYTES_PER_ELEMENT,
-      offset * Float32Array.BYTES_PER_ELEMENT,
-    );
-    if (perInstance) {
-      gl.vertexAttribDivisor(location, 1);
+  for (const { buffer, stride, attributes, perInstance } of bindings) {
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    for (const { location, size, offset } of attributes) {
+      gl.enableVertexAttribArray(location);
+      gl.vertexAttribPointer(
+        location,
+        size,
+        gl.FLOAT,
+        false,
+        stride * Float32Array.BYTES_PER_ELEMENT,
+        offset * Float32Array.BYTES_PER_ELEMENT,
+      );
+      if (perInstance === true) {
+        gl.vertexAttribDivisor(location, 1);
+      }
     }
   }
   gl.bindVertexArray(null);

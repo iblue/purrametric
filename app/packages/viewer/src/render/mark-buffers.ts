@@ -11,8 +11,8 @@ export interface MarkLayerBuffers {
 }
 
 /**
- * The marks on the GPU. Invariant: the layers hold the marks last uploaded, one per style; the state of slot 0, the only
- * slot, is no emphasis.
+ * The marks on the GPU. Invariant: the layers hold the marks last uploaded, one per style; the state of slot 0, the
+ * only slot, is no emphasis.
  */
 export class MarkBuffers {
   private current: readonly MarkLayerBuffers[] = [];

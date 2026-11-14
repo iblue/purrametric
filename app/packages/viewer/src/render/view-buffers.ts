@@ -7,7 +7,7 @@ import type { PlaneOwner, PlaneShape } from '../scene/plane-shapes';
 import { planeCorners } from '../scene/plane-shapes';
 import type { TriangleSides, ViewGeometry } from '../scene/view-geometry';
 import { SEGMENT_VERTICES, SLOT_STATE_COMPONENTS, SLOT_VERTEX_SLOT, SLOT_VERTEX_STRIDE } from '../scene/view-geometry';
-import { FloatTableTexture, SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
+import { CornerValueBuffer, FloatTableTexture, SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
 import { THREAD_RECORD_TEXELS } from './shaders/common';
 
 /**
@@ -23,9 +23,12 @@ export class ViewBuffers {
   readonly curves: SegmentBuffer;
   readonly states: SlotStateTexture;
   readonly threads: FloatTableTexture;
+  /** The values of a face analysis per corner of `faces`, those last uploaded with `uploadValues`. */
+  readonly values: CornerValueBuffer;
 
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
+    this.values = new CornerValueBuffer(gl, this.faces);
     this.threads = new FloatTableTexture(gl, THREAD_RECORD_TEXELS);
     this.edges = new SegmentBuffer(gl);
     this.triangleSides = new SegmentBuffer(gl);
@@ -60,6 +63,16 @@ export class ViewBuffers {
     this.triangleSides.upload(sides.segments, sides.count);
   }
 
+  /**
+   * Replaces the values of a face analysis per corner (see `expandCornerValues`) of the uploaded geometry.
+   *
+   * # Cost
+   * One upload of 12 bytes per corner.
+   */
+  uploadValues(values: Float32Array<ArrayBuffer>, corners: number): void {
+    this.values.upload(values, corners);
+  }
+
   /** Replaces the slot states of the uploaded geometry; see [`ViewBuffers.upload`]. */
   writeStates(geometry: ViewGeometry, codeOf: (name: NameId) => number, rows: Uint16Array): void {
     this.states.write(geometry.slots.count, (target) => {
@@ -76,6 +89,7 @@ export class ViewBuffers {
     this.curves.dispose();
     this.states.dispose();
     this.threads.dispose();
+    this.values.dispose();
   }
 }
 
