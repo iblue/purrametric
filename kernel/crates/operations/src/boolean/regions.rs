@@ -33,9 +33,10 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, EdgeId, FaceId, LaneRef, World};
 
+use crate::arrangement::table::Table;
+use crate::arrangement::{face_names, inconsistent, names_at};
 use crate::boolean::stamp::Stamped;
-use crate::boolean::table::Table;
-use crate::boolean::{BooleanError, Operands, face_names, inconsistent, names_at};
+use crate::boolean::{BooleanError, Operands};
 
 /// The class of a region relative to the other operand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

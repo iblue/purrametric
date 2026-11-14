@@ -64,10 +64,11 @@ use pm_numerics::{
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneRef, ShellId, VertexId, World};
 
+use crate::arrangement::inconsistent;
+use crate::arrangement::table::Table;
 use crate::boolean::regions::{Class, Classes};
 use crate::boolean::stamp::{EdgePair, Stamped};
-use crate::boolean::table::Table;
-use crate::boolean::{BoolOp, BooleanError, Operands, inconsistent};
+use crate::boolean::{BoolOp, BooleanError, Operands};
 use crate::imprint::align_loops;
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.

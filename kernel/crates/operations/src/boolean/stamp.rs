@@ -11,8 +11,9 @@ use pm_numerics::compare_exact;
 use pm_topology::{EdgeId, FaceId, VertexId, World};
 
 use crate::OperationsWorld;
-use crate::boolean::table::{Carrier, SectionPartner, Table};
-use crate::boolean::{BooleanError, Operands, face_names, inconsistent, names_at};
+use crate::arrangement::table::{Carrier, SectionPartner, Table};
+use crate::arrangement::{face_names, inconsistent, names_at};
+use crate::boolean::{BooleanError, Operands};
 use crate::imprint::{EdgeSplit, ImprintEdge, NoRing, try_imprint_face};
 
 /// An edge of the target and its counterpart in the tool: the same cut piece, or an edge and the section on it.
@@ -92,7 +93,13 @@ pub(crate) fn stamp(world: &mut World, ops: &Operands, table: &Table) -> Result<
     let pieces = split(world, table, &group_vertex)?;
     let mut stamped = Stamped {
         pairs: Vec::new(),
-        root: ops.faces.iter().flatten().map(|&f| (f, f)).collect(),
+        root: ops
+            .participants
+            .list
+            .iter()
+            .flat_map(|p| &p.faces)
+            .map(|&f| (f, f))
+            .collect(),
         group_vertex,
         lonely: BTreeSet::new(),
     };

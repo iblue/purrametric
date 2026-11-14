@@ -1,0 +1,274 @@
+//! The arrangement: participants, selections of faces of one world, meet each other. It finds all their incidences
+//! once. What becomes of them, it does not decide: that is the selection of the operation on top of it, the boolean's
+//! classes and its table of operations.
+//!
+//! | Phase | What | Module |
+//! |---|---|---|
+//! | 1 Candidates | pairs of vertices, edges and faces of two participants whose boxes meet | `table` |
+//! | 2 Events | vertex–vertex to edge–face: points and sections of edges lying on another participant | `table` |
+//! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
+//! | 4 Groups | all points once into groups, with position and tolerance | `table` |
+//!
+//! Every answer belongs to exactly one pair of objects of two participants, so the participants enter the phases only
+//! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings).
+//!
+//! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
+//! no operation.
+
+pub(crate) mod table;
+
+use pm_errors::{Bug, BugKind};
+use pm_geometric_algorithms::IntersectionError;
+use pm_naming::Name;
+use pm_numerics::Vec3;
+use pm_topology::{EdgeId, FaceId, VertexId, World};
+use pm_trace::Module;
+
+/// The index of a participant in its [`Participants`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) struct ParticipantId(pub(crate) usize);
+
+/// A selection of faces of the world that takes part in an arrangement, with the edges and vertices of those faces.
+///
+/// Invariant: `faces`, `edges` and `vertices` ascend without repetition, and `edges` and `vertices` are exactly those
+/// of the faces. Established by [`Participants::new`].
+#[derive(Clone, Debug)]
+pub(crate) struct Participant {
+    pub(crate) faces: Vec<FaceId>,
+    pub(crate) edges: Vec<EdgeId>,
+    pub(crate) vertices: Vec<VertexId>,
+}
+
+/// The participants of one arrangement, indexed by [`ParticipantId`].
+///
+/// Invariant: there are at least two; no face, edge or vertex belongs to two of them. Established by
+/// [`Participants::new`], which asserts it.
+#[derive(Clone, Debug)]
+pub(crate) struct Participants {
+    pub(crate) list: Vec<Participant>,
+}
+
+impl Participants {
+    /// The participants made of the faces `faces`, one list per participant, in that order, each with the edges and
+    /// vertices of its faces.
+    ///
+    /// # Preconditions
+    /// At least two lists; every face is live; faces of different lists share no edge and no vertex (e.g. they belong
+    /// to different bodies). Asserted but for liveness.
+    ///
+    /// # Cost
+    /// O(F log F) to sort the faces, edges and vertices of each participant, one pass over the edges and vertices of
+    /// the faces, and one merge per two participants to assert that they are disjoint.
+    pub(crate) fn new(world: &World, faces: Vec<Vec<FaceId>>) -> Participants {
+        assert!(
+            faces.len() >= 2,
+            "an arrangement has at least two participants, got {}",
+            faces.len()
+        );
+        let list: Vec<Participant> = faces
+            .into_iter()
+            .map(|mut faces| {
+                faces.sort_unstable();
+                faces.dedup();
+                let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
+                edges.sort_unstable();
+                vertices.sort_unstable();
+                Participant { faces, edges, vertices }
+            })
+            .collect();
+        for (i, a) in list.iter().enumerate() {
+            for b in &list[i + 1..] {
+                assert!(
+                    disjoint(&a.faces, &b.faces) && disjoint(&a.edges, &b.edges) && disjoint(&a.vertices, &b.vertices),
+                    "the participants of an arrangement share no face, edge or vertex"
+                );
+            }
+        }
+        Participants { list }
+    }
+
+    /// The participant of a face, empty for a face of none.
+    ///
+    /// # Cost
+    /// A binary search per participant.
+    pub(crate) fn of_face(&self, face: FaceId) -> Option<ParticipantId> {
+        self.find(|p| p.faces.binary_search(&face).is_ok())
+    }
+
+    /// The participant of an edge, empty for an edge of none.
+    ///
+    /// # Cost
+    /// A binary search per participant.
+    pub(crate) fn of_edge(&self, edge: EdgeId) -> Option<ParticipantId> {
+        self.find(|p| p.edges.binary_search(&edge).is_ok())
+    }
+
+    /// The participant of a vertex, empty for a vertex of none.
+    ///
+    /// # Cost
+    /// A binary search per participant.
+    pub(crate) fn of_vertex(&self, vertex: VertexId) -> Option<ParticipantId> {
+        self.find(|p| p.vertices.binary_search(&vertex).is_ok())
+    }
+
+    /// The first participant for which `holds` is true.
+    fn find(&self, holds: impl Fn(&Participant) -> bool) -> Option<ParticipantId> {
+        self.list.iter().position(holds).map(ParticipantId)
+    }
+}
+
+impl std::ops::Index<ParticipantId> for Participants {
+    type Output = Participant;
+
+    fn index(&self, id: ParticipantId) -> &Participant {
+        &self.list[id.0]
+    }
+}
+
+/// True if the ascending lists `a` and `b` have no element in common.
+///
+/// # Cost
+/// O(|a| + |b|), no allocation.
+fn disjoint<T: Ord>(a: &[T], b: &[T]) -> bool {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].cmp(&b[j]) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => return false,
+        }
+    }
+    true
+}
+
+/// A pair of objects of two participants of an arrangement whose boxes, each grown by its tolerance, meet. Ordered by
+/// kind in the order of the dimensions and then by IDs. Of two objects of the same kind the one of the participant
+/// with the smaller index comes first; in a boolean, the target's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CandidatePair {
+    /// A vertex of one participant and one of another, the first participant's first (in a boolean, the target's).
+    VertexVertex(VertexId, VertexId),
+    /// A vertex of one participant and an edge of another.
+    VertexEdge(VertexId, EdgeId),
+    /// An edge of one participant and one of another, the first participant's first (in a boolean, the target's).
+    EdgeEdge(EdgeId, EdgeId),
+    /// A vertex of one participant and a face of another.
+    VertexFace(VertexId, FaceId),
+    /// An edge of one participant and a face of another.
+    EdgeFace(EdgeId, FaceId),
+    /// A face of one participant and one of another, the first participant's first (in a boolean, the target's).
+    FaceFace(FaceId, FaceId),
+}
+
+/// Why an arrangement failed. All are failures, not bugs: they depend on the model. The operation on top of it maps
+/// them onto its own errors.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ArrangementError {
+    /// The question of a pair failed: it does not converge, two surfaces lie on each other without edges at the rim,
+    /// they touch along an unknown curve, or the pair needs a curve the geometry does not have yet.
+    IntersectionFailed(CandidatePair, IntersectionError),
+    /// A group of points at this position would need this tolerance, above `MAX_LOCAL_TOL`.
+    ToleranceExceeded(Vec3, f64),
+    /// Two vertices of the same participant fall into one group: a detail below the minimum size.
+    BelowMinimumSize(VertexId, VertexId),
+}
+
+/// Raises [`BugKind::Inconsistent`] from the arrangement or an operation on it: two of its answers about the `objects`
+/// contradict each other.
+#[cold]
+#[track_caller]
+pub(crate) fn inconsistent(objects: Vec<Name>, detail: String) -> ! {
+    Bug::raise(BugKind::Inconsistent, Module::Operations, objects, detail)
+}
+
+/// The names of `faces`, e.g. the objects of a bug; faces always have one.
+pub(crate) fn face_names(world: &World, faces: impl IntoIterator<Item = FaceId>) -> Vec<Name> {
+    faces.into_iter().map(|f| world.face(f).name().clone()).collect()
+}
+
+/// The names of the faces at `edge`, e.g. the objects of a bug about an edge, which may have no name yet.
+pub(crate) fn names_at(world: &World, edge: EdgeId) -> Vec<Name> {
+    face_names(world, world.edge(edge).faces().map(|f| f.id()))
+}
+
+#[cfg(test)]
+mod tests {
+    use pm_topology::BodyId;
+
+    use super::*;
+    use crate::boolean_tests::block;
+
+    /// Two blocks apart and the participants made of their faces.
+    fn two_blocks() -> (World, [BodyId; 2], Participants) {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let b = block(&mut world, 2, Vec3::new(3.0, 0.0, 0.0), Vec3::new(4.0, 1.0, 1.0));
+        let participants = Participants::new(&world, world.faces_of_bodies(&[a, b]));
+        (world, [a, b], participants)
+    }
+
+    #[test]
+    fn a_participant_holds_the_faces_edges_and_vertices_of_its_body() {
+        let (world, bodies, participants) = two_blocks();
+        assert_eq!(participants.list.len(), 2);
+        for (k, &body) in bodies.iter().enumerate() {
+            let mut faces: Vec<FaceId> = world.faces_of_bodies(&[body]).remove(0);
+            faces.sort_unstable();
+            let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
+            edges.sort_unstable();
+            vertices.sort_unstable();
+            let p = &participants[ParticipantId(k)];
+            assert_eq!((p.faces.len(), p.edges.len(), p.vertices.len()), (6, 12, 8), "a block");
+            assert_eq!((&p.faces, &p.edges, &p.vertices), (&faces, &edges, &vertices));
+            let id = Some(ParticipantId(k));
+            assert!(faces.iter().all(|&f| participants.of_face(f) == id));
+            assert!(edges.iter().all(|&e| participants.of_edge(e) == id));
+            assert!(vertices.iter().all(|&v| participants.of_vertex(v) == id));
+        }
+    }
+
+    #[test]
+    fn an_object_of_no_participant_has_none() {
+        let (mut world, _, participants) = two_blocks();
+        let c = block(&mut world, 3, Vec3::new(6.0, 0.0, 0.0), Vec3::new(7.0, 1.0, 1.0));
+        let faces = world.faces_of_bodies(&[c]).remove(0);
+        let (edges, vertices) = world.edges_and_vertices(&faces);
+        assert!(faces.iter().all(|&f| participants.of_face(f).is_none()));
+        assert!(edges.iter().all(|&e| participants.of_edge(e).is_none()));
+        assert!(vertices.iter().all(|&v| participants.of_vertex(v).is_none()));
+    }
+
+    #[test]
+    #[should_panic(expected = "share no face, edge or vertex")]
+    fn participants_that_share_a_face_are_a_bug() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let faces = world.faces_of_bodies(&[a]).remove(0);
+        Participants::new(&world, vec![faces.clone(), faces[..1].to_vec()]);
+    }
+
+    #[test]
+    #[should_panic(expected = "share no face, edge or vertex")]
+    fn participants_whose_faces_share_an_edge_are_a_bug() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let faces = world.faces_of_bodies(&[a]).remove(0);
+        Participants::new(&world, vec![faces[..1].to_vec(), faces[1..].to_vec()]);
+    }
+
+    #[test]
+    #[should_panic(expected = "at least two participants")]
+    fn a_single_participant_is_a_bug() {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        Participants::new(&world, world.faces_of_bodies(&[a]));
+    }
+
+    #[test]
+    fn ascending_lists_are_disjoint_without_a_common_element() {
+        assert!(disjoint(&[1, 3, 5], &[2, 4, 6]));
+        assert!(disjoint::<u32>(&[], &[1]));
+        assert!(!disjoint(&[1, 3, 5], &[0, 5]));
+        assert!(!disjoint(&[2], &[2]));
+    }
+}

@@ -20,6 +20,7 @@
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod align;
+mod arrangement;
 mod blend;
 mod boolean;
 mod import;
@@ -31,11 +32,12 @@ mod profile;
 mod sheet;
 mod sweep;
 
+pub use arrangement::CandidatePair;
 pub use blend::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
     CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, SewPartner,
 };
-pub use boolean::{BoolOp, BooleanError, BooleanResult, CandidatePair};
+pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};

@@ -3,10 +3,10 @@
 //!
 //! | Phase | What | Module |
 //! |---|---|---|
-//! | 1 Candidates | pairs of vertices, edges and faces of both operands whose boxes meet | `table` |
-//! | 2 Events | vertex–vertex to edge–face: points and sections of edges lying on the other operand | `table` |
-//! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
-//! | 4 Groups | all points once into groups, with position and tolerance | `table` |
+//! | 1 Candidates | pairs of vertices, edges and faces of both operands whose boxes meet | `arrangement::table` |
+//! | 2 Events | vertex–vertex to edge–face: points and sections of edges on the other operand | `arrangement::table` |
+//! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `arrangement::table` |
+//! | 4 Groups | all points once into groups, with position and tolerance | `arrangement::table` |
 //! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
 //! | 7 Assembling | the pieces chosen by the operation, joined along the cut edges into shells, bodies | `assemble` |
@@ -18,6 +18,10 @@
 //! of them. **Failing instead of compressing**: a detail of an operand below its tolerance (two of its vertices in one
 //! group) fails the boolean instead of changing the operand. **Existing geometry stays where it is**: a group with a
 //! vertex keeps its point, and its tolerance grows.
+//!
+//! Phases 1 to 4 are the arrangement of the operands (module `arrangement`), which knows no operation: the faces of
+//! the target are its participant 0, those of the tools its participant 1, and its errors become those of the
+//! boolean with the same codes. The selection (phases 6 and 7 but the joining) is the boolean's.
 //!
 //! All results of phases 1 to 4 lie in one table. The phases that the documentation runs in parallel per pair run one
 //! after the other here, in the fixed order of the pairs; the result is the same, and the parallel form joins when a
@@ -39,7 +43,6 @@
 mod assemble;
 mod regions;
 mod stamp;
-mod table;
 
 use regions::Classes;
 use stamp::Stamped;
@@ -54,12 +57,14 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment3, FaceIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometry::{Curve, CurveEval};
-use pm_naming::Name;
 use pm_numerics::{Box3, BoxTree, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec3, compare_exact, exceeds_local_tolerance};
 use pm_oriented_geometry::faces_space_box;
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
+
+use crate::arrangement::table::Table;
+use crate::arrangement::{ArrangementError, CandidatePair, Participants, inconsistent};
 
 /// The operation of a boolean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -87,24 +92,6 @@ pub struct BooleanResult {
     ///
     /// Addition: the boolean does not merge (see the module), so it tells the feature where to look.
     pub edges: Vec<EdgeId>,
-}
-
-/// A pair of objects of both operands whose boxes, each grown by its tolerance, meet. Ordered by kind in the order of
-/// the dimensions and then by IDs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CandidatePair {
-    /// A vertex of the target and one of the tool.
-    VertexVertex(VertexId, VertexId),
-    /// A vertex of one operand and an edge of the other.
-    VertexEdge(VertexId, EdgeId),
-    /// An edge of the target and one of the tool.
-    EdgeEdge(EdgeId, EdgeId),
-    /// A vertex of one operand and a face of the other.
-    VertexFace(VertexId, FaceId),
-    /// An edge of one operand and a face of the other.
-    EdgeFace(EdgeId, FaceId),
-    /// A face of the target and one of the tool.
-    FaceFace(FaceId, FaceId),
 }
 
 /// Why a boolean failed. All are failures, not bugs: they depend on the model.
@@ -139,23 +126,32 @@ pub enum BooleanError {
     Unresolved(FaceId),
 }
 
+impl From<ArrangementError> for BooleanError {
+    /// The error of the boolean for a failure of its arrangement, each with the code it names.
+    fn from(error: ArrangementError) -> BooleanError {
+        match error {
+            ArrangementError::IntersectionFailed(pair, e) => BooleanError::IntersectionFailed(pair, e),
+            ArrangementError::ToleranceExceeded(p, tol) => BooleanError::ToleranceExceeded(p, tol),
+            ArrangementError::BelowMinimumSize(a, b) => BooleanError::BelowMinimumSize(a, b),
+        }
+    }
+}
+
 /// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and the
-/// tools of a batch ([`batches`]), with their objects. The tools of a batch form one side, the tool side; a batch of
-/// several tools has no sheet.
+/// tools of a batch ([`batches`]), and the participants of the arrangement made of their faces: 0 the target, 1
+/// the tools. The tools of a batch form one side, the tool side; a batch of several tools has no sheet.
 ///
-/// Invariant: `faces`, `edges` and `vertices` are sorted per side (0 the target, 1 the tools); `bodies` holds the
-/// `targets` bodies of the target, then the tools; `origin` names for every face the index of its body in `bodies`.
-/// Established by [`Operands::new`].
+/// Invariant: `bodies` holds the `targets` bodies of the target, then the tools; `origin` names for every face the
+/// index of its body in `bodies`; `participants` holds exactly the faces of the target and of the tools, in this
+/// order. Established by [`Operands::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
     pub(crate) bodies: Vec<BodyId>,
     /// The number of bodies of the target at the front of `bodies`.
     pub(crate) targets: usize,
-    /// Per side whether its bodies are sheets.
+    /// Per side (0 the target, 1 the tools) whether its bodies are sheets.
     pub(crate) sheets: [bool; 2],
-    pub(crate) faces: [Vec<FaceId>; 2],
-    pub(crate) edges: [Vec<EdgeId>; 2],
-    pub(crate) vertices: [Vec<VertexId>; 2],
+    pub(crate) participants: Participants,
     pub(crate) origin: BTreeMap<FaceId, usize>,
 }
 
@@ -167,23 +163,13 @@ impl Operands {
     fn new(world: &World, target: &[BodyId], tools: &[BodyId]) -> Operands {
         let bodies: Vec<BodyId> = target.iter().chain(tools).copied().collect();
         let mut origin = BTreeMap::new();
-        let mut faces: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
+        let mut faces: Vec<Vec<FaceId>> = vec![Vec::new(), Vec::new()];
         for (i, of_body) in world.faces_of_bodies(&bodies).into_iter().enumerate() {
             let side = usize::from(i >= target.len());
             for f in of_body {
                 origin.insert(f, i);
                 faces[side].push(f);
             }
-        }
-        let mut edges: [Vec<EdgeId>; 2] = [Vec::new(), Vec::new()];
-        let mut vertices: [Vec<VertexId>; 2] = [Vec::new(), Vec::new()];
-        for side in 0..2 {
-            faces[side].sort_unstable();
-            let (mut e, mut v) = world.edges_and_vertices(&faces[side]);
-            e.sort_unstable();
-            v.sort_unstable();
-            edges[side] = e;
-            vertices[side] = v;
         }
         let sheet = |b: BodyId| world.body(b).kind() == BodyKind::Sheet;
         assert!(
@@ -194,9 +180,7 @@ impl Operands {
             sheets: [sheet(bodies[0]), sheet(tools[0])],
             targets: target.len(),
             bodies,
-            faces,
-            edges,
-            vertices,
+            participants: Participants::new(world, faces),
             origin,
         }
     }
@@ -213,17 +197,12 @@ impl Operands {
 
     /// The side (0 the target, 1 the tool) of a face of the operands, empty for another face.
     pub(crate) fn side_of_face(&self, face: FaceId) -> Option<usize> {
-        (0..2).find(|&s| self.faces[s].binary_search(&face).is_ok())
+        self.participants.of_face(face).map(|p| p.0)
     }
 
     /// The side of an edge of the operands.
     pub(crate) fn side_of_edge(&self, edge: EdgeId) -> Option<usize> {
-        (0..2).find(|&s| self.edges[s].binary_search(&edge).is_ok())
-    }
-
-    /// The side of a vertex of the operands.
-    pub(crate) fn side_of_vertex(&self, vertex: VertexId) -> Option<usize> {
-        (0..2).find(|&s| self.vertices[s].binary_search(&vertex).is_ok())
+        self.participants.of_edge(edge).map(|p| p.0)
     }
 }
 
@@ -381,9 +360,9 @@ fn step(
     }
     let (operands, table) = loop {
         let operands = Operands::new(world, bodies, round.tools);
-        match table::Table::build(world, &operands) {
+        match Table::build(world, &operands.participants) {
             Ok(table) => break (operands, table),
-            Err(BooleanError::BelowMinimumSize(a, b)) if op == BoolOp::Unite => {
+            Err(ArrangementError::BelowMinimumSize(a, b)) if op == BoolOp::Unite => {
                 let (of_a, of_b) = (assemble::body_of_vertex(world, a), assemble::body_of_vertex(world, b));
                 // The target keeps its body and its name, so the other of the two goes.
                 let other = if of_b == Some(progress.target) { of_a } else { of_b };
@@ -395,7 +374,7 @@ fn step(
                     None => return Err(BooleanError::BelowMinimumSize(a, b)),
                 }
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         }
     };
     let stamped = stamp::stamp(world, &operands, &table)?;
@@ -557,23 +536,6 @@ fn rim_inside(world: &World, target: &[BodyId], tool: BodyId) -> bool {
             .iter()
             .any(|(b, index)| world.body(*b).classify(p, Some(index)) == Containment3::Inside)
     })
-}
-
-/// Raises [`BugKind::Inconsistent`] from the boolean: two of its answers about the `objects` contradict each other.
-#[cold]
-#[track_caller]
-pub(crate) fn inconsistent(objects: Vec<Name>, detail: String) -> ! {
-    Bug::raise(BugKind::Inconsistent, Module::Operations, objects, detail)
-}
-
-/// The names of `faces`, e.g. the objects of a bug; faces always have one.
-pub(crate) fn face_names(world: &World, faces: impl IntoIterator<Item = FaceId>) -> Vec<Name> {
-    faces.into_iter().map(|f| world.face(f).name().clone()).collect()
-}
-
-/// The names of the faces at `edge`, e.g. the objects of a bug about an edge, which may have no name yet.
-pub(crate) fn names_at(world: &World, edge: EdgeId) -> Vec<Name> {
-    face_names(world, world.edge(edge).faces().map(|f| f.id()))
 }
 
 #[cfg(test)]
