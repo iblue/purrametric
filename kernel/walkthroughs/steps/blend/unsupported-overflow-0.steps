@@ -79,8 +79,6 @@ ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 1 branches
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=9 x cylinder r=9: a closed form applies, 4 branches
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 blend.C2 | 35 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(1)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(2), piece 0 x Piece(2), piece 0 x Piece(2), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 100 points

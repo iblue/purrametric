@@ -43,14 +43,6 @@ blend.B4 | edge over [3.000, 17.000], piece over [3.000, 17.000]; edge over [5.4
 blend.B2 | piece 0 side 0 on FaceId(17): []; piece 0 side 1 on FaceId(2): []; piece 1 side 0 on FaceId(2): []; piece 1 side 1 on FaceId(25): []; piece 2 side 0 on FaceId(19): []; piece 2 side 1 on FaceId(2): []; piece 3 side 0 on FaceId(2): []; piece 3 side 1 on FaceId(26): []; piece 4 side 0 on FaceId(21): []; piece 4 side 1 on FaceId(2): []; piece 5 side 0 on FaceId(2): []; piece 5 side 1 on FaceId(27): []; piece 6 side 0 on FaceId(22): []; piece 6 side 1 on FaceId(2): []; piece 7 side 0 on FaceId(2): []; piece 7 side 1 on FaceId(24): []
 blend.B6 | 8 pieces, 24 curves, 16 corners, supports [FaceId(2), FaceId(17), FaceId(19), FaceId(21), FaceId(22), FaceId(24), FaceId(25), FaceId(26), FaceId(27)]
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 24 curves became edges
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
-ssi.closed-form | plane x plane: a closed form applies, 0 branches
-ssi.assemble | 0 branches, points []
 blend.C2 | 0 cuts: ; 16 points
 blend.C3 | 16 points in 16 groups
 blend.C4 | 9 strips: [FaceId(2), FaceId(24), FaceId(25), FaceId(26), FaceId(27), FaceId(49), FaceId(50), FaceId(51), FaceId(52)]

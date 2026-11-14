@@ -1058,18 +1058,6 @@ ssi.region | a = cylinder r=3.5, b = torus R=18.5 r=3.5, way: the tubes: start p
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | cylinder r=3.5 x torus R=11 r=3.5: no closed form applies to this position
-ssi.region | a = cylinder r=3.5, b = torus R=11 r=3.5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.5707963267948966, y: -58.40417119233687 }, max: Vec2 { x: 1.570796326794897, y: -0.48903292090383754 } }
-ssi.clean | 3 start points, 2 after merging those within the tolerance
-num.newton | 2 unknowns, target 1.42e-9
-0: |r| = 7.323e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 7.324e-15, sin θ = 0.1425
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 9 nodes, step width 0.490 .. 2.255, ended by Boundary(-10.433128488098363, None)
-ssi.branch | branch 0: nurbs degree 5 with 30 points over [-10.4331, 0.0000], closed: false, seed 0.00000000000000732410687763558 from its start
-ssi.skip | start at [49.31275441187124, -11.322240284667513, 18.974873734152915] lies on a branch already traced
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | torus R=11.5 r=3.5 x torus R=11 r=3.5: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.no-closed-form | cylinder r=3.5 x torus R=26.5 r=3.5: no closed form applies to this position
@@ -1096,18 +1084,6 @@ ssi.region | a = cylinder r=3.5, b = torus R=18.5 r=3.5, way: the tubes: start p
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | cylinder r=3.5 x torus R=11 r=3.5: no closed form applies to this position
-ssi.region | a = cylinder r=3.5, b = torus R=11 r=3.5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.570796326794897, y: -58.404171192336925 }, max: Vec2 { x: 1.5707963267948966, y: -0.4890329209038624 } }
-ssi.clean | 3 start points, 2 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.86e-9
-0: |r| = 3.553e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.553e-15, sin θ = 0.9863
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.guide | behind: 7 nodes, step width 0.747 .. 2.203, ended by Boundary(-10.433130044978329, None)
-ssi.branch | branch 0: nurbs degree 5 with 24 points over [-10.4331, 0.0000], closed: false, seed 0.000000000000003552713678800501 from its start
-ssi.skip | start at [59.552694525674326, 10.860712782202437, 19.991060010942235] lies on a branch already traced
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.closed-form | torus R=26.5 r=3.5 x torus R=18.5 r=3.5: a closed form applies, 0 branches
 ssi.assemble | 0 branches, points []
 blend.C2 | 6 cuts: piece 0 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(3), piece 2 x Piece(3); 39 points

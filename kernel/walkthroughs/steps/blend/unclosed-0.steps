@@ -2321,20 +2321,6 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 102 points x blend along nurbs degree 5 with 105 points: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 102 points, b = blend along nurbs degree 5 with 105 points, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.0025431138081564, y: -1.5772090400972278 }, max: Vec2 { x: 1.8039246251650647, y: 1.5759591833839328 } }
-ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 102 points x blend along nurbs degree 5 with 105 points: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 102 points, b = blend along nurbs degree 5 with 105 points, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740494554, y: -1.6578347298371745 }, max: Vec2 { x: 9.232790812933755, y: 1.6430772136171947 } }
-ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 105 points x torus R=56.24752245378679 r=3: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 105 points, b = torus R=56.24752245378679 r=3, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.00148014252424897, y: -1.5772091080670032 }, max: Vec2 { x: 4.807947878783323, y: 1.5759587976434228 } }
 ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
