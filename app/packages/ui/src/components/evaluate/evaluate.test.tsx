@@ -22,9 +22,9 @@ describe('section view', () => {
   it('cuts along a base plane through the middle of the model, reverses, and stays on until switched off', async () => {
     const { viewer } = await openTool('Section view');
     // The test kernel knows only the right plane; the section starts on the front plane, which it cannot cut along.
-    expect(screen.getByLabelText<HTMLSelectElement>('Plane').value).toBe('Front');
+    expect(screen.getByRole('radio', { name: 'Front' }).getAttribute('aria-checked')).toBe('true');
     expect(viewer.section).toBeNull();
-    fireEvent.change(screen.getByLabelText('Plane'), { target: { value: 'Right' } });
+    fireEvent.click(screen.getByRole('radio', { name: 'Right' }));
     // The right plane's normal is x; the box of the model reaches from 0 to 10 along it.
     await waitFor(() => expect(viewer.section).toEqual({ normal: [1, 0, 0], offset: 5 }));
     fireEvent.click(screen.getByRole('button', { name: 'Keep the other side' }));
@@ -36,6 +36,10 @@ describe('section view', () => {
     const chip = screen.getByText('Section view', { selector: '.hud-chip' });
     fireEvent.click(within(chip).getByRole('button', { name: 'Switch off' }));
     await waitFor(() => expect(viewer.section).toBeNull());
+    // Switched on again, the section comes back where it was.
+    fireEvent.click(screen.getByRole('button', { name: 'Section view' }));
+    await waitFor(() => expect(viewer.section?.normal[0]).toBe(-1));
+    expect(viewer.section?.offset).toBe(-5);
   });
 });
 
@@ -48,7 +52,7 @@ describe('zebra stripes', () => {
     // Another analysis replaces it.
     fireEvent.click(screen.getByRole('button', { name: 'Draft analysis' }));
     await waitFor(() => expect(viewer.analysis).toMatchObject({ kind: 'draft', pull: [0, 0, 1] }));
-    fireEvent.click(screen.getByText('Switch off', { selector: 'button.pm-btn' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Show in the view' }));
     await waitFor(() => expect(viewer.analysis).toBeNull());
   });
 });
@@ -62,7 +66,7 @@ describe('draft analysis', () => {
     expect(transport.requestsOf('direction')).toEqual([
       { type: 'direction', view: 'Main', target: { type: 'object', object: 13 } },
     ]);
-    fireEvent.click(screen.getByRole('button', { name: 'X' }));
+    fireEvent.click(screen.getByRole('radio', { name: 'X' }));
     await waitFor(() => expect(viewer.analysis).toMatchObject({ pull: [1, 0, 0] }));
   });
 });
@@ -93,8 +97,8 @@ describe('measure', () => {
       expect(transport.requestsOf('measure').at(-1)).toEqual({ type: 'measure', view: 'Main', objects: [13, 15] }),
     );
     const pair = await screen.findByRole('table', { name: 'Between both' });
-    expect(pair.textContent).toContain('Minimum distance4 mm');
-    expect(pair.textContent).toContain('Centre distance2.5 mm');
+    expect(pair.textContent).toContain('Minimum distance4.000 mm');
+    expect(pair.textContent).toContain('Centre distance2.500 mm');
     await waitFor(() =>
       expect(viewer.marks?.lines[0]?.points).toEqual([
         [1, 2, 3],
@@ -129,18 +133,18 @@ describe('continuity', () => {
     );
     const table = await screen.findByRole('table', { name: 'Edges' });
     expect(within(table).getAllByRole('row')).toHaveLength(1 + CONTINUITY_EDGES.length);
-    expect(screen.getByText('Warning: 1 · Corner: 1')).toBeDefined();
+    expect(screen.getByText('Warning: 1')).toBeDefined();
+    expect(screen.getByText('Corner: 1')).toBeDefined();
     fireEvent.click(screen.getByRole('button', { name: 'Copy the table' }));
     expect(environment.copied[0]?.split('\n')).toHaveLength(1 + CONTINUITY_EDGES.length);
   });
 });
 
 describe('appearance', () => {
-  it('previews a look of the library on the part and applies it as one edit', async () => {
+  it('applies a look of the library to the part at once, as one edit', async () => {
     const { viewer, transport } = await openTool('Appearance');
+    fireEvent.click(screen.getByRole('tab', { name: 'Metal' }));
     fireEvent.click(screen.getByRole('button', { name: /Gold, matte/ }));
-    await waitFor(() => expect([...(viewer.lookPreview?.keys() ?? [])]).toEqual([13, 15]));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
     await waitFor(() =>
       expect(transport.requestsOf('edit').at(-1)?.edit).toMatchObject({
         type: 'setAppearance',
@@ -148,6 +152,20 @@ describe('appearance', () => {
         look: { material: 'goldMatte' },
       }),
     );
+    // The preview ends once the kernel stored the look.
     await waitFor(() => expect(viewer.lookPreview).toBeNull());
+  });
+
+  it('previews a setting while it changes and stores it once it rests', async () => {
+    const { viewer, transport } = await openTool('Appearance');
+    fireEvent.click(screen.getByRole('tab', { name: 'Metal' }));
+    fireEvent.click(screen.getByRole('button', { name: /Gold, matte/ }));
+    await waitFor(() => expect(transport.requestsOf('edit')).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText('Roughness (%)'), { target: { value: '40' } });
+    fireEvent.change(screen.getByLabelText('Roughness (%)'), { target: { value: '45' } });
+    expect(viewer.lookPreview?.get(13)?.roughness).toBeCloseTo(0.45);
+    expect(transport.requestsOf('edit')).toHaveLength(1);
+    await waitFor(() => expect(transport.requestsOf('edit')).toHaveLength(2));
+    expect(transport.requestsOf('edit').at(-1)?.edit).toMatchObject({ look: { roughness: 0.45 } });
   });
 });

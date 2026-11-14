@@ -4,18 +4,18 @@
 import type { CurvatureAtView, Revived } from '@purrametric/protocol';
 import { type EvaluationQuery } from '@purrametric/store';
 import { CURVATURE_FLAT_CSS, CURVATURE_RAMP_CSS, type CurvatureQuantity, type Viewer } from '@purrametric/viewer/api';
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
-import { CheckField, ChoiceField, MeasureField, UNIT_LABELS } from '../../features/fields';
+import { CheckField, ChoiceField, MeasureField, Section, UNIT_LABELS } from '../../features/fields';
 import type { ExpressionUnit } from '../../features/expression';
 import { displayValue } from '../../features/expression';
 import { formatMeasures, type MessageKey } from '../../i18n/i18n';
 import { CURVATURE_QUANTITIES, type CurvatureSettings, type FixedRange } from '../../evaluate/settings';
 import { curvatureRange } from '../../evaluate/use-evaluate-display';
 import { evaluatedView } from '../../evaluate/views';
-import { EvaluateFrame, ShownSwitch } from './EvaluateFrame';
+import { EvaluateFrame } from './EvaluateFrame';
 
 /** The unit each quantity is entered and shown in. */
 const QUANTITY_UNITS: Readonly<Record<CurvatureQuantity, ExpressionUnit>> = {
@@ -72,7 +72,14 @@ function useCurvatureUnderPointer(viewer: Viewer | null): Revived<CurvatureAtVie
     void app.actions.evaluate('curvatureAt', query);
   }, [app, query]);
   useEffect(() => () => void app.actions.evaluate('curvatureAt', null), [app]);
-  const value = query === null ? null : (answer?.value?.curvature ?? null);
+  // The last answer stays until the next is there, so that the cross and the values do not blink while the pointer
+  // moves over the faces; it goes when the pointer leaves them.
+  const [last, setLast] = useState<Revived<CurvatureAtView> | null>(null);
+  const answered = answer?.value?.curvature ?? null;
+  if (answered !== null && answered !== last) {
+    setLast(answered);
+  }
+  const value = query === null ? null : (answered ?? last);
   useEffect(() => {
     if (viewer === null || value === null) {
       return;
@@ -169,23 +176,18 @@ export function CurvaturePanel() {
   };
   const fixedRange = settings.auto ? null : (settings.fixed[settings.quantity] ?? range);
   return (
-    <EvaluateFrame icon="curvature" title="command.curvature">
-      <ShownSwitch shown={on} change={(next) => ui.setState({ faceAnalysis: next ? 'curvature' : null })} />
+    <EvaluateFrame
+      icon="curvature"
+      title="command.curvature"
+      shown={{ shown: on, change: (next) => ui.setState({ faceAnalysis: next ? 'curvature' : null }) }}
+    >
       <ChoiceField
         label="curvature.quantity"
         value={settings.quantity}
         options={CURVATURE_QUANTITIES.map((quantity) => ({ value: quantity, label: QUANTITY_LABELS[quantity] }))}
         change={(quantity) => change({ quantity })}
       />
-      <CheckField label="curvature.auto" checked={settings.auto} change={(checked) => fixAuto(!checked)} />
-      {fixedRange !== null && <FixedRangeFields settings={settings} range={fixedRange} />}
-      <CheckField
-        label="curvature.onlySelected"
-        checked={settings.onlySelected}
-        change={(onlySelected) => change({ onlySelected })}
-      />
-      <CheckField label="curvature.banded" checked={settings.banded} change={(banded) => change({ banded })} />
-      {on && map?.pending === true && <p>{t('curvature.pending')}</p>}
+      {on && map?.pending === true && <p className="evaluate-hint">{t('curvature.pending')}</p>}
       {on && range !== null && (
         <figure className="evaluate-ramp" aria-label={t('curvature.legend')}>
           <div
@@ -207,29 +209,39 @@ export function CurvaturePanel() {
           )}
         </figure>
       )}
-      {under !== null && (
-        <table className="mass-table">
+      {on && (
+        // Always in its place, with dashes beside the faces, so that the panel does not jump as the pointer moves.
+        <table className="mass-table curvature-under">
           <caption>{t('curvature.underPointer')}</caption>
           <tbody>
-            <tr>
-              <th scope="row">{t('curvature.k1')}</th>
-              <td>{shown(under.k1, 'curvature')}</td>
-            </tr>
-            <tr>
-              <th scope="row">{t('curvature.k2')}</th>
-              <td>{shown(under.k2, 'curvature')}</td>
-            </tr>
-            <tr>
-              <th scope="row">{t('curvature.gaussian')}</th>
-              <td>{shown(under.gaussian, 'gaussianCurvature')}</td>
-            </tr>
-            <tr>
-              <th scope="row">{t('curvature.mean')}</th>
-              <td>{shown(under.mean, 'curvature')}</td>
-            </tr>
+            {(
+              [
+                ['curvature.k1', under?.k1, 'curvature'],
+                ['curvature.k2', under?.k2, 'curvature'],
+                ['curvature.gaussian', under?.gaussian, 'gaussianCurvature'],
+                ['curvature.mean', under?.mean, 'curvature'],
+              ] as const
+            ).map(([label, value, valueUnit]) => (
+              <tr key={label}>
+                <th scope="row">{t(label)}</th>
+                <td>{value === undefined ? '–' : shown(value, valueUnit)}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       )}
+      <Section title="curvature.range">
+        <CheckField label="curvature.auto" checked={settings.auto} change={(checked) => fixAuto(!checked)} />
+        {fixedRange !== null && <FixedRangeFields settings={settings} range={fixedRange} />}
+      </Section>
+      <Section title="curvature.options">
+        <CheckField
+          label="curvature.onlySelected"
+          checked={settings.onlySelected}
+          change={(onlySelected) => change({ onlySelected })}
+        />
+        <CheckField label="curvature.banded" checked={settings.banded} change={(banded) => change({ banded })} />
+      </Section>
     </EvaluateFrame>
   );
 }

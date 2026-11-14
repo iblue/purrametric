@@ -8,12 +8,12 @@ import { useEffect, useMemo } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
-import { CheckField, ChoiceField, CountField, FactorField } from '../../features/fields';
+import { CheckField, CountField, FactorField, Section } from '../../features/fields';
 import { requestErrorText } from '../../i18n/errors';
 import { formatMeasures } from '../../i18n/i18n';
 import { COMB_DENSITY, COMB_LINES, type CombSettings, SCALE_LIMITS } from '../../evaluate/settings';
 import { evaluatedView } from '../../evaluate/views';
-import { EvaluateFrame } from './EvaluateFrame';
+import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
 import { along, pointAt, usePixelSize } from './marks';
 
 /** The share of the view's height the longest tooth of all combs shown takes at the factor 1. */
@@ -139,42 +139,50 @@ export function CombPanel() {
   useCombDisplay(viewer, combs, settings);
   return (
     <EvaluateFrame icon="comb" title="command.comb">
-      <p className="evaluate-hint">{t('comb.hint')}</p>
-      <CountField
-        label="comb.density"
-        value={settings.density}
-        min={COMB_DENSITY.min}
-        max={COMB_DENSITY.max}
-        change={(density) => change({ density })}
-      />
-      <FactorField
-        label="comb.scale"
-        value={settings.scale}
-        min={SCALE_LIMITS.min}
-        max={SCALE_LIMITS.max}
-        change={(scale) => change({ scale })}
-      />
-      <CheckField label="comb.flip" checked={settings.flipped} change={(flipped) => change({ flipped })} />
-      <CheckField label="comb.label" checked={settings.label} change={(label) => change({ label })} />
-      <ChoiceField
-        label="comb.directions"
-        value={settings.directions}
-        options={[
-          { value: 'u', label: 'comb.u' },
-          { value: 'v', label: 'comb.v' },
-          { value: 'both', label: 'comb.both' },
-        ]}
-        change={(directions) => change({ directions })}
-      />
-      <CountField
-        label="comb.lines"
-        value={settings.lines}
-        min={COMB_LINES.min}
-        max={COMB_LINES.max}
-        change={(lines) => change({ lines })}
-      />
-      {evaluation?.pending === true && <p>{t('comb.pending')}</p>}
-      {evaluation?.error && <p role="alert">{requestErrorText(locale, evaluation.error, nameOf)}</p>}
+      {selection.length === 0 && <SelectHint text="comb.hint" />}
+      <Section title="comb.teeth">
+        <CountField
+          label="comb.density"
+          value={settings.density}
+          min={COMB_DENSITY.min}
+          max={COMB_DENSITY.max}
+          change={(density) => change({ density })}
+        />
+        <FactorField
+          label="comb.scale"
+          value={settings.scale}
+          min={SCALE_LIMITS.min}
+          max={SCALE_LIMITS.max}
+          change={(scale) => change({ scale })}
+        />
+        <CheckField label="comb.flip" checked={settings.flipped} change={(flipped) => change({ flipped })} />
+        <CheckField label="comb.label" checked={settings.label} change={(label) => change({ label })} />
+      </Section>
+      <Section title="comb.faces">
+        <SegmentedField
+          label="comb.directions"
+          value={settings.directions}
+          options={[
+            { value: 'u', label: 'comb.u' },
+            { value: 'v', label: 'comb.v' },
+            { value: 'both', label: 'comb.both' },
+          ]}
+          change={(directions) => change({ directions })}
+        />
+        <CountField
+          label="comb.lines"
+          value={settings.lines}
+          min={COMB_LINES.min}
+          max={COMB_LINES.max}
+          change={(lines) => change({ lines })}
+        />
+      </Section>
+      {evaluation?.pending === true && <p className="evaluate-hint">{t('comb.pending')}</p>}
+      {evaluation?.error && (
+        <p className="evaluate-problem" role="alert">
+          {requestErrorText(locale, evaluation.error, nameOf)}
+        </p>
+      )}
     </EvaluateFrame>
   );
 }

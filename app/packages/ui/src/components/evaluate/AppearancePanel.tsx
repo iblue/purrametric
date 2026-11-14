@@ -8,6 +8,7 @@ import {
   cssHexColor,
   DEFAULT_SHEET_LOOK,
   DEFAULT_SOLID_LOOK,
+  isLookId,
   linearOfPacked,
   type Look,
   type LookAxis,
@@ -26,18 +27,18 @@ import {
   switchLook,
   type Viewer,
 } from '@purrametric/viewer/api';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
-import { ChoiceField, CountField, FactorField, MeasureField } from '../../features/fields';
+import { ChoiceField, CountField, FactorField, MeasureField, Section } from '../../features/fields';
 import type { MessageKey } from '../../i18n/i18n';
-import { EvaluateFrame } from './EvaluateFrame';
+import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
 
 /** What a look is applied to. */
 type TargetKind = 'part' | 'features' | 'faces';
 
 /** The size of a swatch of the library, in CSS pixels. */
-const SWATCH_PX = 64;
+const SWATCH_PX = 44;
 
 /** Percent per share, for the roughness. */
 const PERCENT = 100;
@@ -69,6 +70,15 @@ const BUILD_DIRECTIONS: readonly BuildDirection[] = ['plusX', 'minusX', 'plusY',
 
 /** The axes, as the list offers them. */
 const AXES: readonly LookAxis[] = ['x', 'y', 'z'];
+
+/**
+ * The looks of the library as their swatches show them, each with the library's settings: one object per look for the
+ * life of the page, so that a swatch is asked for once, not at every render of the panel.
+ */
+const SWATCH_LOOKS: ReadonlyMap<LookId, Look> = new Map(LOOK_IDS.map((id) => [id, plainLook(id)]));
+
+/** The time a setting rests before it is stored in the part, in ms: a drag of a slider is one step of the undo. */
+const COMMIT_DELAY_MS = 400;
 
 /** The swatch of a look: rendered by the viewer once its shading is compiled, a dot of its colour until then. */
 function Swatch({
@@ -212,6 +222,50 @@ function LookSettings({ look, change }: { readonly look: Look; readonly change: 
   );
 }
 
+/**
+ * A commit of a value that may wait until the value rests: `later` commits after `delay` ms without a newer value,
+ * `now` at once (dropping one that waits); a value still waiting when the component goes is committed then.
+ */
+function useRestingCommit<T>(commit: (value: T) => void, delay: number) {
+  const latest = useRef(commit);
+  useEffect(() => {
+    latest.current = commit;
+  });
+  const waiting = useRef<{ readonly value: T; readonly timer: ReturnType<typeof setTimeout> } | null>(null);
+  const drop = () => {
+    if (waiting.current !== null) {
+      clearTimeout(waiting.current.timer);
+      waiting.current = null;
+    }
+  };
+  useEffect(
+    () => () => {
+      const left = waiting.current;
+      if (left !== null) {
+        clearTimeout(left.timer);
+        latest.current(left.value);
+      }
+    },
+    [],
+  );
+  return {
+    now(value: T) {
+      drop();
+      latest.current(value);
+    },
+    later(value: T) {
+      drop();
+      waiting.current = {
+        value,
+        timer: setTimeout(() => {
+          waiting.current = null;
+          latest.current(value);
+        }, delay),
+      };
+    },
+  };
+}
+
 /** The panel of the appearance. */
 export function AppearancePanel() {
   const t = useTranslate();
@@ -222,7 +276,6 @@ export function AppearancePanel() {
   const part = useAppState((state) => state.part);
   const selection = useAppState((state) => state.selection);
   const [kind, setKind] = useState<TargetKind>('part');
-  const [group, setGroup] = useState<LookGroup>('metal');
   const targets = useMemo(() => {
     const objects = viewObjects(view);
     switch (kind) {
@@ -239,17 +292,21 @@ export function AppearancePanel() {
     () => targetFaces(kind, targets, allFaces, (face) => makersOf(names, face)),
     [kind, targets, allFaces, names],
   );
-  // The look being edited: it starts from the look of the target's first face as shown.
+  // The look shown on the target: the one being changed while its storing waits, else that of the target's first face.
   const [edited, setEdited] = useState<Look | null>(null);
   const firstFace = faces[0];
-  const shownLook =
+  const stored =
     firstFace === undefined
       ? DEFAULT_SOLID_LOOK
       : (view.looks.get(firstFace) ??
         (view.bodies.some((body) => !body.solid && body.faces.includes(firstFace))
           ? DEFAULT_SHEET_LOOK
           : DEFAULT_SOLID_LOOK));
-  const look = edited ?? shownLook;
+  const look = edited ?? stored;
+  const ready = kind === 'part' || targets.length > 0;
+  const [group, setGroup] = useState<LookGroup>(() =>
+    isLookId(look.material) ? lookProperties(look.material).group : 'metal',
+  );
   useEffect(() => {
     if (viewer === null || edited === null) {
       return;
@@ -257,23 +314,39 @@ export function AppearancePanel() {
     viewer.previewLooks(new Map(faces.map((face) => [face, edited])));
     return () => viewer.previewLooks(null);
   }, [viewer, faces, edited]);
-  const ready = kind === 'part' || targets.length > 0;
-  const target = () =>
-    kind === 'part'
-      ? ({ type: 'part' } as const)
-      : kind === 'features'
-        ? ({ type: 'features', features: [...targets] } as const)
-        : ({ type: 'faces', faces: [...targets] } as const);
-  const apply = async () => {
-    if (edited !== null && (await app.actions.edit({ type: 'setAppearance', target: target(), look: edited }))) {
+  // Stores a look in the part; the preview stays until the kernel's views show it, unless a newer change came.
+  const changes = useRef(0);
+  const store = async (shown: Look) => {
+    const asked = changes.current;
+    const target =
+      kind === 'part'
+        ? ({ type: 'part' } as const)
+        : kind === 'features'
+          ? ({ type: 'features', features: [...targets] } as const)
+          : ({ type: 'faces', faces: [...targets] } as const);
+    await app.actions.edit({ type: 'setAppearance', target, look: shown });
+    if (asked === changes.current) {
       setEdited(null);
     }
   };
-  const lookIds = LOOK_IDS.filter((id) => lookProperties(id).group === group);
+  const commit = useRestingCommit((shown: Look) => void store(shown), COMMIT_DELAY_MS);
+  const change = (next: Look, immediately: boolean) => {
+    if (!ready) {
+      return;
+    }
+    changes.current += 1;
+    setEdited(next);
+    if (immediately) {
+      commit.now(next);
+    } else {
+      commit.later(next);
+    }
+  };
   return (
     <EvaluateFrame icon="appearance" title="command.appearance">
-      <ChoiceField
+      <SegmentedField<TargetKind>
         label="appearance.target"
+        stacked
         value={kind}
         options={[
           { value: 'part', label: 'appearance.target.part' },
@@ -282,52 +355,59 @@ export function AppearancePanel() {
         ]}
         change={setKind}
       />
-      {!ready && (
-        <p className="evaluate-hint">{t(kind === 'features' ? 'appearance.pickFeatures' : 'appearance.pickFaces')}</p>
-      )}
-      <div className="pm-segments appearance-groups" role="tablist">
+      {!ready && <SelectHint text={kind === 'features' ? 'appearance.pickFeatures' : 'appearance.pickFaces'} />}
+      <div className="appearance-groups" role="tablist" aria-label={t('appearance.library')}>
         {LOOK_GROUPS.map((candidate) => (
           <button
             key={candidate}
             type="button"
             role="tab"
             aria-selected={group === candidate}
-            className={`pm-segment${group === candidate ? ' active' : ''}`}
+            className={`appearance-group${group === candidate ? ' active' : ''}`}
             onClick={() => setGroup(candidate)}
           >
             {t(GROUP_LABELS[candidate])}
           </button>
         ))}
       </div>
-      <div className="appearance-library">
-        {lookIds.map((id) => (
+      <div className="appearance-library" role="tabpanel">
+        {LOOK_IDS.filter((id) => lookProperties(id).group === group).map((id) => (
           <button
             key={id}
             type="button"
             className={`appearance-look${look.material === id ? ' active' : ''}`}
             aria-pressed={look.material === id}
-            onClick={() => setEdited(switchLook(look, id))}
+            title={t(`look.${id}`)}
+            disabled={!ready}
+            onClick={() => change(switchLook(look, id), true)}
           >
-            <Swatch viewer={viewer} look={plainLook(id)} label={t(`look.${id}`)} />
-            <span>{t(`look.${id}`)}</span>
+            <Swatch viewer={viewer} look={SWATCH_LOOKS.get(id) ?? DEFAULT_SOLID_LOOK} label={t(`look.${id}`)} />
+            <span className="appearance-look-name">{t(`look.${id}`)}</span>
           </button>
         ))}
       </div>
-      <LookSettings look={look} change={setEdited} />
-      <div className="pm-buttons">
-        <button type="button" className="pm-btn" disabled={edited === null || !ready} onClick={() => void apply()}>
-          {t('appearance.apply')}
-        </button>
-        <button type="button" className="pm-btn" disabled={edited === null} onClick={() => setEdited(null)}>
-          {t('common.cancel')}
-        </button>
-      </div>
-      <div className="pm-buttons">
+      <Section title="appearance.settings">
+        <LookSettings look={look} change={(next) => change(next, false)} />
+      </Section>
+      <div className="evaluate-actions">
         <button
           type="button"
           className="pm-btn"
           disabled={!ready}
-          onClick={() => void app.actions.edit({ type: 'setAppearance', target: target(), look: null })}
+          onClick={() => {
+            changes.current += 1;
+            setEdited(null);
+            void app.actions.edit({
+              type: 'setAppearance',
+              target:
+                kind === 'part'
+                  ? { type: 'part' }
+                  : kind === 'features'
+                    ? { type: 'features', features: [...targets] }
+                    : { type: 'faces', faces: [...targets] },
+              look: null,
+            });
+          }}
         >
           {t('appearance.clear')}
         </button>

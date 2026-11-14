@@ -1,68 +1,67 @@
 // The section view: the model cut by a base plane moved along its normal. The cut stays when the panel closes, until
-// the user switches it off; the 3D view tells that it is on.
+// the user switches it off; switched off and on again, it comes back where it was.
 import type { BasePlane } from '@purrametric/protocol';
-import { basePlanesOf, activeView } from '@purrametric/store';
+import { activeView, basePlanesOf } from '@purrametric/store';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../../context';
-import { ChoiceField, DirectionToggle, MeasureField } from '../../features/fields';
+import { DirectionToggle, MeasureField } from '../../features/fields';
 import { defaultSection, sectionExtent, startedSection } from '../../evaluate/section';
-import { EvaluateFrame, ShownSwitch } from './EvaluateFrame';
-
-/** The planes a section is cut along, in the order the user is offered them. */
-const PLANES: readonly BasePlane[] = ['Front', 'Top', 'Right'];
+import type { SectionState } from '../../ui-store';
+import { EvaluateFrame, SegmentedField } from './EvaluateFrame';
 
 /** The panel of the section view. */
 export function SectionPanel() {
   const t = useTranslate();
   const { app, ui } = useUiContext();
-  const section = useUi((state) => state.section);
+  const shown = useUi((state) => state.sectionShown);
+  const stored = useUi((state) => state.section);
   const bounds = useAppState((state) => state.views[activeView(state.mode)].bounds);
   const planes = useAppState((state) => basePlanesOf(state.connection));
-  const shown = section ?? defaultSection(app.store.getState());
-  const extent = sectionExtent(bounds, planes, shown.plane);
-  const change = (plane: BasePlane) =>
-    ui.setState({ section: startedSection(app.store.getState(), plane, shown.reversed) });
+  const section = stored ?? defaultSection(app.store.getState());
+  const extent = sectionExtent(bounds, planes, section.plane);
+  // Every change of the section shows it: the user sets it to see the cut.
+  const set = (next: SectionState) => ui.setState({ section: next, sectionShown: true });
   return (
-    <EvaluateFrame icon="section" title="command.section">
-      <ShownSwitch
-        shown={section !== null}
-        change={(on) => ui.setState({ section: on ? defaultSection(app.store.getState()) : null })}
+    <EvaluateFrame
+      icon="section"
+      title="command.section"
+      shown={{ shown, change: (on) => ui.setState({ section, sectionShown: on }) }}
+    >
+      <SegmentedField<BasePlane>
+        label="section.plane"
+        value={section.plane}
+        options={[
+          { value: 'Front', label: 'section.front' },
+          { value: 'Top', label: 'section.top' },
+          { value: 'Right', label: 'section.right' },
+        ]}
+        change={(plane) => set(startedSection(app.store.getState(), plane, section.reversed))}
+        trailing={
+          <DirectionToggle
+            pressed={section.reversed}
+            label="section.reverse"
+            change={(reversed) => set({ ...section, reversed })}
+          />
+        }
       />
-      {section !== null && (
-        <>
-          <ChoiceField
-            label="section.plane"
-            value={section.plane}
-            options={PLANES.map((plane) => ({ value: plane, label: `plane.${plane}` }))}
-            change={change}
-          />
-          <MeasureField
-            label="section.offset"
-            unit="length"
-            range="any"
-            value={section.offset}
-            change={(offset) => ui.setState({ section: { ...section, offset } })}
-            leading={
-              <DirectionToggle
-                pressed={section.reversed}
-                label="section.reverse"
-                change={(reversed) => ui.setState({ section: { ...section, reversed } })}
-              />
-            }
-          />
-          {extent !== null && (
-            <input
-              className="pm-slider section-slider"
-              type="range"
-              aria-label={t('section.offsetSlider')}
-              min={extent.min}
-              max={extent.max}
-              step="any"
-              value={section.offset}
-              onChange={(event) => ui.setState({ section: { ...section, offset: Number(event.target.value) } })}
-            />
-          )}
-        </>
+      <MeasureField
+        label="section.offset"
+        unit="length"
+        range="any"
+        value={section.offset}
+        change={(offset) => set({ ...section, offset })}
+      />
+      {extent !== null && (
+        <input
+          className="evaluate-slider"
+          type="range"
+          aria-label={t('section.offsetSlider')}
+          min={extent.min}
+          max={extent.max}
+          step="any"
+          value={section.offset}
+          onChange={(event) => set({ ...section, offset: Number(event.target.value) })}
+        />
       )}
     </EvaluateFrame>
   );

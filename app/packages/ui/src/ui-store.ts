@@ -120,8 +120,13 @@ export interface UiState {
    * switches it off, and also shows while a feature's page is open.
    */
   readonly faceAnalysis: FaceAnalysisKind | null;
-  /** The section view, or none: it stays on when its tool closes, until the user switches it off. */
+  /**
+   * The section view as the user set it last, or none before it was first opened; it is kept while the section is
+   * hidden, so that it comes back where it was.
+   */
   readonly section: SectionState | null;
+  /** Whether the section cuts the model: it stays on when its tool closes, until the user switches it off. */
+  readonly sectionShown: boolean;
   /**
    * Where the pointer is on the 3D view, in CSS pixels, while the curvature map is on (for the curvature under it);
    * none otherwise or while the pointer is off the view.
@@ -367,6 +372,7 @@ export function createUiStore(
     evaluateSettings,
     faceAnalysis: null,
     section: null,
+    sectionShown: false,
     pointerAt: null,
     cursor: null,
     menu: null,

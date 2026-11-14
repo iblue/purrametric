@@ -2,10 +2,10 @@
 // breaks the stripes (not tangent), a jump of curvature bends them sharply (tangent, not curvature continuous).
 import { useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
-import { CheckField, ChoiceField, CountField } from '../../features/fields';
+import { CheckField, CountField } from '../../features/fields';
 import { STRIPE_WIDTH_PERCENT, STRIPES, type ZebraSettings } from '../../evaluate/settings';
 import { DirectionField } from './DirectionField';
-import { EvaluateFrame, ShownSwitch } from './EvaluateFrame';
+import { EvaluateFrame, SegmentedField } from './EvaluateFrame';
 
 /** Percent per share, for the dark width of a stripe. */
 const PERCENT = 100;
@@ -15,12 +15,19 @@ export function ZebraPanel() {
   const { ui } = useUiContext();
   const on = useUi((state) => state.faceAnalysis === 'zebra');
   const settings = useUi((state) => state.evaluateSettings.zebra);
-  const change = (patch: Partial<ZebraSettings>) => changeEvaluateSettings(ui, 'zebra', patch);
+  const change = (patch: Partial<ZebraSettings>) => {
+    changeEvaluateSettings(ui, 'zebra', patch);
+    ui.setState({ faceAnalysis: 'zebra' });
+  };
   return (
-    <EvaluateFrame icon="zebra" title="command.zebra">
-      <ShownSwitch shown={on} change={(shown) => ui.setState({ faceAnalysis: shown ? 'zebra' : null })} />
-      <ChoiceField
+    <EvaluateFrame
+      icon="zebra"
+      title="command.zebra"
+      shown={{ shown: on, change: (shown) => ui.setState({ faceAnalysis: shown ? 'zebra' : null }) }}
+    >
+      <SegmentedField
         label="zebra.mode"
+        stacked
         value={settings.mode}
         options={[
           { value: 'reflection', label: 'zebra.reflection' },

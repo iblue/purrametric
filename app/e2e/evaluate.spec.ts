@@ -105,7 +105,7 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await shoot('curvature');
 
   await openTool(page, 'Section view');
-  await page.getByLabel('Plane', { exact: true }).selectOption('Right');
+  await page.getByRole('radio', { name: 'Right', exact: true }).click();
   await shoot('section');
   // The section and the curvature map are switched off from the view, where their names stand while they are on.
   await page.locator('.hud-chip').getByRole('button', { name: 'Switch off' }).first().click();
@@ -140,11 +140,14 @@ test('every Evaluate tool works on a rounded cube, and analyses switch on withou
   await page.getByRole('button', { name: /Glass, tinted/ }).click();
   await page.waitForTimeout(1000);
   const appearanceTasks = await takeLongTasks(page);
-  await page.getByRole('button', { name: 'Apply', exact: true }).click();
-  await expect
-    .poll(() => page.evaluate(() => window.purrametric?.store.getState().views.Main.looks.size ?? 0))
-    .toBe(faces.length);
+  // A look of the library is applied at once: the part stores it, and it comes back with the part after a reload.
+  const looks = () => page.evaluate(() => window.purrametric?.store.getState().views.Main.looks.size ?? 0);
+  await expect.poll(looks).toBe(faces.length);
   await shoot('appearance');
+
+  await page.reload();
+  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  await expect.poll(looks).toBe(faces.length);
 
   testInfo.annotations.push({
     type: 'long tasks',

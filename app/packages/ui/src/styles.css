@@ -1304,44 +1304,160 @@ button {
 .mass-table td {
   padding-block: 3px;
 }
-/* The tools of the Evaluate tab in the left column: their fields, legends, tables and the library of looks. */
+/* The tools of the Evaluate tab in the left column: a title with the switch of what the tool shows, then rows and
+   sections as on the pages of the feature settings. */
 .evaluate-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
   overflow: auto;
+}
+.evaluate-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel-2);
+}
+.evaluate-title svg {
+  width: 22px;
+  height: 22px;
+  flex: none;
+}
+.evaluate-title h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--title);
+  flex: 1;
 }
 .evaluate-content {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 10px;
+  padding: 10px;
 }
-.evaluate-hint {
-  color: var(--text-2);
+/* Sections reach to the edges of the column, as on the pages of the feature settings. */
+.evaluate-content > .pm-sec {
+  margin-inline: -10px;
+}
+.evaluate-content > .pm-sec:first-of-type {
+  border-top: 1px solid var(--line-soft);
+}
+.evaluate-hint,
+.evaluate-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
   margin: 0;
+  color: var(--text-2);
+  line-height: 1.4;
+}
+.evaluate-hint svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.evaluate-problem {
+  color: #b42318;
+}
+.evaluate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* A switch that slides: off grey, on in the accent. */
+.toggle-switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex: none;
+  padding: 0;
+  border: none;
+  border-radius: 9px;
+  background: #c6ccd5;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+.toggle-switch.on {
+  background: var(--accent);
+}
+.toggle-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.15s;
+}
+.toggle-switch.on .toggle-knob {
+  transform: translateX(14px);
+}
+/* A choice of a few options as joined buttons. */
+.segmented {
+  display: inline-flex;
+  flex: 1;
+  min-width: 0;
+  padding: 2px;
+  gap: 2px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.segment {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: 3px 6px;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.segment svg {
+  width: 18px;
+  height: 18px;
+}
+.segment:hover {
+  color: var(--text);
+}
+.segment.active {
+  background: #fff;
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.evaluate-segments {
+  display: flex;
+  gap: 4px;
 }
 .pm-slider {
   flex: 1;
   min-width: 0;
+  accent-color: var(--accent);
 }
 .pm-slider-value {
-  min-width: 3.5em;
+  min-width: 3.2em;
   text-align: right;
   font-variant-numeric: tabular-nums;
+  color: var(--text-2);
 }
-.pm-btn.active {
-  background: #cfe2fb;
-  border-color: #9cc1f2;
+.evaluate-slider {
+  width: auto;
+  accent-color: var(--accent);
 }
-.pm-direction {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.pm-segment {
-  min-width: 26px;
-  font-weight: 600;
-}
-.section-slider {
-  width: 100%;
+.pm-toggle:disabled {
+  opacity: 0.4;
+  cursor: default;
 }
 .evaluate-legend {
   display: flex;
@@ -1354,113 +1470,225 @@ button {
 .evaluate-legend li,
 p.evaluate-legend {
   display: flex;
-  flex-direction: row;
   align-items: center;
   gap: 6px;
 }
 .evaluate-swatch {
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   border-radius: 3px;
   border: 1px solid rgba(0, 0, 0, 0.15);
   flex: none;
 }
 .evaluate-ramp {
   margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
 .evaluate-ramp-bar {
-  height: 12px;
-  border-radius: 3px;
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  height: 10px;
+  border-radius: 5px;
 }
 .evaluate-ramp-marks {
   display: flex;
   justify-content: space-between;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   color: var(--text-2);
 }
+.evaluate-stacked {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.evaluate-stacked .pm-label {
+  flex: none;
+}
+/* Tables of values in the narrow column: the labels take what they need, values wrap instead of running out. */
+.curvature-under,
+.measure-table {
+  table-layout: fixed;
+}
+.curvature-under th,
+.measure-table th {
+  width: 42%;
+  overflow-wrap: anywhere;
+}
+.curvature-under td,
+.measure-table td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.curvature-under {
+  margin-block: 0;
+}
+.measure-table {
+  margin-block: 4px;
+}
+.measure-table caption {
+  color: var(--title);
+}
+.measure-table td {
+  font-variant-numeric: tabular-nums;
+}
+/* The results of the continuity check: the counts by state, the copy button, the table of the edges. */
+.continuity-results {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
 .continuity-summary {
-  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.continuity-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.continuity-copy {
+  margin-left: auto;
+}
+.continuity-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.continuity-ok {
+  background: #16a34a;
+}
+.continuity-warn {
+  background: #e0a800;
+}
+.continuity-fail {
+  background: #d0342c;
+}
+.continuity-corner,
+.continuity-open {
+  background: #8a8f98;
 }
 .continuity-table {
   width: 100%;
   border-collapse: collapse;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
+.continuity-table thead th {
+  position: sticky;
+  top: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
 .continuity-table th button {
+  width: 100%;
   background: none;
   border: none;
-  padding: 2px;
+  padding: 3px 4px;
   font-weight: 600;
+  color: var(--text-2);
+  text-align: right;
+  white-space: nowrap;
   cursor: pointer;
+}
+.continuity-table th[aria-sort='ascending'] button::after {
+  content: ' ▴';
+}
+.continuity-table th[aria-sort='descending'] button::after {
+  content: ' ▾';
 }
 .continuity-table td {
   text-align: right;
   padding: 2px 4px;
   white-space: nowrap;
 }
+.continuity-table td:last-child {
+  text-align: center;
+}
 .continuity-table tbody tr {
   cursor: pointer;
+}
+.continuity-table tbody tr:nth-child(even) {
+  background: var(--panel-2);
 }
 .continuity-table tbody tr:hover,
 .continuity-table tbody tr.selected {
   background: var(--accent-soft);
 }
-.continuity-ok {
-  color: #16a34a;
-}
-.continuity-warn {
-  color: #a57c00;
-}
-.continuity-fail {
-  color: #d0342c;
-}
-.continuity-corner,
-.continuity-open {
-  color: #8a8f98;
-}
+/* The appearance: the groups of the library as pills, the looks as a grid of swatches with their names. */
 .appearance-groups {
   display: flex;
   flex-wrap: wrap;
+  gap: 4px;
+}
+.appearance-group {
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+}
+.appearance-group:hover {
+  color: var(--text);
+  border-color: #b8c0cc;
+}
+.appearance-group.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
 }
 .appearance-library {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-  gap: 6px;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 4px;
 }
 .appearance-look {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
-  padding: 4px 2px;
-  background: #fff;
+  gap: 3px;
+  min-width: 0;
+  padding: 5px 2px 4px;
+  background: none;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   cursor: pointer;
-  font-size: 11px;
-  text-align: center;
 }
-.appearance-look:hover {
-  background: var(--accent-soft);
+.appearance-look:hover:not(:disabled) {
+  background: var(--panel-2);
+}
+.appearance-look:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 .appearance-look.active {
-  border-color: #9cc1f2;
-  background: #cfe2fb;
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
-.appearance-swatch {
-  width: 64px;
-  height: 64px;
+.appearance-look-name {
+  width: 100%;
+  font-size: 11px;
+  line-height: 1.25;
+  text-align: center;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
 }
+.appearance-swatch,
 .appearance-dot {
-  width: 40px;
-  height: 40px;
-  margin: 12px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
 }
 .appearance-tints {
   flex-wrap: wrap;
-  gap: 3px;
+  gap: 4px;
 }
 .appearance-tint {
   width: 18px;

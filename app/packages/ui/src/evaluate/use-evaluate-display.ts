@@ -105,7 +105,7 @@ function useFaceAnalysis(): FaceAnalysis | null {
  * None; without a viewer nothing is shown.
  */
 export function useEvaluateDisplay(viewer: Viewer | null): void {
-  const section = useUi((state) => state.section);
+  const section = useUi((state) => (state.sectionShown ? state.section : null));
   const connection = useAppState((state) => state.connection);
   const planes = basePlanesOf(connection);
   const cut = useMemo(() => (section === null ? null : viewerSection(section, planes)), [section, planes]);

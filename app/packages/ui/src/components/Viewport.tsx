@@ -469,11 +469,11 @@ function Hud() {
 function ShownAnalyses() {
   const t = useTranslate();
   const { ui } = useUiContext();
-  const section = useUi((state) => state.section !== null);
+  const section = useUi((state) => state.sectionShown);
   const analysis = useUi((state) => state.faceAnalysis);
   const shown: (readonly [MessageKey, () => void])[] = [];
   if (section) {
-    shown.push(['command.section', () => ui.setState({ section: null })]);
+    shown.push(['command.section', () => ui.setState({ sectionShown: false })]);
   }
   if (analysis !== null) {
     shown.push([`command.${analysis}`, () => ui.setState({ faceAnalysis: null })]);

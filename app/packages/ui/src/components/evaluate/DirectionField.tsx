@@ -8,18 +8,26 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { DirectionToggle } from '../../features/fields';
 import { requestErrorText } from '../../i18n/errors';
 import type { MessageKey } from '../../i18n/i18n';
+import { Icon } from '../../icons';
 import { evaluatedView } from '../../evaluate/views';
+import { SegmentedField } from './EvaluateFrame';
 
-/** The world's axes, as the buttons offer them, with their labels. */
-const AXES: readonly (readonly [Vec3, MessageKey])[] = [
-  [[1, 0, 0], 'axis.x'],
-  [[0, 1, 0], 'axis.y'],
-  [[0, 0, 1], 'axis.z'],
-];
+/** The world's axes, as the buttons offer them. */
+type Axis = 'x' | 'y' | 'z';
 
-/** Whether a direction runs along an axis, either way: the stored direction is one of the buttons' exactly. */
-function along(direction: Vec3, axis: Vec3): boolean {
-  return direction.every((component, i) => Math.abs(component) === axis[i]);
+/** The unit vectors of the axes. */
+const AXIS_VECTORS: Readonly<Record<Axis, Vec3>> = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
+
+/** The axis a direction runs along, either way, or none for another direction (one taken from the model). */
+function axisOf(direction: Vec3): Axis | 'other' {
+  const [x, y, z] = direction.map(Math.abs);
+  return x === 1 && y === 0 && z === 0
+    ? 'x'
+    : x === 0 && y === 1 && z === 0
+      ? 'y'
+      : x === 0 && y === 0 && z === 1
+        ? 'z'
+        : 'other';
 }
 
 /** Whether a direction points against the axis it runs along. */
@@ -35,8 +43,8 @@ export interface DirectionFieldProps {
 }
 
 /**
- * A direction: a world axis chosen by a button, reversed by the flip, or taken from the selected object by the kernel.
- * An object without a direction is reported in the field.
+ * A direction: a world axis chosen by a segment, reversed by the flip, or taken from the selected object by the kernel
+ * (then no axis is pressed). An object without a direction is reported under the field.
  */
 export function DirectionField({ label, value, change }: DirectionFieldProps) {
   const t = useTranslate();
@@ -64,35 +72,50 @@ export function DirectionField({ label, value, change }: DirectionFieldProps) {
     }
   };
   const flipped = reversed(value);
+  const along = (axis: Axis): Vec3 => {
+    const [x, y, z] = AXIS_VECTORS[axis];
+    return flipped ? [-x, -y, -z] : [x, y, z];
+  };
   return (
-    <div className="pm-direction">
-      <div className="pm-row">
-        <span className="pm-label">{t(label)}</span>
-        <span className="pm-field pm-segments">
-          {AXES.map(([axis, name]) => (
+    <>
+      <SegmentedField<Axis | 'other'>
+        label={label}
+        value={axisOf(value)}
+        options={[
+          { value: 'x', label: 'axis.x' },
+          { value: 'y', label: 'axis.y' },
+          { value: 'z', label: 'axis.z' },
+        ]}
+        change={(axis) => {
+          if (axis !== 'other') {
+            change(along(axis));
+          }
+        }}
+        trailing={
+          <>
+            <DirectionToggle
+              pressed={flipped}
+              label="evaluate.reverseDirection"
+              change={() => change([-value[0], -value[1], -value[2]])}
+            />
             <button
-              key={name}
               type="button"
-              className={`pm-segment${along(value, axis) ? ' active' : ''}`}
-              aria-pressed={along(value, axis)}
-              onClick={() => change(flipped ? [-axis[0], -axis[1], -axis[2]] : axis)}
+              className="pm-toggle"
+              title={t('evaluate.directionFromSelection')}
+              aria-label={t('evaluate.directionFromSelection')}
+              disabled={selected === null}
+              onClick={() => void fromSelection()}
             >
-              {t(name)}
+              <Icon name="select" />
             </button>
-          ))}
-          <DirectionToggle
-            pressed={flipped}
-            label="evaluate.reverseDirection"
-            change={() => change([-value[0], -value[1], -value[2]])}
-          />
-        </span>
-      </div>
-      <div className="pm-buttons">
-        <button type="button" className="pm-btn" disabled={selected === null} onClick={() => void fromSelection()}>
-          {t('evaluate.directionFromSelection')}
-        </button>
-      </div>
-      {problem !== null && <p role="alert">{problem}</p>}
-    </div>
+          </>
+        }
+      />
+      {problem !== null && (
+        <p className="evaluate-problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </>
   );
 }

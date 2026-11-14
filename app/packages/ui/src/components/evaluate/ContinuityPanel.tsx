@@ -8,10 +8,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
-import { CheckField, ChoiceField, CountField, FactorField, MeasureField } from '../../features/fields';
+import { CheckField, CountField, FactorField, MeasureField, Section } from '../../features/fields';
 import { displayValue, type ExpressionUnit } from '../../features/expression';
 import { requestErrorText } from '../../i18n/errors';
-import { formatMeasures, type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
+import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import {
   CONTINUITY_LEVELS,
   CONTINUITY_SEGMENTS,
@@ -20,7 +20,8 @@ import {
   SCALE_LIMITS,
 } from '../../evaluate/settings';
 import { evaluatedView } from '../../evaluate/views';
-import { EvaluateFrame } from './EvaluateFrame';
+import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
+import { Icon } from '../../icons';
 import { along, usePixelSize } from './marks';
 
 /** What an edge is to the check, as the table and the view show it: its judgement, or why it is not judged. */
@@ -141,11 +142,31 @@ function continuityMarks(
   return { lines, points };
 }
 
-/** The value of a level in its unit, or a dash where there is none. */
+/**
+ * The decimals each level is shown with in its unit: a ten-thousandth of a millimetre, a thousandth of a degree, a
+ * tenth of a percent; each a hundredth of the default tolerance of its level, so that a value at the tolerance reads
+ * with two digits and smaller deviations are not shown as noise of many digits.
+ */
+const LEVEL_DECIMALS: readonly number[] = [4, 3, 1, 1];
+
+/** The value of a level in its unit with its decimals, or a dash where there is none. */
 function levelText(locale: Locale, value: number | null, level: number): string {
   const unit = LEVEL_UNITS[level] ?? 'length';
-  return value === null ? '–' : formatMeasures(locale, [displayValue(unit, value)]).join('');
+  const decimals = LEVEL_DECIMALS[level] ?? 0;
+  return value === null
+    ? '–'
+    : new Intl.NumberFormat(locale, { minimumFractionDigits: decimals, maximumFractionDigits: decimals }).format(
+        displayValue(unit, value),
+      );
 }
+
+/** The labels of the levels, which are codes every language writes alike. */
+const LEVEL_LABELS: Readonly<Record<(typeof CONTINUITY_LEVELS)[number], MessageKey>> = {
+  G0: 'continuity.level.G0',
+  G1: 'continuity.level.G1',
+  G2: 'continuity.level.G2',
+  G3: 'continuity.level.G3',
+};
 
 /** The labels of the states. */
 const STATE_LABELS: Readonly<Record<EdgeState, MessageKey>> = {
@@ -301,7 +322,14 @@ function EdgeTable({ edges }: { readonly edges: readonly Revived<EdgeContinuityV
             {edge.max.map((value, level) => (
               <td key={CONTINUITY_LEVELS[level]}>{levelText(locale, value, level)}</td>
             ))}
-            <td className={`continuity-${edgeState(edge)}`}>{t(STATE_LABELS[edgeState(edge)])}</td>
+            <td>
+              <span
+                className={`continuity-dot continuity-${edgeState(edge)}`}
+                role="img"
+                aria-label={t(STATE_LABELS[edgeState(edge)])}
+                title={t(STATE_LABELS[edgeState(edge)])}
+              />
+            </td>
           </tr>
         ))}
       </tbody>
@@ -350,54 +378,69 @@ export function ContinuityPanel() {
   }
   return (
     <EvaluateFrame icon="continuity" title="command.continuity">
-      <CheckField label="continuity.whole" checked={settings.whole} change={(whole) => change({ whole })} />
-      {!settings.whole && <p className="evaluate-hint">{t('continuity.hint')}</p>}
-      <ChoiceField
-        label="continuity.required"
-        value={settings.required}
-        options={CONTINUITY_LEVELS.map((level) => ({ value: level, code: level }))}
-        change={(required) => change({ required })}
-      />
-      <ToleranceFields settings={settings} />
-      <CountField
-        label="continuity.segments"
-        value={settings.segments}
-        min={CONTINUITY_SEGMENTS.min}
-        max={CONTINUITY_SEGMENTS.max}
-        change={(segments) => change({ segments })}
-      />
-      <CheckField label="continuity.plot" checked={settings.plot} change={(plot) => change({ plot })} />
-      {settings.plot && (
-        <FactorField
-          label="continuity.plotScale"
-          value={settings.plotScale}
-          min={SCALE_LIMITS.min}
-          max={SCALE_LIMITS.max}
-          change={(plotScale) => change({ plotScale })}
+      <Section title="continuity.check">
+        <CheckField label="continuity.whole" checked={settings.whole} change={(whole) => change({ whole })} />
+        {!settings.whole && objects?.length === 0 && <SelectHint text="continuity.hint" />}
+        <SegmentedField
+          label="continuity.required"
+          value={settings.required}
+          options={CONTINUITY_LEVELS.map((level) => ({ value: level, label: LEVEL_LABELS[level] }))}
+          change={(required) => change({ required })}
         />
+        <CountField
+          label="continuity.segments"
+          value={settings.segments}
+          min={CONTINUITY_SEGMENTS.min}
+          max={CONTINUITY_SEGMENTS.max}
+          change={(segments) => change({ segments })}
+        />
+      </Section>
+      <Section title="continuity.tolerances">
+        <ToleranceFields settings={settings} />
+      </Section>
+      <Section title="continuity.display">
+        <CheckField label="continuity.plot" checked={settings.plot} change={(plot) => change({ plot })} />
+        {settings.plot && (
+          <FactorField
+            label="continuity.plotScale"
+            value={settings.plotScale}
+            min={SCALE_LIMITS.min}
+            max={SCALE_LIMITS.max}
+            change={(plotScale) => change({ plotScale })}
+          />
+        )}
+      </Section>
+      {evaluation?.pending === true && <p className="evaluate-hint">{t('continuity.pending')}</p>}
+      {evaluation?.error && (
+        <p className="evaluate-problem" role="alert">
+          {requestErrorText(locale, evaluation.error, nameOf)}
+        </p>
       )}
-      {evaluation?.pending === true && <p>{t('continuity.pending')}</p>}
-      {evaluation?.error && <p role="alert">{requestErrorText(locale, evaluation.error, nameOf)}</p>}
       {evaluation?.value && (
-        <>
-          <p className="continuity-summary" aria-live="polite">
+        <div className="continuity-results">
+          <div className="continuity-summary" aria-live="polite">
+            {edges.length === 0 && t('continuity.none')}
             {(['ok', 'warn', 'fail', 'corner', 'open'] as const)
               .filter((state) => counts.has(state))
-              .map((state) => `${t(STATE_LABELS[state])}: ${counts.get(state) ?? 0}`)
-              .join(' · ') || t('continuity.none')}
-          </p>
-          <div className="pm-buttons">
+              .map((state) => (
+                <span key={state} className="continuity-count">
+                  <span className={`continuity-dot continuity-${state}`} />
+                  {t('continuity.count', { state: t(STATE_LABELS[state]), count: counts.get(state) ?? 0 })}
+                </span>
+              ))}
             <button
               type="button"
-              className="pm-btn"
+              className="pm-toggle continuity-copy"
+              title={t('continuity.copy')}
+              aria-label={t('continuity.copy')}
               disabled={edges.length === 0}
               onClick={() => void environment.copyText(tableText(edges, settings, locale, t))}
             >
-              {t('continuity.copy')}
+              <Icon name="text" />
             </button>
           </div>
           <EdgeTable edges={edges} />
-        </>
+        </div>
       )}
     </EvaluateFrame>
   );

@@ -640,7 +640,7 @@ function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): P
     case 'curvature':
       return { faceAnalysis: tool };
     case 'section':
-      return { section: uiState.section ?? defaultSection(state) };
+      return { section: uiState.section ?? defaultSection(state), sectionShown: true };
     case 'measure':
     case 'massProperties':
     case 'comb':

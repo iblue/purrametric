@@ -11,9 +11,9 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { UNIT_LABELS } from '../../features/fields';
 import { displayValue, type ExpressionUnit } from '../../features/expression';
 import { requestErrorText } from '../../i18n/errors';
-import { formatMeasures, type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
+import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import { evaluatedView } from '../../evaluate/views';
-import { EvaluateFrame } from './EvaluateFrame';
+import { EvaluateFrame, SelectHint } from './EvaluateFrame';
 
 /** How many objects are measured: one alone, or two against each other. */
 const MEASURED_OBJECTS = 2;
@@ -63,14 +63,39 @@ const CURVE_LABELS: Readonly<Record<CurveKind, MessageKey>> = {
 /** A row of the result: its label and its formatted value. */
 type Row = readonly [string, string];
 
-/** Formats values of the result in their units. */
+/**
+ * The decimals of measured values in their units: a thousandth of a millimetre for lengths and points (the usual
+ * resolution of a drawing), a hundredth of a degree for angles, a hundredth of a square millimetre for areas.
+ */
+const DECIMALS: Readonly<Record<ExpressionUnit | 'area', number>> = {
+  length: 3,
+  angle: 2,
+  area: 2,
+  density: 3,
+  curvature: 4,
+  gaussianCurvature: 6,
+  percent: 1,
+};
+
+/** The decimals of the components of a unit vector (a normal, an axis, a direction): four, as a cosine reads. */
+const DIRECTION_DECIMALS = 4;
+
+/** Formats values of the result in their units, each with its fixed decimals. */
 function formatter(locale: Locale, t: Translate) {
+  const fixed = (value: number, decimals: number) =>
+    // Without a sign where the value rounds to zero, so that a component of a normal reads 0, not -0.
+    new Intl.NumberFormat(locale, {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+      signDisplay: 'negative',
+    }).format(value);
   const number = (value: number, unit: ExpressionUnit | 'area') =>
     unit === 'area'
-      ? `${formatMeasures(locale, [value]).join('')} ${t('unit.mm2')}`
-      : `${formatMeasures(locale, [displayValue(unit, value)]).join('')} ${t(UNIT_LABELS[unit])}`;
-  const vector = (value: readonly number[]) => `(${formatMeasures(locale, value).join('; ')})`;
-  return { number, vector };
+      ? `${fixed(value, DECIMALS.area)} ${t('unit.mm2')}`
+      : `${fixed(displayValue(unit, value), DECIMALS[unit])} ${t(UNIT_LABELS[unit])}`;
+  const point = (value: readonly number[]) => value.map((c) => fixed(c, DECIMALS.length)).join(' · ');
+  const vector = (value: readonly number[]) => value.map((c) => fixed(c, DIRECTION_DECIMALS)).join(' · ');
+  return { number, point, vector };
 }
 
 /** The rows of one measured object. */
@@ -95,12 +120,12 @@ function itemRows(item: Revived<MeasureItemView>, locale: Locale, t: Translate):
       optional('measure.direction', item.direction === null ? null : f.vector(item.direction));
       break;
     case 'vertex':
-      rows.push([t('measure.point'), f.vector(item.point)]);
+      rows.push([t('measure.point'), f.point(item.point)]);
       return rows;
   }
   optional('measure.radius', item.radius === null ? null : f.number(item.radius, 'length'));
   optional('measure.diameter', item.radius === null ? null : f.number(2 * item.radius, 'length'));
-  optional('measure.center', item.center === null ? null : f.vector(item.center));
+  optional('measure.center', item.center === null ? null : f.point(item.center));
   optional('measure.axis', item.axis === null ? null : f.vector(item.axis));
   return rows;
 }
@@ -114,8 +139,8 @@ function pairRows(pair: Revived<MeasurePairView>, locale: Locale, t: Translate):
     [t('measure.dx'), f.number(dx, 'length')],
     [t('measure.dy'), f.number(dy, 'length')],
     [t('measure.dz'), f.number(dz, 'length')],
-    [t('measure.from'), f.vector(pair.from)],
-    [t('measure.to'), f.vector(pair.to)],
+    [t('measure.from'), f.point(pair.from)],
+    [t('measure.to'), f.point(pair.to)],
   ];
   if (!pair.certified) {
     rows.push([t('measure.lower'), f.number(pair.lower, 'length')]);
@@ -177,7 +202,7 @@ function useDistanceDisplay(viewer: Viewer | null, pair: Revived<MeasurePairView
 /** A table of rows under a caption. */
 function RowTable({ caption, rows }: { readonly caption: string; readonly rows: readonly Row[] }) {
   return (
-    <table className="mass-table">
+    <table className="mass-table measure-table">
       <caption>{caption}</caption>
       <tbody>
         {rows.map(([label, value]) => (
@@ -228,9 +253,13 @@ export function MeasurePanel() {
   useDistanceDisplay(viewer, value?.pair ?? null);
   return (
     <EvaluateFrame icon="measure" title="command.measure">
-      {query === null && <p className="evaluate-hint">{t('measure.hint')}</p>}
-      {current?.pending === true && <p>{t('measure.pending')}</p>}
-      {current?.error && <p role="alert">{requestErrorText(locale, current.error, nameOf)}</p>}
+      {query === null && <SelectHint text="measure.hint" />}
+      {current?.pending === true && <p className="evaluate-hint">{t('measure.pending')}</p>}
+      {current?.error && (
+        <p className="evaluate-problem" role="alert">
+          {requestErrorText(locale, current.error, nameOf)}
+        </p>
+      )}
       {value?.pair && <RowTable caption={t('measure.pair')} rows={pairRows(value.pair, locale, t)} />}
       {value?.items.map((item) => {
         const name = item.type === 'face' ? item.face : item.type === 'edge' ? item.edge : item.vertex;
