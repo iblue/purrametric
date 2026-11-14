@@ -1282,20 +1282,6 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 102 points x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 102 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740494554, y: -1.6578347298371745 }, max: Vec2 { x: 9.232790812933755, y: 1.6430772136171947 } }
-ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 102 points x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 102 points, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740494554, y: -1.6578347298371745 }, max: Vec2 { x: 9.232790812933755, y: 1.6430772136171947 } }
-ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 102 points x cone r=118.28491818583663 half angle=1.0977301634703325: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 102 points, b = cone r=118.28491818583663 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.138873740494554, y: -1.6578347298371745 }, max: Vec2 { x: 9.232790812933755, y: 1.6430772136171947 } }
 ssi.subdivide | level 0: 360 away, 0 split, 0 leaf, 0 suspicious
@@ -1624,20 +1610,6 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.00148014252424897, y: -1.5772091080670032 }, max: Vec2 { x: 4.807947878783323, y: 1.5759587976434228 } }
-ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.00148014252424897, y: -1.5772091080670032 }, max: Vec2 { x: 4.807947878783323, y: 1.5759587976434228 } }
-ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=90.39229704714376 half angle=0.9308286015285332: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=90.39229704714376 half angle=0.9308286015285332, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.00148014252424897, y: -1.5772091080670032 }, max: Vec2 { x: 4.807947878783323, y: 1.5759587976434228 } }
 ssi.subdivide | level 0: 132 away, 0 split, 0 leaf, 0 suspicious
@@ -1749,20 +1721,6 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 105 points x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 105 points, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783323, y: -1.5708510496613446 }, max: Vec2 { x: 4.872085294335263, y: 1.570960496409164 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783323, y: -1.5708510496613446 }, max: Vec2 { x: 4.872085294335263, y: 1.570960496409164 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878783323, y: -1.5708510496613446 }, max: Vec2 { x: 4.872085294335263, y: 1.570960496409164 } }
 ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
@@ -2286,20 +2244,6 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along circle r=55.63268601928906 x torus R=62.79020747232717 r=36.61771631453519: no closed form applies to this position
 ssi.region | a = blend along circle r=55.63268601928906, b = torus R=62.79020747232717 r=36.61771631453519, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104959 }, max: Vec2 { x: 5.598473821278232, y: 1.5707963268068266 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along circle r=55.63268601928906 x cone r=53.09253207933743 half angle=0.47306616332456414: no closed form applies to this position
-ssi.region | a = blend along circle r=55.63268601928906, b = cone r=53.09253207933743 half angle=0.47306616332456414, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104959 }, max: Vec2 { x: 5.598473821278232, y: 1.5707963268068266 } }
-ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
-ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
-ssi.clean | 0 start points, 0 after merging those within the tolerance
-ssi.singular | 0 candidates, classified as []
-ssi.assemble | 0 branches, points []
-ssi.no-closed-form | blend along circle r=55.63268601928906 x cone r=77.4574767857439 half angle=1.0977301634703325: no closed form applies to this position
-ssi.region | a = blend along circle r=55.63268601928906, b = cone r=77.4574767857439 half angle=1.0977301634703325, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 5.596507422441235, y: -1.5707963268104959 }, max: Vec2 { x: 5.598473821278232, y: 1.5707963268068266 } }
 ssi.subdivide | level 0: 8 away, 0 split, 0 leaf, 0 suspicious
 ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
