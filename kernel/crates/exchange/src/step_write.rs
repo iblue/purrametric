@@ -13,8 +13,16 @@
 //!   `VERTEX_LOOP` at a point of its surface, which bounds nothing and makes no vertex when read.
 //! - **Edges:** `EDGE_CURVE` from the start vertex to the end vertex along the curve (`same_sense` true: every curve
 //!   is written with the parameter of the kernel's). A closed edge has its one vertex at both ends, as the standard
-//!   writes it; a ring (an edge without vertices) gets a vertex at its start, so that it reads back as a closed edge
-//!   with one vertex more than the body has.
+//!   writes it, also on a B-spline that closes without a period (the import takes such an edge over the whole range
+//!   of the curve); a ring (an edge without vertices) gets a vertex at its start, so that it reads back as a closed
+//!   edge with one vertex more than the body has. An edge the kernel runs through twice in one loop of a face (a seam,
+//!   e.g. the side of a closed profile swept with a twist) is written twice in its `EDGE_LOOP`, as the standard has a
+//!   seam; the import of the kernel refuses such a face yet ([`pm_operations::ImportError::Seam`]).
+//!
+//! Decision on closed edges: not split. Splitting a closed edge in two at its middle would give the body a vertex it
+//! does not have and every system a seam the kernel never had; the form with one vertex is the standard's, and where
+//! the import could not read it (an edge on a B-spline that closes without a period, whose ends its vertex projects
+//! to alike), the import was extended to read it.
 //! - **Exact:** planes, cylinders, cones, spheres, tori (an apple or a lemon as `DEGENERATE_TOROIDAL_SURFACE`), lines,
 //!   circles and ellipses as their entities; the kernel's NURBS curves and surfaces as B-splines with their knots,
 //!   control points and weights (periodic ones in the closed, unclamped form), where the edge or the face lies within
@@ -52,8 +60,8 @@ use pm_geometry::{
     Curve, CurveEval, FIT_TRUE_ACCURACY, Frame, KnotVector, NurbsCurve, NurbsSurface, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_with_tolerance, equal_exact, larger_exact,
-    largest_tolerance, parameter_resolution_at, same_parameter,
+    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_parameters, compare_with_tolerance,
+    equal_exact, larger_exact, largest_tolerance, parameter_resolution_at, same_parameter,
 };
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, ShellRef, VertexId, VertexRef, World,
@@ -70,13 +78,6 @@ const ORIGINATING_SYSTEM: &str = "purrametric";
 
 /// The implementation level of the header: the second edition of part 21, conformance class 1 (one data section).
 const IMPLEMENTATION_LEVEL: &str = "2;1";
-
-/// The margin by which the region of a face is widened before a fit of its surface, as a part of the width of the
-/// region per side: a 64th. Where the region of a face is as wide as its edges reach, an edge would lie on the border of
-/// the fitted surface, and a reader that projects it there finds the foot on the border as well as off it; a little
-/// beyond, the border is free. Small enough that the fit covers little more than the face; cut where the surface ends
-/// (the data of a blend). A power of two, so that the widening is exact in its bits.
-const FIT_REGION_MARGIN: f64 = 1.0 / 64.0;
 
 /// Why the solids cannot be written.
 #[derive(Clone, Debug, PartialEq)]
@@ -921,27 +922,22 @@ fn face_region(face: FaceRef<'_>) -> Box2 {
     }
 }
 
-/// The region over which the surface of a face is fitted: the region of the face ([`face_region`]) widened by
-/// [`FIT_REGION_MARGIN`] per side and cut to the domain of the surface; one whole period from its start in a periodic
-/// direction where the widened region reaches a period.
+/// The region over which the surface of a face is fitted: the region of the face ([`face_region`]) cut to the domain of
+/// the surface; one whole period from its start in a periodic direction where the region reaches a period, within the
+/// parameter resolution.
+///
+/// Decision: no margin around the region. The edges of the face then lie on the border of the fitted surface, as they
+/// lie on the border of a trimmed surface in every file. Rejected: a margin of a 64th of the width, which kept the
+/// border free of the edges, but reached into the fold of a blend surface beside its band, where no regular fit
+/// exists (the round over a hole keeping its rim, singular a 40th of a radian beyond its contact curve).
 pub(crate) fn fit_region(face: FaceRef<'_>) -> Box2 {
     let surface = face.surface();
     let region = face_region(face);
     let (pu, pv) = surface.periods();
     let widen = |lo: f64, hi: f64, period: Option<f64>| -> (f64, f64) {
-        let margin = (hi - lo) * FIT_REGION_MARGIN;
-        match period {
-            Some(p)
-                if compare_exact(
-                    hi - lo + 2.0 * margin,
-                    p,
-                    "the width of a region as computed against a period: at a period or beyond, the fit is \
-                     periodic over one",
-                ) != Ordering::Less =>
-            {
-                (lo, lo + p)
-            }
-            _ => (lo - margin, hi + margin),
+        match period.map(|p| (p, compare_parameters(hi - lo, p))) {
+            Some((p, Comparison::Within | Comparison::Greater)) => (lo, lo + p),
+            Some((_, Comparison::Less)) | None => (lo, hi),
         }
     };
     let (u0, u1) = widen(region.min.x, region.max.x, pu);
