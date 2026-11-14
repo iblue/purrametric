@@ -2,10 +2,16 @@
 import type { BasePlaneView } from "./BasePlaneView";
 import type { CapturedName } from "./CapturedName";
 import type { CapturedObject } from "./CapturedObject";
+import type { CombView } from "./CombView";
+import type { ContinuityView } from "./ContinuityView";
+import type { CurvatureAtView } from "./CurvatureAtView";
+import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
+import type { DirectionView } from "./DirectionView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
+import type { MeasureView } from "./MeasureView";
 import type { ModelView } from "./ModelView";
 import type { NameId } from "./NameId";
 import type { ParameterView } from "./ParameterView";
@@ -122,7 +128,31 @@ inspection: DebugInspection, } | { "type": "massProperties",
 /**
  * What the bodies measure.
  */
-properties: MassPropertiesView, } | { "type": "sketchClosed", 
+properties: MassPropertiesView, } | { "type": "measure", 
+/**
+ * What the objects measure.
+ */
+measure: MeasureView, } | { "type": "direction", 
+/**
+ * The direction.
+ */
+direction: DirectionView, } | { "type": "continuity", 
+/**
+ * The continuity of each edge.
+ */
+continuity: ContinuityView, } | { "type": "comb", 
+/**
+ * The comb of each object, in the order asked for.
+ */
+combs: Array<CombView>, } | { "type": "curvatureMap", 
+/**
+ * The curvatures and their ranges.
+ */
+map: CurvatureMapView, } | { "type": "curvatureAt", 
+/**
+ * The curvature at the point.
+ */
+curvature: CurvatureAtView, } | { "type": "sketchClosed", 
 /**
  * The part, if it changed.
  */

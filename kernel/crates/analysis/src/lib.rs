@@ -111,6 +111,14 @@ pub trait AnalysisFaceRef {
     /// One evaluation of the second derivatives per point.
     fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]>;
 
+    /// The point of the surface of the face over its range nearest to `p` ([`GeometricAlgorithmsSurface::project`])
+    /// and the curvature there ([`AnalysisFaceRef::curvature_at`]), e.g. under the pointer; none where the surface is
+    /// singular all around that point.
+    ///
+    /// # Cost
+    /// A projection onto the surface and one evaluation of its second derivatives.
+    fn curvature_near(self, p: Vec3) -> Option<(Vec3, PointCurvature)>;
+
     /// The curvature combs of the parameter lines of the face: per axis in `axes` (a u line runs along u at a fixed
     /// v) `lines` lines spread evenly over the range of the face across them, at the middles of `lines` equal strips;
     /// of each line the pieces inside the face (between the places where it meets the boundary), each combed by
@@ -508,6 +516,12 @@ impl AnalysisFaceRef for FaceRef<'_> {
 
     fn mesh_curvatures(self, mesh: &FaceMesh) -> Vec<[f64; 2]> {
         surface_curvature::mesh_curvatures(self, mesh)
+    }
+
+    fn curvature_near(self, p: Vec3) -> Option<(Vec3, PointCurvature)> {
+        let (uv, _) = self.surface().project(p, self.uv_box());
+        let curvature = surface_curvature::curvature_at(self, uv)?;
+        Some((self.point(uv), curvature))
     }
 
     fn isoline_combs(

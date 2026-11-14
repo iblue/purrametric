@@ -20,6 +20,9 @@ use serde::Deserialize;
 
 use crate::debug::{inspection, inspection_fields};
 use crate::errors::{Refusal, error_view, request_error};
+use crate::evaluate::{
+    comb_views, continuity_view, curvature_at_view, curvature_map_view, direction_view, measure_view,
+};
 use crate::features::{
     Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, names_in_edit, parameter_views,
     part_view, sketch_feature,
@@ -193,6 +196,9 @@ struct SessionState {
     main: ViewCache,
     preview: ViewCache,
     base: ViewCache,
+    /// The state the preview view shows, as sent with it: the inspections of the Evaluate tab act on it while a page
+    /// is open. None before the first preview and after its end.
+    previewed: Option<State>,
 }
 
 /// The session of one UI: it holds the part, the UI shows what the session reports.
@@ -223,6 +229,7 @@ impl Session {
                 main: ViewCache::new(ViewKind::Main),
                 preview: ViewCache::new(ViewKind::Preview),
                 base: ViewCache::new(ViewKind::Base),
+                previewed: None,
             },
             config,
         }
@@ -389,6 +396,7 @@ impl SessionState {
                     }
                 }
                 let mut part = Part::restore(config.sink.clone(), opened.features, opened.rollback, opened.counters);
+                part.replace_appearance(opened.appearance);
                 let failure = regenerate(&mut part);
                 self.sketch = None;
                 self.history = History::new(Step { part, failure });
@@ -413,13 +421,18 @@ impl SessionState {
                 let at = feature_at(part, *feature, &self.names)?;
                 let input = part.state_before(at).ok_or(Refusal::WrongState("InputComputed"))?;
                 let hidden = hidden_except(part, &part.features()[at].consumes());
-                let base = self.base.update(input, &hidden, quality, &mut self.names, writer);
+                let base = self
+                    .base
+                    .update(input, &hidden, part.appearance(), quality, &mut self.names, writer);
                 let references = crate::views::reference_view(input, quality, &mut self.names, writer);
                 Ok(ReplyBody::Views {
                     views: vec![base, references],
                 })
             }
-            RequestBody::EndPreview => Ok(self.part_body(Vec::new())),
+            RequestBody::EndPreview => {
+                self.previewed = None;
+                Ok(self.part_body(Vec::new()))
+            }
             RequestBody::Undo { quality } => {
                 let quality = mesh_quality(*quality)?;
                 self.closed()?;
@@ -524,6 +537,51 @@ impl SessionState {
                 let properties = mass_properties_view(state, bodies, *density, &mut self.names)?;
                 Ok(ReplyBody::MassProperties { properties })
             }
+            RequestBody::Measure { view, objects } => {
+                let (state, _) = self.shown(*view)?;
+                let measure = measure_view(&state, objects, &mut self.names)?;
+                Ok(ReplyBody::Measure { measure })
+            }
+            RequestBody::Direction { view, target } => {
+                let (state, _) = self.shown(*view)?;
+                Ok(ReplyBody::Direction {
+                    direction: direction_view(&state, target, &self.names)?,
+                })
+            }
+            RequestBody::Continuity {
+                view,
+                scope,
+                required,
+                tolerances,
+                segments,
+            } => {
+                let (state, _) = self.shown(*view)?;
+                let continuity = continuity_view(&state, scope, *required, tolerances, *segments, &mut self.names)?;
+                Ok(ReplyBody::Continuity { continuity })
+            }
+            RequestBody::Comb {
+                view,
+                objects,
+                density,
+                lines,
+                directions,
+            } => {
+                let (state, _) = self.shown(*view)?;
+                let combs = comb_views(&state, objects, *density, *lines, *directions, &self.names, writer)?;
+                Ok(ReplyBody::Comb { combs })
+            }
+            RequestBody::CurvatureMap { view, faces } => {
+                let (state, cache) = self.shown(*view)?;
+                let held = cache.held(state.world());
+                let map = curvature_map_view(&state, held, faces, &mut self.names, writer)?;
+                Ok(ReplyBody::CurvatureMap { map })
+            }
+            RequestBody::CurvatureAt { view, face, point } => {
+                let (state, _) = self.shown(*view)?;
+                Ok(ReplyBody::CurvatureAt {
+                    curvature: curvature_at_view(&state, *face, *point, &self.names)?,
+                })
+            }
             RequestBody::DimensionCandidates { picks } => {
                 let open = self.sketch.as_ref().ok_or(Refusal::WrongState("SketchOpen"))?;
                 let scope = SketchScope {
@@ -620,6 +678,28 @@ impl SessionState {
         Ok(ReplyBody::Inspection { inspection })
     }
 
+    /// The state the view `view` shows and the cache of the meshes the UI holds of it, for the inspections of the
+    /// Evaluate tab: the applied part for the main view, the last preview for the preview view. Cloned, because the
+    /// inspections number names while they read it.
+    ///
+    /// # Errors
+    /// [`Refusal::WrongState`] with `Previewing` for the preview view while no preview is shown;
+    /// [`Refusal::Unsupported`] with `Evaluate.View` for the base and the reference view, which show the input of a
+    /// feature for picking, not a state to inspect.
+    ///
+    /// # Cost
+    /// The clone of a state: O(bodies + sketches), the world shared.
+    fn shown(&self, view: ViewKind) -> Result<(State, ViewCache), Refusal> {
+        match view {
+            ViewKind::Main => Ok((self.history.current().part.current().clone(), self.main.clone())),
+            ViewKind::Preview => {
+                let state = self.previewed.clone().ok_or(Refusal::WrongState("Previewing"))?;
+                Ok((state, self.preview.clone()))
+            }
+            ViewKind::Base | ViewKind::Reference => Err(Refusal::Unsupported("Evaluate.View")),
+        }
+    }
+
     /// A name of the session with its text, for a bug report; a number the session never gave has no text.
     fn captured(&self, id: NameId) -> CapturedName {
         CapturedName {
@@ -664,8 +744,14 @@ impl SessionState {
     /// The change of the main view to the state the applied part shows, at `quality`.
     fn main_view(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ModelView {
         let part = &self.history.current().part;
-        self.main
-            .update(part.current(), &part.hidden(), quality, &mut self.names, writer)
+        self.main.update(
+            part.current(),
+            &part.hidden(),
+            part.appearance(),
+            quality,
+            &mut self.names,
+            writer,
+        )
     }
 
     /// The views the session shows at `quality`: the main view, and while a sketch is open the base view, which shows
@@ -673,8 +759,16 @@ impl SessionState {
     fn refreshed(&mut self, quality: MeshQuality, writer: &mut EnvelopeWriter) -> ReplyBody {
         let mut views = vec![self.main_view(quality, writer)];
         if let Some(open) = &self.sketch {
-            let hidden = self.history.current().part.hidden();
-            views.push(self.base.update(&open.input, &hidden, quality, &mut self.names, writer));
+            let part = &self.history.current().part;
+            let hidden = part.hidden();
+            views.push(self.base.update(
+                &open.input,
+                &hidden,
+                part.appearance(),
+                quality,
+                &mut self.names,
+                writer,
+            ));
         }
         ReplyBody::Views { views }
     }
@@ -720,15 +814,24 @@ impl SessionState {
             _ => None,
         };
         let input = replaced.unwrap_or_else(|| self.history.current().part.current());
-        let mut views = vec![
-            self.preview
-                .update(step.part.current(), &hidden, quality, &mut self.names, writer),
-        ];
+        let appearance = step.part.appearance();
+        let mut views = vec![self.preview.update(
+            step.part.current(),
+            &hidden,
+            appearance,
+            quality,
+            &mut self.names,
+            writer,
+        )];
         if let Some(base) = replaced {
-            views.push(self.base.update(base, &hidden, quality, &mut self.names, writer));
+            views.push(
+                self.base
+                    .update(base, &hidden, appearance, quality, &mut self.names, writer),
+            );
         }
         views.push(crate::views::reference_view(input, quality, &mut self.names, writer));
         let changed_objects = crate::views::changed_preview_objects(input, step.part.current(), &mut self.names);
+        self.previewed = Some(step.part.current().clone());
         Ok(ReplyBody::Previewed {
             changed_objects,
             part: step_view(&step, &self.history, &mut self.names),
@@ -778,9 +881,14 @@ impl SessionState {
             input: base.clone(),
             snap_curves: None,
         });
-        let base = self
-            .base
-            .update(&base, &part.hidden(), quality, &mut self.names, writer);
+        let base = self.base.update(
+            &base,
+            &part.hidden(),
+            part.appearance(),
+            quality,
+            &mut self.names,
+            writer,
+        );
         Ok(self.sketch_body(&[], true, vec![base], writer))
     }
 

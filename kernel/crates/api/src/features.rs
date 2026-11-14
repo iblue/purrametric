@@ -16,6 +16,7 @@ use pm_features::{
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
+use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
@@ -148,6 +149,11 @@ pub fn part_view(
         rollback: index(part.rollback()),
         can_undo,
         can_redo,
+        appearance: Box::new(crate::appearance::appearance_view(
+            part.appearance(),
+            part.current(),
+            names,
+        )),
     }
 }
 
@@ -932,7 +938,15 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.push(*feature);
             None
         }
-        FeatureEdit::SetRollback { .. } => None,
+        FeatureEdit::SetAppearance { target, .. } => {
+            match target {
+                AppearanceTarget::Part => {}
+                AppearanceTarget::Features { features } => found.extend(features),
+                AppearanceTarget::Faces { faces } => found.extend(faces),
+            }
+            None
+        }
+        FeatureEdit::SetRollback { .. } | FeatureEdit::ResetAppearance => None,
     };
     match spec {
         Some(FeatureSpec::Sketch {
@@ -1086,6 +1100,8 @@ fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize
         | FeatureEdit::Move { .. }
         | FeatureEdit::Suppress { .. }
         | FeatureEdit::Hide { .. }
+        | FeatureEdit::SetAppearance { .. }
+        | FeatureEdit::ResetAppearance
         | FeatureEdit::SetRollback { .. } => None,
     }
 }
@@ -1325,6 +1341,10 @@ fn apply_change(part: &mut Part, edit: &FeatureEdit, names: &NameTable) -> Resul
             }
             part.hide(at, *hidden);
         }
+        FeatureEdit::SetAppearance { target, look } => {
+            crate::appearance::set_appearance(part, target, look.as_ref(), names)?;
+        }
+        FeatureEdit::ResetAppearance => part.replace_appearance(pm_features::Appearance::default()),
         FeatureEdit::SetRollback { position } => {
             let position = *position as usize;
             if position > part.features().len() {

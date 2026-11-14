@@ -1,0 +1,630 @@
+//! The inspections of the Evaluate tab on the wire: measure, the direction of a pick, continuity, curvature combs and
+//! curvature maps. The one place where the answers of the analysis become views; every value is computed by the
+//! analysis, here only names are resolved and numbers converted.
+
+use std::collections::BTreeSet;
+
+use pm_analysis::prelude::*;
+use pm_analysis::{
+    CURVATURE_FLAT, ContinuityLevel as KernelLevel, ContinuitySample, ContinuityStatus as KernelStatus,
+    ContinuityTolerances, CurvatureRanges, EdgeContinuity, EdgeKind, Element, Tessellation,
+};
+use pm_face_algorithms::prelude::*;
+use pm_features::{Located, State};
+use pm_geometry::{CombTooth, CurveEval, ParameterAxis, Surface, SurfaceEval};
+use pm_naming::Name;
+use pm_numerics::{Vec3, compare_exact};
+use pm_protocol::measure::{
+    CombPeakView, CombRunView, CombView, ContinuityLevel, ContinuitySampleView, ContinuityScope, ContinuityStatus,
+    ContinuityTolerancesView, ContinuityView, ContinuityWorstView, CurvatureAtView, CurvatureMapView,
+    CurvatureRangesView, DirectionTarget, DirectionView, EdgeContinuityKind, EdgeContinuityView, FaceCurvatureView,
+    IsolineDirections, MeasureItemView, MeasurePairView, MeasureView, SurfaceKind,
+};
+use pm_protocol::{EnvelopeWriter, NameId};
+use pm_topology::EdgeId;
+
+use crate::errors::{InspectError, Refusal};
+use crate::features::kernel_plane;
+use crate::names::NameTable;
+use crate::sketch::{curve_kind, flat, known, single};
+
+/// The most segments an edge is sampled in by a continuity check: far more than a plot along an edge shows, few
+/// enough that a request for every smooth edge of a large part stays in the time of an interaction.
+pub const CONTINUITY_MAX_SEGMENTS: u32 = 1000;
+
+/// The most teeth per curve of a comb: denser than a screen shows them along any curve.
+pub const COMB_MAX_DENSITY: u32 = 1000;
+
+/// The most parameter lines per direction of a face a comb follows.
+pub const COMB_MAX_LINES: u32 = 100;
+
+/// The face, edge or vertex named `name` in `state`, as the analysis measures it; none for another kind.
+fn element(state: &State, name: &Name) -> Option<Element> {
+    match state.locate(name)? {
+        Located::Face(f) => Some(Element::Face(f)),
+        Located::Edge(e) => Some(Element::Edge(e)),
+        Located::Vertex(v) => Some(Element::Vertex(v)),
+        _ => None,
+    }
+}
+
+/// The element named by `id` in `state`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face, edge or vertex of `state`.
+fn known_element(state: &State, id: NameId, names: &NameTable) -> Result<(Name, Element), Refusal> {
+    let name = known(id, names)?;
+    let element = element(state, &name).ok_or_else(|| {
+        Refusal::BadRequest(format!(
+            "{} is no face, edge or vertex of the state shown",
+            name.to_text()
+        ))
+    })?;
+    Ok((name, element))
+}
+
+/// The wire kind of a surface.
+fn surface_kind(surface: &Surface) -> SurfaceKind {
+    match surface {
+        Surface::Plane(_) => SurfaceKind::Plane,
+        Surface::Cylinder(_) => SurfaceKind::Cylinder,
+        Surface::Cone(_) => SurfaceKind::Cone,
+        Surface::Sphere(_) => SurfaceKind::Sphere,
+        Surface::Torus(_) => SurfaceKind::Torus,
+        Surface::Nurbs(_) => SurfaceKind::Nurbs,
+        Surface::Extrusion(_) => SurfaceKind::Extrusion,
+        Surface::Blend(_) => SurfaceKind::Blend,
+        Surface::Sweep(_) => SurfaceKind::Sweep,
+        Surface::Loft(_) => SurfaceKind::Loft,
+        Surface::GuidedLoft(_) => SurfaceKind::GuidedLoft,
+    }
+}
+
+/// What one or two faces, edges or vertices of `state` measure ([`pm_analysis::AnalysisWorld::shape`],
+/// [`pm_analysis::AnalysisFaceRef::area`], [`pm_analysis::AnalysisWorld::measure_pair`]).
+///
+/// # Parameters
+/// - `state`: the state the objects are measured in.
+/// - `objects`: one or two names, as the session numbered them.
+/// - `names`: the names of the session.
+///
+/// # Returns
+/// The view: each object in the order asked for, and the pair for two.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for no or more than two objects, or one that is no face, edge or vertex of `state`;
+/// [`Refusal::Inspect`] with a face whose area does not converge.
+///
+/// # Cost
+/// The area of each face; for two objects their certified distance ([`pm_analysis::AnalysisWorld::distance`]).
+pub fn measure_view(state: &State, objects: &[NameId], names: &mut NameTable) -> Result<MeasureView, Refusal> {
+    if objects.is_empty() || objects.len() > 2 {
+        return Err(Refusal::BadRequest(format!(
+            "a measurement takes one or two objects, got {}",
+            objects.len()
+        )));
+    }
+    let world = state.world();
+    let elements = objects
+        .iter()
+        .map(|&id| known_element(state, id, names))
+        .collect::<Result<Vec<_>, Refusal>>()?;
+    let mut items = Vec::with_capacity(elements.len());
+    for (name, element) in &elements {
+        let shape = world.shape(*element);
+        let vector = |v: Option<Vec3>| v.map(<[f64; 3]>::from);
+        items.push(match *element {
+            Element::Face(f) => {
+                let face = world.face(f);
+                let area = face.area().map_err(|_| Refusal::Inspect {
+                    object: name.clone(),
+                    error: InspectError::Area,
+                })?;
+                MeasureItemView::Face {
+                    face: names.id(name),
+                    surface: surface_kind(face.surface()),
+                    area,
+                    normal: vector(shape.direction()),
+                    radius: shape.radius(),
+                    center: vector(shape.centre()),
+                    axis: vector(shape.axis()),
+                }
+            }
+            Element::Edge(e) => {
+                let edge = world.edge(e);
+                let length = edge
+                    .curve()
+                    .length(edge.t0(), edge.t1())
+                    .map_err(|_| Refusal::Inspect {
+                        object: name.clone(),
+                        error: InspectError::Length,
+                    })?;
+                MeasureItemView::Edge {
+                    edge: names.id(name),
+                    curve: curve_kind(edge.curve()),
+                    length,
+                    radius: shape.radius(),
+                    center: vector(shape.centre()),
+                    axis: vector(shape.axis()),
+                    direction: vector(shape.direction()),
+                }
+            }
+            Element::Vertex(v) => MeasureItemView::Vertex {
+                vertex: names.id(name),
+                point: world.vertex(v).point().into(),
+            },
+        });
+    }
+    let pair = match elements.as_slice() {
+        [(_, a), (_, b)] => {
+            let measured = world.measure_pair(*a, *b);
+            let d = measured.distance;
+            let [from, to] = d.feet;
+            let delta = to - from;
+            Some(MeasurePairView {
+                distance: d.distance,
+                from: from.into(),
+                to: to.into(),
+                delta: [delta.x.abs(), delta.y.abs(), delta.z.abs()],
+                lower: d.lower,
+                certified: d.is_certified(),
+                angle: measured.angle,
+                normal_distance: measured.normal_distance,
+                center_distance: measured.centre_distance,
+            })
+        }
+        _ => None,
+    };
+    Ok(MeasureView { items, pair })
+}
+
+/// The direction of a planar face, a straight edge, a construction plane, a straight line of a sketch or a base plane
+/// in `state`, with a point of it.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave or a name `state` does not have;
+/// [`Refusal::Unsupported`] with `Direction.Object` for an object that gives no direction (a curved face, an edge that
+/// is not straight, a vertex, a curve of a sketch that is not a line).
+///
+/// # Cost
+/// O(1); for a face a point inside it ([`FaceAlgorithmsFaceRef::inner_point`]).
+pub fn direction_view(state: &State, target: &DirectionTarget, names: &NameTable) -> Result<DirectionView, Refusal> {
+    let none = || Refusal::Unsupported("Direction.Object");
+    let (direction, origin) = match target {
+        DirectionTarget::BasePlane { plane } => {
+            let frame = kernel_plane(*plane).frame(false);
+            (frame.z(), frame.origin())
+        }
+        DirectionTarget::Object { object } => {
+            let name = known(*object, names)?;
+            let world = state.world();
+            match state.locate(&name) {
+                Some(Located::Face(f)) => {
+                    let face = world.face(f);
+                    let shape = world.shape(Element::Face(f));
+                    let direction = shape.direction().ok_or_else(none)?;
+                    let inside = face.inner_point();
+                    (direction, face.surface().eval(inside.x, inside.y))
+                }
+                Some(Located::Edge(e)) => {
+                    let direction = world.shape(Element::Edge(e)).direction().ok_or_else(none)?;
+                    (direction, world.edge(e).middle())
+                }
+                Some(Located::Plane(i)) => {
+                    let frame = &state.plane_at(i).frame;
+                    (frame.z(), frame.origin())
+                }
+                Some(Located::SketchEntity(i, entity)) => {
+                    let sketch = &state.sketch_at(i).sketch;
+                    let curve = sketch.entity_curve(entity).ok().flatten().ok_or_else(none)?;
+                    let pm_geometry::Curve::Line(line) = curve.curve.transformed(&sketch.frame().to_world()) else {
+                        return Err(none());
+                    };
+                    let middle = line.origin() + line.direction() * ((curve.t0 + curve.t1) / 2.0);
+                    (line.direction(), middle)
+                }
+                Some(_) => return Err(none()),
+                None => {
+                    return Err(Refusal::BadRequest(format!(
+                        "{} is not in the state shown",
+                        name.to_text()
+                    )));
+                }
+            }
+        }
+    };
+    Ok(DirectionView {
+        direction: direction.into(),
+        origin: origin.into(),
+    })
+}
+
+/// True if `value` is above 0 and finite.
+fn positive(value: f64) -> bool {
+    value.is_finite()
+        && compare_exact(
+            value,
+            0.0,
+            "a value as the request gives it, checked as its precondition",
+        ) == std::cmp::Ordering::Greater
+}
+
+/// The kernel's level of the wire.
+fn kernel_level(level: ContinuityLevel) -> KernelLevel {
+    match level {
+        ContinuityLevel::G0 => KernelLevel::G0,
+        ContinuityLevel::G1 => KernelLevel::G1,
+        ContinuityLevel::G2 => KernelLevel::G2,
+        ContinuityLevel::G3 => KernelLevel::G3,
+    }
+}
+
+/// The wire level of the kernel's.
+fn level_view(level: KernelLevel) -> ContinuityLevel {
+    match level {
+        KernelLevel::G0 => ContinuityLevel::G0,
+        KernelLevel::G1 => ContinuityLevel::G1,
+        KernelLevel::G2 => ContinuityLevel::G2,
+        KernelLevel::G3 => ContinuityLevel::G3,
+    }
+}
+
+/// The wire status of the kernel's.
+fn status_view(status: KernelStatus) -> ContinuityStatus {
+    match status {
+        KernelStatus::Ok => ContinuityStatus::Ok,
+        KernelStatus::Warn => ContinuityStatus::Warn,
+        KernelStatus::Fail => ContinuityStatus::Fail,
+    }
+}
+
+/// The continuity across the edges `scope` names in `state` ([`pm_analysis::AnalysisWorld::continuity`]): every edge
+/// of the bodies that joins near smoothly ([`pm_analysis::AnalysisEdgeRef::joins_near_smoothly`]), or the edges
+/// named and those of the faces named, each once, in the order of the bodies of the state.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a tolerance that is not above 0 and finite, a number of segments outside 1 to
+/// [`CONTINUITY_MAX_SEGMENTS`], a number the session never gave, or an object that is no edge or face of `state`;
+/// [`Refusal::Inspect`] with an edge whose length does not converge.
+///
+/// # Cost
+/// That of [`pm_analysis::AnalysisWorld::continuity`] over the edges; for the whole part a few normals per edge to
+/// choose them.
+pub fn continuity_view(
+    state: &State,
+    scope: &ContinuityScope,
+    required: ContinuityLevel,
+    tolerances: &ContinuityTolerancesView,
+    segments: u32,
+    names: &mut NameTable,
+) -> Result<ContinuityView, Refusal> {
+    let tolerances = ContinuityTolerances {
+        gap: tolerances.gap,
+        angle: tolerances.angle,
+        curvature: tolerances.curvature,
+        rate: tolerances.rate,
+    };
+    if !KernelLevel::ALL.into_iter().all(|l| positive(tolerances.of(l))) {
+        return Err(Refusal::BadRequest(format!(
+            "the tolerances of continuity are above 0 and finite, got {tolerances:?}"
+        )));
+    }
+    if !(1..=CONTINUITY_MAX_SEGMENTS).contains(&segments) {
+        return Err(Refusal::BadRequest(format!(
+            "an edge is sampled in 1 to {CONTINUITY_MAX_SEGMENTS} segments, got {segments}"
+        )));
+    }
+    let world = state.world();
+    let chosen: Option<BTreeSet<EdgeId>> = match scope {
+        ContinuityScope::Whole => None,
+        ContinuityScope::Objects { objects } => {
+            let mut chosen = BTreeSet::new();
+            for &id in objects {
+                let name = known(id, names)?;
+                match state.locate(&name) {
+                    Some(Located::Edge(e)) => {
+                        chosen.insert(e);
+                    }
+                    Some(Located::Face(f)) => chosen.extend(world.face(f).edges().map(|e| e.id())),
+                    _ => {
+                        return Err(Refusal::BadRequest(format!(
+                            "{} is no edge or face of the state shown",
+                            name.to_text()
+                        )));
+                    }
+                }
+            }
+            Some(chosen)
+        }
+    };
+    let mut edges: Vec<EdgeId> = Vec::new();
+    for &b in state.bodies() {
+        for edge in world.body(b).edges() {
+            let take = match &chosen {
+                Some(chosen) => chosen.contains(&edge.id()),
+                None => edge.joins_near_smoothly(),
+            };
+            if take && !edges.contains(&edge.id()) {
+                edges.push(edge.id());
+            }
+        }
+    }
+    let results = world.continuity(&edges, kernel_level(required), &tolerances, segments as usize);
+    let mut views = Vec::with_capacity(results.len());
+    for (&e, result) in edges.iter().zip(results) {
+        let edge = world.edge(e);
+        let name = edge
+            .name()
+            .expect("the edges of a state after a feature are named")
+            .clone();
+        let measured = result.map_err(|_| Refusal::Inspect {
+            object: name.clone(),
+            error: InspectError::Length,
+        })?;
+        views.push(edge_continuity_view(&measured, &name, state, names));
+    }
+    Ok(ContinuityView { edges: views })
+}
+
+/// The wire form of the continuity of the edge named `name` of `state`.
+fn edge_continuity_view(
+    measured: &EdgeContinuity,
+    name: &Name,
+    state: &State,
+    names: &mut NameTable,
+) -> EdgeContinuityView {
+    let world = state.world();
+    let sample = |s: &ContinuitySample| ContinuitySampleView {
+        t: s.t,
+        along: s.along,
+        at: s.point.into(),
+        normal: s.normal.into(),
+        gap: s.gap,
+        angle: s.angle,
+        curvatures: s.curvatures,
+        g2: s.g2,
+        rates: s.rates,
+        g3: s.g3,
+        status: s.status.map(status_view),
+    };
+    EdgeContinuityView {
+        edge: names.id(name),
+        faces: measured.faces.iter().map(|&f| names.id(world.face(f).name())).collect(),
+        kind: match measured.kind {
+            EdgeKind::Judged => EdgeContinuityKind::Judged,
+            EdgeKind::Corner => EdgeContinuityKind::Corner,
+            EdgeKind::Open => EdgeContinuityKind::Open,
+        },
+        status: measured.status.map(status_view),
+        length: measured.length,
+        max: measured.max,
+        worst: measured.worst.map(|w| ContinuityWorstView {
+            t: w.t,
+            at: w.point.into(),
+            level: level_view(w.level),
+            value: w.value,
+        }),
+        samples: measured.samples.iter().map(sample).collect(),
+    }
+}
+
+/// The wire form of the runs of a comb of the object `object`, its buffers pushed to `writer`, with its sharpest
+/// tooth.
+fn comb_view(object: NameId, runs: &[Vec<CombTooth>], writer: &mut EnvelopeWriter) -> CombView {
+    let mut peak: Option<(Vec3, f64)> = None;
+    for tooth in runs.iter().flatten() {
+        let curvature = tooth.curvature.length();
+        let sharper = compare_exact(
+            curvature,
+            peak.map_or(0.0, |(_, k)| k),
+            "curvatures of teeth, the largest of which is the peak; a tie keeps the first",
+        ) == std::cmp::Ordering::Greater;
+        if sharper {
+            peak = Some((tooth.point, curvature));
+        }
+    }
+    CombView {
+        object,
+        runs: runs
+            .iter()
+            .map(|run| {
+                let points: Vec<Vec3> = run.iter().map(|t| t.point).collect();
+                let curvatures: Vec<Vec3> = run.iter().map(|t| t.curvature).collect();
+                CombRunView {
+                    points: writer.push_f32(&flat(&points, None)),
+                    curvatures: writer.push_f32(&flat(&curvatures, None)),
+                }
+            })
+            .collect(),
+        peak: peak.map(|(at, curvature)| CombPeakView {
+            at: at.into(),
+            curvature,
+        }),
+    }
+}
+
+/// The curvature combs of edges, faces and entities of sketches of `state`: an edge along its curve
+/// ([`pm_analysis::AnalysisEdgeRef::comb`]), a face along its parameter lines
+/// ([`pm_analysis::AnalysisFaceRef::isoline_combs`]), an entity of a sketch along its curve carried into the world;
+/// a point of a sketch, or an entity that is degenerate where it was solved, has no teeth.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a density outside 1 to [`COMB_MAX_DENSITY`], a number of lines outside 1 to
+/// [`COMB_MAX_LINES`], a number the session never gave, or an object that is no edge, face or entity of a sketch of
+/// `state`; [`Refusal::Inspect`] with a face whose lines do not meet its boundary in a way that can be found.
+///
+/// # Cost
+/// One evaluation with second derivatives per tooth; per line of a face its crossings with the boundary.
+pub fn comb_views(
+    state: &State,
+    objects: &[NameId],
+    density: u32,
+    lines: u32,
+    directions: IsolineDirections,
+    names: &NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<Vec<CombView>, Refusal> {
+    if !(1..=COMB_MAX_DENSITY).contains(&density) || !(1..=COMB_MAX_LINES).contains(&lines) {
+        return Err(Refusal::BadRequest(format!(
+            "a comb takes 1 to {COMB_MAX_DENSITY} teeth and 1 to {COMB_MAX_LINES} lines, got {density} and {lines}"
+        )));
+    }
+    let axes: &[ParameterAxis] = match directions {
+        IsolineDirections::U => &[ParameterAxis::U],
+        IsolineDirections::V => &[ParameterAxis::V],
+        IsolineDirections::Both => &[ParameterAxis::U, ParameterAxis::V],
+    };
+    let (density, lines) = (density as usize, lines as usize);
+    let world = state.world();
+    let mut combs = Vec::with_capacity(objects.len());
+    for &id in objects {
+        let name = known(id, names)?;
+        let runs = match state.locate(&name) {
+            Some(Located::Edge(e)) => world.edge(e).comb(density),
+            Some(Located::Face(f)) => {
+                world
+                    .face(f)
+                    .isoline_combs(axes, lines, density)
+                    .map_err(|_| Refusal::Inspect {
+                        object: name.clone(),
+                        error: InspectError::Crossings,
+                    })?
+            }
+            Some(Located::SketchEntity(i, entity)) => {
+                let sketch = &state.sketch_at(i).sketch;
+                match sketch.entity_curve(entity) {
+                    Ok(Some(curve)) => curve
+                        .curve
+                        .transformed(&sketch.frame().to_world())
+                        .comb(curve.t0, curve.t1, density),
+                    // A point has no curvature; a degenerate entity no curve to comb.
+                    Ok(None) | Err(_) => Vec::new(),
+                }
+            }
+            Some(Located::SketchPoint(..)) => Vec::new(),
+            _ => {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no edge, face or entity of a sketch of the state shown",
+                    name.to_text()
+                )));
+            }
+        };
+        combs.push(comb_view(id, &runs, writer));
+    }
+    Ok(combs)
+}
+
+/// The principal curvatures at the points of the meshes the UI holds of the faces of `state` (all of them where
+/// `faces` is empty), with their automatic ranges ([`CurvatureRanges::of`]).
+///
+/// # Errors
+/// [`Refusal::WrongState`] with `ViewHeld` if the UI holds no meshes of this state (`held` is none);
+/// [`Refusal::BadRequest`] for a number the session never gave or a name that is no face of `state`.
+///
+/// # Cost
+/// One evaluation of the second derivatives per point of the meshes, the ranges in O(p log p), and the copy of the
+/// curvatures into the envelope.
+pub fn curvature_map_view(
+    state: &State,
+    held: Option<&Tessellation>,
+    faces: &[NameId],
+    names: &mut NameTable,
+    writer: &mut EnvelopeWriter,
+) -> Result<CurvatureMapView, Refusal> {
+    let tessellation = held.ok_or(Refusal::WrongState("ViewHeld"))?;
+    let world = state.world();
+    let mut chosen = BTreeSet::new();
+    for &id in faces {
+        let name = known(id, names)?;
+        match state.locate(&name) {
+            Some(Located::Face(f)) => {
+                chosen.insert(f);
+            }
+            _ => {
+                return Err(Refusal::BadRequest(format!(
+                    "{} is no face of the state shown",
+                    name.to_text()
+                )));
+            }
+        }
+    }
+    let mut measured = Vec::new();
+    for &b in state.bodies() {
+        for face in world.body(b).faces() {
+            if !(faces.is_empty() || chosen.contains(&face.id())) {
+                continue;
+            }
+            let mesh = tessellation
+                .face(face.id())
+                .expect("the tessellation the UI holds has a mesh of every face of its world");
+            measured.push((face, mesh.clone(), face.mesh_curvatures(mesh)));
+        }
+    }
+    let ranges = CurvatureRanges::of(
+        &measured
+            .iter()
+            .map(|(_, mesh, curvatures)| (mesh.as_ref(), curvatures.as_slice()))
+            .collect::<Vec<_>>(),
+    );
+    let faces = measured
+        .iter()
+        .map(|(face, _, curvatures)| {
+            let values: Vec<f64> = curvatures.iter().flatten().copied().collect();
+            FaceCurvatureView {
+                face: names.id(face.name()),
+                curvatures: writer.push_f32(&single(&values)),
+            }
+        })
+        .collect();
+    Ok(CurvatureMapView {
+        faces,
+        ranges: CurvatureRangesView {
+            gaussian: ranges.gaussian,
+            mean: ranges.mean,
+            max: ranges.max,
+            min: ranges.min,
+            radius: ranges.radius,
+        },
+        flat: CURVATURE_FLAT,
+    })
+}
+
+/// The principal curvatures of the face `face` of `state` at the point of it nearest to `point`.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave, a name that is no face of `state`, or a point that is
+/// not finite; [`Refusal::Inspect`] with `Curvature` where the surface is singular all around the point.
+///
+/// # Cost
+/// A projection onto the surface of the face and one evaluation of its second derivatives.
+pub fn curvature_at_view(
+    state: &State,
+    face: NameId,
+    point: [f64; 3],
+    names: &NameTable,
+) -> Result<CurvatureAtView, Refusal> {
+    let name = known(face, names)?;
+    let Some(Located::Face(f)) = state.locate(&name) else {
+        return Err(Refusal::BadRequest(format!(
+            "{} is no face of the state shown",
+            name.to_text()
+        )));
+    };
+    if !point.iter().all(|c| c.is_finite()) {
+        return Err(Refusal::BadRequest(format!("a point is finite, got {point:?}")));
+    }
+    let face = state.world().face(f);
+    let (foot, curvature) = face.curvature_near(Vec3::from(point)).ok_or(Refusal::Inspect {
+        object: name.clone(),
+        error: InspectError::Curvature,
+    })?;
+    Ok(CurvatureAtView {
+        point: foot.into(),
+        k1: curvature.k1,
+        k2: curvature.k2,
+        d1: curvature.d1.into(),
+        d2: curvature.d2.into(),
+        gaussian: curvature.gaussian(),
+        mean: curvature.mean(),
+    })
+}

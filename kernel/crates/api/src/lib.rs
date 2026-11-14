@@ -16,8 +16,10 @@
 //! version of the kernel; for the part tests, which record the trace of a part, the trace.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
+pub mod appearance;
 pub mod debug;
 pub mod errors;
+pub mod evaluate;
 pub mod features;
 pub mod file;
 pub mod measure;

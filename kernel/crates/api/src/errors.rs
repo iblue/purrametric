@@ -18,8 +18,8 @@ use pm_analysis::MeasureError;
 use pm_errors::{BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_features::{
-    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, OperationError, OperationFailure,
-    ParameterError, ReferenceError, ReorderError,
+    BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
+    OperationFailure, ParameterError, ReferenceError, ReorderError,
 };
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
@@ -758,6 +758,17 @@ pub enum Refusal {
         /// Which integral did not converge.
         error: MeasureError,
     },
+    /// A face or an edge could not be inspected by a tool of the Evaluate tab: a computation of the analysis did not
+    /// converge or has no value there. Its code is `Measure.<computation>`, e.g. `Measure.Length`, with the object.
+    Inspect {
+        /// The face or edge.
+        object: Name,
+        /// Which computation failed.
+        error: InspectError,
+    },
+    /// A look is not valid. Its code is `Look.<field>`, with the value that is not valid as a number (none for the
+    /// code of the material).
+    Look(LookError),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -795,21 +806,82 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
             error: error_view(&FeatureError::Parameter(error.clone()), names),
         },
         Refusal::Measure { body, error } => RequestError::Refused {
-            error: error_view(&Unmeasured(body, *error), names),
+            error: error_view(
+                &Unmeasured(
+                    body,
+                    match error {
+                        MeasureError::Area => "Area",
+                        MeasureError::MassProperties => "MassProperties",
+                    },
+                ),
+                names,
+            ),
+        },
+        Refusal::Inspect { object, error } => RequestError::Refused {
+            error: error_view(
+                &Unmeasured(
+                    object,
+                    match error {
+                        InspectError::Area => "Area",
+                        InspectError::Length => "Length",
+                        InspectError::Crossings => "Crossings",
+                        InspectError::Curvature => "Curvature",
+                    },
+                ),
+                names,
+            ),
+        },
+        Refusal::Look(error) => RequestError::Refused {
+            error: error_view(error, names),
         },
     }
 }
 
-/// A body that could not be measured: `Measure.<integral>` with the body.
-struct Unmeasured<'a>(&'a Name, MeasureError);
+/// Which computation of an inspection of the Evaluate tab failed for a face or an edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InspectError {
+    /// The area of a face.
+    Area,
+    /// The length of an edge or of a piece of it.
+    Length,
+    /// The places where a parameter line of a face meets its boundary.
+    Crossings,
+    /// The curvature of a face, whose surface is singular around the point.
+    Curvature,
+}
+
+/// An object that could not be measured: `Measure.<computation>` with the object.
+struct Unmeasured<'a>(&'a Name, &'static str);
 
 impl Coded for Unmeasured<'_> {
     fn describe(&self, data: &mut ErrorData) {
-        let integral = match self.1 {
-            MeasureError::Area => "Area",
-            MeasureError::MassProperties => "MassProperties",
-        };
-        data.segment("Measure").segment(integral).objects([self.0]);
+        data.segment("Measure").segment(self.1).objects([self.0]);
+    }
+}
+
+impl Coded for LookError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Look");
+        match self {
+            LookError::MaterialCode(_) => {
+                data.segment("Material");
+            }
+            LookError::Color(value) => {
+                data.segment("Color").number(*value);
+            }
+            LookError::Roughness(value) => {
+                data.segment("Roughness").number(*value);
+            }
+            LookError::Layer(value) => {
+                data.segment("Layer").number(*value);
+            }
+            LookError::ToolDiameter(value) => {
+                data.segment("ToolDiameter").number(*value);
+            }
+            LookError::Scale(value) => {
+                data.segment("Scale").number(*value);
+            }
+        }
     }
 }
 

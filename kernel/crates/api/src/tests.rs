@@ -24,6 +24,8 @@ use pm_protocol::sketch::{
 use pm_protocol::{NameId, NameNode, PROTOCOL_VERSION};
 use pm_trace::{Counter, Span, Trace, TraceItem};
 
+mod evaluate;
+
 use crate::{BugFile, BugId, BugSink, Session, SessionConfig, TraceLevel, monotonic_clock};
 
 /// Counts the reproduction files.

@@ -7,11 +7,15 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
 use crate::feature::{BasePlane, FeatureSpec, LoftConnectorsView, ParameterView};
-use crate::measure::MassPropertiesView;
-use crate::model::{MeshQualityView, ModelView};
+use crate::measure::{
+    CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
+    CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
+};
+use crate::model::{MeshQualityView, ModelView, ViewKind};
 use crate::name::{NameId, NameNode};
 use crate::sketch::{DimensionCandidate, FrameView, SketchOp, SketchView, SnapPointView};
 
@@ -174,6 +178,71 @@ pub enum RequestBody {
         /// masses and the moments of inertia of the reply come (e.g. 0.001 g/mm³ for water, and grams back).
         density: f64,
     },
+    /// Measure one or two faces, edges or vertices of the state the view `view` shows: what each measures (its kind,
+    /// length or area, radius, centre, axis, normal or direction, point) and, for two, their minimum distance with its
+    /// feet, the angle between planes and lines, the distance of parallel planes and of centres or axes. Changes
+    /// nothing. The reply is [`ReplyBody::Measure`].
+    Measure {
+        /// The view whose state is measured: `main` or `preview`.
+        view: ViewKind,
+        /// One or two faces, edges or vertices, in the order the user picked them.
+        objects: Vec<NameId>,
+    },
+    /// The direction of a planar face, a straight edge, a construction plane, a line of a sketch or a base plane, e.g.
+    /// the light of the zebra stripes or the pull direction of a draft analysis. Changes nothing. The reply is
+    /// [`ReplyBody::Direction`].
+    Direction {
+        /// The view whose state the object is taken from: `main` or `preview`.
+        view: ViewKind,
+        /// What the direction is taken from.
+        target: DirectionTarget,
+    },
+    /// The continuity of faces across edges of the state the view `view` shows, sampled along each edge and judged up
+    /// to a level. Changes nothing. The reply is [`ReplyBody::Continuity`].
+    Continuity {
+        /// The view whose state is checked: `main` or `preview`.
+        view: ViewKind,
+        /// The edges checked.
+        scope: ContinuityScope,
+        /// The highest level judged.
+        required: ContinuityLevel,
+        /// The tolerance of each level.
+        tolerances: ContinuityTolerancesView,
+        /// The number of segments each edge is sampled in, from 1 to 1000.
+        segments: u32,
+    },
+    /// The curvature combs of edges, of the parameter lines of faces and of entities of sketches of the state the view
+    /// `view` shows. Changes nothing. The reply is [`ReplyBody::Comb`].
+    Comb {
+        /// The view whose state is combed: `main` or `preview`.
+        view: ViewKind,
+        /// The edges, faces and entities of sketches.
+        objects: Vec<NameId>,
+        /// The teeth per curve, from 1 to 1000.
+        density: u32,
+        /// The parameter lines of a face per direction, from 1 to 100.
+        lines: u32,
+        /// Which parameter lines of a face.
+        directions: IsolineDirections,
+    },
+    /// The principal curvatures at every point of the meshes the UI holds of the view `view`, with automatic ranges
+    /// of the quantities a map colours by. Changes nothing. The reply is [`ReplyBody::CurvatureMap`].
+    CurvatureMap {
+        /// The view whose meshes are mapped: `main` or `preview`.
+        view: ViewKind,
+        /// The faces; empty for every face of the view.
+        faces: Vec<NameId>,
+    },
+    /// The principal curvatures and directions of a face at the point nearest to a point, e.g. under the pointer.
+    /// Changes nothing. The reply is [`ReplyBody::CurvatureAt`].
+    CurvatureAt {
+        /// The view whose state the face is taken from: `main` or `preview`.
+        view: ViewKind,
+        /// The face.
+        face: NameId,
+        /// A point on or near the face.
+        point: [f64; 3],
+    },
     /// The numbers in this session of names the UI held in a session that ended (after a reload of the page or a
     /// restart of the kernel), given in their wire form: the numbers of a session mean nothing in another one, the
     /// names do. Changes nothing but the numbering of names.
@@ -263,6 +332,16 @@ pub enum FeatureEdit {
         /// Whether its sketch or plane is hidden afterwards.
         hidden: bool,
     },
+    /// Set a look for the part, features or faces, or clear their looks. Nothing is regenerated: a look changes how
+    /// faces show, not what they are.
+    SetAppearance {
+        /// What the look is set for.
+        target: AppearanceTarget,
+        /// The look; none to clear the looks of the target.
+        look: Option<LookView>,
+    },
+    /// Clear every look of the part. Nothing is regenerated.
+    ResetAppearance,
     /// Move the rollback marker: the features behind it are not computed.
     SetRollback {
         /// The number of features before the marker.
@@ -399,6 +478,36 @@ pub enum ReplyBody {
         /// What the bodies measure.
         properties: MassPropertiesView,
     },
+    /// The answer to [`RequestBody::Measure`].
+    Measure {
+        /// What the objects measure.
+        measure: MeasureView,
+    },
+    /// The answer to [`RequestBody::Direction`].
+    Direction {
+        /// The direction.
+        direction: DirectionView,
+    },
+    /// The answer to [`RequestBody::Continuity`].
+    Continuity {
+        /// The continuity of each edge.
+        continuity: ContinuityView,
+    },
+    /// The answer to [`RequestBody::Comb`].
+    Comb {
+        /// The comb of each object, in the order asked for.
+        combs: Vec<CombView>,
+    },
+    /// The answer to [`RequestBody::CurvatureMap`].
+    CurvatureMap {
+        /// The curvatures and their ranges.
+        map: CurvatureMapView,
+    },
+    /// The answer to [`RequestBody::CurvatureAt`].
+    CurvatureAt {
+        /// The curvature at the point.
+        curvature: CurvatureAtView,
+    },
     /// The open sketch was closed. After [`RequestBody::FinishSketch`] the part changed as well.
     SketchClosed {
         /// The part, if it changed.
@@ -421,6 +530,9 @@ pub struct PartView {
     pub can_undo: bool,
     /// Whether the session's history has a step to go forward to.
     pub can_redo: bool,
+    /// The looks the part keeps for itself, its features and its faces. Boxed, because it is far larger than the
+    /// other fields and the part is in many replies.
+    pub appearance: Box<AppearanceView>,
 }
 
 /// A feature in the tree.

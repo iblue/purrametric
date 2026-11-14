@@ -12,13 +12,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::State;
+use pm_features::{Appearance, State};
 use pm_geometry::Surface;
 use pm_naming::Name;
+use pm_numerics::{Box3, Transform};
 use pm_protocol::model::{
-    BodyView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadHoleView, ThreadView,
-    ViewKind,
+    BodyView, BoundsView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadHoleView,
+    ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
@@ -78,7 +80,8 @@ impl ViewCache {
 
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
     /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
-    /// out. The threads are those of `state` ([`thread_views`]).
+    /// out. The threads are those of `state` ([`thread_views`]), the looks of its faces those `appearance` gives them
+    /// ([`crate::appearance::face_looks`]).
     ///
     /// The state is tessellated incrementally from the state sent last at the same quality, if the view keeps that
     /// quality and the state is of the same family; else anew. The quality becomes the one used last; a quality not
@@ -92,11 +95,12 @@ impl ViewCache {
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at a quality the
     /// view does not keep), O(faces · log faces) for the comparison, the sampling of every shown sketch of the state,
     /// O((sketches + planes) · hidden) to leave out the hidden ones, the threads ([`thread_views`]), and the copy of the
-    /// changed meshes into the envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality.
+    /// changed meshes into the envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality; the looks of the faces.
     pub fn update(
         &mut self,
         state: &State,
         hidden: &[&Name],
+        appearance: &Appearance,
         quality: MeshQuality,
         names: &mut NameTable,
         writer: &mut EnvelopeWriter,
@@ -155,6 +159,8 @@ impl ViewCache {
             })
             .collect();
         let threads = thread_views(state, names);
+        let (looks, face_looks) = crate::appearance::face_looks(appearance, state, names);
+        let bounds = bounds_view(state);
         let reset = self.held.is_none();
         // The level used moves to the front; a new one takes the place of the last.
         let used = kept.unwrap_or(MESH_LEVELS_PER_VIEW - 1);
@@ -173,6 +179,9 @@ impl ViewCache {
             sketches,
             planes,
             threads,
+            looks,
+            face_looks,
+            bounds,
         }
     }
 
@@ -362,5 +371,23 @@ pub(crate) fn reference_view(
             })
             .collect(),
         threads: Vec::new(),
+        looks: Vec::new(),
+        face_looks: Vec::new(),
+        bounds: None,
     }
+}
+
+/// The box of the bodies of `state` ([`AnalysisBodyRef::bounding_box`], joined); none without a body.
+///
+/// # Cost
+/// A box per face of the bodies.
+fn bounds_view(state: &State) -> Option<BoundsView> {
+    let world = state.world();
+    let joined = state.bodies().iter().fold(Box3::empty(), |b, &body| {
+        b.union(&world.body(body).bounding_box(&Transform::IDENTITY))
+    });
+    (!joined.is_empty()).then(|| BoundsView {
+        min: joined.min.into(),
+        max: joined.max.into(),
+    })
 }

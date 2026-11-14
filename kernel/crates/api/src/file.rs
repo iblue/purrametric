@@ -9,7 +9,8 @@
 //!   "groups":   [group, …]       the split groups of links, each once, as indices from the links
 //!   "counters": [{kind, next}]   the next number of every kind of feature that has drawn one
 //!   "features": [feature, …]     the features with their parameters, references and sketches, names as indices
-//!   "rollback": n }              the number of features before the rollback marker
+//!   "rollback": n,               the number of features before the rollback marker
+//!   "appearance": {…} }          the looks of the part, of features and of faces; absent where there is none
 //! ```
 //!
 //! The truth of a part is its list of features, so the file holds only that; the states are computed again when
@@ -30,11 +31,12 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugFile, ChamferFeature, ChamferMeasure, ChamferSet,
-    EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead,
-    HoleShape, HoleStart, LoftConnection, LoftFeature, MirrorFeature, Overflow, Part, PlaneChoice, PlaneDefinition,
-    PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
+    ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet,
+    HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
+    Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, RevolveExtent,
+    RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -75,6 +77,143 @@ struct PartFile {
     counters: Vec<CounterFile>,
     features: Vec<FeatureFile>,
     rollback: usize,
+    /// Absent in files written before parts had looks, and in files of parts without any. Rejected: a new version of
+    /// the format, which would refuse every older file for a field they all do without.
+    #[serde(default, skip_serializing_if = "AppearanceFile::is_empty")]
+    appearance: AppearanceFile,
+}
+
+/// The looks of a part.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AppearanceFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    part: Option<LookFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    features: Vec<FeatureLookFile>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    faces: Vec<FaceLookFile>,
+}
+
+impl AppearanceFile {
+    /// True if the part has no look.
+    fn is_empty(&self) -> bool {
+        self.part.is_none() && self.features.is_empty() && self.faces.is_empty()
+    }
+}
+
+/// The look of a feature.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FeatureLookFile {
+    feature: NameIndex,
+    look: LookFile,
+}
+
+/// The look of a face, by a reference.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FaceLookFile {
+    face: ReferenceFile,
+    look: LookFile,
+}
+
+/// A look.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LookFile {
+    material: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    color: Option<[f64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    roughness: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layer: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    build_direction: Option<BuildDirectionFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    axis: Option<LookAxisFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tool_diameter: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scale: Option<f64>,
+}
+
+/// A direction a print was built in.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum BuildDirectionFile {
+    PlusX,
+    MinusX,
+    PlusY,
+    MinusY,
+    PlusZ,
+    MinusZ,
+}
+
+/// An axis of a look.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum LookAxisFile {
+    X,
+    Y,
+    Z,
+}
+
+impl LookFile {
+    /// The file form of a look.
+    fn of(look: &Look) -> LookFile {
+        LookFile {
+            material: look.material.clone(),
+            color: look.color,
+            roughness: look.roughness,
+            layer: look.layer,
+            build_direction: look.build_direction.map(|d| match d {
+                BuildDirection::PlusX => BuildDirectionFile::PlusX,
+                BuildDirection::MinusX => BuildDirectionFile::MinusX,
+                BuildDirection::PlusY => BuildDirectionFile::PlusY,
+                BuildDirection::MinusY => BuildDirectionFile::MinusY,
+                BuildDirection::PlusZ => BuildDirectionFile::PlusZ,
+                BuildDirection::MinusZ => BuildDirectionFile::MinusZ,
+            }),
+            axis: look.axis.map(|a| match a {
+                LookAxis::X => LookAxisFile::X,
+                LookAxis::Y => LookAxisFile::Y,
+                LookAxis::Z => LookAxisFile::Z,
+            }),
+            tool_diameter: look.tool_diameter,
+            scale: look.scale,
+        }
+    }
+
+    /// The look of the file, checked.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] if the look is not valid ([`Look::check`]).
+    fn look(&self) -> Result<Look, Refusal> {
+        let look = Look {
+            material: self.material.clone(),
+            color: self.color,
+            roughness: self.roughness,
+            layer: self.layer,
+            build_direction: self.build_direction.map(|d| match d {
+                BuildDirectionFile::PlusX => BuildDirection::PlusX,
+                BuildDirectionFile::MinusX => BuildDirection::MinusX,
+                BuildDirectionFile::PlusY => BuildDirection::PlusY,
+                BuildDirectionFile::MinusY => BuildDirection::MinusY,
+                BuildDirectionFile::PlusZ => BuildDirection::PlusZ,
+                BuildDirectionFile::MinusZ => BuildDirection::MinusZ,
+            }),
+            axis: self.axis.map(|a| match a {
+                LookAxisFile::X => LookAxis::X,
+                LookAxisFile::Y => LookAxis::Y,
+                LookAxisFile::Z => LookAxis::Z,
+            }),
+            tool_diameter: self.tool_diameter,
+            scale: self.scale,
+        };
+        look.check()
+            .map_err(|error| Refusal::BadRequest(format!("a look of the file is not valid: {error:?}")))?;
+        Ok(look)
+    }
 }
 
 /// The next number of a kind.
@@ -973,7 +1112,7 @@ struct BugFileJson {
 /// # Cost
 /// O(features + objects of their sketches + nodes of their names).
 pub fn write_part(part: &Part) -> String {
-    let file = part_file(part.features(), part.rollback(), part.counters());
+    let file = part_file(part.features(), part.rollback(), part.counters(), part.appearance());
     serde_json::to_string(&file).expect("a part file serializes to JSON")
 }
 
@@ -999,15 +1138,39 @@ pub fn write_bug(file: &BugFile) -> String {
         module: file.payload.module.map(|m| m.name()),
         objects: file.payload.objects.iter().map(Name::to_text).collect(),
         detail: file.payload.detail.clone(),
-        part: part_file(&file.features, (file.feature + 1).min(file.features.len()), &counters),
+        part: part_file(
+            &file.features,
+            (file.feature + 1).min(file.features.len()),
+            &counters,
+            &Appearance::default(),
+        ),
     };
     serde_json::to_string_pretty(&json).expect("a bug file serializes to JSON")
 }
 
-/// The file of a list of features.
-fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters) -> PartFile {
+/// The file of a list of features with the looks of the part.
+fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters, appearance: &Appearance) -> PartFile {
     let mut table = NameWriter::default();
     let features = features.iter().map(|f| feature_file(f, &mut table)).collect();
+    let appearance = AppearanceFile {
+        part: appearance.part().map(LookFile::of),
+        features: appearance
+            .features()
+            .iter()
+            .map(|(feature, look)| FeatureLookFile {
+                feature: table.name(feature),
+                look: LookFile::of(look),
+            })
+            .collect(),
+        faces: appearance
+            .faces()
+            .iter()
+            .map(|(face, look)| FaceLookFile {
+                face: reference_file(face, &mut table),
+                look: LookFile::of(look),
+            })
+            .collect(),
+    };
     PartFile {
         format: PART_FORMAT.to_string(),
         version: FILE_VERSION,
@@ -1016,6 +1179,7 @@ fn part_file(features: &[Feature], rollback: usize, counters: &NameCounters) -> 
         counters: counter_files(counters),
         features,
         rollback,
+        appearance,
     }
 }
 
@@ -1663,6 +1827,8 @@ pub struct OpenedPart {
     pub rollback: usize,
     /// The counters the numbers of the features were drawn from.
     pub counters: NameCounters,
+    /// The looks of the part, its features and its faces.
+    pub appearance: Appearance,
 }
 
 /// Reads a part file. Every check whose violation would break a precondition of the kernel is made here, so that a
@@ -1732,10 +1898,35 @@ pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
             file.rollback
         )));
     }
+    let appearance = &file.appearance;
+    let mut feature_looks: Vec<(Name, Look)> = Vec::with_capacity(appearance.features.len());
+    for entry in &appearance.features {
+        let feature = reader.at(entry.feature)?;
+        if !features.iter().any(|f| *f.name() == feature) || feature_looks.iter().any(|(n, _)| *n == feature) {
+            return Err(Refusal::BadRequest(format!(
+                "the look of {} names no feature or one with a look",
+                feature.to_text()
+            )));
+        }
+        feature_looks.push((feature, entry.look.look()?));
+    }
+    let mut face_looks: Vec<(Reference, Look)> = Vec::with_capacity(appearance.faces.len());
+    for entry in &appearance.faces {
+        let face = reader.reference(&entry.face)?;
+        if face.kind() != EntityKind::Face || face_looks.iter().any(|(r, _)| r.name() == face.name()) {
+            return Err(Refusal::BadRequest(format!(
+                "the look of {} is no look of one face",
+                face.name().to_text()
+            )));
+        }
+        face_looks.push((face, entry.look.look()?));
+    }
+    let part_look = appearance.part.as_ref().map(LookFile::look).transpose()?;
     Ok(OpenedPart {
         features,
         rollback: file.rollback,
         counters,
+        appearance: Appearance::restore(part_look, feature_looks, face_looks),
     })
 }
 

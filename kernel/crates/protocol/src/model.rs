@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::appearance::{FaceLookView, LookView};
 use crate::envelope::{F32Buffer, U32Buffer};
 use crate::feature::Thread;
 use crate::name::NameId;
@@ -67,6 +68,29 @@ pub struct ModelView {
     /// The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
     /// Always complete; threads are few, and their faces are names.
     pub threads: Vec<ThreadView>,
+    /// The looks the faces of the state show, each once. Always complete; looks are few.
+    pub looks: Vec<LookView>,
+    /// The look of every face of the state that has one, by its place in `looks`, one entry per face; a face without
+    /// an entry shows the UI's default. The precedence (a face's own look, that of the feature that created it, that of
+    /// the part) is decided by the kernel. Always complete.
+    pub face_looks: Vec<FaceLookView>,
+    /// A box along the axes of the world that holds every body of the state, e.g. where a section plane starts by
+    /// default: conservative, it may reach somewhat beyond curved faces. None for a state without a body. Always
+    /// complete.
+    pub bounds: Option<BoundsView>,
+}
+
+/// A box along the axes of the world.
+///
+/// Invariant: `min` ≤ `max` in every coordinate. Established by the kernel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct BoundsView {
+    /// The smallest corner.
+    pub min: [f64; 3],
+    /// The largest corner.
+    pub max: [f64; 3],
 }
 
 /// A cosmetic thread on faces of the state: data for drawings, export and manufacturing, not geometry; the meshes of
