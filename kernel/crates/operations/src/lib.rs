@@ -34,8 +34,9 @@ mod sweep;
 
 pub use arrangement::CandidatePair;
 pub use blend::{
-    BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported,
-    CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy, SewPartner,
+    BLEND_EXTENSION_LIMIT, BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult,
+    BlendUnsupported, CONVEXITY_SAMPLES, CornerStyle, ExtendTarget, MixedOrder, OlderRounds, OverflowPolicy,
+    SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
@@ -676,8 +677,9 @@ pub trait OperationsWorld {
     /// otherwise [`pm_errors::BugKind::Unnamed`], raised before anything is changed.
     ///
     /// # Errors
-    /// See [`BlendError`]; a failure found while sewing leaves parts of the body written, on the working copy of the
-    /// feature, which the failed feature discards (see the module of the blend).
+    /// A [`BlendFailure`]: why it failed ([`BlendError`]), and which other arrangement of the same blend can still
+    /// change that. A failure found while sewing leaves parts of the body written, on the working copy of the feature,
+    /// which the failed feature discards (see the module of the blend).
     ///
     /// # Cost
     /// Per edge its blend surface (folded O(1), otherwise a fit), its contact curves traced against the loops of their
@@ -768,7 +770,7 @@ pub trait OperationsWorld {
         chains: &[BlendChainSpec],
         options: BlendOptions,
         name: impl FnMut(&World, BlendCell) -> Option<Name>,
-    ) -> Result<BlendResult, BlendError>;
+    ) -> Result<BlendResult, BlendFailure>;
 }
 
 impl OperationsWorld for World {
@@ -884,7 +886,7 @@ impl OperationsWorld for World {
         chains: &[BlendChainSpec],
         options: BlendOptions,
         name: impl FnMut(&World, BlendCell) -> Option<Name>,
-    ) -> Result<BlendResult, BlendError> {
+    ) -> Result<BlendResult, BlendFailure> {
         blend::blend(self, body, chains, options, name)
     }
 }

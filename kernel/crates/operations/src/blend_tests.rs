@@ -27,9 +27,9 @@ use crate::boolean_tests::{self, block, column, column_on, extruded, name_all, p
 use crate::prelude::*;
 use crate::tests::{segment, sheet};
 use crate::{
-    BlendCell, BlendChainSpec, BlendError, BlendOptions, BlendResult, BlendUnsupported, BoolOp, BoundaryEdge,
-    BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OlderRounds, OverflowPolicy, ProfileLoop,
-    ProfileSegment, SweepCell, SweepEnd,
+    BlendCell, BlendChainSpec, BlendError, BlendFailure, BlendOptions, BlendResult, BlendUnsupported, BoolOp,
+    BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, MixedOrder, OlderRounds, OverflowPolicy,
+    ProfileLoop, ProfileSegment, SweepCell, SweepEnd,
 };
 
 /// The relative target of the volumes.
@@ -119,8 +119,8 @@ fn blend_sections(
         .collect();
     let mut mirrored = world.clone();
     mirrored.transform_body(body, &boolean_tests::mirror());
-    let image = blend(&mut mirrored, body, &swapped, options.clone(), name);
-    let result = blend(world, body, &specs, options, name);
+    let image = blend(&mut mirrored, body, &swapped, options.clone(), name).map_err(|failure| failure.error);
+    let result = blend(world, body, &specs, options, name).map_err(|failure| failure.error);
     assert_mirrored_alike(world, &result, &mut mirrored, &image, body);
     result
 }
@@ -3691,7 +3691,7 @@ fn a_ring_round_crosses_both_sides_of_a_slot_into_a_coaxial_bore() {
 }
 
 /// The block of a re-blend, a plate 10 thick, from the origin to (10, 40, 40).
-fn re_blend_plate(world: &mut World) -> BodyId {
+pub(crate) fn re_blend_plate(world: &mut World) -> BodyId {
     let body = block(world, 1, Vec3::ZERO, Vec3::new(10.0, 40.0, 40.0));
     name_all(world);
     body
@@ -3872,7 +3872,7 @@ fn a_face_of_more_than_two_edges_stays_when_empty_faces_close() {
 
 /// A section of a flange, with its concave edge: the underside at y = 19.684 ends in a convex round of r = 2 about
 /// (12.15, 21.684), leaving a flat only 0.176 wide beside the concave edge, on which a round of r = 9 does not fit.
-fn narrow_flange(world: &mut World) -> (BodyId, EdgeId) {
+pub(crate) fn narrow_flange(world: &mut World) -> (BodyId, EdgeId) {
     let corners = [
         (0.0, 0.0),
         (8.1, 0.0),
@@ -3893,7 +3893,7 @@ fn narrow_flange(world: &mut World) -> (BodyId, EdgeId) {
 }
 
 /// The options of a kept edge, with or without the older round beyond a smooth edge.
-fn keeping(keep_before_rounds: bool) -> BlendOptions {
+pub(crate) fn keeping(keep_before_rounds: bool) -> BlendOptions {
     BlendOptions {
         overflow: OverflowPolicy {
             keep: true,
@@ -5858,4 +5858,126 @@ fn a_chamfer_wider_than_both_faces_of_a_post_on_a_plate_cuts_through_it_down_to_
     chamfer(&mut world, body, vec![edge], w, w).expect("the chamfer through the post");
     let leg = 2.0 * side - w;
     assert_valid_with_volume(&mut world, body, 20.0 * 20.0 * 5.0 + leg * leg / 2.0 * height);
+}
+
+/// The plate of [`re_blend_plate`] with the rim of its top rounded with r = 2.5, and its two vertical edges at the end
+/// y = 0, whose round of r = 5 the ball of does not fit the rim: an older round in the way.
+pub(crate) fn rimmed_plate(world: &mut World) -> (BodyId, [EdgeId; 2]) {
+    let top = |x: f64, y: f64| Vec3::new(x, y, 40.0);
+    let body = re_blend_plate(world);
+    let rim: Vec<(Vec<EdgeId>, f64)> = [
+        (top(0.0, 0.0), top(10.0, 0.0)),
+        (top(10.0, 0.0), top(10.0, 40.0)),
+        (top(10.0, 40.0), top(0.0, 40.0)),
+        (top(0.0, 40.0), top(0.0, 0.0)),
+    ]
+    .iter()
+    .map(|&(a, b)| (vec![edge_between(world, body, a, b)], 2.5))
+    .collect();
+    fillet(world, body, &rim).expect("the rim");
+    let left = edge_between(world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 37.5));
+    let right = edge_between(world, body, Vec3::new(10.0, 0.0, 0.0), Vec3::new(10.0, 0.0, 37.5));
+    (body, [left, right])
+}
+
+/// The blend of the chains of `r` on `body` with `options` as the operation reports it, with its failure whole.
+fn attempt(
+    world: &mut World,
+    body: BodyId,
+    chains: &[(Vec<EdgeId>, f64)],
+    options: BlendOptions,
+) -> Result<BlendResult, BlendFailure> {
+    let specs: Vec<BlendChainSpec> = chains
+        .iter()
+        .map(|(edges, r)| BlendChainSpec {
+            edges: edges.clone(),
+            section: radius(*r),
+            skip_unblendable: false,
+        })
+        .collect();
+    blend(world, body, &specs, options, |w: &World, cell| match cell {
+        BlendCell::Blend(e) => w.edge_name(e),
+        BlendCell::Corner(v) | BlendCell::End(_, v) => w.vertex_name(v),
+    })
+}
+
+#[test]
+fn a_failure_says_whether_the_rebuild_of_an_older_round_can_change_it() {
+    let with = |older_rounds: OlderRounds| BlendOptions {
+        older_rounds,
+        ..BlendOptions::default()
+    };
+    // An older round in the way of a ball that does not fit it: the rebuild builds what the plain blend does not.
+    let mut world = World::new();
+    let (body, [left, right]) = rimmed_plate(&mut world);
+    let chains = [(vec![left], 5.0), (vec![right], 5.0)];
+    let failure = attempt(&mut world.clone(), body, &chains, with(OlderRounds::Keep)).expect_err("the rim in the way");
+    assert!(failure.error.may_reach_an_older_round(), "{failure:?}");
+    assert!(failure.may_come_from_an_older_round, "{failure:?}");
+    attempt(&mut world.clone(), body, &chains, with(OlderRounds::Rebuild)).expect("the rebuild");
+
+    // A failure before the chains are known: a radius below the minimum size, the older round beside it.
+    let failure =
+        attempt(&mut world.clone(), body, &[(vec![left], 1e-7)], with(OlderRounds::Keep)).expect_err("too small");
+    assert_eq!(failure.error, BlendError::TooSmall(left));
+    assert!(!failure.may_come_from_an_older_round);
+
+    // No older round at all: the ball too big for a cube fails with an error that may come from one, and the rebuild
+    // it rules out fails as well, with the body unchanged.
+    let mut cube_world = World::new();
+    let body = cube(&mut cube_world);
+    let edge = edge_between(&cube_world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let failure = attempt(
+        &mut cube_world.clone(),
+        body,
+        &[(vec![edge], 12.0)],
+        with(OlderRounds::Keep),
+    )
+    .expect_err("too big");
+    assert!(failure.error.may_reach_an_older_round(), "{failure:?}");
+    assert!(!failure.may_come_from_an_older_round);
+    let mut rebuilt = cube_world.clone();
+    let refused = attempt(&mut rebuilt, body, &[(vec![edge], 12.0)], with(OlderRounds::Rebuild));
+    assert!(
+        matches!(&refused, Err(f) if matches!(f.error, BlendError::Unsupported(BlendUnsupported::Strip(_)))),
+        "{refused:?}"
+    );
+    assert_eq!(
+        rebuilt.body(body).faces().count(),
+        cube_world.body(body).faces().count()
+    );
+    // The default rebuilds on its own where it can, and keeps the failure of the plain blend where it cannot.
+    let failure = attempt(
+        &mut cube_world,
+        body,
+        &[(vec![edge], 12.0)],
+        with(OlderRounds::RebuildOnFailure),
+    )
+    .expect_err("too big");
+    assert!(
+        matches!(failure.error, BlendError::TooBig(e, _) if e == edge),
+        "{failure:?}"
+    );
+}
+
+#[test]
+fn a_failure_that_met_no_older_round_of_the_opposite_convexity_fails_alike_with_its_rim_kept() {
+    // Keeping the rim of an older round of the opposite convexity is read only where the ball meets one: a blend
+    // that met none runs the same with it, the general case, and fails the same way. Every edge kept and none
+    // allowed to stay or be notched: the round wider than the faces of the cube overflows them and fails.
+    let mut world = World::new();
+    let body = cube(&mut world);
+    let edge = edge_between(&world, body, Vec3::new(0.0, 0.0, 10.0), Vec3::new(10.0, 0.0, 10.0));
+    let chains = [(vec![edge], 12.0)];
+    let options = |keep_before_rounds: bool| BlendOptions {
+        overflow: OverflowPolicy {
+            cliff: false,
+            notch: false,
+            ..keeping(keep_before_rounds).overflow
+        },
+        ..keeping(keep_before_rounds)
+    };
+    let failure = attempt(&mut world.clone(), body, &chains, options(false)).expect_err("an overflow");
+    assert!(!failure.met_opposite_round, "{failure:?}");
+    assert_eq!(attempt(&mut world, body, &chains, options(true)), Err(failure));
 }

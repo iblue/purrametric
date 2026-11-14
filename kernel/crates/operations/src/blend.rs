@@ -85,6 +85,7 @@ mod sheet;
 mod stitch;
 mod trace;
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -161,13 +162,18 @@ pub struct BlendOptions {
 /// What a blend does with an older round in the way of its ball.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum OlderRounds {
-    /// Where the blend fails on the body as it is, take such a round out and build it again after the new one.
+    /// Where the blend fails on the body as it is with an error that may come from an older round
+    /// ([`BlendError::may_reach_an_older_round`]) and such a round is in the way of a chain, take it out and build it
+    /// again after the new one; the failure of the plain blend stands where that fails too.
     #[default]
     RebuildOnFailure,
-    /// The blend works on the body as it is: for a caller with other arrangements of the same blend to try first.
+    /// The blend works on the body as it is: for a caller with other arrangements of the same blend to try first,
+    /// which the failure tells whether the rebuild can change the outcome
+    /// ([`BlendFailure::may_come_from_an_older_round`]).
     Keep,
     /// Only the rebuild, for that caller after its other arrangements failed. Without an older round in the way the
-    /// blend fails at once with [`BlendUnsupported::Strip`] of a face of the first edge, and the body is unchanged.
+    /// blend fails after phase A, without tracing anything, with [`BlendUnsupported::Strip`] of a face of the first
+    /// edge, and the body is unchanged; at once where the body has no round at all.
     Rebuild,
 }
 
@@ -276,6 +282,40 @@ pub struct BlendResult {
     /// faces; of the first round what the second kept, a face it split as its pieces. Empty if every edge was passed
     /// over with `skip_unblendable`; the body is unchanged then.
     pub faces: Vec<FaceId>,
+}
+
+/// A blend that failed: its error, and which other arrangement of the same blend on the same body can still change the
+/// outcome, as far as the failed blend learned it on its way. For a caller that tries arrangements of its own
+/// ([`OlderRounds::Keep`]): an arrangement these facts rule out runs into the same failure, and asking them saves its
+/// run.
+///
+/// Invariant: both facts describe the run that failed, over all its rounds and the arrangements it tried inside.
+/// Established by [`crate::OperationsWorld::blend`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlendFailure {
+    /// Why the blend failed, as reported.
+    pub error: BlendError,
+    /// Whether the failure may come from an older round in the way of a chain: the error may
+    /// ([`BlendError::may_reach_an_older_round`]) and the body has such a round ([`reblend`]). Only then is the
+    /// rebuild of [`OlderRounds::Rebuild`] worth a run; without such a round it fails at once. Under
+    /// [`OlderRounds::RebuildOnFailure`] the blend has tried it already. False where the blend failed before its
+    /// chains were known.
+    pub may_come_from_an_older_round: bool,
+    /// Whether phase B met a smooth edge of a support to an older round of the opposite convexity while edges were
+    /// kept, the only place where [`OverflowPolicy::keep_before_rounds`] is read. False: the same blend with that
+    /// option flipped runs exactly as this one did and fails the same way.
+    pub met_opposite_round: bool,
+}
+
+impl BlendFailure {
+    /// A failure found before the chains were known, which no other arrangement explains.
+    fn unexplained(error: BlendError) -> BlendFailure {
+        BlendFailure {
+            error,
+            may_come_from_an_older_round: false,
+            met_opposite_round: false,
+        }
+    }
 }
 
 /// With what a piece of a sheet was cut, for the message.
@@ -539,12 +579,12 @@ pub(crate) fn blend(
     specs: &[BlendChainSpec],
     options: BlendOptions,
     name: impl FnMut(&World, BlendCell) -> Option<Name>,
-) -> Result<BlendResult, BlendError> {
+) -> Result<BlendResult, BlendFailure> {
     let rebuilding = options.older_rounds == OlderRounds::Rebuild;
     let result = blend_rounds(world, body, specs, options, name);
     // The rebuild is a last attempt after failures already told: its own failure tells nothing new.
-    if !rebuilding && let Err(e) = &result {
-        step_failed(world, e);
+    if !rebuilding && let Err(failure) = &result {
+        step_failed(world, &failure.error);
     }
     result
 }
@@ -555,24 +595,47 @@ fn blend_rounds(
     specs: &[BlendChainSpec],
     options: BlendOptions,
     mut name: impl FnMut(&World, BlendCell) -> Option<Name>,
-) -> Result<BlendResult, BlendError> {
+) -> Result<BlendResult, BlendFailure> {
     Trace::span(Span::Blend, Module::Operations, || {
         // The body before the operation: the callback names every cell there, and the second round maps its pieces
         // back to it. A clone of a world is O(1).
         let input = world.clone();
         if options.older_rounds == OlderRounds::Rebuild && !world.body(body).faces().any(|f| f.blend().is_some()) {
-            return Err(no_older_round(world, specs));
+            return Err(BlendFailure::unexplained(no_older_round(world, specs)));
         }
         let chains = Trace::span(Span::BlendDefinition, Module::Operations, || {
             definition::chains(world, body, specs, |_| options.propagate)
-        })?;
+        })
+        .map_err(BlendFailure::unexplained)?;
         if chains.is_empty() {
             return Ok(BlendResult { faces: Vec::new() });
         }
+        let met_opposite_round = Cell::new(false);
+        let failure = |error: BlendError, rounds: &[FaceId]| BlendFailure {
+            error,
+            may_come_from_an_older_round: !rounds.is_empty(),
+            met_opposite_round: met_opposite_round.get(),
+        };
         if options.older_rounds == OlderRounds::Rebuild {
-            return re_blend(world, body, specs, &options, &chains, &input, &mut name).ok_or_else(|| {
+            let rounds = reblend::older_rounds(world, &chains);
+            let rebuilt = if rounds.is_empty() {
+                None
+            } else {
+                re_blend(
+                    world,
+                    body,
+                    specs,
+                    &options,
+                    &rounds,
+                    &input,
+                    &mut name,
+                    &met_opposite_round,
+                )
+            };
+            // The failure without a rebuild, which may come from an older round where there is one.
+            return rebuilt.ok_or_else(|| {
                 *world = input.clone();
-                no_older_round(world, specs)
+                failure(no_older_round(world, specs), &rounds)
             });
         }
         Trace::step(Module::Operations, "blend.A", || {
@@ -604,18 +667,55 @@ fn blend_rounds(
         // fills. Where that round fails, the two rounds decide as they do for a corner of mixed convexity, the given
         // order first. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing
         // for the rare case. The clone of a world is O(1), and only a failure pays for the second try.
-        let result = plain_blend(world, body, specs, &options, &chains, &input, &mut name);
-        match result {
-            Err(error) if options.older_rounds == OlderRounds::RebuildOnFailure && error.may_reach_an_older_round() => {
-                *world = input.clone();
-                re_blend(world, body, specs, &options, &chains, &input, &mut name).ok_or_else(|| {
-                    *world = input.clone();
-                    error
-                })
+        let error = match plain_blend(
+            world,
+            body,
+            specs,
+            &options,
+            &chains,
+            &input,
+            &mut name,
+            &met_opposite_round,
+        ) {
+            Ok(result) => return Ok(result),
+            Err(error) => error,
+        };
+        let rounds = rounds_to_rebuild(&input, &chains, &error);
+        if options.older_rounds == OlderRounds::RebuildOnFailure && !rounds.is_empty() {
+            *world = input.clone();
+            let rebuilt = re_blend(
+                world,
+                body,
+                specs,
+                &options,
+                &rounds,
+                &input,
+                &mut name,
+                &met_opposite_round,
+            );
+            if let Some(result) = rebuilt {
+                return Ok(result);
             }
-            result => result,
+            *world = input.clone();
         }
+        Err(failure(error, &rounds))
     })
+}
+
+/// The older rounds that a rebuild ([`re_blend`]) takes out after the blend of `chains` on `input` failed with
+/// `error`: those in the way of a chain ([`reblend::older_rounds`]) where the error may come from one of them
+/// ([`BlendError::may_reach_an_older_round`]); none otherwise, and then no rebuild can explain the failure. The one
+/// place that decides whether a rebuild runs, for [`OlderRounds::RebuildOnFailure`] here and for the caller of
+/// [`OlderRounds::Rebuild`] through [`BlendFailure::may_come_from_an_older_round`].
+///
+/// # Cost
+/// That of [`reblend::older_rounds`] where the error may come from an older round, nothing otherwise.
+fn rounds_to_rebuild(input: &World, chains: &[Chain], error: &BlendError) -> Vec<FaceId> {
+    if error.may_reach_an_older_round() {
+        reblend::older_rounds(input, chains)
+    } else {
+        Vec::new()
+    }
 }
 
 /// The failure of [`OlderRounds::Rebuild`] without an older round in the way.
@@ -629,11 +729,15 @@ fn no_older_round(world: &World, specs: &[BlendChainSpec]) -> BlendError {
     ))
 }
 
-/// The rounds of the blend on the body as it is, in the arrangements that may close it.
+/// The rounds of the blend on the body as it is, in the arrangements that may close it. `met_opposite_round` becomes
+/// true where a pass of phase B meets an older round of the opposite convexity ([`phase_b`]).
 ///
 /// # Errors
 /// Those of [`blend`].
-#[allow(clippy::too_many_arguments, reason = "the inputs of the blend")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the inputs of the blend, and what its passes met"
+)]
 fn plain_blend(
     world: &mut World,
     body: BodyId,
@@ -642,19 +746,40 @@ fn plain_blend(
     chains: &[Chain],
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    met_opposite_round: &Cell<bool>,
 ) -> Result<BlendResult, BlendError> {
     let mixed = chains.iter().any(|c| c.convex) && chains.iter().any(|c| !c.convex);
     let rounds = definition::rounds(world, chains.to_vec(), options.order);
     let single = rounds.len() == 1;
     let mut on_common_surface = None;
-    let first = run_rounds(world, body, specs, options, rounds, input, name, &mut on_common_surface);
+    let first = run_rounds(
+        world,
+        body,
+        specs,
+        options,
+        rounds,
+        input,
+        name,
+        &mut on_common_surface,
+        met_opposite_round,
+    );
     match first {
         Err(error) if mixed && single && error.is_unsewn() => {
             let convex_first = options.order.convex_first();
             for first_convex in [convex_first, !convex_first] {
                 *world = input.clone();
                 let split = definition::split_rounds(chains.to_vec(), first_convex);
-                if let Ok(result) = run_rounds(world, body, specs, options, split, input, name, &mut None) {
+                if let Ok(result) = run_rounds(
+                    world,
+                    body,
+                    specs,
+                    options,
+                    split,
+                    input,
+                    name,
+                    &mut None,
+                    met_opposite_round,
+                ) {
                     return Ok(result);
                 }
             }
@@ -674,7 +799,19 @@ fn plain_blend(
             let (first, rest): (Vec<_>, Vec<_>) = chains.iter().cloned().enumerate().partition(|&(c, _)| c == alone);
             let first: Vec<Chain> = first.into_iter().map(|(_, c)| c).collect();
             let rest: Vec<Chain> = rest.into_iter().map(|(_, c)| c).collect();
-            run_rounds(world, body, specs, options, vec![first, rest], input, name, &mut None).map_err(|_| {
+            let rounds = vec![first, rest];
+            run_rounds(
+                world,
+                body,
+                specs,
+                options,
+                rounds,
+                input,
+                name,
+                &mut None,
+                met_opposite_round,
+            )
+            .map_err(|_| {
                 *world = input.clone();
                 error
             })
@@ -683,29 +820,34 @@ fn plain_blend(
     }
 }
 
-/// The blend where it fails on older rounds in the way of its ball: those rounds taken out of the body
+/// The blend where it fails on the older rounds `rounds` in the way of its ball: those rounds taken out of the body
 /// ([`reblend::unblend`]), the blend on the sharp edges under them, then each of those rounds built again on the result
-/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if no older
-/// round is in the way, it cannot be taken out, or a round fails: the older rounds do not explain the failure of the
-/// plain blend then, which the caller keeps.
+/// as one more round of this operation, with the name of its old face. See the module [`reblend`]. None if they cannot
+/// be taken out or a round fails: the older rounds do not explain the failure of the plain blend then, which the caller
+/// keeps.
+///
+/// # Preconditions
+/// `world` is `input`, and `rounds` are the older rounds of [`reblend::older_rounds`] for the chains of the blend
+/// there, not empty.
 ///
 /// # Cost
 /// The cost of the plain blend and of one blend per cross section among those rounds.
-#[allow(clippy::too_many_arguments, reason = "the inputs of the blend")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the inputs of the blend, and what its passes met"
+)]
 fn re_blend(
     world: &mut World,
     body: BodyId,
     specs: &[BlendChainSpec],
     options: &BlendOptions,
-    chains: &[Chain],
+    rounds: &[FaceId],
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    met_opposite_round: &Cell<bool>,
 ) -> Option<BlendResult> {
-    let rounds = reblend::older_rounds(world, chains);
-    if rounds.is_empty() {
-        return None;
-    }
-    let unblended = reblend::unblend(world, &rounds)?;
+    assert!(!rounds.is_empty(), "a rebuild takes out at least one older round");
+    let unblended = reblend::unblend(world, rounds)?;
     // Decision: an edge asked for by name that went with its older round ends the rebuild. The rebuilt round brings the
     // edge back sharp, and a body that lacks the round of an edge asked for is no answer to the blend. An edge only
     // propagation or a query brought along may go. Rejected: dropping it and blending the rest, which reports success.
@@ -764,7 +906,18 @@ fn re_blend(
             None => name(at, cell),
         },
     };
-    let result = run_rounds(world, body, &alive, options, order, &bare, &mut named, &mut None).ok()?;
+    let result = run_rounds(
+        world,
+        body,
+        &alive,
+        options,
+        order,
+        &bare,
+        &mut named,
+        &mut None,
+        met_opposite_round,
+    )
+    .ok()?;
     // The rounds in turn leave points on edges where a sheet of an earlier one passed and a later one took it away
     // again: such a vertex between two pieces of one edge is no object of the shape, and a later chain that runs along
     // the edge would stop at it.
@@ -825,7 +978,8 @@ fn on_one_surface(a: &trace::TracedPiece, b: &trace::TracedPiece) -> bool {
 }
 
 /// Phases B to D of the rounds of a blend, in their order. Where the sewing of the first round fails,
-/// `on_common_surface` receives [`chain_on_a_common_surface`] of its sheet.
+/// `on_common_surface` receives [`chain_on_a_common_surface`] of its sheet; `met_opposite_round` becomes true where a
+/// pass of phase B meets an older round of the opposite convexity ([`phase_b`]).
 ///
 /// # Errors
 /// Those of [`blend`].
@@ -842,8 +996,9 @@ fn run_rounds(
     input: &World,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     on_common_surface: &mut Option<usize>,
+    met_opposite_round: &Cell<bool>,
 ) -> Result<BlendResult, BlendError> {
-    let traced = match phase_b(world, &rounds[0], options)? {
+    let traced = match phase_b(world, &rounds[0], options, met_opposite_round)? {
         trace::Tracing::Traced(traced) => *traced,
         trace::Tracing::Overlap(..) => {
             assert!(
@@ -852,7 +1007,7 @@ fn run_rounds(
             );
             let split = definition::split_rounds(rounds.remove(0), options.order.convex_first());
             rounds.splice(0..0, split);
-            let tracing = phase_b(world, &rounds[0], options)?;
+            let tracing = phase_b(world, &rounds[0], options, met_opposite_round)?;
             single_convexity(world, tracing)?
         }
     };
@@ -874,7 +1029,7 @@ fn run_rounds(
     let mut splits = first.splits;
     for round in &rounds[1..] {
         let lineage = Lineage::new(input, world, &splits);
-        let sewn = second_round(world, body, specs, options, round, &lineage, name)?;
+        let sewn = second_round(world, body, specs, options, round, &lineage, name, met_opposite_round)?;
         let mut kept = Vec::with_capacity(faces.len() + sewn.faces.len());
         for f in faces {
             let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
@@ -887,10 +1042,21 @@ fn run_rounds(
     Ok(BlendResult { faces })
 }
 
-/// Phase B of a round.
-fn phase_b(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
+/// Phase B of a round. `met_opposite_round` becomes true where the trace met a smooth edge to an older round of the
+/// opposite convexity while edges were kept ([`trace::Continuations::met_opposite_round`]), and stays as it was
+/// otherwise: over all passes of a blend it says whether [`OverflowPolicy::keep_before_rounds`] was read.
+fn phase_b(
+    world: &World,
+    chains: &[Chain],
+    options: &BlendOptions,
+    met_opposite_round: &Cell<bool>,
+) -> Result<Tracing, BlendError> {
     Trace::span(Span::BlendGeometry, Module::Operations, || {
-        let tracing = trace::trace(world, chains, options);
+        let along = trace::Continuations::new();
+        let tracing = trace::trace(world, chains, options, &along);
+        if along.met_opposite_round() {
+            met_opposite_round.set(true);
+        }
         if let Ok(Tracing::Traced(traced)) = &tracing {
             trace::step_sheet(traced);
         }
@@ -1041,6 +1207,10 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the
 /// first round; an edge that was propagated or may be passed over goes without a word. The errors of the phases.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the inputs of the blend, and what its passes met"
+)]
 fn second_round(
     world: &mut World,
     body: BodyId,
@@ -1049,6 +1219,7 @@ fn second_round(
     chains: &[Chain],
     lineage: &Lineage,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
+    met_opposite_round: &Cell<bool>,
 ) -> Result<Sewn, BlendError> {
     let mut explicit: Vec<EdgeId> = specs
         .iter()
@@ -1087,7 +1258,8 @@ fn second_round(
             supports: BTreeMap::new(),
         });
     }
-    let tracing = phase_b(world, &chains, options).map_err(|error| lineage.error(error, &chains))?;
+    let tracing =
+        phase_b(world, &chains, options, met_opposite_round).map_err(|error| lineage.error(error, &chains))?;
     let traced = single_convexity(world, tracing).map_err(|error| lineage.error(error, &chains))?;
     let mut names = Vec::with_capacity(traced.sheet.pieces.len());
     for p in &traced.sheet.pieces {
@@ -1337,5 +1509,79 @@ mod tests {
     fn the_sewing_failures_are_the_ones_another_arrangement_may_resolve() {
         assert!(BlendError::NotManifold(Vec::new()).is_unsewn());
         assert!(!BlendError::ToleranceExceeded(Vec3::ZERO, 0.0).is_unsewn());
+    }
+
+    /// The chains of phase A for `edges` of `body`, each with radius `r`.
+    fn chains_of(world: &World, body: BodyId, edges: &[EdgeId], r: f64) -> Vec<Chain> {
+        let specs: Vec<BlendChainSpec> = edges
+            .iter()
+            .map(|&e| BlendChainSpec {
+                edges: vec![e],
+                section: Arc::new(BlendSection::Circular(pm_geometry::Law::Constant(r))),
+                skip_unblendable: false,
+            })
+            .collect();
+        definition::chains(world, body, &specs, |_| true).expect("blendable edges")
+    }
+
+    #[test]
+    fn the_rounds_to_rebuild_are_the_older_rounds_in_the_way_where_the_error_may_come_from_them() {
+        let mut world = World::new();
+        let (body, ends) = crate::blend_tests::rimmed_plate(&mut world);
+        let chains = chains_of(&world, body, &ends, 5.0);
+        let face = world.edge(ends[0]).faces().next().expect("an edge of a face").id();
+        let older = reblend::older_rounds(&world, &chains);
+        assert!(!older.is_empty(), "the rim is in the way");
+        assert_eq!(rounds_to_rebuild(&world, &chains, &BlendError::Unclosed(face)), older);
+        // An error that says nothing about the shape rebuilds nothing, older rounds or not.
+        let error = BlendError::ToleranceExceeded(Vec3::ZERO, 0.0);
+        assert!(!error.may_reach_an_older_round());
+        assert!(rounds_to_rebuild(&world, &chains, &error).is_empty());
+        // No older round: nothing to rebuild for any error.
+        let mut plain = World::new();
+        let body = crate::blend_tests::re_blend_plate(&mut plain);
+        let edge = plain
+            .body(body)
+            .edges()
+            .find(|e| e.vertices().all(|v| v.point().y == 0.0 && v.point().x == 0.0))
+            .expect("the vertical edge at the origin")
+            .id();
+        let chains = chains_of(&plain, body, &[edge], 5.0);
+        let face = plain.edge(edge).faces().next().expect("an edge of a face").id();
+        assert!(rounds_to_rebuild(&plain, &chains, &BlendError::Unclosed(face)).is_empty());
+    }
+
+    #[test]
+    fn phase_b_notes_an_older_round_of_the_opposite_convexity_it_meets() {
+        // The concave round beside a narrow flat rolls on onto the convex round beyond it: met, with the rim of that
+        // round kept or not.
+        let mut world = World::new();
+        let (body, foot) = crate::blend_tests::narrow_flange(&mut world);
+        let chains = chains_of(&world, body, &[foot], 9.0);
+        for keep_before_rounds in [false, true] {
+            let met = Cell::new(false);
+            let options = crate::blend_tests::keeping(keep_before_rounds);
+            assert!(matches!(
+                phase_b(&world, &chains, &options, &met),
+                Ok(Tracing::Traced(_))
+            ));
+            assert!(met.get(), "keep_before_rounds = {keep_before_rounds}");
+        }
+        // Without keeping the edges the question is not asked.
+        let met = Cell::new(false);
+        assert!(phase_b(&world, &chains, &BlendOptions::default(), &met).is_ok());
+        assert!(!met.get());
+        // A round of a block meets no older round, and what an earlier pass met stays noted.
+        let mut block = World::new();
+        let body = crate::boolean_tests::block(&mut block, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = block.body(body).edges().next().expect("a block has edges").id();
+        let chains = chains_of(&block, body, &[edge], 2.0);
+        let options = crate::blend_tests::keeping(false);
+        let met = Cell::new(false);
+        assert!(phase_b(&block, &chains, &options, &met).is_ok());
+        assert!(!met.get());
+        let met = Cell::new(true);
+        assert!(phase_b(&block, &chains, &options, &met).is_ok());
+        assert!(met.get());
     }
 }

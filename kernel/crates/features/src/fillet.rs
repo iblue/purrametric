@@ -8,7 +8,7 @@ use pm_geometry::{BlendSection, Law};
 use pm_naming::{Name, Reference};
 use pm_numerics::compare_exact;
 use pm_operations::prelude::*;
-use pm_operations::{BlendCell, BlendChainSpec, BlendError, BlendOptions, OlderRounds, OverflowPolicy};
+use pm_operations::{BlendCell, BlendChainSpec, BlendFailure, BlendOptions, OlderRounds, OverflowPolicy};
 use pm_topology::World;
 
 use crate::blend_targets::{between_faces, blend_each_body, blend_failure, cell_name, collect, resolve_target};
@@ -56,11 +56,11 @@ pub enum Overflow {
     /// earlier G1 status: also along the rim of a hole, from where its contact curve leaves the support to where it
     /// comes back. A smooth rim of an earlier blend remains a constraint and may become a crease.
     ///
-    /// Decision: where no such cliff edge can be built the fillet fails with [`BlendError::Overflow`] naming the edge,
-    /// and never notches over it: an option that asks to keep an edge and silently removes it builds geometry the user
-    /// did not ask for. Rejected: falling back to the defaults of the blend, which made the choice look without effect
-    /// (a round over a hole gave the same body with all three choices); a warning beside the fallback, which still
-    /// leaves that body in the model.
+    /// Decision: where no such cliff edge can be built the fillet fails with [`pm_operations::BlendError::Overflow`]
+    /// naming the edge, and never notches over it: an option that asks to keep an edge and silently removes it builds
+    /// geometry the user did not ask for. Rejected: falling back to the defaults of the blend, which made the choice
+    /// look without effect (a round over a hole gave the same body with all three choices); a warning beside the
+    /// fallback, which still leaves that body in the model.
     KeepEdge,
     /// [`Overflow::KeepEdge`] as far as it can be built, and the notch or the defaults of the blend where not: what a
     /// program from another system means that asks to keep the edges, whose references hold the notch where the edge
@@ -286,6 +286,14 @@ impl FilletFeature {
             // and a body that is refused for the first of them must not become another one by a rebuild that comes
             // before the overflow that resolves it. Rejected: the rebuild inside every try, which changed the bodies
             // and doubled the work of rounds the second try closes.
+            //
+            // Decision: each later try runs only where the failure before says it can change the outcome
+            // (`BlendFailure`), which the failed blend learned on its way: the rim of an older round is kept only
+            // where phase B met one, since elsewhere that option is never read and the try repeats the first blend;
+            // the rebuild only where an older round is in the way of a chain and the error may come from it, since
+            // without one it fails at once. Measured on the 518 part tests and 76 bug reports: 4 of 5 tries keeping
+            // the rim and 52 of 60 rebuilds ran for nothing, and no outcome depends on them. Rejected: asking the body
+            // before each try, which repeats phase A of the blend that failed.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = world.clone();
                 let plain = BlendOptions {
@@ -298,9 +306,11 @@ impl FilletFeature {
                     if !keeps || result.is_ok() {
                         return result;
                     }
-                    // A ball on an older round of the opposite convexity that does not close: the rim of that round
-                    // kept as well, before the fillet fails.
-                    if before.body(body).faces().any(|f| f.blend().is_some()) {
+                    // Where the ball rolled on onto an older round of the opposite convexity, over a smooth edge it
+                    // was to keep, and the blend did not close: that edge kept as well, the rim of that round, before
+                    // the fillet fails. Only there is the option read; elsewhere the same blend with it runs exactly
+                    // as the first and fails the same way (`BlendFailure::met_opposite_round`).
+                    if result.as_ref().is_err_and(|failure| failure.met_opposite_round) {
                         *world = before.clone();
                         let kept = BlendOptions {
                             overflow: OverflowPolicy {
@@ -334,14 +344,16 @@ impl FilletFeature {
                     if by_convexity.is_ok() {
                         return by_convexity;
                     }
-                    let unsewn = |r: &Result<_, BlendError>| r.as_ref().err().is_some_and(BlendError::is_unsewn);
+                    let unsewn = |r: &Result<_, BlendFailure>| r.as_ref().is_err_and(|f| f.error.is_unsewn());
                     if !unsewn(&result) || !unsewn(&by_convexity) {
                         return by_convexity;
                     }
                     with(world, Overflow::KeepSurface).or(by_convexity)
                 })();
+                // An older round in the way of the ball, where the error may come from it: rebuilt around the new
+                // round, with the policy of the feature. Without one the rebuild fails at once.
                 tried.or_else(|failure| {
-                    if !failure.may_reach_an_older_round() {
+                    if !failure.may_come_from_an_older_round {
                         return Err(failure);
                     }
                     *world = before.clone();
@@ -352,7 +364,9 @@ impl FilletFeature {
                     world.blend(body, &chains, rebuild, name).map_err(|_| failure)
                 })
             });
-            Ok(result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces)
+            Ok(result
+                .map_err(|failure| blend_failure(ctx.input().world(), failure.error))?
+                .faces)
         })
     }
 

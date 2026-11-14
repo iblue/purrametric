@@ -835,7 +835,7 @@ fn run_blend_model(parts: &Path, model: &str, r: f64) -> Option<Stopped> {
     let q = Quality::of(size);
     let (actual, detail) = match &result {
         Ok(Ok(_)) => ("Built".to_string(), String::new()),
-        Ok(Err(e)) => (blend_code(e).to_string(), format!("{e:?}")),
+        Ok(Err(failure)) => (blend_code(&failure.error).to_string(), format!("{:?}", failure.error)),
         Err(_) => ("Panic".to_string(), "panic".to_string()),
     };
     let data = json!({

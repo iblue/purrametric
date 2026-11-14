@@ -19,7 +19,8 @@
 //! one, and which leaves the mitre at the other end of a chain of faces unexplained; a torus patch fitted into the
 //! mitre as a corner face of the new round, which handles the single corner of a rim and not a round that overflows it.
 //!
-//! Decision: asked only after the plain blend failed (`BlendError::may_reach_an_older_round`), and by the fillet
+//! Decision: asked only after the plain blend failed with an error that may come from an older round
+//! (`BlendError::may_reach_an_older_round`) and [`older_rounds`] finds one in the way of a chain, and by the fillet
 //! feature only after every overflow failed, so that a body the blend closes keeps exactly that result. Rejected:
 //! asking first wherever the ball is larger than an older round at the chain. It changed no library part for the
 //! better, doubled the work of the rounds of 13 part tests, and changed rounds whose plain result their tests hold. A

@@ -46,7 +46,7 @@
 //! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
 //! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
@@ -370,6 +370,11 @@ pub(super) fn edge_blend(
 /// asked for: every blend surface and every support of a ball along an edge holds the same one, which traces its
 /// branch once ([`pm_geometric_algorithms::IntersectionContinuation`]).
 ///
+/// Besides, whether the trace met a smooth edge to an older round of the opposite convexity
+/// ([`rolls_onto_opposite_round`]), the one question that reads [`super::OverflowPolicy::keep_before_rounds`]: a
+/// trace that never met one runs the same with that option set or not, which tells the caller whether trying it is
+/// worth a run.
+///
 /// Invariant: each entry is the continuation of its edge in the World the trace reads, which does not change while
 /// the trace runs. Established by [`Continuations::of`].
 ///
@@ -377,14 +382,23 @@ pub(super) fn edge_blend(
 /// A map entry per edge asked for, and what its continuation traces.
 pub(super) struct Continuations {
     of_edge: RefCell<BTreeMap<EdgeId, Option<Arc<dyn Continuation>>>>,
+    met_opposite_round: Cell<bool>,
 }
 
 impl Continuations {
-    /// None asked for yet.
+    /// None asked for yet, and no older round met.
     pub(super) fn new() -> Continuations {
         Continuations {
             of_edge: RefCell::new(BTreeMap::new()),
+            met_opposite_round: Cell::new(false),
         }
+    }
+
+    /// Whether the trace met a smooth edge to an older round of the opposite convexity where edges are kept, the only
+    /// place where [`super::OverflowPolicy::keep_before_rounds`] is read ([`rolls_onto_opposite_round`]). False: the
+    /// trace ran as it would have with that option flipped.
+    pub(super) fn met_opposite_round(&self) -> bool {
+        self.met_opposite_round.get()
     }
 
     /// What continues the edge `e` beyond the ends of the data of its curve, for an object built along it there;
@@ -2854,7 +2868,8 @@ pub(super) enum Tracing {
     Overlap(EdgeId),
 }
 
-/// The phase B of the chains in general, see the module; stops where strips of different convexity overlap.
+/// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
+/// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met.
 ///
 /// # Errors
 /// [`BlendError::TooBig`]; [`BlendError::NoCap`] where a contact curve does not leave its support within the
@@ -2864,13 +2879,17 @@ pub(super) enum Tracing {
 ///
 /// # Cost
 /// Per edge B1, two contact curves over its piece and their crossings with the loops of their supports.
-pub(super) fn trace(world: &World, chains: &[Chain], options: &BlendOptions) -> Result<Tracing, BlendError> {
+pub(super) fn trace(
+    world: &World,
+    chains: &[Chain],
+    options: &BlendOptions,
+    along: &Continuations,
+) -> Result<Tracing, BlendError> {
     let mut farther = BTreeMap::new();
     let mut first = None;
     let mut options = options.clone();
-    let along = Continuations::new();
     loop {
-        match trace_reaching(world, chains, &options, &farther, &along) {
+        match trace_reaching(world, chains, &options, &farther, along) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     traced.reached_farther = first;
@@ -4376,7 +4395,7 @@ fn cliff_from_start(
         // 00689591).
         let beyond = (edge.is_smooth()
             && options.overflow.keep
-            && rolls_onto_opposite_round(world, options, piece.convex, edge, support))
+            && rolls_onto_opposite_round(world, options, piece.convex, edge, support, along))
         .then(|| edge.faces().map(|f| f.id()).find(|&f| f != support))
         .flatten();
         if second && beyond.is_none() && entry != Overflowed::Cliff && keeps_or_fails(options) {
@@ -4652,7 +4671,8 @@ fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_ch
 
 /// Whether the face beyond the smooth edge `edge` of `support` is an older round of the opposite convexity to a blend
 /// of the convexity `convex`: the ball of the blend rolls onto it where its contact curve crosses that edge, also where
-/// the options ask to keep edges.
+/// the options ask to keep edges. An edge to such a round is noted in `along`
+/// ([`Continuations::met_opposite_round`]), with the option set or not.
 ///
 /// Decision: a ball cannot roll onto an older round of its own convexity if it is the larger one, and a kept rim is
 /// what the program asks for there; but it can always roll onto a round of the opposite convexity, which curves away
@@ -4669,12 +4689,16 @@ fn rolls_onto_opposite_round(
     convex: bool,
     edge: EdgeRef<'_>,
     support: FaceId,
+    along: &Continuations,
 ) -> bool {
-    !options.overflow.keep_before_rounds
-        && edge
-            .faces()
-            .filter(|f| f.id() != support)
-            .any(|f| super::reblend::round_is_convex(world, f.id()) == Some(!convex))
+    let opposite = edge
+        .faces()
+        .filter(|f| f.id() != support)
+        .any(|f| super::reblend::round_is_convex(world, f.id()) == Some(!convex));
+    if opposite {
+        along.met_opposite_round.set(true);
+    }
+    !options.overflow.keep_before_rounds && opposite
 }
 
 /// Whether the edge `crossed` has the opposite convexity to a blend of the convexity `convex`, by its convexity at its
@@ -4818,7 +4842,7 @@ fn cliff_at(
     };
     let rounded = chains.iter().any(|c| c.edges.contains(&edge.id()));
     if (edge.is_smooth()
-        && (!options.overflow.keep || rolls_onto_opposite_round(world, options, piece.convex, edge, support)))
+        && (!options.overflow.keep || rolls_onto_opposite_round(world, options, piece.convex, edge, support, along)))
         || !in_a_point(crossing)
         || !on_blended_edge
         || at_chain_end
@@ -10814,7 +10838,7 @@ mod tests {
         };
         let options = BlendOptions::default();
         let found = chains(world, body, &[spec], |_| options.propagate).expect("the edge can be rounded");
-        match trace(world, &found, &options).expect("phase B succeeds") {
+        match trace(world, &found, &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one round overlaps nothing"),
         }

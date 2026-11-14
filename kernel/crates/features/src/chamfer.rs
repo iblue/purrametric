@@ -486,7 +486,9 @@ impl ChamferFeature {
                     cell_name(&feature, world, cell)
                 })
             });
-            let new = result.map_err(|error| blend_failure(ctx.input().world(), error))?.faces;
+            let new = result
+                .map_err(|failure| blend_failure(ctx.input().world(), failure.error))?
+                .faces;
             if edges.iter().any(|(_, _, chosen)| chosen.measure.needs_steady_opening()) {
                 let world = ctx.input().world();
                 let lever = edges.iter().map(|(_, _, c)| c.measure.lever()).fold(0.0, |a, b| {
