@@ -2089,6 +2089,129 @@ fn a_wall_flush_with_the_cross_section_at_the_end_grows_over_the_end_face() {
     assert_valid_with_volume(&mut world, body, 4000.0 - spandrel(2.0) * 10.0);
 }
 
+/// The extrusion of the prisms below z = 0 in [`on_a_leaning_prism`]: 10 down, leaning by 6 towards −x and −y, so that
+/// a side through an edge along x or y at z = 0 leans by atan(6 / 10) ≈ 0.540 rad towards −y or −x on its way down.
+/// The edges of the prism below leave the plane z = 0 at atan(√72 / 10) ≈ 40° to the vertical, more than the 30° up to
+/// which an edge that goes on along a vertical chain makes a crease across it, which the blend refuses.
+const LEAN: Vec3 = Vec3::new(-6.0, -6.0, -10.0);
+
+/// The polygon of `corners` (counterclockwise in the xy-plane) extruded 10 up from z = 0, standing on the same polygon
+/// extruded by [`LEAN`] below z = 0, united: at an edge of the polygon at z = 0 the side above (vertical) and the side
+/// below (leaning) meet at the angle of the lean, and no face lies in the plane z = 0. Both prisms have the volume of
+/// the area of the polygon times 10.
+fn on_a_leaning_prism(world: &mut World, corners: &[(f64, f64)]) -> BodyId {
+    let body = prism_at(world, 1, corners, 0.0, 10.0);
+    let points: Vec<Vec3> = corners.iter().map(|&(x, y)| Vec3::new(x, y, 0.0)).collect();
+    let loops = [ProfileLoop {
+        segments: (0..points.len())
+            .map(|i| segment(points[i], points[(i + 1) % points.len()], i as u32 + 1))
+            .collect(),
+        corners: points,
+    }];
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let below = boolean_tests::extruded_along(world, 2, frame, &loops, LEAN);
+    world.boolean(body, &[below], BoolOp::Unite).expect("the union");
+    name_all(world);
+    body
+}
+
+#[test]
+fn a_round_ends_at_its_cross_section_where_the_faces_beyond_both_edges_turn_away() {
+    // The right triangle (0, 0), (10, 0), (0, 10) up from z = 0 on the same triangle leaning down: the vertical edge at
+    // the origin, convex at 90°, rounded with r = 2. At its foot both contact curves leave their supports right at
+    // the cross section z = 0, across the edges along x and y, concave by the lean: the faces below turn away from
+    // the extension of the round, which would run on into the leaning prism, and no face lies in the plane z = 0. The
+    // round ends there with an end face of its own; the top caps the other end. Each prism of 50·10 loses the
+    // spandrel over the height 10 of the upper one. Before, the faces below grew up into the wedge and capped the
+    // round short of z = 0, keeping the leaning prism continued up inside the spandrel (0.258 of 8.584), where the ball
+    // rolling along the edge still touches both sides.
+    let mut world = World::new();
+    let body = on_a_leaning_prism(&mut world, &[(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)]);
+    let edge = edge_between(&world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 2, "the blend and its end face");
+    let end = world.face(result.faces[1]);
+    assert_eq!(end.blend(), Some(&pm_topology::BlendKind::End));
+    assert!(matches!(end.surface(), Surface::Plane(p) if p.frame().z().cross(Vec3::Z).length() < 1e-12));
+    assert_valid_with_volume(&mut world, body, 1000.0 - spandrel(2.0) * 10.0);
+}
+
+#[test]
+fn a_concave_round_ends_at_its_cross_section_where_the_faces_beyond_both_edges_turn_away() {
+    // The L of [`l_block`] up from z = 0 on the same L leaning down, away from the notch at (4, 4): the inner vertical
+    // edge, concave at 90°, rounded with r = 2. At its foot both contact curves leave their supports right at z = 0,
+    // across the bottom edges of the walls of the notch, convex by the lean: the faces below turn away from the
+    // extension of the round, which would run on into the air under the notch. The round ends there with an end face
+    // of its own, looking down; the top caps the other end. The two Ls of 64·10 gain the spandrel over the height 10.
+    let mut world = World::new();
+    let corners = [
+        (0.0, 0.0),
+        (10.0, 0.0),
+        (10.0, 4.0),
+        (4.0, 4.0),
+        (4.0, 10.0),
+        (0.0, 10.0),
+    ];
+    let body = on_a_leaning_prism(&mut world, &corners);
+    let edge = edge_between(&world, body, Vec3::new(4.0, 4.0, 0.0), Vec3::new(4.0, 4.0, 10.0));
+    let result = fillet(&mut world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+    assert_eq!(result.faces.len(), 2, "the blend and its end face");
+    let end = world.face(result.faces[1]);
+    assert_eq!(end.blend(), Some(&pm_topology::BlendKind::End));
+    assert!(matches!(end.surface(), Surface::Plane(p) if p.frame().z().cross(Vec3::Z).length() < 1e-12));
+    assert_valid_with_volume(&mut world, body, 1280.0 + spandrel(2.0) * 10.0);
+}
+
+#[test]
+fn one_plane_face_beyond_both_edges_caps_the_round_as_an_end_face_would_end_it() {
+    // The special case of the end at the cross section where the faces beyond both edges turn away: the face beyond
+    // both is one plane face, the top of a block under the triangle of the general case, which lies in the plane of
+    // the cross section. It caps the round itself and grows over its spandrel: no end face, and the body loses what it
+    // loses in the general case, the spandrel over the height 10.
+    let triangle = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0)];
+    let loss = |world: &mut World, body: BodyId, faces: usize| {
+        let before = world
+            .body(body)
+            .mass_properties(VOLUME_TARGET)
+            .expect("converges")
+            .volume;
+        let edge = edge_between(world, body, Vec3::ZERO, Vec3::new(0.0, 0.0, 10.0));
+        let result = fillet(world, body, &[(vec![edge], 2.0)]).expect("the blend succeeds");
+        assert_eq!(result.faces.len(), faces);
+        name_all(world);
+        assert_eq!(world.deep_check(Some(body)), vec![], "the full check of the body");
+        before
+            - world
+                .body(body)
+                .mass_properties(VOLUME_TARGET)
+                .expect("converges")
+                .volume
+    };
+    let mut world = World::new();
+    let general = on_a_leaning_prism(&mut world, &triangle);
+    let general = loss(&mut world, general, 2);
+    let mut world = World::new();
+    let rib = prism_at(&mut world, 1, &triangle, 0.0, 10.0);
+    let floor = block(
+        &mut world,
+        2,
+        Vec3::new(-10.0, -10.0, -10.0),
+        Vec3::new(20.0, 20.0, 0.0),
+    );
+    world.boolean(rib, &[floor], BoolOp::Unite).expect("the union");
+    name_all(&mut world);
+    let special = loss(&mut world, rib, 1);
+    let spandrels = spandrel(2.0) * 10.0;
+    assert!(
+        (general - spandrels).abs() <= 1e-6 * spandrels,
+        "general {general} against {spandrels}"
+    );
+    assert!(
+        (special - general).abs() <= 1e-6 * spandrels,
+        "special {special} against general {general}"
+    );
+}
+
 /// The vertex of [`saddle_of_two_blocks`] with four edges.
 const SADDLE: Vec3 = Vec3::new(5.0, 0.0, 10.0);
 
