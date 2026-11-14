@@ -72,7 +72,7 @@
       "counters": {
         "CandidatePairs": 2,
         "Classifications": 7,
-        "CurveEvaluations": 1922,
+        "CurveEvaluations": 1920,
         "CurveSurfaceIntersections": 5,
         "FaceIntersections": 2,
         "IsolationParts": 48,
@@ -106,7 +106,7 @@
       "counters": {
         "BlendSections": 263,
         "Classifications": 8,
-        "CurveEvaluations": 13508,
+        "CurveEvaluations": 13496,
         "Fits": 3,
         "LeafCopies": 12,
         "NewtonSolves": 380,

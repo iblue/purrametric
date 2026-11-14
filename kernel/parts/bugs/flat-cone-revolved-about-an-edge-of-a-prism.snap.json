@@ -71,7 +71,7 @@
       "counters": {
         "CandidatePairs": 3,
         "Classifications": 14,
-        "CurveEvaluations": 1203,
+        "CurveEvaluations": 1201,
         "CurveSurfaceIntersections": 16,
         "FaceIntersections": 2,
         "IsolationParts": 456,
@@ -101,7 +101,7 @@
         "BandParts": 8,
         "CandidatePairs": 31,
         "Classifications": 45,
-        "CurveEvaluations": 18686,
+        "CurveEvaluations": 18680,
         "CurveSurfaceIntersections": 29,
         "FaceIntersections": 10,
         "Fits": 1,

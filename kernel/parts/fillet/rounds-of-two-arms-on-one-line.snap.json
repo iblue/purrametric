@@ -106,13 +106,13 @@
       "counters": {
         "CandidatePairs": 127,
         "Classifications": 456,
-        "CurveEvaluations": 5734,
+        "CurveEvaluations": 5702,
         "CurveSurfaceIntersections": 53,
         "FaceIntersections": 16,
         "IsolationParts": 975,
         "LeafCopies": 14,
-        "Projections": 2208,
-        "RootSteps": 17,
+        "Projections": 2192,
+        "RootSteps": 9,
         "SurfaceEvaluations": 1978,
         "SurfaceIntersections": 16
       }

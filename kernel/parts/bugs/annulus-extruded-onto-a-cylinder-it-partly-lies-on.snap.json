@@ -85,13 +85,13 @@
       "counters": {
         "CandidatePairs": 217,
         "Classifications": 492,
-        "CurveEvaluations": 8277,
+        "CurveEvaluations": 8065,
         "CurveSurfaceIntersections": 87,
         "FaceIntersections": 27,
         "IsolationParts": 1480,
         "LeafCopies": 33,
-        "Projections": 3557,
-        "RootSteps": 100,
+        "Projections": 3451,
+        "RootSteps": 22,
         "SurfaceEvaluations": 1836,
         "SurfaceIntersections": 27
       }

@@ -101,7 +101,7 @@
       "feature": "Fillet 11",
       "counters": {
         "Classifications": 8,
-        "CurveEvaluations": 6884,
+        "CurveEvaluations": 6856,
         "Fits": 2,
         "LeafCopies": 10,
         "NewtonSolves": 140,
@@ -124,7 +124,7 @@
       "counters": {
         "CandidatePairs": 34,
         "Classifications": 53,
-        "CurveEvaluations": 35621,
+        "CurveEvaluations": 35533,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 11,
         "Fits": 6,
@@ -133,7 +133,6 @@
         "MarchingSteps": 32,
         "NewtonSolves": 440,
         "NewtonSteps": 220,
-        "NotConverged": 2,
         "Projections": 956,
         "QuadratureIntervals": 2806,
         "RootSteps": 330,
@@ -154,20 +153,20 @@
         "BandParts": 78,
         "BlendSections": 532,
         "Classifications": 160,
-        "CurveEvaluations": 69676,
+        "CurveEvaluations": 67116,
         "CurveSurfaceIntersections": 228,
         "Fits": 64,
         "IsolationParts": 4490,
         "LeafCopies": 46,
         "MarchingSteps": 908,
-        "NewtonSolves": 6495,
-        "NewtonSteps": 7175,
-        "NotConverged": 36,
-        "Projections": 6006,
+        "NewtonSolves": 6348,
+        "NewtonSteps": 7082,
+        "NotConverged": 4,
+        "Projections": 5550,
         "QuadratureIntervals": 1882,
-        "RootSteps": 7517,
+        "RootSteps": 7233,
         "SubdivisionPairs": 514,
-        "SurfaceEvaluations": 144959,
+        "SurfaceEvaluations": 144892,
         "SurfaceIntersections": 30
       }
     },
@@ -175,12 +174,12 @@
       "feature": "Fillet 21",
       "counters": {
         "Classifications": 14,
-        "CurveEvaluations": 2224,
-        "NewtonSolves": 110,
-        "NewtonSteps": 44,
-        "Projections": 218,
-        "RootSteps": 22,
-        "SurfaceEvaluations": 1742
+        "CurveEvaluations": 1944,
+        "NewtonSolves": 102,
+        "NewtonSteps": 36,
+        "Projections": 194,
+        "RootSteps": 10,
+        "SurfaceEvaluations": 1498
       }
     }
   ]

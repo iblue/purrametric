@@ -132,7 +132,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 15,
-        "CurveEvaluations": 1192,
+        "CurveEvaluations": 1180,
         "Fits": 2,
         "IsolationParts": 4,
         "LeafCopies": 7,
@@ -140,7 +140,7 @@
         "NewtonSteps": 14,
         "Projections": 141,
         "RootSteps": 4,
-        "SurfaceEvaluations": 913,
+        "SurfaceEvaluations": 907,
         "SurfaceIntersections": 3
       }
     }

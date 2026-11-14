@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "e4d5885a6d027475",
+  "hash": "80779628e7affb14",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))›",
@@ -13,11 +13,11 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 176714.58676442594,
-      "area": 40055.306333269866,
+      "volume": 176714.58676442597,
+      "area": 40055.30633326988,
       "centroid": [
         275.0,
-        2.4958642081958364e-15,
+        -6.239660520489588e-16,
         5.0
       ],
       "min": [
@@ -44,11 +44,11 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 176714.58676442588,
+      "volume": 176714.58676442597,
       "area": 40055.306333269866,
       "centroid": [
         -275.0,
-        3.1198302602447954e-15,
+        1.8718981561468766e-15,
         5.0
       ],
       "min": [
@@ -75,11 +75,11 @@
       "edges": 2,
       "vertices": 0,
       "genus": 0,
-      "volume": 942477.7960769379,
+      "volume": 942477.7960769377,
       "area": 199547.30529574232,
       "centroid": [
-        1.8438704455057062e-14,
-        -5.2842628621200115e-15,
+        3.148071492326816e-15,
+        -2.810778118148943e-15,
         5.0
       ],
       "min": [
@@ -103,22 +103,20 @@
     {
       "feature": "Sketch 1",
       "counters": {
-        "CurveEvaluations": 2904,
-        "NewtonSolves": 257,
-        "NewtonSteps": 235,
-        "Projections": 326,
-        "RootSteps": 103
+        "CurveEvaluations": 1264,
+        "NewtonSolves": 135,
+        "NewtonSteps": 122,
+        "Projections": 152
       }
     },
     {
       "feature": "Extrude 1",
       "counters": {
-        "CurveEvaluations": 3500,
-        "NewtonSolves": 257,
-        "NewtonSteps": 235,
-        "Projections": 326,
+        "CurveEvaluations": 1860,
+        "NewtonSolves": 135,
+        "NewtonSteps": 122,
+        "Projections": 152,
         "QuadratureIntervals": 39,
-        "RootSteps": 103,
         "SurfaceEvaluations": 492
       }
     }

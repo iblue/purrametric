@@ -93,14 +93,14 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 976,
-        "CurveEvaluations": 24207,
+        "CurveEvaluations": 24183,
         "CurveSurfaceIntersections": 1641,
         "LeafCopies": 152,
         "NewtonSolves": 76,
         "NewtonSteps": 8,
         "Projections": 4988,
         "RootSteps": 8,
-        "SurfaceEvaluations": 8419,
+        "SurfaceEvaluations": 8407,
         "SurfaceIntersections": 232
       }
     }

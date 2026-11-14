@@ -65,14 +65,14 @@
       "counters": {
         "BlendSections": 127,
         "Classifications": 13,
-        "CurveEvaluations": 31963,
+        "CurveEvaluations": 31957,
         "NewtonSolves": 194,
         "NewtonSteps": 1065,
         "NotConverged": 88,
         "Projections": 95,
         "QuadratureIntervals": 20,
         "RootSteps": 11,
-        "SurfaceEvaluations": 16033
+        "SurfaceEvaluations": 16030
       }
     }
   ]

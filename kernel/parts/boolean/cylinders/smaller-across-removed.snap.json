@@ -63,7 +63,7 @@
       "counters": {
         "CandidatePairs": 1,
         "Classifications": 9,
-        "CurveEvaluations": 13901,
+        "CurveEvaluations": 13885,
         "CurveSurfaceIntersections": 10,
         "FaceIntersections": 1,
         "IsolationParts": 10226,

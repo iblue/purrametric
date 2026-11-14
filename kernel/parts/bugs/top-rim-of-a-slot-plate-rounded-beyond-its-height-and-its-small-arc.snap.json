@@ -64,13 +64,13 @@
       "counters": {
         "BlendSections": 384,
         "Classifications": 76,
-        "CurveEvaluations": 17929,
+        "CurveEvaluations": 17431,
         "Fits": 34,
-        "NewtonSolves": 1108,
-        "NewtonSteps": 336,
-        "Projections": 5084,
-        "RootSteps": 103,
-        "SurfaceEvaluations": 13341
+        "NewtonSolves": 1084,
+        "NewtonSteps": 324,
+        "Projections": 5040,
+        "RootSteps": 81,
+        "SurfaceEvaluations": 12917
       }
     }
   ]

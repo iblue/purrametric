@@ -183,7 +183,6 @@
         "MarchingSteps": 24,
         "NewtonSolves": 126,
         "NewtonSteps": 120,
-        "NotConverged": 1,
         "Projections": 5,
         "QuadratureIntervals": 6,
         "RootSteps": 10,

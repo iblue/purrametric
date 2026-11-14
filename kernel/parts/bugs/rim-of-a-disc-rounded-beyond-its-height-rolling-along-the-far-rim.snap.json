@@ -83,7 +83,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 10,
-        "CurveEvaluations": 1116,
+        "CurveEvaluations": 1110,
         "CurveSurfaceIntersections": 2,
         "Fits": 1,
         "IsolationParts": 792,
@@ -91,7 +91,7 @@
         "NewtonSolves": 19,
         "Projections": 91,
         "RootSteps": 13,
-        "SurfaceEvaluations": 924,
+        "SurfaceEvaluations": 921,
         "SurfaceIntersections": 4
       }
     }

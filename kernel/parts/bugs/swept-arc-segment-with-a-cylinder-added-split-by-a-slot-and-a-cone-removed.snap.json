@@ -110,7 +110,7 @@
       "counters": {
         "CandidatePairs": 6,
         "Classifications": 15,
-        "CurveEvaluations": 5097,
+        "CurveEvaluations": 5091,
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 3,
         "IsolationParts": 1226,
@@ -137,7 +137,7 @@
       "counters": {
         "CandidatePairs": 60,
         "Classifications": 243,
-        "CurveEvaluations": 5481,
+        "CurveEvaluations": 5463,
         "CurveSurfaceIntersections": 37,
         "FaceIntersections": 19,
         "IsolationParts": 2344,
@@ -165,7 +165,7 @@
         "BandParts": 52,
         "CandidatePairs": 118,
         "Classifications": 52,
-        "CurveEvaluations": 10253,
+        "CurveEvaluations": 10215,
         "CurveSurfaceIntersections": 114,
         "FaceIntersections": 24,
         "IsolationParts": 2488,
