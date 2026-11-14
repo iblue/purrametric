@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-07-194755: a loft between two sections 70 apart, four of its edges rounded with r = 20 in one set (Fillet 2); the rounds run out where the faces of the loft become tangent, along edges of one span. Rolled back before the later round of r = 4 (Fillet 3), which fails with Operation.Blend.NotManifold, the open bug the report was filed for. The round built on 7 November and failed from 8232113b (9 November) with Operation.Blend.Unsupported.RunOut: the motion of the ball beside the run-out was modelled from the middle of the edge, and the fit stalled within 0.04 of the end."
+
+# Checked: valid and closed (V - E + F = 12 - 20 + 10 = 2), four blend faces added to the six of the loft; the volume
+# falls monotonically with the radius as for convex edges (r = 2, 5, 10, 15, 20: 530598.13, 530199.54, 528694.38,
+# 526000.71, 521915.03 against 530671.68 of the loft), the volume removed growing like r^2 with a slowly varying factor
+# (18.4 to 21.9); the volume of the build of 7 November was 521915.0307426, 10^-5 below. Not checked in closed form:
+# the values themselves are those of the kernel.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 10
+edges = 20
+vertices = 12
+genus = 0
+volume = 521915.03075114096
+area = 37791.406276634014
+centroid = [32.14410502790897, 4.403163274859885, -5.337337272214642]

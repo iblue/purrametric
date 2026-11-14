@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-08-013700: a loft between two sections with connections, four of its edges rounded with r = 5 in one set (Fillet 1), running out where the faces of the loft become tangent along edges of one span; then a round of r = 2, a cut through all and a round of r = 23. Fillet 1 built on 8 November and failed from 8232113b (9 November) with Operation.Blend.Unsupported.RunOut from r = 4 on: the motion of the ball beside the run-out was modelled from the middle of the edge, and the fit stalled within 0.06 of the end."
+
+# Checked: valid and closed (V - E + F = 45 - 73 + 30 = 2). Fillet 1 alone: the volume falls monotonically with the
+# radius as for convex edges (r = 0.5, 1, 2, 3, 4, 5: 363638.11, 363618.53, 363534.34, 363378.79, 363132.96, 362769.06
+# against 363644.39 of the loft), the volume removed growing like r^2 with a slowly varying factor (25.1 to 35.0); the
+# whole part built on 8 November with the same counts and a volume of 264573.687776944, 3 * 10^-7 below. Not checked in
+# closed form: the values themselves are those of the kernel.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 30
+edges = 73
+vertices = 45
+genus = 0
+volume = 264573.68777724105
+area = 35347.88183796219
+centroid = [28.184050226715897, 11.103133395360569, 55.18014030205639]

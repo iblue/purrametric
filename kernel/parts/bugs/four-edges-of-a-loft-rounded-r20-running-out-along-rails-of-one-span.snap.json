@@ -1,0 +1,96 @@
+{
+  "test": "bugs/four-edges-of-a-loft-rounded-r20-running-out-along-rails-of-one-span",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "f8ccd18d91ba5c19",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 10,
+      "edges": 20,
+      "vertices": 12,
+      "genus": 0,
+      "volume": 521915.03075114096,
+      "area": 37791.406276634014,
+      "centroid": [
+        32.14410502790897,
+        4.403163274859885,
+        -5.337337272214642
+      ],
+      "min": [
+        -7.364143464801479,
+        -85.68819576163217,
+        -93.39873838515337
+      ],
+      "max": [
+        74.99491234671017,
+        105.0113933797881,
+        70.04114519372484
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)))",
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)))",
+        "Loft 1 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)",
+        "Loft 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 40,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 695,
+        "Projections": 5,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 766,
+        "Classifications": 84,
+        "CurveEvaluations": 145089,
+        "CurveSurfaceIntersections": 149,
+        "Fits": 24,
+        "IsolationParts": 413,
+        "LeafCopies": 17,
+        "MarchingSteps": 416,
+        "NewtonSolves": 4080,
+        "NewtonSteps": 2978,
+        "Projections": 4005,
+        "QuadratureIntervals": 1305,
+        "RootSteps": 848,
+        "SubdivisionPairs": 2504,
+        "SurfaceEvaluations": 112632,
+        "SurfaceIntersections": 8
+      }
+    }
+  ]
+}
