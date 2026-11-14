@@ -119,6 +119,20 @@ pub trait OrientedFaceRef {
     /// The point of the surface at (u, v), without orientation.
     fn point(self, uv: Vec2) -> Vec3;
 
+    /// The normal curvature of the surface of the face at (u, v) in the direction `direction` of space, for the
+    /// normal of the face as for [`OrientedLaneRef::normal_curvature`]: positive where the surface bends towards the
+    /// normal of the face. Only the part of `direction` in the tangent plane counts, as its change of the parameters
+    /// ([`pm_geometry::SurfaceDerivatives::parameters_of`]). Of two faces tangent at a point it tells which one bends
+    /// away from the other in that direction; [`OrientedLaneRef::normal_curvature_across`] is the same across a lane.
+    /// Empty where the fundamental forms are (at a pole).
+    ///
+    /// # Preconditions
+    /// `direction` has a part in the tangent plane at (u, v).
+    ///
+    /// # Cost
+    /// One evaluation of the second derivatives of the surface.
+    fn normal_curvature_in(self, uv: Vec2, direction: Vec3) -> Option<f64>;
+
     /// The (u, v) range of the face: the range of its layout ([`OrientedFaceRef::uv_layout`]), the box of its loops
     /// in the copy in which they bound it together, extended where it reaches beyond them (over a period, to a pole).
     /// Without a loop the domain of the surface, a periodic direction over [0, P].
@@ -364,6 +378,13 @@ impl OrientedFaceRef for FaceRef<'_> {
 
     fn point(self, uv: Vec2) -> Vec3 {
         self.surface().eval(uv.x, uv.y)
+    }
+
+    fn normal_curvature_in(self, uv: Vec2, direction: Vec3) -> Option<f64> {
+        let d = self.surface().derivatives(uv.x, uv.y, 2);
+        let forms = d.fundamental_forms()?;
+        let rate = d.parameters_of(direction)?;
+        Some(forms.normal_curvature(rate) * sign::curvature(self.facing()))
     }
 
     fn uv_box(self) -> Box2 {

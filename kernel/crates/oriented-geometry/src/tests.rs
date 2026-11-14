@@ -108,6 +108,38 @@ fn outward_along_follows_the_geometry() {
 }
 
 #[test]
+fn the_normal_curvature_in_a_direction_is_that_of_the_lane_along_and_across_it() {
+    // On the mantle of radius 2 the curvature around the axis is −1/2 for the outward normal and +1/2 for the inward
+    // one, 0 along the axis, and between them it follows Euler: κ(θ) = κ₁ cos²θ for the angle θ from the circle.
+    for (facing, bottom, sign) in [
+        (Facing::Outward, Direction::Along, -1.0),
+        (Facing::Inward, Direction::Against, 1.0),
+    ] {
+        let mut world = World::new();
+        let (face, _) = mantle(&mut world, facing, bottom);
+        let f = world.face(face);
+        let lane = f.lanes().next().expect("the bottom ring");
+        let uv = Vec2::new(0.0, 0.0);
+        let along = f.normal_curvature_in(uv, lane.tangent(0.0)).expect("no pole");
+        let across = f.normal_curvature_in(uv, lane.inward(0.0)).expect("no pole");
+        assert!((along - lane.normal_curvature(0.0).expect("no pole")).abs() < EPS);
+        assert!((across - lane.normal_curvature_across(0.0).expect("no pole")).abs() < EPS);
+        assert!((along - sign * 0.5).abs() < EPS, "around the axis: {along}");
+        assert!(across.abs() < EPS, "along the axis: {across}");
+        let theta = PI / 3.0;
+        let oblique = Vec3::new(0.0, cos(theta), sin(theta));
+        let k = f.normal_curvature_in(uv, oblique * 3.0).expect("no pole");
+        assert!(
+            (k - sign * 0.5 * cos(theta) * cos(theta)).abs() < EPS,
+            "Euler at 60°: {k}"
+        );
+        // Only the part in the tangent plane counts: a part along the normal changes nothing.
+        let tilted = f.normal_curvature_in(uv, oblique + f.normal(uv)).expect("no pole");
+        assert!((tilted - k).abs() < EPS);
+    }
+}
+
+#[test]
 fn inward_reverses_normal_curvature_and_the_tangent_in_the_plane() {
     let mut world = World::new();
     let (face, _) = mantle(&mut world, Facing::Inward, Direction::Against);
