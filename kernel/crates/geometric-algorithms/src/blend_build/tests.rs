@@ -2205,3 +2205,67 @@ fn a_ball_rolls_along_a_curve_as_the_tube_about_it_says() {
     assert!(deviation < CARRIED_CONTACT_ACCURACY * 2.0, "{deviation}");
     assert!((on_support.eval(4.0) - Vec2::new(4.0, 0.0)).length() < 1e-6);
 }
+
+#[test]
+fn a_fit_that_carries_a_place_beyond_the_window_of_a_cliff_deviates_without_bound() {
+    // The ball of radius 3 on the plane z = 0 along the line at height 1 above y = 0, given as data over [0, 10]
+    // and continued in pieces of a stride (10) as far as the continuation reaches, 35: the last piece is [20, 30]. At
+    // u = 5 the exact contact point on the line is at s = 5, and a search from it reaches a stride farther, to
+    // [−10, 20]. A fitted point that carries s = 18 deviates by the distance of its point on the line (the general
+    // case); one that carries s = 31, beyond where the curve ends, has no point there and deviates without bound, as
+    // does s = 23, which the curve reaches but no search from s = 5.
+    let floor = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("frame")));
+    let at = Vec3::new(0.0, 0.0, 1.0);
+    let top = plane(at, Vec3::Z);
+    let wall = plane(at, -Vec3::Y);
+    let continuation = Arc::new(pm_geometry::test_support::StraightContinuation::new(
+        at,
+        Vec3::X,
+        [&top, &wall],
+        (0.0, 10.0),
+        (-100.0, 35.0),
+    ));
+    let data = pm_geometry::test_support::straight_data(at, Vec3::X, (0.0, 10.0), [DomainLimit::EndOfData; 2]);
+    let cliff = Arc::new(CurveSupport::continued(
+        Curve::Nurbs(Arc::new(data)),
+        top,
+        PCurve::Nurbs2(Arc::new(continuation.image(0, (0.0, 10.0)))),
+        0.0..10.0,
+        continuation,
+        0,
+    ));
+    assert_eq!(cliff.window(23.0).holds(23.0), Placement::Within);
+    assert_eq!(cliff.window(31.0).holds(31.0), Placement::Beyond);
+    let centre = Vec3::new(0.0, sqrt(5.0), 3.0);
+    let seeds = [Vec2::new(0.0, centre.y), cliff.place(0.0, centre)];
+    let blend = BlendSurface::new(
+        BlendSupport::Surface(floor, NormalSide::Positive),
+        BlendSupport::Curve(cliff),
+        Arc::new(BlendSection::Circular(Law::Constant(3.0))),
+        Curve::Line(Line::new(Vec3::new(0.0, 1.0, 0.5), Vec3::X)),
+        0.0,
+        10.0,
+        BlendStart::Section(0.0, seeds),
+    )
+    .expect("a blend");
+    let build = Build::of_surface(&blend);
+    let s = solution_at(&blend, 5.0);
+    assert!((s.x[2] - 5.0).abs() < 1e-9, "{:?}", s.x);
+    let exact = build.fit_point(&s).expect("a section");
+    let carrying = |place: f64| SectionPoint {
+        right: Vec2::new(place, exact.right.y),
+        ..exact
+    };
+    let [floor_deviation, cliff_deviation] = build.contact_deviation(&exact, &s);
+    assert!(
+        floor_deviation < 1e-9 && cliff_deviation < 1e-9,
+        "{floor_deviation} {cliff_deviation}"
+    );
+    let [_, within] = build.contact_deviation(&carrying(18.0), &s);
+    assert!((within - 13.0).abs() < 1e-6, "{within}");
+    for beyond in [23.0, 31.0] {
+        let [floor_deviation, cliff_deviation] = build.contact_deviation(&carrying(beyond), &s);
+        assert!(floor_deviation < 1e-9, "{floor_deviation}");
+        assert_eq!(cliff_deviation, f64::INFINITY, "at {beyond}");
+    }
+}

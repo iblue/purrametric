@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendStart, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit, SectionPoint,
-    SectionSolution, SplineEnds,
+    BlendStart, BlendSupport, DRAWN_CHORDS, DRAWN_STATIONS, DomainLimit, Join, Pieces, Place, Progress, SectionFit,
+    SectionPoint, SectionSolution, SplineEnds,
 };
 use pm_numerics::{
-    Comparison, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
+    Comparison, Placement, SolveError, TracedPolyline, VectorSpace, compare_exact, compare_parameters, larger_exact,
     largest_exact, part_bounds, same_parameter, smaller_exact, total_order_key,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
@@ -375,12 +375,33 @@ impl Build<'_> {
 
     /// Per side the largest distance of the contact point that the fitted point `p` carries
     /// ([`BlendDefinition::carried_contact`](pm_geometry::BlendDefinition::carried_contact)) from the exact one of the
-    /// solution `s`, on the support and on the blend.
+    /// solution `s`, on the support and on the blend; ∞ on a support by a curve where `p` carries a place outside the
+    /// window of a search from the exact one ([`pm_geometry::CurveSupport::window`]).
+    ///
+    /// Addition: a place outside the window. A fit not yet refined can carry a place on a support by a curve far off
+    /// the exact one, beyond where the curve ends: on the round of bug report 2026-11-09-211754 the spline of a span
+    /// over [4.29, 4.64] between the rates 22.5 and 213 of s at its ends carried s = −218.7 at its middle, where the
+    /// exact s was −85.5 and the continuation of the curve ended with a loop at −109.5. The curve has no point there,
+    /// and its evaluation aborted. The support is evaluated within the window of a search from the exact place, which
+    /// reaches a stride (the length of the range of the blend along the curve) beyond it or to where the curve ends; a
+    /// place outside lies farther than that from the exact one along the curve or beyond its end, and its deviation is
+    /// ∞, which no accuracy meets: the span is halved like every span that misses it (the circle of that span deviated
+    /// by 176 as well). A converged fit that carries such a place at a known cross section has the contact error ∞
+    /// ([`Self::contact_error`]), so that its contact curves are not taken from the places it carries. Rejected:
+    /// holding the place in the window, which measures a point the fit does not carry; asking the curve whether it goes
+    /// on to the place, which beyond the data builds its continuation up to wherever an unrefined fit puts it.
     ///
     /// # Cost
-    /// Per side an evaluation of the support and an arc tangent.
+    /// Per side an evaluation of the support and an arc tangent; on a support by a curve its window about the exact
+    /// place, built by the search for it.
     pub(crate) fn contact_deviation(&self, p: &SectionPoint, s: &SectionSolution) -> [f64; 2] {
         std::array::from_fn(|side| {
+            if let BlendSupport::Curve(curve) = self.definition.support_at(side) {
+                let carried = if side == 0 { p.left } else { p.right };
+                if curve.window(s.x[2 * side]).holds(carried.x) != Placement::Within {
+                    return f64::INFINITY;
+                }
+            }
             let (carried, on_circle) = self.definition.carried_contact(p, side);
             let exact = s.contacts[side];
             larger_exact(
