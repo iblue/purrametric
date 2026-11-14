@@ -370,6 +370,112 @@ fn a_fit_that_runs_out_keeps_its_circles_where_the_breaks_of_the_edge_crowd_at_t
     }
 }
 
+/// The anchor of the run-out at the end 1 of `b`, from its data.
+fn anchor_at_one(b: &BlendSurface) -> SectionSolution {
+    b.data().run_outs()[1]
+        .as_ref()
+        .expect("the surface runs out at 1")
+        .anchor
+        .0
+}
+
+/// Checks the contract of the anchor of a run-out at `end` of `b`: the anchor is conditioned, and the cross section
+/// halfway from it to the end is not, so that the stretch from the anchor to the end is at most twice the part of it
+/// where the cross sections are not conditioned (their opening grows with the distance from the end here).
+fn check_anchor(b: &BlendSurface, anchor: &SectionSolution, end: f64) {
+    let build = Build::of_surface(b);
+    assert!(
+        build.is_conditioned(anchor),
+        "the anchor at {} is conditioned",
+        anchor.u
+    );
+    let half = build.march(anchor, (anchor.u + end) / 2.0, 0).expect("a cross section");
+    assert!(
+        !build.is_conditioned(&half),
+        "halfway from the anchor at {} to the end the cross section is not conditioned",
+        anchor.u
+    );
+}
+
+#[test]
+fn the_anchor_of_a_run_out_lies_next_to_where_its_cross_sections_are_not_conditioned() {
+    // One span from the start of the march at 0.5 to the run-out at 1: no break of the edge bounds the stretch over
+    // which the motion of the ball is modelled. Before, its anchor was the start, half the edge away from the end,
+    // and a model over that long a stretch stalled the fit of a round along a loft rail of one span.
+    let tube = 7.25;
+    for r in [2.0, 10.0] {
+        let b = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), r);
+        let anchor = anchor_at_one(&b);
+        check_anchor(&b, &anchor, 1.0);
+        assert!(anchor.u > 0.5, "the anchor at {} left the start", anchor.u);
+        assert!(1.0 - anchor.u < 1e-2, "the anchor at {} lies next to the end", anchor.u);
+    }
+}
+
+#[test]
+fn the_anchor_of_a_run_out_is_the_last_conditioned_break_where_the_breaks_halve_towards_the_end() {
+    // Breaks at 1 − 2⁻ᵏ, as a trace halves its spans towards the tangent point of its supports: the first break that
+    // is not conditioned lies half as far from the end as the last one that is, the stretch is at most twice the part
+    // not conditioned, and that break is the anchor, with no march of a bisection. The same contract as without the
+    // breaks.
+    let tube = 7.25;
+    let r = 10.0;
+    let halving: Vec<f64> = std::iter::successors(Some(0.25), |d| Some(d * 0.5))
+        .take(16)
+        .map(|d| 1.0 - d)
+        .collect();
+    let b = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &halving), r);
+    let anchor = anchor_at_one(&b);
+    check_anchor(&b, &anchor, 1.0);
+    assert!(
+        halving.iter().any(|&k| k == anchor.u),
+        "the anchor at {} is a break of the edge",
+        anchor.u
+    );
+    let plain = anchor_at_one(&tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), r));
+    assert!(
+        (1.0 - plain.u) <= 2.0 * (1.0 - anchor.u) && (1.0 - anchor.u) <= 2.0 * (1.0 - plain.u),
+        "both anchors bracket the same part not conditioned: {} and {}",
+        anchor.u,
+        plain.u
+    );
+}
+
+#[test]
+fn the_anchor_of_a_run_out_takes_the_cross_sections_known_on_the_way_as_places_of_its_bisection() {
+    let tube = 7.25;
+    let b = tubes_in_a_t_along(tube, quarter_ellipse_with_knots(tube, &[]), 10.0);
+    let build = Build::of_surface(&b);
+    let start = solution_at(&b, 0.5);
+    let bisected = build.run_out_anchor(1.0, (start, 1.0), [].iter()).expect("an anchor");
+    check_anchor(&b, &bisected, 1.0);
+    // Known cross sections within the bracket narrow it: a conditioned one becomes the anchor, one that is not its
+    // other side; one outside the bracket is passed over. Each anchor keeps the contract of the bisection alone.
+    let near = 1.0 - (1.0 - bisected.u) / 4.0;
+    let known: Vec<SectionSolution> = [0.25, 0.75, 0.9, near]
+        .iter()
+        .map(|&u| build.march(&start, u, 0).expect("a cross section"))
+        .collect();
+    assert!(build.is_conditioned(&known[2]) && !build.is_conditioned(&known[3]));
+    let narrowed = build
+        .run_out_anchor(1.0, (start, 1.0), known.iter())
+        .expect("an anchor");
+    check_anchor(&b, &narrowed, 1.0);
+    assert!(
+        narrowed.u > 0.9 && narrowed.u < near,
+        "between the known ones: {}",
+        narrowed.u
+    );
+    // Where the place not conditioned lies close enough to the end, halfway from the inner cross section to it, the
+    // anchor is the inner cross section itself; the known ones lie outside that bracket.
+    let halfway = (bisected.u + 1.0) / 2.0;
+    let close = build
+        .run_out_anchor(1.0, (bisected, halfway), known.iter())
+        .expect("an anchor");
+    assert_eq!(close.u, bisected.u);
+    assert_eq!(close.x, bisected.x);
+}
+
 #[test]
 fn the_second_order_of_a_blend_is_bounded_over_a_range() {
     // The T of two tubes: the circles move and turn along the ellipse; the bounds hold |S_uu| and |S_uuv| at

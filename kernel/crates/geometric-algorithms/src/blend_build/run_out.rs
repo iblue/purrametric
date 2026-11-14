@@ -40,6 +40,18 @@ const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 /// the band was measured against. Every intersection with the surface there subdivided down to its limit.
 const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
 
+/// How long the stretch from the anchor of a run-out ([`Build::run_out_anchor`]) to the end may be at most, as a
+/// multiple of the part of it next to the end that is known not to be conditioned: the bisection between the anchor
+/// and that part stops once what lies between them is no longer than that part, so the stretch is at most twice it.
+///
+/// Why: the motion of the ball beside the run-out is modelled over the stretch by a quadratic ([`Build::node`]),
+/// whose error in the velocity is B⁗ / 6 · (u − uₐ)² · (u − t): it vanishes at the end, but its slope there, the error
+/// of the acceleration that turns the plane of the circle, grows with the square of the stretch. Bounded by the part
+/// that is not conditioned, the stretch is of the size of the part where the model is needed at all. 2: the bisection
+/// stops once its bracket is no longer than the part known not to be conditioned, so the anchor lies at most that far
+/// beyond it.
+const RUN_OUT_ANCHOR_REACH: f64 = 2.0;
+
 impl Build<'_> {
     /// Whether the ball at the run-out at `end` has no neighbours: at the point of the parameters `seeds` the offset of
     /// a support by the radius there collapses to a curve, the centre of curvature of a cylinder or a sphere of the
@@ -105,7 +117,8 @@ impl Build<'_> {
     /// invertible there, so they follow from [`RUN_OUT_END_RATE`] over cross sections beside the end, at a step of
     /// [`RUN_OUT_SPAN_DIVISOR`] of the stretch from the end to the break of the edge nearest to it up to which every
     /// break from `first` on is conditioned ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), from `first` itself where the
-    /// first break is not.
+    /// first break is not. The anchor of the model of the motion of the ball beside the end lies from there on, next to
+    /// where the cross sections are no longer conditioned ([`Self::run_out_anchor`]).
     ///
     /// Decision: the stretch up to the last conditioned break, not the last span of the edge. A trace of an edge that
     /// ends at the tangent point of its supports refines its spans towards that singular end, so the last span can lie
@@ -128,7 +141,8 @@ impl Build<'_> {
     /// [`SolveError`] where a cross section beside the end has no solution, or a support has a pole at `seeds`.
     ///
     /// # Cost
-    /// A march through the spans of the edge from `first` and through [`RUN_OUT_END_RATE`]`.len() − 1` cross sections.
+    /// A march through the spans of the edge from `first` and through [`RUN_OUT_END_RATE`]`.len() − 1` cross sections;
+    /// that of [`Self::run_out_anchor`].
     pub(super) fn run_out_section(
         &self,
         k: usize,
@@ -165,15 +179,16 @@ impl Build<'_> {
         }
         // The march goes on through the breaks that are not conditioned, as the path to the cross sections beside.
         let mut path = vec![first];
-        let (mut inner, mut conditioned) = (first, true);
+        let (mut inner, mut conditioned) = (0, true);
         for u in towards {
             let at = self.march(&path[path.len() - 1], u, 0)?;
             conditioned = conditioned && self.is_conditioned(&at);
             if conditioned {
-                inner = at;
+                inner = path.len();
             }
             path.push(at);
         }
+        let (unconditioned, inner) = (path.get(inner + 1).map_or(end, |s| s.u), path[inner]);
         let step = (inner.u - end) / RUN_OUT_SPAN_DIVISOR;
         let count = RUN_OUT_END_RATE.len() - 1;
         let far = end + step * count as f64;
@@ -246,7 +261,97 @@ impl Build<'_> {
                 Ok::<_, SolveError>(sum + self.fit_point(s)? * c)
             })?
             * (1.0 / step);
-        let anchor = (inner, self.accelerations(&inner)?.1);
+        let anchor = self.run_out_anchor(end, (inner, unconditioned), beside.iter().rev())?;
+        let anchor = (anchor, self.accelerations(&anchor)?.1);
         Ok(RunOutSection { solution, rate, anchor })
+    }
+
+    /// The anchor of the run-out at `end` ([`RunOutSection::anchor`]): a conditioned cross section
+    /// ([`Self::is_conditioned`]) next to the part of the way to the end where the cross sections are not, found by
+    /// bisection between `inner`, conditioned, and `unconditioned`, the place of the first cross section towards the
+    /// end that is not (a break of the edge, or the end itself). The cross sections `known` on the way, from the far one
+    /// towards the end, narrow that bracket first as places of the bisection would: one between that is conditioned
+    /// becomes the anchor, the first one that is not its other side. The bisection stops once the way left between them
+    /// is at most the distance of the place not conditioned from the end, so the stretch from the anchor to the end is
+    /// at most [`RUN_OUT_ANCHOR_REACH`] times the part of it known not to be conditioned. Where `unconditioned` already
+    /// lies so, the anchor is `inner` itself: a trace that halves its spans towards the end keeps its last conditioned
+    /// break.
+    ///
+    /// Why: the stretch the motion of the ball is modelled over ([`Self::node`]) must be short, since the error of the
+    /// model grows with its square (see the constant). The breaks of the edge bound it only where they crowd at the
+    /// end, as on a trace; an edge of one span puts its last conditioned break, or else the start of the march, at the
+    /// middle of the edge. On the round of r = 5 along a loft rail of one span over [0, 121.8] that runs out at its
+    /// end, the anchor lay at 60.9, the modelled velocity of the ball left the true one by 2 · 10⁻⁵ within 0.05 of the
+    /// end, the fitted circle missed the contact points by 3.5 · 10⁻⁵ there, the fit stalled and the blend failed as
+    /// unsupported; the cross sections there were not conditioned over the last 0.06 only.
+    ///
+    /// Decision: a bisection of the way, not the breaks of the edge refined towards the end, which are a property of
+    /// the curve and not of the conditioning, and not the nodes of the fit, which are asked one by one and each would
+    /// need the anchor before it.
+    ///
+    /// # Preconditions
+    /// `inner` is a cross section of the range, `unconditioned` lies between it and `end` or is `end`, and the cross
+    /// section at `unconditioned`, other than at `end`, is not conditioned. `known` are cross sections of the march from
+    /// `inner` towards the end, in the order of their distance from it, the farthest first; those outside the bracket
+    /// are passed over. An `inner` that is not conditioned itself (the start of the march, where no break before the
+    /// end is) stays the anchor unless the bisection finds a conditioned one nearer to the end.
+    ///
+    /// # Errors
+    /// [`SolveError`] where the march to a place of the bisection fails.
+    ///
+    /// # Cost
+    /// An evaluation of both supports per cross section known within the bracket; a march and such an evaluation per
+    /// halving, log₂ of the bracket over the part of the way that is not conditioned; none where `unconditioned` lies
+    /// close enough to the end.
+    pub(super) fn run_out_anchor<'k>(
+        &self,
+        end: f64,
+        (inner, unconditioned): (SectionSolution, f64),
+        known: impl Iterator<Item = &'k SectionSolution>,
+    ) -> Result<SectionSolution, SolveError> {
+        let from_end = |u: f64| (end - u).abs();
+        // Places of one march towards the end, constructed: their order is that of their distances from it.
+        let nearer = |a: f64, b: f64| {
+            compare_exact(
+                from_end(a),
+                from_end(b),
+                "places of one march towards the end, constructed: their order is that of the march",
+            ) == Ordering::Less
+        };
+        let (mut anchor, mut beyond) = (inner, unconditioned);
+        for s in known {
+            if !(nearer(s.u, anchor.u) && nearer(beyond, s.u)) {
+                continue;
+            }
+            if self.is_conditioned(s) {
+                anchor = *s;
+            } else {
+                beyond = s.u;
+                break;
+            }
+        }
+        loop {
+            // Places of the bisection, constructed: within the bound either side gives a stretch short enough.
+            let (bracket, not_conditioned) = ((beyond - anchor.u).abs(), from_end(beyond));
+            if compare_exact(
+                bracket,
+                (RUN_OUT_ANCHOR_REACH - 1.0) * not_conditioned,
+                "places of a bisection against its bound, constructed: at either side the stretch is short enough",
+            ) != Ordering::Greater
+            {
+                return Ok(anchor);
+            }
+            let middle = (anchor.u + beyond) / 2.0;
+            // Halved down to the resolution of the parameter, the bisection has nothing left to tell apart.
+            if same_parameter(middle, anchor.u) || same_parameter(middle, beyond) {
+                return Ok(anchor);
+            }
+            let at = self.march(&anchor, middle, 0)?;
+            if self.is_conditioned(&at) {
+                anchor = at;
+            } else {
+                beyond = middle;
+            }
+        }
     }
 }

@@ -1026,10 +1026,10 @@ pub struct RunOutSection {
     pub solution: SectionSolution,
     /// The derivative of the point of the fit by u, from the cross sections beside.
     pub rate: SectionPoint,
-    /// The cross section at the break of the edge nearest to the run-out up to which every break is conditioned (by the
-    /// least opening the build asks for there), with the second derivative of its ball by u: where the motion of the
-    /// ball is resolved, the start of the stretch over which the rates of the cross sections beside the run-out model
-    /// it.
+    /// A cross section next to the part of the way to the run-out where the cross sections are not conditioned (by the
+    /// least opening the build asks for there), at most as far again from it as that part is long, with the second
+    /// derivative of its ball by u: where the motion of the ball is resolved, the start of the stretch over which the
+    /// rates of the cross sections beside the run-out model it.
     pub anchor: (SectionSolution, Vec3),
 }
 
