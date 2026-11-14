@@ -719,13 +719,14 @@ const START_EDGE_STEP: f64 = 0.25;
 /// few seconds.
 const START_EDGE_GATE_STEP: f64 = 2.0;
 
-/// The smallest radius of the sweeps of [`START_EDGE_FILLET`]: 3.5. Below it [`SECOND_BASE_FILLET`], of r = 2, fails on
-/// a round hardly larger than itself: with Operation.Blend.TooBig up to 2.5, with Operation.Blend.NotManifold from 2.75
-/// to 3.25.
-const START_EDGE_SMALLEST: f64 = 3.5;
+/// The smallest radius of the sweeps of [`START_EDGE_FILLET`]: 2.75. Below it [`SECOND_BASE_FILLET`], of r = 2, fails on
+/// a round hardly larger than itself, with Operation.Blend.TooBig up to 2.5. From 2.75 to 3.25 it failed with
+/// Operation.Blend.NotManifold while the cross section through a point of a blend surface was sought in the plane of
+/// the edge, not in that of its circle.
+const START_EDGE_SMALLEST: f64 = 2.75;
 
 /// Radii below [`START_EDGE_SMALLEST`] at which [`SECOND_BASE_FILLET`] fails cleanly, not as a bug.
-const START_EDGE_BELOW: [f64; 3] = [1.0, 2.0, 3.0];
+const START_EDGE_BELOW: [f64; 3] = [1.0, 2.0, 2.5];
 
 /// The radii between the steps of the sweeps of [`START_EDGE_FILLET`] at which [`SECOND_BASE_FILLET`] fails after it:
 /// from 41 to 42.5, where the round is about to take the whole start face of the second segment. Below the gap a strip
@@ -745,8 +746,8 @@ const START_EDGE_LARGEST: f64 = 100.0;
 /// [`SECOND_BASE_FILLET`] along it, and above it, once the start face is gone.
 const START_EDGE_FACES: (u32, u32) = (11, 8);
 
-/// Sweeps [`START_EDGE_FILLET`] in steps of `step` from [`START_EDGE_SMALLEST`] up to [`START_EDGE_LARGEST`] but
-/// [`START_EDGE_GAP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius with a falling volume and the
+/// Sweeps [`START_EDGE_FILLET`] at [`START_EDGE_SMALLEST`] and in steps of `step` above it up to [`START_EDGE_LARGEST`]
+/// but [`START_EDGE_GAP`], with [`SECOND_BASE_FILLET`] after it: both build at every radius with a falling volume and the
 /// faces of [`START_EDGE_FACES`], and [`SECOND_BASE_FILLET`] fails cleanly at the radii of [`START_EDGE_BELOW`] and
 /// [`START_EDGE_IN_GAP`].
 fn sweep_start_edge(step: f64) {
@@ -755,10 +756,10 @@ fn sweep_start_edge(step: f64) {
     let (gap_start, gap_end) = START_EDGE_GAP;
     // Half a fine step beyond the bounds, to which they are known, so that the rounding of k · step does not decide.
     let half = START_EDGE_STEP / 2.0;
-    let swept: Vec<f64> = radii(step, START_EDGE_LARGEST)
+    let above = radii(step, START_EDGE_LARGEST)
         .into_iter()
-        .filter(|&r| r > START_EDGE_SMALLEST - half && (r < gap_start - half || r > gap_end + half))
-        .collect();
+        .filter(|&r| r > START_EDGE_SMALLEST + half && (r < gap_start - half || r > gap_end + half));
+    let swept: Vec<f64> = std::iter::once(START_EDGE_SMALLEST).chain(above).collect();
     let points = runner
         .sweep_fillet(&test, START_EDGE_FILLET, &swept)
         .expect("the part has the fillet");
