@@ -8,6 +8,11 @@ use pm_topology::EdgeRef;
 
 use crate::Convexity;
 
+/// See [`crate::FaceAlgorithmsEdgeRef::joins_smoothly_at`].
+pub(crate) fn joins_smoothly_at(edge: EdgeRef<'_>, t: f64) -> bool {
+    edge.is_smooth() || (edge.lanes().count() == 2 && !edge.is_slit() && convexity(edge, t) == Convexity::Smooth)
+}
+
 /// See [`crate::FaceAlgorithmsEdgeRef::convexity`]. Smoothness along the whole edge is stored, not measured: a smooth
 /// edge answers without evaluating geometry.
 pub(crate) fn convexity(edge: EdgeRef<'_>, t: f64) -> Convexity {

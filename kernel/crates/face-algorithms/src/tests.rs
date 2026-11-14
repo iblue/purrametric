@@ -579,6 +579,82 @@ fn the_edges_of_a_box_and_a_cylinder_are_convex() {
     assert_eq!(world.edge(edge).convexity(1.0), Convexity::Smooth);
 }
 
+/// The sheet of the squares [0, 1]² and [1, 2] × [0, 1] in the ground plane, both facing up, with the edge they share
+/// at x = 1: their join is smooth by its geometry, and nothing marks it so.
+fn two_squares(world: &mut World) -> EdgeId {
+    let body = world.add_body(BodyKind::Sheet, name(9));
+    let shell = world.add_shell(body);
+    let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let corners = [(0.0, 0.0), (1.0, 0.0), (2.0, 0.0), (2.0, 1.0), (1.0, 1.0), (0.0, 1.0)].map(|(x, y)| {
+        let p = Vec3::new(x, y, 0.0);
+        (p, world.add_vertex(p, None, None))
+    });
+    let edge = |world: &mut World, i: usize, j: usize| {
+        let ((a, va), (b, vb)) = (corners[i], corners[j]);
+        let line = Curve::Line(Line::new(a, (b - a).normalized().expect("not zero")));
+        world.add_edge(line, 0.0, a.dist(b), Some(va), Some(vb), None, None)
+    };
+    let shared = edge(world, 1, 4);
+    let left = [edge(world, 0, 1), shared, edge(world, 4, 5), edge(world, 5, 0)];
+    let right = [edge(world, 1, 2), edge(world, 2, 3), edge(world, 3, 4), shared];
+    for (k, edges) in [left, right].into_iter().enumerate() {
+        let lanes = edges
+            .iter()
+            .map(|&e| {
+                // Counterclockwise around each square: the shared edge runs up the left square and down the right one.
+                let direction = if e == shared && k == 1 {
+                    Direction::Against
+                } else {
+                    Direction::Along
+                };
+                let x = world.edge(e);
+                LaneSpec {
+                    edge: e,
+                    direction,
+                    pcurve: x.curve().on_plane(&plane, x.t0(), x.t1()).0,
+                }
+            })
+            .collect();
+        let n = u32::try_from(k).expect("two faces");
+        world.add_face(
+            shell,
+            Surface::Plane(plane),
+            Facing::Outward,
+            name(90 + n),
+            None,
+            vec![LoopSpec { lanes }],
+        );
+    }
+    shared
+}
+
+#[test]
+fn an_edge_joins_smoothly_at_a_place_where_it_is_stored_so_or_its_faces_are_tangent() {
+    // The edges of a box are sharp, unless stored as smooth; the edge between two squares in one plane is smooth by
+    // its geometry alone; an edge of the rim of a sheet joins nothing.
+    let mut world = World::new();
+    let body = unit(&mut world);
+    let edge = world.body(body).edges().next().expect("edges").id();
+    let middle = |world: &World| {
+        let e = world.edge(edge);
+        (e.t0() + e.t1()) / 2.0
+    };
+    assert!(!world.edge(edge).joins_smoothly_at(middle(&world)));
+    world.edge_mut(edge).set_smooth(true);
+    assert!(world.edge(edge).joins_smoothly_at(middle(&world)));
+    let shared = two_squares(&mut world);
+    assert!(!world.edge(shared).is_smooth());
+    for t in [0.0, 0.5, 1.0] {
+        assert!(world.edge(shared).joins_smoothly_at(t));
+    }
+    let rim = world
+        .edge(shared)
+        .start()
+        .and_then(|v| v.edges().find(|e| e.lanes().count() == 1))
+        .expect("an edge of the rim at the shared edge");
+    assert!(!rim.joins_smoothly_at(rim.t0()));
+}
+
 /// A straight quintic from `a` to `b` over [0, |b − a|], bounded at both ends where its data end: the curve of an
 /// edge that is the data of a branch of an intersection.
 fn data_line(a: Vec3, b: Vec3) -> Curve {

@@ -713,6 +713,19 @@ pub trait FaceAlgorithmsEdgeRef {
     /// The edge has two lanes in different faces.
     fn convexity(self, t: f64) -> Convexity;
 
+    /// Whether the faces of the edge join tangentially at t, the one test of smoothness at a place: the edge is stored
+    /// as smooth ([`EdgeRef::is_smooth`]), or it has two lanes that form no slit and the normals of their faces agree
+    /// there within the angular resolution ([`FaceAlgorithmsEdgeRef::convexity`] is `Smooth`). False for an edge with
+    /// one lane and for a slit, which join no two sides.
+    ///
+    /// The stored flag proves the join along the whole edge, set by the operation that built it. An operation that
+    /// cannot prove a join leaves it unset (a side edge of a loft along a guide, whose faces are moved onto the guide
+    /// one by one; the edges of a boolean or of an import), and there the geometry at t decides.
+    ///
+    /// # Cost
+    /// O(1) for an edge stored as smooth; otherwise two normals.
+    fn joins_smoothly_at(self, t: f64) -> bool;
+
     /// Curve × curve over the ranges of both edges with the sum of their tolerances. Points at an end of either edge
     /// fall away (the vertex questions find them); sections stay whole, also where they end at a vertex.
     ///
@@ -1053,6 +1066,10 @@ impl FaceAlgorithmsVertexRef for VertexRef<'_> {
 impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
     fn convexity(self, t: f64) -> Convexity {
         convexity::convexity(self, t)
+    }
+
+    fn joins_smoothly_at(self, t: f64) -> bool {
+        convexity::joins_smoothly_at(self, t)
     }
 
     fn intersect_edge(self, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
