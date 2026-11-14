@@ -447,7 +447,7 @@ fn a_rectangle_with_a_circle_from_profile_to_mesh() {
 /// near side of the circle (clockwise) to the tangent point on the second line, and back along it. The circle has the
 /// radius `radius · (1 + grow)`, so that with `grow` ≠ 0 it crosses the lines or misses them by about as much as a
 /// solved tangency does; the corners stay those of the exact tangency.
-fn corner_tip(alpha: f64, opening: f64, radius: f64, grow: f64) -> ProfileLoop {
+pub(crate) fn corner_tip(alpha: f64, opening: f64, radius: f64, grow: f64) -> ProfileLoop {
     use pm_geometry::representative_from;
     use pm_numerics::{atan2, cos, sin, tan};
     let along = |angle: f64| Vec3::new(cos(angle), sin(angle), 0.0);

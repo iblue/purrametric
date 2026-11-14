@@ -128,7 +128,8 @@ pub(crate) fn join(world: &mut World, stamped: &Stamped) -> Joined {
 pub(crate) struct Fans {
     /// Per vertex with several fans the vertices it was separated into.
     pub(crate) separated: Vec<Vec<VertexId>>,
-    /// The edges at the separated vertices, which moved to another vertex.
+    /// The edges at the separated vertices once separated: those that moved to a new vertex and those that stayed at
+    /// the vertex that was separated.
     pub(crate) edges: Vec<EdgeId>,
 }
 
@@ -355,5 +356,639 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
         if world.edges().try_get(edge).is_some() && world.edge(edge).is_slit() {
             world.remove_slit(edge);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::PI;
+
+    use pm_face_algorithms::Containment3;
+    use pm_face_algorithms::prelude::*;
+    use pm_geometry::{Curve, Frame, Surface};
+    use pm_numerics::{Transform, Vec3};
+    use pm_topology::{BodyId, BodyKind, CheckScope, ShellId};
+
+    use super::*;
+    use crate::arrangement::Participants;
+    use crate::arrangement::stamp::Stamping;
+    use crate::arrangement::table::Table;
+    use crate::arrangement::tests::imprinted;
+    use crate::boolean_tests::{block, column, column_on, extruded, prism_at};
+    use crate::tests::{corner_tip, segment};
+    use crate::{ProfileLoop, ProfileSegment};
+
+    /// Phases 1 to 5 on the faces of `bodies`, the first body the first participant, both imprinted.
+    fn stamp(world: &mut World, bodies: [BodyId; 2]) -> Stamped {
+        let participants = Participants::new(world, imprinted(world.faces_of_bodies(&bodies)));
+        let table = Table::build(world, &participants).expect("the table of the bodies");
+        Stamping::plan(world, &participants, &table)
+            .expect("planned")
+            .imprint(world)
+            .expect("imprinted")
+    }
+
+    /// In place of the selection of an operation: removes every face of `bodies` for which `keep` refuses the index of
+    /// its body and the place of an inner point of it in the other body, all classified before any is removed.
+    fn select(world: &mut World, bodies: [BodyId; 2], keep: impl Fn(usize, Containment3) -> bool) {
+        let mut dropped = Vec::new();
+        for (k, faces) in world.faces_of_bodies(&bodies).into_iter().enumerate() {
+            let other = world.body(bodies[1 - k]);
+            for f in faces {
+                let face = world.face(f);
+                if !keep(k, other.classify(face.point(face.inner_point()), None)) {
+                    dropped.push(f);
+                }
+            }
+        }
+        for f in dropped {
+            world.remove_face(f);
+        }
+    }
+
+    /// The selection of a union: the faces of either body outside the other.
+    fn unite(world: &mut World, bodies: [BodyId; 2]) {
+        select(world, bodies, |_, place| place == Containment3::Outside);
+    }
+
+    /// The selection of a subtraction: the faces of the first body outside the second and those of the second inside
+    /// the first, the shells of the second reversed.
+    fn subtract(world: &mut World, bodies: [BodyId; 2]) {
+        select(world, bodies, |k, place| {
+            place
+                == if k == 0 {
+                    Containment3::Outside
+                } else {
+                    Containment3::Inside
+                }
+        });
+        let shells: Vec<ShellId> = world.body(bodies[1]).shells().map(|s| s.id()).collect();
+        for s in shells {
+            world.reverse_shell(s);
+        }
+    }
+
+    /// Moves the faces of `bodies` into one shell of the first, regroups them by their edges and gives every shell
+    /// after the first a body of its own; the second body, left without shells, is removed. Returns the bodies, one
+    /// per shell.
+    fn regrouped(world: &mut World, bodies: [BodyId; 2]) -> Vec<BodyId> {
+        let [home, other] = bodies;
+        let shells: Vec<ShellId> = world.body(other).shells().map(|s| s.id()).collect();
+        for s in shells {
+            world.move_shell(s, home);
+        }
+        let first = world.body(home).shells().next().expect("a shell").id();
+        let faces: Vec<FaceId> = world.body(home).faces().map(|f| f.id()).collect();
+        for f in faces {
+            world.move_face(f, first);
+        }
+        let shells = world.regroup_shells(home);
+        world.remove_body(other);
+        let mut result = vec![home];
+        for &s in &shells[1..] {
+            let name = world.body(home).name().clone();
+            let piece = world.add_body(BodyKind::Solid, name);
+            world.move_shell(s, piece);
+            result.push(piece);
+        }
+        result
+    }
+
+    /// The bodies of the faces of the lanes of `edge`.
+    fn bodies_at(world: &World, edge: EdgeId) -> Vec<BodyId> {
+        world.edge(edge).lanes().map(|l| l.face().body().id()).collect()
+    }
+
+    /// The pairs of `stamped` whose edges both exist with two lanes each.
+    fn pairs_of_four(world: &World, stamped: &Stamped) -> Vec<EdgePair> {
+        let two = |e: EdgeId| world.edges().try_get(e).is_some() && world.edge(e).data().lane_count() == 2;
+        stamped
+            .pairs
+            .iter()
+            .filter(|p| p.edges.iter().all(|&e| two(e)))
+            .cloned()
+            .collect()
+    }
+
+    /// The vertices at the ends of `edge`, none for a ring edge.
+    fn ends(world: &World, edge: EdgeId) -> Vec<VertexId> {
+        let e = world.edge(edge);
+        e.start()
+            .zip(e.end())
+            .map(|(s, t)| vec![s.id(), t.id()])
+            .unwrap_or_default()
+    }
+
+    /// A block of 2 with a smaller one poking out of its face x = 2, united: the cut curves are a ring of four lines on
+    /// that face, each a pair of one lane per participant.
+    fn overlapping_blocks() -> (World, [BodyId; 2], Stamped) {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
+        let b = block(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
+        let stamped = stamp(&mut world, [a, b]);
+        unite(&mut world, [a, b]);
+        (world, [a, b], stamped)
+    }
+
+    /// The cube of 10 and the block over [10, 20]² of the same height, which touch along the line x = y = 10: each has
+    /// an edge with two faces there, bounding its own wedge of material. Nothing lies inside the other. With `mirrored`
+    /// the block is reflected in its middle plane z = 5, onto itself, so that its edges run the other way.
+    fn cubes_touching_along_an_edge(mirrored: bool) -> (World, [BodyId; 2], Stamped) {
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
+        if mirrored {
+            world.transform_body(b, &Transform::from_reflection(Vec3::new(0.0, 0.0, 5.0), Vec3::Z));
+        }
+        let stamped = stamp(&mut world, [a, b]);
+        unite(&mut world, [a, b]);
+        (world, [a, b], stamped)
+    }
+
+    /// The ell [0, 20]² without [10, 20] × [0, 10], 10 high, less the block over x ≤ 10, y ≥ 10: what is left are
+    /// the cubes [0, 10]² and [10, 20]², which touch along x = y = 10. There each body has an edge whose two faces
+    /// belong to either cube, and the lanes of each bound empty space.
+    fn cubes_left_touching_along_an_edge() -> (World, [BodyId; 2], Stamped) {
+        let mut world = World::new();
+        let corners = [
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (10.0, 10.0),
+            (20.0, 10.0),
+            (20.0, 20.0),
+            (0.0, 20.0),
+        ];
+        let ell = prism_at(&mut world, 1, &corners, 0.0, 10.0);
+        let tool = block(&mut world, 2, Vec3::new(-10.0, 10.0, -5.0), Vec3::new(10.0, 30.0, 15.0));
+        let stamped = stamp(&mut world, [ell, tool]);
+        subtract(&mut world, [ell, tool]);
+        (world, [ell, tool], stamped)
+    }
+
+    /// The cube of 10 less a column of radius 2 about x = 2, y = 5 through it, which touches the face x = 0 from inside
+    /// along a line: the face is split along it, and the side of the column has a cut edge there that bridges the
+    /// circles of its cuts with the top and the bottom.
+    fn bore_touching_a_wall() -> (World, [BodyId; 2], Stamped) {
+        let mut world = World::new();
+        let cube = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let bore = column(&mut world, 2, 2.0, 5.0, 2.0, -1.0, 12.0);
+        let stamped = stamp(&mut world, [cube, bore]);
+        subtract(&mut world, [cube, bore]);
+        (world, [cube, bore], stamped)
+    }
+
+    #[test]
+    fn join_merges_every_pair_of_two_lanes_into_the_edge_of_the_first_participant() {
+        let (mut world, bodies, stamped) = overlapping_blocks();
+        assert_eq!(stamped.pairs.len(), 4, "the ring of four cut lines");
+        let seconds: Vec<VertexId> = stamped.pairs.iter().flat_map(|p| ends(&world, p.edges[1])).collect();
+        // What an edge stored as smooth before says nothing about the faces it lies between once joined.
+        world.edge_mut(stamped.pairs[0].edges[0]).set_smooth(true);
+        let joined = join(&mut world, &stamped);
+        assert!(joined.apart.is_empty());
+        assert!(joined.anew.is_empty());
+        let mut at = BTreeSet::new();
+        for pair in &stamped.pairs {
+            let [a, b] = pair.edges;
+            assert!(
+                world.edges().try_get(b).is_none(),
+                "the edge of the second participant is merged away"
+            );
+            let mut faces = bodies_at(&world, a);
+            faces.sort_unstable();
+            assert_eq!(faces, bodies.to_vec(), "a lane of either participant");
+            assert_eq!(world.edge(a).is_smooth(), pair.tangential);
+            assert!(!pair.tangential, "the blocks cross at right angles");
+            at.extend(ends(&world, a));
+        }
+        assert_eq!(joined.at, at, "the ends of the joined edges");
+        assert_eq!(at.len(), 4, "the corners of the ring");
+        for v in seconds {
+            assert!(
+                at.contains(&v) || world.vertices().try_get(v).is_none(),
+                "the vertices of the second participant are merged into those of the first"
+            );
+        }
+        assert_eq!(regrouped(&mut world, bodies).len(), 1, "one body");
+        assert_eq!(
+            world.body(bodies[0]).faces().count(),
+            6 + 5,
+            "the faces of both blocks outside the other"
+        );
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn join_merges_a_pair_of_ring_edges_without_vertices_at_their_ends() {
+        // The column pokes out of the top of the cube: its cut with the top is a circle, one ring edge per body.
+        let mut world = World::new();
+        let cube = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let pin = column(&mut world, 2, 5.0, 5.0, 2.0, 5.0, 10.0);
+        let stamped = stamp(&mut world, [cube, pin]);
+        unite(&mut world, [cube, pin]);
+        assert_eq!(stamped.pairs.len(), 1, "the circle");
+        let [a, b] = stamped.pairs[0].edges;
+        assert_eq!(ends(&world, a), vec![], "a ring edge");
+        let joined = join(&mut world, &stamped);
+        assert!(joined.apart.is_empty() && joined.anew.is_empty());
+        assert!(joined.at.is_empty(), "a ring has no vertices to merge");
+        assert!(world.edges().try_get(b).is_none());
+        assert_eq!(world.edge(a).data().lane_count(), 2);
+        assert_eq!(regrouped(&mut world, [cube, pin]).len(), 1);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn a_pair_whose_participants_bound_their_own_wedges_stays_apart() {
+        // The special case against the one below: united, the lanes of each block bound its own wedge of material, so
+        // the pair would get four lanes and stays apart as it is; with the edges running alike or against each other.
+        for mirrored in [false, true] {
+            let (mut world, bodies, stamped) = cubes_touching_along_an_edge(mirrored);
+            let four = pairs_of_four(&world, &stamped);
+            assert_eq!(four.len(), 1, "the line x = y = 10");
+            let pair = &four[0];
+            assert_eq!(pair.opposite, mirrored);
+            assert_eq!(paired_by_participant(&world, pair), Some(true));
+            // Relative to the edge of the first participant, a lane runs along it exactly if it travels the way that
+            // edge runs, whichever edge it lies on.
+            let first = world.edge(pair.edges[0]);
+            let along = first.curve().eval(first.t1()) - first.curve().eval(first.t0());
+            for e in pair.edges {
+                for lane in world.edge(e).lanes() {
+                    let travel = lane.end_point() - lane.start_point();
+                    let want = if travel.dot(along) > 0.0 {
+                        Direction::Along
+                    } else {
+                        Direction::Against
+                    };
+                    assert_eq!(relative(pair, lane), want, "{:?} on {e:?}", lane.id());
+                }
+            }
+            let edges = world.edges().live();
+            let joined = join(&mut world, &stamped);
+            assert_eq!(joined.apart, vec![pair.edges]);
+            assert!(joined.anew.is_empty());
+            assert!(joined.at.is_empty(), "no joined edge ends anywhere");
+            assert_eq!(world.edges().live(), edges, "nothing is joined");
+            for (e, body) in pair.edges.into_iter().zip(bodies) {
+                assert_eq!(
+                    bodies_at(&world, e),
+                    vec![body, body],
+                    "each edge keeps the lanes of its own body"
+                );
+            }
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        }
+    }
+
+    #[test]
+    fn a_pair_whose_participants_bound_empty_space_is_paired_anew_by_the_wedges() {
+        let (mut world, bodies, stamped) = cubes_left_touching_along_an_edge();
+        let four = pairs_of_four(&world, &stamped);
+        assert_eq!(four.len(), 1, "the line x = y = 10");
+        let pair = four[0].clone();
+        assert_eq!(paired_by_participant(&world, &pair), Some(false));
+        let live: Vec<EdgeId> = stamped
+            .pairs
+            .iter()
+            .filter(|p| p.edges.iter().all(|&e| world.edges().try_get(e).is_some()))
+            .map(|p| p.edges[0])
+            .collect();
+        let joined = join(&mut world, &stamped);
+        let [a, b] = pair.edges;
+        assert_eq!(joined.anew.len(), 1);
+        let second = joined.anew[0];
+        assert_eq!(joined.apart, vec![[a, second]], "only the pair paired anew is apart");
+        assert!(
+            world.edges().try_get(b).is_none(),
+            "the edge of the second participant is merged away"
+        );
+        let at: BTreeSet<VertexId> = live.iter().flat_map(|&e| ends(&world, e)).collect();
+        assert_eq!(
+            joined.at, at,
+            "the ends of the joined pairs and of the pair paired anew"
+        );
+        assert_eq!(
+            ends(&world, second),
+            ends(&world, a),
+            "the new edge shares the vertices until they are separated"
+        );
+        for e in [a, second] {
+            let mut of = bodies_at(&world, e);
+            of.sort_unstable();
+            assert_eq!(of, bodies.to_vec(), "a lane of either participant");
+            // The faces of the cube [0, 10]² at the line lie below x + y = 20, those of [10, 20]² above.
+            let sides: Vec<bool> = world
+                .edge(e)
+                .faces()
+                .map(|f| {
+                    let p = f.point(f.inner_point());
+                    p.x + p.y < 20.0
+                })
+                .collect();
+            assert_eq!(sides[0], sides[1], "the faces of {e:?} bound one cube");
+        }
+    }
+
+    #[test]
+    fn separate_fans_gives_each_piece_its_own_vertices_at_the_ends_of_a_line() {
+        let (mut world, bodies, stamped) = cubes_left_touching_along_an_edge();
+        let line = pairs_of_four(&world, &stamped)[0].edges[0];
+        let joined = join(&mut world, &stamped);
+        let pinched: Vec<VertexId> = joined
+            .at
+            .iter()
+            .copied()
+            .filter(|&v| world.vertex(v).fans() > 1)
+            .collect();
+        let mut ends_of_line = ends(&world, line);
+        ends_of_line.sort_unstable();
+        assert_eq!(
+            pinched, ends_of_line,
+            "the two cubes meet at the ends of the line, elsewhere one fan"
+        );
+        assert!(pinched.iter().all(|&v| world.vertex(v).fans() == 2));
+        let fans = separate_fans(&mut world, &joined.at).expect("each piece is a manifold");
+        assert_eq!(fans.separated.len(), 2, "both ends of the line, in ascending order");
+        let mut edges = Vec::new();
+        for (vertices, &v) in fans.separated.iter().zip(&pinched) {
+            assert_eq!(vertices.len(), 2);
+            assert_eq!(vertices[0], v, "the vertex keeps the first fan");
+            for &p in vertices {
+                assert_eq!(world.vertex(p).fans(), 1);
+                assert_eq!(world.vertex(p).point(), world.vertex(v).point());
+                edges.extend(world.vertex(p).edges().map(|e| e.id()));
+            }
+        }
+        edges.sort_unstable();
+        let mut listed = fans.edges.clone();
+        listed.sort_unstable();
+        assert_eq!(listed, edges, "the edges at the separated vertices");
+        let pieces = regrouped(&mut world, bodies);
+        assert_eq!(pieces.len(), 2, "two cubes");
+        let mut all = Vec::new();
+        for &piece in &pieces {
+            let body = world.body(piece);
+            let counts = (body.faces().count(), body.edges().count(), body.vertices().count());
+            assert_eq!(counts, (6, 12, 8), "a cube");
+            all.extend(body.vertices().map(|v| v.id()));
+        }
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 16, "no vertex is shared");
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn separate_fans_leaves_vertices_of_one_fan_and_vertices_that_are_gone() {
+        let (mut world, _, stamped) = overlapping_blocks();
+        let gone: Vec<VertexId> = stamped.pairs.iter().flat_map(|p| ends(&world, p.edges[1])).collect();
+        let mut joined = join(&mut world, &stamped);
+        assert!(
+            gone.iter().all(|&v| world.vertices().try_get(v).is_none()),
+            "merged away"
+        );
+        let vertices = world.vertices().live();
+        joined.at.extend(gone);
+        let fans = separate_fans(&mut world, &joined.at).expect("nothing to separate");
+        assert!(fans.separated.is_empty() && fans.edges.is_empty());
+        assert_eq!(world.vertices().live(), vertices);
+        let empty = separate_fans(&mut world, &BTreeSet::new()).expect("nothing to separate");
+        assert!(empty.separated.is_empty() && empty.edges.is_empty());
+    }
+
+    #[test]
+    fn a_tangential_pair_of_two_lanes_each_stays_apart() {
+        // The side of the column is tangent to the face x = 0 along the touch line: the wedges cannot be told apart.
+        let (mut world, _, stamped) = bore_touching_a_wall();
+        let four = pairs_of_four(&world, &stamped);
+        assert_eq!(four.len(), 1, "the touch line");
+        let pair = four[0].clone();
+        assert_eq!(paired_by_participant(&world, &pair), None);
+        let joined = join(&mut world, &stamped);
+        assert!(joined.apart.contains(&pair.edges), "{:?}", joined.apart);
+        assert!(joined.anew.is_empty());
+        for e in pair.edges {
+            assert_eq!(world.edge(e).data().lane_count(), 2);
+        }
+    }
+
+    #[test]
+    fn a_joined_edge_is_smooth_exactly_if_its_pair_is_tangential() {
+        // The pairs are data: the same joins with one pair marked tangential, as a tangential cut piece marks it.
+        let (mut world, _, mut stamped) = overlapping_blocks();
+        stamped.pairs[1].tangential = true;
+        join(&mut world, &stamped);
+        let smooth: Vec<bool> = stamped
+            .pairs
+            .iter()
+            .map(|p| world.edge(p.edges[0]).is_smooth())
+            .collect();
+        assert_eq!(smooth, vec![false, true, false, false]);
+    }
+
+    #[test]
+    fn a_vertex_pinched_by_closed_edges_is_not_manifold() {
+        // A cylinder of radius 10 about z less one of radius 5 about the x-parallel axis at y = 5, which touches its
+        // wall from inside at (0, 10, 0): the intersection is a figure eight crossing itself there, its loops closed
+        // edges, and the material is left in two opposite wedges at the crossing only.
+        let mut world = World::new();
+        let big = column(&mut world, 1, 0.0, 0.0, 10.0, -20.0, 40.0);
+        let axis = Frame::new(Vec3::new(-20.0, 5.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let small = column_on(&mut world, 2, axis, 5.0, 40.0);
+        let stamped = stamp(&mut world, [big, small]);
+        subtract(&mut world, [big, small]);
+        assert_eq!(stamped.pairs.len(), 2, "the loops of the eight");
+        for pair in &stamped.pairs {
+            let e = world.edge(pair.edges[0]);
+            assert!(
+                e.start().is_some() && e.start().map(|v| v.id()) == e.end().map(|v| v.id()),
+                "a closed edge"
+            );
+        }
+        let joined = join(&mut world, &stamped);
+        assert!(joined.apart.is_empty());
+        assert_eq!(joined.at.len(), 1, "the crossing");
+        let crossing = world.vertex(*joined.at.first().expect("the crossing"));
+        assert!(crossing.point().dist(Vec3::new(0.0, 10.0, 0.0)) <= crossing.tolerance());
+        let point = crossing.point();
+        let Err(ArrangementError::NotManifold(edges)) = separate_fans(&mut world, &joined.at) else {
+            panic!("the crossing stays pinched");
+        };
+        assert!(!edges.is_empty());
+        for e in edges {
+            let at_crossing = world.edge(e).vertices().any(|v| v.point() == point);
+            assert!(at_crossing, "{e:?} ends at the crossing");
+        }
+    }
+
+    /// The edges of the world that are slits.
+    fn slits(world: &World) -> Vec<EdgeId> {
+        world
+            .edges()
+            .iter()
+            .map(|(e, _)| e)
+            .filter(|&e| world.edge(e).is_slit())
+            .collect()
+    }
+
+    #[test]
+    fn remove_slits_removes_a_cut_edge_that_ends_inside_its_face() {
+        // A column of radius 10 about z from z = 0 and a cylinder of radius 10 about the x axis from x = -10 to 10,
+        // united: each end of the cylinder touches the column along a line from its rim to its middle, where the
+        // bottom ring of the column touches it. The face of the column there is gone, and the line is a slit of
+        // the end.
+        let mut world = World::new();
+        let upright = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 30.0);
+        let axis = Frame::new(Vec3::new(-10.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+        let across = column_on(&mut world, 2, axis, 10.0, 20.0);
+        let stamped = stamp(&mut world, [upright, across]);
+        unite(&mut world, [upright, across]);
+        join(&mut world, &stamped);
+        let before = slits(&world);
+        assert_eq!(before.len(), 2, "a slit in either end");
+        let cut: BTreeSet<EdgeId> = stamped.pairs.iter().flat_map(|p| p.edges).collect();
+        assert!(before.iter().all(|e| cut.contains(e)), "only cut edges are slits");
+        remove_slits(&mut world, &stamped);
+        assert_eq!(slits(&world), vec![]);
+        assert!(before.iter().all(|&e| world.edges().try_get(e).is_none()));
+        assert_eq!(regrouped(&mut world, [upright, across]).len(), 1);
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn remove_slits_removes_a_cut_edge_that_bridges_two_loops_and_keeps_its_counterpart() {
+        // The touch line of the bore bridges the circles of its cuts with the top and the bottom on the side of the
+        // column; on the face x = 0 it separates two pieces and stays.
+        let (mut world, _, stamped) = bore_touching_a_wall();
+        let [wall, bridge] = pairs_of_four(&world, &stamped)[0].edges;
+        join(&mut world, &stamped);
+        assert_eq!(slits(&world), vec![bridge]);
+        let face = world.edge(bridge).faces().next().expect("a lane").id();
+        assert_eq!(
+            world.face(face).loops().count(),
+            1,
+            "the bridge joins the two circles into one loop"
+        );
+        remove_slits(&mut world, &stamped);
+        assert_eq!(slits(&world), vec![]);
+        assert!(world.edges().try_get(bridge).is_none());
+        assert_eq!(world.face(face).loops().count(), 2, "the circles bound the face again");
+        assert_eq!(world.edge(wall).data().lane_count(), 2);
+    }
+
+    #[test]
+    fn remove_slits_without_slits_changes_nothing() {
+        let (mut world, _, stamped) = overlapping_blocks();
+        join(&mut world, &stamped);
+        let counts = |w: &World| (w.faces().live(), w.edges().live(), w.vertices().live());
+        let before = counts(&world);
+        remove_slits(&mut world, &stamped);
+        assert_eq!(counts(&world), before);
+    }
+
+    /// The loop run the other way round: the region on the other side.
+    fn reversed(profile: ProfileLoop) -> ProfileLoop {
+        let ProfileLoop { segments, mut corners } = profile;
+        // The corner at the start of a segment is the end of the one before; reversed, it starts that one.
+        corners[1..].reverse();
+        ProfileLoop {
+            segments: segments
+                .into_iter()
+                .rev()
+                .map(|s| ProfileSegment {
+                    direction: s.direction.reversed(),
+                    ..s
+                })
+                .collect(),
+            corners,
+        }
+    }
+
+    /// The two lanes of every edge of `body` along z between a plane and a cylinder, with the middle of its range:
+    /// the cusps where the arc of a corner tip meets its lines.
+    fn cusps(world: &World, body: BodyId) -> Vec<(LaneId, LaneId, f64)> {
+        world
+            .body(body)
+            .edges()
+            .filter(|e| matches!(e.curve(), Curve::Line(_)))
+            .filter(|e| e.faces().any(|f| matches!(f.surface(), Surface::Cylinder(_))))
+            .map(|e| {
+                let lanes: Vec<LaneId> = e.data().lanes().collect();
+                (lanes[0], lanes[1], (e.t0() + e.t1()) / 2.0)
+            })
+            .collect()
+    }
+
+    /// [`wedge_of_a_cusp`] at the cusp of `lanes` in both orders, which must agree.
+    fn wedge(world: &World, (p, q, t): (LaneId, LaneId, f64)) -> Option<bool> {
+        let edge = world.lane(p).edge();
+        let (tol, size) = (2.0 * edge.tolerance(), edge.space_box().diagonal());
+        let wedge = wedge_of_a_cusp(world.lane(p), world.lane(q), t, tol, size);
+        assert_eq!(wedge_of_a_cusp(world.lane(q), world.lane(p), t, tol, size), wedge);
+        wedge
+    }
+
+    #[test]
+    fn the_wedge_of_a_cusp_is_a_knife_where_the_faces_bend_apart_and_a_crack_where_they_bend_together() {
+        // The corner between the x and the y axis cut off by a circle of radius 5 tangent to both: at the tangent
+        // points the material between line and arc has no angle. A square with that tip as a hole: the empty space
+        // has none, and the material takes the full turn.
+        let tip = corner_tip(0.0, PI / 2.0, 5.0, 0.0);
+        let mut world = World::new();
+        let knife = extruded(&mut world, 1, 0.0, std::slice::from_ref(&tip), 3.0);
+        let square = [(-5.0, -5.0), (10.0, -5.0), (10.0, 10.0), (-5.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+        let outer = ProfileLoop {
+            segments: (0..4)
+                .map(|i| segment(square[i], square[(i + 1) % 4], i as u32 + 1))
+                .collect(),
+            corners: square.to_vec(),
+        };
+        let crack = extruded(&mut world, 2, 0.0, &[outer, reversed(tip)], 3.0);
+        for (body, want) in [(knife, true), (crack, false)] {
+            let cusps = cusps(&world, body);
+            assert_eq!(cusps.len(), 2, "both tangent points");
+            for cusp in cusps {
+                assert_eq!(wedge(&world, cusp), Some(want));
+            }
+        }
+    }
+
+    #[test]
+    fn a_pair_at_the_cusps_of_two_knives_touching_tip_to_tip_stays_apart() {
+        // The special case of a pair whose participants bound their own wedges, at cusps: the corner tip at the axes
+        // and the same turned by π about its tangent point (5, 0), united. Along x = 5, y = 0 all four faces are
+        // tangent to the plane y = 0; the own faces of each tip bound a wedge of no angle, told by their curvatures.
+        let mut world = World::new();
+        let a = extruded(&mut world, 1, 0.0, &[corner_tip(0.0, PI / 2.0, 5.0, 0.0)], 3.0);
+        let b = extruded(&mut world, 2, 0.0, &[corner_tip(PI, PI / 2.0, 5.0, 0.0)], 3.0);
+        world.transform_body(b, &Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+        let stamped = stamp(&mut world, [a, b]);
+        unite(&mut world, [a, b]);
+        let four = pairs_of_four(&world, &stamped);
+        assert_eq!(four.len(), 1, "the line where the tips touch");
+        let pair = &four[0];
+        assert_eq!(paired_by_participant(&world, pair), Some(true));
+        let joined = join(&mut world, &stamped);
+        assert_eq!(joined.apart, vec![pair.edges]);
+        assert!(joined.anew.is_empty());
+        for (e, body) in pair.edges.into_iter().zip([a, b]) {
+            assert_eq!(
+                bodies_at(&world, e),
+                vec![body, body],
+                "each edge keeps the lanes of its own body"
+            );
+        }
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    }
+
+    #[test]
+    fn the_wedge_of_an_edge_whose_faces_are_not_tangent_is_unknown() {
+        let mut world = World::new();
+        let cube = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let edge = world.body(cube).edges().next().expect("an edge");
+        let lanes: Vec<LaneId> = edge.data().lanes().collect();
+        let t = (edge.t0() + edge.t1()) / 2.0;
+        assert_eq!(wedge(&world, (lanes[0], lanes[1], t)), None, "normals at right angles");
     }
 }
