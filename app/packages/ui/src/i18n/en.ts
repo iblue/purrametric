@@ -58,7 +58,6 @@ export const en = {
   'command.debugDocs': 'Docs',
   'command.redo': 'Redo',
   'command.requestLog': 'Request log',
-  'command.cut': 'Cut',
   'unit.mm2': 'mm²',
   'unit.mm3': 'mm³',
   'unit.g': 'g',
@@ -145,8 +144,8 @@ export const en = {
   'tip.sketch': 'Draw a sketch on a base plane, a planar face or a construction plane.',
   'tip.plane':
     'Make a construction plane: parallel, through points, perpendicular to a line or a curve, in the middle, or at an angle.',
-  'tip.extrude': 'Extrude regions of a sketch into a body.',
-  'tip.cut': 'Remove material by extruding regions of a sketch.',
+  'tip.extrude':
+    'Extrude regions of a sketch into a new body, or add them to, remove them from or intersect them with bodies.',
   'tip.revolve': 'Turn regions of a sketch about an axis into a body.',
   'tip.sweep':
     'Sweep regions of a sketch along a path of lines, arcs and ellipses into a body, twisted about the path if wanted.',
@@ -348,6 +347,7 @@ export const en = {
   'planeChoice.hint': 'Pick a base plane (in the tree or the view), a planar face or a construction plane.',
   'extrude.extentSection': 'Direction',
   'extrude.extent.upToNext': 'Up to next',
+  'extrude.extent.throughAllBoth': 'Through all - both',
   'extrude.extent.upToFace': 'Up to face',
   'extrude.extent.upToBody': 'Up to body',
   'extrude.extent.upToVertex': 'Up to vertex',

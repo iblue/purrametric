@@ -1,13 +1,13 @@
 // The extrude feature: regions of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
-// body, a face, a body or a vertex, through all, symmetric, or two sides), the direction, and what happens to the bodies
-// (a new body, added to, removed from or intersected with bodies of a scope). Cutting is an extrusion that removes;
-// there is no feature of its own, so that references to the extrusion's faces survive switching between adding and
-// removing.
+// body, a face, a body or a vertex, through all on one or both sides, symmetric, or two sides), the direction, and what
+// happens to the bodies (a new body, added to, removed from or intersected with bodies of a scope). Cutting is an
+// extrusion that removes, chosen as its operation: there is neither a feature nor a command of its own, so that
+// references to the extrusion's faces survive switching between adding and removing.
 import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
 
-import { command, hasBody, inModel, key } from '../commands/command';
+import { command, inModel, key } from '../commands/command';
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
 import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
@@ -46,11 +46,12 @@ export const DEFAULT_EXTRUDE_LENGTH = 10;
 export type EndKind = End['type'];
 
 /**
- * How the extent is chosen on the page: one side by the kind of its end, symmetric, or two sides. Through all on both
- * sides is chosen as two directions, each through all: the kernel has no symmetric extent through all, since the end of
- * a side through all is no dimension of the design.
+ * How the extent is chosen on the page: one side by the kind of its end, through all on both sides, symmetric, or two
+ * sides. Through all on both sides is two sides, each through all: the kernel has no symmetric extent through all,
+ * since the end of a side through all is no dimension of the design. The page shows such an extent as through all on
+ * both sides however it was chosen, so that one extent has one kind.
  */
-export type ExtentKind = EndKind | 'symmetric' | 'twoSides';
+export type ExtentKind = EndKind | 'throughAllBoth' | 'symmetric' | 'twoSides';
 
 /** The kinds of ends up to an object the user picks, each with a selection field per end (see `endField`). */
 export type PickedEndKind = Extract<EndKind, 'upToFace' | 'upToBody' | 'upToVertex'>;
@@ -73,12 +74,21 @@ const END_OPTIONS: readonly ChoiceOption<EndKind>[] = [
 
 const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
   ...END_OPTIONS,
+  { value: 'throughAllBoth', label: 'extrude.extent.throughAllBoth' },
   { value: 'symmetric', label: 'extent.symmetric' },
   { value: 'twoSides', label: 'extent.twoSides' },
 ];
 
 /** An end through all: the kernel derives its length from the bodies the extrusion acts on. */
 const THROUGH_ALL: End = { type: 'throughAll' };
+
+/** Through all on both sides: two sides, each through all (see `ExtentKind`). */
+const THROUGH_ALL_BOTH: Extent = { type: 'twoSides', first: THROUGH_ALL, second: THROUGH_ALL };
+
+/** Whether an extent goes through all on both sides. */
+function isThroughAllBoth(extent: Extent): boolean {
+  return extent.type === 'twoSides' && extent.first.type === 'throughAll' && extent.second.type === 'throughAll';
+}
 
 /** An end up to the next body: the kernel finds the faces the profile meets. */
 const UP_TO_NEXT: End = { type: 'upToNext' };
@@ -116,6 +126,8 @@ export function withExtentKind(extent: Extent, kind: ExtentKind): Extent {
       return { type: 'oneSide', end: UP_TO_NEXT };
     case 'throughAll':
       return { type: 'oneSide', end: THROUGH_ALL };
+    case 'throughAllBoth':
+      return THROUGH_ALL_BOTH;
     case 'symmetric':
       return { type: 'symmetric', length };
     case 'twoSides':
@@ -155,11 +167,14 @@ export function endKind(extent: Extent, slot: EndSlot, awaiting: readonly string
 }
 
 /**
- * How the extent is chosen on the page: as the parameters have it, or up to an object while the draft awaits the object
- * of a one-sided extent.
+ * How the extent is chosen on the page: as the parameters have it (two sides each through all as through all on both
+ * sides), or up to an object while the draft awaits the object of a one-sided extent.
  */
 export function extentKind(extent: Extent, awaiting: readonly string[]): ExtentKind {
-  return extent.type === 'oneSide' ? endKind(extent, 'end', awaiting) : extent.type;
+  if (extent.type === 'oneSide') {
+    return endKind(extent, 'end', awaiting);
+  }
+  return isThroughAllBoth(extent) ? 'throughAllBoth' : extent.type;
 }
 
 /** The fields of the objects of every end, by id. */
@@ -390,19 +405,19 @@ function complete(spec: ExtrudeSpec): boolean {
 }
 
 /**
- * The parameters of a new extrusion: the selected regions, one side blind by the default length, and either a new
- * body or (for a cut) removing from every body of the part (see `newOperation`).
+ * The parameters of a new extrusion: the selected regions, one side blind by the default length, and added to every
+ * body of the part, or a new body if it has none (see `newOperation`).
  *
  * # Preconditions
  * None.
  */
-export function newExtrude(state: AppState, operation: 'newBody' | 'remove'): ExtrudeSpec {
+export function newExtrude(state: AppState): ExtrudeSpec {
   return {
     type: 'extrude',
     regions: selectedRegions(state),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
-    operation: newOperation(state, operation),
+    operation: newOperation(state),
   };
 }
 
@@ -471,15 +486,23 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
 /**
  * Whether the button that reverses the direction stands in front of a length: that of the end in the direction (the
  * one end of a one-sided extent, the first of two sides) if the end is blind; else it stands in front of the extent's
- * choice. A symmetric extent has no direction to reverse and shows no button.
+ * choice. An extent symmetric or through all on both sides has no direction to reverse (see `directionShown`).
  */
 export function directionShownAtLength(extent: Extent, awaiting: readonly string[]): boolean {
   const kind = extentKind(extent, awaiting);
-  if (kind === 'symmetric') {
+  if (!directionShown(kind)) {
     return false;
   }
   const slot: EndSlot = kind === 'twoSides' ? 'first' : 'end';
   return endKind(extent, slot, awaiting) === 'blind' && endAt(extent, slot)?.type === 'blind';
+}
+
+/**
+ * Whether the page shows the button that reverses the direction for an extent of the kind `kind`: not for a symmetric
+ * one, nor for one through all on both sides, which reversed is the same.
+ */
+export function directionShown(kind: ExtentKind): boolean {
+  return kind !== 'symmetric' && kind !== 'throughAllBoth';
 }
 
 function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
@@ -497,7 +520,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           label="extent.label"
           value={kind}
           options={EXTENT_OPTIONS}
-          leading={kind !== 'symmetric' && !atLength ? direction : undefined}
+          leading={directionShown(kind) && !atLength ? direction : undefined}
           change={(next) => {
             if (isPicked(next)) {
               ui.setState({ activeField: endFieldId('end', next) });
@@ -548,18 +571,10 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
       tip: 'tip.extrude',
       shortcut: key('e'),
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state, 'newBody'), null),
-    }),
-    command({
-      id: 'cut',
-      icon: 'cut',
-      label: 'command.cut',
-      tip: 'tip.cut',
-      enabled: (context) => inModel(context) && hasBody(context.state),
-      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state, 'remove'), null),
+      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state), null),
     }),
   ],
-  toolbar: ['extrude', 'cut'],
+  toolbar: ['extrude'],
   treeMenu: [],
   placement: null,
   open: null,

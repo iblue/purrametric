@@ -55,15 +55,17 @@ export function withOperationKind(operation: Operation, kind: OperationKind, bod
 }
 
 /**
- * The operation of a new feature: a new body, or (for a cut) removing from every body of the part. The scope is always
- * an explicit list of bodies in the parameters, never "all bodies" by convention: a new cut lists every body, as does a
- * change to an operation with a scope while the scope is empty (see `withOperationKind`), and the user narrows it.
+ * The operation of a new feature: added to every body of the part if it has one, else a new body. The scope is always
+ * an explicit list of bodies in the parameters, never "all bodies" by convention: a new feature on a part with bodies
+ * lists every body, as does a change to an operation with a scope while the scope is empty (see `withOperationKind`),
+ * and the user narrows it.
  *
  * # Preconditions
  * None.
  */
-export function newOperation(state: AppState, kind: 'newBody' | 'remove'): Operation {
-  return operationOf(kind, bodyNames(state));
+export function newOperation(state: AppState): Operation {
+  const bodies = bodyNames(state);
+  return bodies.length > 0 ? operationOf('add', bodies) : operationOf('newBody', bodies);
 }
 
 /**

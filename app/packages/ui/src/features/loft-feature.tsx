@@ -91,7 +91,7 @@ function complete(spec: LoftSpec): boolean {
 
 /**
  * The parameters of a new loft: the selected regions as the sections in the order they were selected, no start, no
- * connections, no guides, and a new body.
+ * connections, no guides, and added to every body of the part, or a new body if it has none (see `newOperation`).
  *
  * # Preconditions
  * None.
@@ -103,7 +103,7 @@ export function newLoft(state: AppState): LoftSpec {
     start: null,
     connections: [],
     guides: [],
-    operation: newOperation(state, 'newBody'),
+    operation: newOperation(state),
   };
 }
 

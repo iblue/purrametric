@@ -60,7 +60,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.debugDocs': 'Docs',
   'command.redo': 'Wiederholen',
   'command.requestLog': 'Anfragen-Protokoll',
-  'command.cut': 'Schnitt',
   'unit.mm2': 'mm²',
   'unit.mm3': 'mm³',
   'unit.g': 'g',
@@ -147,8 +146,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
   'tip.plane':
     'Eine Konstruktionsebene erstellen: parallel, durch Punkte, senkrecht zu einer Linie oder Kurve, in der Mitte oder im Winkel.',
-  'tip.extrude': 'Bereiche einer Skizze zu einem Körper extrudieren.',
-  'tip.cut': 'Material entfernen, indem Bereiche einer Skizze extrudiert werden.',
+  'tip.extrude':
+    'Bereiche einer Skizze zu einem neuen Körper extrudieren, oder zu Körpern hinzufügen, von ihnen abziehen oder mit ihnen schneiden.',
   'tip.revolve': 'Bereiche einer Skizze um eine Achse zu einem Körper drehen.',
   'tip.sweep':
     'Bereiche einer Skizze entlang eines Pfads aus Linien, Bögen und Ellipsen zu einem Körper austragen, auf Wunsch ' +
@@ -357,6 +356,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Eine Grundebene (im Baum oder in der Ansicht), eine ebene Fläche oder eine Referenzebene wählen.',
   'extrude.extentSection': 'Richtung',
   'extrude.extent.upToNext': 'Bis nächste',
+  'extrude.extent.throughAllBoth': 'Durch alles - beide',
   'extrude.extent.upToFace': 'Bis Fläche',
   'extrude.extent.upToBody': 'Bis Körper',
   'extrude.extent.upToVertex': 'Bis Eckpunkt',

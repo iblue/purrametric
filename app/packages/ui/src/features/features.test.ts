@@ -13,6 +13,7 @@ import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 import {
   awaitedEnds,
   DEFAULT_EXTRUDE_LENGTH,
+  directionShown,
   directionShownAtLength,
   endFieldId,
   endKind,
@@ -148,13 +149,26 @@ describe('the extent kind of the extrude page', () => {
 
   it('is through all as the parameters have it, awaits nothing, and puts the button at the choice', () => {
     const throughAll = { type: 'oneSide' as const, end: { type: 'throughAll' as const } };
-    const both = { type: 'twoSides' as const, first: throughAll.end, second: throughAll.end };
     expect(extentKind(throughAll, [])).toBe('throughAll');
-    expect(extentKind(both, [])).toBe('twoSides');
-    expect(endKind(both, 'second', [])).toBe('throughAll');
     expect(awaitedEnds(blind, 'throughAll')).toEqual([]);
     expect(directionShownAtLength(throughAll, [])).toBe(false);
+    expect(directionShown('throughAll')).toBe(true);
+  });
+
+  it('is through all on both sides for two sides each through all, however chosen, without a direction', () => {
+    const throughAll = { type: 'throughAll' as const };
+    const both = { type: 'twoSides' as const, first: throughAll, second: throughAll };
+    expect(withExtentKind(blind, 'throughAllBoth')).toEqual(both);
+    expect(extentKind(both, [])).toBe('throughAllBoth');
+    expect(extentKind({ ...both, second: blind.end }, [])).toBe('twoSides');
+    expect(awaitedEnds(blind, 'throughAllBoth')).toEqual([]);
     expect(directionShownAtLength(both, [])).toBe(false);
+    expect(directionShown('throughAllBoth')).toBe(false);
+    expect(directionShown('symmetric')).toBe(false);
+    expect(withExtentKind(both, 'blind')).toEqual({
+      type: 'oneSide',
+      end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH },
+    });
   });
 });
 
@@ -433,18 +447,14 @@ function stateWithFaces(selection: readonly number[]): AppState {
 }
 
 describe('newExtrude', () => {
-  it('extrudes the selected regions one side blind by the default length into a new body', () => {
-    expect(newExtrude(stateWithFaces([6, 1]), 'newBody')).toEqual({
+  it('extrudes the selected regions one side blind by the default length, added to every body of the part', () => {
+    expect(newExtrude(stateWithFaces([6, 1]))).toEqual({
       type: 'extrude',
       regions: [6],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
-      operation: { type: 'newBody' },
+      operation: { type: 'add', scope: [9] },
     });
-  });
-
-  it('cuts from every body of the part', () => {
-    expect(newExtrude(stateWithFaces([]), 'remove').operation).toEqual({ type: 'remove', scope: [9] });
   });
 });
 
@@ -460,23 +470,27 @@ describe('the result of a feature with a tool body', () => {
     expect(operationComplete({ type: 'add', scope: [9] })).toBe(true);
   });
 
-  it('of a new feature acts on every body of the part, and its profile is the selected regions', () => {
+  it('of a new feature adds to every body of the part, and its profile is the selected regions', () => {
     const state = stateWithFaces([7, 6, 1]);
-    expect(newOperation(state, 'remove')).toEqual({ type: 'remove', scope: [9] });
-    expect(newOperation(state, 'newBody')).toEqual({ type: 'newBody' });
+    expect(newOperation(state)).toEqual({ type: 'add', scope: [9] });
     expect(selectedRegions(state)).toEqual([6]);
+  });
+
+  it('of a new feature is a new body on a part without bodies', () => {
+    const state = stateWithFaces([]);
+    expect(newOperation({ ...state, views: { ...state.views, Main: EMPTY_VIEW } })).toEqual({ type: 'newBody' });
   });
 });
 
 describe('newRevolve', () => {
-  it('turns the selected regions a full turn about the selected line into a new body', () => {
+  it('turns the selected regions a full turn about the selected line, added to every body of the part', () => {
     expect(newRevolve(stateWithFaces([6, 1, 7]))).toEqual({
       type: 'revolve',
       regions: [6],
       axis: 7,
       extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
       flip: false,
-      operation: { type: 'newBody' },
+      operation: { type: 'add', scope: [9] },
     });
   });
 
@@ -529,13 +543,13 @@ describe('the extent of a revolution', () => {
 });
 
 describe('newSweep', () => {
-  it('sweeps the selected regions along the selected lines, arcs and ellipses into a new body without a twist', () => {
+  it('sweeps the selected regions along the selected lines, arcs and ellipses without a twist, added to every body of the part', () => {
     expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'sweep',
       regions: [6],
       path: [8, 10, 7],
       twist: DEFAULT_SWEEP_TWIST,
-      operation: { type: 'newBody' },
+      operation: { type: 'add', scope: [9] },
     });
   });
 
@@ -554,14 +568,14 @@ describe('newSweep', () => {
 });
 
 describe('newLoft', () => {
-  it('lofts the selected regions in the order selected into a new body, without a start, connections or guides', () => {
+  it('lofts the selected regions in the order selected without a start, connections or guides, added to every body', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'loft',
       regions: [6],
       start: null,
       connections: [],
       guides: [],
-      operation: { type: 'newBody' },
+      operation: { type: 'add', scope: [9] },
     });
   });
 
@@ -745,7 +759,6 @@ describe('the registry of features', () => {
       'plane',
       SEPARATOR,
       'extrude',
-      'cut',
       SEPARATOR,
       'revolve',
       SEPARATOR,

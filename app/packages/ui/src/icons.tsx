@@ -129,16 +129,6 @@ const BODIES = {
     `<path d="M5.63 11.54L12 15.22L18.37 11.54M12 15.22L12 21.2" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 10.53L12 8.39" stroke="${A}" stroke-width="${ACTION}"/>` +
     `<path d="M12 5.19L14.1 8.79L9.9 8.79Z" fill="${A}" stroke="none"/>`,
-  cut:
-    `<path d="M12 2L16.33 4.5L7.67 9.5L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
-    `<path d="M16.33 4.5L7.67 9.5L7.67 14.5L16.33 9.5Z" fill="${ACCENT_DARK}" stroke="none"/>` +
-    `<path d="M16.33 9.5L20.66 12L12 17L7.67 14.5Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
-    `<path d="M3.34 7L7.67 9.5L7.67 14.5L12 17L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
-    `<path d="M20.66 12L12 17L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
-    `<path d="M12 2L16.33 4.5L16.33 9.5L20.66 12L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}"` +
-    ` stroke-width="${OUTLINE}"/>` +
-    `<path d="M3.34 7L7.67 9.5L16.33 4.5M7.67 9.5L7.67 14.5L12 17L20.66 12M7.67 14.5L16.33 9.5M12 17L12 22"` +
-    ` stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   revolve:
     `<path d="M19.59 16.4C19.59 17.56 18.79 18.68 17.37 19.5L17.37 12C18.79 11.18 19.59 10.06 19.59 8.9Z"` +
     ` fill="${ACCENT_DARK}" stroke="none"/>` +

@@ -156,7 +156,8 @@ function complete(spec: RevolveSpec): boolean {
 
 /**
  * The parameters of a new revolution: the selected regions, the first selected line as the axis (none if no line is
- * selected), a full turn to one side, and a new body.
+ * selected), a full turn to one side, and added to every body of the part, or a new body if it has none (see
+ * `newOperation`).
  *
  * # Preconditions
  * None.
@@ -168,7 +169,7 @@ export function newRevolve(state: AppState): RevolveSpec {
     axis: state.selection.find((name) => isAxis(state, name)) ?? null,
     extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
     flip: false,
-    operation: newOperation(state, 'newBody'),
+    operation: newOperation(state),
   };
 }
 

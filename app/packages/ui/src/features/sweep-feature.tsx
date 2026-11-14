@@ -96,7 +96,8 @@ function complete(spec: SweepSpec): boolean {
 
 /**
  * The parameters of a new sweep: the selected regions, the selected curves of sketches that can be part of a path (see
- * `isPathCurve`) as the path, no twist, and a new body.
+ * `isPathCurve`) as the path, no twist, and added to every body of the part, or a new body if it has none (see
+ * `newOperation`).
  *
  * # Preconditions
  * None.
@@ -107,7 +108,7 @@ export function newSweep(state: AppState): SweepSpec {
     regions: selectedRegions(state),
     path: state.selection.filter((name) => isPathCurve(state, name)),
     twist: DEFAULT_SWEEP_TWIST,
-    operation: newOperation(state, 'newBody'),
+    operation: newOperation(state),
   };
 }
 
