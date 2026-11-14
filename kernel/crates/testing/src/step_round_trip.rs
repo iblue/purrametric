@@ -332,3 +332,65 @@ pub fn step_round_trips_agree(results: &[(String, TestRoundTrip)]) -> bool {
         TestRoundTrip::Compared(bodies, _) => bodies.iter().all(BodyRoundTrip::agrees),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A body of volume 10, area 30 and its centroid at the origin, read back as `after`.
+    fn body(after: (f64, f64, Vec3), counts: Vec<(&'static str, usize, usize)>) -> BodyRoundTrip {
+        BodyRoundTrip {
+            name: "Extrude 1 · Body()".to_string(),
+            surfaces: BTreeMap::from([("Plane", 6)]),
+            written: (6, 0, 0, 0.0, 1e-5),
+            counts,
+            volume: (10.0, after.0),
+            area: (30.0, after.1),
+            centroid: (Vec3::ZERO, after.2),
+            allowed: (1e-4, 1e-4, 1e-5),
+        }
+    }
+
+    #[test]
+    fn a_body_agrees_within_what_is_allowed_and_with_its_counts() {
+        assert!(body((10.0 + 5e-5, 30.0 - 5e-5, Vec3::new(5e-6, 0.0, 0.0)), Vec::new()).agrees());
+        assert!(
+            !body((10.0 + 2e-4, 30.0, Vec3::ZERO), Vec::new()).agrees(),
+            "the volume"
+        );
+        assert!(!body((10.0, 30.0 + 2e-4, Vec3::ZERO), Vec::new()).agrees(), "the area");
+        assert!(
+            !body((10.0, 30.0, Vec3::new(0.0, 2e-5, 0.0)), Vec::new()).agrees(),
+            "the centroid"
+        );
+        assert!(
+            !body((10.0, 30.0, Vec3::ZERO), vec![("faces", 6, 7)]).agrees(),
+            "the counts"
+        );
+    }
+
+    #[test]
+    fn the_report_counts_the_solids_and_lists_every_finding() {
+        let results = vec![
+            ("a".to_string(), TestRoundTrip::NotBuilt),
+            (
+                "b".to_string(),
+                TestRoundTrip::Compared(vec![body((10.0, 30.0, Vec3::ZERO), Vec::new())], 1),
+            ),
+            (
+                "c".to_string(),
+                TestRoundTrip::Compared(vec![body((11.0, 30.0, Vec3::ZERO), Vec::new())], 0),
+            ),
+            (
+                "d".to_string(),
+                TestRoundTrip::Failed("not read".to_string(), BTreeMap::new()),
+            ),
+        ];
+        let report = step_round_trip_report(&results);
+        assert!(report.starts_with("4 tests, 3 built; 2 solids written and read back, 1 agree; 1 sheets left out;"));
+        assert!(report.contains("DIFFERS c / Extrude 1 · Body()"));
+        assert!(report.contains("FAILED d: not read"));
+        assert!(!step_round_trips_agree(&results));
+        assert!(step_round_trips_agree(&results[..2]));
+    }
+}
