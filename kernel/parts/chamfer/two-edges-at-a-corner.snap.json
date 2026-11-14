@@ -60,7 +60,7 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 61,
-        "CurveEvaluations": 1451,
+        "CurveEvaluations": 1455,
         "CurveSurfaceIntersections": 42,
         "LeafCopies": 17,
         "Projections": 171,
