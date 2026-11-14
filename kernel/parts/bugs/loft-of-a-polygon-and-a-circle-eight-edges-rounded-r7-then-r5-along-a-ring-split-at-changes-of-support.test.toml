@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-12-012838: a loft from a polygon of six lines and an arc to a circle of radius 52.7 50 above, eight edges rounded with r = 7 (Fillet 1), then another edge with r = 5 (Fillet 2), a ring whose pieces split where the support changes. Fillet 2 failed with Operation.Blend.NotManifold for every radius from 1 to 5: the cross section through a point of a blend surface was taken in the plane perpendicular to the edge, not in the plane of the circle the surface is made of; the probe of a piece a few thousandths long at a change of support then lay in the range of its neighbour, microns beyond its ball, and C6 dropped every region."
+
+# Checked: valid and closed (V - E + F = 36 - 64 + 30 = 2), one shell, genus 0. The round removes material as for a
+# convex edge, growing like r^2 with a slowly falling factor: with Fillet 2 at r = 1, 2, 3, 4, 5 (the report: it built
+# with none of them) the volume falls by 110.75, 440.45, 985.29, 1741.51, 2705.41 from 358760.94 after Fillet 1
+# (dV / r^2 from 110.8 to 108.2). Not checked in closed form: the values themselves and the count of faces are those of
+# the kernel.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 30
+edges = 64
+vertices = 36
+genus = 0
+volume = 356055.53534578637
+area = 28517.145019508775
+centroid = [-2.3688090054704007, 0.044517866049231566, 26.676831243357228]

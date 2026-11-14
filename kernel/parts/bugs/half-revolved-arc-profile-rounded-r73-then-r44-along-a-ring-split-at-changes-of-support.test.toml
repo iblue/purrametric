@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-06-215830: a profile of an arc and three lines revolved by half a turn, one edge rounded with r = 73 (Fillet 1), then another edge with r = 44 (Fillet 2), a ring whose pieces split where the support changes. Fillet 2 failed with Operation.Blend.NotManifold: the cross section through a point of a blend surface was taken in the plane perpendicular to the edge, not in the plane of the circle the surface is made of; the probe of a piece a few thousandths long at a change of support then lay in the range of its neighbour, microns beyond its ball, and C6 dropped every region."
+
+# Checked: valid and closed (V - E + F = 20 - 32 + 14 = 2), one shell, genus 0. The round removes material as for a
+# convex edge, growing like r^2 with a slowly falling factor: with Fillet 2 at r = 20, 30, 44, 50 the volume falls by
+# 73514.36, 161290.77, 337682.26, 432080.76 from 47069318.69 after Fillet 1 (dV / r^2 from 183.8 to 172.8). Not
+# checked in closed form: the values themselves and the count of faces are those of the kernel.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 46731636.43067516
+area = 802640.3130997799
+centroid = [-170.73931998134105, -0.000000001978192281206284, 338.36494889335614]
