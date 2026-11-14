@@ -6,4 +6,4 @@ fold.facing | normal Vec3 { x: 0.664463024388675, y: 0.2418447626479754, z: -0.7
 blend.B1 | torus R=2 r=0.5: normal_reversed false, radius 0.5, width 0.5000
 blend.B4 | edge over [0.000, 2.443], piece over [-0.679, 3.123]
 blend.B2 | piece 0 side 0 on FaceId(59): [Entering, Leaving]; piece 0 side 1 on FaceId(32): [Touching]
-blend.failed | Unsupported(Support(EdgeId(72), EdgeId(46)))
+blend.failed | Unsupported(Support(EdgeId(96), EdgeId(46)))
