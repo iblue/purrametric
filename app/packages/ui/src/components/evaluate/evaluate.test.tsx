@@ -169,3 +169,19 @@ describe('appearance', () => {
     expect(transport.requestsOf('edit').at(-1)?.edit).toMatchObject({ look: { roughness: 0.45 } });
   });
 });
+
+describe('rendering', () => {
+  it('lights the view as the lighting popover sets it, and offers the materials switch only with looks', async () => {
+    const { viewer } = await openTool('Measure');
+    await waitFor(() => expect(viewer.lighting).not.toBeNull());
+    expect(viewer.materialsShown).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Lighting' }));
+    fireEvent.change(screen.getByLabelText('Brightness'), { target: { value: '1' } });
+    await waitFor(() => expect(viewer.lighting?.exposure).toBe(1));
+    fireEvent.click(screen.getByLabelText('Shadows'));
+    await waitFor(() => expect(viewer.lighting?.shadows).toBe(false));
+    // The test part has no look: the menu of the display styles has no switch of the materials.
+    fireEvent.click(screen.getByRole('button', { name: 'Display style' }));
+    expect(screen.queryByRole('button', { name: 'Material rendering' })).toBeNull();
+  });
+});

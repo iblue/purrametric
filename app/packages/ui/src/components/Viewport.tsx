@@ -7,6 +7,7 @@ import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Vie
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
+  type ReactNode,
   type RefObject,
   useEffect,
   useMemo,
@@ -40,6 +41,7 @@ import { useCommandContext } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
 import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
+import { LightingSettings } from './LightingMenu';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
@@ -380,18 +382,22 @@ function Confirm() {
 }
 
 /** Properties of a menu of the HUD. */
-interface HudMenuProps {
+/** Properties of a popover of the HUD. */
+interface HudPopoverProps {
   readonly context: CommandContext;
   readonly label: MessageKey;
   readonly icon: IconName;
-  readonly commands: readonly string[];
+  /** Whether a click inside closes it, as for a menu of commands; a popover of settings stays open. */
+  readonly closeOnClick: boolean;
+  readonly className: string;
+  readonly children: ReactNode;
 }
 
 /**
- * A button of the HUD that opens its commands as a list below it, each with its icon and its label. Choosing one
- * closes the list, as does a press outside of it or Escape; a press outside only closes it and does nothing else.
+ * A button of the HUD that opens a popover below it. A press outside of it or Escape closes it; a press outside only
+ * closes it and does nothing else.
  */
-function HudMenu({ context, label, icon, commands }: HudMenuProps) {
+function HudPopover({ context, label, icon, closeOnClick, className, children }: HudPopoverProps) {
   const [open, setOpen] = useState(false);
   const group = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -411,7 +417,7 @@ function HudMenu({ context, label, icon, commands }: HudMenuProps) {
         setOpen(false);
       }
     };
-    // In the capture phase, so that the press closes the menu before anything under the pointer sees it.
+    // In the capture phase, so that the press closes the popover before anything under the pointer sees it.
     window.addEventListener('pointerdown', pressed, true);
     window.addEventListener('keydown', keyed, true);
     return () => {
@@ -432,19 +438,46 @@ function HudMenu({ context, label, icon, commands }: HudMenuProps) {
         <Icon name={icon} />
       </button>
       {open && (
-        <div className="hud-menu" onClick={() => setOpen(false)}>
-          {commands.map((id) => (
-            <CommandButton key={id} id={id} context={context} look="menu" />
-          ))}
+        <div className={className} onClick={closeOnClick ? () => setOpen(false) : undefined}>
+          {children}
         </div>
       )}
     </div>
   );
 }
 
+/** Properties of a menu of the HUD. */
+interface HudMenuProps {
+  readonly context: CommandContext;
+  readonly label: MessageKey;
+  readonly icon: IconName;
+  /** The commands, with `SEPARATOR` between groups. */
+  readonly commands: readonly string[];
+}
+
+/**
+ * A button of the HUD that opens its commands as a list below it, each with its icon and its label. Choosing one
+ * closes the list.
+ */
+function HudMenu({ context, label, icon, commands }: HudMenuProps) {
+  return (
+    <HudPopover context={context} label={label} icon={icon} closeOnClick className="hud-menu">
+      {commands.map((id, i) =>
+        id === SEPARATOR ? (
+          <hr key={`after-${commands[i - 1] ?? 'start'}`} className="hud-separator" />
+        ) : (
+          <CommandButton key={id} id={id} context={context} look="menu" />
+        ),
+      )}
+    </HudPopover>
+  );
+}
+
 /** The buttons of the view. The menu of the display styles shows the chosen one. */
 function Hud() {
   const context = useCommandContext();
+  // The switch of the materials only where a look is set: without one there is nothing to switch.
+  const hasLooks = useAppState((state) => state.views[activeView(state.mode)].looks.size > 0);
   return (
     <div className="hud">
       <CommandButton id="fit" context={context} look="hud" />
@@ -454,8 +487,17 @@ function Hud() {
         context={context}
         label="view.displayStyle"
         icon={displayStyleIcon(context.uiState.displayStyle)}
-        commands={DISPLAY_STYLE_COMMANDS}
+        commands={hasLooks ? [...DISPLAY_STYLE_COMMANDS, SEPARATOR, 'materials'] : DISPLAY_STYLE_COMMANDS}
       />
+      <HudPopover
+        context={context}
+        label="command.lighting"
+        icon="lighting"
+        closeOnClick={false}
+        className="hud-menu hud-panel"
+      >
+        <LightingSettings />
+      </HudPopover>
       <CommandButton id="basePlanes" context={context} look="hud" />
       <CommandButton id="origin" context={context} look="hud" />
     </div>

@@ -451,6 +451,9 @@ const BODIES = {
   trash:
     `<path d="M4 6.5h16M9.5 6.5V4.5h5v2"/><path d="M6 6.5l1 13a1 1 0 0 0 1 .9h8a1 1 0 0 0 1-.9l1-13"/>` +
     `<path d="M10 10.5v6M14 10.5v6" stroke="${A}"/>`,
+  lighting:
+    `<circle cx="12" cy="12" r="4" fill="${ACCENT_LIGHT}" stroke="${A}"/>` +
+    `<path d="M12 2.5V5M12 19V21.5M2.5 12H5M19 12H21.5M5.28 5.28L7.05 7.05M16.95 16.95L18.72 18.72M5.28 18.72L7.05 16.95M16.95 7.05L18.72 5.28"/>`,
   fit:
     `<path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4"/>` +
     `<path d="M12 7.05L16.76 9.8L12 12.55L7.24 9.8Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +

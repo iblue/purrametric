@@ -14,7 +14,13 @@ import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
-import { type CommandTab, type EvaluateTool, type UiState, VIEW_SELECTOR_SHOWN } from '../ui-store';
+import {
+  changeEvaluateSettings,
+  type CommandTab,
+  type EvaluateTool,
+  type UiState,
+  VIEW_SELECTOR_SHOWN,
+} from '../ui-store';
 import { defaultSection } from '../evaluate/section';
 import {
   type Command,
@@ -537,6 +543,15 @@ const VIEW_COMMANDS: readonly Command[] = [
       run: ({ ui }) => ui.setState({ displayStyle: style }),
     }),
   ),
+  command({
+    id: 'materials',
+    icon: 'appearance',
+    label: 'command.materials',
+    tip: 'tip.materials',
+    active: ({ uiState }) => uiState.evaluateSettings.display.materials,
+    run: ({ ui, uiState }) =>
+      changeEvaluateSettings(ui, 'display', { materials: !uiState.evaluateSettings.display.materials }),
+  }),
   ...STANDARD_VIEWS.map((view) =>
     command({
       id: `view.${view}`,

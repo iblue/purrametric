@@ -684,3 +684,44 @@ export function FactorField({ label, value, min, max, change }: FactorFieldProps
     </div>
   );
 }
+
+/** Properties of a continuous value on a slider. */
+export interface SliderFieldProps {
+  readonly label: MessageKey;
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  /** The step of the slider, in the value's unit. */
+  readonly step: number;
+  /** The value as shown beside the slider, with its unit. */
+  readonly shown: string;
+  readonly change: (value: number) => void;
+}
+
+/** A continuous value in a range, e.g. the brightness of the light, as a slider with the value beside it. */
+export function SliderField({ label, value, min, max, step, shown, change }: SliderFieldProps) {
+  const t = useTranslate();
+  const id = useId();
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <span className="pm-field">
+        <input
+          id={id}
+          className="pm-slider"
+          type="range"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(event) => change(Number(event.target.value))}
+        />
+        <output className="pm-slider-value" htmlFor={id}>
+          {shown}
+        </output>
+      </span>
+    </div>
+  );
+}

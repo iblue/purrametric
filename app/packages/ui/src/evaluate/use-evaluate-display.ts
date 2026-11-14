@@ -1,4 +1,5 @@
-// What the Evaluate tools show in the 3D view beyond their panels: the section and the analysis that colours the faces.
+// What the Evaluate tools show in the 3D view beyond their panels: the section, the analysis that colours the faces,
+// and how the part is rendered (its materials, the lighting).
 // Both stay on when their tool closes and also show while a feature's page is open, so they are kept in step with the
 // state here, in the viewport, not in the panels. The curvature map is asked of the kernel for the meshes the view
 // holds, again whenever they change.
@@ -116,4 +117,9 @@ export function useEvaluateDisplay(viewer: Viewer | null): void {
   useEffect(() => {
     viewer?.setFaceAnalysis(analysis);
   }, [viewer, analysis]);
+  const display = useUi((state) => state.evaluateSettings.display);
+  useEffect(() => {
+    viewer?.setMaterialsShown(display.materials);
+    viewer?.setLighting(display.lighting);
+  }, [viewer, display]);
 }

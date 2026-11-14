@@ -2,7 +2,13 @@
 // curvature comb, the curvature map and the continuity check. They are read back with a check of every field, so that
 // a stored value of an older version or a hand-edited one falls back to the default instead of reaching the kernel.
 import type { ContinuityLevel, IsolineDirections } from '@purrametric/protocol';
-import type { CurvatureQuantity, Vec3 } from '@purrametric/viewer/api';
+import {
+  type CurvatureQuantity,
+  DEFAULT_LIGHTING,
+  type Lighting,
+  LIGHTING_RANGES,
+  type Vec3,
+} from '@purrametric/viewer/api';
 
 import { RIGHT_ANGLE, wireValue } from '../features/expression';
 
@@ -92,8 +98,16 @@ export interface ContinuitySettings {
   readonly plotScale: number;
 }
 
-/** The settings of all Evaluate tools that are kept. */
+/** How the 3D view renders the part: with the looks of its appearance or plain, and in which light. */
+export interface DisplaySettings {
+  /** Whether faces are shown in the looks of the part's appearance; plain otherwise. */
+  readonly materials: boolean;
+  readonly lighting: Lighting;
+}
+
+/** The settings of all Evaluate tools and of the rendering that are kept. */
 export interface EvaluateSettings {
+  readonly display: DisplaySettings;
   readonly zebra: ZebraSettings;
   readonly draft: DraftSettings;
   readonly comb: CombSettings;
@@ -124,6 +138,7 @@ const UP: Vec3 = [0, 0, 1];
 
 /** The settings until the user changes them. */
 export const DEFAULT_EVALUATE_SETTINGS: EvaluateSettings = {
+  display: { materials: true, lighting: DEFAULT_LIGHTING },
   zebra: { mode: 'reflection', stripes: 16, width: 0.5, turned: false, light: UP },
   draft: { pull: UP, angle: wireValue('angle', 1) },
   comb: { density: 50, scale: 1, flipped: false, label: true, directions: 'both', lines: 5 },
@@ -204,6 +219,27 @@ export const CURVATURE_QUANTITIES: readonly CurvatureQuantity[] = ['gaussian', '
 
 /** The levels of continuity, lowest first. */
 export const CONTINUITY_LEVELS: readonly ContinuityLevel[] = ['G0', 'G1', 'G2', 'G3'];
+
+/** The stored display settings, each field checked; a number of the lighting must lie in its range. */
+function displayOf(stored: unknown): DisplaySettings {
+  const d = DEFAULT_EVALUATE_SETTINGS.display;
+  const s = isRecord(stored) ? stored : {};
+  const l = isRecord(s.lighting) ? s.lighting : {};
+  const r = LIGHTING_RANGES;
+  const lit = d.lighting;
+  return {
+    materials: flag(s.materials) ?? d.materials,
+    lighting: {
+      exposure: within(l.exposure, r.exposure.min, r.exposure.max) ?? lit.exposure,
+      keyAzimuth: within(l.keyAzimuth, r.keyAzimuth.min, r.keyAzimuth.max) ?? lit.keyAzimuth,
+      keyElevation: within(l.keyElevation, r.keyElevation.min, r.keyElevation.max) ?? lit.keyElevation,
+      keyStrength: within(l.keyStrength, r.keyStrength.min, r.keyStrength.max) ?? lit.keyStrength,
+      environment: within(l.environment, r.environment.min, r.environment.max) ?? lit.environment,
+      shadows: flag(l.shadows) ?? lit.shadows,
+      ambientOcclusion: flag(l.ambientOcclusion) ?? lit.ambientOcclusion,
+    },
+  };
+}
 
 /** The stored zebra settings, each field checked. */
 function zebraOf(stored: unknown): ZebraSettings {
@@ -304,6 +340,7 @@ export function parseEvaluateSettings(text: string | null): EvaluateSettings {
   }
   const s = isRecord(parsed) ? parsed : {};
   return {
+    display: displayOf(s.display),
     zebra: zebraOf(s.zebra),
     draft: draftOf(s.draft),
     comb: combOf(s.comb),
