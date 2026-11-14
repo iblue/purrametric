@@ -66,6 +66,9 @@ class Environment implements UiEnvironment {
     this.questions.push(question);
     return this.confirms;
   }
+  copyText(): Promise<boolean> {
+    return Promise.resolve(false);
+  }
 }
 
 /** A started application with its parts in `library`, and the context of its commands. */

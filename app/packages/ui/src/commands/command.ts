@@ -30,6 +30,8 @@ export interface UiEnvironment {
   openPage(url: string): void;
   /** Asks the user to confirm something that cannot be undone. */
   confirm(question: string): boolean;
+  /** Puts text on the clipboard; resolves whether the browser let it. */
+  copyText(text: string): Promise<boolean>;
 }
 
 /** What came of letting the user choose a file. */

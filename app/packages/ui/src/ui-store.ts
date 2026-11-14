@@ -7,6 +7,12 @@ import type { CameraState, DebugHit, DisplayStyle, ScreenPoint, StandardView, Vi
 import { createStore, type StoreApi } from 'zustand/vanilla';
 
 import { wireValue } from './features/expression';
+import {
+  DEFAULT_EVALUATE_SETTINGS,
+  EVALUATE_SETTINGS_KEY,
+  type EvaluateSettings,
+  parseEvaluateSettings,
+} from './evaluate/settings';
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
@@ -107,6 +113,20 @@ export interface UiState {
   readonly evaluateTool: EvaluateTool | null;
   /** The density the mass properties are computed with, in g/mm³, as the user set it. */
   readonly massDensity: number;
+  /** The settings of the Evaluate tools, kept across reloads (see `keepEvaluateSettings`). */
+  readonly evaluateSettings: EvaluateSettings;
+  /**
+   * The analysis that colours the faces, or none: one at a time. It stays on when its tool closes, until the user
+   * switches it off, and also shows while a feature's page is open.
+   */
+  readonly faceAnalysis: FaceAnalysisKind | null;
+  /** The section view, or none: it stays on when its tool closes, until the user switches it off. */
+  readonly section: SectionState | null;
+  /**
+   * Where the pointer is on the 3D view, in CSS pixels, while the curvature map is on (for the curvature under it);
+   * none otherwise or while the pointer is off the view.
+   */
+  readonly pointerAt: ScreenPoint | null;
   /** The pointer in the open sketch's coordinates, for the status bar. */
   readonly cursor: readonly [number, number, number] | null;
   readonly menu: ContextMenu | null;
@@ -133,10 +153,50 @@ export interface UiState {
 }
 
 /** A tool of the Evaluate tab that takes the left column while it is open. */
-export type EvaluateTool = 'xray' | 'massProperties';
+export type EvaluateTool =
+  | 'measure'
+  | 'massProperties'
+  | 'section'
+  | 'zebra'
+  | 'draft'
+  | 'curvature'
+  | 'comb'
+  | 'continuity'
+  | 'appearance'
+  | 'xray';
 
 /** The tools of the Evaluate tab. */
-export const EVALUATE_TOOLS: readonly EvaluateTool[] = ['massProperties', 'xray'];
+export const EVALUATE_TOOLS: readonly EvaluateTool[] = [
+  'measure',
+  'massProperties',
+  'section',
+  'zebra',
+  'draft',
+  'curvature',
+  'comb',
+  'continuity',
+  'appearance',
+  'xray',
+];
+
+/** Whether a value, e.g. one read back from storage, names a tool of the Evaluate tab. */
+export function isEvaluateTool(value: unknown): value is EvaluateTool {
+  return EVALUATE_TOOLS.some((tool) => tool === value);
+}
+
+/** The analyses that colour the faces, one at a time. */
+export type FaceAnalysisKind = 'zebra' | 'draft' | 'curvature';
+
+/**
+ * The section view: the model cut by a base plane moved along its normal; the side the normal points to is cut away,
+ * or the other side if `reversed`.
+ */
+export interface SectionState {
+  readonly plane: BasePlane;
+  /** The distance of the cut from the base plane along its normal, in millimetres. */
+  readonly offset: number;
+  readonly reversed: boolean;
+}
 
 /**
  * The density the mass properties start with, in g/mm³: that of water, so that the mass in grams is the volume in
@@ -230,6 +290,47 @@ export function initialLocale(preferences: Preferences | null, languages: readon
   return LOCALES.find((locale) => locale === stored) ?? preferredLocale(languages);
 }
 
+/**
+ * The stored settings of the Evaluate tools; every setting not stored, or stored invalid, is its default.
+ *
+ * # Preconditions
+ * None.
+ */
+export function initialEvaluateSettings(preferences: Preferences | null): EvaluateSettings {
+  return parseEvaluateSettings(preferences?.read(EVALUATE_SETTINGS_KEY) ?? null);
+}
+
+/**
+ * Keeps the settings of the Evaluate tools across reloads whenever they change, until the returned function is
+ * called.
+ *
+ * # Preconditions
+ * None.
+ */
+export function keepEvaluateSettings(ui: StoreApi<UiState>, preferences: Preferences | null): () => void {
+  return ui.subscribe((state, previous) => {
+    if (state.evaluateSettings !== previous.evaluateSettings) {
+      // A storage that refuses them keeps the settings for this page only.
+      preferences?.write(EVALUATE_SETTINGS_KEY, JSON.stringify(state.evaluateSettings));
+    }
+  });
+}
+
+/**
+ * Changes the settings of one Evaluate tool.
+ *
+ * # Preconditions
+ * The changed values are valid for their settings (see `parseEvaluateSettings`).
+ */
+export function changeEvaluateSettings<K extends keyof EvaluateSettings>(
+  ui: StoreApi<UiState>,
+  tool: K,
+  change: Partial<EvaluateSettings[K]>,
+): void {
+  const settings = ui.getState().evaluateSettings;
+  ui.setState({ evaluateSettings: { ...settings, [tool]: { ...settings[tool], ...change } } });
+}
+
 /** The sizes of panels nobody dragged: the style's defaults. */
 export const DEFAULT_PANELS: PanelSizes = { leftWidth: null, sourceHeight: null };
 
@@ -243,6 +344,7 @@ export function createUiStore(
   locale: Locale,
   panels: PanelSizes = DEFAULT_PANELS,
   recalled: ViewMemory | null = null,
+  evaluateSettings: EvaluateSettings = DEFAULT_EVALUATE_SETTINGS,
 ): StoreApi<UiState> {
   return createStore<UiState>()(() => ({
     locale,
@@ -262,6 +364,10 @@ export function createUiStore(
     debugColumn: recalled?.debugColumn ?? 'debugger',
     evaluateTool: recalled?.evaluateTool ?? null,
     massDensity: DEFAULT_DENSITY,
+    evaluateSettings,
+    faceAnalysis: null,
+    section: null,
+    pointerAt: null,
     cursor: null,
     menu: null,
     partDialog: null,

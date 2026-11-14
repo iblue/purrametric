@@ -1304,6 +1304,211 @@ button {
 .mass-table td {
   padding-block: 3px;
 }
+/* The tools of the Evaluate tab in the left column: their fields, legends, tables and the library of looks. */
+.evaluate-panel {
+  overflow: auto;
+}
+.evaluate-content {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 10px;
+}
+.evaluate-hint {
+  color: var(--text-2);
+  margin: 0;
+}
+.pm-slider {
+  flex: 1;
+  min-width: 0;
+}
+.pm-slider-value {
+  min-width: 3.5em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pm-btn.active {
+  background: #cfe2fb;
+  border-color: #9cc1f2;
+}
+.pm-direction {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pm-segment {
+  min-width: 26px;
+  font-weight: 600;
+}
+.section-slider {
+  width: 100%;
+}
+.evaluate-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.evaluate-legend li,
+p.evaluate-legend {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.evaluate-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+  flex: none;
+}
+.evaluate-ramp {
+  margin: 0;
+}
+.evaluate-ramp-bar {
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(0, 0, 0, 0.15);
+}
+.evaluate-ramp-marks {
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.continuity-summary {
+  margin: 0;
+}
+.continuity-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.continuity-table th button {
+  background: none;
+  border: none;
+  padding: 2px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.continuity-table td {
+  text-align: right;
+  padding: 2px 4px;
+  white-space: nowrap;
+}
+.continuity-table tbody tr {
+  cursor: pointer;
+}
+.continuity-table tbody tr:hover,
+.continuity-table tbody tr.selected {
+  background: var(--accent-soft);
+}
+.continuity-ok {
+  color: #16a34a;
+}
+.continuity-warn {
+  color: #a57c00;
+}
+.continuity-fail {
+  color: #d0342c;
+}
+.continuity-corner,
+.continuity-open {
+  color: #8a8f98;
+}
+.appearance-groups {
+  display: flex;
+  flex-wrap: wrap;
+}
+.appearance-library {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+}
+.appearance-look {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px;
+  background: #fff;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  cursor: pointer;
+  font-size: 11px;
+  text-align: center;
+}
+.appearance-look:hover {
+  background: var(--accent-soft);
+}
+.appearance-look.active {
+  border-color: #9cc1f2;
+  background: #cfe2fb;
+}
+.appearance-swatch {
+  width: 64px;
+  height: 64px;
+}
+.appearance-dot {
+  width: 40px;
+  height: 40px;
+  margin: 12px;
+  border-radius: 50%;
+}
+.appearance-tints {
+  flex-wrap: wrap;
+  gap: 3px;
+}
+.appearance-tint {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(0, 0, 0, 0.2);
+  cursor: pointer;
+}
+.appearance-tint.active {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* What the Evaluate tools keep showing in the view after their panel closed, each with its switch. */
+.hud-shown {
+  position: absolute;
+  top: 46px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 6px;
+}
+.hud-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 4px 2px 8px;
+  background: rgba(255, 255, 255, 0.9);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.hud-chip button {
+  display: grid;
+  place-items: center;
+  background: none;
+  border: none;
+  border-radius: 50%;
+  padding: 1px;
+  cursor: pointer;
+}
+.hud-chip button:hover {
+  background: var(--accent-soft);
+}
+.hud-chip svg {
+  width: 14px;
+  height: 14px;
+}
 .debug-panel {
   display: flex;
   flex-direction: column;

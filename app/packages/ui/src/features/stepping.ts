@@ -16,13 +16,29 @@ import {
 const DENSITY_STEP = 0.1;
 
 /**
+ * A curvature step in 1/mm: a hundredth, the curvature of a radius of 100 mm, small against the curvatures of fillets
+ * and holes and large against those of gently curved shells.
+ */
+const CURVATURE_STEP = 0.01;
+
+/** A step of the Gaussian curvature in 1/mm²: the square of the curvature step. */
+const GAUSSIAN_CURVATURE_STEP = CURVATURE_STEP ** 2;
+
+/** A step of a percentage: one percent. */
+const PERCENT_STEP = 1;
+
+/**
  * The step of each kind of value, on the wire: one millimetre, one degree (in radians), a tenth of a gram per cubic
- * centimetre (the densities of the usual materials lie between 1 and 20, a digit apart after the point).
+ * centimetre (the densities of the usual materials lie between 1 and 20, a digit apart after the point), a hundredth
+ * of 1/mm for curvatures, its square for Gaussian curvatures, one percent.
  */
 export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
   length: 1,
   angle: RADIANS_PER_DEGREE,
   density: wireValue('density', DENSITY_STEP),
+  curvature: CURVATURE_STEP,
+  gaussianCurvature: GAUSSIAN_CURVATURE_STEP,
+  percent: wireValue('percent', PERCENT_STEP),
 };
 
 /** The largest positive angle on the wire: a full turn, as far as a revolution can turn. */

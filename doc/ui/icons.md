@@ -22,11 +22,12 @@ Die Titelleiste ist dunkel, alles andere hell. Ein deaktivierter Button im Comma
 
 **Eine Farbregel für alle Icons:** Grau (bzw. die aktuelle Textfarbe) ist, was schon existiert; der Akzent ist, was der Befehl erzeugt oder ändert. Extrude zeigt also einen blauen Körper auf einer grauen Ebene, Revolve einen blauen Zylinder, dem ein Viertel fehlt, mit seiner grauen Achse, Sweep einen blauen gebogenen Stab, der am grauen Profil beginnt, Hole einen grauen Block mit einer Bohrung, deren Wand und Rand im Akzent sind, Mirror einen grauen Körper, die Spiegelebene und sein blaues Spiegelbild, Parallel eine graue Referenzlinie und eine blaue Linie, die parallel gemacht wird.
 
-Die Icons gehören zu fünf Familien:
+Die Icons gehören zu sechs Familien:
 
 | Familie | Formensprache | Icons |
 |---|---|---|
-| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `fillet`, `chamfer`, `hole`, `massProperties`, `xray`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| Volumen und Ebenen | isometrisch, Flächen schattiert, Kontur in `INK` | `part`, `solidBody`, `sheetBody`, `views`, `viewFront`, `viewTop`, `viewRight`, `viewIsometric`, `displayShadedWithEdges`, `displayShaded`, `displayWireframe`, `plane`, `planes`, `normalTo`, `extrude`, `revolve`, `sweep`, `boolean`, `mirror`, `fillet`, `chamfer`, `hole`, `massProperties`, `xray`, `measure`, `section`, `draft`, `continuity`, `appearance`, `sketch`, `exitSketch`, `pierce`, `silhouette`, `convert`, `origin` |
+| Analysen | flach, mit dem, was die Analyse zeigt, im Akzent | `zebra`, `curvature`, `comb` |
 | Sketch und Constraints | flach; Referenz dünn und grau (`REFERENCE`), das Erzeugte bzw. Eingeschränkte breit (`ACTION`) im Akzent, Punkte als dunkle Scheiben mit weißem Rand | `line`, `rect`, `circle`, `arc`, `threePointArc`, `point`, `trim`, `dimension`, `construction`, `offset`, `horizontal`, `vertical`, `parallel`, `perpendicular`, `tangent`, `equalLength`, `equalRadius`, `pointOnCurve`, `coincident`, `midpoint`, `concentric`, `fix` |
 | Operationen auf Körpern | flach wie ein Venn-Diagramm: die Körper als Kreise, die Referenz dünn in `REFERENCE`, das Ergebnis mit Rand `ACTION` im Akzent und gefüllt in `ACCENT_LIGHT` | `operationNew`, `operationAdd`, `operationRemove`, `operationIntersect` |
 | Bedienelemente | Linien in `currentColor` (`LINE_WIDTH`) mit höchstens einem Akzent, damit sie auch auf der dunklen Titelleiste funktionieren | Titelleiste, Navigation, Feature-Baum, Debugger, z. B. `new`, `open`, `save`, `download`, `undo`, `fit`, `show`, `edit`, `stepOver`, `debug`, `bugReport` |
@@ -55,6 +56,12 @@ Die Icons gehören zu fünf Familien:
 - **Darstellungsarten** zeigen den Würfel von `part` und haben im Akzent, was die Ansicht zeigt: `displayShadedWithEdges` graue Flächen mit Kanten im Akzent, `displayShaded` Flächen im Akzent ohne Kontur, `displayWireframe` nur die Kanten im Akzent, auch die drei verdeckten, ohne Flächen.
 - **Mass properties** zeigt einen grauen isometrischen Körper mit Schwerpunkt und drei Achsen im Akzent.
 - **X-Ray** ist ein grauer Würfel unter einer Lupe, in der die verdeckten Kanten gestrichelt im Akzent erscheinen.
+- **Measure** zeigt einen grauen Würfel mit einer Bemaßung im Akzent über ihm, Maßhilfslinien zu seinen Ecken und Pfeilspitzen.
+- **Section** zeigt einen grauen Block, der an einer Ebene aufgeschnitten ist: die Schnittfläche in `ACCENT_MID`, die Ebene als Rahmen im Akzent um sie.
+- **Draft** zeigt einen grauen Pyramidenstumpf, dessen Seitenflächen (die geprüften Flächen) im Akzent schattiert sind, und die Entformungsrichtung als Pfeil im Akzent nach oben.
+- **Continuity** zeigt die obere und die linke Fläche eines grauen Blocks, die Edge zwischen ihnen breit im Akzent und darauf die aufgetragenen Abweichungen als Balken mit ihrer Hüllkurve.
+- **Appearance** zeigt den Würfel von `part` ganz im Akzent mit einem weißen Glanzstreifen auf der oberen Fläche: das Aussehen, das der Befehl gibt.
+- **Zebra** ist eine Kugel in `GREY_LIGHT` mit gebogenen Streifen in `ACCENT_DARK`, **Curvature** eine Kugel in drei Stufen des Akzents, zur Lichtseite heller, **Comb** eine graue Kurve (`REFERENCE`) mit Zähnen im Akzent und ihrer Hüllkurve breit im Akzent.
 
 ### Sketch und Constraints
 

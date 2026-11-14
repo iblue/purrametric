@@ -8,7 +8,7 @@ import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import type { CameraState } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
-import type { Preferences, Restoring, UiState, ViewMemory } from './ui-store';
+import { isEvaluateTool, type Preferences, type Restoring, type UiState, type ViewMemory } from './ui-store';
 
 /** The key under which the view is kept. */
 export const VIEW_MEMORY_KEY = 'purrametric.view';
@@ -116,7 +116,7 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
       displayStyle === 'wireframe') &&
     (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
-    (evaluateTool === null || evaluateTool === 'xray' || evaluateTool === 'massProperties') &&
+    (evaluateTool === null || isEvaluateTool(evaluateTool)) &&
     (activeField === null || typeof activeField === 'string') &&
     (held === null || isHeld(held));
   return valid

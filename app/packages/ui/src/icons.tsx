@@ -11,6 +11,8 @@
 // - A standard view shows the cube with the face it looks at in the middle tone of the accent, whatever its lighting.
 // - A preview mode shows the cube as it is shown then: grey without the change, in the accent with it, as a ghost dashed
 //   in the teal of the ghosts in the 3D view.
+// - Analyses that colour or mark the model (zebra stripes, curvature, comb) are flat, what the analysis shows in the
+//   accent.
 // - States have fixed colours (confirm, cancel or error, warning).
 // The coordinates in the bodies are the artwork; the colours and widths the set shares are the constants below. The
 // bodies are constant markup of this module, never user data.
@@ -221,6 +223,59 @@ const BODIES = {
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
     `<circle cx="13" cy="13" r="5.6" stroke="${INK}" stroke-width="1.6"/>` +
     `<path d="M17 17L21.5 21.5" stroke="${INK}" stroke-width="2.6"/>`,
+  measure:
+    `<path d="M12.00 6.80L18.41 10.50L12.00 14.20L5.59 10.50Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.59 10.50L12.00 14.20L12.00 21.60L5.59 17.90Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M18.41 10.50L18.41 17.90L12.00 21.60L12.00 14.20Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12.00 6.80L18.41 10.50L18.41 17.90L12.00 21.60L5.59 17.90L5.59 10.50Z" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.59 10.50L12.00 14.20L18.41 10.50M12.00 14.20L12.00 21.60" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.59 9.70L5.59 2.00M18.41 9.70L18.41 2.00" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.59 3.40L18.41 3.40" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M5.59 3.40L8.19 1.90L8.19 4.90Z" fill="${A}" stroke="none"/>` +
+    `<path d="M18.41 3.40L15.81 4.90L15.81 1.90Z" fill="${A}" stroke="none"/>`,
+  section:
+    `<path d="M12.80 4.40L16.71 6.65L9.60 10.76L5.70 8.50Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.70 8.50L9.60 10.76L9.60 18.95L5.70 16.70Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M16.71 6.65L16.71 14.85L9.60 18.95L9.60 10.76Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M12.80 4.40L16.71 6.65L16.71 14.85L9.60 18.95L5.70 16.70L5.70 8.50Z" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.70 8.50L9.60 10.76L16.71 6.65M9.60 10.76L9.60 18.95" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.98 4.44L17.98 15.59L8.33 21.17L8.33 10.02Z" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>`,
+  zebra:
+    `<circle cx="12" cy="12" r="8.5" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M5.25 7.04L5.45 7.75L5.62 8.46L5.76 9.17L5.86 9.88L5.94 10.58L5.98 11.29L6.00 12.00L5.98 12.71L5.94 13.42L5.86 14.12L5.76 14.83L5.62 15.54L5.45 16.25L5.25 16.96L6.96 18.38L7.22 17.67L7.45 16.96L7.65 16.25L7.82 15.54L7.96 14.83L8.06 14.12L8.14 13.42L8.18 12.71L8.20 12.00L8.18 11.29L8.14 10.58L8.06 9.88L7.96 9.17L7.82 8.46L7.65 7.75L7.45 7.04L7.22 6.33L6.96 5.62Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M8.87 4.92L9.16 5.62L9.42 6.33L9.65 7.04L9.85 7.75L10.02 8.46L10.16 9.17L10.26 9.88L10.34 10.58L10.38 11.29L10.40 12.00L10.38 12.71L10.34 13.42L10.26 14.12L10.16 14.83L10.02 15.54L9.85 16.25L9.65 16.96L9.42 17.67L9.16 18.38L8.87 19.08L10.75 19.79L11.07 19.08L11.36 18.38L11.62 17.67L11.85 16.96L12.05 16.25L12.22 15.54L12.36 14.83L12.46 14.12L12.54 13.42L12.58 12.71L12.60 12.00L12.58 11.29L12.54 10.58L12.46 9.88L12.36 9.17L12.22 8.46L12.05 7.75L11.85 7.04L11.62 6.33L11.36 5.62L11.07 4.92L10.75 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12.95 4.21L13.27 4.92L13.56 5.62L13.82 6.33L14.05 7.04L14.25 7.75L14.42 8.46L14.56 9.17L14.66 9.88L14.74 10.58L14.78 11.29L14.80 12.00L14.78 12.71L14.74 13.42L14.66 14.12L14.56 14.83L14.42 15.54L14.25 16.25L14.05 16.96L13.82 17.67L13.56 18.38L13.27 19.08L12.95 19.79L15.15 19.79L15.47 19.08L15.76 18.38L16.02 17.67L16.25 16.96L16.45 16.25L16.62 15.54L16.76 14.83L16.86 14.12L16.94 13.42L16.98 12.71L17.00 12.00L16.98 11.29L16.94 10.58L16.86 9.88L16.76 9.17L16.62 8.46L16.45 7.75L16.25 7.04L16.02 6.33L15.76 5.62L15.47 4.92L15.15 4.21Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<circle cx="12" cy="12" r="8.5" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  draft:
+    `<path d="M12.00 7.65L16.07 10.00L12.00 12.35L7.93 10.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M7.93 10.00L12.00 12.35L12.00 22.60L4.73 18.40Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M16.07 10.00L19.27 18.40L12.00 22.60L12.00 12.35Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12.00 7.65L16.07 10.00L19.27 18.40L12.00 22.60L4.73 18.40L7.93 10.00Z" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M7.93 10.00L12.00 12.35L16.07 10.00M12.00 12.35L12.00 22.60" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12.00 9.50L12.00 2.60" fill="none" stroke="${A}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M12.00 1.20L10.30 4.00L13.70 4.00Z" fill="${A}" stroke="none"/>`,
+  curvature:
+    `<circle cx="12" cy="12" r="8.5" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<circle cx="10.6" cy="10.6" r="6.2" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<circle cx="9.4" cy="9.4" r="3.6" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<circle cx="12" cy="12" r="8.5" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  comb:
+    `<path d="M3.00 4.90L3.45 5.69L3.90 6.44L4.35 7.15L4.80 7.82L5.25 8.44L5.70 9.03L6.15 9.58L6.60 10.08L7.05 10.55L7.50 10.97L7.95 11.36L8.40 11.70L8.85 12.01L9.30 12.27L9.75 12.49L10.20 12.68L10.65 12.82L11.10 12.92L11.55 12.98L12.00 13.00L12.45 12.98L12.90 12.92L13.35 12.82L13.80 12.68L14.25 12.49L14.70 12.27L15.15 12.01L15.60 11.70L16.05 11.36L16.50 10.97L16.95 10.55L17.40 10.08L17.85 9.58L18.30 9.03L18.75 8.44L19.20 7.82L19.65 7.15L20.10 6.44L20.55 5.69L21.00 4.90" fill="none" stroke="${REFERENCE}" stroke-width="${LINE_WIDTH}"/>` +
+    `<path d="M4.50 7.38L3.65 7.94M6.00 9.40L4.79 10.41M7.50 10.97L5.85 12.81M9.00 12.10L7.05 15.34M10.50 12.78L8.98 17.83M12.00 13.00L12.00 19.00M13.50 12.78L15.02 17.83M15.00 12.10L16.95 15.34M16.50 10.97L18.15 12.81M18.00 9.40L19.21 10.41M19.50 7.38L20.35 7.94" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.65 7.94L4.79 10.41L5.85 12.81L7.05 15.34L8.98 17.83L12.00 19.00L15.02 17.83L16.95 15.34L18.15 12.81L19.21 10.41L20.35 7.94" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  continuity:
+    `<path d="M12.00 5.40L19.45 9.70L12.00 14.00L4.55 9.70Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.55 9.70L12.00 14.00L12.00 22.60L4.55 18.30Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.30 10.13L5.30 8.13M6.79 10.99L6.79 7.39M8.28 11.85L8.28 6.85M9.77 12.71L9.77 8.91M11.26 13.57L11.26 11.37" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.30 8.13L6.79 7.39L8.28 6.85L9.77 8.91L11.26 11.37" fill="none" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.55 9.70L12.00 14.00" fill="none" stroke="${A}" stroke-width="${ACTION}"/>`,
+  appearance:
+    `<path d="M12.00 3.40L19.45 7.70L12.00 12.00L4.55 7.70Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M4.55 7.70L12.00 12.00L12.00 20.60L4.55 16.30Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M19.45 7.70L19.45 16.30L12.00 20.60L12.00 12.00Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M9.39 5.76L14.61 5.76L16.32 6.75L7.68 6.75Z" fill="${PAPER}" stroke="none" opacity="0.9"/>` +
+    `<path d="M12.00 3.40L19.45 7.70L19.45 16.30L12.00 20.60L4.55 16.30L4.55 7.70Z" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4.55 7.70L12.00 12.00L19.45 7.70M12.00 12.00L12.00 20.60" fill="none" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   fillet:
     `<path d="M12 2L17.02 4.9L8.36 9.9L3.34 7Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M20.66 11.2L12 16.2L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +

@@ -3,7 +3,12 @@
 import { type ScriptedAnswer, ScriptedTransport } from '@purrametric/kernel-client/testing';
 import {
   type BasePlaneView,
+  BUFFER_ALIGNMENT,
+  type CombView,
+  type EdgeContinuityView,
+  type F32Buffer,
   type FaceMesh,
+  type MeasureView,
   type FeatureView,
   type LoftConnectorsView,
   type ModelView,
@@ -94,7 +99,7 @@ const MAIN_VIEW: ModelView = {
   threads: [],
   looks: [],
   faceLooks: [],
-  bounds: null,
+  bounds: { min: [0, 0, 0], max: [10, 20, 30] },
   sketches: [],
   planes: [{ name: 17, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
 };
@@ -316,12 +321,23 @@ export function answer(request: Request): ScriptedAnswer {
         },
       };
     case 'measure':
+      return { kind: 'ok', body: { type: 'measure', measure: MEASURE } };
     case 'direction':
+      return { kind: 'ok', body: { type: 'direction', direction: { direction: [0, 1, 0], origin: [0, 0, 0] } } };
     case 'continuity':
+      return { kind: 'ok', body: { type: 'continuity', continuity: { edges: [...CONTINUITY_EDGES] } } };
     case 'comb':
+      return combAnswer(body.objects);
     case 'curvatureMap':
+      return curvatureMapAnswer();
     case 'curvatureAt':
-      return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
+      return {
+        kind: 'ok',
+        body: {
+          type: 'curvatureAt',
+          curvature: { point: body.point, k1: 0.1, k2: 0, d1: [1, 0, 0], d2: [0, 1, 0], gaussian: 0, mean: 0.05 },
+        },
+      };
     case 'inspect':
       return {
         kind: 'ok',
@@ -335,6 +351,135 @@ export function answer(request: Request): ScriptedAnswer {
         },
       };
   }
+}
+
+/**
+ * The measure of the test part: the planar face 13 and the curved face 15, and their pair, 4 mm apart along z.
+ */
+export const MEASURE: MeasureView = {
+  items: [
+    {
+      type: 'face',
+      face: 13,
+      surface: 'plane',
+      area: 100,
+      normal: [0, 0, 1],
+      radius: null,
+      center: null,
+      axis: null,
+    },
+    {
+      type: 'face',
+      face: 15,
+      surface: 'cylinder',
+      area: 314.16,
+      normal: null,
+      radius: 5,
+      center: [0, 0, 0],
+      axis: [0, 0, 1],
+    },
+  ],
+  pair: {
+    distance: 4,
+    from: [1, 2, 3],
+    to: [1, 2, 7],
+    delta: [0, 0, 4],
+    lower: 4,
+    certified: true,
+    angle: null,
+    normalDistance: null,
+    centerDistance: 2.5,
+  },
+};
+
+/** The continuity of the edges of the test part: edge 16 judged with a warning, a corner and an open edge. */
+export const CONTINUITY_EDGES: readonly EdgeContinuityView[] = [
+  {
+    edge: 16,
+    faces: [13, 15],
+    kind: 'judged',
+    status: 'warn',
+    length: 10,
+    max: [0.001, 0.002, 0.08, null],
+    worst: { t: 0.5, at: [5, 0, 0], level: 'G2', value: 0.08 },
+    samples: [0, 5, 10].map((x) => ({
+      t: x / 10,
+      along: x,
+      at: [x, 0, 0] as [number, number, number],
+      normal: [0, 0, 1] as [number, number, number],
+      gap: 0.001,
+      angle: 0.002,
+      curvatures: [0.1, 0.092] as [number, number],
+      g2: 0.08,
+      rates: null,
+      g3: null,
+      status: x === 5 ? ('warn' as const) : ('ok' as const),
+    })),
+  },
+  {
+    edge: 18,
+    faces: [13, 15],
+    kind: 'corner',
+    status: null,
+    length: 5,
+    max: [null, null, null, null],
+    worst: null,
+    samples: [],
+  },
+];
+
+/**
+ * The buffers of a scripted reply: arrays of floats packed one after the other at the alignment of an envelope, each
+ * referred to by its place.
+ */
+class F32Pack {
+  readonly #values: number[] = [];
+
+  /** Adds an array and returns the reference to it. */
+  add(values: readonly number[]): F32Buffer {
+    const offset = this.#values.length * Float32Array.BYTES_PER_ELEMENT;
+    this.#values.push(...values);
+    // Pad to the alignment, so that the next array starts on it.
+    while ((this.#values.length * Float32Array.BYTES_PER_ELEMENT) % BUFFER_ALIGNMENT !== 0) {
+      this.#values.push(0);
+    }
+    return { $buffer: 'f32', offset, len: values.length };
+  }
+
+  /** The bytes of all arrays added. */
+  bytes(): Uint8Array {
+    return new Uint8Array(Float32Array.from(this.#values).buffer);
+  }
+}
+
+/** The combs of objects: each one run of three teeth on a circle of radius 10 about the z axis, its peak in the middle. */
+function combAnswer(objects: readonly number[]): ScriptedAnswer {
+  const pack = new F32Pack();
+  const combs: CombView[] = objects.map((object) => ({
+    object,
+    runs: [
+      { points: pack.add([10, 0, 0, 0, 10, 0, -10, 0, 0]), curvatures: pack.add([-0.1, 0, 0, 0, -0.1, 0, 0.1, 0, 0]) },
+    ],
+    peak: { at: [0, 10, 0], curvature: 0.1 },
+  }));
+  return { kind: 'ok', body: { type: 'comb', combs }, buffers: pack.bytes() };
+}
+
+/** The curvature map of the curved face 15: k1 = 0.1, k2 = 0 at its three points, and the automatic ranges. */
+function curvatureMapAnswer(): ScriptedAnswer {
+  const pack = new F32Pack();
+  return {
+    kind: 'ok',
+    body: {
+      type: 'curvatureMap',
+      map: {
+        faces: [{ face: 15, curvatures: pack.add([0.1, 0, 0.1, 0, 0.1, 0]) }],
+        ranges: { gaussian: [-0.01, 0.01], mean: [-0.05, 0.05], max: [-0.1, 0.1], min: [-0.1, 0.1], radius: [5, 20] },
+        flat: 1e-6,
+      },
+    },
+    buffers: pack.bytes(),
+  };
 }
 
 /** A 2D context that accepts every drawing call and measures text by its length. */
@@ -573,6 +718,12 @@ export class EnvironmentDouble implements UiEnvironment {
   confirm(question: string): boolean {
     this.questions.push(question);
     return this.confirms;
+  }
+  /** The texts copied, in order. */
+  readonly copied: string[] = [];
+  copyText(text: string): Promise<boolean> {
+    this.copied.push(text);
+    return Promise.resolve(true);
   }
 }
 

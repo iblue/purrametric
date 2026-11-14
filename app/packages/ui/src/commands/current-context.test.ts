@@ -13,6 +13,7 @@ const ENVIRONMENT: UiEnvironment = {
   saveFile: () => undefined,
   openPage: () => undefined,
   confirm: () => false,
+  copyText: () => Promise.resolve(false),
 };
 
 /** The context of the commands of an application that has not started, with bug reports. */

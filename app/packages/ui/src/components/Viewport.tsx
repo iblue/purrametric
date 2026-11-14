@@ -3,7 +3,7 @@
 // viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
 // pointer, wheel and key events to the controller of the mode.
 import { activeView, basePlanesOf, hoveredObjects, shownAnswer } from '@purrametric/store';
-import { type EmphasisSet, type PickKind, staysClick, type Viewer } from '@purrametric/viewer/api';
+import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
@@ -39,6 +39,7 @@ import { Toasts } from './Toasts';
 import { useCommandContext } from './use-commands';
 import { useViewSelector, ViewSelectorTag } from './ViewSelector';
 import { forgetCamera, restoredSketchOpened } from '../view-memory';
+import { useEvaluateDisplay } from '../evaluate/use-evaluate-display';
 
 /** Whether a key event belongs to a text field, where keys are typed and are no commands. */
 function typing(target: EventTarget | null): boolean {
@@ -461,6 +462,39 @@ function Hud() {
   );
 }
 
+/**
+ * What the Evaluate tools keep showing in the view while their panels are closed (the section, the analysis of the
+ * faces), each named with a button that switches it off, so that a coloured or cut model is never a riddle.
+ */
+function ShownAnalyses() {
+  const t = useTranslate();
+  const { ui } = useUiContext();
+  const section = useUi((state) => state.section !== null);
+  const analysis = useUi((state) => state.faceAnalysis);
+  const shown: (readonly [MessageKey, () => void])[] = [];
+  if (section) {
+    shown.push(['command.section', () => ui.setState({ section: null })]);
+  }
+  if (analysis !== null) {
+    shown.push([`command.${analysis}`, () => ui.setState({ faceAnalysis: null })]);
+  }
+  if (shown.length === 0) {
+    return null;
+  }
+  return (
+    <div className="hud-shown">
+      {shown.map(([label, off]) => (
+        <span key={label} className="hud-chip">
+          {t(label)}
+          <button type="button" title={t('evaluate.switchOff')} aria-label={t('evaluate.switchOff')} onClick={off}>
+            <Icon name="cancel" />
+          </button>
+        </span>
+      ))}
+    </div>
+  );
+}
+
 /** The right mouse button, which pans the view and opens the context menu. */
 const SECONDARY_BUTTON = 2;
 
@@ -508,7 +542,7 @@ function useContextMenu(viewer: Viewer | null) {
 /** The viewport. */
 export function Viewport() {
   const t = useTranslate();
-  const { createViewer } = useUiContext();
+  const { createViewer, ui } = useUiContext();
   const unavailable = useUi((state) => state.viewerUnavailable);
   const [model, setModel] = useState<HTMLCanvasElement | null>(null);
   const [overlay, setOverlay] = useState<HTMLCanvasElement | null>(null);
@@ -521,10 +555,17 @@ export function Viewport() {
   const selector = useViewSelector(viewer, overlay, controller, pointer);
   const controllers = useMemo(() => ({ mode: controller, selector }), [controller, selector]);
   useViewerState(viewer);
+  useEvaluateDisplay(viewer);
   useDebugDrawing(viewer);
   useKeyboard(controllers);
   useWheel(section, overlay, controllers);
   const logOpen = useUi((state) => state.logOpen);
+  // Only tools that read the pointer from the view (the curvature under it) need it in the state.
+  const pointerAt = (at: ScreenPoint | null) => {
+    if (ui.getState().faceAnalysis === 'curvature') {
+      ui.setState({ pointerAt: at });
+    }
+  };
   return (
     <section className="viewport" ref={setSection} aria-label={t('viewport.label')}>
       <canvas className="gl" ref={setModel} />
@@ -541,6 +582,7 @@ export function Viewport() {
         onPointerMove={(event) => {
           pointer.current = pointerInput(event);
           activeController(controllers)?.pointerMove(pointer.current);
+          pointerAt(pointer.current.screen);
         }}
         onPointerUp={(event) => {
           activeController(controllers)?.pointerUp(pointerInput(event));
@@ -549,6 +591,7 @@ export function Viewport() {
         onPointerLeave={() => {
           pointer.current = null;
           activeController(controllers)?.pointerLeave();
+          pointerAt(null);
         }}
         onDoubleClick={(event) => activeController(controllers)?.doubleClick(pointerInput(event))}
         onContextMenu={(event) => event.preventDefault()}
@@ -556,6 +599,7 @@ export function Viewport() {
       {!createViewer && <div className="viewport-missing">{t('viewport.missing')}</div>}
       {unavailable && <div className="viewport-missing">{t('viewport.unavailable')}</div>}
       <Hud />
+      <ShownAnalyses />
       <Confirm />
       <ConnectionBanner />
       <Toasts />

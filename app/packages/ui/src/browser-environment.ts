@@ -1,5 +1,5 @@
 // Files, pages and questions in a browser: a file input to open, a download to save, a new tab for a page, the
-// browser's confirmation dialog.
+// browser's confirmation dialog, the clipboard.
 import type { UiEnvironment } from './commands/command';
 
 /**
@@ -42,5 +42,11 @@ export function browserEnvironment(accept: string): UiEnvironment {
       window.open(url, '_blank', 'noopener');
     },
     confirm: (question) => window.confirm(question),
+    copyText: (text) =>
+      navigator.clipboard.writeText(text).then(
+        () => true,
+        // Refused, e.g. without the user's permission or outside a secure page.
+        () => false,
+      ),
   };
 }

@@ -2,13 +2,19 @@
 // `2*(10+5)`, `sqrt(2)*10mm` or `90-30deg`. It knows + − * / ^ (power), parentheses, a leading minus, `pi`, `sqrt`,
 // `sin`, `cos` and `tan` (of degrees), a decimal comma or point, and the units mm, cm, m and in for lengths, deg and °
 // for angles; a length comes out in millimetres, an angle in degrees. A density is a plain number of grams per cubic
-// centimetre and takes no unit; its wire value is in grams per cubic millimetre.
+// centimetre and takes no unit; its wire value is in grams per cubic millimetre. Curvatures (1/mm), Gaussian
+// curvatures (1/mm²) and percentages are plain numbers too; a percentage is sent as a share.
 
 /**
- * Whether an expression is a length, an angle or a density: the units it may use and the unit its result is in. A
- * density has none to use; it is entered and shown in g/cm³, sent in g/mm³.
+ * Whether an expression is a length, an angle, a density, a curvature, a Gaussian curvature or a percentage: the units
+ * it may use and the unit its result is in. A density has none to use; it is entered and shown in g/cm³, sent in
+ * g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a percentage is entered in percent
+ * and sent as a share.
  */
-export type ExpressionUnit = 'length' | 'angle' | 'density';
+export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent';
+
+/** Percent per share. */
+const PERCENT_PER_SHARE = 100;
 
 /** Millimetres per centimetre. */
 const MM_PER_CM = 10;
@@ -205,7 +211,18 @@ export function evaluateExpression(text: string, unit: ExpressionUnit): number |
  * None.
  */
 export function displayValue(unit: ExpressionUnit, value: number): number {
-  return unit === 'density' ? value * MM3_PER_CM3 : unit === 'angle' ? value / RADIANS_PER_DEGREE : value;
+  switch (unit) {
+    case 'density':
+      return value * MM3_PER_CM3;
+    case 'angle':
+      return value / RADIANS_PER_DEGREE;
+    case 'percent':
+      return value * PERCENT_PER_SHARE;
+    case 'length':
+    case 'curvature':
+    case 'gaussianCurvature':
+      return value;
+  }
 }
 
 /**
@@ -215,7 +232,18 @@ export function displayValue(unit: ExpressionUnit, value: number): number {
  * None.
  */
 export function wireValue(unit: ExpressionUnit, entered: number): number {
-  return unit === 'density' ? entered / MM3_PER_CM3 : unit === 'angle' ? entered * RADIANS_PER_DEGREE : entered;
+  switch (unit) {
+    case 'density':
+      return entered / MM3_PER_CM3;
+    case 'angle':
+      return entered * RADIANS_PER_DEGREE;
+    case 'percent':
+      return entered / PERCENT_PER_SHARE;
+    case 'length':
+    case 'curvature':
+    case 'gaussianCurvature':
+      return entered;
+  }
 }
 
 /**

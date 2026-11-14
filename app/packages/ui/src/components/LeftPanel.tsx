@@ -1,8 +1,8 @@
 // The left column: the feature tree and the feature settings under tabs. The feature settings comes forward when a page
 // or a sketch opens, or a command of the sketch asks for a value, the tree when the user is back in the model. On the
 // Debug tab of the command toolbar it shows the debugger and the part tests under tabs instead, on the Evaluate tab the
-// tool that is open there (the mass properties, the X-Ray).
-import { useState } from 'react';
+// tool that is open there.
+import { type ComponentType, useState } from 'react';
 
 import { useAppState, useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
@@ -13,8 +13,31 @@ import { PartTestsPanel } from './PartTestsPanel';
 import { panelStyle } from './panel-style';
 import { FeatureSettings } from './FeatureSettings';
 import { XRayPanel } from './XRayPanel';
+import { AppearancePanel } from './evaluate/AppearancePanel';
+import { CombPanel } from './evaluate/CombPanel';
+import { ContinuityPanel } from './evaluate/ContinuityPanel';
+import { CurvaturePanel } from './evaluate/CurvaturePanel';
+import { DraftPanel } from './evaluate/DraftPanel';
+import { MeasurePanel } from './evaluate/MeasurePanel';
+import { SectionPanel } from './evaluate/SectionPanel';
+import { ZebraPanel } from './evaluate/ZebraPanel';
+import type { EvaluateTool } from '../ui-store';
 
 type LeftTab = 'tree' | 'pm';
+
+/** The panel of each Evaluate tool. */
+const EVALUATE_PANELS: Readonly<Record<EvaluateTool, ComponentType>> = {
+  measure: MeasurePanel,
+  massProperties: MassPropertiesPanel,
+  section: SectionPanel,
+  zebra: ZebraPanel,
+  draft: DraftPanel,
+  curvature: CurvaturePanel,
+  comb: CombPanel,
+  continuity: ContinuityPanel,
+  appearance: AppearancePanel,
+  xray: XRayPanel,
+};
 
 /** The left column of the Debug tab: the debugger and, where the build has them, the part tests. */
 function DebugColumn() {
@@ -77,9 +100,10 @@ export function LeftPanel() {
     );
   }
   if (tool !== null) {
+    const ToolPanel = EVALUATE_PANELS[tool];
     return (
       <aside className="left" style={style}>
-        {tool === 'xray' ? <XRayPanel /> : <MassPropertiesPanel />}
+        <ToolPanel />
       </aside>
     );
   }

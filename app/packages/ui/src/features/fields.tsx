@@ -60,6 +60,9 @@ export const UNIT_LABELS: Readonly<Record<ExpressionUnit, MessageKey>> = {
   length: 'unit.mm',
   angle: 'unit.deg',
   density: 'unit.gPerCm3',
+  curvature: 'unit.perMm',
+  gaussianCurvature: 'unit.perMm2',
+  percent: 'unit.percent',
 };
 
 /**
@@ -591,6 +594,93 @@ export function ObjectList({ label, names, empty }: ObjectListProps) {
           <ListItem key={name} item={{ kind: 'name', name }} inInput={false} remove={null} />
         ))}
       </div>
+    </div>
+  );
+}
+
+/** Properties of a whole number in a range. */
+export interface CountFieldProps {
+  readonly label: MessageKey;
+  readonly value: number;
+  /** The least and the largest value, both allowed. */
+  readonly min: number;
+  readonly max: number;
+  readonly change: (value: number) => void;
+}
+
+/**
+ * A whole number in a range, e.g. the stripes of a zebra analysis or the teeth of a comb, as a slider with the number
+ * beside it.
+ */
+export function CountField({ label, value, min, max, change }: CountFieldProps) {
+  const t = useTranslate();
+  const id = useId();
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <span className="pm-field">
+        <input
+          id={id}
+          className="pm-slider"
+          type="range"
+          min={min}
+          max={max}
+          step={1}
+          value={value}
+          onChange={(event) => change(Number(event.target.value))}
+        />
+        <output className="pm-slider-value" htmlFor={id}>
+          {value}
+        </output>
+      </span>
+    </div>
+  );
+}
+
+/** The steps of a factor's slider per tenfold: fine enough to set e.g. ×1.25. */
+const FACTOR_STEPS_PER_DECADE = 20;
+
+/** Properties of a factor on a logarithmic scale. */
+export interface FactorFieldProps {
+  readonly label: MessageKey;
+  readonly value: number;
+  /** The least and the largest factor, both positive. */
+  readonly min: number;
+  readonly max: number;
+  readonly change: (value: number) => void;
+}
+
+/**
+ * A positive factor, e.g. on the length of the teeth of a comb, as a slider on a logarithmic scale (each tenfold the
+ * same distance) with the factor beside it.
+ */
+export function FactorField({ label, value, min, max, change }: FactorFieldProps) {
+  const t = useTranslate();
+  const locale = useUi((state) => state.locale);
+  const id = useId();
+  const step = 1 / FACTOR_STEPS_PER_DECADE;
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <span className="pm-field">
+        <input
+          id={id}
+          className="pm-slider"
+          type="range"
+          min={Math.log10(min)}
+          max={Math.log10(max)}
+          step={step}
+          value={Math.log10(value)}
+          onChange={(event) => change(10 ** Number(event.target.value))}
+        />
+        <output className="pm-slider-value" htmlFor={id}>
+          {t('pm.factor', { factor: formatNumber(locale, value) })}
+        </output>
+      </span>
     </div>
   );
 }

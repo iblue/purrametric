@@ -2,7 +2,7 @@
 // application through the store's actions; none talks to the kernel itself.
 import { DOCS_PATH } from '@purrametric/kernel-client/debug-server';
 import type { DerivationKindSpec, FrameView, Revived } from '@purrametric/protocol';
-import { type AppState, basePlanesOf, type Op, selectedFeature, viewObjects } from '@purrametric/store';
+import { type AppState, basePlanesOf, isReady, type Op, selectedFeature, viewObjects } from '@purrametric/store';
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { draftComplete } from '../features/pages';
@@ -14,7 +14,8 @@ import { OFFSET_PAGE, offsetDraft } from '../modes/sketch/dimensions';
 import { derivationOps, derivationSources, deletionOps } from '../modes/sketch/selection-ops';
 import { lookupSketch } from '../modes/sketch/sketch-model';
 import type { SketchToolId } from '../modes/sketch/tools';
-import { type CommandTab, VIEW_SELECTOR_SHOWN } from '../ui-store';
+import { type CommandTab, type EvaluateTool, type UiState, VIEW_SELECTOR_SHOWN } from '../ui-store';
+import { defaultSection } from '../evaluate/section';
 import {
   type Command,
   command,
@@ -603,14 +604,7 @@ const DEBUG_COMMANDS: readonly Command[] = [
     enabled: debugStopped,
     run: ({ debug }) => void debug?.debugger.actions.stepOut(),
   }),
-  command({
-    id: 'xray',
-    icon: 'xray',
-    label: 'command.xray',
-    tip: 'tip.xray',
-    active: ({ uiState }) => uiState.evaluateTool === 'xray',
-    run: ({ ui, uiState }) => ui.setState({ evaluateTool: uiState.evaluateTool === 'xray' ? null : 'xray' }),
-  }),
+  evaluateCommand('xray', 'xray', 'command.xray', 'tip.xray'),
   command({
     id: 'debug.hideModel',
     icon: 'hide',
@@ -628,20 +622,71 @@ const DEBUG_COMMANDS: readonly Command[] = [
   }),
 ];
 
+/** The Evaluate tools that also work while a feature's page is open, on the part as the page shows it. */
+const TOOLS_ON_PAGES: ReadonlySet<EvaluateTool> = new Set([
+  'section',
+  'zebra',
+  'draft',
+  'curvature',
+  'comb',
+  'continuity',
+]);
+
+/** What an Evaluate tool switches on in the view when it opens, beyond its panel. */
+function openedDisplay(tool: EvaluateTool, uiState: UiState, state: AppState): Partial<UiState> {
+  switch (tool) {
+    case 'zebra':
+    case 'draft':
+    case 'curvature':
+      return { faceAnalysis: tool };
+    case 'section':
+      return { section: uiState.section ?? defaultSection(state) };
+    case 'measure':
+    case 'massProperties':
+    case 'comb':
+    case 'continuity':
+    case 'appearance':
+    case 'xray':
+      return {};
+  }
+}
+
 /**
- * The commands of the tools that measure the part, on the Evaluate tab: each opens its tool in the left column, or
- * closes it; one tool is open at a time.
+ * The command of an Evaluate tool: it opens the tool in the left column (and switches on what the tool shows in the
+ * view: its analysis of the faces, the section), or closes the tool; one tool is open at a time. What a tool shows in
+ * the view stays on when it closes; the tool's panel switches it off.
  */
+function evaluateCommand(tool: EvaluateTool, icon: IconName, label: MessageKey, tip: MessageKey): Command {
+  return command({
+    id: tool,
+    icon,
+    label,
+    tip,
+    enabled: (context) =>
+      TOOLS_ON_PAGES.has(tool)
+        ? isReady(context.state) && (context.state.mode.kind === 'model' || context.state.mode.kind === 'editFeature')
+        : inModel(context),
+    active: ({ uiState }) => uiState.evaluateTool === tool,
+    run: ({ ui, uiState, state }) =>
+      ui.setState(
+        uiState.evaluateTool === tool
+          ? { evaluateTool: null }
+          : { evaluateTool: tool, ...openedDisplay(tool, uiState, state) },
+      ),
+  });
+}
+
+/** The commands of the tools that measure, analyse and dress the part, on the Evaluate tab. */
 const EVALUATE_COMMANDS: readonly Command[] = [
-  command({
-    id: 'massProperties',
-    icon: 'massProperties',
-    label: 'command.massProperties',
-    tip: 'tip.massProperties',
-    active: ({ uiState }) => uiState.evaluateTool === 'massProperties',
-    run: ({ ui, uiState }) =>
-      ui.setState({ evaluateTool: uiState.evaluateTool === 'massProperties' ? null : 'massProperties' }),
-  }),
+  evaluateCommand('measure', 'measure', 'command.measure', 'tip.measure'),
+  evaluateCommand('massProperties', 'massProperties', 'command.massProperties', 'tip.massProperties'),
+  evaluateCommand('section', 'section', 'command.section', 'tip.section'),
+  evaluateCommand('zebra', 'zebra', 'command.zebra', 'tip.zebra'),
+  evaluateCommand('draft', 'draft', 'command.draft', 'tip.draft'),
+  evaluateCommand('curvature', 'curvature', 'command.curvature', 'tip.curvature'),
+  evaluateCommand('comb', 'comb', 'command.comb', 'tip.comb'),
+  evaluateCommand('continuity', 'continuity', 'command.continuity', 'tip.continuity'),
+  evaluateCommand('appearance', 'appearance', 'command.appearance', 'tip.appearance'),
 ];
 
 /** The tests that changed in the last run of the part tests. */
@@ -737,7 +782,22 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     SEPARATOR,
     'debug.docs',
   ],
-  evaluate: ['massProperties', SEPARATOR, 'xray'],
+  evaluate: [
+    'measure',
+    'massProperties',
+    SEPARATOR,
+    'section',
+    SEPARATOR,
+    'zebra',
+    'draft',
+    'curvature',
+    'comb',
+    'continuity',
+    SEPARATOR,
+    'appearance',
+    SEPARATOR,
+    'xray',
+  ],
   features: FEATURE_TOOLBAR,
   sketch: [
     'finishSketch',

@@ -40,6 +40,17 @@ describe('evaluateExpression', () => {
 });
 
 describe('the value on the wire', () => {
+  it('sends a percentage as a share and curvatures as they are, without units', () => {
+    expect(wireValue('percent', 5)).toBeCloseTo(0.05);
+    expect(displayValue('percent', 0.05)).toBeCloseTo(5);
+    expect(wireValue('curvature', 0.2)).toBe(0.2);
+    expect(displayValue('gaussianCurvature', 0.04)).toBe(0.04);
+    expect(positiveWireValue('10', 'percent')).toBeCloseTo(0.1);
+    for (const unit of ['percent', 'curvature', 'gaussianCurvature'] as const) {
+      expect(positiveWireValue('2mm', unit)).toBeNull();
+    }
+  });
+
   it('converts density from g/cm³ to g/mm³ once and accepts only positive unitless expressions', () => {
     expect(wireValue('density', 7.85)).toBeCloseTo(0.00785);
     expect(displayValue('density', 0.00785)).toBeCloseTo(7.85);

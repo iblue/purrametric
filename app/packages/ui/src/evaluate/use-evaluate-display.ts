@@ -1,0 +1,119 @@
+// What the Evaluate tools show in the 3D view beyond their panels: the section and the analysis that colours the faces.
+// Both stay on when their tool closes and also show while a feature's page is open, so they are kept in step with the
+// state here, in the viewport, not in the panels. The curvature map is asked of the kernel for the meshes the view
+// holds, again whenever they change.
+import type { NameId } from '@purrametric/protocol';
+import { activeView, basePlanesOf, type EvaluationQuery, viewObjects } from '@purrametric/store';
+import type { CurvatureAnalysis, FaceAnalysis, ValueRange, Viewer } from '@purrametric/viewer/api';
+import { useEffect, useMemo } from 'react';
+
+import { useAppState, useUi, useUiContext } from '../context';
+import { viewerSection } from './section';
+import { evaluatedView } from './views';
+import type { CurvatureSettings } from './settings';
+
+/** The number of bands of a banded curvature map: ten steps read as a scale without blurring into a ramp. */
+export const CURVATURE_BANDS = 10;
+
+/**
+ * The range of a curvature map before the kernel's answer is there: any valid one, as no face has values yet and all
+ * are drawn grey.
+ */
+const AWAITED_RANGE: ValueRange = { min: -1, max: 1 };
+
+/** The range a curvature map shows: the fixed one of the quantity, or the kernel's automatic one. */
+export function curvatureRange(
+  settings: CurvatureSettings,
+  auto: Readonly<Record<CurvatureSettings['quantity'], readonly [number, number]>> | null,
+): ValueRange | null {
+  const fixed = settings.fixed[settings.quantity];
+  if (!settings.auto && fixed !== undefined) {
+    return fixed;
+  }
+  const range = auto?.[settings.quantity];
+  return range === undefined ? null : { min: range[0], max: range[1] };
+}
+
+/** The faces among names of the view, in their order. */
+function facesAmong(names: readonly NameId[], objects: ReadonlyMap<NameId, { readonly kind: string }>): NameId[] {
+  return names.filter((name) => objects.get(name)?.kind === 'face');
+}
+
+/**
+ * Keeps the curvature map asked of the kernel while it colours the faces: for the meshes of the view shown, and for
+ * the selected faces only if the user chose so (none then without a selected face). The answer stays in the store's
+ * evaluations for the panel's legend.
+ */
+function useCurvatureMap(on: boolean): void {
+  const { app } = useUiContext();
+  const mode = useAppState((state) => state.mode);
+  const shown = useAppState((state) => state.views[activeView(state.mode)]);
+  const kind = evaluatedView(mode);
+  const selection = useAppState((state) => state.selection);
+  const onlySelected = useUi((state) => state.evaluateSettings.curvature.onlySelected);
+  const ready = useAppState((state) => state.connection.status === 'ready');
+  const query = useMemo((): EvaluationQuery<'curvatureMap'> | null => {
+    if (!on || !ready || shown.faces.size === 0) {
+      return null;
+    }
+    const faces = onlySelected ? facesAmong(selection, viewObjects(shown)) : [];
+    return onlySelected && faces.length === 0 ? null : { type: 'curvatureMap', view: kind, faces };
+  }, [on, ready, shown, onlySelected, selection, kind]);
+  useEffect(() => {
+    void app.actions.evaluate('curvatureMap', query);
+  }, [app, query]);
+  useEffect(() => () => void app.actions.evaluate('curvatureMap', null), [app]);
+}
+
+/** The analysis the viewer colours the faces with, from the settings and, for curvature, the kernel's map. */
+function useFaceAnalysis(): FaceAnalysis | null {
+  const kind = useUi((state) => state.faceAnalysis);
+  const settings = useUi((state) => state.evaluateSettings);
+  const map = useAppState((state) => state.evaluations.curvatureMap);
+  useCurvatureMap(kind === 'curvature');
+  return useMemo((): FaceAnalysis | null => {
+    switch (kind) {
+      case null:
+        return null;
+      case 'zebra': {
+        const z = settings.zebra;
+        return { kind: 'zebra', mode: z.mode, light: z.light, stripes: z.stripes, width: z.width, turned: z.turned };
+      }
+      case 'draft':
+        return { kind: 'draft', pull: settings.draft.pull, angle: settings.draft.angle };
+      case 'curvature': {
+        const answer = map?.value?.map ?? null;
+        const range = curvatureRange(settings.curvature, answer?.ranges ?? null);
+        const values = new Map(answer?.faces.map((face) => [face.face, face.curvatures]) ?? []);
+        const analysis: CurvatureAnalysis = {
+          kind: 'curvature',
+          quantity: settings.curvature.quantity,
+          range: range ?? AWAITED_RANGE,
+          bands: settings.curvature.banded ? CURVATURE_BANDS : 0,
+          values,
+        };
+        return analysis;
+      }
+    }
+  }, [kind, settings, map]);
+}
+
+/**
+ * Keeps the section and the analysis of the faces in the viewer in step with the UI's state.
+ *
+ * # Preconditions
+ * None; without a viewer nothing is shown.
+ */
+export function useEvaluateDisplay(viewer: Viewer | null): void {
+  const section = useUi((state) => state.section);
+  const connection = useAppState((state) => state.connection);
+  const planes = basePlanesOf(connection);
+  const cut = useMemo(() => (section === null ? null : viewerSection(section, planes)), [section, planes]);
+  useEffect(() => {
+    viewer?.setSection(cut);
+  }, [viewer, cut]);
+  const analysis = useFaceAnalysis();
+  useEffect(() => {
+    viewer?.setFaceAnalysis(analysis);
+  }, [viewer, analysis]);
+}

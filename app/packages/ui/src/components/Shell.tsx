@@ -12,7 +12,9 @@ import { currentView, keepView, recallView, restoreView } from '../view-memory';
 import {
   createUiStore,
   initialLocale,
+  initialEvaluateSettings,
   initialPanelSizes,
+  keepEvaluateSettings,
   type PanelSizes,
   type Preferences,
   resizePanel,
@@ -114,8 +116,14 @@ export function Shell({
 }: ShellProps) {
   const [recalled] = useState(() => recallView(memory));
   const [ui] = useState<StoreApi<UiState>>(() =>
-    createUiStore(initialLocale(preferences, languages), initialPanelSizes(preferences), recalled),
+    createUiStore(
+      initialLocale(preferences, languages),
+      initialPanelSizes(preferences),
+      recalled,
+      initialEvaluateSettings(preferences),
+    ),
   );
+  useEffect(() => keepEvaluateSettings(ui, preferences), [ui, preferences]);
   useEffect(() => {
     void app.actions.start().then(() => restoreView(app, ui, recalled));
   }, [app, ui, recalled]);
