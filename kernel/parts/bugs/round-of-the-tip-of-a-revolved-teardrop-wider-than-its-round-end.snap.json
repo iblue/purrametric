@@ -1,0 +1,71 @@
+{
+  "test": "bugs/round-of-the-tip-of-a-revolved-teardrop-wider-than-its-round-end",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "9b06f1da2271599a",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 2,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 1,
+      "volume": 63385516.192904204,
+      "area": 1013914.9070925297,
+      "centroid": [
+        4.3851126555577825e-15,
+        -2.1337214708214446e-9,
+        340.24914955135506
+      ],
+      "min": [
+        -326.0637992582938,
+        -128.20212756571024,
+        14.185350293061276
+      ],
+      "max": [
+        326.0637992582938,
+        128.2021275617543,
+        666.3129488096488
+      ],
+      "faceNames": [
+        "Fillet 1 · Blend(Edge(Revolve 1 · Side(Sketch 1 / Line 1), Revolve 1 · Side(Sketch 1 / Line 2)))",
+        "Revolve 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 29,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 269,
+        "Projections": 2,
+        "SurfaceEvaluations": 198
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 20,
+        "CurveEvaluations": 2184,
+        "CurveSurfaceIntersections": 2,
+        "LeafCopies": 5,
+        "NewtonSolves": 92,
+        "NewtonSteps": 44,
+        "Projections": 207,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 1819,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

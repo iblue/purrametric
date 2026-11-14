@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-06-215646: a teardrop (a circle of r = 128.2 with two lines tangent to it meeting at a tip) revolved into a ring about an axis beyond its round end, the circle of the tip rounded with r = 137, wider than the round end. The round overflows both cones up to the torus, which it cuts in a circle near each rim; the torus keeps the band between them. Asking which circle faces a rim, a classification against one circle alone, which bounds nothing on a torus, aborted with Internal.Inconsistent."
+
+# Checked in closed form: the body is the lens of the disc of the round end (r = 128.202 about b = 130.155 of the
+# sketch) and the disc of the round (r = 137, tangent to both lines, about b = 151.185), revolved about the axis at
+# b = 340.249; the circles meet at b = 85.198, 255.052 from the axis. Pappus over the two circular segments of the lens
+# gives 63,385,516.19 for the volume (the kernel 63,385,516.19) and over their arcs 1,013,914.907 for the area (the
+# kernel 1,013,914.907). Two faces and two circles without vertices on a ring: genus 1. The centroid lies on the axis.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 2
+vertices = 0
+genus = 1
+volume = 63385516.192904204
+area = 1013914.9070925297
+centroid = [0.0000000000000043851126555577825, -0.0000000021337214708214446, 340.24914955135506]
