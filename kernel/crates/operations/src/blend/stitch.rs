@@ -2613,6 +2613,31 @@ fn cut_pieces(
                     });
                 }
             }
+            // Decision: no cut where the boxes of the tight bands of both ([`TracedPiece::tight_band`]) miss each
+            // other by more than twice the largest local tolerance, after the crossings of stage 2 above, which ask
+            // the cuts of each piece with the faces, not the cut of both. A cut stays only if the middle of its branch
+            // lies inside both pieces, so inside both tight bands, and its points there on the two surfaces lie within
+            // its deviation of its curve, at most the largest local tolerance for every cut that becomes an edge
+            // ([`cut_edge`] fails beyond it). The margin of the bands only lets the half branches of a crossing on the
+            // rims leave the region away from the crossing; it adds no place where a cut can stay. In the suite the
+            // boxes of the bands meet for 3 978 pairs per run, those of the tight bands miss for 453 of them, whose
+            // searches cost 349 ms with 6 calls over 20 ms and kept no cut (the round of an edge of a rounded cut
+            // spindle across the rounds of its cut: two pairs of 52 to 63 ms each). Rejected: the search over the
+            // tight bands where no point of the table lies between the pieces, where a cut that stays can only be
+            // closed (another 312 ms in the suite): the table does not hold every meeting of the rims, and at the
+            // chamfers of a grid of holes that reach each other exactly, whose contact circles touch on the top face
+            // without a corner, the touch came to lie on the bound of the region, and the chamfers took three times
+            // the evaluations of curves.
+            let (ti, tj) = (a.tight_band(), b.tight_band());
+            if !a
+                .blended
+                .surface
+                .bounding_box(ti)
+                .expanded(2.0 * MAX_LOCAL_TOL)
+                .intersects(&b.blended.surface.bounding_box(tj))
+            {
+                continue;
+            }
             let search = SearchRegion {
                 uv_a: ri,
                 uv_b: rj,
