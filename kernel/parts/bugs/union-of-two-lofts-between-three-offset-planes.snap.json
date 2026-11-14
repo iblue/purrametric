@@ -111,7 +111,7 @@
         "BandParts": 15,
         "CandidatePairs": 288,
         "Classifications": 184,
-        "CurveEvaluations": 192396,
+        "CurveEvaluations": 192404,
         "CurveSurfaceIntersections": 122,
         "FaceIntersections": 42,
         "Fits": 24,
@@ -120,11 +120,11 @@
         "MarchingSteps": 142,
         "NewtonSolves": 8048,
         "NewtonSteps": 8233,
-        "NotConverged": 258,
-        "Projections": 2986,
-        "RootSteps": 68,
+        "NotConverged": 48,
+        "Projections": 2978,
+        "RootSteps": 64,
         "SubdivisionPairs": 496,
-        "SurfaceEvaluations": 93140,
+        "SurfaceEvaluations": 93152,
         "SurfaceIntersections": 42
       }
     }

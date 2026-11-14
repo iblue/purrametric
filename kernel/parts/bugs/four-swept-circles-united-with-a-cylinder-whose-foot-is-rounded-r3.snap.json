@@ -123,7 +123,7 @@
         "BandParts": 11,
         "CandidatePairs": 14,
         "Classifications": 21,
-        "CurveEvaluations": 13692,
+        "CurveEvaluations": 13567,
         "CurveSurfaceIntersections": 14,
         "FaceIntersections": 9,
         "IsolationParts": 3804,
@@ -131,9 +131,9 @@
         "MarchingSteps": 558,
         "NewtonSolves": 1313,
         "NewtonSteps": 1497,
-        "Projections": 1097,
+        "Projections": 1093,
         "QuadratureIntervals": 267,
-        "RootSteps": 822,
+        "RootSteps": 817,
         "SubdivisionPairs": 212,
         "SurfaceEvaluations": 11818,
         "SurfaceIntersections": 9
@@ -144,20 +144,20 @@
       "counters": {
         "BlendSections": 1420,
         "Classifications": 195,
-        "CurveEvaluations": 138277,
+        "CurveEvaluations": 137480,
         "CurveSurfaceIntersections": 21,
         "Fits": 12,
         "IsolationParts": 4742,
         "LeafCopies": 26,
         "MarchingSteps": 2650,
-        "NewtonSolves": 17830,
-        "NewtonSteps": 18869,
+        "NewtonSolves": 17825,
+        "NewtonSteps": 18864,
         "NotConverged": 31,
-        "Projections": 12298,
+        "Projections": 12293,
         "QuadratureIntervals": 3172,
-        "RootSteps": 7790,
+        "RootSteps": 7787,
         "SubdivisionPairs": 11853,
-        "SurfaceEvaluations": 294460,
+        "SurfaceEvaluations": 294371,
         "SurfaceIntersections": 13
       }
     },
@@ -165,7 +165,7 @@
       "feature": "Chamfer 2",
       "counters": {
         "Classifications": 16,
-        "CurveEvaluations": 51958,
+        "CurveEvaluations": 51956,
         "LeafCopies": 27,
         "NewtonSolves": 6,
         "Projections": 45,
@@ -179,15 +179,15 @@
       "counters": {
         "BlendSections": 127,
         "Classifications": 18,
-        "CurveEvaluations": 61706,
+        "CurveEvaluations": 61648,
         "Fits": 7,
         "LeafCopies": 29,
         "NewtonSolves": 377,
         "NewtonSteps": 513,
-        "Projections": 456,
+        "Projections": 448,
         "QuadratureIntervals": 3338,
-        "RootSteps": 108,
-        "SurfaceEvaluations": 160636
+        "RootSteps": 98,
+        "SurfaceEvaluations": 160624
       }
     }
   ]
