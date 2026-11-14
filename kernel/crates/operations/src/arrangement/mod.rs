@@ -1,6 +1,7 @@
 //! The arrangement: participants, selections of faces of one world, meet each other. It finds all their incidences
-//! once and imprints them, every participant on its own. What is kept of the pieces, it does not decide: that is the
-//! selection of the operation on top of it, the boolean's classes and its table of operations.
+//! once, imprints them, every participant on its own, and joins the participants along the pieces that survive. What
+//! survives, it does not decide: that is the selection of the operation on top of it, which runs between stamping and
+//! joining (the boolean's classes and its table of operations).
 //!
 //! | Phase | What | Module |
 //! |---|---|---|
@@ -9,6 +10,7 @@
 //! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
 //! | 4 Groups | all points once into groups, with position and tolerance | `table` |
 //! | 5 Stamping | each participant on its own: vertices, split edges, cut edges, split faces | `stamp` |
+//! | 6 Joining | after the selection: counterparts joined, fans at vertices separated, slits removed | `join` |
 //!
 //! Every answer belongs to exactly one pair of objects of two participants, so the participants enter the phases only
 //! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings).
@@ -16,6 +18,7 @@
 //! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
 //! no operation.
 
+pub(crate) mod join;
 pub(crate) mod stamp;
 pub(crate) mod table;
 
@@ -204,6 +207,9 @@ pub(crate) enum ArrangementError {
     /// The edges stamped into the piece of this face form a net that closes no ring ([`crate::imprint::NoRing`]): they
     /// end inside it apart from each other and from its loops.
     NoRing(FaceId),
+    /// After joining, a vertex still has more than one fan of faces once separated: fans joined by a closed edge, one
+    /// shell pinched there. The edges at the vertices it was separated into.
+    NotManifold(Vec<EdgeId>),
 }
 
 /// Raises [`BugKind::Inconsistent`] from the arrangement or an operation on it: two of its answers about the `objects`

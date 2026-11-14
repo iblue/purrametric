@@ -9,7 +9,7 @@
 //! | 4 Groups | all points once into groups, with position and tolerance | `arrangement::table` |
 //! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `arrangement::stamp` |
 //! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
-//! | 7 Assembling | the pieces chosen by the operation, joined along the cut edges into shells, bodies | `assemble` |
+//! | 7 Assembling | the chosen pieces joined along the cut edges, shells, bodies | `assemble`, `arrangement::join` |
 //! | 8 Checking | `check_topology` | here |
 //!
 //! Four decisions shape the phases. **Low dimensions first**: an edge is cut once against the face of the other
@@ -138,6 +138,7 @@ impl From<ArrangementError> for BooleanError {
             ArrangementError::BelowMinimumSize(a, b) => BooleanError::BelowMinimumSize(a, b),
             ArrangementError::SeamedRing(edge) => BooleanError::SeamedRing(edge),
             ArrangementError::NoRing(face) => BooleanError::Unresolved(face),
+            ArrangementError::NotManifold(edges) => BooleanError::NotManifold(edges),
         }
     }
 }
