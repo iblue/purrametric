@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-14-152702: the part of bug report 2026-11-14-152120 with its round, a chamfer, a hole and a second loft, whose edge is rounded with r = 1 (Fillet 6). The march of the round started a search before the folds of the maps of both sections of the second loft, where their spans did not hold the parameter, and the window of the search aborted. The reporter expected it to build; it builds now."
+
+# Checked against the part without the round: the convex round removes 9.61 of 72707.34 and area (31857.56 before);
+# one shell of genus 4 before and after, with eight inner loops (V − E + F − R = 46 − 82 + 38 − 8 before and
+# 58 − 102 + 46 − 8 after, both 2 − 2 · 4). The counts and the exact values are only those the kernel computed.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 46
+edges = 102
+vertices = 58
+genus = 4
+volume = 72697.72841045664
+area = 31838.457778043
+centroid = [-0.04968150257666338, 1.3201593642999585, 31.284462101588396]

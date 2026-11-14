@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-14-152120: the loft of a circle on Top to a rounded slot 60 above it with an extrusion added (Extrude 2), rounded with r = 8 where both meet (Fillet 5). The march of the round started a search beyond the fold of the map of a section of the loft, where the span of that section did not hold its parameter, and the window of the search aborted. It builds now."
+
+# Checked against the part without the round: the edge is concave, and the round adds 2714.92 to 228217.50 and takes
+# area (25641.28 before). One shell of genus 0 before and after, so that V − E + F − R = 2 says two inner loops before
+# (24 − 36 + 16 − 2) and one after (32 − 52 + 23 − 1); which loop the round of r = 8 at the foot of the extrusion,
+# 4 high, takes away is not checked by hand. The counts and the exact values are only those the kernel computed.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 23
+edges = 52
+vertices = 32
+genus = 0
+volume = 230932.41861301064
+area = 24775.802581331023
+centroid = [-0.0009551905905708006, 0.4683655635440521, 26.9728688420191]

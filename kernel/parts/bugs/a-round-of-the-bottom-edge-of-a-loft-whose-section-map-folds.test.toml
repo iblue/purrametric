@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-14-151011: a loft from a circle on Top to a rounded slot 60 above it, rounded with r = 1 along its bottom edge (Fillet 1). The march of the round started a search beyond the fold of the map of a section of the loft, where the span of that section did not hold its parameter, and the window of the search aborted. It builds now."
+
+# Checked against the part without the round: one shell of genus 0 (V − E + F = 20 − 32 + 14 = 2); the convex round
+# removes 25.98 of 222145.16 and area (21674.81 before), about 0.10 per mm of the bottom edge of 258 mm, between the
+# 0.21 of a right angle and less where the side of the loft leans out. The counts and the exact values are only those
+# the kernel computed.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 222119.18327984263
+area = 21621.929559864868
+centroid = [-0.0009806390742952574, 0.4362317794195678, 25.631983686836378]
