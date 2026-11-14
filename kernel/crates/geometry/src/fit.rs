@@ -18,6 +18,9 @@
 //!
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
 //! within it moved by the winding, so that the least squares run over the control points of one period.
+//!
+//! A surface gets the tensor product of the same fit ([`NurbsSurface::fit`]): bicubic, with simple knots in both
+//! directions, refined until it meets [`FIT_ACCURACY`] on the grid of its places of measurement.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -28,8 +31,10 @@ use pm_numerics::{
     largest_exact,
 };
 
+use crate::eval::SurfaceEval;
 use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
+use crate::nurbs_surface::NurbsSurface;
 
 /// The degree of every fit by least squares the kernel builds itself, e.g. the curves in parameter planes. Cubic is the
 /// lowest degree with continuous curvature (C2) and cheap to evaluate. The cross sections of a blend surface are not
@@ -349,6 +354,22 @@ fn least_squares<P: FitPoint>(
             P::from_coordinates(&c)
         })
         .collect())
+}
+
+/// The point at `t` of the spline of a round of a fit with the free control points `solved`, laid as [`least_squares`]
+/// lays them: without building a [`Nurbs`], which would check its regularity, for a fit that only measures it.
+///
+/// # Preconditions
+/// `solved` holds the free points of `points`; `t` lies in the range of `knots`.
+///
+/// # Cost
+/// One evaluation of the basis, no allocation.
+fn spline_at<P: FitPoint>(knots: &KnotVector, points: &[Affine<P>], offset: isize, solved: &[P], t: f64) -> P {
+    let basis = knots.basis(t, 0);
+    (0..=knots.degree()).fold(P::ZERO, |sum, r| {
+        let point = &points[(basis.first() + r as isize + offset) as usize];
+        sum + point.value(solved) * basis.at(0, r)
+    })
 }
 
 /// The knots of a round of a fit with its control points as affine combinations of the free ones, the offset of the
@@ -715,6 +736,287 @@ impl Progress {
     }
 }
 
+/// The most patches (pairs of a span in u and a span in v) of a fit of a surface. Guards against endless refinement where
+/// a fit does not converge, and bounds its memory: the exact points of a round, about 4 · [`FIT_SAMPLES_PER_SPAN`]²
+/// per patch at 56 bytes with their key, stay below 256 MB. Sized by the largest smooth case: a face of a blend about a
+/// circular edge at the edge of the model space needs about half of [`FIT_MAX_SPANS`] spans along the edge (see there)
+/// and a few dozen across, the arc of its section; the limit leaves twice that as reserve.
+pub const FIT_MAX_PATCHES: usize = 1 << 16;
+
+/// The places of the samples along one direction of a round of a fit of a surface: [`FIT_SAMPLES_PER_SPAN`] per span
+/// from its start ([`within`]), and the end of the last span.
+///
+/// # Preconditions
+/// `spans` holds at least two places.
+fn sample_places(spans: &[Place]) -> Vec<Place> {
+    let mut places = Vec::with_capacity((spans.len() - 1) * FIT_SAMPLES_PER_SPAN + 1);
+    for w in spans.windows(2) {
+        places.extend((0..FIT_SAMPLES_PER_SPAN).map(|k| within(w[0], w[1], k, false)));
+    }
+    places.push(spans[spans.len() - 1]);
+    places
+}
+
+/// The knots and control points of one direction of a round of a fit of a surface, open or periodic without a winding
+/// (a closed surface returns to its points), as [`open_points`] and [`periodic_points`] lay them.
+///
+/// # Errors
+/// As for [`open_points`].
+fn laid_direction(ts: &[f64], closed: bool) -> Result<Option<Laid<Vec3>>, SolveError> {
+    if closed {
+        periodic_points(ts, Vec3::ZERO)
+    } else {
+        open_points(ts)
+    }
+}
+
+impl NurbsSurface {
+    /// The bicubic B-spline surface of a fit to `exact` over the rectangle of `u_breaks` × `v_breaks`, with clamped or
+    /// (per direction where `closed`) periodic knots: start knots at the breaks, refined until the surface deviates
+    /// from `exact` in space by at most [`FIT_ACCURACY`] at every place of measurement. With the largest deviation
+    /// measured. E.g. a procedural surface written to a file that has no form for it.
+    ///
+    /// The fit is the tensor product of the fit of curves ([`Nurbs::fit`]): on a grid of [`FIT_SAMPLES_PER_SPAN`]
+    /// places per span in each direction, the least squares of the whole grid separate into a fit of every row of
+    /// samples along u, then of every column of the control points found along v, each with the normal equations of
+    /// the curves. The deviation of a patch is measured at the places between the samples along u (at the samples in
+    /// v), along v, and between them in both directions. Where a patch misses the accuracy, its span is halved in the
+    /// direction that misses half of it: along u where the rows of the samples deviate from `exact` between their
+    /// places, along v where the columns deviate from the rows fitted between theirs. The fit deviates by at most the
+    /// sum of both (the basis functions in u sum to 1), so one of them misses half the accuracy, or both are halved.
+    /// Rejected: halving every bad patch in both directions, as the error along one direction does not fall when the
+    /// other is refined: a sphere fitted all the way around reached 1.05 · 10⁻⁶ mm with 64 × 64 spans and ended at the
+    /// limit of the patches with 78 × 424, since its last error lay along u; and choosing the direction by the
+    /// deviations of the surface between the places along u and along v, each of which carries the error of the other
+    /// direction at the places of the samples (a least-squares fit does not interpolate them).
+    ///
+    /// Decision: least squares with simple knots, as every fit of the kernel, so that the surface is C2 as every NURBS
+    /// of the kernel must be ([`KnotVector`]). Rejected: the bicubic Hermite patches from the values and derivatives
+    /// at the corners, which are local and need no solve, but join only C1 with double knots, which a NURBS of the
+    /// kernel cannot have; and one patch per region with its certificate ([`crate::Approximation`]), whose patches do
+    /// not join at all.
+    ///
+    /// # Parameters
+    /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of
+    ///   the fit in u, one period if u is closed.
+    /// - `v_breaks`: the same in v.
+    /// - `closed`: per direction (u, v), whether the range is one period of `exact`, which then repeats: exact(u +
+    ///   period, v) = exact(u, v) for a closed u.
+    /// - `exact`: the point of the surface fitted at (u, v); called once per place of a sample or a measurement.
+    ///
+    /// # Returns
+    /// The surface over the rectangle, with the parameters of `exact`, and the largest deviation measured.
+    ///
+    /// # Preconditions
+    /// The breaks of each direction ascend (at least two) and differ by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if more than [`FIT_MAX_SPANS`] spans in a direction or [`FIT_MAX_PATCHES`] patches
+    /// would be needed, if halving would bring two knots within the parameter resolution, or if more than
+    /// [`FIT_IRREGULAR_HALVINGS`] rounds in a row give a surface that is not regular, e.g. at a pole of `exact`, which
+    /// a net without a side of one point only comes close to; the error of `exact` where it fails;
+    /// [`SolveError::Singular`] if the least squares have no unique solution.
+    ///
+    /// # Cost
+    /// Per round `exact` at about 4 · [`FIT_SAMPLES_PER_SPAN`]² places per patch (each once over all rounds), one solve
+    /// of the normal equations along u per row of samples and one along v per column of control points, and the
+    /// surface at 3 · [`FIT_SAMPLES_PER_SPAN`]² places per patch.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{NurbsSurface, SurfaceEval};
+    /// use pm_numerics::{FIT_ACCURACY, Vec3, cos, sin};
+    ///
+    /// // A saddle with a wave across it: no polynomial, fitted to the accuracy.
+    /// let saddle = |u: f64, v: f64| Ok(Vec3::new(u, v, u * u - v * v + 0.1 * sin(3.0 * u) * cos(2.0 * v)));
+    /// let (fitted, error) =
+    ///     NurbsSurface::fit(vec![-1.0, 0.0, 1.0], vec![-1.0, 1.0], [false; 2], saddle).expect("a smooth surface");
+    /// assert!(error <= FIT_ACCURACY);
+    /// let exact = saddle(0.3, -0.7).expect("everywhere");
+    /// assert!(fitted.eval(0.3, -0.7).dist(exact) < 2.0 * FIT_ACCURACY);
+    /// ```
+    pub fn fit(
+        u_breaks: Vec<f64>,
+        v_breaks: Vec<f64>,
+        closed: [bool; 2],
+        exact: impl Fn(f64, f64) -> Result<Vec3, SolveError>,
+    ) -> Result<(NurbsSurface, f64), SolveError> {
+        for breaks in [&u_breaks, &v_breaks] {
+            assert!(
+                breaks.len() >= 2
+                    && breaks.windows(2).all(|w| {
+                        compare_exact(w[0], w[1], "breaks as given, checked as the precondition") == Ordering::Less
+                    }),
+                "a fit needs ascending breaks, got {breaks:?}"
+            );
+        }
+        pm_trace::Trace::count(pm_trace::Counter::Fits, 1);
+        // The exact points by their places in both directions, computed once over all rounds.
+        let mut known: BTreeMap<[(usize, u64); 2], Vec3> = BTreeMap::new();
+        let mut point = |u: Place, v: Place| -> Result<Vec3, SolveError> {
+            let key = [(u.interval, u.fraction.to_bits()), (v.interval, v.fraction.to_bits())];
+            if let Some(&x) = known.get(&key) {
+                return Ok(x);
+            }
+            let x = exact(u.t(&u_breaks), v.t(&v_breaks))?;
+            known.insert(key, x);
+            Ok(x)
+        };
+        let start = |breaks: &[f64]| -> Vec<Place> { (0..breaks.len()).map(Place::start).collect() };
+        let (mut us, mut vs) = (start(&u_breaks), start(&v_breaks));
+        let mut irregular = 0;
+        loop {
+            let (nu, nv) = (us.len() - 1, vs.len() - 1);
+            if nu > FIT_MAX_SPANS || nv > FIT_MAX_SPANS || nu * nv > FIT_MAX_PATCHES {
+                return Err(SolveError::NotConverged);
+            }
+            let tu: Vec<f64> = us.iter().map(|p| p.t(&u_breaks)).collect();
+            let tv: Vec<f64> = vs.iter().map(|p| p.t(&v_breaks)).collect();
+            let (Some(along_u), Some(along_v)) = (laid_direction(&tu, closed[0])?, laid_direction(&tv, closed[1])?)
+            else {
+                // A periodic direction with fewer intervals than its control points need: more of them, in both.
+                us = Place::halved(&us, |_| true);
+                vs = Place::halved(&vs, |_| true);
+                continue;
+            };
+            let (u_knots, u_points, u_offset, u_free) = along_u;
+            let (v_knots, v_points, v_offset, v_free) = along_v;
+            let (u_samples, v_samples) = (sample_places(&us), sample_places(&vs));
+            let v_between: Vec<Place> = vs
+                .windows(2)
+                .flat_map(|w| (0..FIT_SAMPLES_PER_SPAN).map(move |l| within(w[0], w[1], l, true)))
+                .collect();
+            // Every row fitted along u: at the samples in v, for the columns, and between them, for the deviation of
+            // the columns.
+            let mut row_at = |v: Place| -> Result<Vec<Vec3>, SolveError> {
+                let samples = u_samples
+                    .iter()
+                    .map(|&u| Ok((u.t(&u_breaks), point(u, v)?)))
+                    .collect::<Result<Vec<_>, SolveError>>()?;
+                least_squares(&u_knots, &u_points, u_offset, u_free, &samples)
+            };
+            let rows = v_samples.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
+            let rows_between = v_between.iter().map(|&v| row_at(v)).collect::<Result<Vec<_>, _>>()?;
+            // Every column of the control points of the rows fitted along v.
+            let ts: Vec<f64> = v_samples.iter().map(|v| v.t(&v_breaks)).collect();
+            let mut columns = Vec::with_capacity(u_free);
+            for i in 0..u_free {
+                let samples: Vec<(f64, Vec3)> = ts.iter().zip(&rows).map(|(&t, row)| (t, row[i])).collect();
+                columns.push(least_squares(&v_knots, &v_points, v_offset, v_free, &samples)?);
+            }
+            // How far each direction alone misses: per span in u the rows between their places, per span in v the
+            // columns against the rows fitted between their places. The fit deviates from `exact` by at most the sum
+            // of both, as the basis functions in u sum to 1 and are not negative.
+            let mut along_u = vec![0.0; nu];
+            for (i, w) in us.windows(2).enumerate() {
+                for k in 0..FIT_SAMPLES_PER_SPAN {
+                    let u = within(w[0], w[1], k, true);
+                    let t = u.t(&u_breaks);
+                    for (&v, row) in v_samples.iter().zip(&rows).chain(v_between.iter().zip(&rows_between)) {
+                        along_u[i] = larger_exact(
+                            along_u[i],
+                            spline_at(&u_knots, &u_points, u_offset, row, t).dist(point(u, v)?),
+                            "deviations of the rows in one span, the largest of which is its error; a tie changes \
+                             nothing",
+                        );
+                    }
+                }
+            }
+            let mut along_v = vec![0.0; nv];
+            for (index, (&v, row)) in v_between.iter().zip(&rows_between).enumerate() {
+                let (j, t) = (index / FIT_SAMPLES_PER_SPAN, v.t(&v_breaks));
+                for (column, &exact) in columns.iter().zip(row) {
+                    along_v[j] = larger_exact(
+                        along_v[j],
+                        spline_at(&v_knots, &v_points, v_offset, column, t).dist(exact),
+                        "deviations of the columns in one span, the largest of which is its error; a tie changes \
+                         nothing",
+                    );
+                }
+            }
+            let points = columns.into_iter().flatten().collect();
+            let surface = match NurbsSurface::new(u_knots, v_knots, points, Vec::new()) {
+                Ok(surface) => surface,
+                // As for a curve: a net too coarse for a steep stretch, no verdict yet ([`FIT_IRREGULAR_HALVINGS`]).
+                Err(NurbsError::Singular(_)) if irregular < FIT_IRREGULAR_HALVINGS => {
+                    irregular += 1;
+                    us = Place::halved(&us, |_| true);
+                    vs = Place::halved(&vs, |_| true);
+                    continue;
+                }
+                Err(other) => return Err(refinement_failed(other)),
+            };
+            irregular = 0;
+            // As for a curve: the deviation against the accuracy of the fit is the decision.
+            let meets = |e: f64| {
+                compare_exact(
+                    e,
+                    FIT_ACCURACY,
+                    "a deviation against the accuracy of the fit, which is the decision: a deviation at it meets it",
+                ) != Ordering::Greater
+            };
+            let (mut split_u, mut split_v) = (vec![false; nu], vec![false; nv]);
+            let mut error: f64 = 0.0;
+            for (i, uw) in us.windows(2).enumerate() {
+                for (j, vw) in vs.windows(2).enumerate() {
+                    let mut deviation = |between_u: bool, between_v: bool| -> Result<f64, SolveError> {
+                        let mut worst: f64 = 0.0;
+                        for k in 0..FIT_SAMPLES_PER_SPAN {
+                            let u = within(uw[0], uw[1], k, between_u);
+                            for l in 0..FIT_SAMPLES_PER_SPAN {
+                                let v = within(vw[0], vw[1], l, between_v);
+                                worst = larger_exact(
+                                    worst,
+                                    surface.eval(u.t(&u_breaks), v.t(&v_breaks)).dist(point(u, v)?),
+                                    "deviations of one patch, the largest of which is its error; a tie changes nothing",
+                                );
+                            }
+                        }
+                        Ok(worst)
+                    };
+                    let patch = largest_exact(
+                        [deviation(true, false)?, deviation(false, true)?, deviation(true, true)?],
+                        0.0,
+                        "deviations of one patch, the largest of which is its error; a tie changes nothing",
+                    );
+                    error = larger_exact(
+                        error,
+                        patch,
+                        "errors of the patches of one fit, the largest of which is its error; a tie changes nothing",
+                    );
+                    if !meets(patch) {
+                        // The error of the patch is at most the sum of the errors along u and along v: at least one of
+                        // them misses half the accuracy, unless both lie just below it.
+                        let misses = |e: f64| {
+                            compare_exact(
+                                e,
+                                FIT_ACCURACY / 2.0,
+                                "the error along one direction against half the accuracy of the fit, which decides \
+                                 the direction refined: at it the direction is refined",
+                            ) != Ordering::Less
+                        };
+                        let (u_misses, v_misses) = (misses(along_u[i]), misses(along_v[j]));
+                        split_u[i] |= u_misses || !v_misses;
+                        split_v[j] |= v_misses || !u_misses;
+                    }
+                }
+            }
+            if meets(error) {
+                return Ok((surface, error));
+            }
+            let (mut i, mut j) = (0, 0);
+            us = Place::halved(&us, |_| {
+                i += 1;
+                split_u[i - 1]
+            });
+            vs = Place::halved(&vs, |_| {
+                j += 1;
+                split_v[j - 1]
+            });
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_1_SQRT_2, TAU};
@@ -954,5 +1256,85 @@ mod tests {
             }
         };
         assert!(Nurbs::fit(breaks(2, 2.0), failing, distance).is_err());
+    }
+
+    /// A tube about z whose radius waves along its height and around: closed in u over 2π.
+    fn wavy_tube(u: f64, v: f64) -> Vec3 {
+        let r = 4.0 + 0.5 * sin(v) + 0.3 * cos(3.0 * u);
+        Vec3::new(r * cos(u), r * sin(u), v)
+    }
+
+    #[test]
+    fn a_surface_is_fitted_within_the_true_accuracy_also_between_the_places() {
+        let (u0, u1, v0, v1) = (0.0, 2.0, -1.0, 2.0);
+        let (fitted, measured) = NurbsSurface::fit(breaks(2, u1), vec![v0, v1], [false; 2], |u, v| Ok(wavy_tube(u, v)))
+            .expect("a smooth surface");
+        assert!(measured <= FIT_ACCURACY, "{measured}");
+        assert!(!fitted.u_knots().is_periodic() && !fitted.v_knots().is_periodic());
+        let range = fitted.knot_range();
+        assert_eq!((range.min.x, range.max.x, range.min.y, range.max.y), (u0, u1, v0, v1));
+        for i in 0..=DENSE_PLACES {
+            for j in 0..=DENSE_PLACES {
+                let (u, v) = (
+                    u0 + (u1 - u0) * i as f64 / DENSE_PLACES as f64,
+                    v0 + (v1 - v0) * j as f64 / DENSE_PLACES as f64,
+                );
+                let deviation = fitted.eval(u, v).dist(wavy_tube(u, v));
+                assert!(deviation <= FIT_TRUE_ACCURACY, "{deviation} at ({u}, {v})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_closed_direction_is_fitted_periodic() {
+        let (fitted, measured) = NurbsSurface::fit(breaks(4, TAU), vec![0.0, 1.0], [true, false], |u, v| {
+            Ok(wavy_tube(u, v))
+        })
+        .expect("a smooth surface");
+        assert!(measured <= FIT_ACCURACY, "{measured}");
+        assert_eq!(fitted.u_knots().period(), Some(TAU));
+        assert!(!fitted.v_knots().is_periodic());
+        // Beyond the period the fit repeats, as the tube does.
+        for u in [-1.0, 0.0, 3.0, TAU, 7.5] {
+            assert!(
+                fitted.eval(u, 0.4).dist(wavy_tube(u, 0.4)) < 2.0 * FIT_ACCURACY,
+                "at {u}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bicubic_surface_is_its_own_fit() {
+        // The special case of a surface the fit can hold: a bicubic polynomial, reproduced at the first knots up to
+        // the rounding of the least squares.
+        let cubic = |u: f64, v: f64| Vec3::new(u, v, u * u * u - 2.0 * u * v * v + v * v * v - u);
+        let (fitted, measured) = NurbsSurface::fit(vec![0.0, 1.0], vec![0.0, 1.0], [false; 2], |u, v| Ok(cubic(u, v)))
+            .expect("a polynomial");
+        assert!(measured < 1e-12, "{measured}");
+        assert_eq!(fitted.u_knots().count(), FIT_DEGREE + 1, "no knot was added");
+        assert!(fitted.eval(0.37, 0.81).dist(cubic(0.37, 0.81)) < 1e-12);
+    }
+
+    #[test]
+    fn a_failing_exact_point_fails_the_fit_of_a_surface() {
+        let failing = |u: f64, v: f64| {
+            if u + v > 1.5 {
+                Err(SolveError::NotConverged)
+            } else {
+                Ok(Vec3::new(u, v, 0.0))
+            }
+        };
+        assert_eq!(
+            NurbsSurface::fit(breaks(2, 1.0), breaks(2, 1.0), [false; 2], failing).map(|(_, e)| e),
+            Err(SolveError::NotConverged)
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "a fit needs ascending breaks")]
+    fn a_surface_fit_over_breaks_that_fall_is_a_violated_precondition() {
+        let _ = NurbsSurface::fit(vec![1.0, 0.0], vec![0.0, 1.0], [false; 2], |u, v| {
+            Ok(Vec3::new(u, v, 0.0))
+        });
     }
 }

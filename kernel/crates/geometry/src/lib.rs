@@ -151,8 +151,8 @@ pub use eval::{
 };
 pub use extrusion::ExtrusionSurface;
 pub use fit::{
-    FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS, FIT_TRUE_ACCURACY,
-    FitPoint, Place, Progress,
+    FIT_DEGREE, FIT_IRREGULAR_HALVINGS, FIT_MAX_PATCHES, FIT_MAX_SPANS, FIT_SAMPLES_PER_SPAN, FIT_STALLED_HALVINGS,
+    FIT_TRUE_ACCURACY, FitPoint, Place, Progress,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};

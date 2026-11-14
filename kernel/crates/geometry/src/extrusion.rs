@@ -7,6 +7,7 @@
 
 use std::cmp::Ordering;
 use std::hash::Hasher;
+use std::sync::Arc;
 
 use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, UpperBound, Vec2, Vec3, compare_exact};
 
@@ -17,8 +18,10 @@ use crate::curve::Curve;
 use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis, SurfaceSide};
 use crate::eval::{CurveEval, DerivativeEnclosures, SurfaceEval, scale_grid};
+use crate::knots::KnotVector;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
+use crate::nurbs_surface::NurbsSurface;
 use crate::periodic::single_span;
 use crate::singularity::{Singularity, SingularityKind, across, canonical, lines_in, seams_in};
 use crate::surface::Surface;
@@ -112,6 +115,63 @@ impl ExtrusionSurface {
             }
         }
         Some(patch)
+    }
+
+    /// The extrusion between the heights `v0` and `v1` as a NURBS surface with the same parameters, exact, where the
+    /// profile is a NURBS curve without a winding: in u the knots, the control points and the weights of the profile
+    /// (periodic where it is), in v degree 1 between two rows, the control points moved by v0 · d and v1 · d. Over the
+    /// knots of the profile it is the extrusion, bit for bit up to the rounding of the sums; beyond them the extension
+    /// of the NURBS surface, not that of the profile. Empty for a profile of another type (a conic has no polynomial
+    /// form in its parameter, the angle), for one that winds, and where the surface is not regular.
+    ///
+    /// # Parameters
+    /// - `v0`: the lower height, the start of the knots in v.
+    /// - `v1`: the upper height.
+    ///
+    /// # Returns
+    /// The NURBS surface over the knots of the profile × [v0, v1], or nothing.
+    ///
+    /// # Preconditions
+    /// v0 < v1 by more than the parameter resolution, both finite.
+    ///
+    /// # Cost
+    /// The control points copied twice and the check of the regularity of [`NurbsSurface::new`].
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Curve, ExtrusionSurface, KnotVector, NurbsCurve, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("clamped"));
+    /// let points = vec![Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
+    /// let profile = NurbsCurve::new(knots, points, Vec::new()).expect("regular");
+    /// let s = ExtrusionSurface::new(Curve::Nurbs(Arc::new(profile)), Vec3::Z);
+    /// let nurbs = s.nurbs_between(-1.0, 3.0).expect("a NURBS profile");
+    /// assert!(nurbs.eval(0.3, 2.5).dist(s.eval(0.3, 2.5)) < 1e-15);
+    /// ```
+    pub fn nurbs_between(&self, v0: f64, v1: f64) -> Option<NurbsSurface> {
+        let Curve::Nurbs(profile) = &self.profile else {
+            return None;
+        };
+        let still = compare_exact(
+            profile.winding().length(),
+            0.0,
+            "the winding of a curve as stored: zero where it does not wind",
+        ) == Ordering::Equal;
+        if !still {
+            return None;
+        }
+        let linear = KnotVector::new(1, vec![v0, v0, v1, v1], false)
+            .unwrap_or_else(|e| panic!("heights v0 < v1 make a knot vector of degree 1, got {v0}, {v1}: {e:?}"));
+        let points = profile
+            .points()
+            .iter()
+            .flat_map(|&p| [p + self.direction * v0, p + self.direction * v1])
+            .collect();
+        let weights = profile.weights().iter().flat_map(|&w| [w, w]).collect();
+        NurbsSurface::new(Arc::clone(profile.knots()), Arc::new(linear), points, weights).ok()
     }
 
     /// The profile, shared.
@@ -389,6 +449,38 @@ mod tests {
         assert_eq!(
             cubic.derivative_enclosures(Box2::new(Vec2::new(0.4, 0.0), Vec2::new(0.6, 1.0))),
             None
+        );
+    }
+
+    #[test]
+    fn the_extrusion_of_a_nurbs_profile_is_a_nurbs_surface_and_of_a_conic_none() {
+        let profile = Arc::new(crate::approximation_tests::cubic_profile());
+        let direction = Vec3::new(0.0, 0.6, 0.8);
+        let cubic = ExtrusionSurface::new(Curve::Nurbs(Arc::clone(&profile)), direction);
+        let nurbs = cubic.nurbs_between(-1.5, 2.0).expect("a NURBS profile");
+        assert!(
+            Arc::ptr_eq(nurbs.u_knots(), profile.knots()),
+            "the knots of the profile"
+        );
+        let range = nurbs.knot_range();
+        let (u0, u1) = profile.knots().range();
+        assert_eq!(
+            (range.min.x, range.max.x, range.min.y, range.max.y),
+            (u0, u1, -1.5, 2.0)
+        );
+        for i in 0..=10 {
+            for v in [-1.5, 0.3, 2.0] {
+                let u = u0 + (u1 - u0) * f64::from(i) / 10.0;
+                assert!(nurbs.eval(u, v).dist(cubic.eval(u, v)) < 1e-14, "at ({u}, {v})");
+                assert!(
+                    nurbs.normal(u, v).dist(cubic.normal(u, v)) < 1e-12,
+                    "the normal at ({u}, {v})"
+                );
+            }
+        }
+        assert!(
+            extrusion().nurbs_between(-1.0, 1.0).is_none(),
+            "an ellipse has no such form"
         );
     }
 
