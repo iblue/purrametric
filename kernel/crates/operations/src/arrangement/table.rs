@@ -1087,6 +1087,7 @@ mod tests {
     use pm_topology::Direction;
 
     use super::*;
+    use crate::arrangement::tests::imprinted;
     use crate::boolean_tests::extruded;
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
@@ -1118,7 +1119,7 @@ mod tests {
         };
         let target = prism(1, Vec3::ZERO, 0.0, 3.6);
         let tool = prism(2, Vec3::new(0.0, 0.0005, 0.0), -1.7, 1.69996);
-        let participants = Participants::new(&world, world.faces_of_bodies(&[target, tool]));
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&[target, tool])));
         let table = Table::build(&world, &participants).expect("the short overlap can be parameterized");
         let arcs: Vec<_> = table
             .sections

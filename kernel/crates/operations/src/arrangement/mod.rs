@@ -1,6 +1,6 @@
 //! The arrangement: participants, selections of faces of one world, meet each other. It finds all their incidences
-//! once. What becomes of them, it does not decide: that is the selection of the operation on top of it, the boolean's
-//! classes and its table of operations.
+//! once and imprints them, every participant on its own. What is kept of the pieces, it does not decide: that is the
+//! selection of the operation on top of it, the boolean's classes and its table of operations.
 //!
 //! | Phase | What | Module |
 //! |---|---|---|
@@ -8,6 +8,7 @@
 //! | 2 Events | vertex–vertex to edge–face: points and sections of edges lying on another participant | `table` |
 //! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `table` |
 //! | 4 Groups | all points once into groups, with position and tolerance | `table` |
+//! | 5 Stamping | each participant on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //!
 //! Every answer belongs to exactly one pair of objects of two participants, so the participants enter the phases only
 //! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings).
@@ -15,6 +16,7 @@
 //! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
 //! no operation.
 
+pub(crate) mod stamp;
 pub(crate) mod table;
 
 use pm_errors::{Bug, BugKind};
@@ -28,6 +30,25 @@ use pm_trace::Module;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct ParticipantId(pub(crate) usize);
 
+/// What stamping (phase 5) does to a participant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Imprint {
+    /// Its edges are split and its faces imprinted with the cut curves and with the edges of others lying on them.
+    Faces,
+    /// Only its edges are split, where events lie on them; its faces stay as they are, and no edge is stamped into
+    /// them. For a participant whose faces the operation drops whatever they are: the solid tool of a sheet target in
+    /// a boolean.
+    EdgesOnly,
+}
+
+/// What the caller says of a participant; [`Participants::new`] adds its edges and vertices.
+#[derive(Clone, Debug)]
+pub(crate) struct ParticipantSpec {
+    /// Its faces, in any order.
+    pub(crate) faces: Vec<FaceId>,
+    pub(crate) imprint: Imprint,
+}
+
 /// A selection of faces of the world that takes part in an arrangement, with the edges and vertices of those faces.
 ///
 /// Invariant: `faces`, `edges` and `vertices` ascend without repetition, and `edges` and `vertices` are exactly those
@@ -37,6 +58,7 @@ pub(crate) struct Participant {
     pub(crate) faces: Vec<FaceId>,
     pub(crate) edges: Vec<EdgeId>,
     pub(crate) vertices: Vec<VertexId>,
+    pub(crate) imprint: Imprint,
 }
 
 /// The participants of one arrangement, indexed by [`ParticipantId`].
@@ -49,31 +71,35 @@ pub(crate) struct Participants {
 }
 
 impl Participants {
-    /// The participants made of the faces `faces`, one list per participant, in that order, each with the edges and
-    /// vertices of its faces.
+    /// The participants of `specs`, in that order, each with the edges and vertices of its faces.
     ///
     /// # Preconditions
-    /// At least two lists; every face is live; faces of different lists share no edge and no vertex (e.g. they belong
+    /// At least two specs; every face is live; faces of different specs share no edge and no vertex (e.g. they belong
     /// to different bodies). Asserted but for liveness.
     ///
     /// # Cost
     /// O(F log F) to sort the faces, edges and vertices of each participant, one pass over the edges and vertices of
     /// the faces, and one merge per two participants to assert that they are disjoint.
-    pub(crate) fn new(world: &World, faces: Vec<Vec<FaceId>>) -> Participants {
+    pub(crate) fn new(world: &World, specs: Vec<ParticipantSpec>) -> Participants {
         assert!(
-            faces.len() >= 2,
+            specs.len() >= 2,
             "an arrangement has at least two participants, got {}",
-            faces.len()
+            specs.len()
         );
-        let list: Vec<Participant> = faces
+        let list: Vec<Participant> = specs
             .into_iter()
-            .map(|mut faces| {
+            .map(|ParticipantSpec { mut faces, imprint }| {
                 faces.sort_unstable();
                 faces.dedup();
                 let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
                 edges.sort_unstable();
                 vertices.sort_unstable();
-                Participant { faces, edges, vertices }
+                Participant {
+                    faces,
+                    edges,
+                    vertices,
+                    imprint,
+                }
             })
             .collect();
         for (i, a) in list.iter().enumerate() {
@@ -171,6 +197,13 @@ pub(crate) enum ArrangementError {
     ToleranceExceeded(Vec3, f64),
     /// Two vertices of the same participant fall into one group: a detail below the minimum size.
     BelowMinimumSize(VertexId, VertexId),
+    /// A ring edge that another participant cuts has a curve that does not repeat over its range
+    /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
+    /// cannot run.
+    SeamedRing(EdgeId),
+    /// The edges stamped into the piece of this face form a net that closes no ring ([`crate::imprint::NoRing`]): they
+    /// end inside it apart from each other and from its loops.
+    NoRing(FaceId),
 }
 
 /// Raises [`BugKind::Inconsistent`] from the arrangement or an operation on it: two of its answers about the `objects`
@@ -198,12 +231,23 @@ mod tests {
     use super::*;
     use crate::boolean_tests::block;
 
+    /// The specs of participants of the faces `faces`, one list per participant, all imprinted.
+    pub(super) fn imprinted(faces: Vec<Vec<FaceId>>) -> Vec<ParticipantSpec> {
+        faces
+            .into_iter()
+            .map(|faces| ParticipantSpec {
+                faces,
+                imprint: Imprint::Faces,
+            })
+            .collect()
+    }
+
     /// Two blocks apart and the participants made of their faces.
     fn two_blocks() -> (World, [BodyId; 2], Participants) {
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         let b = block(&mut world, 2, Vec3::new(3.0, 0.0, 0.0), Vec3::new(4.0, 1.0, 1.0));
-        let participants = Participants::new(&world, world.faces_of_bodies(&[a, b]));
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&[a, b])));
         (world, [a, b], participants)
     }
 
@@ -244,7 +288,7 @@ mod tests {
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         let faces = world.faces_of_bodies(&[a]).remove(0);
-        Participants::new(&world, vec![faces.clone(), faces[..1].to_vec()]);
+        Participants::new(&world, imprinted(vec![faces.clone(), faces[..1].to_vec()]));
     }
 
     #[test]
@@ -253,7 +297,7 @@ mod tests {
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
         let faces = world.faces_of_bodies(&[a]).remove(0);
-        Participants::new(&world, vec![faces[..1].to_vec(), faces[1..].to_vec()]);
+        Participants::new(&world, imprinted(vec![faces[..1].to_vec(), faces[1..].to_vec()]));
     }
 
     #[test]
@@ -261,7 +305,7 @@ mod tests {
     fn a_single_participant_is_a_bug() {
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
-        Participants::new(&world, world.faces_of_bodies(&[a]));
+        Participants::new(&world, imprinted(world.faces_of_bodies(&[a])));
     }
 
     #[test]

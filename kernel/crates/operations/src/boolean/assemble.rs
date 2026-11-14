@@ -65,9 +65,9 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, Direction, EdgeId, FaceId, LaneId, LaneRef, ShellId, VertexId, World};
 
 use crate::arrangement::inconsistent;
+use crate::arrangement::stamp::{EdgePair, Stamped};
 use crate::arrangement::table::Table;
 use crate::boolean::regions::{Class, Classes};
-use crate::boolean::stamp::{EdgePair, Stamped};
 use crate::boolean::{BoolOp, BooleanError, Operands};
 use crate::imprint::align_loops;
 

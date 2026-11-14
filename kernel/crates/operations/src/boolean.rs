@@ -7,7 +7,7 @@
 //! | 2 Events | vertex–vertex to edge–face: points and sections of edges on the other operand | `arrangement::table` |
 //! | 3 Cut curves | face–face: pieces that end at events; faces lying on each other | `arrangement::table` |
 //! | 4 Groups | all points once into groups, with position and tolerance | `arrangement::table` |
-//! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `stamp` |
+//! | 5 Imprinting | each operand on its own: vertices, split edges, cut edges, split faces | `arrangement::stamp` |
 //! | 6 Classifying | every region inside, outside or on, locally at the cut edges | `regions` |
 //! | 7 Assembling | the pieces chosen by the operation, joined along the cut edges into shells, bodies | `assemble` |
 //! | 8 Checking | `check_topology` | here |
@@ -19,9 +19,10 @@
 //! group) fails the boolean instead of changing the operand. **Existing geometry stays where it is**: a group with a
 //! vertex keeps its point, and its tolerance grows.
 //!
-//! Phases 1 to 4 are the arrangement of the operands (module `arrangement`), which knows no operation: the faces of
-//! the target are its participant 0, those of the tools its participant 1, and its errors become those of the
-//! boolean with the same codes. The selection (phases 6 and 7 but the joining) is the boolean's.
+//! Phases 1 to 5 are the arrangement of the operands (module `arrangement`), which knows no operation: the faces of
+//! the target are its participant [`TARGET`], those of the tools its participant [`TOOL`], and its errors become those
+//! of the boolean with the same codes. Between the two halves of phase 5 the boolean checks that a sheet tool divides
+//! the target ([`loose_end`]). The selection (phases 6 and 7 but the joining) is the boolean's.
 //!
 //! All results of phases 1 to 4 lie in one table. The phases that the documentation runs in parallel per pair run one
 //! after the other here, in the fixed order of the pairs; the result is the same, and the parallel form joins when a
@@ -42,10 +43,8 @@
 
 mod assemble;
 mod regions;
-mod stamp;
 
 use regions::Classes;
-use stamp::Stamped;
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -63,8 +62,12 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Closedness, EdgeId, FaceId, VertexId, World};
 use pm_trace::Module;
 
+use crate::arrangement::stamp::{Stamped, Stamping};
 use crate::arrangement::table::Table;
-use crate::arrangement::{ArrangementError, CandidatePair, Participants, inconsistent};
+use crate::arrangement::{
+    ArrangementError, CandidatePair, Imprint, ParticipantId, ParticipantSpec, Participants, inconsistent,
+};
+use crate::imprint::ImprintEdge;
 
 /// The operation of a boolean.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,17 +136,26 @@ impl From<ArrangementError> for BooleanError {
             ArrangementError::IntersectionFailed(pair, e) => BooleanError::IntersectionFailed(pair, e),
             ArrangementError::ToleranceExceeded(p, tol) => BooleanError::ToleranceExceeded(p, tol),
             ArrangementError::BelowMinimumSize(a, b) => BooleanError::BelowMinimumSize(a, b),
+            ArrangementError::SeamedRing(edge) => BooleanError::SeamedRing(edge),
+            ArrangementError::NoRing(face) => BooleanError::Unresolved(face),
         }
     }
 }
 
+/// The participant of the arrangement of a step that holds the faces of the bodies of the target.
+pub(crate) const TARGET: ParticipantId = ParticipantId(0);
+
+/// The participant of the arrangement of a step that holds the faces of the tools.
+pub(crate) const TOOL: ParticipantId = ParticipantId(1);
+
 /// The operands of one step: the bodies of the target (the target itself, or what earlier tools left of it) and the
-/// tools of a batch ([`batches`]), and the participants of the arrangement made of their faces: 0 the target, 1
-/// the tools. The tools of a batch form one side, the tool side; a batch of several tools has no sheet.
+/// tools of a batch ([`batches`]), and the participants of the arrangement made of their faces, [`TARGET`] and
+/// [`TOOL`]. The tools of a batch form one side, the tool side; a batch of several tools has no sheet.
 ///
 /// Invariant: `bodies` holds the `targets` bodies of the target, then the tools; `origin` names for every face the
 /// index of its body in `bodies`; `participants` holds exactly the faces of the target and of the tools, in this
-/// order. Established by [`Operands::new`].
+/// order, all imprinted but the faces of a solid tool of a sheet target, which the boolean drops whatever they are.
+/// Established by [`Operands::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
     pub(crate) bodies: Vec<BodyId>,
@@ -163,7 +175,7 @@ impl Operands {
     fn new(world: &World, target: &[BodyId], tools: &[BodyId]) -> Operands {
         let bodies: Vec<BodyId> = target.iter().chain(tools).copied().collect();
         let mut origin = BTreeMap::new();
-        let mut faces: Vec<Vec<FaceId>> = vec![Vec::new(), Vec::new()];
+        let mut faces: [Vec<FaceId>; 2] = [Vec::new(), Vec::new()];
         for (i, of_body) in world.faces_of_bodies(&bodies).into_iter().enumerate() {
             let side = usize::from(i >= target.len());
             for f in of_body {
@@ -176,11 +188,23 @@ impl Operands {
             tools.len() == 1 || !tools.iter().any(|&t| sheet(t)),
             "a batch of several tools has no sheet, got {tools:?}"
         );
+        let sheets = [sheet(bodies[0]), sheet(tools[0])];
+        let [of_target, of_tools] = faces;
+        let specs = vec![
+            ParticipantSpec {
+                faces: of_target,
+                imprint: Imprint::Faces,
+            },
+            ParticipantSpec {
+                faces: of_tools,
+                imprint: if sheets[0] { Imprint::EdgesOnly } else { Imprint::Faces },
+            },
+        ];
         Operands {
-            sheets: [sheet(bodies[0]), sheet(tools[0])],
+            sheets,
             targets: target.len(),
             bodies,
-            participants: Participants::new(world, faces),
+            participants: Participants::new(world, specs),
             origin,
         }
     }
@@ -198,11 +222,6 @@ impl Operands {
     /// The side (0 the target, 1 the tool) of a face of the operands, empty for another face.
     pub(crate) fn side_of_face(&self, face: FaceId) -> Option<usize> {
         self.participants.of_face(face).map(|p| p.0)
-    }
-
-    /// The side of an edge of the operands.
-    pub(crate) fn side_of_edge(&self, edge: EdgeId) -> Option<usize> {
-        self.participants.of_edge(edge).map(|p| p.0)
     }
 }
 
@@ -377,7 +396,19 @@ fn step(
             Err(e) => return Err(e.into()),
         }
     };
-    let stamped = stamp::stamp(world, &operands, &table)?;
+    let stamping = Stamping::plan(world, &operands.participants, &table)?;
+    // A chain of cut edges that ends in a face of the target, against a sheet tool: the rim of the sheet crosses the
+    // target, so the sheet does not divide it. Against a solid the chains close, and a loose end is a bug of the
+    // imprinting.
+    if operands.sheets[TOOL.0]
+        && stamping
+            .imprints_of(TARGET)
+            .iter()
+            .any(|(&face, edges)| loose_end(world, face, edges))
+    {
+        return Err(BooleanError::NotDividing(operands.tools()[0]));
+    }
+    let stamped = stamping.imprint(world)?;
     let classes = regions::classify(world, &operands, &table, &stamped)?;
     let shared = tool_overlaps(world, &operands, &stamped, &classes, round.boxes);
     if let Some(at) = round.at {
@@ -523,6 +554,27 @@ fn tool_overlaps(world: &World, ops: &Operands, stamped: &Stamped, classes: &Cla
         overlaps[tool] = true;
     }
     overlaps
+}
+
+/// True if a chain of the cut edges `edges` planned for `face` ends in its interior: at a vertex with one of them
+/// that lies on no loop of the face.
+///
+/// # Cost
+/// O(lanes of the face + edges · log), allocating the vertices of the loops and a count per vertex.
+fn loose_end(world: &World, face: FaceId, edges: &[ImprintEdge]) -> bool {
+    let on_loop: BTreeSet<VertexId> = world
+        .face(face)
+        .lanes()
+        .flat_map(|l| l.edge().vertices().map(|v| v.id()).collect::<Vec<_>>())
+        .collect();
+    let mut count: BTreeMap<VertexId, usize> = BTreeMap::new();
+    for e in edges {
+        let edge = world.edge(e.edge);
+        for v in [edge.start(), edge.end()].into_iter().flatten() {
+            *count.entry(v.id()).or_default() += 1;
+        }
+    }
+    count.iter().any(|(v, &n)| n == 1 && !on_loop.contains(v))
 }
 
 /// True if an edge of the rim of the sheet `tool` (an edge with one lane) lies inside one of the solids `target`, at
