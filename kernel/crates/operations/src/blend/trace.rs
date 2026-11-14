@@ -79,7 +79,7 @@ use pm_topology::{
 use super::definition::Chain;
 use super::sheet::{
     AcrossTheData, CornerOn, Sheet, SheetCorner, SheetCurve, SheetCurveKind, SheetPiece, SheetUse, align_uses,
-    band_region, centre_side, inside, mitre_limit, reversed,
+    band_region, centre_side, inside, mitre_limit, reversed, tight_band_region,
 };
 use super::{
     BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendOptions, BlendUnsupported, ExtendTarget, beyond_on_a_support,
@@ -632,16 +632,31 @@ impl TracedPiece {
     /// its range ([`band_region`]); on a side whose contact point is a pole, or that ends at an apex, the line of that
     /// point on the blend instead.
     pub fn band(&self) -> Box2 {
-        let (a, b) = self.range;
-        let rim = |side: usize| match &self.contacts[side] {
+        let [left, right] = self.rims_on_blend();
+        band_region(&self.blended, [&left, &right], self.range)
+    }
+
+    /// The smallest range in the parameters of its surface that holds the band of the piece, without the margin of
+    /// [`TracedPiece::band`] ([`tight_band_region`]): every point inside the piece or on its rim lies in it.
+    ///
+    /// # Cost
+    /// That of [`TracedPiece::band`].
+    pub fn tight_band(&self) -> Box2 {
+        let [left, right] = self.rims_on_blend();
+        tight_band_region(&self.blended, [&left, &right], self.range)
+    }
+
+    /// The rims of the band along the edge on the surface of its blend, left and right: the contact curve of a side, or
+    /// the line of the place of its point where it has none (a pole, an apex).
+    fn rims_on_blend(&self) -> [PCurve; 2] {
+        [0, 1].map(|side| match &self.contacts[side] {
             Some(c) => c.on_blend.clone(),
             None => {
                 let v = self.point_place(side);
                 let origin = self.blended.on_surface(0.0, v);
                 PCurve::Line2(Line2::new(origin, self.blended.on_surface(1.0, v) - origin))
             }
-        };
-        band_region(&self.blended, [&rim(0), &rim(1)], (a, b))
+        })
     }
 
     /// The range of u over which the piece lies beside its blended edge, as far as it reaches: that of the edge, or
@@ -10553,7 +10568,7 @@ mod tests {
     use pm_geometry::{
         BlendSection, Curve, CurveEval, DomainLimit, Law, Line2, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
     };
-    use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
     use pm_topology::{BodyId, EdgeId, FaceId, VertexId, World};
 
     use super::{
@@ -10703,6 +10718,42 @@ mod tests {
         let (a, b) = piece.range;
         let (uv, x) = at(piece, (a + b) / 2.0, 0.0);
         assert_eq!(piece.locate(uv, x, TOL), PiecePlace::Inside);
+    }
+
+    #[test]
+    fn the_tight_band_holds_the_piece_and_is_the_band_without_its_margin() {
+        // The quarter cylinder of a straight edge: its contact curves are lines of constant place, so that the tight
+        // band ends at them across the blend and at the ends of the range along it; the band of a cut is the same
+        // range widened across the blend on both sides by the same margin.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let (tight, band) = (piece.tight_band(), piece.band());
+        let (left, right) = piece.blended.contact_places();
+        for k in 0..=8 {
+            let u = a + (b - a) * f64::from(k) / 8.0;
+            for v in [left, (left + right) / 2.0, right] {
+                let (uv, _) = at(piece, u, v);
+                assert!(tight.expanded(1e-12).contains(uv), "u = {u}, v = {v}");
+            }
+        }
+        let corners = |r: Box2| [r.min, r.max].map(|p| piece.blended.place_of(p, (a + b) / 2.0));
+        let [t0, t1] = corners(tight);
+        let [b0, b1] = corners(band);
+        let (tu, tv) = ((t0.x.min(t1.x), t0.x.max(t1.x)), (t0.y.min(t1.y), t0.y.max(t1.y)));
+        let (bu, bv) = ((b0.x.min(b1.x), b0.x.max(b1.x)), (b0.y.min(b1.y), b0.y.max(b1.y)));
+        assert!(
+            (tu.0 - a).abs() < 1e-12 && (tu.1 - b).abs() < 1e-12,
+            "{tu:?} against {:?}",
+            piece.range
+        );
+        assert!((tv.0 - left.min(right)).abs() < 1e-12 && (tv.1 - left.max(right)).abs() < 1e-12);
+        assert!(
+            (bu.0 - tu.0).abs() < 1e-12 && (bu.1 - tu.1).abs() < 1e-12,
+            "the margin lies across the blend only"
+        );
+        let margins = (tv.0 - bv.0, bv.1 - tv.1);
+        assert!(margins.0 > 0.0 && (margins.0 - margins.1).abs() < 1e-12, "{margins:?}");
     }
 
     #[test]

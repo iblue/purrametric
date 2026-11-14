@@ -367,12 +367,30 @@ const BAND_MARGIN: f64 = 0.5;
 /// band go anyway, and beyond its contact curves two blends of the same radius on a common support touch again where
 /// their spines cross (on the opposite side of the tubes of a mitre), points whose search would cost pairs of the
 /// subdivision for nothing.
-pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (f64, f64)) -> Box2 {
+pub(super) fn band_region(blended: &Blended, on_blend: [&PCurve; 2], range: (f64, f64)) -> Box2 {
+    region_across(blended, on_blend, range, BAND_MARGIN)
+}
+
+/// The range in the parameters of the surface of `blended` that holds its band between the contact curves `on_blend`
+/// (left and right, on the blend) over [u0, u1], without a margin: [`band_region`] with none. Every point of the band
+/// lies in it, so every cut of the band inside it does too.
+pub(super) fn tight_band_region(blended: &Blended, on_blend: [&PCurve; 2], range: (f64, f64)) -> Box2 {
+    region_across(blended, on_blend, range, 0.0)
+}
+
+/// The range of [`band_region`] with the margin `margin` times the width of the band in the place v on both sides.
+///
+/// # Preconditions
+/// `margin` ≥ 0.
+///
+/// # Cost
+/// Two boxes of curves in the parameter plane and the places of their corners on the blend.
+fn region_across(blended: &Blended, on_blend: [&PCurve; 2], (u0, u1): (f64, f64), margin: f64) -> Box2 {
     let rims = on_blend[0]
         .bounding_box(u0, u1)
         .union(&on_blend[1].bounding_box(u0, u1));
     let (v0, v1) = blended.places_across(rims, (u0 + u1) / 2.0);
-    let margin = BAND_MARGIN * (v1 - v0);
+    let margin = margin * (v1 - v0);
     let (v0, v1) = (v0 - margin, v1 + margin);
     blended.surface_region((u0, u1), (v0, v1))
 }
