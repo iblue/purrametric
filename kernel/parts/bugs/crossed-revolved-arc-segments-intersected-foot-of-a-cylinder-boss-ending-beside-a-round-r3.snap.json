@@ -144,20 +144,20 @@
       "counters": {
         "BlendSections": 516,
         "Classifications": 47,
-        "CurveEvaluations": 30747,
+        "CurveEvaluations": 30658,
         "CurveSurfaceIntersections": 52,
         "Fits": 30,
         "IsolationParts": 567,
         "LeafCopies": 36,
-        "MarchingSteps": 242,
-        "NewtonSolves": 1658,
-        "NewtonSteps": 1669,
-        "NotConverged": 4,
+        "MarchingSteps": 164,
+        "NewtonSolves": 1484,
+        "NewtonSteps": 1484,
+        "NotConverged": 5,
         "Projections": 1947,
         "QuadratureIntervals": 2792,
         "RootSteps": 822,
         "SubdivisionPairs": 946,
-        "SurfaceEvaluations": 60528,
+        "SurfaceEvaluations": 59296,
         "SurfaceIntersections": 9
       }
     }

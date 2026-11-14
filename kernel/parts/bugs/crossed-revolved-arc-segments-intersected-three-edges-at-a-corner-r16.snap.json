@@ -92,20 +92,20 @@
         "BandParts": 61,
         "BlendSections": 440,
         "Classifications": 118,
-        "CurveEvaluations": 48700,
+        "CurveEvaluations": 48511,
         "CurveSurfaceIntersections": 99,
         "Fits": 20,
         "IsolationParts": 5551,
         "LeafCopies": 37,
         "MarchingSteps": 1440,
         "NewtonSolves": 8339,
-        "NewtonSteps": 9306,
+        "NewtonSteps": 9308,
         "NotConverged": 8,
         "Projections": 5639,
         "QuadratureIntervals": 1443,
         "RootSteps": 19023,
         "SubdivisionPairs": 3036,
-        "SurfaceEvaluations": 80916,
+        "SurfaceEvaluations": 80910,
         "SurfaceIntersections": 9
       }
     }
