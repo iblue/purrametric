@@ -609,6 +609,10 @@ class ViewerImpl implements Viewer {
       planes: this.preparePlanes(),
       debug: this.prepareDebug(),
     });
+    // A pass fell back while its program is being compiled: the next frame draws it once it is ready.
+    if (this.renderer.pending) {
+      this.requestRender();
+    }
 
     // The camera may have moved under a pointer that rests: the face under it is found again for every frame.
     const selector = this.selector;

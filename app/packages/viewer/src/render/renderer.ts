@@ -1,20 +1,21 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
 // view's faces, its shaded faces, the base planes, its regions, the ghost of an unapplied change, the sides of its
-// triangles, its edges, the debug values, and the sketch curves on top. The faces of cosmetic threads, shaded and in the
-// ghost, show the relief of the thread (see the thread relief of the shaders). The display style decides about faces and edges: shaded with edges draws both,
-// shaded with edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a
-// wireframe no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
+// triangles, its edges, the debug values, and the sketch curves on top. The faces of cosmetic threads, shaded and in
+// the ghost, show the relief of the thread (see the thread relief of the shaders). The display style decides about
+// faces and edges: shaded with edges draws both, shaded with edges and triangles also the sides of the triangles under
+// the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and occlusion) and every edge
+// over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
-// curves are not. Lines
-// write no depth, so that their antialiased fringes hide nothing; the sketch curves, drawn last over a cleared depth
-// buffer, write their emphasis as depth instead, so that emphasized curves lie on top without sorting them on every
-// hover.
+// curves are not. Lines write no depth, so that their antialiased fringes hide nothing; the sketch curves, drawn last
+// over a cleared depth buffer, write their emphasis as depth instead, so that emphasized curves lie on top without
+// sorting them on every hover.
 //
-// The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. There
-// is one shading, the physically based one: its single shader variant compiles quickly, so a plainer shading for the
-// time it compiles is not needed.
+// The viewer draws its own background, so that it needs no stylesheet of the UI and its canvas can be opaque. The
+// programs are compiled in the background (see `ProgramCache`); a frame draws what is ready and falls back to plainer
+// passes for the rest: the background first, then the faces in a plain shading until the physically based one and the
+// studio light are ready, then the shadow and the occlusion as their programs come.
 import type { DisplayStyle, Vec3 } from '../api';
 import type { CameraPose, Viewport } from '../camera/camera';
 import { cameraBasis, pixelSize, viewMatrix, viewProjectionMatrix } from '../camera/camera';
@@ -25,8 +26,8 @@ import type { Mat4 } from '../math/mat4';
 import { rotationBlock } from '../math/mat4';
 import { AmbientOcclusion, OCCLUSION_MAX_PIXELS, OCCLUSION_SCENE_SHARE } from './ambient-occlusion';
 import { SPECULAR_LEVELS, StudioLight } from './environment';
-import { createProgram } from './gl/program';
-import type { Program } from './gl/program';
+import { ProgramCache } from './gl/program';
+import type { ProgramRequest } from './gl/program';
 import { bindTexture, drawFullscreen } from './gl/resources';
 import type { DebugBuffers } from './debug-buffers';
 import type { SegmentBuffer, SlotStateTexture, VertexBuffer } from './gpu-buffers';
@@ -70,6 +71,7 @@ import { LINE_FRAGMENT, LINE_VERTEX } from './shaders/line';
 import {
   GHOST_FRAGMENT,
   GHOST_VERTEX,
+  PLAIN_FRAGMENT,
   SHADOW_MAP_SIZE,
   SURFACE_FRAGMENT,
   SURFACE_VERTEX,
@@ -248,17 +250,33 @@ const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
 type GhostUniforms =
   'uViewProjection' | 'uView' | 'uColor' | 'uOpacityFacing' | 'uOpacityGrazing' | 'uSlotStates' | 'uThreads';
 
-/** The renderer: its programs and the resources shared by all frames. Invariant: all are valid until disposed. */
+type PlainUniforms = 'uViewProjection' | 'uSlotStates' | 'uBaseColor' | 'uTint' | 'uTintWeight' | 'uViewRotation';
+
+const PLAIN_UNIFORMS: readonly PlainUniforms[] = [
+  'uViewProjection',
+  'uSlotStates',
+  'uBaseColor',
+  'uTint',
+  'uTintWeight',
+  'uViewRotation',
+];
+
+/**
+ * The renderer: its programs and the resources shared by all frames. Invariant: all are valid until disposed; the
+ * programs are requested in the constructor and used once the cache found them linked.
+ */
 export class Renderer {
+  private readonly programs: ProgramCache;
   private readonly studio: StudioLight;
   private readonly occlusion: AmbientOcclusion;
   private readonly shadowMap: ShadowMap;
-  private readonly background: Program<'uTop' | 'uBottom' | 'uHeight'>;
-  private readonly surface: Program<SurfaceUniforms>;
-  private readonly translucent: Program<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
-  private readonly ghost: Program<GhostUniforms>;
-  private readonly flat: Program<'uViewProjection' | 'uSlotStates' | 'uColors'>;
-  private readonly line: Program<LineUniforms>;
+  private readonly background: ProgramRequest<'uTop' | 'uBottom' | 'uHeight'>;
+  private readonly surface: ProgramRequest<SurfaceUniforms>;
+  private readonly plain: ProgramRequest<PlainUniforms>;
+  private readonly translucent: ProgramRequest<'uViewProjection' | 'uView' | 'uColor' | 'uOpacity'>;
+  private readonly ghost: ProgramRequest<GhostUniforms>;
+  private readonly flat: ProgramRequest<'uViewProjection' | 'uSlotStates' | 'uColors'>;
+  private readonly line: ProgramRequest<LineUniforms>;
   /**
    * The edges' style; its widths are those of the display style (see `edgeWidths`) scaled for the model's size on
    * screen in every frame.
@@ -283,34 +301,49 @@ export class Renderer {
   private readonly tintWeights = new Float32Array(FACE_TINT_WEIGHT);
 
   /**
-   * Compiles the programs and prefilters the studio light.
+   * Requests the programs; none is compiled or asked for here.
    *
    * # Errors
-   * Throws `ViewerBug` if a shader does not compile or a target is incomplete.
+   * Throws `ViewerBug` if a target is incomplete.
    */
   constructor(private readonly gl: WebGL2RenderingContext) {
-    this.studio = StudioLight.create(gl);
-    this.occlusion = new AmbientOcclusion(gl);
-    this.shadowMap = new ShadowMap(gl);
-    this.background = createProgram(gl, FULLSCREEN_VERTEX, BACKGROUND_FRAGMENT, ['uTop', 'uBottom', 'uHeight']);
-    this.surface = createProgram(gl, SURFACE_VERTEX, SURFACE_FRAGMENT, SURFACE_UNIFORMS);
-    this.translucent = createProgram(gl, TRANSLUCENT_VERTEX, TRANSLUCENT_FRAGMENT, [
-      'uViewProjection',
-      'uView',
-      'uColor',
-      'uOpacity',
-    ]);
-    this.ghost = createProgram(gl, GHOST_VERTEX, GHOST_FRAGMENT, [
-      'uViewProjection',
-      'uView',
-      'uColor',
-      'uOpacityFacing',
-      'uOpacityGrazing',
-      'uSlotStates',
-      'uThreads',
-    ]);
-    this.flat = createProgram(gl, FLAT_VERTEX, FLAT_FRAGMENT, ['uViewProjection', 'uSlotStates', 'uColors']);
-    this.line = createProgram(gl, LINE_VERTEX, LINE_FRAGMENT, LINE_UNIFORMS);
+    const programs = new ProgramCache(gl);
+    this.programs = programs;
+    // The background first, then the faces' plain shading: the order in which the browser compiles them.
+    this.background = programs.request({
+      vertex: FULLSCREEN_VERTEX,
+      fragment: BACKGROUND_FRAGMENT,
+      uniforms: ['uTop', 'uBottom', 'uHeight'],
+    });
+    this.plain = programs.request({ vertex: SURFACE_VERTEX, fragment: PLAIN_FRAGMENT, uniforms: PLAIN_UNIFORMS });
+    this.line = programs.request({ vertex: LINE_VERTEX, fragment: LINE_FRAGMENT, uniforms: LINE_UNIFORMS });
+    this.flat = programs.request({
+      vertex: FLAT_VERTEX,
+      fragment: FLAT_FRAGMENT,
+      uniforms: ['uViewProjection', 'uSlotStates', 'uColors'],
+    });
+    this.translucent = programs.request({
+      vertex: TRANSLUCENT_VERTEX,
+      fragment: TRANSLUCENT_FRAGMENT,
+      uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacity'],
+    });
+    this.ghost = programs.request({
+      vertex: GHOST_VERTEX,
+      fragment: GHOST_FRAGMENT,
+      uniforms: ['uViewProjection', 'uView', 'uColor', 'uOpacityFacing', 'uOpacityGrazing', 'uSlotStates', 'uThreads'],
+    });
+    this.surface = programs.request({ vertex: SURFACE_VERTEX, fragment: SURFACE_FRAGMENT, uniforms: SURFACE_UNIFORMS });
+    this.studio = new StudioLight(gl, programs);
+    this.shadowMap = new ShadowMap(gl, programs);
+    this.occlusion = new AmbientOcclusion(gl, programs);
+  }
+
+  /**
+   * Whether a program the frames draw with is still being compiled: the frame just drawn fell back to a plainer pass,
+   * and another frame is needed once it is ready.
+   */
+  get pending(): boolean {
+    return this.programs.pending;
   }
 
   /**
@@ -324,17 +357,23 @@ export class Renderer {
    */
   draw(frame: FrameInput): void {
     const gl = this.gl;
+    this.programs.poll();
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, frame.width, frame.height);
     gl.depthMask(true);
+    // Until the background is compiled, the frame is cleared to the colour at its bottom.
+    gl.clearColor(...BACKGROUND_BOTTOM, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.disable(gl.BLEND);
     gl.disable(gl.DEPTH_TEST);
-    gl.useProgram(this.background.handle);
-    gl.uniform3fv(this.background.uniforms.uTop, BACKGROUND_TOP);
-    gl.uniform3fv(this.background.uniforms.uBottom, BACKGROUND_BOTTOM);
-    gl.uniform1f(this.background.uniforms.uHeight, frame.height);
-    drawFullscreen(gl);
+    const background = this.background.program;
+    if (background !== null) {
+      gl.useProgram(background.handle);
+      gl.uniform3fv(background.uniforms.uTop, BACKGROUND_TOP);
+      gl.uniform3fv(background.uniforms.uBottom, BACKGROUND_BOTTOM);
+      gl.uniform1f(background.uniforms.uHeight, frame.height);
+      drawFullscreen(gl);
+    }
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
 
@@ -428,7 +467,12 @@ export class Renderer {
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
     this.drawDepth(ghost.faces, view, lines);
-    const g = this.ghost;
+    const g = this.ghost.program;
+    if (g === null) {
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      this.restoreModelDepth(modelFaces, view, lines);
+      return;
+    }
     gl.useProgram(g.handle);
     gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(g.uniforms.uView, false, view);
@@ -444,6 +488,18 @@ export class Renderer {
     this.drawLines(ghost.edges, ghost.states, this.ghostEdgeStyle, lines, 'scene');
     gl.depthMask(true);
     gl.clear(gl.DEPTH_BUFFER_BIT);
+    this.restoreModelDepth(modelFaces, view, lines);
+  }
+
+  /**
+   * Writes the depth of the model's faces (none in a wireframe) into a cleared depth buffer, pushed back as when they
+   * were shaded, and turns depth writes off again.
+   *
+   * # Preconditions
+   * Depth writes are on.
+   */
+  private restoreModelDepth(modelFaces: VertexBuffer | null, view: Mat4, lines: LineFrame): void {
+    const gl = this.gl;
     if (modelFaces !== null) {
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
@@ -453,10 +509,13 @@ export class Renderer {
     gl.depthMask(false);
   }
 
-  /** Writes only the depth of triangles (corner records). */
+  /** Writes only the depth of triangles (corner records); nothing while the program is being compiled. */
   private drawDepth(faces: VertexBuffer, view: Mat4, lines: LineFrame): void {
     const gl = this.gl;
-    const t = this.translucent;
+    const t = this.translucent.program;
+    if (t === null) {
+      return;
+    }
     gl.useProgram(t.handle);
     gl.uniformMatrix4fv(t.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(t.uniforms.uView, false, view);
@@ -497,7 +556,12 @@ export class Renderer {
       drawFaces,
     );
 
-    const s = this.surface;
+    const studio = this.studio.textures();
+    const s = this.surface.program;
+    if (studio === null || s === null) {
+      this.drawPlain(buffers, viewProjection, view);
+      return;
+    }
     const u = s.uniforms;
     gl.useProgram(s.handle);
     gl.uniformMatrix4fv(u.uViewProjection, false, viewProjection);
@@ -521,11 +585,11 @@ export class Renderer {
     gl.uniform1f(u.uExposure, EXPOSURE);
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
-    bindTexture(gl, UNIT_SPECULAR, gl.TEXTURE_CUBE_MAP, this.studio.specular);
+    bindTexture(gl, UNIT_SPECULAR, gl.TEXTURE_CUBE_MAP, studio.specular);
     gl.uniform1i(u.uSpecular, UNIT_SPECULAR);
-    bindTexture(gl, UNIT_IRRADIANCE, gl.TEXTURE_CUBE_MAP, this.studio.irradiance);
+    bindTexture(gl, UNIT_IRRADIANCE, gl.TEXTURE_CUBE_MAP, studio.irradiance);
     gl.uniform1i(u.uIrradiance, UNIT_IRRADIANCE);
-    bindTexture(gl, UNIT_REFLECTANCE_TABLE, gl.TEXTURE_2D, this.studio.reflectanceTable);
+    bindTexture(gl, UNIT_REFLECTANCE_TABLE, gl.TEXTURE_2D, studio.reflectanceTable);
     gl.uniform1i(u.uReflectanceTable, UNIT_REFLECTANCE_TABLE);
     bindTexture(gl, UNIT_SHADOW, gl.TEXTURE_2D, this.shadowMap.texture);
     gl.uniform1i(u.uShadow, UNIT_SHADOW);
@@ -547,6 +611,32 @@ export class Renderer {
     ]);
   }
 
+  /**
+   * The faces of the active view in the plain shading, while the physically based one or the studio light is not
+   * ready; nothing while the plain one is being compiled either.
+   */
+  private drawPlain(buffers: ViewBuffers, viewProjection: Mat4, view: Mat4): void {
+    const p = this.plain.program;
+    if (p === null) {
+      return;
+    }
+    const gl = this.gl;
+    const u = p.uniforms;
+    gl.useProgram(p.handle);
+    gl.uniformMatrix4fv(u.uViewProjection, false, viewProjection);
+    gl.uniformMatrix3fv(u.uViewRotation, false, rotationBlock(view));
+    gl.uniform3fv(u.uBaseColor, this.baseColors);
+    gl.uniform3fv(u.uTint, this.tints);
+    gl.uniform1fv(u.uTintWeight, this.tintWeights);
+    bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, buffers.states.texture);
+    gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
+    buffers.faces.draw(gl.TRIANGLES);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    this.unbindTextures([[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
+  }
+
   /** Flat-coloured triangles, coloured by their slots' emphasis from `colors`. */
   private drawFlat(
     buffer: VertexBuffer,
@@ -558,7 +648,10 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
-    const f = this.flat;
+    const f = this.flat.program;
+    if (f === null) {
+      return;
+    }
     gl.useProgram(f.handle);
     gl.uniformMatrix4fv(f.uniforms.uViewProjection, false, viewProjection);
     gl.uniform4fv(f.uniforms.uColors, colors);
@@ -584,7 +677,10 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
-    const l = this.line;
+    const l = this.line.program;
+    if (l === null) {
+      return;
+    }
     gl.useProgram(l.handle);
     gl.uniformMatrix4fv(l.uniforms.uViewProjection, false, frame.viewProjection);
     gl.uniform4fv(l.uniforms.uColors, style.colors);
@@ -642,7 +738,10 @@ export class Renderer {
       return;
     }
     const gl = this.gl;
-    const g = this.translucent;
+    const g = this.translucent.program;
+    if (g === null) {
+      return;
+    }
     gl.useProgram(g.handle);
     gl.uniformMatrix4fv(g.uniforms.uViewProjection, false, lines.viewProjection);
     gl.uniformMatrix4fv(g.uniforms.uView, false, view);
@@ -676,8 +775,6 @@ export class Renderer {
     this.studio.dispose();
     this.occlusion.dispose();
     this.shadowMap.dispose();
-    for (const program of [this.background, this.surface, this.translucent, this.ghost, this.flat, this.line]) {
-      this.gl.deleteProgram(program.handle);
-    }
+    this.programs.dispose();
   }
 }

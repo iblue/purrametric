@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { near } from '../testing/matchers';
 import type { Vec3 } from '../api';
-import { cameraBasis, INITIAL_POSE } from '../camera/camera';
+import { cameraBasis, depthReach, INITIAL_POSE } from '../camera/camera';
 import { transformPoint } from '../testing/transform';
 import { dot, length, X_AXIS, Y_AXIS, Z_AXIS } from '../math/vec3';
 import { occlusionKernel } from './ambient-occlusion';
@@ -22,8 +22,18 @@ import {
   TRIANGLE_SIDE_COLOR,
   TRIANGLE_SIDE_WIDTH,
 } from './palette';
-import { drawsTriangleSides } from './renderer';
-import { OCCLUSION_SAMPLES } from './shaders/occlusion';
+import type { FrameInput } from './renderer';
+import { drawsTriangleSides, Renderer } from './renderer';
+import { BACKGROUND_FRAGMENT } from './shaders/flat';
+import { LINE_FRAGMENT } from './shaders/line';
+import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
+import { DEPTH_FRAGMENT, PLAIN_FRAGMENT, SURFACE_FRAGMENT } from './shaders/surface';
+import { ViewBuffers } from './view-buffers';
+import { EMPHASIS_NONE } from '../emphasis';
+import { assembleViewGeometry } from '../scene/view-geometry';
+import { ViewState } from '../scene/view-state';
+import { fakeGl } from '../testing/fake-gl';
+import { composedView, cube } from '../testing/fixtures';
 
 const PRECISION = 6;
 
@@ -164,5 +174,83 @@ describe('edgeWidthScale', () => {
   it('thins them no further than the smallest factor, also for a model of no size', () => {
     expect(edgeWidthScale(0.01 * HEIGHT, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
     expect(edgeWidthScale(0, HEIGHT)).toBe(EDGE_MIN_WIDTH_SCALE);
+  });
+});
+
+/** A frame of a cube, shaded with edges, on the given context. */
+function cubeFrame(gl: WebGL2RenderingContext): FrameInput {
+  const { body: solid, faces } = cube([0, 0, 0], [10, 10, 10]);
+  const view = new ViewState();
+  view.set(composedView({ bodies: [solid], faces }));
+  const geometry = assembleViewGeometry(view);
+  const buffers = new ViewBuffers(gl);
+  buffers.upload(geometry, () => EMPHASIS_NONE);
+  return {
+    pose: INITIAL_POSE,
+    viewport: { width: 200, height: 100 },
+    width: 400,
+    height: 200,
+    reach: depthReach(INITIAL_POSE, geometry.bounds),
+    style: 'shadedWithEdges',
+    active: { buffers, faceBounds: geometry.faceBounds },
+    ghost: null,
+    references: [],
+    planes: null,
+    debug: null,
+  };
+}
+
+/** Whether a fragment source is that of a program. */
+const isOf = (fragment: string) => (source: string) => source === fragment;
+
+describe('Renderer', () => {
+  it('asks for no status of a program in the first frame, and draws nothing but the cleared buffer then', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    fake.calls.length = 0;
+    renderer.draw(frame);
+    expect(fake.calls).not.toContain('getProgramParameter');
+    expect(fake.calls).not.toContain('getShaderParameter');
+    expect(fake.used).toEqual([]);
+    expect(renderer.pending).toBe(true);
+  });
+
+  it('draws the background and the plain faces while the physically based shading is being compiled', () => {
+    const ready = new Set([BACKGROUND_FRAGMENT, PLAIN_FRAGMENT, LINE_FRAGMENT]);
+    const fake = fakeGl({ parallel: true, complete: (fragment) => ready.has(fragment) });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    renderer.draw(frame);
+    renderer.draw(frame);
+    expect(fake.used.some(isOf(BACKGROUND_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(false);
+    expect(renderer.pending).toBe(true);
+  });
+
+  it('shades the faces physically once the shading and the studio light are ready, the shadow and occlusion too', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    renderer.draw(frame);
+    fake.used.length = 0;
+    renderer.draw(frame);
+    expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(PLAIN_FRAGMENT))).toBe(false);
+    expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(OCCLUSION_FRAGMENT))).toBe(true);
+    expect(renderer.pending).toBe(false);
+  });
+
+  it('shades physically without the shadow while the shadow pass is being compiled', () => {
+    const fake = fakeGl({ parallel: true, complete: (fragment) => fragment !== DEPTH_FRAGMENT });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    renderer.draw(frame);
+    renderer.draw(frame);
+    expect(fake.used.some(isOf(SURFACE_FRAGMENT))).toBe(true);
+    expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(false);
+    expect(renderer.pending).toBe(true);
   });
 });

@@ -2,8 +2,7 @@
 // hemisphere of samples around each point, a blur that keeps depth edges. The surface shader darkens the indirect light
 // with it, so that creases and inner corners read.
 import type { Mat4 } from '../math/mat4';
-import { createProgram } from './gl/program';
-import type { Program } from './gl/program';
+import type { ProgramCache, ProgramRequest } from './gl/program';
 import { bindTexture, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
 import { FULLSCREEN_VERTEX } from './shaders/common';
 import { BLUR_FRAGMENT, OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
@@ -91,35 +90,42 @@ interface Targets {
   readonly blurPass: WebGLFramebuffer;
 }
 
-/** The occlusion's programs and targets. Invariant: the targets match the last size rendered at. */
+/** The colour the blurred target is cleared to while the programs are being compiled: no occlusion anywhere. */
+const NO_OCCLUSION = [1, 1, 1, 1] as const;
+
+/**
+ * The occlusion's programs and targets. Invariant: the targets match the last size rendered at. While a program is
+ * being compiled, the result is no occlusion.
+ */
 export class AmbientOcclusion {
-  private readonly normalProgram: Program<'uViewProjection' | 'uView'>;
-  private readonly occlusionProgram: Program<
+  private readonly normalProgram: ProgramRequest<'uViewProjection' | 'uView'>;
+  private readonly occlusionProgram: ProgramRequest<
     'uNormals' | 'uDepth' | 'uSize' | 'uHalfWidth' | 'uHalfHeight' | 'uReach' | 'uRadius' | 'uKernel'
   >;
-  private readonly blurProgram: Program<'uOcclusion' | 'uDepth' | 'uSize' | 'uReach'>;
+  private readonly blurProgram: ProgramRequest<'uOcclusion' | 'uDepth' | 'uSize' | 'uReach'>;
   private readonly kernel = occlusionKernel();
   private targets: Targets | null = null;
 
-  /**
-   * Compiles the programs.
-   *
-   * # Errors
-   * Throws `ViewerBug` if a shader does not compile.
-   */
-  constructor(private readonly gl: WebGL2RenderingContext) {
-    this.normalProgram = createProgram(gl, NORMAL_VERTEX, NORMAL_FRAGMENT, ['uViewProjection', 'uView']);
-    this.occlusionProgram = createProgram(gl, FULLSCREEN_VERTEX, OCCLUSION_FRAGMENT, [
-      'uNormals',
-      'uDepth',
-      'uSize',
-      'uHalfWidth',
-      'uHalfHeight',
-      'uReach',
-      'uRadius',
-      'uKernel',
-    ]);
-    this.blurProgram = createProgram(gl, FULLSCREEN_VERTEX, BLUR_FRAGMENT, ['uOcclusion', 'uDepth', 'uSize', 'uReach']);
+  /** Requests the programs. */
+  constructor(
+    private readonly gl: WebGL2RenderingContext,
+    cache: ProgramCache,
+  ) {
+    this.normalProgram = cache.request({
+      vertex: NORMAL_VERTEX,
+      fragment: NORMAL_FRAGMENT,
+      uniforms: ['uViewProjection', 'uView'],
+    });
+    this.occlusionProgram = cache.request({
+      vertex: FULLSCREEN_VERTEX,
+      fragment: OCCLUSION_FRAGMENT,
+      uniforms: ['uNormals', 'uDepth', 'uSize', 'uHalfWidth', 'uHalfHeight', 'uReach', 'uRadius', 'uKernel'],
+    });
+    this.blurProgram = cache.request({
+      vertex: FULLSCREEN_VERTEX,
+      fragment: BLUR_FRAGMENT,
+      uniforms: ['uOcclusion', 'uDepth', 'uSize', 'uReach'],
+    });
   }
 
   /** The targets for a drawing buffer of the given size, made anew when the size changed. */
@@ -151,7 +157,8 @@ export class AmbientOcclusion {
 
   /**
    * Renders the occlusion of what `drawFaces` draws (with the vertex array it binds) as seen now, and returns the
-   * blurred result. Leaves the default framebuffer bound, depth test on (LEQUAL), viewport at the drawing buffer.
+   * blurred result; while a program is being compiled, the blurred target cleared to no occlusion. Leaves the default
+   * framebuffer bound, depth test on (LEQUAL), viewport at the drawing buffer.
    *
    * # Cost
    * One draw of the faces at a quarter of the pixels and two fullscreen passes there.
@@ -159,19 +166,31 @@ export class AmbientOcclusion {
   render(view: OcclusionView, drawFaces: () => void): WebGLTexture {
     const gl = this.gl;
     const t = this.ensureTargets(view.width, view.height);
+    const normalProgram = this.normalProgram.program;
+    const o = this.occlusionProgram.program;
+    const b = this.blurProgram.program;
+    if (normalProgram === null || o === null || b === null) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.blurPass);
+      gl.clearColor(...NO_OCCLUSION);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, view.width, view.height);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      return t.blurred;
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.normalPass);
     gl.viewport(0, 0, t.width, t.height);
     gl.clearColor(...CLEAR_NORMAL);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LESS);
-    gl.useProgram(this.normalProgram.handle);
-    gl.uniformMatrix4fv(this.normalProgram.uniforms.uViewProjection, false, view.viewProjection);
-    gl.uniformMatrix4fv(this.normalProgram.uniforms.uView, false, view.view);
+    gl.useProgram(normalProgram.handle);
+    gl.uniformMatrix4fv(normalProgram.uniforms.uViewProjection, false, view.viewProjection);
+    gl.uniformMatrix4fv(normalProgram.uniforms.uView, false, view.view);
     drawFaces();
     gl.disable(gl.DEPTH_TEST);
 
-    const o = this.occlusionProgram;
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.rawPass);
     gl.useProgram(o.handle);
     bindTexture(gl, 0, gl.TEXTURE_2D, t.normals);
@@ -186,7 +205,6 @@ export class AmbientOcclusion {
     gl.uniform3fv(o.uniforms.uKernel, this.kernel);
     drawFullscreen(gl);
 
-    const b = this.blurProgram;
     gl.bindFramebuffer(gl.FRAMEBUFFER, t.blurPass);
     gl.useProgram(b.handle);
     bindTexture(gl, 0, gl.TEXTURE_2D, t.raw);
@@ -222,11 +240,8 @@ export class AmbientOcclusion {
     this.targets = null;
   }
 
-  /** Releases programs and targets. */
+  /** Releases the targets; the programs are released with the cache. */
   dispose(): void {
     this.releaseTargets();
-    for (const program of [this.normalProgram, this.occlusionProgram, this.blurProgram]) {
-      this.gl.deleteProgram(program.handle);
-    }
   }
 }

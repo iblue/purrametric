@@ -1,8 +1,7 @@
-// The studio light, prefiltered once on the GPU when the viewer starts: the reflections by roughness, the diffuse
-// irradiance, and the table of the specular reflectance.
+// The studio light, prefiltered once on the GPU as soon as its programs are compiled: the reflections by roughness,
+// the diffuse irradiance, and the table of the specular reflectance.
 import { bindTexture, createCubeMap, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
-import type { Program } from './gl/program';
-import { createProgram } from './gl/program';
+import type { Program, ProgramCache, ProgramRequest } from './gl/program';
 import {
   ENVIRONMENT_VERTEX,
   IRRADIANCE_FRAGMENT,
@@ -43,45 +42,81 @@ const TABLE_SIZE = 128;
 /** The faces of a cube map. */
 const CUBE_FACES = 6;
 
-/** The studio light, prefiltered. Invariant: the textures are complete and stay until [`StudioLight.dispose`]. */
+/** The prefiltered studio light: the textures the shading of the faces reads. */
+export interface StudioTextures {
+  /** The reflections, roughness by mip level. */
+  readonly specular: WebGLTexture;
+  /** The cosine-weighted irradiance (as radiance). */
+  readonly irradiance: WebGLTexture;
+  /** Scale and bias of f0 by (NoV, roughness). */
+  readonly reflectanceTable: WebGLTexture;
+}
+
+type StudioUniforms = 'uFace' | 'uSize';
+type PrefilterUniforms = StudioUniforms | 'uSource' | 'uSourceSize' | 'uRoughness' | 'uSamples';
+type IrradianceUniforms = StudioUniforms | 'uSource' | 'uSourceSize';
+
+/**
+ * The studio light: its programs are requested when it is made, and it is prefiltered in the first frame in which they
+ * are all linked. Invariant: `textures` is none until then, and complete from then on until [`StudioLight.dispose`];
+ * the programs are released once it is prefiltered.
+ */
 export class StudioLight {
-  private constructor(
+  private readonly studio: ProgramRequest<StudioUniforms>;
+  private readonly prefilter: ProgramRequest<PrefilterUniforms>;
+  private readonly irradiance: ProgramRequest<IrradianceUniforms>;
+  private readonly table: ProgramRequest<'uSize'>;
+  private prefiltered: StudioTextures | null = null;
+
+  /** Requests the programs of the prefiltering. */
+  constructor(
     private readonly gl: WebGL2RenderingContext,
-    /** The reflections, roughness by mip level. */
-    readonly specular: WebGLTexture,
-    /** The cosine-weighted irradiance (as radiance). */
-    readonly irradiance: WebGLTexture,
-    /** Scale and bias of f0 by (NoV, roughness). */
-    readonly reflectanceTable: WebGLTexture,
-  ) {}
+    private readonly cache: ProgramCache,
+  ) {
+    this.studio = cache.request({
+      vertex: ENVIRONMENT_VERTEX,
+      fragment: STUDIO_FRAGMENT,
+      uniforms: ['uFace', 'uSize'],
+    });
+    this.prefilter = cache.request({
+      vertex: ENVIRONMENT_VERTEX,
+      fragment: PREFILTER_FRAGMENT,
+      uniforms: ['uFace', 'uSize', 'uSource', 'uSourceSize', 'uRoughness', 'uSamples'],
+    });
+    this.irradiance = cache.request({
+      vertex: ENVIRONMENT_VERTEX,
+      fragment: IRRADIANCE_FRAGMENT,
+      uniforms: ['uFace', 'uSize', 'uSource', 'uSourceSize'],
+    });
+    this.table = cache.request({
+      vertex: ENVIRONMENT_VERTEX,
+      fragment: REFLECTANCE_TABLE_FRAGMENT,
+      uniforms: ['uSize'],
+    });
+  }
 
   /**
-   * Renders and prefilters the studio.
+   * The prefiltered textures, prefiltered now if the programs were linked since; none while they are being compiled.
+   * Leaves the default framebuffer bound; the viewport, depth test, blending and culling are the frame's to set.
    *
    * # Errors
-   * Throws `ViewerBug` if a shader does not compile or a target is incomplete.
+   * Throws `ViewerBug` if a target is incomplete.
    *
    * # Cost
-   * Once, some ten million shader samples on the GPU; a few megabytes of textures.
+   * Once, some ten million shader samples on the GPU and a few megabytes of textures; afterwards nothing.
    */
-  static create(gl: WebGL2RenderingContext): StudioLight {
-    const studio = createProgram(gl, ENVIRONMENT_VERTEX, STUDIO_FRAGMENT, ['uFace', 'uSize']);
-    const prefilter = createProgram(gl, ENVIRONMENT_VERTEX, PREFILTER_FRAGMENT, [
-      'uFace',
-      'uSize',
-      'uSource',
-      'uSourceSize',
-      'uRoughness',
-      'uSamples',
-    ]);
-    const irradiance = createProgram(gl, ENVIRONMENT_VERTEX, IRRADIANCE_FRAGMENT, [
-      'uFace',
-      'uSize',
-      'uSource',
-      'uSourceSize',
-    ]);
-    const table = createProgram(gl, ENVIRONMENT_VERTEX, REFLECTANCE_TABLE_FRAGMENT, ['uSize']);
-
+  textures(): StudioTextures | null {
+    if (this.prefiltered !== null) {
+      return this.prefiltered;
+    }
+    const studio = this.studio.program;
+    const prefilter = this.prefilter.program;
+    const irradiance = this.irradiance.program;
+    const table = this.table.program;
+    if (studio === null || prefilter === null || irradiance === null || table === null) {
+      return null;
+    }
+    const gl = this.gl;
     const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.disable(gl.DEPTH_TEST);
@@ -91,7 +126,7 @@ export class StudioLight {
       texture: WebGLTexture,
       size: number,
       level: number,
-      program: Program<'uFace' | 'uSize'>,
+      program: Program<StudioUniforms>,
       setUniforms: () => void,
     ): void => {
       gl.useProgram(program.handle);
@@ -152,16 +187,21 @@ export class StudioLight {
     gl.deleteFramebuffer(framebuffer);
     gl.deleteFramebuffer(tableFramebuffer);
     gl.deleteTexture(source);
-    for (const program of [studio, prefilter, irradiance, table]) {
-      gl.deleteProgram(program.handle);
+    for (const request of [this.studio, this.prefilter, this.irradiance, this.table]) {
+      this.cache.release(request);
     }
-    return new StudioLight(gl, specular, irradianceMap, reflectanceTable);
+    this.prefiltered = { specular, irradiance: irradianceMap, reflectanceTable };
+    return this.prefiltered;
   }
 
   /** Releases the textures. */
   dispose(): void {
-    this.gl.deleteTexture(this.specular);
-    this.gl.deleteTexture(this.irradiance);
-    this.gl.deleteTexture(this.reflectanceTable);
+    const textures = this.prefiltered;
+    if (textures !== null) {
+      this.gl.deleteTexture(textures.specular);
+      this.gl.deleteTexture(textures.irradiance);
+      this.gl.deleteTexture(textures.reflectanceTable);
+    }
+    this.prefiltered = null;
   }
 }

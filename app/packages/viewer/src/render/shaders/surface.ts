@@ -235,6 +235,48 @@ void main() {
 }
 `;
 
+/**
+ * The fragment shader of the faces while the physically based shading is being compiled or the studio light is not
+ * prefiltered yet, on the vertices of `SURFACE_VERTEX`: the base colour of the face's material lit by two lights fixed
+ * to the view, as the translucent triangles are, and the tint of emphasis. Short, so that it is compiled first and the
+ * model shows at once.
+ */
+export const PLAIN_FRAGMENT = `${HEADER}
+${QUADRATIC_NORMAL}
+${OUTPUT}
+in vec3 vWorld;
+in vec3 vNormal;
+in vec3 vBarycentric;
+flat in vec3 vSide0;
+flat in vec3 vSide1;
+flat in vec3 vSide2;
+flat in uint vEmphasis;
+flat in uint vMaterial;
+flat in uint vThread;
+const int MATERIAL_COUNT = ${MATERIAL_COUNT};
+uniform vec3 uBaseColor[MATERIAL_COUNT];
+const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
+uniform vec3 uTint[EMPHASIS_LEVELS];
+uniform float uTintWeight[EMPHASIS_LEVELS];
+uniform mat3 uViewRotation;
+out vec4 outColor;
+// The light upper left in front, a weaker fill lower right, and the ambient light, as for translucent triangles.
+const vec3 MAIN_LIGHT = vec3(-0.35, 0.55, 0.75);
+const vec3 FILL_LIGHT = vec3(0.6, -0.2, 0.5);
+const float AMBIENT = 0.35;
+const float MAIN_STRENGTH = 0.55;
+const float FILL_STRENGTH = 0.2;
+void main() {
+  vec3 n = normalize(uViewRotation * quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  if (!gl_FrontFacing) n = -n;
+  float lit = AMBIENT + MAIN_STRENGTH * max(dot(n, normalize(MAIN_LIGHT)), 0.0)
+    + FILL_STRENGTH * max(dot(n, normalize(FILL_LIGHT)), 0.0);
+  vec3 encoded = encodeSrgb(uBaseColor[int(vMaterial)] * lit);
+  int e = int(vEmphasis);
+  outColor = vec4(mix(encoded, uTint[e], e == 0 ? 0.0 : uTintWeight[e]), 1.0);
+}
+`;
+
 /** The vertex shader of the depth-only passes (the shadow map): positions only. */
 export const DEPTH_VERTEX = `${HEADER}
 ${ATTRIBUTES}
