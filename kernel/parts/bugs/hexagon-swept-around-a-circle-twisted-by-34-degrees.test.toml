@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-07-002014: a hexagon on Right swept along a circle of radius 220.39 on Top with a twist of 34° (Sweep 1, not saved in the report, added by hand). The reporter waited 40 s and stopped it. It builds now in about 0.15 s. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 20
+edges = 44
+vertices = 24
+genus = 1
+volume = 5917242.979320379
+area = 444924.3123082503
+centroid = [0.32334565668983783, -220.53761105845948, 1.706756293178536]
+
+[budget.time_ms]
+"Sweep 1" = 190

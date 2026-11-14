@@ -1,0 +1,22 @@
+description = "Bug report 2026-11-04-223245: an extruded profile with a concave cylindrical face of radius 24 and a pocket into it; that face selected for a fillet of r = 49 (Fillet 1, not saved in the report, added by hand). The kernel did not end. A round of r = 49 of the convex edges of a hole of radius 24 breaks through, and the fillet now fails with Breakthrough, but takes 1.6 s for it (measured 2026-11-14 on a loaded machine). Target: a failure that is found before tracing the whole round."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[fails]
+feature = "Fillet 1"
+error = "Operation.Blend.Breakthrough"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 36
+vertices = 24
+genus = 0
+volume = 47891.766858781775
+area = 13855.850893032582
+centroid = [0.9407424608814283, -0.9407424608814061, 12.909550913489749]
+
+[budget.time_ms]
+"Fillet 1" = 2120

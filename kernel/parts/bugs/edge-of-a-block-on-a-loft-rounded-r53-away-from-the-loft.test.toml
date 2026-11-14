@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-09-144137: a profile of lines and an arc extruded onto a loft between two circles; an edge of its end rounded with r = 53 (Fillet 7), whose round does not reach the loft according to the reporter. It took 1400 ms when reported and takes about 170 ms now (measured 2026-11-14). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 21
+edges = 45
+vertices = 26
+genus = 0
+volume = 598406.6456194946
+area = 46264.59847556524
+centroid = [-16.54013138031436, -14.249391717802734, 58.3256686944355]
+
+[budget.time_ms]
+"Fillet 7" = 220

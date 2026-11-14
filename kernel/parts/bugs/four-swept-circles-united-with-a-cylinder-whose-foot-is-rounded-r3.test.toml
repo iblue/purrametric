@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-08-022133: four circles of radius 10.26 swept along a path of lines and arcs, united with a cylinder of radius 18.9; the joints rounded with r = 9, chamfered, and the edge of the start of the cylinder rounded with r = 3 (Fillet 4). The reporter found Fillet 4 slow; it takes about 40 ms now (measured 2026-11-14). The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 24
+edges = 32
+vertices = 10
+genus = 0
+volume = 231473.22022647166
+area = 30929.909254504873
+centroid = [-50.84929603146419, -22.02654402922413, 0.00000000019125297043961768]
+
+[budget.time_ms]
+"Fillet 4" = 50

@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-11-005536: a profile swept along a path of arcs and lines, rounded, cut, mirrored and united, rounded and chamfered again; a profile with an arc revolved a full turn and added (Revolve 1), then rounded. The revolve ran more than 25 s when reported; it builds now in less than 10 ms. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 85
+edges = 190
+vertices = 106
+genus = 2
+volume = 18983.129553734772
+area = 7684.288312920302
+centroid = [-0.6825271283218064, -0.3889473913725056, 12.453475771708888]
+
+[budget.time_ms]
+"Revolve 1" = 30

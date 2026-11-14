@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-07-200140: two lofts between polygons on Top and on two planes 50 and 100 above it, united (Boolean 1). The union failed for a reason the reporter could not see; it builds now. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Loft 3 · Body()"
+shells = 1
+faces = 14
+edges = 32
+vertices = 20
+genus = 0
+volume = 514717.78658210323
+area = 52780.14192762641
+centroid = [0.008913728346189835, 1.2910645688261515, 50.69739238717342]
+
+[budget.time_ms]
+"Boolean 1" = 40

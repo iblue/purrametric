@@ -1,0 +1,122 @@
+{
+  "test": "bugs/edge-of-a-loft-beside-its-chamfered-start-rounded-r11",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "338b460b29c9bca3",
+  "bodies": [
+    {
+      "name": "Loft 2 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 11,
+      "edges": 27,
+      "vertices": 18,
+      "genus": 0,
+      "volume": 427155.2183364663,
+      "area": 35534.72503399877,
+      "centroid": [
+        27.862869721772398,
+        -0.16296243823148923,
+        2.4322225266211395
+      ],
+      "min": [
+        -1.8474111129762605e-13,
+        -69.68524966493159,
+        -43.06657982881739
+      ],
+      "max": [
+        70.00000000039387,
+        69.68524969322144,
+        51.769017758639855
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 1, Sketch 2 / Line 7), Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Chamfer 1 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 2, Sketch 2 / Line 8), Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Chamfer 1 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Chamfer 1 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 4, Sketch 2 / Line 6), Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)))",
+        "Fillet 10 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Chamfer 1 · Blend(Edge(Loft 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1), Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)))))",
+        "Loft 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Loft 2 · Side(Sketch 1 / Line 1, Sketch 2 / Line 7)",
+        "Loft 2 · Side(Sketch 1 / Line 2, Sketch 2 / Line 8)",
+        "Loft 2 · Side(Sketch 1 / Line 3, Sketch 2 / Arc 1)",
+        "Loft 2 · Side(Sketch 1 / Line 4, Sketch 2 / Line 6)",
+        "Loft 2 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 6 Right, Sketch 2 / Line 7 Right, Sketch 2 / Line 8 Right, Sketch 2 / Arc 1 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 40,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 46,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Loft 2",
+      "counters": {
+        "CurveEvaluations": 506,
+        "Projections": 8,
+        "QuadratureIntervals": 9,
+        "SurfaceEvaluations": 282
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "BandParts": 30,
+        "BlendSections": 816,
+        "Classifications": 126,
+        "CurveEvaluations": 332779,
+        "CurveSurfaceIntersections": 100,
+        "Fits": 7,
+        "IsolationParts": 852,
+        "LeafCopies": 22,
+        "MarchingSteps": 292,
+        "NewtonSolves": 2167,
+        "NewtonSteps": 5916,
+        "NotConverged": 270,
+        "Projections": 2175,
+        "QuadratureIntervals": 488,
+        "RootSteps": 583,
+        "SubdivisionPairs": 540,
+        "SurfaceEvaluations": 165624,
+        "SurfaceIntersections": 16
+      }
+    },
+    {
+      "feature": "Fillet 10",
+      "counters": {
+        "BlendSections": 3293,
+        "Classifications": 36,
+        "CurveEvaluations": 377087,
+        "CurveSurfaceIntersections": 212,
+        "Fits": 9,
+        "IsolationParts": 430,
+        "LeafCopies": 31,
+        "MarchingSteps": 3236,
+        "NewtonSolves": 11871,
+        "NewtonSteps": 9573,
+        "NotConverged": 321,
+        "Projections": 13019,
+        "QuadratureIntervals": 3432,
+        "RootSteps": 1625,
+        "SubdivisionPairs": 12822,
+        "SurfaceEvaluations": 438268,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

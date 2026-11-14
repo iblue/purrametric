@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-03-225146: a flange (a disc of radius 62.5 with a bore and six bolt holes of radius 8.89 on a circle of radius 50), a boss of radius 34.92 on it and a pocket from the other side; the edge at the foot of the boss rounded with r = 28 (Fillet 1, the report saved r = 6). The foot of the round reaches radius 62.92, beyond the rim of the flange and across the bolt holes. The kernel crashed; it builds now. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 20
+vertices = 0
+genus = 7
+volume = 195095.34866032252
+area = 40657.12203237976
+centroid = [0.0000000000000007529881074419662, -14.201991457655119, -0.000000000000005452630131723995]
+
+[budget.time_ms]
+"Fillet 1" = 30

@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-11-010832: the swept part of report 2026-11-11-005536 before the revolve, mirrored a second time and rounded with r = 11, 40 and 8; an edge along the round of r = 40 rounded with r = 1 (Fillet 15). Fillet 15 failed when reported; it builds now. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 65
+edges = 147
+vertices = 80
+genus = 3
+volume = 28763.66679098009
+area = 10344.70934999104
+centroid = [-0.005978294403859119, -0.000000000035640411608621856, 3.988012155770384]
+
+[budget.time_ms]
+"Fillet 15" = 30

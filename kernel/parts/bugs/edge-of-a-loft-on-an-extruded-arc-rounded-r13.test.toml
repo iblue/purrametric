@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-09-185442: a profile of lines and an arc extruded, a loft added onto it whose end is projected from an edge of the extrusion; an edge of the loft rounded with r = 13 (Fillet 7). The reporter found Fillet 7 slow; it takes about 175 ms now (measured 2026-11-14). Target: below 100 ms per fillet feature. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 18
+edges = 39
+vertices = 24
+genus = 0
+volume = 704315.5719753362
+area = 78687.684223532
+centroid = [37.5645256493087, -1.7262174003351445, -0.2813215314488041]
+
+[budget.time_ms]
+"Fillet 7" = 230

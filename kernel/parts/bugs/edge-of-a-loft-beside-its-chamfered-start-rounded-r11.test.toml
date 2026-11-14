@@ -1,0 +1,18 @@
+description = "Bug report 2026-11-07-195410: a loft from six lines on Right to three lines and an arc on a plane 70 beside it, four edges chamfered; the edge between a side of the loft and the chamfer at its start rounded with r = 11 (Fillet 10). The kernel panicked; it builds now. The result is not checked by hand."
+
+# Not checked by hand: the snapshot keeps the result so that a change shows; validity and determinism are checked as
+# for every test.
+
+[[bodies]]
+name = "Loft 2 · Body()"
+shells = 1
+faces = 11
+edges = 27
+vertices = 18
+genus = 0
+volume = 427155.2183364663
+area = 35534.72503399877
+centroid = [27.862869721772398, -0.16296243823148923, 2.4322225266211395]
+
+[budget.time_ms]
+"Fillet 10" = 310

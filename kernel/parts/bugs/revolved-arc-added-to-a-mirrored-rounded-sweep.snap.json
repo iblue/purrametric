@@ -1,0 +1,386 @@
+{
+  "test": "bugs/revolved-arc-added-to-a-mirrored-rounded-sweep",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "15702f287c6d6845",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 85,
+      "edges": 190,
+      "vertices": 106,
+      "genus": 2,
+      "volume": 18983.129553734772,
+      "area": 7684.288312920302,
+      "centroid": [
+        -0.6825271283218064,
+        -0.3889473913725056,
+        12.453475771708888
+      ],
+      "min": [
+        -13.520281103251302,
+        -64.15430122029338,
+        -4.0000000005625
+      ],
+      "max": [
+        7.500000000449538,
+        64.15430122029338,
+        47.17430935772115
+      ],
+      "faceNames": [
+        "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 5 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)))",
+        "Chamfer 1 · Blend(Edge(Mirror 1 · Copy(Extrude 1 · Side(Sketch 5 / Circle 1)), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))))",
+        "Extrude 1 · Side(Sketch 5 / Circle 1)",
+        "Extrude 4 · End(Sketch 12 · Region() ‹Sketch 12: Twin, Bounded(Sketch 12 / Circle 1 Left)›)",
+        "Extrude 4 · Side(Sketch 12 / Circle 1)",
+        "Extrude 4 · Start(Sketch 12 · Region() ‹Sketch 12: Twin, Bounded(Sketch 12 / Circle 1 Left)›)",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)), Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)), Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4)))))))",
+        "Fillet 3 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)), Mirror 1 · Copy(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)), Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)), Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4)))))))",
+        "Fillet 4 · Blend(Edge(Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)), Mirror 1 · Copy(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›",
+        "Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)) ‹Fillet 7: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))), Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))), Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)) ‹Fillet 7: Twin, Around(Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›)›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))) ‹Fillet 7: Twin, Around(Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›",
+        "Fillet 7 · Blend(Edge(Revolve 1 · Side(Sketch 11 / Arc 1), Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))))",
+        "Fillet 8 · Blend(Edge(Extrude 4 · Side(Sketch 12 / Circle 1), Revolve 1 · Side(Sketch 11 / Arc 1)))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))) ‹Revolve 1: Twin, Around(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 3 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))), Fillet 4 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))›",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4), Mirror 1 · Copy(Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4))))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 1)))",
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3), Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 3)))",
+        "Mirror 1 · Copy(Extrude 1 · Side(Sketch 5 / Circle 1))",
+        "Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 2), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 2)))))",
+        "Mirror 1 · Copy(Fillet 1 · Blend(Edge(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›), Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 4), Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 4)))))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1))",
+        "Mirror 1 · Copy(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3))",
+        "Mirror 1 · Copy(Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›))",
+        "Revolve 1 · Side(Sketch 11 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Arc 2, Sketch 2 / Line 3)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 3)",
+        "Sweep 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Line 3 Right, Sketch 2 / Line 4 Right)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 13,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 768,
+        "CurveSurfaceIntersections": 18,
+        "FaceIntersections": 4,
+        "Projections": 8,
+        "SurfaceEvaluations": 668,
+        "SurfaceIntersections": 4
+      }
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "Classifications": 46,
+        "CurveEvaluations": 3588,
+        "CurveSurfaceIntersections": 32,
+        "IsolationParts": 1288,
+        "LeafCopies": 32,
+        "NewtonSolves": 51,
+        "NewtonSteps": 22,
+        "Projections": 525,
+        "RootSteps": 24,
+        "SurfaceEvaluations": 2311,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 5",
+      "counters": {
+        "CurveEvaluations": 34,
+        "LeafCopies": 1,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CandidatePairs": 18,
+        "Classifications": 140,
+        "CurveEvaluations": 2086,
+        "CurveSurfaceIntersections": 9,
+        "FaceIntersections": 6,
+        "IsolationParts": 36,
+        "LeafCopies": 4,
+        "Projections": 504,
+        "SurfaceEvaluations": 1218,
+        "SurfaceIntersections": 6
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 161,
+        "Classifications": 190,
+        "CurveEvaluations": 5234,
+        "CurveSurfaceIntersections": 88,
+        "FaceIntersections": 20,
+        "LeafCopies": 18,
+        "Projections": 1804,
+        "RootSteps": 12,
+        "SurfaceEvaluations": 2002,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Sketch 6",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 7",
+      "counters": {}
+    },
+    {
+      "feature": "Fillet 3",
+      "counters": {
+        "Classifications": 134,
+        "CurveEvaluations": 7256,
+        "CurveSurfaceIntersections": 44,
+        "LeafCopies": 102,
+        "Projections": 1312,
+        "QuadratureIntervals": 144,
+        "RootSteps": 584,
+        "SubdivisionPairs": 36,
+        "SurfaceEvaluations": 4116,
+        "SurfaceIntersections": 20
+      }
+    },
+    {
+      "feature": "Sketch 9",
+      "counters": {}
+    },
+    {
+      "feature": "Fillet 4",
+      "counters": {
+        "Classifications": 134,
+        "CurveEvaluations": 8773,
+        "CurveSurfaceIntersections": 96,
+        "LeafCopies": 119,
+        "Projections": 1504,
+        "QuadratureIntervals": 1296,
+        "RootSteps": 1081,
+        "SubdivisionPairs": 36,
+        "SurfaceEvaluations": 5548,
+        "SurfaceIntersections": 36
+      }
+    },
+    {
+      "feature": "Sketch 10",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Chamfer 1",
+      "counters": {
+        "Classifications": 14,
+        "CurveEvaluations": 4490,
+        "CurveSurfaceIntersections": 8,
+        "IsolationParts": 24,
+        "LeafCopies": 25,
+        "Projections": 184,
+        "QuadratureIntervals": 336,
+        "RootSteps": 384,
+        "SubdivisionPairs": 122,
+        "SurfaceEvaluations": 4516,
+        "SurfaceIntersections": 10
+      }
+    },
+    {
+      "feature": "Sketch 11",
+      "counters": {
+        "CurveEvaluations": 79,
+        "Projections": 7
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CandidatePairs": 9,
+        "Classifications": 28,
+        "CurveEvaluations": 13753,
+        "CurveSurfaceIntersections": 13,
+        "FaceIntersections": 5,
+        "IsolationParts": 6598,
+        "LeafCopies": 51,
+        "MarchingSteps": 160,
+        "NewtonSolves": 362,
+        "NewtonSteps": 387,
+        "NotConverged": 1,
+        "Projections": 487,
+        "QuadratureIntervals": 478,
+        "RootSteps": 330,
+        "SubdivisionPairs": 144,
+        "SurfaceEvaluations": 8837,
+        "SurfaceIntersections": 5
+      }
+    },
+    {
+      "feature": "Fillet 7",
+      "counters": {
+        "BlendSections": 2577,
+        "Classifications": 97,
+        "CurveEvaluations": 127974,
+        "CurveSurfaceIntersections": 44,
+        "Fits": 113,
+        "IsolationParts": 478,
+        "LeafCopies": 98,
+        "MarchingSteps": 376,
+        "NewtonSolves": 4751,
+        "NewtonSteps": 8399,
+        "NotConverged": 413,
+        "Projections": 4008,
+        "QuadratureIntervals": 4550,
+        "RootSteps": 1887,
+        "SubdivisionPairs": 1606,
+        "SurfaceEvaluations": 263109,
+        "SurfaceIntersections": 15
+      }
+    },
+    {
+      "feature": "Sketch 12",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 4",
+      "counters": {
+        "CandidatePairs": 3,
+        "Classifications": 3,
+        "CurveEvaluations": 43027,
+        "CurveSurfaceIntersections": 1,
+        "FaceIntersections": 2,
+        "IsolationParts": 219,
+        "LeafCopies": 3,
+        "MarchingSteps": 124,
+        "NewtonSolves": 231,
+        "NewtonSteps": 269,
+        "Projections": 166,
+        "QuadratureIntervals": 3415,
+        "RootSteps": 33,
+        "SubdivisionPairs": 38,
+        "SurfaceEvaluations": 120512,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Fillet 8",
+      "counters": {
+        "BlendSections": 1690,
+        "Classifications": 21,
+        "CurveEvaluations": 187656,
+        "CurveSurfaceIntersections": 28,
+        "Fits": 21,
+        "IsolationParts": 228,
+        "LeafCopies": 10,
+        "MarchingSteps": 320,
+        "NewtonSolves": 3635,
+        "NewtonSteps": 6897,
+        "NotConverged": 282,
+        "Projections": 1535,
+        "QuadratureIntervals": 4014,
+        "RootSteps": 373,
+        "SubdivisionPairs": 1090,
+        "SurfaceEvaluations": 229975,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Sketch 13",
+      "counters": {
+        "CurveEvaluations": 27,
+        "Projections": 6
+      }
+    }
+  ]
+}
