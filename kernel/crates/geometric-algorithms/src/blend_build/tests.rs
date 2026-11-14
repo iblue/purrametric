@@ -428,7 +428,7 @@ fn the_anchor_of_a_run_out_is_the_last_conditioned_break_where_the_breaks_halve_
     let anchor = anchor_at_one(&b);
     check_anchor(&b, &anchor, 1.0);
     assert!(
-        halving.iter().any(|&k| k == anchor.u),
+        halving.contains(&anchor.u),
         "the anchor at {} is a break of the edge",
         anchor.u
     );
