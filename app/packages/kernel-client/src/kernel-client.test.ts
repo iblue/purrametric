@@ -12,7 +12,13 @@ import { AUTOSAVE_TAG, changedPart, type ClientEvent, KernelClient } from './ker
 import { type ScriptedAnswer, ScriptedTransport, settle } from './testing';
 import type { Transport } from './transport';
 
-const EMPTY_PART: PartView = { features: [], rollback: 0, canUndo: false, canRedo: false };
+const EMPTY_PART: PartView = {
+  features: [],
+  rollback: 0,
+  canUndo: false,
+  canRedo: false,
+  appearance: { part: null, features: [], faces: [] },
+};
 const PART_BODY: ReplyBody = { type: 'part', part: EMPTY_PART, views: [] };
 const HELLO: ScriptedAnswer = {
   kind: 'ok',

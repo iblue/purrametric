@@ -81,6 +81,9 @@ const VIEW = composeView(EMPTY_VIEW, {
   ],
   removedFaces: [],
   threads: [],
+  looks: [],
+  faceLooks: [],
+  bounds: null,
   sketches: [
     {
       feature: SKETCH,
@@ -110,6 +113,7 @@ const PART: Revived<PartView> = {
   rollback: 4,
   canUndo: false,
   canRedo: false,
+  appearance: { part: null, features: [], faces: [] },
 };
 
 function source(hover: number | null): HoverSource {

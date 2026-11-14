@@ -428,6 +428,9 @@ function stateWithFaces(selection: readonly number[]): AppState {
     faces: [{ ...face(1, true), edges: [edge] }, face(2, false)],
     removedFaces: [],
     threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
     sketches: [
       {
         feature: 20,

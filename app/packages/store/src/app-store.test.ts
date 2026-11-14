@@ -41,7 +41,19 @@ const PLATE = 70;
 const DISC = 71;
 
 function emptyView(kind: ModelView['kind']): ModelView {
-  return { kind, reset: true, bodies: [], faces: [], removedFaces: [], sketches: [], planes: [], threads: [] };
+  return {
+    kind,
+    reset: true,
+    bodies: [],
+    faces: [],
+    removedFaces: [],
+    sketches: [],
+    planes: [],
+    threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
+  };
 }
 
 /** A face mesh with one edge and no points, as the kernel sends it; the store looks only at its names. */
@@ -110,7 +122,13 @@ class FakeKernel {
   }
 
   part(): PartView {
-    return { features: this.features, rollback: this.features.length, canUndo: true, canRedo: false };
+    return {
+      features: this.features,
+      rollback: this.features.length,
+      canUndo: true,
+      canRedo: false,
+      appearance: { part: null, features: [], faces: [] },
+    };
   }
 
   answer = (request: Request): ScriptedAnswer => {
@@ -271,6 +289,13 @@ class FakeKernel {
       case 'undoSketch':
       case 'redoSketch':
         return { kind: 'failed', error: { type: 'wrongState', code: 'History' } };
+      case 'measure':
+      case 'direction':
+      case 'continuity':
+      case 'comb':
+      case 'curvatureMap':
+      case 'curvatureAt':
+        return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
       case 'inspect':
         if (!this.inspects) {
           return { kind: 'failed', error: { type: 'unsupported', code: 'Inspect.Kind' } };

@@ -268,7 +268,13 @@ describe('bodyNames and isReady', () => {
 
   it('is ready once the kernel answered and the part is there', () => {
     const ready = { status: 'ready', build: 'test', basePlanes: [] } as const;
-    const part = { features: [], rollback: 0, canUndo: false, canRedo: false };
+    const part = {
+      features: [],
+      rollback: 0,
+      canUndo: false,
+      canRedo: false,
+      appearance: { part: null, features: [], faces: [] },
+    };
     expect(isReady(initial())).toBe(false);
     expect(isReady({ ...initial(), connection: ready })).toBe(false);
     expect(isReady({ ...initial(), part })).toBe(false);
@@ -286,7 +292,13 @@ describe('selectedFeature', () => {
     status: { type: 'ok' as const },
     warnings: [],
   };
-  const part = { features: [sketch, { ...sketch, name: 5 }], rollback: 2, canUndo: false, canRedo: false };
+  const part = {
+    features: [sketch, { ...sketch, name: 5 }],
+    rollback: 2,
+    canUndo: false,
+    canRedo: false,
+    appearance: { part: null, features: [], faces: [] },
+  };
 
   it('is the one selected feature with its position', () => {
     expect(selectedFeature({ ...initial(), part, selection: [5] })).toEqual({

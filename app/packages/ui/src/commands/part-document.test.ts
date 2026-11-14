@@ -33,7 +33,17 @@ function answer(request: Request): ScriptedAnswer {
   }
   return {
     kind: 'ok',
-    body: { type: 'part', part: { features: [], rollback: 0, canUndo: false, canRedo: false }, views: [] },
+    body: {
+      type: 'part',
+      part: {
+        features: [],
+        rollback: 0,
+        canUndo: false,
+        canRedo: false,
+        appearance: { part: null, features: [], faces: [] },
+      },
+      views: [],
+    },
   };
 }
 

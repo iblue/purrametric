@@ -91,6 +91,9 @@ export function modelView(change: {
     sketches: change.sketches ?? [],
     planes: change.planes ?? [],
     threads: change.threads ?? [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
   };
 }
 

@@ -92,6 +92,9 @@ const MAIN_VIEW: ModelView = {
   faces: [face(13, true), face(15, false)],
   removedFaces: [],
   threads: [],
+  looks: [],
+  faceLooks: [],
+  bounds: null,
   sketches: [],
   planes: [{ name: 17, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
 };
@@ -139,7 +142,13 @@ const FEATURES: readonly FeatureView[] = [
   },
 ];
 
-const PART: PartView = { features: [...FEATURES], rollback: 3, canUndo: true, canRedo: false };
+const PART: PartView = {
+  features: [...FEATURES],
+  rollback: 3,
+  canUndo: true,
+  canRedo: false,
+  appearance: { part: null, features: [], faces: [] },
+};
 
 const SKETCH: SketchView = {
   feature: 10,
@@ -306,6 +315,13 @@ export function answer(request: Request): ScriptedAnswer {
           properties: { bodies: [14], density: body.density, area: 600, solids: null },
         },
       };
+    case 'measure':
+    case 'direction':
+    case 'continuity':
+    case 'comb':
+    case 'curvatureMap':
+    case 'curvatureAt':
+      return { kind: 'failed', error: { type: 'unsupported', code: 'Evaluate' } };
     case 'inspect':
       return {
         kind: 'ok',

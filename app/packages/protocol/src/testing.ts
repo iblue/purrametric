@@ -43,6 +43,9 @@ export function change(partial: Partial<Revived<ModelView>>): Revived<ModelView>
     sketches: [],
     planes: [],
     threads: [],
+    looks: [],
+    faceLooks: [],
+    bounds: null,
     ...partial,
   };
 }

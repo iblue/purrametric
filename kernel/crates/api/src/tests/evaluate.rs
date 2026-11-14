@@ -69,7 +69,12 @@ fn opposite_faces_of_a_block_measure_their_areas_and_lie_their_height_apart() {
     let bottom = face_named(&ui, &views[0], "Start(");
     // The view carries the box of the block, e.g. for the default place of a section plane.
     let bounds = views[0].bounds.expect("a body");
-    for (got, want) in bounds.min.iter().chain(&bounds.max).zip([0.0, 0.0, 0.0, 20.0, 10.0, 10.0]) {
+    for (got, want) in bounds
+        .min
+        .iter()
+        .chain(&bounds.max)
+        .zip([0.0, 0.0, 0.0, 20.0, 10.0, 10.0])
+    {
         assert!((got - want).abs() < 1e-9, "{bounds:?}");
     }
     let measured = measure(&mut ui, ViewKind::Main, vec![lid, bottom]);
