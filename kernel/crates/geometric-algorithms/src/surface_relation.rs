@@ -403,10 +403,16 @@ fn pieces_in(pcurves: [&PCurve; 2], boxes: [Box2; 2], (t0, t1): (f64, f64)) -> V
         let reach = pcurve.bounding_box(t0, t1);
         for (axis, (lo, hi)) in [(0, (b.min.x, b.max.x)), (1, (b.min.y, b.max.y))] {
             let (rlo, rhi) = (reach.min.component(axis), reach.max.component(axis));
-            if compare_exact(rlo, lo, "the box of a curve against its range, beyond it or not") == Ordering::Less {
+            // A box that is no number tells nothing: both rims are asked.
+            let unknown = !(rlo.is_finite() && rhi.is_finite());
+            if unknown
+                || compare_exact(rlo, lo, "the box of a curve against its range, beyond it or not") == Ordering::Less
+            {
                 rim_cuts(pcurve, (t0, t1), axis, lo, &mut cuts);
             }
-            if compare_exact(rhi, hi, "the box of a curve against its range, beyond it or not") == Ordering::Greater {
+            if unknown
+                || compare_exact(rhi, hi, "the box of a curve against its range, beyond it or not") == Ordering::Greater
+            {
                 rim_cuts(pcurve, (t0, t1), axis, hi, &mut cuts);
             }
         }
@@ -454,6 +460,12 @@ fn rim_cuts(pcurve: &PCurve, (t0, t1): (f64, f64), axis: usize, value: f64, cuts
         boxes += 1;
         let r = pcurve.bounding_box(a, b);
         let (lo, hi) = (r.min.component(axis), r.max.component(axis));
+        // A box that is no number (a curve whose box over a piece the type cannot give) decides nothing: the piece
+        // is a cut, and its middle decides.
+        if !(lo.is_finite() && hi.is_finite()) {
+            cuts.extend([a, b]);
+            continue;
+        }
         if compare_exact(
             value,
             lo,
