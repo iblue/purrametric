@@ -231,16 +231,9 @@ fn faces() -> Vec<(&'static str, Surface, Box2)> {
 type Cell = (String, &'static str, String);
 
 /// The verdict a cell gives today where it differs from the tolerance model; empty where it gives what the model
-/// wants. The defects, as in the matrix of the geometric algorithms: an edge lying in a face of a blend fails, for
-/// want of a curve in the parameter plane of a blend surface; an edge lying on a blend or on a line over a part is one
-/// touch where it comes closest, the probes and the general way of two curves taking every run within the tolerance
-/// that does not reach the ends for a shallow cut.
-fn today(name: &str) -> Option<&'static str> {
-    match name {
-        "edge in a blend / off 0" | "edge in a blend / off 0.9" => Some("fails Unsupported"),
-        "edge in a blend / part" | "edge on a line / part" => Some("0 sections, 1 points"),
-        _ => None,
-    }
+/// wants, as every cell of this matrix does.
+fn today(_name: &str) -> Option<&'static str> {
+    None
 }
 
 /// Prints the cells and asserts that each gives its verdict of today ([`today`]).

@@ -28,9 +28,9 @@
 //! (one the general way finds, a conic within the tolerance of a plane but not within the linear resolution, which the
 //! exact conversion needs, an overlap of a curve with a cross section of another type) gets its curve in the parameter
 //! plane fitted with the same parameter ([`crate::GeometricAlgorithmsCurve::pcurve_on`]), and its deviation is the
-//! largest distance of the curve from the image of the fit, so that the fit counts against the tolerance. A procedural
-//! surface (an extrusion) has no inverse to fit on; a section on it that no closed form has fails with
-//! [`IntersectionError::Unsupported`].
+//! largest distance of the curve from the image of the fit, so that the fit counts against the tolerance; on a surface
+//! without an inverse in closed form the fit follows the feet of the points, sought by Newton from the foot before
+//! (also on an extrusion and a blend surface, see [`crate::create::inverse_at`]).
 //!
 //! **The band** ([`band`]): a curve with Taylor pieces against a surface with a signed distance d (plane, cylinder,
 //! cone, sphere, torus with R > r) takes, where no closed form applies, the band {|d ∘ C| ≤ τ} in one dimension,
@@ -74,10 +74,11 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
     Range, Roots, SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, is_finite_range,
-    is_sliver, larger_exact, largest_exact, nearest_approaches, part_bound, same_parameter, smaller_exact, sqrt,
+    is_sliver, larger_exact, largest_exact, nearest_approaches, part_bound, same_parameter, second_order_reach,
+    smaller_exact, sqrt,
 };
 
-use crate::create::{distance_along, has_inverse, in_plane, inverse_at, on_cylinder};
+use crate::create::{distance_along, in_plane, inverse_at, on_cylinder};
 use crate::curve_curve::PROBE_GROWTH;
 use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
@@ -565,12 +566,33 @@ impl<'g> Job<'g> {
     }
 
     /// True if the probes at the start values alone decide the general way: on an analytic surface, which they
-    /// measure whole, and on one without an inverse (an extrusion, a blend surface), which has no section to fit
-    /// ([`Job::check_whole`] asks only the probes). On a NURBS, a sweep or a loft surface whether the curve lies on it
-    /// is measured once more along the start values themselves, without the range of the face ([`Job::lying_on`]), so
-    /// their places matter beyond the probes.
+    /// measure whole, and on one the probes take over the whole curve (an extrusion, a blend surface,
+    /// [`Job::probes_whole_curve`]), where whether the curve lies on it is asked of the probes only
+    /// ([`Job::check_whole`]). On a NURBS, a sweep or a loft surface whether the curve lies on it is measured once more
+    /// along the start values themselves, without the range of the face ([`Job::lying_on`]), so their places matter
+    /// beyond the probes.
     fn probes_decide(&self) -> bool {
-        self.probes_whole_surface() || !has_inverse(self.surface)
+        self.probes_whole_surface() || self.probes_whole_curve()
+    }
+
+    /// True if the general way takes the probes over the whole curve, thinned by the boxes of its spans, and not the
+    /// way on patches ([`Job::on_patches`]): on an extrusion and a blend surface, whose projections are those of a
+    /// profile and of the spans of a fit, not a general projection.
+    ///
+    /// Decision (bf38120f): the patches of these surfaces cost 8.7 s over all part tests against 2.0 s of the probes.
+    fn probes_whole_curve(&self) -> bool {
+        match self.surface {
+            Surface::Extrusion(_) | Surface::Blend(_) => true,
+            Surface::Plane(_)
+            | Surface::Cylinder(_)
+            | Surface::Cone(_)
+            | Surface::Sphere(_)
+            | Surface::Torus(_)
+            | Surface::Nurbs(_)
+            | Surface::Sweep(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_) => false,
+        }
     }
 
     /// The surface over the range of the probes ([`Job::probed`]), prepared for them: the one of the caller where it
@@ -692,7 +714,8 @@ impl<'g> Job<'g> {
     /// The runs of neighbouring spans of the curve over [t0, t1] on which the general way probes, each as its span
     /// boundaries: on a surface with a signed distance ([`Surface::implicit`]) a span whose box lies farther than the
     /// tolerance (and the target of the projection) from the whole surface ([`pm_geometry::Implicit::excludes`]) is
-    /// left out; on a surface without an inverse (an extrusion, a blend surface) a span whose box lies that far from
+    /// left out; on a surface the probes take over the whole curve (an extrusion, a blend surface,
+    /// [`Job::probes_whole_curve`]) a span whose box lies that far from
     /// every box of the span areas of the surface over `uv`; on any other surface (a NURBS, a sweep or a loft surface,
     /// a spindle torus) none, all spans
     /// one run. Every point the general way finds lies within that distance of the surface over `uv`
@@ -702,7 +725,8 @@ impl<'g> Job<'g> {
     /// tolerance, and the curve does not lie on the surface over the whole range ([`Job::lying_on`],
     /// [`Job::check_whole`]).
     ///
-    /// Decision: the whole surface where it has a signed distance, the range of the face where it has no inverse. On an
+    /// Decision: the whole surface where it has a signed distance, the range of the face where the probes take the
+    /// whole curve. On an
     /// analytic surface a curve that lies on the surface outside `uv` is a section all the same (sections are not
     /// clipped, see the module), which [`Job::lying_on`] finds from the probes at every start value, so only a span
     /// beyond the tolerance of the whole surface may go; the signed distance decides that for a box in O(1). The probes
@@ -725,7 +749,7 @@ impl<'g> Job<'g> {
     /// surface without an inverse a box per span area of the surface and a test of every span against every area.
     fn probed_runs(&self) -> (Vec<Vec<f64>>, bool) {
         let implicit = self.surface.implicit();
-        if implicit.is_none() && has_inverse(self.surface) {
+        if implicit.is_none() && !self.probes_whole_curve() {
             return (vec![self.curve.spans(self.t0, self.t1)], false);
         }
         let (spans, boxes) = self.curve.span_boxes(self.t0, self.t1);
@@ -1459,15 +1483,11 @@ impl<'g> Job<'g> {
     /// The curve lies on the surface within the tolerance over [t0, t1].
     ///
     /// # Errors
-    /// [`IntersectionError::Unsupported`] on a procedural surface (an extrusion), which has no inverse to fit on;
     /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
     ///
     /// # Cost
     /// The fit, and one evaluation of curve, curve in the parameter plane and surface per start value.
     fn fitted(&self, t0: f64, t1: f64, deviation: f64) -> Result<CurveSurfaceSection, IntersectionError> {
-        if !has_inverse(self.surface) {
-            return Err(IntersectionError::Unsupported(self.curve.eval((t0 + t1) / 2.0)));
-        }
         let closed = self.curve.period().is_some_and(|p| same_parameter(t1 - t0, p));
         let (pcurve, _) = self.curve.pcurve_on(self.surface, t0, t1, closed)?;
         let off_fit = self.distance_from(&pcurve, t0, t1);
@@ -1500,13 +1520,12 @@ impl<'g> Job<'g> {
     /// carriers of the curve ([`Curve::carriers`]) and those the caller knows whose surface is the surface of the job
     /// with its parameters moved ([`Surface::parameter_shift_onto`]) and whose curve, moved with it, lies within the
     /// tolerance of the curve at its start values ([`Job::distance_from`]). The curve moved by whole periods of the
-    /// surface to where the fit of the general way starts, the inverse of the surface at t0 ([`Job::fitted`]), on a
-    /// surface with an inverse; empty where no carrier serves.
+    /// surface to where the fit of the general way starts, the inverse of the surface at t0 ([`Job::fitted`]); empty
+    /// where no carrier serves.
     ///
     /// Within the tolerance it is the section of the general way: the curve lies on the surface over the whole range,
     /// and the curve of the carrier is a curve of it in the parameter plane with its deviation measured as that of a
-    /// fit ([`Job::fitted`]). On a surface without an inverse (a blend surface), where the general way fails as
-    /// unsupported for want of a fit, the curve of the carrier is the curve the fit lacks.
+    /// fit ([`Job::fitted`]).
     ///
     /// Decision: the known curve, not a fit for comparison. The contact curve of a round on a cylinder is a curve on the
     /// blend surface; its edge has its curve on the cylinder as the curve of its lane there, and a tool cut at the wall
@@ -1517,8 +1536,8 @@ impl<'g> Job<'g> {
     ///
     /// # Cost
     /// Per carrier a comparison of the surfaces; for one whose surface shifts onto that of the job, an evaluation of
-    /// the curve, of the curve of the carrier and of the surface per start value, and on a periodic surface with an
-    /// inverse one inverse of the surface.
+    /// the curve, of the curve of the carrier and of the surface per start value, and on a periodic surface one inverse
+    /// of the surface.
     fn carried(&self) -> Option<CurveSurfaceSection> {
         let mut carriers = self.curve.carriers().chain(self.known.iter().cloned());
         carriers.find_map(|carrier| {
@@ -1532,15 +1551,15 @@ impl<'g> Job<'g> {
         })
     }
 
-    /// `pcurve` moved by whole periods of a periodic surface with an inverse so that it starts where the fit of the
-    /// general way starts: at the inverse of the surface at t0 ([`crate::create::inverse_at`]), the representative the
-    /// fit unrolls from. Unmoved on a surface without a period or without an inverse.
+    /// `pcurve` moved by whole periods of a periodic surface so that it starts where the fit of the general way starts:
+    /// at the inverse of the surface at t0 ([`crate::create::inverse_at`]), the representative the fit unrolls from.
+    /// Unmoved on a surface without a period.
     ///
     /// # Cost
-    /// On a periodic surface with an inverse one inverse of the surface and one evaluation of `pcurve`.
+    /// On a periodic surface one inverse of the surface and one evaluation of `pcurve`.
     fn unrolled_as_fitted(&self, pcurve: PCurve) -> PCurve {
         let (pu, pv) = self.surface.periods();
-        if (pu.is_none() && pv.is_none()) || !has_inverse(self.surface) {
+        if pu.is_none() && pv.is_none() {
             return pcurve;
         }
         let start = inverse_at(self.curve, self.surface, self.t0, self.t0, self.t1, None);
@@ -1558,8 +1577,9 @@ impl<'g> Job<'g> {
     /// The general way (see the module): the signed distance at the start values; the whole range a section with a
     /// fitted curve in the parameter plane if the curve lies on the surface ([`Job::lying_on`]); otherwise sign
     /// changes are piercing points, extrema towards the surface touches within the tolerance and two piercings beyond
-    /// it; points between which the curve stays within the tolerance are joined. On a procedural surface, which has
-    /// no inverse to fit on, a curve that lies on it over the whole range fails as unsupported ([`Job::check_whole`]).
+    /// it; points between which the curve stays within the tolerance are joined. On a surface the probes take over the
+    /// whole curve (an extrusion, a blend surface), whether the curve lies on it over the whole range is asked of the
+    /// probes ([`Job::check_whole`]).
     ///
     /// A start value on the surface (within [`PROJECTION_TARGET`], where the root search is done) is a point of its
     /// own, with its contact; the gaps beside it are searched from where the curve has left the surface
@@ -1613,15 +1633,16 @@ impl<'g> Job<'g> {
         runs: &[(Vec<f64>, Vec<Probe>)],
         pruned: bool,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        if has_inverse(self.surface) {
-            // A span left out lies beyond the tolerance of the whole surface, so the curve does not lie on it; with
-            // nothing left out the spans are one run.
-            if !pruned && let Some(section) = self.lying_on(&runs[0].0, &runs[0].1)? {
+        // A span left out lies beyond the tolerance of the surface, so the curve does not lie on it; with nothing left
+        // out the spans are one run.
+        if !pruned {
+            let whole = if self.probes_whole_curve() {
+                self.check_whole(&runs[0].1)?
+            } else {
+                self.lying_on(&runs[0].0, &runs[0].1)?
+            };
+            if let Some(section) = whole {
                 return Ok(self.finish(Vec::new(), vec![section]));
-            }
-        } else if !pruned {
-            for (_, probes) in runs {
-                self.check_whole(probes)?;
             }
         }
         let mut points: Vec<Found> = Vec::new();
@@ -1638,7 +1659,185 @@ impl<'g> Job<'g> {
                 CurveSurfacePoint { contact, ..found.point }
             })
             .collect();
-        Ok(self.finish(points, Vec::new()))
+        let (points, sections) = self.parts_of_touches(points, runs)?;
+        Ok(self.finish(points, sections))
+    }
+
+    /// The touches among `points` decided as the band decides a part of it with borders of one sign
+    /// ([`pm_numerics::Band`], see the module): a touch where the distance is curved over the part of the band about
+    /// it, otherwise the curve lies on the surface over the part, a section with its curve in the parameter plane
+    /// fitted. Curved means that the curve bends against the surface with one sign at every place asked and by more
+    /// than the accuracy of the distance over the part ([`Job::curved_at`]). Asked first at the touch and at the start
+    /// values from the last beyond the tolerance before it to the first after it ([`Job::bracket_about`]), over the
+    /// zone a touch of the curvature at the touch has: where the distance is curved there, the part, which lies in
+    /// that bracket, is a touch without its borders. Otherwise the borders are sought ([`Job::part_about`]) and the
+    /// curvature asked at the touch, at both borders and at the start values between, over the longer half of the
+    /// part. A touch whose part reaches an end of the run of start values or lies beside the range keeps its point:
+    /// the rule of the band at an end is that of the closed forms, still open there (5d of the plan), and beside the
+    /// range the distance is that from the rim, which the question of the boundary of the face answers.
+    ///
+    /// Deviation from the band: what the band proves by enclosures, the probes measure, as the general way decides
+    /// everything else, at the start values and at the borders. The general way serves the curves and surfaces the
+    /// enclosures of the band do not reach (a curve on a surface, and a surface without a signed distance).
+    ///
+    /// Decision: a run within the tolerance that does not reach the ends of the range decided by the curvature of the
+    /// distance over it, not always as a touch. Before, the probes took every such run for a shallow cut, so a curve
+    /// lying on a procedural surface over a stretch and leaving it was one touch in the middle of the stretch, and an
+    /// edge lying in a face over a part of it was cut there. Rejected: a section only where the run is longer than a
+    /// bound, which names nothing (see [`pm_numerics::Band`]); the borders of every touch, which cost two root searches
+    /// per touch where the curvature over the bracket already decides (the special case, tested against the borders).
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where the root search of a border fails (only for values that are not
+    /// numbers); those of [`Job::fitted`] for a section.
+    ///
+    /// # Cost
+    /// Per touch the second derivatives of the curve and the surface at the touch and at the start values of its
+    /// bracket; where they do not decide, two root searches on the probes, a probe at each border and the derivatives
+    /// there; per section its fit.
+    fn parts_of_touches(
+        &self,
+        points: Vec<CurveSurfacePoint>,
+        runs: &[(Vec<f64>, Vec<Probe>)],
+    ) -> Result<(Vec<CurveSurfacePoint>, Vec<CurveSurfaceSection>), IntersectionError> {
+        let mut kept = Vec::with_capacity(points.len());
+        let mut sections = Vec::new();
+        for p in points {
+            let bracket = match p.contact {
+                Contact::Tangential => self.bracket_about(p.t, runs),
+                Contact::Transversal => None,
+            };
+            let Some(bracket) = bracket else {
+                kept.push(p);
+                continue;
+            };
+            let at_touch = (p.t, p.uv);
+            // The zone of a touch of that curvature: where the distance stays within the tolerance on either side of
+            // the surface, the depth of the touch counted with the tolerance.
+            let depth = p.position.dist(self.surface.eval(p.uv.x, p.uv.y));
+            let zone = self
+                .surface
+                .derivatives(p.uv.x, p.uv.y, 2)
+                .normal_curvature_gap(&self.curve.derivatives(p.t, 2))
+                .map(|gap| second_order_reach(gap, self.tol + depth));
+            let places = || bracket.ts.iter().zip(bracket.probes).map(|(&s, q)| (s, q.foot));
+            if zone.is_some_and(|reach| reach.is_finite() && self.curved_at(places().chain([at_touch]), reach)) {
+                kept.push(p);
+                continue;
+            }
+            let part = self.part_about(p.t, &bracket)?;
+            let reach = larger_exact(
+                p.position.dist(self.curve.eval(part.t0)),
+                p.position.dist(self.curve.eval(part.t1)),
+                "the halves of a part in space, the longer of which the curvature acts over; a tie changes nothing",
+            );
+            let inner = places().filter(|&(s, _)| {
+                compare_exact(s, part.t0, "a start value against a border, both parameters") == Ordering::Greater
+                    && compare_exact(s, part.t1, "a start value against a border, both parameters") == Ordering::Less
+            });
+            let borders = [part.t0, part.t1].map(|s| (s, self.probe(s).foot));
+            if is_sliver(part.t0, part.t1) || self.curved_at(inner.chain(borders).chain([at_touch]), reach) {
+                kept.push(p);
+                continue;
+            }
+            let section = self.fitted(part.t0, part.t1, part.largest)?;
+            sections.push(CurveSurfaceSection {
+                origin: Origin::Within(Range::new(-part.largest, part.largest)),
+                ..section
+            });
+        }
+        Ok((kept, sections))
+    }
+
+    /// The start values about the touch at t in `runs`, from the last beyond the tolerance before it to the first
+    /// beyond it after it, with their probes and the side of those two; empty where t lies in no run, where the start
+    /// values within the tolerance reach an end of its run (an end of the range, or a span left out beside it), where
+    /// the two lie on different sides (the curve crosses the surface between them) or one of them beside the range, and
+    /// where a foot of the bracket is held on the rim of the range.
+    ///
+    /// # Cost
+    /// A pass over the start values within the tolerance about t; no allocation.
+    fn bracket_about<'r>(&self, t: f64, runs: &'r [(Vec<f64>, Vec<Probe>)]) -> Option<Bracket<'r>> {
+        let not_after = |a: f64, b: f64| {
+            compare_exact(a, b, "a parameter against a start value, both parameters of the curve") != Ordering::Greater
+        };
+        let (ts, probes) = runs.iter().find(|(ts, _)| {
+            ts.first().is_some_and(|&a| not_after(a, t)) && ts.last().is_some_and(|&b| not_after(t, b))
+        })?;
+        let within = |p: &Probe| classify(p.distance, self.tol) != Comparison::Greater;
+        let after = ts.partition_point(|&s| not_after(s, t));
+        let i = (0..after).rev().find(|&i| !within(&probes[i]))?;
+        let j = (after..ts.len()).find(|&j| !within(&probes[j]))?;
+        let side = probes[i].side()?;
+        if probes[j].side()? != side || probes[i..=j].iter().any(|p| p.held) {
+            return None;
+        }
+        Some(Bracket {
+            ts: &ts[i..=j],
+            probes: &probes[i..=j],
+            side,
+            after: after - i,
+        })
+    }
+
+    /// The part of the band about the touch at t in `bracket`: from the border before it to the border after it, each
+    /// the root of the distance on the side of the bracket against the tolerance between the end of the bracket and
+    /// the nearest start value within the tolerance, or t where none lies between ([`Roots::find_in`] on the probes,
+    /// to [`PROJECTION_TARGET`]); with the largest distance at the start values within it and at its borders.
+    ///
+    /// # Errors
+    /// [`IntersectionError::NotConverged`] where a root search fails (only for values that are not numbers).
+    ///
+    /// # Cost
+    /// Two root searches on the probes.
+    fn part_about(&self, t: f64, bracket: &Bracket<'_>) -> Result<Part, IntersectionError> {
+        let (ts, probes, side) = (bracket.ts, bracket.probes, bracket.side);
+        let last = ts.len() - 1;
+        // The distance on the side of the bracket less the tolerance: positive beyond the band, at most zero in it.
+        let over = |s: f64| {
+            let (distance, rate, _) = self.probe(s).counted_on(side);
+            (side.sign() * distance - self.tol, side.sign() * rate)
+        };
+        let fail = |s: f64| IntersectionError::NotConverged(self.curve.eval(s));
+        // The nearest start value within the band to each border, or the touch itself where none lies between.
+        let first_in = if bracket.after > 1 { ts[1] } else { t };
+        let last_in = if bracket.after < last { ts[last - 1] } else { t };
+        let t0 = Roots::find_in(over, ts[0], first_in, PROJECTION_TARGET).map_err(|_| fail(ts[0]))?;
+        let t1 = Roots::find_in(over, last_in, ts[last], PROJECTION_TARGET).map_err(|_| fail(ts[last]))?;
+        let largest = largest_exact(
+            probes[1..last].iter().map(|p| p.distance).chain([self.tol]),
+            0.0,
+            "distances in the part of the band and the tolerance at its borders, the largest of which bounds them",
+        );
+        Ok(Part { t0, t1, largest })
+    }
+
+    /// True if the distance from the surface is curved at `places` (each a parameter of the curve with its foot), as
+    /// the band proves a touch ([`pm_numerics::Verdict::Curved`]): at every place the curve bends against the surface
+    /// ([`pm_geometry::SurfaceDerivatives::normal_curvature_gap`] at the foot) with one sign, and by more than the
+    /// accuracy of the distance over `reach`, a length in space: half the gap times its square beyond
+    /// [`PROJECTION_TARGET`]. Otherwise the distance runs flat at a place (where the curve lies on the surface, or
+    /// leaves it where the curvatures part), and a part about it is the band of a curve lying on the surface, as the
+    /// band takes a part whose curvature it does not prove.
+    ///
+    /// # Cost
+    /// The second derivatives of the curve and of the surface per place, up to the first that decides; no allocation.
+    fn curved_at(&self, places: impl Iterator<Item = (f64, Vec2)>, reach: f64) -> bool {
+        let mut sign: Option<Comparison> = None;
+        let mut places = places;
+        places.all(|(s, foot)| {
+            let gap = self
+                .surface
+                .derivatives(foot.x, foot.y, 2)
+                .normal_curvature_gap(&self.curve.derivatives(s, 2));
+            let Some(gap) = gap else {
+                return false;
+            };
+            match classify(gap * reach * reach / 2.0, PROJECTION_TARGET) {
+                Comparison::Within => false,
+                side => *sign.get_or_insert(side) == side,
+            }
+        })
     }
 
     /// The points of the general way on one run of start values `ts` with their probes `probes` (see
@@ -2117,7 +2316,8 @@ impl<'g> Job<'g> {
     /// the foot of the first start value.
     ///
     /// # Preconditions
-    /// The surface has an inverse ([`crate::create::has_inverse`]).
+    /// The probes do not take the whole curve on the surface ([`Job::probes_whole_curve`]), which decides by them
+    /// alone ([`Job::check_whole`]).
     ///
     /// # Errors
     /// As for [`Job::fitted`].
@@ -2160,23 +2360,36 @@ impl<'g> Job<'g> {
         })
     }
 
-    /// A section of the whole range on a procedural surface, which has no inverse to fit its curve in the parameter
-    /// plane on: the curve lies within the tolerance of the surface at every start value and at the denser start
-    /// values of the range. A run within the tolerance over a part of the range only is a shallow cut, a touch, as on
-    /// every other surface (see the module).
+    /// The whole range as a section on a surface the probes take over the whole curve ([`Job::probes_whole_curve`]):
+    /// where the curve lies within the tolerance of the surface at every start value `probes` and at the denser start
+    /// values of the range ([`Job::stays_within`]) and is longer than the tolerance, its curve in the parameter plane
+    /// fitted ([`Job::fitted`]), with the largest distance at the start values as the deviation the fit adds to; empty
+    /// otherwise.
     ///
     /// # Errors
-    /// [`IntersectionError::Unsupported`] at the middle of the range if the curve lies on the surface.
-    fn check_whole(&self, probes: &[Probe]) -> Result<(), IntersectionError> {
+    /// As for [`Job::fitted`].
+    ///
+    /// # Cost
+    /// Nothing beyond the probes where one lies beyond the tolerance; otherwise the probes of [`Job::stays_within`] and
+    /// the fit.
+    fn check_whole(&self, probes: &[Probe]) -> Result<Option<CurveSurfaceSection>, IntersectionError> {
         let within = probes
             .iter()
             .all(|p| classify(p.distance, self.tol) == Comparison::Within);
-        if within && is_longer_than(self.curve, self.t0, self.t1, self.tol) && self.stays_within(self.t0, self.t1) {
-            return Err(IntersectionError::Unsupported(
-                self.curve.eval((self.t0 + self.t1) / 2.0),
-            ));
+        if !(within && is_longer_than(self.curve, self.t0, self.t1, self.tol) && self.stays_within(self.t0, self.t1)) {
+            return Ok(None);
         }
-        Ok(())
+        let largest = largest_exact(
+            probes.iter().map(|p| p.distance),
+            0.0,
+            "distances at the start values, the largest of which is the deviation",
+        );
+        self.fitted(self.t0, self.t1, largest).map(|section| {
+            Some(CurveSurfaceSection {
+                origin: Origin::Within(Range::new(-largest, largest)),
+                ..section
+            })
+        })
     }
 
     /// True if the curve stays within the tolerance of the surface at the start values of [lo, hi]. A start value
@@ -2292,6 +2505,30 @@ impl<'g> Job<'g> {
 /// first step leaves an error of the second order in the step, the second one of the fourth; a point that still lies
 /// beyond the reach then has left it or lies near another sheet, which the probe decides.
 const NEARER_STEPS: usize = 3;
+
+/// The start values about a touch of the general way, from the last beyond the tolerance before it to the first beyond
+/// it after it ([`Job::bracket_about`]).
+///
+/// Invariant: `ts` and `probes` have the same length, at least 2; the first and the last probe lie beyond the
+/// tolerance on `side`, every other within it; `after` is the index of the first start value after the touch, in
+/// [1, len − 1]. Established by [`Job::bracket_about`].
+struct Bracket<'r> {
+    ts: &'r [f64],
+    probes: &'r [Probe],
+    side: Side,
+    after: usize,
+}
+
+/// The part of the band about a touch of the general way ([`Job::part_about`]).
+///
+/// Invariant: `t0` ≤ `t1`, the roots of the distance against the tolerance on both sides of the touch; `largest` ≥
+/// the tolerance. Established by [`Job::part_about`].
+struct Part {
+    t0: f64,
+    t1: f64,
+    /// The largest distance at the start values of the part and at its borders.
+    largest: f64,
+}
 
 /// A point of the general way with its contact, or without it yet where it is a start value on the surface or one
 /// beside the range between neighbours on opposite sides ([`Job::run_points`]), whose contact [`Job::contact`] decides
@@ -2456,7 +2693,7 @@ impl Job<'_> {
     /// [`pm_geometry::Patch::approaches`]; the probes on the spans about the runs (see [`Job::beyond_places`]), with
     /// the preparation of the projection where there is one; one allocation for the boxes of the pieces.
     fn on_patches(&self) -> Option<Result<CurveSurfaceIntersection, IntersectionError>> {
-        if self.probes_whole_surface() || !has_inverse(self.surface) {
+        if self.probes_whole_surface() || self.probes_whole_curve() {
             return None;
         }
         let pieces = self.curve_pieces()?;
@@ -3182,10 +3419,12 @@ mod tests {
     }
 
     #[test]
-    fn a_section_on_an_extrusion_without_a_closed_form_is_unsupported() {
-        // An oblique line in the parameter plane of an extruded ellipse: a curve on the surface no closed form has,
-        // and an extrusion has no inverse to fit on. The curve lies on the extrusion of the same ellipse turned by a
-        // half turn, the same point set with other parameters, which carries it in no way the job can use.
+    fn a_section_on_an_extrusion_without_a_closed_form_is_fitted_as_the_curve_it_carries() {
+        // An oblique line in the parameter plane of an extruded ellipse: a curve on the surface no closed form has.
+        // The curve lies on the extrusion of the same ellipse turned by a half turn, the same point set with other
+        // parameters, which carries it in no way the job can use: the general way fits its curve in the parameter
+        // plane. The same curve as a curve on the extrusion itself carries the section exactly, the special case the
+        // fit is tested against.
         let profile = |x: Vec3| {
             let f = Frame::new(Vec3::ZERO, Vec3::Z, x).expect("not parallel");
             Curve::Ellipse(Ellipse::new(f, 3.0, 1.5))
@@ -3194,12 +3433,22 @@ mod tests {
         let turned = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile(-Vec3::X), Vec3::Z)));
         let oblique = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(
             turned,
-            PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.5))),
+            PCurve::Line2(Line2::new(Vec2::new(PI, 0.0), Vec2::new(1.0, 0.5))),
         )));
-        assert!(matches!(
-            intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL),
-            Err(IntersectionError::Unsupported(_))
-        ));
+        let line = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.5)));
+        let carried = Curve::Surface(Arc::new(pm_geometry::SurfaceCurve::new(surface.clone(), line.clone())));
+        let x = intersect_surface(&oblique, &surface, 0.0, 2.0, around(), TOL).expect("a fitted section");
+        let y = intersect_surface(&carried, &surface, 0.0, 2.0, around(), TOL).expect("its own curve");
+        for z in [&x, &y] {
+            assert!(z.points.is_empty() && z.sections.len() == 1, "{z:?}");
+            assert_eq!((z.sections[0].t0, z.sections[0].t1), (0.0, 2.0));
+        }
+        fitted_on_both(&oblique, &surface, &x.sections[0]);
+        for k in 0..=8 {
+            let t = 2.0 * f64::from(k) / 8.0;
+            let (a, b) = (x.sections[0].pcurve.eval(t), y.sections[0].pcurve.eval(t));
+            assert!(surface.eval(a.x, a.y).dist(surface.eval(b.x, b.y)) <= TOL, "at {t}");
+        }
     }
 
     #[test]

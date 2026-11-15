@@ -18,9 +18,9 @@ use pm_geometry::{
     SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
-    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound, same_parameter,
-    sin_cos, smaller_exact,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, MODEL_EXTENT, SolveError, Vec2, Vec3, atan2, classify,
+    compare_exact, compare_parameters, compare_with_tolerance, equal_exact, larger_exact, largest_exact, part_bound,
+    same_parameter, sin_cos, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -1424,10 +1424,10 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// the table of [`unrolled`] steps along it; without `near` (the start of the table) from the nearest point over the
 /// range of the knots, which may lie on the continuation of the surface ([`foot_on_continuation`]), or that nearest
 /// point itself at a pole; where Newton from `near` finds no foot in the domain (the point lies beside a side that
-/// the surface does not continue), the nearest point over the range of the knots. A loft surface alike over the
-/// range its definition gives ([`defined_range`]). A sweep surface alike, its nearest point over the whole domain
-/// from its cross sections ([`surface_distance::project_sweep`], which needs no finite range where the spine is a
-/// line); it has no pole.
+/// the surface does not continue), the nearest point over the range of the knots. A loft, a blend and an extrusion
+/// surface alike over the range their definitions give ([`defined_range`]). A sweep surface alike, its nearest point
+/// over the whole domain from its cross sections ([`surface_distance::project_sweep`], which needs no finite range
+/// where the spine is a line); it has no pole.
 ///
 /// Decision: Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole
 /// plane), not by those in the window of a search about `near` ([`Surface::search_window`]), a fraction of a span. A
@@ -1437,7 +1437,7 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// domain of a NURBS surface is computed once per surface, without fits.
 ///
 /// # Preconditions
-/// The surface has an inverse ([`has_inverse`]).
+/// None beyond the finite parameters of the curve: every type of surface inverts.
 pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
     let p = curve.eval(t);
     let reference = near.unwrap_or(Vec2::ZERO);
@@ -1446,7 +1446,10 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
         (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
             surface_distance::project(surface, p, defined_range(surface)).0
         }
-        (Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_), None) => {
+        (
+            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Blend(_) | Surface::Extrusion(_),
+            None,
+        ) => {
             let start = surface_distance::project(surface, p, defined_range(surface)).0;
             if surface.is_pole(start, LINEAR_RESOLUTION) {
                 start
@@ -1454,7 +1457,10 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
                 foot_on_continuation(surface, p, start)
             }
         }
-        (Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_), Some(near)) => {
+        (
+            Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Blend(_) | Surface::Extrusion(_),
+            Some(near),
+        ) => {
             match surface.foot(p, near, surface.domain(Box2::unbounded()).bounds(), PROJECTION_TARGET) {
                 Ok(uv) => uv,
                 // The foot lies beyond the domain (a point beside a side the surface does not continue): the nearest
@@ -1581,68 +1587,60 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
     pa + (pb - pa) * ((t - a) / (b - a))
 }
 
-/// True if [`crate::GeometricAlgorithmsCurve::pcurve_on`] fits curves on `surface`: an analytic, a NURBS, a sweep or a
-/// loft surface, which has an inverse (a sweep surface from its cross sections, see
-/// [`surface_distance::project_sweep`]; a loft surface as a NURBS surface, by Newton from the nearest point over its
-/// defined range); an extrusion and a blend surface have none.
+/// The range the definition of a surface without an inverse in closed form gives, which the search of the nearest
+/// point of a point in [`inverse_at`] covers where Newton has no foot to start from: the range of the knots of a
+/// NURBS surface; [0, 1] × [v₀, vₙ] of a loft surface, guided or not ([`pm_geometry::LoftSurface::defined_range`]);
+/// the range of the data of a blend surface in u ([`pm_geometry::BlendSurface::data_range`]) times its cross section
+/// in v, a turn about the middle of a circle or the reach of a chord ([`SurfaceEval::domain`]); the range of the
+/// profile of an extrusion in u (a period of a closed one) times [`MODEL_EXTENT`] to both sides in v.
 ///
-/// Decision: the loft surface has an inverse. Edges of other bodies lie in its faces wherever a loft is added onto a
-/// body or a body onto it: the edge of a block along which a rail of the loft runs, the rim of a cylinder that is a
-/// section of the loft, a section shared by two lofts. The boolean asks for the curves of such edges in the parameter
-/// plane of the face, which the curves known when the loft is built ([`Lofted`]) do not answer: they are the edges
-/// of the loft itself. Unlike an extrusion, whose sections lying in it have their curves in closed form, and a blend
-/// surface, whose every point is a solve, a loft surface evaluates in closed form over a bounded range, which its
-/// nearest point searches as that of a NURBS surface does. Rejected: exact curves only for the iso-lines of a loft (a
-/// section at its node, a rail at u = 0 or 1), the closed form that most such edges have; it leaves every other curve
-/// in a loft face unsupported (an edge of a body cut along a face of the loft), and it would be the special case of
-/// a general way that does not exist.
-pub(crate) fn has_inverse(surface: &Surface) -> bool {
-    match surface {
-        Surface::Plane(_)
-        | Surface::Cylinder(_)
-        | Surface::Cone(_)
-        | Surface::Sphere(_)
-        | Surface::Torus(_)
-        | Surface::Nurbs(_)
-        | Surface::Sweep(_)
-        | Surface::Loft(_)
-        | Surface::GuidedLoft(_) => true,
-        Surface::Extrusion(_) | Surface::Blend(_) => false,
-    }
-}
-
-/// The range the definition of a NURBS or a loft surface gives, which the search of the nearest point of a point in
-/// [`inverse_at`] covers where Newton has no foot to start from: the range of the knots of a NURBS surface, [0, 1] ×
-/// [v₀, vₙ] of a loft surface, guided or not ([`pm_geometry::LoftSurface::defined_range`]).
+/// Decision: an extrusion and a blend surface inverted like a NURBS surface, by Newton from the foot of the point
+/// before, the first from their projection over this range; before, they had no inverse, and a curve lying on them
+/// over a stretch that no closed form has (an edge of a body lying on a round, the contact curve of a round against
+/// the round itself, the cross section two pieces of a round share) failed as unsupported for want of a curve in the
+/// parameter plane. Both evaluate with their derivatives in a few operations since the blend surface is data, and
+/// their projections ([`surface_distance::project`]) are those of the probes. Rejected: a curve in the parameter plane
+/// from the projections alone, without Newton between them, which follows a foot held on a rim of the range.
 ///
 /// # Preconditions
-/// The surface is a NURBS or a loft surface; every other surface with an inverse inverts without a range.
+/// The surface is a NURBS, a loft, a blend or an extrusion surface; every other surface inverts without a range.
 fn defined_range(surface: &Surface) -> Box2 {
     match surface {
         Surface::Nurbs(n) => n.knot_range(),
         Surface::Loft(l) => l.defined_range(),
         Surface::GuidedLoft(l) => l.defined_range(),
+        Surface::Blend(b) => {
+            let (lo, hi) = b.data_range();
+            surface.domain(Box2::new(Vec2::new(lo, -PI), Vec2::new(hi, PI))).range
+        }
+        Surface::Extrusion(e) => {
+            let profile = e.profile();
+            let (u0, u1) = match profile.period() {
+                Some(period) => (0.0, period),
+                None => profile
+                    .domain(-MODEL_EXTENT, MODEL_EXTENT)
+                    .range
+                    .map_or((-MODEL_EXTENT, MODEL_EXTENT), |d| (d.lo(), d.hi())),
+            };
+            Box2::new(Vec2::new(u0, -MODEL_EXTENT), Vec2::new(u1, MODEL_EXTENT))
+        }
         Surface::Plane(_)
         | Surface::Cylinder(_)
         | Surface::Cone(_)
         | Surface::Sphere(_)
         | Surface::Torus(_)
-        | Surface::Sweep(_)
-        | Surface::Extrusion(_)
-        | Surface::Blend(_) => {
-            panic!("only a NURBS and a loft surface are inverted over the range of their definition, got {surface}")
+        | Surface::Sweep(_) => {
+            panic!("only surfaces without an inverse in closed form are inverted over a range, got {surface}")
         }
     }
 }
 
-/// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`
-/// (one with an inverse), unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it,
-/// sought from the foot of the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther
-/// than `limit`.
+/// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`,
+/// unbounded by any range of a face: each point against its foot as [`pcurve_on`] finds it, sought from the foot of
+/// the point before ([`inverse_at`]), the first from `start`. Stops at the first point farther than `limit`.
 ///
 /// # Preconditions
-/// [`has_inverse`] holds for the surface; `ts` is not empty; `start` lies near the foot of the first point (e.g. its
-/// foot over the range of a face).
+/// `ts` is not empty; `start` lies near the foot of the first point (e.g. its foot over the range of a face).
 ///
 /// # Cost
 /// One inverse per parameter up to the first beyond `limit` (on a NURBS, a sweep or a loft surface a Newton solve); no
@@ -1655,10 +1653,6 @@ pub(crate) fn distance_along(
     limit: f64,
     start: Vec2,
 ) -> DistanceCheck {
-    assert!(
-        has_inverse(surface),
-        "the distance along a curve is measured on a surface with an inverse, got {surface}"
-    );
     assert!(
         !ts.is_empty(),
         "the distance along a curve is measured at some parameter"
@@ -2724,24 +2718,35 @@ mod tests {
     }
 
     #[test]
-    fn only_an_extrusion_and_a_blend_surface_have_no_inverse_to_fit_on() {
-        let (nurbs, cylinder, ellipse) = quarter_cylinder();
-        assert!(has_inverse(&nurbs) && has_inverse(&cylinder));
-        assert!(has_inverse(&Surface::Plane(Plane::new(frame()))));
-        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse.clone(), Vec3::Z)));
-        assert!(!has_inverse(&extrusion));
-        let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
-        let sweep = SweepSurface::new(ellipse.clone(), spine, Vec3::Z, 0.0, Twist::Rate(0.1));
-        assert!(has_inverse(&Surface::Sweep(Arc::new(sweep))));
-        let lofted = lofted(
-            &[
-                piece(ellipse, 0.0, 1.0),
-                piece(Curve::Line(Line::new(Vec3::new(0.0, 0.0, 3.0), Vec3::X)), 0.0, 2.0),
-            ],
-            &[0.0, 1.0],
-        );
-        assert!(matches!(lofted.surface, Surface::Loft(_)), "{}", lofted.surface);
-        assert!(has_inverse(&lofted.surface));
+    fn a_curve_on_an_extrusion_or_a_blend_surface_is_fitted_on_it_along_its_own_curve_there() {
+        // An oblique line in the parameter plane of an extruded ellipse and of the round of the edge of a box, as a
+        // curve on each surface, fitted on that surface again: the general way of the curve in the parameter plane
+        // against the special case the curve carries, its own line. The fit lies on the curve within its accuracy and
+        // runs along the line at the same parameter.
+        let (_, _, ellipse) = quarter_cylinder();
+        let extrusion = Surface::Extrusion(Arc::new(ExtrusionSurface::new(ellipse, Vec3::Z)));
+        let cases = [
+            (extrusion, Line2::new(Vec2::new(0.3, -2.0), Vec2::new(0.4, 1.0)), 4.0),
+            (
+                crate::surface_test_support::box_blend(),
+                Line2::new(Vec2::new(1.0, -0.5), Vec2::new(0.8, 0.1)),
+                10.0,
+            ),
+        ];
+        for (surface, line, length) in cases {
+            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), PCurve::Line2(line))));
+            let (fitted, error) = curve.pcurve_on(&surface, 0.0, length, false).expect("a smooth curve");
+            assert!(error <= FIT_ACCURACY, "{surface}: {error}");
+            for k in 0..=16 {
+                let t = length * f64::from(k) / 16.0;
+                let (a, b) = (fitted.eval(t), line.eval(t));
+                assert!(
+                    surface.eval(a.x, a.y).dist(curve.eval(t)) <= FIT_ACCURACY,
+                    "{surface} at {t}"
+                );
+                assert!((a - b).length() < 1e-6, "{surface} at {t}: {a:?} against {b:?}");
+            }
+        }
     }
 
     /// A side of a square twisted along the y axis by 0.1 per unit: the line x = 1, z from −1 to 1 at y = 0.

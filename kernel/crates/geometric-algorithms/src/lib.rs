@@ -230,20 +230,19 @@ pub trait GeometricAlgorithmsCurve {
     /// ```
     fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)>;
 
-    /// The curve in the parameter plane of `surface` (one with an inverse: analytic, NURBS, sweep or loft) on which the
-    /// curve lies, over [t0, t1], with the same parameter, where it has no closed form (e.g. an ellipse on a cylinder):
-    /// the inverse of the surface at the points of the curve (on a NURBS, a sweep or a loft surface their feet, sought
-    /// from the point before), unrolled along it (a periodic coordinate runs on across the seam), fitted until it lies
+    /// The curve in the parameter plane of `surface` on which the curve lies, over [t0, t1], with the same parameter,
+    /// where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at the points of the
+    /// curve (on a surface without an inverse in closed form their feet, sought from the point before), unrolled along
+    /// it (a periodic coordinate runs on across the seam), fitted until it lies
     /// within [`pm_numerics::FIT_ACCURACY`] in space. At a pole at an end of the range the longitude is the limit along
     /// the curve. `closed`: the range is one period of the curve, and the result is periodic with the winding of the
     /// unrolled coordinates over it. With the largest deviation of the fit, measured in space. The fit is that of the
     /// surface ([`pm_geometry::Surface::fit_pcurve`]), which holds the curve in the domain of the surface, at a pole.
     ///
     /// # Preconditions
-    /// The surface is analytic, a NURBS, a sweep or a loft surface; the curve lies on it within the linear resolution
-    /// over the range (a curve beside it gets the curve of the feet of its points, whose distance the caller measures)
-    /// and passes through no pole of it inside the range; the range is finite, and one period of the curve if
-    /// `closed`.
+    /// The curve lies on the surface within the linear resolution over the range (a curve beside it gets the curve of
+    /// the feet of its points, whose distance the caller measures) and passes through no pole of it inside the range;
+    /// the range is finite, and one period of the curve if `closed`.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the fit does not reach its accuracy.
@@ -516,9 +515,8 @@ pub trait GeometricAlgorithmsCurve {
     /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers), or where the
     /// enclosures of the band cannot decide a piece of the curve at the minimum size of a node, at its middle;
     /// [`IntersectionError::NotConverged`] also if the fit of a section does not reach its accuracy;
-    /// [`IntersectionError::Unsupported`] for a section without a closed form on an extrusion, which has no inverse
-    /// to fit on, or for a section whose projection collapses to a point (a perpendicular segment wholly inside a
-    /// plane's tolerance band).
+    /// [`IntersectionError::Unsupported`] for a section whose projection collapses to a point (a perpendicular segment
+    /// wholly inside a plane's tolerance band).
     ///
     /// # Cost
     /// O(1) for the closed forms (a curve × curve intersection for the cross sections); otherwise

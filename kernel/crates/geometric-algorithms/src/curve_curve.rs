@@ -17,11 +17,14 @@
 //! it out (see [`scan`]). The scan of every start value is the general way of which this is an optimization; the
 //! tests compare both.
 //!
-//! **An overlap of the general way ends only where a range ends.** Coincident curves lie on each other beyond their
-//! ranges too, so the run of start values within the tolerance where they overlap reaches an end of the range of one
-//! of them at each of its ends. A run that ends where the curves part inside both ranges is where they pass each other
+//! **An overlap of the general way ends where a range ends, or where the curves part without having bent apart.**
+//! Coincident curves lie on each other beyond their ranges too, so the run of start values within the tolerance where
+//! they overlap reaches an end of the range of one of them at each of its ends. A run that ends where the curves part
+//! inside both ranges is decided as the band decides a part with borders of one sign ([`Pair::lies_over_run`]): where
+//! the curves bend apart over the whole run (their curvatures differ along the side they part to), they pass each other
 //! in a shallow cut, however many start values it holds: a touch where they come closest, as the closed forms decide
-//! a circle tangent to a line. How many start values such a run holds depends on the spans, not on the geometry: an
+//! a circle tangent to a line; where they do not, they lie on each other over the run and leave each other at its ends,
+//! an overlap from border to border (an edge lying on an edge of another face over a part of it). How many start values such a run holds depends on the spans, not on the geometry: an
 //! intersection curve that ends tangentially on a line (the end of the curve of two cylinders on a line of the tangent
 //! plane of one of them) has dense spans there, and its run was an overlap of a few thousandths of a millimetre that
 //! the curve against the surfaces at the line did not confirm. The same rule decides the sections of a curve on a
@@ -51,7 +54,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, nearest_approaches,
-    parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    parameter_resolution_at, part_bound, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::create;
@@ -79,6 +82,11 @@ const PROBE_WINDOW: f64 = 2.0;
 /// the tolerance; along the touch the curves part only quadratically, so its place matters no finer. Depends on the
 /// linear resolution.
 const TOUCH_SECTIONS: usize = 24;
+
+/// How many parts a run within the tolerance is cut into to ask the curvatures of both curves at its places
+/// ([`Pair::lies_over_run`]): 4, the ends, the quarters and the middle. A touch has one curvature difference over its
+/// zone, so a few places tell it from curves that lie on each other over a part, whose difference vanishes there.
+const RUN_PLACES: usize = 4;
 
 /// What the probe of the contact at a common point finds ([`Pair::probe`]).
 ///
@@ -1252,7 +1260,7 @@ impl Pair<'_> {
         }
         let mut overlaps: Vec<_> = joined
             .into_iter()
-            .filter(|&(lo, hi)| self.may_end_overlap(lo) && self.may_end_overlap(hi))
+            .filter(|&(lo, hi)| (self.may_end_overlap(lo) && self.may_end_overlap(hi)) || self.lies_over_run(lo, hi))
             .filter_map(|(lo, hi)| self.overlap(lo, hi))
             .collect();
         if self.uncovered_endpoints(&candidates, &overlaps) {
@@ -1514,6 +1522,61 @@ impl Pair<'_> {
             || same_parameter(t, self.t1)
             || p.coincides(self.b.eval(self.s0), limit)
             || p.coincides(self.b.eval(self.s1), limit)
+    }
+
+    /// True if the curves lie on each other over the run [lo, hi] of `a` that ends inside both ranges (where the
+    /// distance reaches the tolerance on both sides), decided as the band decides a part with borders of one sign
+    /// ([`pm_numerics::Band`]): the curves part to the same side at both ends (the separations from `b` there point the
+    /// same way, beyond the accuracy of their product: not a crossing, whose separations are opposite), and they do
+    /// not bend apart over the run, a touch, whose curvatures differ along that side by more than the accuracy of the
+    /// distance over the run at every place asked ([`RUN_PLACES`] places from end to end): half the difference of
+    /// the curvature vectors along the side times the square of half the run in space, against
+    /// [`PROJECTION_TARGET`]. Where they differ by less at some place, or change their side, the distance runs flat
+    /// there, and the run is the band of curves lying on each other: an overlap, which [`Pair::overlap`] confirms by
+    /// the largest distance in both directions.
+    ///
+    /// Deviation from the band: the curvatures measured at places of the run, not proven over it; as the general way
+    /// of a curve against a surface without a signed distance decides a part (`Job::parts_of_touches`).
+    ///
+    /// Decision: a run that ends inside both ranges decided by the curvature of the distance over it, not always as
+    /// a touch (the module, an overlap of the general way). A curve that lies on another over a stretch and leaves it
+    /// (an edge along an edge of another face over a part of it) was one touch in the middle of the stretch.
+    ///
+    /// # Cost
+    /// Two projections at the ends and per place a projection and the second derivatives of both curves.
+    fn lies_over_run(&self, lo: f64, hi: f64) -> bool {
+        let separation = |t: f64| {
+            let p = self.a.eval(t);
+            let (s, _) = project(self.b, p, self.s0, self.s1);
+            (p - self.b.eval(s), s)
+        };
+        let ((before, _), (after, _)) = (separation(lo), separation(hi));
+        // Each separation is about the tolerance long and placed to the target of the projection: their product is
+        // known to the tolerance times that target.
+        match classify(before.dot(after), self.tol * PROJECTION_TARGET) {
+            Comparison::Greater => {}
+            Comparison::Within | Comparison::Less => return false,
+        }
+        let Some(side) = (before + after).normalized() else {
+            return false;
+        };
+        let reach = self.a.eval(lo).dist(self.a.eval(hi)) / 2.0;
+        let mut sign: Option<Comparison> = None;
+        let curved = (0..=RUN_PLACES).all(|k| {
+            let t = part_bound(lo, hi, RUN_PLACES, k);
+            let (_, s) = separation(t);
+            let (Some(ka), Some(kb)) = (
+                self.a.derivatives(t, 2).curvature(),
+                self.b.derivatives(s, 2).curvature(),
+            ) else {
+                return false;
+            };
+            match classify((ka - kb).dot(side) * reach * reach / 2.0, PROJECTION_TARGET) {
+                Comparison::Within => false,
+                apart => *sign.get_or_insert(apart) == apart,
+            }
+        });
+        !curved
     }
 
     /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of

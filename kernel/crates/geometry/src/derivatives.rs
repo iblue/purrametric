@@ -241,6 +241,42 @@ impl SurfaceDerivatives {
         Some((curvature, dn.dot(a) + n.dot(third + b * 2.0)))
     }
 
+    /// How much more a curve through the point bends towards the normal of the surface than the surface does along the
+    /// tangent of the curve: κ_C · n − κ_n(t), the curvature vector of the curve ([`CurveDerivatives::curvature`])
+    /// along the normal [`SurfaceDerivatives::normal`] less the normal curvature of the surface in the direction of the
+    /// tangent of the curve, projected into the tangent plane, in the parameter plane
+    /// ([`FundamentalForms::normal_curvature`]), in 1 / length. Where the curve is tangent to the surface, the second
+    /// derivative along the curve's arc length of its signed distance from the surface: the curve leaves the surface
+    /// by ½ Δκ s² over the arc s, the second order of a touch. Empty where the surface has no normal, the curve no
+    /// tangent or one along the normal, or the direction of its tangent in the parameter plane is not resolved
+    /// ([`SurfaceDerivatives::resolved_parameters_of`], as at a fold).
+    ///
+    /// # Preconditions
+    /// `self` and `curve` are of order ≥ 2.
+    ///
+    /// # Cost
+    /// The fundamental forms and a solution of the first one; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, CurveEval, Frame, Sphere, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A circle of radius 1 touching a sphere of radius 2 from inside at (2, 0, 0), in a plane through the normal there:
+    /// // it bends by 1 against the outward normal, the sphere by 1/2, so the circle bends 1/2 more.
+    /// let sphere = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+    /// let circle = Circle::new(Frame::new(Vec3::X, Vec3::Y, Vec3::X).expect("not parallel"), 1.0);
+    /// assert!(circle.eval(0.0).dist(Vec3::new(2.0, 0.0, 0.0)) < 1e-12);
+    /// let gap = sphere.derivatives(0.0, 0.0, 2).normal_curvature_gap(&circle.derivatives(0.0, 2));
+    /// assert!(gap.is_some_and(|g| (g + 0.5).abs() < 1e-12));
+    /// ```
+    pub fn normal_curvature_gap(&self, curve: &CurveDerivatives) -> Option<f64> {
+        let (curvature, normal, forms) = (curve.curvature()?, self.normal()?, self.fundamental_forms()?);
+        let tangent = curve.at(1).perpendicular_to(normal).normalized()?;
+        let direction = self.resolved_parameters_of(tangent)?;
+        Some(curvature.dot(normal) - forms.normal_curvature(direction))
+    }
+
     /// The image S_u · d.x + S_v · d.y of a change d of the parameters: the direction in space it stands for, e.g. a
     /// principal direction of [`FundamentalForms::principal`], whose image is a unit vector.
     ///
@@ -1187,5 +1223,36 @@ mod tests {
             (curvature + 0.5).abs() < 1e-12 && rate.abs() < 1e-12,
             "{curvature} {rate}"
         );
+    }
+
+    #[test]
+    fn a_curve_lying_on_a_surface_bends_with_it_and_one_touching_it_bends_by_the_difference() {
+        // A circle of latitude of a sphere lies on it: its curvature along the normal is the normal curvature of the
+        // sphere along it, the gap zero (the special case of a curve on the surface). The tangent line there touches
+        // the sphere: it does not bend, so the gap is minus the normal curvature of the sphere, 1/r in size.
+        use crate::{Circle, CurveEval, Frame, Line, Sphere, SurfaceEval};
+        let (r, latitude) = (2.0, 0.4);
+        let sphere = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), r);
+        let (s, c) = pm_numerics::sin_cos(latitude);
+        let circle = Circle::new(
+            Frame::new(Vec3::new(0.0, 0.0, r * s), Vec3::Z, Vec3::X).expect("not parallel"),
+            r * c,
+        );
+        let d = sphere.derivatives(0.0, latitude, 2);
+        assert!(circle.eval(0.0).dist(d.at(0, 0)) < 1e-12);
+        let on = d.normal_curvature_gap(&circle.derivatives(0.0, 2)).expect("regular");
+        assert!(on.abs() < 1e-12, "{on}");
+        let tangent = Line::new(d.at(0, 0), Vec3::Y);
+        let off = d.normal_curvature_gap(&tangent.derivatives(0.0, 2)).expect("regular");
+        assert!((off.abs() - 1.0 / r).abs() < 1e-12, "{off}");
+    }
+
+    #[test]
+    fn a_curve_without_a_tangent_has_no_gap() {
+        // A curve whose derivatives all vanish has no tangent to bend along.
+        use crate::{Frame, Sphere, SurfaceEval};
+        let sphere = Sphere::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"), 2.0);
+        let d = sphere.derivatives(0.0, 0.0, 2);
+        assert!(d.normal_curvature_gap(&CurveDerivatives::new(2)).is_none());
     }
 }

@@ -111,15 +111,15 @@
       "counters": {
         "BlendSections": 1751,
         "Classifications": 49,
-        "CurveEvaluations": 36473,
+        "CurveEvaluations": 36506,
         "Fits": 31,
         "MarchingSteps": 56,
-        "NewtonSolves": 2225,
-        "NewtonSteps": 4303,
+        "NewtonSolves": 2227,
+        "NewtonSteps": 4304,
         "NotConverged": 88,
-        "Projections": 850,
+        "Projections": 852,
         "RootSteps": 178,
-        "SurfaceEvaluations": 65240
+        "SurfaceEvaluations": 65271
       }
     }
   ]

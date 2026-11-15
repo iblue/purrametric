@@ -692,31 +692,11 @@ fn class(got: &str) -> &str {
     got
 }
 
-/// The surfaces without a signed distance, on which the probes decide a curve with or without Taylor pieces.
-const PROBED: [&str; 7] = [
-    "nurbs",
-    "extrusion",
-    "sweep",
-    "loft",
-    "guided loft",
-    "blend straight",
-    "blend rim",
-];
-
-/// The surfaces without an inverse to fit the curve of a section in the parameter plane on.
-const WITHOUT_INVERSE: [&str; 3] = ["extrusion", "blend straight", "blend rim"];
-
 /// The class of the verdict a cell gives today where it differs from the tolerance model, by the name of the cell
 /// (fixture / row / situation); empty where it gives what the model wants. Each is a defect of the intersection:
 ///
-/// - **A part is a touch.** Where the probes decide (a curve on a surface, which the band does not take, and every
-///   curve against a surface without a signed distance) and in the general way of two curves, a run of start values
-///   within the tolerance that does not reach both ends of the range is taken for a shallow cut and becomes one
-///   touch where the curve comes closest, also where it lies on the surface or on the other curve over that run.
 /// - **The band fails on a torus over a part.** The NURBS curve that lies on a torus over a part and leaves it fails
 ///   with `NotConverged`.
-/// - **No section on an extrusion or a blend.** A curve lying on a surface without an inverse fails with
-///   `Unsupported`: there is no curve in the parameter plane to fit, unless a carrier of the curve has it.
 /// - **A flat crossing of two curves is a touch** where the curves cross in space, not in a common plane (the helix
 ///   on a cylinder and a curve passing through it radially).
 fn today(name: &str) -> Option<&'static str> {
@@ -727,18 +707,9 @@ fn today(name: &str) -> Option<&'static str> {
         [a] => (*a, "", ""),
         _ => panic!("a cell is named by its parts, got {name}"),
     };
-    let curves = ["line", "circle", "helix on a cylinder"];
-    let lying = matches!(situation, "off 0" | "off 0.3" | "off 0.9");
     match (fixture, row, situation) {
         ("torus", "nurbs", "part") => Some("fails NotConverged"),
-        (f, "on surface", "part") if !curves.contains(&f) => Some("touch at"),
-        (f, _, "part") if PROBED.contains(&f) || curves.contains(&f) => Some("touch at"),
         ("helix on a cylinder", "nurbs", "cross") => Some("touch at"),
-        // A line along an extrusion has its section in closed form.
-        ("extrusion", "line", _) => None,
-        (f, _, _) if WITHOUT_INVERSE.contains(&f) && lying => Some("fails Unsupported"),
-        (f, "blend", "") if f.starts_with("contact on the ") => Some("fails Unsupported"),
-        ("cross curve on one piece", "the next piece", "") => Some("fails Unsupported"),
         _ => None,
     }
 }

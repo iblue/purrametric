@@ -64,8 +64,8 @@ use pm_face_algorithms::prelude::*;
 use pm_face_algorithms::{Containment, Convexity, settle_uncertain};
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    BranchEnds, Contact, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError, PointKind, SearchRegion,
-    SurfaceIntersection,
+    BranchEnds, Contact, CurveSurfaceIntersection, CurveSurfacePoint, Hints, IntersectionBranch, IntersectionError,
+    Origin, PointKind, SearchRegion, SurfaceIntersection,
 };
 use pm_geometry::{Carrier, Curve, CurveContinuation, CurveEval, Line2, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_naming::Name;
@@ -73,7 +73,7 @@ use pm_numerics::{
     Box2, Box3, Comparison, DisjointSets, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, MODEL_SPACING,
     Placement, Range, Vec2, Vec3, classify, compare_exact, compare_parameters, compare_with_tolerance,
     consecutive_stops, exceeds_local_tolerance, floored_tolerance, larger_tolerance, largest_tolerance, orient,
-    part_bound, second_order_reach, smaller_exact,
+    part_bound, same_parameter, second_order_reach, smaller_exact,
 };
 use pm_oriented_geometry::PlannedFace;
 use pm_oriented_geometry::prelude::*;
@@ -139,7 +139,33 @@ struct SewCut {
     own: Option<EdgeId>,
 }
 
+/// True if the intersection `x` of a curve over `range` with `surface`, a blend surface, measured the curve lying on it
+/// over the whole range: a section from its start to its end within the parameter resolution, decided against the
+/// tolerance ([`Origin::Within`]), not known from the carriers of the curve ([`Origin::Constructed`], which the sewing
+/// takes as any result). That was the failure `Unsupported` before the intersection fitted curves in the parameter
+/// plane of a blend surface; the sewing reads it as it read that failure, until it takes the sections of its curves
+/// on its pieces as results. A piece whose surface is analytic (a round that is a cylinder or a torus) always had its
+/// sections, which the sewing takes as any result.
+///
+/// # Cost
+/// O(sections).
+fn lies_wholly_within(x: &CurveSurfaceIntersection, (t0, t1): (f64, f64), surface: &Surface) -> bool {
+    matches!(surface, Surface::Blend(_))
+        && x.sections
+            .iter()
+            .any(|s| matches!(s.origin, Origin::Within(_)) && same_parameter(s.t0, t0) && same_parameter(s.t1, t1))
+}
+
 impl SewCut {
+    /// True if the intersection `x` of the cut with `surface` measured the cut lying on it over its whole range
+    /// ([`lies_wholly_within`]).
+    ///
+    /// # Cost
+    /// O(sections).
+    fn lies_wholly_within(&self, x: &CurveSurfaceIntersection, surface: &Surface) -> bool {
+        lies_wholly_within(x, (self.t0, self.t1), surface)
+    }
+
     /// The surfaces the cut lies on by its construction, the piece and the other, with its curves in their parameter
     /// planes: what a question of the cut against one of them knows of it
     /// ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]).
@@ -747,10 +773,16 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     if matches!(&c.kind, SheetCurveKind::Off(g, _) if world.face(*g).surface() == face.surface()) {
                         continue;
                     }
+                    let fail = |why| failed(piece.edge, SewPartner::Face(f), why);
                     let x = c
                         .curve
                         .intersect_surface(face.surface(), c.t0, c.t1, face_region, c.tol)
-                        .map_err(|why| failed(piece.edge, SewPartner::Face(f), why))?;
+                        .map_err(fail)?;
+                    // A rim lying on a face of a blend over its whole range fails as it failed when the intersection
+                    // gave no section on a blend surface: the sewing has no hints for it yet.
+                    if lies_wholly_within(&x, (c.t0, c.t1), face.surface()) {
+                        return Err(fail(IntersectionError::Unsupported(c.curve.eval((c.t0 + c.t1) / 2.0))));
+                    }
                     for p in x.points {
                         // A hit at a corner of the curve that is a hint of this cut already (within the tolerances of
                         // both) is no hint of its own: the corner is the place, and C3 groups the two.
@@ -2363,17 +2395,23 @@ fn rim_events(
             if joined || on_support || !c.curve.bounding_box(c.t0, c.t1).expanded(c.tol).intersects(&own) {
                 continue;
             }
+            let fail = |why| {
+                let j = *owners[k].first().expect("every curve of the sheet bounds a piece");
+                failed(
+                    piece.edge,
+                    SewPartner::Sheet(BlendCell::Blend(traced.pieces[j].edge)),
+                    why,
+                )
+            };
             let x = c
                 .curve
                 .intersect_surface(&piece.blended.surface, c.t0, c.t1, region, c.tol)
-                .map_err(|why| {
-                    let j = *owners[k].first().expect("every curve of the sheet bounds a piece");
-                    failed(
-                        piece.edge,
-                        SewPartner::Sheet(BlendCell::Blend(traced.pieces[j].edge)),
-                        why,
-                    )
-                })?;
+                .map_err(fail)?;
+            // A curve of the sheet lying on the piece over its whole range fails as it failed when the intersection
+            // gave no section on a blend surface: the sewing has no events for it yet.
+            if lies_wholly_within(&x, (c.t0, c.t1), &piece.blended.surface) {
+                return Err(fail(IntersectionError::Unsupported(c.curve.eval((c.t0 + c.t1) / 2.0))));
+            }
             for p in x.points {
                 let place = piece.locate(p.uv, p.position, c.tol);
                 if place != PiecePlace::Outside {
@@ -2572,14 +2610,11 @@ fn cut_pieces(
                     cut.deviation,
                     &cut.carriers(),
                 ) {
-                    Ok(x) => x,
                     // The cut lies within the tolerance of the other piece over its whole range: a stretch of it
                     // shorter than the band in which that piece touches the face of the cut along its contact curve
                     // (4.4·10⁻³ mm at the vertex of the round of two edges at r = 13.2, in a band of 1.6·10⁻²). It
                     // meets the other piece at its ends as anywhere: they are the places, and nothing splits it.
-                    // Rejected: failing as a section on a surface without an inverse, which this question needs
-                    // no curve in the parameter plane for.
-                    Err(IntersectionError::Unsupported(_)) => {
+                    Ok(x) if cut.lies_wholly_within(&x, &other.blended.surface) => {
                         for e in cut.ends.into_iter().flatten() {
                             if !through.iter().any(|&(_, q)| q == e) {
                                 through.push((points[e].position, e));
@@ -2587,6 +2622,7 @@ fn cut_pieces(
                         }
                         continue;
                     }
+                    Ok(x) => x,
                     Err(why) => return Err(failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why)),
                 };
                 for p in x.points {
@@ -2803,9 +2839,9 @@ fn triple_points(
                 cut.deviation,
                 &cut.carriers(),
             ) {
-                Ok(x) => x,
                 // The cut lies on the third piece within the tolerance over its whole range: no place of its own.
-                Err(IntersectionError::Unsupported(_)) => continue,
+                Ok(x) if cut.lies_wholly_within(&x, &third.blended.surface) => continue,
+                Ok(x) => x,
                 Err(why) => {
                     return Err(failed(
                         traced.pieces[cut.piece].edge,

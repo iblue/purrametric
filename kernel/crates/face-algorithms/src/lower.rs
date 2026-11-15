@@ -13,9 +13,8 @@ use pm_geometry::{
     SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, SINGULAR_PIVOT, Vec2, Vec3, clamp_exact,
-    classify as classify_value, compare_exact, compare_parameters, compare_with_tolerance, first_order_reach,
-    same_parameter, touch_zone,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify as classify_value,
+    compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, same_parameter, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -98,7 +97,8 @@ pub(crate) fn touch_at_end(
 /// True if the curve of `edge` touches the surface of `face` at `point` within the zone of a touch at an end vertex
 /// of `edge` that lies on the surface ([`end_in_touch_zone`]): the touch is the one at the vertex, which the question
 /// of lower dimension (the vertex on the face) has. The curvatures differ by the normal curvature of the surface along
-/// the tangent of the curve against that of the curve, both along the normal of the surface.
+/// the tangent of the curve against that of the curve, both along the normal of the surface
+/// ([`pm_geometry::SurfaceDerivatives::normal_curvature_gap`]).
 ///
 /// # Cost
 /// The second derivatives of the curve and the surface at the touch; a projection onto the surface per end vertex in
@@ -107,20 +107,10 @@ pub(crate) fn touch_at_end_on_face(edge: EdgeRef<'_>, face: FaceRef<'_>, point: 
     let surface = face.surface();
     let c = edge.curve().derivatives(point.t, 2);
     let d = surface.derivatives(point.uv.x, point.uv.y, 2);
-    let (Some(curvature), Some(normal), Some(forms)) = (c.curvature(), d.normal(), d.fundamental_forms()) else {
+    let Some(gap) = d.normal_curvature_gap(&c) else {
         return false;
     };
-    // The direction of the tangent in the parameter plane: C′ = S_u du + S_v dv in the tangent plane.
-    let (su, sv, tangent) = (d.at(1, 0), d.at(0, 1), c.at(1));
-    let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
-    let (bu, bv) = (tangent.dot(su), tangent.dot(sv));
-    let det = e * g - f * f;
-    match classify_value(det, SINGULAR_PIVOT * e * g) {
-        Comparison::Greater => {}
-        Comparison::Less | Comparison::Within => return false,
-    }
-    let direction = Vec2::new((bu * g - bv * f) / det, (bv * e - bu * f) / det);
-    let difference = (curvature.dot(normal) - forms.normal_curvature(direction)).abs();
+    let difference = gap.abs();
     let range = face.uv_box();
     end_in_touch_zone(
         edge,
