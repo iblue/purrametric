@@ -1774,7 +1774,7 @@ impl<'s> Search<'s> {
                 uv_b: r.pcurve_b.eval(t),
             })
         });
-        let crest_points = self.crest_results(&mut touches, &mut starts);
+        let crest_points = self.crest_results(hints, &mut touches, &mut starts, &mut candidates);
         // The balls the subdivision found are zones and candidates as those about the points of the hints.
         let mut zones = zones;
         for (point, ball) in found.balls.drain(..) {
@@ -1898,16 +1898,32 @@ impl<'s> Search<'s> {
     }
 
     /// What the crests with a decided band give the result: the touches along them go to `touches`, the starts of the
-    /// branches on both sides of a crest where the least gap lies below the band to `starts`, and the points where
-    /// the surfaces touch in a point are returned.
+    /// branches on both sides of a crest where the least gap lies below the band to `starts`, the points where two
+    /// branches cross within the tolerance to `candidates`, which the classification of the singular points resolves
+    /// into a junction with its four half branches ([`Search::crossing`]), and the points where the surfaces touch in
+    /// a point are returned.
     ///
     /// A touch along a crest whose curve on the other surface cannot be fitted is an undecided region over the box of
     /// the crest there.
     ///
+    /// Decision: a stretch of a touch that ends at borders of the band on both sides and holds a point of the hints
+    /// `touching` is that point, not a branch. Over such a stretch the gap has an extremum whose curvature is not
+    /// proven (two surfaces that are both flat along the tangent of their touch: a quartic gap), and the surfaces lie
+    /// within the tolerance of each other along all of it: a short touch along a curve and a touch in a point with
+    /// that zone describe the same points, and the caller, who knows from its construction that the surfaces touch
+    /// in the point, says which. Without the hint it is the stretch, as the band has it. A stretch that reaches an
+    /// end of the range of the crest is a touch along a curve whatever the hints say.
+    ///
     /// # Cost
     /// Per touch along a crest the fit of its curve on the other surface; per stretch below the band two root
     /// searches across.
-    fn crest_results(&self, touches: &mut Vec<Raw>, starts: &mut Vec<GuidePoint>) -> Vec<IntersectionPoint> {
+    fn crest_results(
+        &self,
+        hints: &Hints,
+        touches: &mut Vec<Raw>,
+        starts: &mut Vec<GuidePoint>,
+        candidates: &mut Vec<Candidate>,
+    ) -> Vec<IntersectionPoint> {
         let mut points = Vec::new();
         let crests = self.crests.borrow();
         for (number, found) in crests.iter().enumerate() {
@@ -1948,6 +1964,18 @@ impl<'s> Search<'s> {
                     CrestPart::Along { s0, s1, gap } => {
                         // A touch along the whole of a crest that comes round is closed.
                         let whole = found.crest.range();
+                        let between_borders = !same_parameter(s0, whole.0) && !same_parameter(s1, whole.1);
+                        let along = found.crest.across().other().index();
+                        let known_point = between_borders
+                            && hints.touching.iter().any(|&h| {
+                                let p = &self.through[h];
+                                let uv = if found.side == Side::A { p.uv_a } else { p.uv_b };
+                                found.crest.explains_point(uv)
+                                    && crest_holds(found.crest.periods()[along], uv.component(along), (s0, s1))
+                            });
+                        if known_point {
+                            continue;
+                        }
                         let closed = found.crest.is_closed()
                             && same_parameter(s0, whole.0)
                             && same_parameter(s1, whole.1);
@@ -1985,8 +2013,13 @@ impl<'s> Search<'s> {
                             hint: None,
                         });
                     }
-                    // The branches that cross or turn there are traced from the stretches below the band beside it.
-                    CrestPart::Saddle { .. } | CrestPart::Turn { .. } => {}
+                    // Two branches cross there within the tolerance: a candidate of a singular point.
+                    CrestPart::Saddle { s, .. } => candidates.push(Candidate {
+                        point: guide(found.crest.at(s)),
+                        ends: Vec::new(),
+                    }),
+                    // One branch turns round there: traced from the stretch below the band beside it.
+                    CrestPart::Turn { .. } => {}
                 }
             }
             for (a, b) in found.crest.below(parts) {
@@ -6059,6 +6092,19 @@ impl<'s> Search<'s> {
     }
 }
 
+/// True if the parameter `s` along a crest, at some turn of its `period` where the crest was followed across a seam,
+/// lies in the stretch `stretch` of it.
+fn crest_holds(period: Option<f64>, s: f64, (s0, s1): (f64, f64)) -> bool {
+    let turns = match period {
+        Some(p) => vec![s - p, s, s + p],
+        None => vec![s],
+    };
+    turns.into_iter().any(|s| {
+        compare_exact(s, s0, "a parameter along a crest against the start of a stretch of it") != Ordering::Less
+            && compare_exact(s, s1, "a parameter along a crest against the end of a stretch of it") != Ordering::Greater
+    })
+}
+
 /// Where a walk over the step [lo, hi] of a curve (`ahead`: from lo to hi, otherwise from hi to lo) leaves a range,
 /// given the parts of the step in which a coordinate of the curve lies within its bounds (ascending, as [`within`]
 /// gives them): the place where it enters the first stretch beyond them that leaves, and the middle of that stretch,
@@ -9046,20 +9092,31 @@ mod tests {
     }
 
     #[test]
-    fn a_touch_along_a_curve_nobody_explains_fails_at_the_first_candidate_on_it() {
+    fn a_touch_along_a_curve_nobody_gives_is_found_along_the_crest_of_the_gap() {
         // A cylinder of radius 3 around the round of radius 2, 1 from its axis towards the edge: the round touches it
-        // from inside along the line through the middle of its band, which no rim and no contact curve gives.
+        // from inside along the line through the middle of its band, which no rim and no contact curve gives. The
+        // crest of the gap across the band is that line, and the gap stays within the tolerance along all of it.
         let around = Surface::Cylinder(Cylinder::new(
             frame(Vec3::new(0.0, 2.0 + FRAC_1_SQRT_2, 8.0 - FRAC_1_SQRT_2), Vec3::X),
             3.0,
         ));
         let (result, cells) = box_blend_counting(&around, Box2::new(Vec2::new(1.9, -1.0), Vec2::new(2.8, 11.0)));
-        let Err(IntersectionError::Tangential(at)) = result else {
-            panic!("a touch along a curve nobody explains, got {result:?}");
+        let x = result.expect("the touch along the line is found");
+        let [touch] = x.branches.as_slice() else {
+            panic!("one branch, got {}", x.branches.len());
         };
-        let on_line = Vec3::new(at.x, 2.0 - FRAC_1_SQRT_2 * 2.0, 8.0 + FRAC_1_SQRT_2 * 2.0);
-        assert!(at.dist(on_line) < 1e-3, "{at:?} beside the line of touch");
-        assert!(cells < (SUBDIVISION_MAX_PAIRS / 16) as u64, "{cells} cells");
+        assert_eq!(touch.contact, Contact::Tangential);
+        assert!((touch.t1 - touch.t0 - 10.0).abs() < 1e-9, "along the whole edge");
+        for t in [touch.t0, (touch.t0 + touch.t1) / 2.0, touch.t1] {
+            let p = touch.curve.eval(t);
+            let on_line = Vec3::new(p.x, 2.0 - FRAC_1_SQRT_2 * 2.0, 8.0 + FRAC_1_SQRT_2 * 2.0);
+            assert!(p.dist(on_line) < 1e-3, "{p:?} beside the line of touch");
+        }
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        // The crest explains a ribbon of 8 zones to each side (against a curved surface the ribbon is not widened: the
+        // enclosure of the curvature of the gap across loses the cancellation of its terms); beside it the cells are
+        // halved until their boxes are thinner than the gap there, about 1,500 cells along this touch of 10 mm.
+        assert!(cells < (SUBDIVISION_MAX_PAIRS / 8) as u64, "{cells} cells");
     }
 
     #[test]

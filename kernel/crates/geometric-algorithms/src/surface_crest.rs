@@ -300,9 +300,14 @@ const ALONG: usize = 5;
 /// across, and enclosures of its second derivatives over the whole ribbon.
 ///
 /// With n the order of the ribbon: `centre` holds ∂ₛⁱ ∂ₜʲ g at the centre for i + j < n, `line` enclosures of them over
-/// the middle line for i + j ≤ n, and `whole` enclosures over the whole ribbon for i ≤ 1, j ≤ 2. A function F = ∂ₛⁱ ∂ₜʲ g
-/// along the middle line is its Taylor polynomial of the degree n − 1 − i − j, from the derivatives at the centre, plus
-/// ∂ₛⁿ⁻ʲ ∂ₜʲ g at some place of the line times sᵏ / k! for k = n − i − j ([`Certificate::along`]).
+/// the middle line for i + j ≤ n, and `whole` enclosures over the whole ribbon for i ≤ 1, j ≤ 3, as far as n reaches. A
+/// function F = ∂ₛⁱ ∂ₜʲ g along the middle line is its Taylor polynomial of the degree n − 1 − i − j, from the
+/// derivatives at the centre, plus ∂ₛⁿ⁻ʲ ∂ₜʲ g at some place of the line times sᵏ / k! for k = n − i − j
+/// ([`Certificate::along`]). Over the whole ribbon a derivative is that on the middle line plus its derivative across
+/// somewhere in the ribbon times t ([`Certificate::across`]): the enclosure by intervals of a second derivative of the
+/// distance over a wide ribbon loses the cancellation of its terms (on a round inside a cylinder it held ∂ₜₜ g only to
+/// ±100 % at twice the width of 16 zones), that of the third enters with one power of the width more and need only be
+/// small against the second.
 ///
 /// Decision: the Taylor polynomial of the distance itself with jets, not the polynomial level of the other surface
 /// along a polynomial piece of P. The distance is one formula for every surface with one (a square root, two for a
@@ -313,9 +318,9 @@ const ALONG: usize = 5;
 /// along a touch: it is of the size of the remainder of the ribbon itself, a few times that, and falls with the fourth
 /// power of the length of the part.
 struct Certificate {
-    centre: Jet<Jet<Range, 2>, ALONG>,
-    line: Jet<Jet<Range, 2>, ALONG>,
-    whole: Jet<Jet<Range, 3>, 2>,
+    centre: Jet<Jet<Range, 3>, ALONG>,
+    line: Jet<Jet<Range, 3>, ALONG>,
+    whole: Jet<Jet<Range, 4>, 2>,
     order: usize,
 }
 
@@ -330,7 +335,7 @@ impl Certificate {
         Certificate {
             centre: gap.jets(|i, j| (i + j < order).then(|| ribbon.at_centre(i, j))),
             line: gap.jets(|i, j| (i + j <= order).then(|| ribbon.over(i, j, middle))),
-            whole: gap.jets(|i, j| Some(ribbon.over(i, j, Range::new(-1.0, 1.0)))),
+            whole: gap.jets(|i, j| (i + j <= order).then(|| ribbon.over(i, j, Range::new(-1.0, 1.0)))),
             order,
         }
     }
@@ -338,7 +343,7 @@ impl Certificate {
     /// A range that holds ∂ₛⁱ ∂ₜʲ g on the whole middle line of the ribbon, see the type.
     ///
     /// # Preconditions
-    /// j ≤ 1 and i + j ≤ the order of the ribbon.
+    /// j ≤ 2 and i + j ≤ the order of the ribbon.
     fn along(&self, i: usize, j: usize) -> Range {
         let terms = self.order - i - j;
         let zero = Range::point(0.0);
@@ -358,12 +363,22 @@ impl Certificate {
         Range::of_cubic_over_unit(derivatives).plus(last.times(power).over(Range::point(factorial)))
     }
 
-    /// A range that holds ∂ₛⁱ ∂ₜʲ g over the whole ribbon.
+    /// A range that holds ∂ₛⁱ ∂ₜʲ g over the whole ribbon, by intervals alone.
     ///
     /// # Preconditions
-    /// i ≤ 1 and j ≤ 2.
+    /// i ≤ 1, j ≤ 3 and i + j ≤ the order of the ribbon.
     fn over(&self, i: usize, j: usize) -> Range {
         self.whole.derivative(i).derivative(j)
+    }
+
+    /// A range that holds ∂ₛⁱ ∂ₜʲ g over the whole ribbon: that on the middle line plus ∂ₛⁱ ∂ₜʲ⁺¹ g somewhere in the
+    /// ribbon times t in [−1, 1].
+    ///
+    /// # Preconditions
+    /// i ≤ 1, j ≤ 2 and i + j < the order of the ribbon.
+    fn across(&self, i: usize, j: usize) -> Range {
+        self.along(i, j)
+            .plus(self.over(i, j + 1).times(Range::new(-1.0, 1.0)))
     }
 
     /// What the certificate proves of g across the ribbon.
@@ -371,7 +386,7 @@ impl Certificate {
         Proof {
             middle: self.along(0, 0),
             tilt: self.along(0, 1).largest_magnitude(),
-            bend: self.over(0, 2),
+            bend: self.across(0, 2),
         }
     }
 
@@ -380,7 +395,7 @@ impl Certificate {
     fn slope(&self, proof: &Proof) -> Option<Range> {
         let reach = proof.reach()?;
         let spread = Range::point(reach)
-            .times(Range::point(self.over(1, 1).largest_magnitude()))
+            .times(Range::point(self.across(1, 1).largest_magnitude()))
             .hi();
         Some(self.along(1, 0).plus(Range::around(0.0, spread)))
     }
@@ -709,18 +724,11 @@ impl<'s> Crest<'s> {
                 let node = self.nodes[k];
                 // Along, the piece to the next node: as long as a part of the band is.
                 let next = self.nodes[if k == last { k - 1 } else { k + 1 }];
-                let half = (next.s - node.s).abs() / 2.0;
-                let (centre, along, across) = (self.uv(node.s, node.t), self.uv(half, node.turn * half), self.uv(0.0, wider));
-                let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
-                if !(domain.contains(centre - reach) && domain.contains(centre + reach)) {
-                    return false;
-                }
-                Ribbon::of(self.gap.surface, centre, along, across).is_some_and(|ribbon| {
-                    let whole: Jet<Jet<Range, 3>, 1> =
-                        self.gap.jets(|i, j| Some(ribbon.over(i, j, Range::new(-1.0, 1.0))));
+                let (a, b) = if k == last { (next.s, node.s) } else { (node.s, next.s) };
+                self.ribbon_of(a, b, wider, &domain).is_some_and(|ribbon| {
                     // In the coordinates of the ribbon the curvature across is that of the parameter times W².
                     compare_exact(
-                        whole.value().derivative(2).lo(),
+                        Certificate::new(&self.gap, &ribbon).proof().bend.lo(),
                         RIBBON_CONVEXITY * node.across * wider * wider,
                         "a certified lower bound of the curvature across a ribbon against the share of that at the \
                          crest it must keep, a choice of the search",
@@ -745,6 +753,11 @@ impl<'s> Crest<'s> {
     /// start.
     pub(crate) fn is_closed(&self) -> bool {
         self.closed
+    }
+
+    /// The parameter of P across the crest; the other runs along it.
+    pub(crate) fn across(&self) -> ParameterAxis {
+        self.across
     }
 
     /// Per parameter of P its period where the crest was followed without bounds in it.
@@ -958,15 +971,21 @@ impl<'s> Crest<'s> {
     /// The ribbon about the chord of the crest over [a, b]; empty where it leaves the domain of P or P has no bounds
     /// of its derivatives over it.
     fn ribbon(&self, a: f64, b: f64) -> Option<Ribbon> {
+        self.ribbon_of(a, b, self.width, &self.domain)
+    }
+
+    /// The ribbon of the half width `width` about the chord of the crest over [a, b], within `domain`; empty where it
+    /// leaves the domain or P has no bounds of its derivatives over it.
+    fn ribbon_of(&self, a: f64, b: f64, width: f64, domain: &Box2) -> Option<Ribbon> {
         let half = (b - a) / 2.0;
         let middle = a + half;
         let (ta, tb, tm) = (self.place(a).0, self.place(b).0, self.place(middle).0);
         // Midway between the chord and the crest at the middle: the line nearest to the crest over the part.
         let centre = self.uv(middle, (tm + (ta + tb) / 2.0) / 2.0);
         let along = self.uv(half, (tb - ta) / 2.0);
-        let across = self.uv(0.0, self.width);
+        let across = self.uv(0.0, width);
         let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
-        let inside = self.domain.contains(centre - reach) && self.domain.contains(centre + reach);
+        let inside = domain.contains(centre - reach) && domain.contains(centre + reach);
         inside.then(|| Ribbon::of(self.gap.surface, centre, along, across)).flatten()
     }
 
