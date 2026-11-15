@@ -41,6 +41,7 @@ use crate::curve_distance::{is_longer_than, project};
 use crate::march::TracedBranch;
 use crate::surface_axial::{axial, common_axis, is_of_revolution, lying_about};
 use crate::surface_distance;
+use crate::surface_relation::{related, released};
 use crate::surface_special::special;
 use crate::surface_straight::{line_range, parallel};
 use crate::surface_sweep::common_motion;
@@ -82,7 +83,33 @@ fn intersect_within(
     hints: &Hints,
     tol: f64,
 ) -> Result<SurfaceIntersection, IntersectionError> {
-    let geometry = match closed_form(a, b, region, hints, tol) {
+    // What the surfaces know of each other: all the region holds where a rule proves it, otherwise known branches for
+    // the closed forms and the search.
+    let related = related(a, b, region, tol);
+    if related.complete {
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.related", || {
+            (
+                format!(
+                    "{a} x {b}: {} branches of their construction, all the region holds",
+                    related.branches.len()
+                ),
+                Vec::new(),
+            )
+        });
+        let geometry = Geometry {
+            branches: related.branches,
+            ..Geometry::default()
+        };
+        return Ok(assembled(a, b, region, hints, tol, geometry));
+    }
+    let extended;
+    let hints_used = if related.branches.is_empty() {
+        hints
+    } else {
+        extended = related.as_hints(hints, tol);
+        &extended
+    };
+    let geometry = match closed_form(a, b, region, hints_used, tol) {
         Ok(geometry) => {
             pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.closed-form", || {
                 (
@@ -99,13 +126,43 @@ fn intersect_within(
                     Vec::new(),
                 )
             });
-            traced(a, b, region, hints, tol).inspect_err(step_failed)?
+            if related.blend_first() {
+                // The search samples the strips about the known branches on its first surface and projects onto
+                // the second: onto a blend, by the plane of the cross section through the point, far cheaper than onto
+                // a support without a signed distance (see `Related::blend_first`).
+                let swapped = Hints {
+                    known: hints_used.known.iter().map(IntersectionBranch::swapped).collect(),
+                    ..hints_used.clone()
+                };
+                traced(b, a, &region.swapped(), &swapped, tol)
+                    .inspect_err(step_failed)?
+                    .swapped()
+            } else {
+                traced(a, b, region, hints_used, tol).inspect_err(step_failed)?
+            }
         }
         Err(Unclosed::Failed(e)) => {
             step_failed(&e);
             return Err(e);
         }
     };
+    let result = assembled(a, b, region, hints_used, tol, geometry);
+    Ok(if related.branches.is_empty() {
+        result
+    } else {
+        released(result, hints.through.len())
+    })
+}
+
+/// [`assemble`] with the step of the trace that shows its result.
+fn assembled(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    hints: &Hints,
+    tol: f64,
+    geometry: Geometry,
+) -> SurfaceIntersection {
     let result = assemble(a, b, region, hints, tol, geometry);
     pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.assemble", || {
         use pm_trace::{Tagged, TraceValue};
@@ -124,7 +181,7 @@ fn intersect_within(
             values,
         )
     });
-    Ok(result)
+    result
 }
 
 /// The step of a failed intersection, at the place it names.

@@ -7,7 +7,7 @@ key = "ssi.no-closed-form"
 title = "No closed form"
 text = "Pairs with a closed form give lines, circles and ellipses. No family fits this position, so the pair is traced."
 file = "geometric-algorithms/src/surface_surface.rs"
-anchor = "let geometry = match closed_form(a, b, region, hints, tol) {"
+anchor = "let geometry = match closed_form(a, b, region, hints_used, tol) {"
 before = 1
 after = 5
 
@@ -16,7 +16,7 @@ key = "ssi.closed-form"
 title = "Closed form"
 text = "A family of closed forms fits this position: the branches follow without a search. This is the special case the traced way is tested against."
 file = "geometric-algorithms/src/surface_surface.rs"
-anchor = "let geometry = match closed_form(a, b, region, hints, tol) {"
+anchor = "let geometry = match closed_form(a, b, region, hints_used, tol) {"
 before = 1
 after = 5
 
@@ -213,6 +213,15 @@ file = "geometric-algorithms/src/surface_traced.rs"
 anchor = "let points = self.singular_points(candidates, &mut branches, &mut touches, hints, zones, rims_searched)?;"
 before = 0
 after = 5
+
+[[step]]
+key = "ssi.related"
+title = "Relation of the surfaces"
+text = "The surfaces know of each other from their construction: a round touches its support along its contact curve, two rounds touch along the circle they share at a joint. A rule shows the relation is all the region holds, so the search ends here."
+file = "geometric-algorithms/src/surface_surface.rs"
+anchor = "let related = related(a, b, region, tol);"
+before = 2
+after = 12
 
 [[step]]
 key = "ssi.assemble"

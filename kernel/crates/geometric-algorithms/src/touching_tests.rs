@@ -147,15 +147,17 @@ fn shift_name(k: f64) -> String {
 /// The verdict a cell gives today where it differs from the tolerance model, by the name of the cell (pair /
 /// displacement); empty where it gives what the model wants. Each is a defect of the intersection:
 ///
-/// - **A blend against its procedural support** (extrusion, loft, guided loft, sweep), the support as the blend knows
-///   it: undecided (`U`), the subdivision runs along the contact curve, which no construction gives the search, to its
-///   limit. Displaced, the same or worse: no band on the general way.
-/// - **A blend against its analytic support displaced near the tolerance**: the touch or the crossings with an
-///   undecided region beside them, or only that region: the implicit way leaves the zone beside a touch undecided.
-/// - **Two rounds at the joint of their chain**: undecided along the cross circle both share there, on the rim of
-///   both regions.
-/// - **An isolated touch displaced into the other surface within the tolerance** (−0.9): the small loop of the exact
-///   crossing besides the point; at −1.5 on a torus a second point besides the loop.
+/// - **A blend against its procedural support** (extrusion, loft, guided loft, sweep) moved off the place the blend
+///   knows, so that no relation of the surfaces holds: undecided (`U`), the subdivision runs along the touch to its
+///   limit; no band on the general way. As the blend knows it, the relation gives the contact curve.
+/// - **A blend against its analytic support displaced near the tolerance** beyond what [`Surface::coincidence`] takes
+///   for the same surface: the touch or the crossings with an undecided region beside them, or only that region: the
+///   implicit way leaves the zone beside a touch undecided.
+/// - **Two rounds at the joint of their chain, one displaced within the tolerance**: undecided along the cross circle
+///   both share within it, on the rim of both regions; exact, the relation of the two rounds gives it.
+/// - **A torus touching a plane at its outer equator, displaced into it** (−0.9): the small loop of the exact crossing
+///   besides the point (its candidate lies off the critical point, outside the zone); at −1.5 a second point besides the
+///   loop.
 /// - **A plane touching a cone along a generator, displaced within the tolerance**: nothing apart, crossings and
 ///   undecided regions into it; exact, the closed form through the apex decides.
 /// - **NURBS without a construction** touching a plane along a line, lying on it over a part, and a NURBS against its
@@ -177,7 +179,6 @@ fn today(name: &str) -> Option<&'static str> {
         "blend / its extrusion support / -0.9" => Some("1U"),
         "blend / its extrusion support / -1.5" => Some("1U"),
         "blend / its extrusion support / -3" => Some("1U"),
-        "blend / its extrusion support / exact" => Some("1U"),
         "blend / its guided loft support / +0.3" => Some("1U"),
         "blend / its guided loft support / +0.9" => Some("1U"),
         "blend / its guided loft support / +1.5" => Some("1U"),
@@ -185,13 +186,11 @@ fn today(name: &str) -> Option<&'static str> {
         "blend / its guided loft support / -0.9" => Some("1U"),
         "blend / its guided loft support / -1.5" => Some("1U"),
         "blend / its guided loft support / -3" => Some("1U"),
-        "blend / its guided loft support / exact" => Some("1U"),
         "blend / its loft support / +0.3" => Some("1U"),
         "blend / its loft support / +0.9" => Some("1U"),
         "blend / its loft support / -0.3" => Some("1X 1U"),
         "blend / its loft support / -0.9" => Some("1X 1U"),
         "blend / its loft support / -1.5" => Some("5X 14U"),
-        "blend / its loft support / exact" => Some("1U"),
         "blend / its sweep support / +0.3" => Some("1U"),
         "blend / its sweep support / +0.9" => Some("1U"),
         "blend / its sweep support / +1.5" => Some("1U"),
@@ -200,12 +199,10 @@ fn today(name: &str) -> Option<&'static str> {
         "blend / its sweep support / -0.9" => Some("1U"),
         "blend / its sweep support / -1.5" => Some("1U"),
         "blend / its sweep support / -3" => Some("1U"),
-        "blend / its sweep support / exact" => Some("1U"),
         "blend / its torus support / +1.5" => Some("1U"),
         "blend / its torus support / -0.9" => Some("1T 1U"),
         "blend / its torus support / -1.5" => Some("1U"),
         "blend / its torus support / -3" => Some("1U"),
-        "cylinder / sphere beside it / -0.9" => Some("1X 1P"),
         "nurbs / its refinement / +0.3" => Some("1U"),
         "nurbs / its refinement / +0.9" => Some("1U"),
         "nurbs / its refinement / +1.5" => Some("1U"),
@@ -225,7 +222,6 @@ fn today(name: &str) -> Option<&'static str> {
         "nurbs parabolic cylinder / plane / -0.3" => Some("2X 1U"),
         "nurbs parabolic cylinder / plane / -0.9" => Some("fails Tangential"),
         "nurbs parabolic cylinder / plane / exact" => Some("1U"),
-        "nurbs paraboloid / plane / -0.9" => Some("1X 1P"),
         "plane / cone lying on it along a generator / +0.9" => Some("none"),
         "plane / cone lying on it along a generator / -0.9" => Some("2X 2U"),
         "round along x / round along y at the corner, margin 0" => Some("none"),
@@ -233,7 +229,6 @@ fn today(name: &str) -> Option<&'static str> {
         "straight round / rim round at their joint / +0.9" => Some("1U"),
         "straight round / rim round at their joint / -0.3" => Some("1U"),
         "straight round / rim round at their joint / -0.9" => Some("1U"),
-        "straight round / rim round at their joint / exact" => Some("1U"),
         "torus / plane at its outer equator / -0.9" => Some("1X 1P"),
         "torus / plane at its outer equator / -1.5" => Some("1X 2P"),
         "twisted sweep of a circle / its cylinder / +0.3" => Some("2T 1U"),

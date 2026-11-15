@@ -502,7 +502,9 @@ fn face_face_cells() -> Vec<Cell> {
 /// intersection:
 ///
 /// - **Two rounds at the joint of their chain** touch along the circle both cross sections share there, on the rim of
-///   both faces; the intersection of the surfaces subdivides along it to its limit and leaves it undecided.
+///   both faces. The intersection of the surfaces gives it (the relation of two rounds at a joint); but the piece lies
+///   on the boundary of both faces at every point, which the intersection of two faces takes for a contradiction to the
+///   questions of lower dimension (an edge lying on an edge) unless they pass it as a hint, as the cell does not.
 fn faces_today(name: &str) -> Option<&'static str> {
     match name {
         "straight round / rim round at their joint" => Some("fails NotConverged"),

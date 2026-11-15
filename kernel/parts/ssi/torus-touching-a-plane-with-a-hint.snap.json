@@ -27,7 +27,7 @@
         "Projections": 17,
         "QuadratureIntervals": 8,
         "SubdivisionPairs": 11,
-        "SurfaceEvaluations": 23,
+        "SurfaceEvaluations": 25,
         "SurfaceIntersections": 1
       }
     }

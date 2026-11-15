@@ -7,6 +7,8 @@ the flat valley across it, where the normals are not parallel and step 5 takes i
 classifying it at the bottom the way halved along the line up to the limit of the subdivision, the implicit way after
 it as well, and the intersection failed as `NotConverged` after 0.17 s. At the bottom the first such candidate looks
 for the touches along the contact curves, finds the line, and its strip keeps the rest of the subdivision off it.
+Since the relations of the surfaces the round knows the plane as its support: the contact curve is the branch, and the
+rule for a support with a signed distance shows it all the region holds, without a search.
 """
 
 [a]

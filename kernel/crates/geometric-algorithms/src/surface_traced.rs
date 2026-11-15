@@ -283,6 +283,11 @@ fn within_bound(extent: f64, bound: f64) -> bool {
 /// smallest tolerance) and the fold lies within that of its last node. Depends on the halving of the march.
 const FOLD_ZONE_FACTOR: f64 = 2.0;
 
+/// How many places along a closed branch tell whether it lies in the zone of an isolated touch (see
+/// [`Search::singular_points`]): sixteen, at most a sixteenth of a turn apart on the loop of a cut shallower than the
+/// tolerance, which is an ellipse of the second order about the touch; the zone is decided by that order as well.
+const LOOP_SAMPLES: usize = 16;
+
 /// True if the box of a piece of the subdivision, with the diagonal `diagonal`, is below the minimum size `min_size`,
 /// where the subdivision stops halving it: compared exactly. The minimum size bounds the subdivision as the smallest
 /// step bounds a march; a piece at it is halved once more, which finds the same start points and candidates, so the
@@ -5119,14 +5124,23 @@ impl<'s> Search<'s> {
                 continue;
             }
             self.step_classify(&p, "Touching", "Q definite: an isolated touch");
+            // A closed branch in the ball of radius w₂ about the point, or with every sample in its zone (where the
+            // second order keeps the surfaces within the tolerance, the ellipse with the half axes w₁ and w₂), is a cut
+            // shallower than the tolerance: the touch itself. The zone, because about a touch whose eigenvalues differ
+            // the loop of a cut reaches out to w₁ along the flatter direction, beyond the ball (a sphere into a
+            // cylinder by 0.9 tolerances gave the loop and the point).
+            let zone = self.zone_of_touch(&p, w1);
             dropped.extend((0..branches.len()).filter(|&i| {
                 let r = &branches[i];
                 r.closed
-                    && r.curve
+                    && (r
+                        .curve
                         .bounding_box(r.t0, r.t1)
                         .corners()
                         .iter()
                         .all(|x| within_bound(x.dist(p.position), w2))
+                        || (0..LOOP_SAMPLES)
+                            .all(|k| zone.holds(r.curve.eval(r.t0 + (r.t1 - r.t0) * k as f64 / LOOP_SAMPLES as f64))))
             }));
             points.push(IntersectionPoint {
                 position: p.position,

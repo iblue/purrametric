@@ -1,0 +1,1072 @@
+//! What two surfaces know of each other from their definitions, asked before the closed forms and the search: the
+//! branches along which they touch by their construction, cut to the search region, and whether those branches are all
+//! the region holds, so that the search can end.
+//!
+//! Two relations are known:
+//!
+//! - **A blend surface and its support.** A blend of a circular cross section (a round) touches each support given as
+//!   a surface along its contact curve, which its fit carries in both parameter planes ([`BlendSurface`], the contact
+//!   curves of the build). The support is the other surface if it is the same value, placed like the blend, or the
+//!   same set of points under another value as far as the definitions tell ([`Surface::coincidence`], `Same`): the
+//!   twin faces of a surface that comes back at another place with another value. On a twin the curve in the
+//!   parameter plane of the other surface is fitted to the contact curve.
+//! - **Two blend surfaces at a joint.** Two rounds whose regions both end at a cross section, where both cross sections
+//!   are one circle within the linear resolution (the pieces of a chain on both sides of a joint), touch along the arc
+//!   of that circle that both regions hold.
+//!
+//! **When the relation is all.** The search ends with the relation where a rule proves that the surfaces meet nowhere
+//! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
+//! (so that it need not find a touch it cannot trace) and the search decides the rest.
+//!
+//! - A round against a support with a signed distance ([`Surface::implicit`]: plane, cylinder, cone, sphere, torus):
+//!   the centre c(u) of every ball of the blend lies at the distance ρ(u) from the support by construction (its cross
+//!   sections are solved so), and every point of the blend lies on the sphere of its ball. The signed distance d is
+//!   1-Lipschitz ([`pm_geometry::DISTANCE_LIPSCHITZ`]), so on the side of the centres σ·d(q) ≥ σ·d(c) − |q − c| = 0
+//!   for every point q of the blend: the blend never crosses the whole unbounded support, whatever the regions. It
+//!   comes within the tolerance of it only where σ·d ≤ τ. That set holds the contact curve; the rule proves it holds
+//!   nothing else of the region of the blend by enclosures of d over the boxes of cells of that region
+//!   ([`Implicit::distance_over`]), except a strip along the contact curve in which the zone of the touch lies
+//!   ([`contact_strip`]). The meeting points within the strip are those of the touch along the contact curve.
+//! - Two rounds at a joint: each region lies on its own closed side of the plane of the shared circle (within the
+//!   accuracy of the circle), the two on opposite sides, and farther than the tolerance from it except a sliver at the
+//!   joint whose points lie within its reach of the circle (its length times the bound of the derivative along u).
+//!   Two points within the tolerance of each other then both lie within the tolerance of the plane, so in the slivers,
+//!   within their reaches of the circle: the touch along it ([`on_its_side`]). The reaches are together at most
+//!   [`MAX_LOCAL_TOL`], what the model carries as the tolerance of an edge.
+//!
+//! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
+//! projections of the strips about the known branches ([`Related::blend_first`]).
+//!
+//! Deviation from the plan (8.7): the relations live in the geometric algorithms, not as `Surface::constructed_contacts`
+//! in the geometry, because the contact curves of a blend in both parameter planes are fitted by the build of the blend
+//! there (`GeometricAlgorithmsBlendSurface::contact_pcurves`); and the support is recognised by
+//! [`Surface::coincidence`] as well as by its value, which takes in the twins of the same set of points that the
+//! definitions decide (13.11 S4, as far as `coincidence` decides it). The results carry no `origin` yet: an
+//! [`crate::IntersectionBranch`] has no such field, which the plan gives it with phase 7b.
+//!
+//! Rejected: a rule for the supports without a signed distance (NURBS, extrusion, loft, guided loft, sweep, blend). The
+//! touch is of the second order; enclosures of the first order (boxes) prove the distance beyond the tolerance only at
+//! cells of the size of the zone of the touch, √(2 τ / λ), along the whole contact curve, and without a distance of
+//! the support each cell costs a projection onto it, more than the search with the known branch costs. There the
+//! search decides with the branches of the relation as known branches.
+
+use std::cmp::Ordering;
+use std::sync::Arc;
+
+use pm_geometry::{
+    BlendSupport, BlendSurface, Coincidence, Curve, CurveEval, Implicit, Line2, PCurve, PCurveEval, SupportSide,
+    Surface, SurfaceCurve, SurfaceEval, representative_from,
+};
+use pm_numerics::{
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
+    larger_exact, parameter_resolution_at, smaller_exact, sqrt,
+};
+
+use crate::curve_distance::is_longer_than;
+use crate::surface_surface::Raw;
+use crate::{
+    BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, Hints,
+    IntersectionBranch, PointKind, SearchRegion, SurfaceIntersection,
+};
+
+/// How deep, in tolerances, the blend must lie beyond the support at the rim of the strip along the contact curve
+/// ([`contact_strip`]) at its samples: twice the tolerance, so that the cells beyond the strip have the margin of a
+/// tolerance for the looseness of their enclosures, where the distance grows with the second order.
+const STRIP_DEPTH: f64 = 2.0;
+
+/// How many times the width of the strip along the contact curve is grown from its first guess, √(2 τ / ρ) of a plane
+/// support, by doubling, before the touch counts as not isolated across the curve (a support curved like the ball,
+/// along which it touches over a band): 2¹⁶, from a zone of a few thousandths of a radian to beyond a half turn.
+const STRIP_DOUBLINGS: usize = 16;
+
+/// How many samples along the contact curve set the width of its strip ([`contact_strip`]): the ends, the middle and
+/// the quarters and eighths between them.
+const STRIP_SAMPLES: usize = 9;
+
+/// The most cells the rule for a round on a support with a signed distance encloses before it gives up and leaves the
+/// region to the search. A round along a straight edge on a plane needs a few dozen (33 for the round of 8 mm of the
+/// matrix), its boxes lying along the plane. The box of a cell is that of the spans of the fit over it
+/// (`BlendSurface::bounding_box`), which does not shrink with the cell along u: where the blend curves along u (a round
+/// on a cylinder, a cone or a torus), the cells next to the strip find no enclosure beyond the tolerance at any size,
+/// and the rule gives up after these cells, about two milliseconds, against the tens of the search it leaves the
+/// region to.
+const MAX_CELLS: usize = 512;
+
+/// How many times a piece of a region is halved towards the joint by [`on_its_side`] before it gives up: from a region
+/// of a metre to the linear resolution, 2⁴⁰.
+const MAX_SIDE_HALVINGS: usize = 40;
+
+/// The branches two surfaces share by their construction within a search region, and whether they are all the region
+/// holds.
+///
+/// Invariant: every branch is tangential and lies in both parameter ranges of the region, with its curves on both
+/// surfaces within its deviation. `complete` holds only where a rule of the module proves that the surfaces meet
+/// nowhere else in the region within the tolerance. Established by [`related`].
+#[derive(Debug, Default)]
+pub(crate) struct Related {
+    /// The branches, as the closed forms give theirs.
+    pub(crate) branches: Vec<Raw>,
+    /// Whether the branches are all the region holds.
+    pub(crate) complete: bool,
+    /// See [`Related::blend_first`].
+    blend_first: bool,
+}
+
+impl Related {
+    /// Whether a holds a contact curve of the relation as a blend on b, a loft or a guided loft: then the search, which
+    /// samples the strips about the known branches on its first surface and projects the samples onto its second, runs
+    /// with the roles swapped, projecting onto the blend (by the plane of its cross section through the point) instead
+    /// of onto the loft (by start values per span and Newton through its sections). The result is that of the search
+    /// either way, within the tolerance; only the cost differs.
+    ///
+    /// Decision by measurement on the rounds of the matrix of the tests (the search with the contact curve as a known
+    /// branch, the test build with optimizations): a round at the foot of a loft 5.9 s with the blend as a against
+    /// 0.39 s with the loft as a, of a guided loft 0.50 s against 0.047 s. Not for the other supports, where the order
+    /// cost more swapped: a sweep 0.10 against 0.16 s, an extrusion 0.09 against 0.12 s, and on supports with a signed
+    /// distance, whose implicit way is taken whatever the roles, a cylinder 11 against 63 ms.
+    pub(crate) fn blend_first(&self) -> bool {
+        self.blend_first
+    }
+
+    /// `hints` with the branches of the relation added as known branches, their ends as points of `through` after
+    /// those of `hints`: what the search takes where the relation is not all the region holds, so that it need not find
+    /// the touch, which it cannot trace. A branch of the relation that a known branch of `hints` covers at its ends and
+    /// its middle (within the tolerance and that of the known branch) is left out: the caller knew it. Unchanged where
+    /// nothing is added.
+    ///
+    /// # Cost
+    /// Per branch of the relation and known branch of `hints`, three projections onto the known branch.
+    pub(crate) fn as_hints(&self, hints: &Hints, tol: f64) -> Hints {
+        let mut out = hints.clone();
+        for r in &self.branches {
+            let covered = hints.known.iter().any(|k| {
+                [r.t0, (r.t0 + r.t1) / 2.0, r.t1].into_iter().all(|t| {
+                    let (_, distance) = k.curve.project(r.curve.eval(t), k.t0, k.t1);
+                    classify(distance, tol + k.tolerance()) == Comparison::Within
+                })
+            });
+            if covered {
+                continue;
+            }
+            let ends = if r.closed {
+                BranchEnds::Closed
+            } else {
+                out.through.push(r.curve.eval(r.t0));
+                out.through.push(r.curve.eval(r.t1));
+                BranchEnds::Open(out.through.len() - 2, out.through.len() - 1)
+            };
+            out.known.push(IntersectionBranch {
+                curve: r.curve.clone(),
+                pcurve_a: r.pcurve_a.clone(),
+                pcurve_b: r.pcurve_b.clone(),
+                t0: r.t0,
+                t1: r.t1,
+                ends,
+                contact: r.contact,
+                deviation: r.deviation,
+            });
+        }
+        out
+    }
+}
+
+/// `result` of an intersection with the hints of [`Related::as_hints`], for the caller who gave `given` points
+/// `through`: a point of a hint the relation added is no hint of the caller's; it is a point `Junction` where more than
+/// one branch ends there, otherwise a point `Boundary` where the branch of the relation leaves the region.
+///
+/// # Cost
+/// One pass over the branches and the points.
+pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> SurfaceIntersection {
+    let mut ends = vec![0_usize; result.points.len()];
+    for b in &result.branches {
+        if let BranchEnds::Open(s, e) = b.ends {
+            ends[s] += 1;
+            ends[e] += 1;
+        }
+    }
+    for (p, n) in result.points.iter_mut().zip(ends) {
+        if p.hint.is_some_and(|h| h >= given) {
+            p.hint = None;
+            p.kind = if n > 1 {
+                PointKind::Junction
+            } else {
+                PointKind::Boundary(None)
+            };
+        }
+    }
+    result
+}
+
+/// The relations of `a` and `b` within `region` (see the module): the contact curves of a round on its support and
+/// the arcs of the circles two rounds share at a joint, cut to the region, and whether the rules prove them all.
+/// Without a relation, empty and not complete.
+///
+/// # Preconditions
+/// As for [`crate::GeometricAlgorithmsSurface::intersect`]; `tol` > 0.
+///
+/// # Cost
+/// Per support of a blend that is the other surface: the fits of its contact curve over the region
+/// ([`GeometricAlgorithmsBlendSurface::contact_pcurves`]), on a twin a fit of its curve on the other surface, the
+/// intersections of both curves in the parameter planes with the rims of the region, and on a support with a signed
+/// distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two blends: four circles of
+/// their fits, a map of their parameters per pair, and per region at most [`MAX_SIDE_HALVINGS`] boxes and bounds of the
+/// derivative. Nothing for a pair without a blend.
+pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Related {
+    let mut related = Related::default();
+    let mut all = true;
+    for blend_is_a in [true, false] {
+        let (x, y, uv_x, uv_y) = if blend_is_a {
+            (a, b, region.uv_a, region.uv_b)
+        } else {
+            (b, a, region.uv_b, region.uv_a)
+        };
+        let Surface::Blend(blend) = x else {
+            continue;
+        };
+        if blend.is_chord() {
+            continue;
+        }
+        for side in [SupportSide::Left, SupportSide::Right] {
+            let BlendSupport::Surface(support, _) = blend.support(side) else {
+                continue;
+            };
+            let placed = placed_support(blend, support);
+            let same_value = placed == *y;
+            if !same_value && placed.coincidence(y, tol, || region.space.diagonal()) != Coincidence::Same {
+                continue;
+            }
+            let Some(contact) = contact(x, blend, side, y, same_value, (uv_x, uv_y), tol) else {
+                all = false;
+                continue;
+            };
+            let implicit = y.implicit();
+            all &= contact.whole && implicit.is_some_and(|d| touch_is_all(x, blend, &contact, d, uv_x, tol));
+            related.blend_first |= blend_is_a && matches!(y, Surface::Loft(_) | Surface::GuidedLoft(_));
+            related
+                .branches
+                .extend(contact.branches.into_iter().map(|r| oriented(r, blend_is_a)));
+        }
+    }
+    if let (Surface::Blend(first), Surface::Blend(second)) = (a, b)
+        && let Some((branch, alone)) = joint((a, first), (b, second), region, tol)
+    {
+        all &= alone;
+        related.branches.push(branch);
+    }
+    related.complete = all && !related.branches.is_empty();
+    related
+}
+
+/// The support surface `support` of `blend` placed like the blend: the same value where the placement is the identity.
+fn placed_support(blend: &BlendSurface, support: &Surface) -> Surface {
+    if equal_exact(
+        blend.placement(),
+        &Transform::IDENTITY,
+        "a placement as built: the identity exactly where none moved the blend",
+    ) {
+        support.clone()
+    } else {
+        support.transformed(blend.placement())
+    }
+}
+
+/// A branch of the relations with the blend as a (`blend_is_a`) or as b: its curves in the parameter planes swapped
+/// where the blend is b.
+fn oriented(r: Raw, blend_is_a: bool) -> Raw {
+    if blend_is_a {
+        r
+    } else {
+        Raw {
+            pcurve_a: r.pcurve_b.clone(),
+            pcurve_b: r.pcurve_a.clone(),
+            ..r
+        }
+    }
+}
+
+/// The contact curve of a round with one of its supports within a region (see [`contact`]).
+struct ContactCurve {
+    /// The pieces within both ranges of the region, the blend as a.
+    branches: Vec<Raw>,
+    /// The curve on the blend, over `range`.
+    on_blend: PCurve,
+    /// The range of u over which it was fitted: that of the region within the data of the blend.
+    range: (f64, f64),
+    /// Whether `range` is the whole range of u of the region: where it is not, the region holds more of the blend than
+    /// the relation explains.
+    whole: bool,
+}
+
+/// The contact curve of `blend` (the surface `x`) with its support `side`, which is the surface `y` (its value where
+/// `same_value`, otherwise a twin): the curve on the blend over the range of u of `uv.0` within the data of the blend,
+/// on y its curve of the fit, or on a twin a curve fitted to it, cut to both ranges `uv`. Empty where the contact
+/// curves cannot be fitted.
+///
+/// # Cost
+/// The fits of the contact curve over the range, a fit on a twin, and the cuts with the rims ([`pieces_in`]).
+fn contact(
+    x: &Surface,
+    blend: &BlendSurface,
+    side: SupportSide,
+    y: &Surface,
+    same_value: bool,
+    uv: (Box2, Box2),
+    tol: f64,
+) -> Option<ContactCurve> {
+    let (d0, d1) = blend.data_range();
+    let u0 = larger_exact(
+        uv.0.min.x,
+        d0,
+        "the starts of two ranges, the later of which bounds both",
+    );
+    let u1 = smaller_exact(
+        uv.0.max.x,
+        d1,
+        "the ends of two ranges, the earlier of which bounds both",
+    );
+    if compare_exact(u0, u1, "the ends of the common range of two ranges") != Ordering::Less {
+        return None;
+    }
+    let whole = compare_exact(
+        u0,
+        uv.0.min.x,
+        "the start of a range, the region's where it starts there",
+    ) == Ordering::Equal
+        && compare_exact(u1, uv.0.max.x, "the end of a range, the region's where it ends there") == Ordering::Equal;
+    let (on_blend, on_support, deviation) = blend.contact_pcurves(side, u0, u1).ok()?;
+    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(x.clone(), on_blend.clone())));
+    // A contact curve not longer than the tolerance is no branch (the assembly drops such pieces), and the rims of a
+    // region that thin in u are no curves to cut it with.
+    if !is_longer_than(&curve, u0, u1, tol) {
+        return Some(ContactCurve {
+            branches: Vec::new(),
+            on_blend,
+            range: (u0, u1),
+            whole,
+        });
+    }
+    let (on_y, deviation) = if same_value {
+        (on_support, deviation)
+    } else {
+        let (on_y, fitted) = curve.pcurve_on(y, u0, u1, false).ok()?;
+        (
+            on_y,
+            larger_exact(
+                deviation,
+                fitted,
+                "deviations, the largest of which bounds all; a tie changes nothing",
+            ),
+        )
+    };
+    let pieces = pieces_in([&on_blend, &on_y], [uv.0, uv.1], (u0, u1)).ok()?;
+    let branches = pieces
+        .into_iter()
+        .map(|(t0, t1)| Raw {
+            deviation,
+            ..Raw::exact(
+                curve.clone(),
+                on_blend.clone(),
+                on_y.clone(),
+                (t0, t1),
+                false,
+                Contact::Tangential,
+            )
+        })
+        .collect();
+    Some(ContactCurve {
+        branches,
+        on_blend,
+        range: (u0, u1),
+        whole,
+    })
+}
+
+/// The pieces of [t0, t1] over which both curves `pcurves` lie in their ranges `boxes`: the parameters where either
+/// meets a rim of its range ([`GeometricAlgorithmsPCurve::intersect_pcurve`] with each side as a line, the ends of a
+/// run along a side included) split the range, and the pieces whose middles lie in both ranges are kept, neighbours
+/// joined. Only the rims the box of a curve reaches beyond are asked: a curve whose box lies in its range (the contact
+/// curve on a blend over the range of the region, as a rule) crosses none.
+///
+/// Decision: the rims a curve reaches beyond, not all four. Besides the cost, a contact curve whose range begins at
+/// the rim of the region where the data of its blend begin met that rim at its own start, and the probe of the
+/// intersection of two curves stepped beyond its range there, onto the continuation of the fitted curve, which has no
+/// boxes of spans (a failure of a precondition of the projection onto a curve).
+///
+/// # Errors
+/// That of an intersection of a curve with a rim.
+///
+/// # Cost
+/// The box of each curve; at most four intersections of curves in the parameter plane per curve, none where it lies
+/// in its range.
+fn pieces_in(
+    pcurves: [&PCurve; 2],
+    boxes: [Box2; 2],
+    (t0, t1): (f64, f64),
+) -> Result<Vec<(f64, f64)>, crate::IntersectionError> {
+    let mut cuts = vec![t0, t1];
+    for (pcurve, b) in pcurves.into_iter().zip(boxes) {
+        let reach = pcurve.bounding_box(t0, t1);
+        let beyond = |x: f64, bound: f64, below: bool| {
+            let order = compare_exact(x, bound, "the box of a curve against its range, beyond it or not");
+            if below {
+                order == Ordering::Less
+            } else {
+                order == Ordering::Greater
+            }
+        };
+        // Per side from the corner it starts at, counterclockwise: v = min, u = max, v = max, u = min.
+        let crossed = [
+            beyond(reach.min.y, b.min.y, true),
+            beyond(reach.max.x, b.max.x, false),
+            beyond(reach.max.y, b.max.y, false),
+            beyond(reach.min.x, b.min.x, true),
+        ];
+        let corners = [b.min, Vec2::new(b.max.x, b.min.y), b.max, Vec2::new(b.min.x, b.max.y)];
+        // The resolution of parameters at the size of the range: a crossing of a rim is found to it.
+        let resolution = parameter_resolution_at(larger_exact(
+            b.min.length(),
+            b.max.length(),
+            "lengths of the corners, the larger of which sets the resolution; a tie changes nothing",
+        ));
+        for i in (0..corners.len()).filter(|&i| crossed[i]) {
+            let (from, to) = (corners[i], corners[(i + 1) % corners.len()]);
+            let side = to - from;
+            let Some(direction) = side.normalized() else {
+                continue;
+            };
+            let rim = PCurve::Line2(Line2::new(from, direction));
+            let x = rim.intersect_pcurve(pcurve, 0.0, side.length(), t0, t1, resolution)?;
+            cuts.extend(x.points.iter().map(|p| p.s));
+            cuts.extend(x.overlaps.iter().flat_map(|o| [o.s0, o.s1]));
+        }
+    }
+    cuts.sort_by(|p, q| compare_exact(*p, *q, "parameters of crossings, sorted exactly; a tie is one cut"));
+    let mut pieces: Vec<(f64, f64)> = Vec::new();
+    for pair in cuts.windows(2) {
+        let (s, e) = (pair[0], pair[1]);
+        if compare_exact(s, e, "neighbouring cuts, a piece only where they differ") != Ordering::Less {
+            continue;
+        }
+        let m = (s + e) / 2.0;
+        if !pcurves.iter().zip(&boxes).all(|(c, b)| b.contains(c.eval(m))) {
+            continue;
+        }
+        match pieces.last_mut() {
+            Some(last)
+                if compare_exact(
+                    last.1,
+                    s,
+                    "the end of a piece and the start of the next cut, equal where joined",
+                ) == Ordering::Equal =>
+            {
+                last.1 = e;
+            }
+            _ => pieces.push((s, e)),
+        }
+    }
+    Ok(pieces)
+}
+
+/// Whether the touch of the round `blend` (the surface `x`) along `contact` with a support that has the signed
+/// distance `implicit` is all the region `uv` of the blend holds within `tol` (see the module): the centres of its balls
+/// lie at their radius on one side of the support, and every cell of the region outside the strip along the contact
+/// curve ([`contact_strip`]) lies farther than `tol` on that side by the enclosure of the distance over its box. False
+/// where the centre does not lie at its radius from the support (the support is not the one the blend rolls on, as a
+/// twin with another sense of its normal is), where the strip finds no width, or beyond [`MAX_CELLS`] cells.
+///
+/// Decision: the cells halve along the longer side in space (its extent in the parameter times the bound of the
+/// derivative across it), so that their boxes, whose size the enclosure loses, stay round.
+///
+/// # Cost
+/// The strip ([`contact_strip`]); then per cell a box of the blend over it and an enclosure of the distance, O(1),
+/// at most [`MAX_CELLS`]. No search, no projection.
+fn touch_is_all(
+    x: &Surface,
+    blend: &BlendSurface,
+    contact: &ContactCurve,
+    implicit: Implicit<'_>,
+    uv: Box2,
+    tol: f64,
+) -> bool {
+    let (u0, u1) = contact.range;
+    let middle = (u0 + u1) / 2.0;
+    let circle = blend.circle(middle);
+    let (centre_distance, _) = implicit.signed_distance(circle.centre);
+    let radius = circle.x.length();
+    // The centre lies at the radius of its ball from the support by the construction of the cross section, up to the
+    // fit, far below the tolerance; otherwise the support is not that of the ball.
+    if compare_exact(
+        (centre_distance.abs() - radius).abs(),
+        tol,
+        "the deviation of a centre from its offset against the tolerance, a fit far below it where it is the offset",
+    ) == Ordering::Greater
+    {
+        return false;
+    }
+    let positive = compare_exact(centre_distance, 0.0, "a distance of a radius, far from zero") == Ordering::Greater;
+    let sigma = if positive { 1.0 } else { -1.0 };
+    let Some(width) = contact_strip(x, blend, contact, implicit, sigma, uv, tol) else {
+        return false;
+    };
+    let mut cells = vec![uv];
+    let mut count = 0;
+    while let Some(cell) = cells.pop() {
+        count += 1;
+        if count > MAX_CELLS {
+            return false;
+        }
+        let along = contact.on_blend.bounding_box(cell.min.x, cell.max.x);
+        let in_strip = compare_exact(cell.min.y, along.min.y - width, "a place against the rim of the strip")
+            != Ordering::Less
+            && compare_exact(cell.max.y, along.max.y + width, "a place against the rim of the strip")
+                != Ordering::Greater;
+        if in_strip {
+            continue;
+        }
+        let d = implicit.distance_over(&x.bounding_box(cell));
+        let depth = if positive { d.lo() } else { -d.hi() };
+        if compare_exact(
+            depth,
+            tol,
+            "an enclosure rounded outward against the tolerance it must exceed; at it the cell may touch",
+        ) == Ordering::Greater
+        {
+            continue;
+        }
+        let (du, dv) = (cell.max.x - cell.min.x, cell.max.y - cell.min.y);
+        // A cell across a rim of the strip whose contact curve wanders less than half its width over it is halved
+        // across, where the rim parts what lies in the strip from what is proven apart.
+        let across_rim = compare_exact(cell.max.y, along.min.y - width, "a place against the rim of the strip")
+            == Ordering::Greater
+            && compare_exact(cell.min.y, along.max.y + width, "a place against the rim of the strip") == Ordering::Less
+            && compare_exact(
+                along.max.y - along.min.y,
+                dv / 2.0,
+                "the wandering of the contact curve over a cell against half its width",
+            ) != Ordering::Greater;
+        let along_u = !across_rim
+            && match x.derivative_bounds(cell) {
+                Some(bound) => {
+                    compare_exact(
+                        du * bound.x,
+                        dv * bound.y,
+                        "extents of a cell in space, the longer halved; a tie halves across",
+                    ) == Ordering::Greater
+                }
+                None => true,
+            };
+        let c = cell.center();
+        if along_u {
+            cells.push(Box2::new(cell.min, Vec2::new(c.x, cell.max.y)));
+            cells.push(Box2::new(Vec2::new(c.x, cell.min.y), cell.max));
+        } else {
+            cells.push(Box2::new(cell.min, Vec2::new(cell.max.x, c.y)));
+            cells.push(Box2::new(Vec2::new(cell.min.x, c.y), cell.max));
+        }
+    }
+    true
+}
+
+/// The half width in v of the strip along the contact curve on the blend within which the round may come within the
+/// tolerance of its support (the zone of the touch, which the rule of [`touch_is_all`] leaves to the touch): at
+/// [`STRIP_SAMPLES`] places along the contact curve the offset across it from √(2 τ / ρ), the zone of a plane support,
+/// doubled until the blend lies at least [`STRIP_DEPTH`] tolerances beyond the support on both sides (a side outside
+/// the region `uv` holds), the largest. Empty where some place needs more than [`STRIP_DOUBLINGS`] doublings: the touch
+/// is no isolated touch across the curve.
+///
+/// The width is no proof: the cells beyond the strip are proven apart, and within the strip every point within the
+/// tolerance lies at most its width from the contact curve, which is the zone in which the touch is not resolved.
+///
+/// # Cost
+/// At most [`STRIP_SAMPLES`] · 2 · ([`STRIP_DOUBLINGS`] + 1) evaluations of the blend and of the distance.
+fn contact_strip(
+    x: &Surface,
+    blend: &BlendSurface,
+    contact: &ContactCurve,
+    implicit: Implicit<'_>,
+    sigma: f64,
+    uv: Box2,
+    tol: f64,
+) -> Option<f64> {
+    let (u0, u1) = contact.range;
+    let mut width: f64 = 0.0;
+    for i in 0..STRIP_SAMPLES {
+        let u = u0 + (u1 - u0) * i as f64 / (STRIP_SAMPLES - 1) as f64;
+        let v = contact.on_blend.eval(u).y;
+        let deep = |w: f64| {
+            [v - w, v + w].into_iter().all(|place| {
+                let outside = compare_exact(place, uv.min.y, "a place against the range of the region")
+                    == Ordering::Less
+                    || compare_exact(place, uv.max.y, "a place against the range of the region") == Ordering::Greater;
+                outside
+                    || compare_exact(
+                        sigma * implicit.signed_distance(x.eval(u, place)).0,
+                        STRIP_DEPTH * tol,
+                        "a sampled depth against the depth wanted at the rim of the strip: it sets a width, the cells \
+                         beyond prove",
+                    ) == Ordering::Greater
+            })
+        };
+        let mut w = sqrt(2.0 * tol / blend.circle(u).x.length());
+        let mut doublings = 0;
+        while !deep(w) {
+            doublings += 1;
+            if doublings > STRIP_DOUBLINGS {
+                return None;
+            }
+            w *= 2.0;
+        }
+        width = larger_exact(
+            width,
+            w,
+            "widths, the largest of which holds all; a tie changes nothing",
+        );
+    }
+    Some(width)
+}
+
+/// The arc of the circle that the rounds `first` (the surface a) and `second` (the surface b) share at a joint, with
+/// whether it is all the region holds: where the region of each ends at a cross section in u and both cross sections
+/// are one circle within the linear resolution ([`GeometricAlgorithmsCurve::parameter_map`]), the arc both ranges of
+/// v hold as a tangential branch, its curve that circle with the place v of `first` as its parameter. All, where both
+/// regions lie on opposite sides of the plane of the circle beyond their slivers at the joint ([`on_its_side`]).
+/// Empty where no end of either region is such a joint.
+///
+/// # Cost
+/// Per pair of ends, the circles of both fits and a map of their parameters; for a joint, per region at most
+/// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative.
+fn joint(
+    (a, first): (&Surface, &BlendSurface),
+    (b, second): (&Surface, &BlendSurface),
+    region: &SearchRegion,
+    tol: f64,
+) -> Option<(Raw, bool)> {
+    if first.is_chord() || second.is_chord() {
+        return None;
+    }
+    let ends = |uv: Box2, blend: &BlendSurface| {
+        let (d0, d1) = blend.data_range();
+        [uv.min.x, uv.max.x].into_iter().filter(move |&u| {
+            compare_exact(u, d0, "a place against the data, which holds it or not") != Ordering::Less
+                && compare_exact(u, d1, "a place against the data, which holds it or not") != Ordering::Greater
+        })
+    };
+    let (va, vb) = (
+        (region.uv_a.min.y, region.uv_a.max.y),
+        (region.uv_b.min.y, region.uv_b.max.y),
+    );
+    for ua in ends(region.uv_a, first) {
+        let Some(circle) = first.circle(ua).to_circle() else {
+            continue;
+        };
+        let on_first = Curve::Circle(circle);
+        for ub in ends(region.uv_b, second) {
+            let Some(other) = second.circle(ub).to_circle() else {
+                continue;
+            };
+            let Some((alpha, beta)) =
+                on_first.parameter_map(va.0, va.1, &Curve::Circle(other), vb.0, vb.1, LINEAR_RESOLUTION)
+            else {
+                continue;
+            };
+            let Some((t0, t1)) = common_arc(va, vb, alpha, beta) else {
+                continue;
+            };
+            let branch = Raw {
+                deviation: LINEAR_RESOLUTION,
+                ..Raw::exact(
+                    on_first.clone(),
+                    PCurve::Line2(Line2::new(Vec2::new(ua, 0.0), Vec2::Y)),
+                    PCurve::Line2(Line2::new(Vec2::new(ub, -beta / alpha), Vec2::new(0.0, 1.0 / alpha))),
+                    (t0, t1),
+                    false,
+                    Contact::Tangential,
+                )
+            };
+            let inverse = circle.frame().to_world().inverse();
+            let sides = on_its_side(a, region.uv_a, ua, &inverse, (tol, LINEAR_RESOLUTION)).zip(on_its_side(
+                b,
+                region.uv_b,
+                ub,
+                &inverse,
+                (tol, LINEAR_RESOLUTION),
+            ));
+            let alone = sides.is_some_and(|((sa, ra), (sb, rb))| {
+                sa != sb
+                    && compare_exact(
+                        ra + rb,
+                        MAX_LOCAL_TOL,
+                        "the reaches of the slivers against the bound of the tolerance of an edge: at it it is kept",
+                    ) != Ordering::Greater
+            });
+            return Some((branch, alone));
+        }
+    }
+    None
+}
+
+/// The arc in the place v of the first circle that both ranges of v hold, `vb` mapped to the first by v ↦ α·v + β
+/// (α = ±1), shifted by the period where that overlaps more; empty where they overlap by no length.
+fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(f64, f64)> {
+    let (m0, m1) = {
+        let (p, q) = (alpha * vb.0 + beta, alpha * vb.1 + beta);
+        if compare_exact(p, q, "the mapped ends of a range, ordered") == Ordering::Greater {
+            (q, p)
+        } else {
+            (p, q)
+        }
+    };
+    let start = representative_from(m0, va.0 - (m1 - m0), std::f64::consts::TAU);
+    let shift = start - m0;
+    let t0 = larger_exact(va.0, start, "the starts of two ranges, the later of which bounds both");
+    let t1 = smaller_exact(
+        va.1,
+        m1 + shift,
+        "the ends of two ranges, the earlier of which bounds both",
+    );
+    (compare_exact(t0, t1, "the ends of the common arc") == Ordering::Less).then_some((t0, t1))
+}
+
+/// Whether the region `uv` of the round `surface`, which ends at the cross section u = `joint`, lies on one side of the
+/// plane z = 0 of the frame that `inverse` maps onto the world frame, whether that side is above it (z > 0) and the reach of its sliver at the
+/// joint. Halving the stretch towards the joint, every piece lies on the side of the first, or on the plane within
+/// `slack` (the circle of the other round lies on this one within it); the pieces farther than `tol` + `slack` from
+/// the plane are beyond the slab in which the other round can come within the tolerance, and the stretch from the first
+/// piece that is not (or after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its
+/// length times the bound of the derivative along u of the cross section at the joint. Empty where a piece lies on the
+/// other side, or the bound is missing.
+///
+/// Why this suffices for [`joint`]: two points of the rounds within the tolerance of each other have heights over the
+/// plane that differ by at most it, and with each round on its closed side both lie within `tol` + `slack` of the
+/// plane, so in the slivers: within their reaches of the circle.
+///
+/// # Cost
+/// The surface placed in the frame of the plane; per halving a box of it over a piece, and a bound of the derivative
+/// over the sliver.
+fn on_its_side(
+    surface: &Surface,
+    uv: Box2,
+    joint: f64,
+    inverse: &Transform,
+    (tol, slack): (f64, f64),
+) -> Option<(bool, f64)> {
+    let local = surface.transformed(inverse);
+    let at_min = compare_exact(joint, uv.min.x, "an end of a range as given, the start or not") == Ordering::Equal;
+    let piece = |near: f64, far: f64| {
+        if at_min {
+            Box2::new(Vec2::new(joint + near, uv.min.y), Vec2::new(joint + far, uv.max.y))
+        } else {
+            Box2::new(Vec2::new(joint - far, uv.min.y), Vec2::new(joint - near, uv.max.y))
+        }
+    };
+    // The height over the plane on the side of the region, its least over a box: −min z or min z.
+    let least = |b: Box3, above: bool| if above { b.min.z } else { -b.max.z };
+    let mut stretch = uv.max.x - uv.min.x;
+    let first = local.bounding_box(piece(stretch / 2.0, stretch));
+    let above = compare_exact(
+        first.center().z,
+        0.0,
+        "the middle of a box against the plane, far from it",
+    ) != Ordering::Less;
+    for _ in 0..MAX_SIDE_HALVINGS {
+        let half = stretch / 2.0;
+        let depth = least(local.bounding_box(piece(half, stretch)), above);
+        if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
+            return None;
+        }
+        if compare_exact(
+            depth,
+            tol + slack,
+            "a box rounded outward against the slab it must clear",
+        ) != Ordering::Greater
+        {
+            break;
+        }
+        stretch = half;
+    }
+    let sliver = piece(0.0, stretch);
+    if compare_exact(
+        least(local.bounding_box(sliver), above),
+        -slack,
+        "a box rounded outward against its side of the plane",
+    ) == Ordering::Less
+    {
+        return None;
+    }
+    let speed = local.derivative_bounds(sliver)?.x;
+    Some((above, stretch * speed))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    use std::sync::Arc;
+
+    use pm_geometry::{
+        BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Frame, Law, Line,
+        NormalSide, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    };
+    use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+
+    use super::{pieces_in, related};
+    use crate::surface_test_support::{box_blend, box_top, frame, plane, rim_blend};
+    use crate::surface_traced::traced;
+    use crate::{BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, Hints};
+    use crate::{IntersectionBranch, SearchRegion};
+
+    /// The tolerance of the tests: two surfaces of faces at the linear resolution.
+    const TOL: f64 = 2.0 * LINEAR_RESOLUTION;
+
+    /// The region of the band of the round of [`box_blend`] over x in [1, 9], with half its width beyond each contact
+    /// curve, against the plane z = 10 over a square about it.
+    fn box_region() -> SearchRegion {
+        SearchRegion {
+            uv_a: Box2::new(Vec2::new(1.0, -1.2), Vec2::new(9.0, 1.2)),
+            uv_b: Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(15.0, 15.0)),
+            space: Box3::new(Vec3::new(-6.0, -6.0, 4.0), Vec3::new(16.0, 16.0, 16.0)),
+        }
+    }
+
+    /// The branches of the relation of `a` and `b` against those of the search with them as known branches, the
+    /// general case: the search keeps them and finds nothing else (no other branch, point `Touching` or undecided
+    /// region), and every point of a branch of the relation lies within the tolerance on both surfaces.
+    fn same_as_the_search(a: &Surface, b: &Surface, region: &SearchRegion, branches: &[crate::surface_surface::Raw]) {
+        let mut through = Vec::new();
+        let known: Vec<IntersectionBranch> = branches
+            .iter()
+            .map(|r| {
+                through.extend([r.curve.eval(r.t0), r.curve.eval(r.t1)]);
+                IntersectionBranch {
+                    curve: r.curve.clone(),
+                    pcurve_a: r.pcurve_a.clone(),
+                    pcurve_b: r.pcurve_b.clone(),
+                    t0: r.t0,
+                    t1: r.t1,
+                    ends: BranchEnds::Open(through.len() - 2, through.len() - 1),
+                    contact: r.contact,
+                    deviation: r.deviation,
+                }
+            })
+            .collect();
+        let hints = Hints {
+            through,
+            known,
+            touching: Vec::new(),
+        };
+        let general = traced(a, b, region, &hints, TOL).expect("the search with the known branches");
+        assert!(
+            general.uncertain.is_empty() && general.points.iter().all(|p| p.kind != crate::PointKind::Touching),
+            "the search decides everything and finds no isolated touch: {general:?}"
+        );
+        // What the search traces lies on the branches of the relation (the touch along a rim it finds once more).
+        for g in &general.branches {
+            for k in 0..=8 {
+                let p = g.curve.eval(g.t0 + (g.t1 - g.t0) * f64::from(k) / 8.0);
+                let on = branches
+                    .iter()
+                    .any(|r| r.curve.project(p, r.t0, r.t1).1 <= TOL + r.deviation);
+                assert!(on, "{p:?} of the search lies on no branch of the relation");
+            }
+        }
+        for r in branches {
+            for k in 0..=8 {
+                let t = r.t0 + (r.t1 - r.t0) * f64::from(k) / 8.0;
+                let p = r.curve.eval(t);
+                let (ua, ub) = (r.pcurve_a.eval(t), r.pcurve_b.eval(t));
+                assert!(a.eval(ua.x, ua.y).dist(p) <= TOL && b.eval(ub.x, ub.y).dist(p) <= TOL);
+            }
+        }
+    }
+
+    #[test]
+    fn a_round_touches_its_plane_support_along_its_contact_curve_alone() {
+        let (round, top) = (box_blend(), box_top());
+        let region = box_region();
+        let r = related(&round, &top, &region, TOL);
+        assert!(r.complete, "the rule proves the touch all the region holds");
+        assert_eq!(r.branches.len(), 1);
+        let branch = &r.branches[0];
+        assert_eq!(branch.contact, Contact::Tangential);
+        // The contact curve on the top is the line y = 2 over the range of the region.
+        assert!((branch.t0 - 1.0).abs() < 1e-12 && (branch.t1 - 9.0).abs() < 1e-12);
+        for t in [1.0, 5.0, 9.0] {
+            let p = branch.curve.eval(t);
+            assert!(p.dist(Vec3::new(t, 2.0, 10.0)) < 1e-5, "{p:?}");
+        }
+        same_as_the_search(&round, &top, &region, &r.branches);
+        // Either way round.
+        let swapped = related(&top, &round, &region.swapped(), TOL);
+        assert!(swapped.complete && swapped.branches.len() == 1);
+        let s = &swapped.branches[0];
+        assert!((s.pcurve_a.eval(5.0) - branch.pcurve_b.eval(5.0)).length() < 1e-12);
+    }
+
+    #[test]
+    fn a_round_touches_a_twin_of_its_plane_support_as_the_plane_itself() {
+        // The plane z = 10 from another origin, its normal reversed: the same set of points under another value.
+        let twin = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(3.0, -1.0, 10.0), -Vec3::Z, Vec3::Y).expect("a frame"),
+        ));
+        let (round, region) = (box_blend(), box_region());
+        let r = related(&round, &twin, &region, TOL);
+        assert!(r.complete && r.branches.len() == 1);
+        same_as_the_search(&round, &twin, &region, &r.branches);
+    }
+
+    #[test]
+    fn a_round_meets_a_plane_its_contact_curve_does_not_lie_on_as_the_search_finds_it() {
+        // The plane z = 10 + 3 τ is another set of points: no relation.
+        let (round, region) = (box_blend(), box_region());
+        let lifted = plane(Vec3::new(0.0, 0.0, 10.0 + 3.0 * TOL), Vec3::Z);
+        let r = related(&round, &lifted, &region, TOL);
+        assert!(r.branches.is_empty() && !r.complete);
+    }
+
+    #[test]
+    fn a_region_beyond_the_data_of_the_round_is_left_to_the_search_with_the_contact_curve() {
+        // The round of the box has data over its window only; a region past its far end holds more of the surface than
+        // the relation explains.
+        let (round, top) = (box_blend(), box_top());
+        let Surface::Blend(b) = &round else { panic!("a blend") };
+        let (_, end) = b.data_range();
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(end - 2.0, -1.2), Vec2::new(end + 2.0, 1.2)),
+            ..box_region()
+        };
+        let r = related(&round, &top, &region, TOL);
+        assert!(!r.complete, "the region reaches beyond the contact curve");
+    }
+
+    #[test]
+    fn a_round_on_a_cylinder_is_left_to_the_search_with_its_contact_curve() {
+        // The rule gives up on a support curved along the contact curve (the boxes of the cells are those of the spans
+        // of the fit); the search with the contact curve as a known branch decides, as the general case.
+        let round = rim_blend();
+        let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.6, -1.2), Vec2::new(1.9, 1.2)),
+            uv_b: Box2::new(Vec2::new(0.0, -10.0), Vec2::new(TAU, 10.0)),
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        };
+        let r = related(&round, &mantle, &region, TOL);
+        assert!(!r.complete && r.branches.len() == 1);
+        same_as_the_search(&round, &mantle, &region, &r.branches);
+    }
+
+    /// The round of radius 1 along the rim of a cylinder of radius 5 about z under its top z = 3 from u = 0 over a
+    /// quarter, and the round of the edge of the plane x = 5 that continues the mantle at u = 0 along −y, over [0, 5]:
+    /// both cross sections at u = 0 are the circle of radius 1 about (4, 0, 2) in the plane y = 0.
+    fn joint_pair() -> (Surface, Surface) {
+        let round = |left: &Surface, right: &Surface, edge: Curve, (t0, t1): (f64, f64)| {
+            let seed = edge.eval(t0);
+            let at = |s: &Surface| s.uv_of(seed, Vec2::ZERO).expect("an analytic support");
+            let b = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
+                BlendSupport::Surface(left.clone(), NormalSide::Negative),
+                BlendSupport::Surface(right.clone(), NormalSide::Negative),
+                Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+                edge,
+                t0,
+                t1,
+                BlendStart::Edge([at(left), at(right)]),
+            )
+            .expect("a cross section everywhere");
+            Surface::Blend(Arc::new(b.extended(t0 - 3.0, t1 + 3.0)))
+        };
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
+        let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+        let edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), -Vec3::Y));
+        (
+            round(&top, &wall, edge, (0.0, 5.0)),
+            round(&mantle, &top, rim, (0.0, FRAC_PI_2)),
+        )
+    }
+
+    /// The region of the bands of [`joint_pair`] over u in `straight` and `rim`.
+    fn joint_region(straight: (f64, f64), rim: (f64, f64)) -> SearchRegion {
+        SearchRegion {
+            uv_a: Box2::new(Vec2::new(straight.0, -1.6), Vec2::new(straight.1, 1.6)),
+            uv_b: Box2::new(Vec2::new(rim.0, -1.6), Vec2::new(rim.1, 1.6)),
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        }
+    }
+
+    #[test]
+    fn two_rounds_touch_along_the_circle_they_share_at_their_joint_alone() {
+        let (straight, rim) = joint_pair();
+        let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
+        let r = related(&straight, &rim, &region, TOL);
+        assert!(r.complete, "each band lies on its side of the plane y = 0");
+        assert_eq!(r.branches.len(), 1);
+        let branch = &r.branches[0];
+        let Curve::Circle(c) = &branch.curve else {
+            panic!("the cross circle")
+        };
+        assert!(c.frame().origin().dist(Vec3::new(4.0, 0.0, 2.0)) < 1e-5 && (c.radius() - 1.0).abs() < 1e-5);
+        // The arc of both bands, each band's range of v about its middle.
+        assert!(branch.t1 - branch.t0 > 3.0);
+        same_as_the_search(&straight, &rim, &region, &r.branches);
+    }
+
+    #[test]
+    fn two_rounds_on_one_side_of_the_circle_they_share_are_left_to_the_search_with_it() {
+        // The round of the edge of the plane x = 5 along +y from the joint lies on the side of the rim round: both tubes
+        // of radius 1 run on beyond the circle there, and cross near it where they part. The circle is a known branch
+        // for the search, not all the region holds.
+        let (_, rim) = joint_pair();
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+        let edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), Vec3::Y));
+        let seed = |s: &Surface| s.uv_of(Vec3::new(5.0, 0.0, 3.0), Vec2::ZERO).expect("a plane");
+        let along = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
+            BlendSupport::Surface(wall.clone(), NormalSide::Negative),
+            BlendSupport::Surface(top.clone(), NormalSide::Negative),
+            Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+            edge,
+            0.0,
+            5.0,
+            BlendStart::Edge([seed(&wall), seed(&top)]),
+        )
+        .expect("a cross section everywhere");
+        let along = Surface::Blend(Arc::new(along.extended(-3.0, 8.0)));
+        let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
+        let r = related(&along, &rim, &region, TOL);
+        assert_eq!(r.branches.len(), 1, "the circle both share");
+        assert!(!r.complete, "both bands lie on one side of the circle");
+    }
+
+    #[test]
+    fn two_rounds_whose_regions_pass_their_joint_share_no_circle_at_their_ends() {
+        let (straight, rim) = joint_pair();
+        // The straight band reaches a tenth beyond the joint: its end there is another cross section.
+        let region = joint_region((-0.1, 5.0), (0.0, FRAC_PI_2));
+        let r = related(&straight, &rim, &region, TOL);
+        assert!(r.branches.is_empty() && !r.complete);
+    }
+
+    #[test]
+    fn the_pieces_of_a_curve_in_two_ranges_end_where_either_leaves_its_range() {
+        // A circle of radius 1 about the origin in the plane, and the line along the diagonal through the origin on the
+        // other, over [0, 2π]: the circle lies in the square [0, 2]² while cos t ≥ 0 and sin t ≥ 0, a quarter; the line
+        // in the square [−1, 1]² up to t = √2, its corner.
+        let circle = PCurve::Circle2(pm_geometry::Circle2::new(
+            pm_geometry::Frame2::new(Vec2::ZERO, Vec2::X, Vec2::Y),
+            1.0,
+        ));
+        let line = PCurve::Line2(pm_geometry::Line2::new(
+            Vec2::ZERO,
+            Vec2::new(1.0, 1.0).normalized().expect("a direction"),
+        ));
+        let boxes = [
+            Box2::new(Vec2::ZERO, Vec2::new(2.0, 2.0)),
+            Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0)),
+        ];
+        let pieces = pieces_in([&circle, &line], boxes, (0.0, TAU)).expect("lines against curves");
+        assert_eq!(pieces.len(), 1);
+        assert!(
+            pieces[0].0.abs() < 1e-12 && (pieces[0].1 - std::f64::consts::SQRT_2).abs() < 1e-12,
+            "{pieces:?}"
+        );
+    }
+}
