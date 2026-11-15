@@ -101,7 +101,7 @@
       "feature": "Fillet 4",
       "counters": {
         "Classifications": 24,
-        "CurveEvaluations": 17257,
+        "CurveEvaluations": 17261,
         "CurveSurfaceIntersections": 6,
         "Fits": 2,
         "IsolationParts": 466,

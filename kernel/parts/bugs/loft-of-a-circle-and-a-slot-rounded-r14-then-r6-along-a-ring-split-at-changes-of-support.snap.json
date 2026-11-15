@@ -89,7 +89,7 @@
       "counters": {
         "BlendSections": 12666,
         "Classifications": 64,
-        "CurveEvaluations": 1201396,
+        "CurveEvaluations": 1201400,
         "CurveSurfaceIntersections": 32,
         "Fits": 59,
         "LeafCopies": 16,
@@ -109,7 +109,7 @@
       "counters": {
         "BlendSections": 956,
         "Classifications": 64,
-        "CurveEvaluations": 120645,
+        "CurveEvaluations": 120649,
         "CurveSurfaceIntersections": 14,
         "Fits": 78,
         "LeafCopies": 25,

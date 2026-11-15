@@ -87,7 +87,7 @@
       "counters": {
         "BandParts": 176,
         "Classifications": 142,
-        "CurveEvaluations": 57013,
+        "CurveEvaluations": 57029,
         "CurveSurfaceIntersections": 255,
         "IsolationParts": 38636,
         "LeafCopies": 35,
@@ -107,7 +107,7 @@
       "counters": {
         "BlendSections": 1705,
         "Classifications": 84,
-        "CurveEvaluations": 28372,
+        "CurveEvaluations": 28378,
         "Fits": 50,
         "MarchingSteps": 64,
         "NewtonSolves": 4200,

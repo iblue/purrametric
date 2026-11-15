@@ -141,7 +141,7 @@
       "counters": {
         "BlendSections": 9643,
         "Classifications": 95,
-        "CurveEvaluations": 783818,
+        "CurveEvaluations": 783846,
         "CurveSurfaceIntersections": 120,
         "Fits": 142,
         "IsolationParts": 2368,
@@ -162,7 +162,7 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 20,
-        "CurveEvaluations": 24105,
+        "CurveEvaluations": 24109,
         "CurveSurfaceIntersections": 22,
         "IsolationParts": 1908,
         "LeafCopies": 20,
@@ -240,7 +240,7 @@
       "counters": {
         "BlendSections": 2170,
         "Classifications": 74,
-        "CurveEvaluations": 229772,
+        "CurveEvaluations": 229780,
         "CurveSurfaceIntersections": 82,
         "Fits": 102,
         "LeafCopies": 24,

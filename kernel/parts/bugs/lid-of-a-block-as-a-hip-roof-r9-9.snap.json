@@ -57,7 +57,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 205,
-        "CurveEvaluations": 11881,
+        "CurveEvaluations": 11889,
         "CurveSurfaceIntersections": 226,
         "IsolationParts": 10126,
         "LeafCopies": 19,

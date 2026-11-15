@@ -135,7 +135,7 @@
       "counters": {
         "BlendSections": 530,
         "Classifications": 18,
-        "CurveEvaluations": 81051,
+        "CurveEvaluations": 81053,
         "CurveSurfaceIntersections": 16,
         "Fits": 10,
         "LeafCopies": 24,
@@ -155,7 +155,7 @@
       "counters": {
         "BandParts": 16,
         "Classifications": 33,
-        "CurveEvaluations": 241622,
+        "CurveEvaluations": 241624,
         "CurveSurfaceIntersections": 85,
         "IsolationParts": 2769,
         "LeafCopies": 19,

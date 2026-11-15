@@ -104,7 +104,7 @@
       "counters": {
         "BandParts": 46,
         "Classifications": 123,
-        "CurveEvaluations": 14971,
+        "CurveEvaluations": 14979,
         "CurveSurfaceIntersections": 262,
         "IsolationParts": 9226,
         "LeafCopies": 25,
@@ -124,7 +124,7 @@
       "counters": {
         "BlendSections": 691,
         "Classifications": 46,
-        "CurveEvaluations": 34510,
+        "CurveEvaluations": 34518,
         "CurveSurfaceIntersections": 98,
         "Fits": 11,
         "IsolationParts": 1474,
@@ -145,7 +145,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 48,
-        "CurveEvaluations": 13419,
+        "CurveEvaluations": 13427,
         "CurveSurfaceIntersections": 34,
         "IsolationParts": 931,
         "LeafCopies": 50,
@@ -165,7 +165,7 @@
       "counters": {
         "BlendSections": 3030,
         "Classifications": 46,
-        "CurveEvaluations": 40955,
+        "CurveEvaluations": 40956,
         "Fits": 50,
         "MarchingSteps": 32,
         "NewtonSolves": 6415,

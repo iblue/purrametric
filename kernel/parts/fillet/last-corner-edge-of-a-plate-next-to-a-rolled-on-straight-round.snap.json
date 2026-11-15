@@ -216,7 +216,7 @@
         "BandParts": 13,
         "BlendSections": 5103,
         "Classifications": 170,
-        "CurveEvaluations": 130516,
+        "CurveEvaluations": 130535,
         "CurveSurfaceIntersections": 123,
         "Fits": 37,
         "IsolationParts": 9328,
@@ -237,7 +237,7 @@
       "feature": "Fillet 3",
       "counters": {
         "Classifications": 138,
-        "CurveEvaluations": 21663,
+        "CurveEvaluations": 21679,
         "CurveSurfaceIntersections": 84,
         "Fits": 19,
         "IsolationParts": 15813,
@@ -248,7 +248,7 @@
         "QuadratureIntervals": 1074,
         "RootSteps": 1288,
         "SubdivisionPairs": 16,
-        "SurfaceEvaluations": 17994,
+        "SurfaceEvaluations": 17995,
         "SurfaceIntersections": 19
       }
     }

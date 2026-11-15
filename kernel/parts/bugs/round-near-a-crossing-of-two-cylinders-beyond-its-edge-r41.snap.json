@@ -243,7 +243,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 88,
-        "CurveEvaluations": 10926,
+        "CurveEvaluations": 10934,
         "CurveSurfaceIntersections": 92,
         "Fits": 12,
         "IsolationParts": 3404,
@@ -285,7 +285,7 @@
       "feature": "Fillet 5",
       "counters": {
         "Classifications": 94,
-        "CurveEvaluations": 27466,
+        "CurveEvaluations": 27474,
         "CurveSurfaceIntersections": 157,
         "Fits": 14,
         "IsolationParts": 1472,

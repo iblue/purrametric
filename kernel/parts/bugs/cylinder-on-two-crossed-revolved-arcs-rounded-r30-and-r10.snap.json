@@ -130,7 +130,7 @@
       "feature": "Fillet 25",
       "counters": {
         "Classifications": 30,
-        "CurveEvaluations": 15641,
+        "CurveEvaluations": 15643,
         "CurveSurfaceIntersections": 21,
         "IsolationParts": 1370,
         "LeafCopies": 19,
@@ -150,7 +150,7 @@
       "counters": {
         "BlendSections": 1422,
         "Classifications": 123,
-        "CurveEvaluations": 68999,
+        "CurveEvaluations": 69013,
         "CurveSurfaceIntersections": 77,
         "Fits": 84,
         "IsolationParts": 2152,

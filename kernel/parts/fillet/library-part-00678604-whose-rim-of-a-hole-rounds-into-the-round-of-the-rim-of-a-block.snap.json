@@ -106,7 +106,7 @@
       "counters": {
         "BandParts": 2,
         "Classifications": 226,
-        "CurveEvaluations": 10776,
+        "CurveEvaluations": 10796,
         "CurveSurfaceIntersections": 112,
         "IsolationParts": 8762,
         "LeafCopies": 42,
@@ -125,7 +125,7 @@
       "feature": "Fillet 2",
       "counters": {
         "Classifications": 142,
-        "CurveEvaluations": 25472,
+        "CurveEvaluations": 25482,
         "CurveSurfaceIntersections": 74,
         "Fits": 32,
         "IsolationParts": 16715,

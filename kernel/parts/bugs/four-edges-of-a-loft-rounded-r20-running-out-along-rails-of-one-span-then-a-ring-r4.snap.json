@@ -88,7 +88,7 @@
       "counters": {
         "BlendSections": 772,
         "Classifications": 84,
-        "CurveEvaluations": 146564,
+        "CurveEvaluations": 146572,
         "CurveSurfaceIntersections": 149,
         "Fits": 24,
         "IsolationParts": 413,
@@ -109,7 +109,7 @@
       "counters": {
         "BlendSections": 1124,
         "Classifications": 99,
-        "CurveEvaluations": 133439,
+        "CurveEvaluations": 133447,
         "CurveSurfaceIntersections": 55,
         "Fits": 120,
         "IsolationParts": 739,
@@ -122,7 +122,7 @@
         "QuadratureIntervals": 7394,
         "RootSteps": 11305,
         "SubdivisionPairs": 1362,
-        "SurfaceEvaluations": 145564,
+        "SurfaceEvaluations": 145572,
         "SurfaceIntersections": 15
       }
     }

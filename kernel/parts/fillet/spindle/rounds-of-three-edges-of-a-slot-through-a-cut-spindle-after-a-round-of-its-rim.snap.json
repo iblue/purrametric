@@ -155,7 +155,7 @@
       "feature": "Fillet 30",
       "counters": {
         "Classifications": 21,
-        "CurveEvaluations": 8423,
+        "CurveEvaluations": 8427,
         "CurveSurfaceIntersections": 24,
         "Fits": 2,
         "IsolationParts": 190,
@@ -176,7 +176,7 @@
       "counters": {
         "BlendSections": 6625,
         "Classifications": 83,
-        "CurveEvaluations": 92626,
+        "CurveEvaluations": 92630,
         "CurveSurfaceIntersections": 52,
         "Fits": 74,
         "IsolationParts": 568,

@@ -105,7 +105,7 @@
       "counters": {
         "BlendSections": 2276,
         "Classifications": 27,
-        "CurveEvaluations": 37754,
+        "CurveEvaluations": 37758,
         "CurveSurfaceIntersections": 13,
         "Fits": 5,
         "IsolationParts": 320,
@@ -126,7 +126,7 @@
       "feature": "Fillet 8",
       "counters": {
         "Classifications": 22,
-        "CurveEvaluations": 14930,
+        "CurveEvaluations": 14934,
         "CurveSurfaceIntersections": 22,
         "Fits": 2,
         "IsolationParts": 635,

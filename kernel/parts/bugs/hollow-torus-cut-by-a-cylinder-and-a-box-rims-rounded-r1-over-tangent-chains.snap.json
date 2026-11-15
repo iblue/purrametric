@@ -161,7 +161,7 @@
       "counters": {
         "BandParts": 9,
         "Classifications": 109,
-        "CurveEvaluations": 38139,
+        "CurveEvaluations": 38155,
         "CurveSurfaceIntersections": 99,
         "IsolationParts": 4066,
         "LeafCopies": 57,
@@ -211,7 +211,7 @@
       "counters": {
         "BandParts": 7,
         "Classifications": 109,
-        "CurveEvaluations": 48136,
+        "CurveEvaluations": 48152,
         "CurveSurfaceIntersections": 139,
         "IsolationParts": 4390,
         "LeafCopies": 57,
@@ -231,7 +231,7 @@
       "counters": {
         "BlendSections": 7258,
         "Classifications": 464,
-        "CurveEvaluations": 369170,
+        "CurveEvaluations": 369202,
         "CurveSurfaceIntersections": 225,
         "Fits": 496,
         "IsolationParts": 518,
