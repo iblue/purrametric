@@ -139,6 +139,7 @@ impl From<ArrangementError> for BooleanError {
             ArrangementError::SeamedRing(edge) => BooleanError::SeamedRing(edge),
             ArrangementError::NoRing(face) => BooleanError::Unresolved(face),
             ArrangementError::NotManifold(edges) => BooleanError::NotManifold(edges),
+            ArrangementError::PinchedLoop(face) => unreachable!("the boolean reroutes no face, {face:?}"),
         }
     }
 }
@@ -197,11 +198,13 @@ impl Operands {
                 faces: of_target,
                 imprint: Imprint::Faces,
                 embedded: true,
+                continued: Vec::new(),
             },
             ParticipantSpec {
                 faces: of_tools,
                 imprint: if sheets[0] { Imprint::EdgesOnly } else { Imprint::Faces },
                 embedded: true,
+                continued: Vec::new(),
             },
         ];
         Operands {

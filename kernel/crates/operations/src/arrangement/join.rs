@@ -1010,6 +1010,7 @@ mod tests {
             root: BTreeMap::new(),
             group_vertex: vec![BTreeMap::new()],
             lonely: BTreeSet::new(),
+            beyond: Vec::new(),
         };
         let joined = join(&mut world, &stamped);
         assert!(joined.apart.is_empty() && joined.anew.is_empty());

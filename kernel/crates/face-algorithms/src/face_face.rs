@@ -61,7 +61,25 @@ fn pair_tolerance(a: f64, b: f64) -> f64 {
 /// where a piece lies along an edge; and growing the boxes of the faces themselves, which every other search reads as
 /// well.
 pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: f64) -> Option<SearchRegion> {
-    let space = a.space_box().expanded(tol).intersection(&b.space_box().expanded(tol));
+    search_region_over([a, b], [None, None], hints, tol)
+}
+
+/// [`search_region`] where a face of `faces` may be asked over a range of its own (`ranges`, see
+/// [`crate::FaceAlgorithmsFaceRef::intersect_over`]): in its parameter plane that range, in space the box of its surface
+/// over it.
+fn search_region_over(
+    [a, b]: [FaceRef<'_>; 2],
+    ranges: [Option<Box2>; 2],
+    hints: &Hints,
+    tol: f64,
+) -> Option<SearchRegion> {
+    let space_of = |face: FaceRef<'_>, range: Option<Box2>| match range {
+        Some(uv) => face.surface().bounding_box(uv),
+        None => face.space_box(),
+    };
+    let space = space_of(a, ranges[0])
+        .expanded(tol)
+        .intersection(&space_of(b, ranges[1]).expanded(tol));
     if space.is_empty() && hints.known.is_empty() && hints.through.is_empty() {
         return None;
     }
@@ -71,8 +89,8 @@ pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: 
         space
     };
     Some(SearchRegion {
-        uv_a: a.uv_box(),
-        uv_b: b.uv_box(),
+        uv_a: ranges[0].unwrap_or_else(|| a.uv_box()),
+        uv_b: ranges[1].unwrap_or_else(|| b.uv_box()),
         space,
     })
 }
@@ -80,10 +98,19 @@ pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: 
 /// See [`crate::FaceAlgorithmsFaceRef::intersect`]: the intersection of the surfaces over the region of
 /// [`search_region`], its pieces kept by the faces.
 pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
+    intersect_over([a, b], [None, None], hints)
+}
+
+/// See [`crate::FaceAlgorithmsFaceRef::intersect_over`]; [`intersect`] is the case without ranges of their own.
+pub(crate) fn intersect_over(
+    [a, b]: [FaceRef<'_>; 2],
+    ranges: [Option<Box2>; 2],
+    hints: &Hints,
+) -> Result<FaceIntersection, IntersectionError> {
     Trace::count(Counter::FaceIntersections, 1);
     let known = &hints.known;
     let tol = tolerance(a, b);
-    let Some(region) = search_region(a, b, hints, tol) else {
+    let Some(region) = search_region_over([a, b], ranges, hints, tol) else {
         return Ok(FaceIntersection::default());
     };
     let x = a.surface().intersect(b.surface(), &region, hints, tol)?;
@@ -91,7 +118,7 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
     // Per branch of the intersection of the surfaces, whether it is a piece of the faces.
     let mut kept = vec![false; x.branches.len()];
     for (i, branch) in x.branches.iter().enumerate() {
-        let piece = |known: Option<usize>| FacePiece {
+        let piece = |known: Option<usize>, beyond: [bool; 2]| FacePiece {
             curve: branch.curve.clone(),
             pcurve_a: branch.pcurve_a.clone(),
             pcurve_b: branch.pcurve_b.clone(),
@@ -101,19 +128,20 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
             contact: branch.contact,
             deviation: branch.deviation,
             known,
+            beyond,
         };
         // The intersection lists the known branches first, in their order.
         if i < known.len() {
-            pieces.push(piece(Some(i)));
+            pieces.push(piece(Some(i), [false; 2]));
             kept[i] = true;
             continue;
         }
-        match piece_class(a, b, branch) {
-            Some(true) => {
-                pieces.push(piece(None));
+        match piece_class(a, b, branch, [ranges[0].is_some(), ranges[1].is_some()]) {
+            Some(Some(beyond)) => {
+                pieces.push(piece(None, beyond));
                 kept[i] = true;
             }
-            Some(false) => {}
+            Some(None) => {}
             None if ends_at_hint(branch, &x.points) => {}
             None => {
                 let middle = (branch.t0 + branch.t1) / 2.0;
@@ -121,7 +149,9 @@ pub(crate) fn intersect(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints) -> Result
             }
         }
     }
-    settle_uncertain(&x, [Some(a), Some(b)], tol, |i| kept[i])?;
+    // A face asked over a range of its own decides nothing beside itself: a region there is a region of the search.
+    let faces = [ranges[0].is_none().then_some(a), ranges[1].is_none().then_some(b)];
+    settle_uncertain(&x, faces, tol, |i| kept[i])?;
     Ok(FaceIntersection {
         uncertain: x.uncertain,
         ..in_both((a, b), pieces, x.points, tol)
@@ -257,8 +287,9 @@ fn in_both(
 const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
 
 /// Whether the piece `branch` of the intersection of the surfaces of `a` and `b` lies in both faces: at the first of
-/// [`PIECE_PROBES`] that lies on the boundary of neither face (or outside one), true if inside both. Empty if every
-/// probe lies on the boundary of a face: the piece runs along it.
+/// [`PIECE_PROBES`] that lies on the boundary of neither face (or outside one), kept if inside both, with per face
+/// whether it lies beyond it; dropped (`Some(None)`) if outside one. A face that is `continued` keeps a piece outside
+/// it too, beyond it. Empty if every probe lies on the boundary of a face: the piece runs along it.
 ///
 /// Decision: the other probes too, not the middle alone. A piece ends at the points of the hints, so it lies
 /// inside, outside or along the boundary of a face, but it may graze the boundary within the tolerance where it
@@ -270,17 +301,27 @@ const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
 ///
 /// # Cost
 /// Per probe tried a classification in each face; one for a piece clearly inside or outside.
-fn piece_class(a: FaceRef<'_>, b: FaceRef<'_>, branch: &IntersectionBranch) -> Option<bool> {
+fn piece_class(
+    a: FaceRef<'_>,
+    b: FaceRef<'_>,
+    branch: &IntersectionBranch,
+    continued: [bool; 2],
+) -> Option<Option<[bool; 2]>> {
     PIECE_PROBES.iter().find_map(|&f| {
         let t = branch.t0 + (branch.t1 - branch.t0) * f;
-        match (
+        let classes = [
             classify(a, branch.pcurve_a.eval(t)),
             classify(b, branch.pcurve_b.eval(t)),
-        ) {
-            (Containment::Inside, Containment::Inside) => Some(true),
-            (Containment::Outside, _) | (_, Containment::Outside) => Some(false),
-            (Containment::Boundary(..), _) | (_, Containment::Boundary(..)) => None,
+        ];
+        let outside = classes.map(|c| c == Containment::Outside);
+        // Outside a face that is not continued drops the piece, whatever the other probe says.
+        if (outside[0] && !continued[0]) || (outside[1] && !continued[1]) {
+            return Some(None);
         }
+        if classes.iter().any(|c| matches!(c, Containment::Boundary(..))) {
+            return None;
+        }
+        Some(Some(outside))
     })
 }
 

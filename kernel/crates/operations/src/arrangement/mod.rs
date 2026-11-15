@@ -28,8 +28,11 @@ pub(crate) mod table;
 use pm_errors::{Bug, BugKind};
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::Name;
-use pm_numerics::Vec3;
-use pm_topology::{EdgeId, FaceId, VertexId, World};
+use std::collections::BTreeMap;
+
+use pm_numerics::{Box2, Box3, Vec3, largest_exact};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{EdgeId, FaceId, FaceRef, VertexId, World};
 use pm_trace::Module;
 
 /// The index of a participant in its [`Participants`].
@@ -58,6 +61,10 @@ pub(crate) struct ParticipantSpec {
     /// the pairs of its own faces, edges and vertices are asked too ([`table::Table::build`]). An embedded participant
     /// asks them as well and finds nothing more; the flag is the optimisation that skips them.
     pub(crate) embedded: bool,
+    /// The faces of it that may be continued beyond their loops (an operation that lets a face grow up to what it
+    /// meets, or cuts it back): each takes part with its surface over the range of [`Participants::new`], and a cut
+    /// piece beyond it is kept as lying there ([`table::Placement::Beyond`]). Empty for the boolean.
+    pub(crate) continued: Vec<FaceId>,
 }
 
 /// A selection of faces of the world that takes part in an arrangement, with the edges and vertices of those faces.
@@ -72,6 +79,8 @@ pub(crate) struct Participant {
     pub(crate) imprint: Imprint,
     /// See [`ParticipantSpec::embedded`].
     pub(crate) embedded: bool,
+    /// Per continued face ([`ParticipantSpec::continued`]) the range of its surface it takes part with.
+    pub(crate) continued: BTreeMap<FaceId, Box2>,
 }
 
 /// The participants of one arrangement, indexed by [`ParticipantId`].
@@ -99,29 +108,59 @@ impl Participants {
             "an arrangement has at least two participants, got {}",
             specs.len()
         );
-        let list: Vec<Participant> = specs
+        let mut continued_faces: Vec<Vec<FaceId>> = Vec::with_capacity(specs.len());
+        let mut list: Vec<Participant> = specs
             .into_iter()
             .map(
                 |ParticipantSpec {
                      mut faces,
                      imprint,
                      embedded,
+                     continued,
                  }| {
                     faces.sort_unstable();
                     faces.dedup();
                     let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
                     edges.sort_unstable();
                     vertices.sort_unstable();
+                    assert!(
+                        continued.iter().all(|f| faces.binary_search(f).is_ok()),
+                        "a continued face is a face of its participant"
+                    );
+                    continued_faces.push(continued);
                     Participant {
                         faces,
                         edges,
                         vertices,
                         imprint,
                         embedded,
+                        continued: BTreeMap::new(),
                     }
                 },
             )
             .collect();
+        // The boxes of the participants, only where a face is continued: a box of a face costs its evaluation.
+        let any_continued = continued_faces.iter().any(|c| !c.is_empty());
+        let boxes: Vec<Box3> = list
+            .iter()
+            .map(|p| {
+                p.faces
+                    .iter()
+                    .filter(|_| any_continued)
+                    .fold(Box3::empty(), |b, &f| b.union(&world.face(f).space_box()))
+            })
+            .collect();
+        for k in (0..list.len()).filter(|&k| !continued_faces[k].is_empty()) {
+            let others = boxes
+                .iter()
+                .enumerate()
+                .filter(|&(j, _)| j != k)
+                .fold(Box3::empty(), |b, (_, o)| b.union(o));
+            list[k].continued = continued_faces[k]
+                .iter()
+                .map(|&f| (f, continued_range(world.face(f), &others)))
+                .collect();
+        }
         for (i, a) in list.iter().enumerate() {
             for b in &list[i + 1..] {
                 assert!(
@@ -131,6 +170,16 @@ impl Participants {
             }
         }
         Participants { list }
+    }
+
+    /// The range a face takes part with: its range grown beyond its loops if it is continued, else empty (it takes part
+    /// with its loops).
+    ///
+    /// # Cost
+    /// A binary search and a lookup per participant.
+    pub(crate) fn extent(&self, face: FaceId) -> Option<Box2> {
+        let p = self.of_face(face)?;
+        self.list[p.0].continued.get(&face).copied()
     }
 
     /// The participant of a face, empty for a face of none.
@@ -169,6 +218,32 @@ impl std::ops::Index<ParticipantId> for Participants {
     fn index(&self, id: ParticipantId) -> &Participant {
         &self.list[id.0]
     }
+}
+
+/// The range of the surface of a continued face (the rule for every caller): its range in the parameter plane grown
+/// on every side by the parameter length that covers, in space, the farthest corner of `others` (the box of the faces
+/// of the other participants) from the box of the face ([`Surface::grown_range`]): so far that the surface over it
+/// reaches whatever of the other participants it can meet. Nothing is grown for an empty `others`.
+///
+/// Decision: one range per face, from the other participants as a whole, not one per pair. A range per pair (the
+/// face grown up to the box of each partner) asks the same surface over different ranges, so that two partners
+/// meeting at one place on its continuation see it differently; and it is the rule of the sewing of a blend that the
+/// arrangement replaces (a reach from the width of a piece, a second wider search). Rejected: a fixed reach, a number
+/// where the geometry decides.
+///
+/// # Cost
+/// Eight distances of a point from a box, and [`Surface::grown_range`].
+pub(crate) fn continued_range(face: FaceRef<'_>, others: &Box3) -> Box2 {
+    if others.is_empty() {
+        return face.uv_box();
+    }
+    let own = face.space_box();
+    let reach = largest_exact(
+        others.corners().iter().map(|&c| own.distance_to(c)),
+        0.0,
+        "distances of the corners of a box, the farthest of which the range has to reach; a tie changes nothing",
+    );
+    face.surface().grown_range(face.uv_box(), reach)
 }
 
 /// True if the ascending lists `a` and `b` have no element in common.
@@ -227,6 +302,15 @@ pub(crate) enum ArrangementError {
     /// The edges stamped into the piece of this face form a net that closes no ring ([`crate::imprint::NoRing`]): they
     /// end inside it apart from each other and from its loops.
     NoRing(FaceId),
+    /// A face rerouted along a path passes a vertex twice in a loop ([`stamp::Stamped::reroute`]).
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "made by the rerouting, whose first caller is the sewing of a blend, stage 3"
+        )
+    )]
+    PinchedLoop(FaceId),
     /// After joining, a vertex still has more than one fan of faces once separated: fans joined by a closed edge, one
     /// shell pinched there. The edges at the vertices it was separated into.
     NotManifold(Vec<EdgeId>),
@@ -265,6 +349,7 @@ mod tests {
                 faces,
                 imprint: Imprint::Faces,
                 embedded: true,
+                continued: Vec::new(),
             })
             .collect()
     }

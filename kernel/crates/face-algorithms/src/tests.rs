@@ -2811,3 +2811,36 @@ fn an_undecided_region_falls_away_beside_a_face_unless_a_branch_in_use_ends_at_i
     };
     assert_eq!(settle_uncertain(&inside, [Some(face), None], tol, |_| false), failed);
 }
+
+#[test]
+fn a_face_asked_over_a_range_of_its_own_keeps_the_pieces_beyond_it() {
+    // A strip of a cylinder of radius 10 about z crosses the plane z = 0 in a short arc; a square on that plane lies
+    // far beside the arc. Within its loops the square meets nothing; over its range grown to cover the strip the arc
+    // is a piece beyond the square, inside the strip.
+    let mut world = World::new();
+    let strip = mantle_strip(&mut world, 10.0, 0.1, (-0.5, 1.0), false);
+    let square = polygon_sheet(&mut world, &[&[(20.0, -1.0), (22.0, -1.0), (22.0, 1.0), (20.0, 1.0)]]);
+    let within = world
+        .face(square)
+        .intersect(world.face(strip), &Hints::default())
+        .expect("nothing within the square");
+    assert!(within.pieces.is_empty());
+    let none = world
+        .face(square)
+        .intersect_over(world.face(strip), [None, None], &Hints::default())
+        .expect("without ranges the same question");
+    assert_eq!(none.pieces, within.pieces);
+    let range = rect(-12.0, -12.0, 25.0, 12.0);
+    let x = world
+        .face(square)
+        .intersect_over(world.face(strip), [Some(range), None], &Hints::default())
+        .expect("the arc beyond the square");
+    assert_eq!(x.pieces.len(), 1, "{:?}", x.pieces);
+    let piece = &x.pieces[0];
+    assert_eq!(piece.beyond, [true, false]);
+    let middle = piece.curve.eval((piece.t0 + piece.t1) / 2.0);
+    assert!(
+        (middle.length() - 10.0).abs() < 1e-6 && middle.z.abs() < 1e-6,
+        "{middle:?}"
+    );
+}

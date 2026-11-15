@@ -300,6 +300,9 @@ pub struct FacePiece {
     /// Addition: whoever passed the known branches already has them (in the boolean they are sections of edges that
     /// are or become edges), and must not turn them into edges a second time.
     pub known: Option<usize>,
+    /// Per face whether the piece lies beyond it, on the continuation of its surface outside its loops: only for a
+    /// face asked over a range of its own ([`FaceAlgorithmsFaceRef::intersect_over`]), false otherwise.
+    pub beyond: [bool; 2],
 }
 
 impl FacePiece {
@@ -536,6 +539,29 @@ pub trait FaceAlgorithmsFaceRef {
     /// `through` (an edge the questions of lower dimension did not find on the other face, so that two answers
     /// contradict each other).
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError>;
+
+    /// [`FaceAlgorithmsFaceRef::intersect`] where a face may be asked over a range of its own in its parameter plane
+    /// (`ranges[0]` for this face, `ranges[1]` for `other`; e.g. its range grown beyond its loops, a face an operation
+    /// continues): the surface is searched over that range and over the box of the surface there in space, and a piece
+    /// outside such a face is kept as lying beyond it ([`FacePiece::beyond`]) instead of dropped; it still has to lie
+    /// in the other face unless that has a range too. A piece leaves a face only at a point of `through` (the events of
+    /// the edges of the face), so it lies either inside or beyond. An undecided region of the search is settled only
+    /// by a face without a range ([`settle_uncertain`]). With `[None, None]` it is `intersect`.
+    ///
+    /// # Preconditions
+    /// As for [`FaceAlgorithmsFaceRef::intersect`]; a range lies in the domain of the surface of its face.
+    ///
+    /// # Errors
+    /// As for [`FaceAlgorithmsFaceRef::intersect`].
+    ///
+    /// # Cost
+    /// As for [`FaceAlgorithmsFaceRef::intersect`], over the larger region; a box of a surface per range.
+    fn intersect_over(
+        self,
+        other: FaceRef<'_>,
+        ranges: [Option<Box2>; 2],
+        hints: &Hints,
+    ) -> Result<FaceIntersection, IntersectionError>;
 
     /// True if the rectangle `uv` of the parameter plane of the face, grown by the parameter length that covers `tol`
     /// in space ([`pm_geometry::Surface::grown_range`]), lies beside the face: no loop of the face meets it and one of
@@ -1009,6 +1035,15 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn intersect(self, other: FaceRef<'_>, hints: &Hints) -> Result<FaceIntersection, IntersectionError> {
         face_face::intersect(self, other, hints)
+    }
+
+    fn intersect_over(
+        self,
+        other: FaceRef<'_>,
+        ranges: [Option<Box2>; 2],
+        hints: &Hints,
+    ) -> Result<FaceIntersection, IntersectionError> {
+        face_face::intersect_over([self, other], ranges, hints)
     }
 
     fn lies_beside(self, uv: Box2, tol: f64) -> bool {

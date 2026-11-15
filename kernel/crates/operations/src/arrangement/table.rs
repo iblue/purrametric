@@ -19,7 +19,7 @@ use pm_geometric_algorithms::{
 };
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
     compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_tolerance, largest_tolerance,
     same_parameter,
 };
@@ -45,6 +45,9 @@ pub(crate) enum Carrier {
     OnEdge(EdgeId, f64),
     /// In the interior of a face, at (u, v).
     OnFace(FaceId, Vec2),
+    /// On the continuation of the surface of a continued face outside its loops, at (u, v) of its range
+    /// ([`crate::arrangement::ParticipantSpec::continued`]).
+    Beyond(FaceId, Vec2),
     /// In the interior of the cut piece of this index as phase 3 made it (before phase 4b splits it), at the
     /// parameter of its curve: where it meets a third face (phase 3b).
     OnCut(usize, f64),
@@ -60,7 +63,7 @@ impl Carrier {
         let mut faces: Vec<FaceId> = match self {
             // Its event comes after the pairs of faces, of which it is no hint.
             Carrier::OnCut(..) => return Vec::new(),
-            Carrier::OnFace(f, _) => vec![f],
+            Carrier::OnFace(f, _) | Carrier::Beyond(f, _) => vec![f],
             Carrier::OnEdge(e, _) => world.edge(e).faces().map(|f| f.id()).collect(),
             Carrier::OnVertex(v) => return world.vertex(v).faces().map(|f| f.id()).collect(),
         };
@@ -79,7 +82,7 @@ impl Carrier {
         match self {
             Carrier::OnVertex(_) | Carrier::OnCut(..) => None,
             Carrier::OnEdge(e, t) => Some(world.edge(e).curve().eval(t)),
-            Carrier::OnFace(f, uv) => Some(world.face(f).surface().eval(uv.x, uv.y)),
+            Carrier::OnFace(f, uv) | Carrier::Beyond(f, uv) => Some(world.face(f).surface().eval(uv.x, uv.y)),
         }
     }
 }
@@ -150,6 +153,19 @@ pub(crate) struct CutPiece {
     /// Whether the piece becomes edges: every transversal piece, a tangential one only where a transversal one ends
     /// at it (a mere touch creates no topology).
     pub(crate) imprinted: bool,
+    /// Where the piece lies relative to the loops of each face: inside, or beyond a continued face.
+    pub(crate) placement: [Placement; 2],
+}
+
+/// Where a cut piece lies relative to the loops of one of its faces. A piece never runs across the loops of a face: it
+/// leaves a face only at an event of an edge of that face, where it is split; so it lies inside or beyond.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Placement {
+    /// Inside the loops of the face.
+    Inside,
+    /// On the continuation of the surface of a continued face outside its loops: stamped as an edge the face is
+    /// rerouted along where the operation lets it grow, never imprinted into it.
+    Beyond,
 }
 
 /// Faces of two participants, the one of the smaller index first, that lie on each other in a region bounded by
@@ -426,9 +442,47 @@ impl Table {
                         }
                     }
                 }
+                if let Some(range) = participants.extent(f) {
+                    self.beyond(world, (e, f, range), (pe, pf))?;
+                }
             }
             CandidatePair::FaceFace(..) | CandidatePair::CutFace(..) => {
                 unreachable!("pairs of faces are cut in phase 3, cut pieces asked in phase 3b")
+            }
+        }
+        Ok(())
+    }
+
+    /// Phase 2 beyond a continued face: the points where the edge `e` meets the continuation of the surface of `f`
+    /// outside its loops, over its range `range`, events with the carrier [`Carrier::Beyond`] (`pe`, `pf` the
+    /// participants of edge and face). Inside the face the edge × face question has them already; on its rim the
+    /// pairs of the edge with the edges of the face. With the sum of the tolerances of the edge and of the edges of
+    /// the face.
+    ///
+    /// # Errors
+    /// The errors of the intersection; [`IntersectionError::Unsupported`] at the middle of a stretch of the edge that
+    /// lies on the continuation (an edge lying on a continued face beyond its loops, not represented yet).
+    ///
+    /// # Cost
+    /// One curve × surface over the range, a classification per point.
+    fn beyond(
+        &mut self,
+        world: &World,
+        (e, f, range): (EdgeId, FaceId, Box2),
+        (pe, pf): (ParticipantId, ParticipantId),
+    ) -> Result<(), IntersectionError> {
+        let (edge, face) = (world.edge(e), world.face(f));
+        let tol = floored_tolerance(edge.tolerance() + face.largest_edge_tolerance());
+        let x = edge.intersect_surface(face.surface(), edge.t0(), edge.t1(), range, tol)?;
+        for s in &x.sections {
+            if face.classify(s.pcurve.eval((s.t0 + s.t1) / 2.0)) == Containment::Outside {
+                return Err(IntersectionError::Unsupported(edge.curve().eval((s.t0 + s.t1) / 2.0)));
+            }
+        }
+        for p in &x.points {
+            if face.classify(p.uv) == Containment::Outside {
+                let on = sided(pe, pf, Carrier::OnEdge(e, p.t), Carrier::Beyond(f, p.uv));
+                self.event(world, p.position, tol, on);
             }
         }
         Ok(())
@@ -704,7 +758,7 @@ impl Table {
             known,
             touching: Vec::new(),
         };
-        let x = fa.intersect(fb, &hints)?;
+        let x = fa.intersect_over(fb, [participants.extent(a), participants.extent(b)], &hints)?;
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();
         for (k, p) in x.points.iter().enumerate() {
             match p.hint {
@@ -766,6 +820,9 @@ impl Table {
                 contact: piece.contact,
                 deviation: piece.tolerance(),
                 imprinted: piece.contact == Contact::Transversal,
+                placement: piece
+                    .beyond
+                    .map(|b| if b { Placement::Beyond } else { Placement::Inside }),
             });
         }
         Ok(())
@@ -929,10 +986,14 @@ impl Table {
         if self.pieces.is_empty() || faces.is_empty() {
             return Ok(());
         }
+        let range_of = |f: FaceId| participants.extent(f).unwrap_or_else(|| world.face(f).uv_box());
         let tree = BoxTree::new(
             faces
                 .iter()
-                .map(|&(f, _)| world.face(f).space_box().expanded(LINEAR_RESOLUTION))
+                .map(|&(f, _)| match participants.extent(f) {
+                    Some(range) => world.face(f).surface().bounding_box(range).expanded(LINEAR_RESOLUTION),
+                    None => world.face(f).space_box().expanded(LINEAR_RESOLUTION),
+                })
                 .collect(),
         );
         for c in 0..self.pieces.len() {
@@ -953,7 +1014,7 @@ impl Table {
                 let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::CutFace(piece.faces, z), e);
                 let x = piece
                     .curve
-                    .intersect_surface_knowing(face.surface(), piece.t0, piece.t1, face.uv_box(), tol, &carriers)
+                    .intersect_surface_knowing(face.surface(), piece.t0, piece.t1, range_of(z), tol, &carriers)
                     .map_err(fail)?;
                 if let Some(section) = x.sections.first() {
                     let middle = piece.curve.eval((section.t0 + section.t1) / 2.0);
@@ -967,6 +1028,7 @@ impl Table {
                             let (t, _) = edge.curve().project(hit.position, edge.t0(), edge.t1());
                             on_edge(edge, t, hit.position)
                         }
+                        Containment::Outside if participants.extent(z).is_some() => Carrier::Beyond(z, hit.uv),
                         Containment::Outside => continue,
                     };
                     let at_an_end = piece.ends.is_some_and(|(s, e)| {
@@ -1216,7 +1278,7 @@ impl Table {
         let bounds = |carrier: Carrier, face: FaceId| match carrier {
             Carrier::OnEdge(e, _) => world.edge(e).faces().any(|f| f.id() == face),
             Carrier::OnVertex(v) => world.vertex(v).faces().any(|f| f.id() == face),
-            Carrier::OnFace(..) | Carrier::OnCut(..) => false,
+            Carrier::OnFace(..) | Carrier::Beyond(..) | Carrier::OnCut(..) => false,
         };
         let runs_through = |ev: &Event, k: usize| {
             let Carrier::OnEdge(e, t) = ev.on[k] else {
@@ -1345,7 +1407,11 @@ fn candidates(world: &World, participants: &Participants) -> Vec<CandidatePair> 
     };
     let face_box = |f: FaceId| {
         let face = world.face(f);
-        face.space_box().expanded(LINEAR_RESOLUTION)
+        match participants.extent(f) {
+            Some(range) => face.surface().bounding_box(range),
+            None => face.space_box(),
+        }
+        .expanded(LINEAR_RESOLUTION)
     };
     let trees_of = |p: &Participant| {
         [
@@ -1782,6 +1848,192 @@ mod tests {
         assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
     }
 
+    /// A block of 2 × 2 × 1 and a column of radius 0.5 about (2, 1) from z = 0.5 to 1.5, half inside the block: its
+    /// side crosses the top of the block in a half circle inside the top face and a half circle beyond its rim x = 2.
+    /// The faces of both bodies and the top face of the block.
+    fn top_and_column(world: &mut World) -> (Vec<Vec<FaceId>>, FaceId) {
+        let a = block(world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 1.0));
+        let b = crate::boolean_tests::column(world, 2, 2.0, 1.0, 0.5, 0.5, 1.0);
+        let faces = world.faces_of_bodies(&[a, b]);
+        let top = faces[0]
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).space_box().min.z > 0.5)
+            .expect("the top of the block");
+        (faces, top)
+    }
+
+    /// The specs of the participants of `faces`, embedded, with `continued` continued in the first.
+    fn continuing(faces: Vec<Vec<FaceId>>, continued: &[FaceId]) -> Vec<crate::arrangement::ParticipantSpec> {
+        let mut specs = specs(faces, &[true, true]);
+        specs[0].continued = continued.to_vec();
+        specs
+    }
+
+    #[test]
+    fn a_continued_face_keeps_its_pieces_inside_and_adds_those_beyond_it() {
+        // The special case against the general one: taking part with its loops, the top of the block has exactly the
+        // pieces inside it that it has continued; continued, it has the half circle beyond its rim as well, split at
+        // the seam of the column, whose edge meets the continuation of the top beyond the rim.
+        let mut world = World::new();
+        let (faces, top) = top_and_column(&mut world);
+        let loops = Participants::new(&world, continuing(faces.clone(), &[]));
+        let with_loops = Table::build(&world, &loops).expect("in general position");
+        let participants = Participants::new(&world, continuing(faces, &[top]));
+        let range = participants.extent(top).expect("the top is continued");
+        assert!(range.max.x > 2.5, "the range reaches beyond the column: {range:?}");
+        let continued = Table::build(&world, &participants).expect("in general position");
+        let on_top = |t: &Table, placement: Placement| -> Vec<CutPiece> {
+            t.pieces
+                .iter()
+                .filter(|p| p.faces[0] == top && p.placement[0] == placement)
+                .cloned()
+                .collect()
+        };
+        // The same pieces inside, their ends within the linear resolution: over the larger range the circle is traced whole
+        // and split at the events, within the face it is found between them.
+        let (inside, within) = (
+            on_top(&continued, Placement::Inside),
+            on_top(&with_loops, Placement::Inside),
+        );
+        assert_eq!(inside.len(), within.len());
+        for (p, q) in inside.iter().zip(&within) {
+            assert_eq!(
+                (p.faces, &p.curve, p.ends, p.placement),
+                (q.faces, &q.curve, q.ends, q.placement)
+            );
+            let at = |x: &CutPiece, t: f64| x.curve.eval(t);
+            let ends_meet = at(p, p.t0).coincides(at(q, q.t0), LINEAR_RESOLUTION)
+                && at(p, p.t1).coincides(at(q, q.t1), LINEAR_RESOLUTION);
+            assert!(ends_meet, "{p:?} against {q:?}");
+        }
+        assert!(on_top(&with_loops, Placement::Beyond).is_empty());
+        let beyond = on_top(&continued, Placement::Beyond);
+        assert_eq!(
+            beyond.len(),
+            1,
+            "the half circle beyond the rim, between the events of the rim"
+        );
+        assert_eq!(
+            beyond[0].placement[1],
+            Placement::Inside,
+            "inside the side of the column"
+        );
+        let middle = beyond[0].curve.eval((beyond[0].t0 + beyond[0].t1) / 2.0);
+        assert!(middle.x > 2.0 && (middle.z - 1.0).abs() < 1e-9, "{middle:?}");
+    }
+
+    #[test]
+    fn the_edges_of_another_participant_meet_a_continued_face_beyond_its_loops_in_events() {
+        // A post beside the block, apart from it: its four upright edges pierce the continuation of the top of the
+        // block beyond its rim, events beyond the face, at which the four cuts of its sides with that continuation end.
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 1.0));
+        let post = block(&mut world, 2, Vec3::new(2.3, 0.2, 0.5), Vec3::new(2.6, 0.4, 1.5));
+        let faces = world.faces_of_bodies(&[a, post]);
+        let top = faces[0]
+            .iter()
+            .copied()
+            .find(|&f| world.face(f).space_box().min.z > 0.5)
+            .expect("the top of the block");
+        let with_loops =
+            Table::build(&world, &Participants::new(&world, continuing(faces.clone(), &[]))).expect("apart");
+        assert!(
+            with_loops.events.is_empty() && with_loops.pieces.is_empty(),
+            "apart, within the loops"
+        );
+        let table = Table::build(&world, &Participants::new(&world, continuing(faces, &[top]))).expect("apart");
+        let beyond: Vec<usize> = (0..table.events.len())
+            .filter(|&i| {
+                table.events[i]
+                    .on
+                    .iter()
+                    .any(|c| matches!(c, Carrier::Beyond(f, _) if *f == top))
+            })
+            .collect();
+        assert_eq!(beyond.len(), 4, "an upright edge of the post each");
+        assert_eq!(table.pieces.len(), 4, "a side of the post each");
+        for piece in &table.pieces {
+            assert_eq!(piece.placement, [Placement::Beyond, Placement::Inside]);
+            let (s, e) = piece.ends.expect("between two edges of the post");
+            assert!(beyond.contains(&s) && beyond.contains(&e));
+        }
+    }
+
+    #[test]
+    fn a_face_rerouted_along_the_edges_beyond_it_grows_over_the_cell_between() {
+        // The half disc the column cuts out of the top of the block, rerouted along the half circle beyond the rim
+        // instead of the piece of the rim between, becomes the whole disc of radius 0.5.
+        use pm_analysis::prelude::*;
+        let mut world = World::new();
+        let (faces, top) = top_and_column(&mut world);
+        let participants = Participants::new(&world, continuing(faces, &[top]));
+        let table = Table::build(&world, &participants).expect("in general position");
+        let stamped = Stamping::plan(&mut world, &participants, &table)
+            .and_then(|s| s.imprint(&mut world))
+            .expect("the nets close");
+        assert_eq!(stamped.beyond.len(), 1, "the half circle beyond the rim");
+        let pieces: Vec<FaceId> = stamped
+            .root
+            .iter()
+            .filter(|&(_, &r)| r == top)
+            .map(|(&f, _)| f)
+            .collect();
+        let disc_area = std::f64::consts::PI * 0.25;
+        let area = |w: &World, f: FaceId| {
+            let body = w.face(f).body().id();
+            w.body(body)
+                .face_areas(1e-9)
+                .expect("the faces integrate")
+                .into_iter()
+                .find(|&(g, _)| g == f)
+                .map(|(_, a)| a)
+                .expect("the face of the body")
+        };
+        let half = pieces
+            .iter()
+            .copied()
+            .find(|&f| (area(&world, f) - disc_area / 2.0).abs() < 1e-6)
+            .expect("the half disc");
+        // Its lane on the rim x = 2, and the path beyond from the start of that lane to its end.
+        let run = world
+            .face(half)
+            .lanes()
+            .find(|l| matches!(l.edge().curve(), Curve::Line(_)))
+            .expect("the piece of the rim");
+        let (from, to) = (
+            run.start_vertex().expect("open").id(),
+            run.end_vertex().expect("open").id(),
+        );
+        let mut path = Vec::new();
+        let mut at = from;
+        while at != to {
+            let next = stamped
+                .beyond
+                .iter()
+                .map(|b| world.edge(b.edge))
+                .find_map(|e| {
+                    let (s, t) = (e.start()?.id(), e.end()?.id());
+                    if path.iter().any(|&(x, _)| x == e.id()) {
+                        None
+                    } else if s == at {
+                        Some((e.id(), Direction::Along, t))
+                    } else if t == at {
+                        Some((e.id(), Direction::Against, s))
+                    } else {
+                        None
+                    }
+                })
+                .expect("the path beyond runs on");
+            path.push((next.0, next.1));
+            at = next.2;
+        }
+        let run = run.id();
+        stamped.reroute(&mut world, half, [run, run], &path).expect("one loop");
+        assert!((area(&world, half) - disc_area).abs() < 1e-6, "the whole disc");
+        assert_eq!(world.face(half).loops().count(), 1);
+    }
+
     #[test]
     fn the_carriers_of_an_event_go_in_the_order_of_their_participants() {
         let mut world = World::new();
@@ -1820,6 +2072,7 @@ mod tests {
                 faces,
                 imprint: crate::arrangement::Imprint::Faces,
                 embedded,
+                continued: Vec::new(),
             })
             .collect()
     }

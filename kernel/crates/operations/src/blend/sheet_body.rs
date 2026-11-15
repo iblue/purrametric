@@ -513,6 +513,7 @@ impl SheetBody {
             root,
             group_vertex: vec![body, sheet],
             lonely: BTreeSet::new(),
+            beyond: Vec::new(),
         }
     }
 
