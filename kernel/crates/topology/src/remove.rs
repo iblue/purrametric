@@ -52,6 +52,25 @@ impl World {
         }
     }
 
+    /// Removes the face with its loops and lanes (each removed from the lanes of its edge), and nothing else: its edges
+    /// and vertices stay, an edge perhaps without lanes, for faces that replace it on the same edges (the regions a face
+    /// is split into where they are planned on its edges before they exist). The shell stays, even if it becomes empty.
+    ///
+    /// # Cost
+    /// O(lanes of the face).
+    pub fn strip_face(&mut self, face: FaceId) {
+        let loops = self.faces.get(face).loops.clone();
+        for r#loop in loops.iter() {
+            let lanes = self.loops.get(r#loop).lanes.clone();
+            for lane in lanes.iter() {
+                self.unlink_lane(lane);
+                self.lanes.remove(lane);
+            }
+            self.loops.remove(r#loop);
+        }
+        self.faces.remove(face);
+    }
+
     /// Removes an edge without lanes, then its vertices if they have no edges left. For edges an operation created and
     /// then did not need.
     ///

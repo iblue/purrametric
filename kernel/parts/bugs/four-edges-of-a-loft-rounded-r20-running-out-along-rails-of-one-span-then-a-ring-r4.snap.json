@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "e29c1f9ffb4fc53d",
+  "hash": "b66a7dd8ae057a43",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -14,7 +14,7 @@
       "vertices": 32,
       "genus": 0,
       "volume": 521231.806331903,
-      "area": 37438.13002934736,
+      "area": 37438.13002934737,
       "centroid": [
         32.095575706967225,
         4.389239271134086,
@@ -113,7 +113,7 @@
         "CurveSurfaceIntersections": 55,
         "Fits": 120,
         "IsolationParts": 739,
-        "LeafCopies": 28,
+        "LeafCopies": 32,
         "MarchingSteps": 73,
         "NewtonSolves": 4349,
         "NewtonSteps": 4976,

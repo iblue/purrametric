@@ -265,6 +265,29 @@ pub(super) enum CornerOn {
     Edge(EdgeId, f64),
 }
 
+impl CornerOn {
+    /// The carrier of one place found on `self` and on `other`: the more specific one (a vertex before an edge before
+    /// nothing), or empty where both name objects of the body that do not meet at a point: two vertices, two edges,
+    /// or an edge and a vertex that is none of its ends. Of two carriers on one edge the first, with its parameter.
+    ///
+    /// # Preconditions
+    /// The vertices and edges named are objects of `world`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub(super) fn merged(self, other: CornerOn, world: &World) -> Option<CornerOn> {
+        let ends = |e: EdgeId, v: VertexId| world.edge(e).vertices().any(|x| x.id() == v);
+        match (self, other) {
+            (CornerOn::Nothing, on) | (on, CornerOn::Nothing) => Some(on),
+            (CornerOn::Vertex(a), CornerOn::Vertex(b)) => (a == b).then_some(self),
+            (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => (x == y).then_some(self),
+            (CornerOn::Edge(e, _), CornerOn::Vertex(v)) | (CornerOn::Vertex(v), CornerOn::Edge(e, _)) => {
+                ends(e, v).then_some(CornerOn::Vertex(v))
+            }
+        }
+    }
+}
+
 /// An end of curves of the sheet.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SheetCorner {
@@ -484,6 +507,47 @@ mod tests {
         let closed = apart.edge(closed);
         assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, 1.0), 0.0);
         assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, TAU - 1.0), TAU);
+    }
+
+    #[test]
+    fn one_place_found_on_two_carriers_keeps_the_more_specific_one_where_they_meet() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let mut edges = world.body(body).edges();
+        let (line, other) = (edges.next().expect("an edge"), edges.next().expect("another edge"));
+        let (e, f) = (line.id(), other.id());
+        let [start, end] = [line.start(), line.end()].map(|v| v.expect("an open edge").id());
+        let elsewhere = other
+            .vertices()
+            .map(|v| v.id())
+            .find(|&v| v != start && v != end)
+            .expect("a vertex off the line");
+        let on_line = CornerOn::Edge(e, 1.0);
+        // Nothing yields to any carrier, from either side.
+        assert_eq!(CornerOn::Nothing.merged(on_line, &world), Some(on_line));
+        assert_eq!(on_line.merged(CornerOn::Nothing, &world), Some(on_line));
+        assert_eq!(
+            CornerOn::Nothing.merged(CornerOn::Nothing, &world),
+            Some(CornerOn::Nothing)
+        );
+        // An edge yields to a vertex at its end, from either side; not to a vertex elsewhere.
+        assert_eq!(
+            on_line.merged(CornerOn::Vertex(start), &world),
+            Some(CornerOn::Vertex(start))
+        );
+        assert_eq!(
+            CornerOn::Vertex(end).merged(on_line, &world),
+            Some(CornerOn::Vertex(end))
+        );
+        assert_eq!(on_line.merged(CornerOn::Vertex(elsewhere), &world), None);
+        // One edge keeps the first parameter; two edges or two vertices are two places.
+        assert_eq!(on_line.merged(CornerOn::Edge(e, 2.0), &world), Some(on_line));
+        assert_eq!(on_line.merged(CornerOn::Edge(f, 1.0), &world), None);
+        assert_eq!(CornerOn::Vertex(start).merged(CornerOn::Vertex(end), &world), None);
+        assert_eq!(
+            CornerOn::Vertex(start).merged(CornerOn::Vertex(start), &world),
+            Some(CornerOn::Vertex(start))
+        );
     }
 
     #[test]

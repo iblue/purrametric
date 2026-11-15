@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "07c51760e7079bab",
+  "hash": "55bdeffbcfff09e3",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Circle 1), Extrude 1 · Side(Sketch 1 / Circle 2), Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›), Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left, Sketch 1 / Circle 2 Right)›))›",
@@ -14,11 +14,11 @@
       "vertices": 0,
       "genus": 3,
       "volume": 400374.1952964843,
-      "area": 91369.80186872785,
+      "area": 91369.80186872787,
       "centroid": [
         35.019097324299864,
         -0.3356224335338373,
-        0.10574776638936077
+        0.10574776638936075
       ],
       "min": [
         0.0,
@@ -199,7 +199,7 @@
         "FaceIntersections": 36,
         "Fits": 2,
         "IsolationParts": 2128,
-        "LeafCopies": 17,
+        "LeafCopies": 20,
         "MarchingSteps": 190,
         "NewtonSolves": 28388,
         "NewtonSteps": 8197,

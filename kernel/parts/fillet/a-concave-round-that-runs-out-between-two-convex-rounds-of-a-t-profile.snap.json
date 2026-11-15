@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "d93020964b3138ea",
+  "hash": "fe3a8d0e5230df7a",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 100,
       "vertices": 52,
       "genus": 0,
-      "volume": 64104.79274903666,
-      "area": 65228.42866856823,
+      "volume": 64104.79274903667,
+      "area": 65228.4286685682,
       "centroid": [
-        -0.8345931999277489,
+        -0.8345931999277516,
         -90.0,
-        -63.27728349593656
+        -63.277283495936565
       ],
       "min": [
         -18.0,
@@ -192,7 +192,7 @@
         "CurveSurfaceIntersections": 66,
         "Fits": 22,
         "IsolationParts": 8289,
-        "LeafCopies": 78,
+        "LeafCopies": 72,
         "MarchingSteps": 282,
         "NewtonSolves": 2308,
         "NewtonSteps": 3534,

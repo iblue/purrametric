@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "22c8e03d03f268e3",
+  "hash": "bd03a9c68a23fd28",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -14,7 +14,7 @@
       "vertices": 30,
       "genus": 0,
       "volume": 816930.2265324714,
-      "area": 70765.5030390914,
+      "area": 70765.50303909139,
       "centroid": [
         -11.266276283536918,
         -66.06086200444511,

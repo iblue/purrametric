@@ -171,8 +171,8 @@ ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 bran
 ssi.assemble | 0 branches, points [Touching, Touching]
 blend.C2 | 26 cuts: piece 1 x Face(FaceId(23)), piece 3 x Face(FaceId(23)), piece 7 x Face(FaceId(3)), piece 7 x Face(FaceId(5)), piece 8 x Face(FaceId(10)), piece 8 x Face(FaceId(21)), piece 9 x Face(FaceId(10)), piece 9 x Face(FaceId(21)), piece 10 x Face(FaceId(2)), piece 10 x Face(FaceId(10)), piece 10 x Face(FaceId(21)), piece 11 x Face(FaceId(2)), piece 11 x Face(FaceId(10)), piece 11 x Face(FaceId(21)), piece 12 x Face(FaceId(10)), piece 12 x Face(FaceId(21)), piece 13 x Face(FaceId(10)), piece 13 x Face(FaceId(21)), piece 0 x Piece(11), piece 1 x Piece(8), piece 1 x Piece(11), piece 2 x Piece(10), piece 3 x Piece(9), piece 3 x Piece(10), piece 7 x Piece(8), piece 7 x Piece(9); 174 points
 blend.C3 | 174 points in 78 groups
-blend.C4 | 16 strips: [FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(40), FaceId(42), FaceId(44), FaceId(45), FaceId(47), FaceId(48), FaceId(49), FaceId(50), FaceId(52), FaceId(53)]
-blend.C5 | rerouted {FaceId(21), FaceId(46)}, lost {FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(40), FaceId(42), FaceId(44), FaceId(45), FaceId(47), FaceId(48), FaceId(49), FaceId(50), FaceId(52), FaceId(53)}
+blend.C4 | 16 strips: [FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(42), FaceId(44), FaceId(46), FaceId(47), FaceId(65), FaceId(66), FaceId(67), FaceId(68), FaceId(70), FaceId(71)]
+blend.C5 | rerouted {FaceId(21), FaceId(64)}, lost {FaceId(2), FaceId(3), FaceId(6), FaceId(10), FaceId(18), FaceId(23), FaceId(42), FaceId(44), FaceId(46), FaceId(47), FaceId(65), FaceId(66), FaceId(67), FaceId(68), FaceId(70), FaceId(71)}
 blend.C6 | 38 regions, 18 kept
 blend.C7 | 18 new faces
 blend.D | check_topology: 0 errors

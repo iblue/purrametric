@@ -13,8 +13,8 @@ fold.declined | EdgeNotOnSupports
 procedural.first | start Section(1.8652314722335217, [Vec2 { x: 1.865231472233522, y: 0.9999999907698263 }, Vec2 { x: 5.999999720586284, y: 1.0 }]), radius 1
 procedural.march | 2 cross sections through the spans of the edge, stopped None
 procedural.fit | 8 spans, deviation 8.870e-7, of the contact points 6.335e-7
-blend.B2 | piece 0 side 0 on FaceId(59): [Entering]; piece 0 side 1 on FaceId(32): []; piece 1 side 0 on FaceId(59): []; piece 1 side 1 on FaceId(42): []; piece 2 side 0 on FaceId(59): [Leaving]; piece 2 side 1 on FaceId(32): []
-blend.B6 | 3 pieces, 16 curves, 14 corners, supports [FaceId(32), FaceId(42), FaceId(59)]
+blend.B2 | piece 0 side 0 on FaceId(59): [Entering]; piece 0 side 1 on FaceId(40): []; piece 1 side 0 on FaceId(59): []; piece 1 side 1 on FaceId(17): []; piece 2 side 0 on FaceId(59): [Leaving]; piece 2 side 1 on FaceId(40): []
+blend.B6 | 3 pieces, 16 curves, 14 corners, supports [FaceId(17), FaceId(40), FaceId(59)]
 blend.C1 | 14 corners became vertices, 3 edges of the body split at them, 16 curves became edges
 ssi.no-closed-form | torus R=2.5 r=1 x plane: no closed form applies to this position
 ssi.region | a = torus R=2.5 r=1, b = plane, way: implicit, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -1.4374713714612686, y: -3.9269908169872414 }, max: Vec2 { x: 0.5782293676027459, y: -0.7853981633974483 } }
@@ -109,8 +109,8 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(60)), piece 2 x Face(FaceId(60)); 20 points
 blend.C3 | 20 points in 14 groups
-blend.C4 | 3 strips: [FaceId(59), FaceId(72), FaceId(73)]
-blend.C5 | rerouted {FaceId(60)}, lost {FaceId(59), FaceId(72), FaceId(73)}
+blend.C4 | 3 strips: [FaceId(59), FaceId(67), FaceId(68)]
+blend.C5 | rerouted {FaceId(60)}, lost {FaceId(59), FaceId(67), FaceId(68)}
 blend.C6 | 5 regions, 3 kept
 blend.C7 | 3 new faces
 blend.D | check_topology: 0 errors

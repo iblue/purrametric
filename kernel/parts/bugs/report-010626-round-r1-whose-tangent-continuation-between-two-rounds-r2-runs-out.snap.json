@@ -6,7 +6,7 @@
     "name": "Fillet 11",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "6aa62015af7fa225",
+  "hash": "0a3035be88818162",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -16,11 +16,11 @@
       "edges": 232,
       "vertices": 124,
       "genus": 3,
-      "volume": 30573.61387793849,
-      "area": 10509.7809992667,
+      "volume": 30573.613877938522,
+      "area": 10509.780999266697,
       "centroid": [
-        1.4108284651963692e-10,
-        7.055876509797738e-17,
+        1.4108290461304892e-10,
+        1.4111753019595462e-16,
         3.9999999997867417
       ],
       "min": [
@@ -275,7 +275,7 @@
         "CurveSurfaceIntersections": 404,
         "FaceIntersections": 120,
         "IsolationParts": 17000,
-        "LeafCopies": 90,
+        "LeafCopies": 92,
         "Projections": 11871,
         "RootSteps": 302,
         "SubdivisionPairs": 8,

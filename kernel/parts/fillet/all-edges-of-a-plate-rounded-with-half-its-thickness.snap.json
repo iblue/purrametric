@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "8e346ce5c47e7f89",
+  "hash": "b63d554d909f9117",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -14,7 +14,7 @@
       "vertices": 8,
       "genus": 0,
       "volume": 224085.54367604892,
-      "area": 49738.937225915564,
+      "area": 49738.93722591555,
       "centroid": [
         2.733723927210895e-15,
         0.0,

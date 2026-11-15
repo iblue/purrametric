@@ -6,7 +6,7 @@
     "name": "Fillet 4",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "a3abcd9765416450",
+  "hash": "88289c9492a3e6f4",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -17,11 +17,11 @@
       "vertices": 30,
       "genus": 0,
       "volume": 2529147.5968691125,
-      "area": 136823.2928288118,
+      "area": 136823.29282881186,
       "centroid": [
         -10.363651558305056,
         -16.504759217568264,
-        1.1034170130849557e-14
+        1.1094466142493544e-14
       ],
       "min": [
         -44.0,
@@ -128,7 +128,7 @@
         "CurveSurfaceIntersections": 98,
         "Fits": 11,
         "IsolationParts": 1423,
-        "LeafCopies": 41,
+        "LeafCopies": 39,
         "MarchingSteps": 576,
         "NewtonSolves": 3774,
         "NewtonSteps": 7221,
@@ -148,7 +148,7 @@
         "CurveEvaluations": 13419,
         "CurveSurfaceIntersections": 34,
         "IsolationParts": 931,
-        "LeafCopies": 48,
+        "LeafCopies": 50,
         "MarchingSteps": 128,
         "NewtonSolves": 266,
         "NewtonSteps": 289,

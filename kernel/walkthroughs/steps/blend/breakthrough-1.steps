@@ -25,8 +25,8 @@ blend.B1 | cylinder r=5: normal_reversed false, radius 5, width 5.0000
 blend.B1 | torus R=15.520815280171309 r=5: normal_reversed false, radius 5, width 5.0000
 blend.B1 | cylinder r=5: normal_reversed false, radius 5, width 5.0000
 blend.B4 | edge over [20.521, 25.000], piece over [20.521, 35.000]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [20.521, 69.479], piece over [20.521, 69.479]; edge over [5.498, 7.069], piece over [5.498, 7.069]; edge over [20.521, 25.000], piece over [20.521, 35.000]
-blend.B2 | piece 0 side 0 on FaceId(5): [Leaving]; piece 0 side 1 on FaceId(18): [Leaving]; piece 1 side 0 on FaceId(5): []; piece 1 side 1 on FaceId(21): []; piece 2 side 0 on FaceId(5): []; piece 2 side 1 on FaceId(17): []; piece 3 side 0 on FaceId(5): []; piece 3 side 1 on FaceId(24): []; piece 4 side 0 on FaceId(6): [Leaving]; piece 4 side 1 on FaceId(5): [Leaving]
-blend.B6 | 5 pieces, 20 curves, 16 corners, supports [FaceId(5), FaceId(6), FaceId(17), FaceId(18), FaceId(21), FaceId(24)]
+blend.B2 | piece 0 side 0 on FaceId(5): [Leaving]; piece 0 side 1 on FaceId(12): [Leaving]; piece 1 side 0 on FaceId(5): []; piece 1 side 1 on FaceId(15): []; piece 2 side 0 on FaceId(5): []; piece 2 side 1 on FaceId(11): []; piece 3 side 0 on FaceId(5): []; piece 3 side 1 on FaceId(26): []; piece 4 side 0 on FaceId(6): [Leaving]; piece 4 side 1 on FaceId(5): [Leaving]
+blend.B6 | 5 pieces, 20 curves, 16 corners, supports [FaceId(5), FaceId(6), FaceId(11), FaceId(12), FaceId(15), FaceId(26)]
 blend.C1 | 16 corners became vertices, 8 edges of the body split at them, 20 curves became edges
 ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Junction, Boundary(None), Boundary(None)]
@@ -52,6 +52,6 @@ ssi.closed-form | cylinder r=5 x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 13 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(34)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(36)), piece 0 x Face(FaceId(37)), piece 0 x Face(FaceId(37)), piece 0 x Face(FaceId(37)), piece 4 x Face(FaceId(2)); 30 points
 blend.C3 | 30 points in 26 groups
-blend.C4 | 6 strips: [FaceId(17), FaceId(18), FaceId(21), FaceId(24), FaceId(48), FaceId(49)]
-blend.C5 | rerouted {FaceId(2)}, lost {FaceId(17), FaceId(18), FaceId(21), FaceId(24), FaceId(48), FaceId(49)}
+blend.C4 | 6 strips: [FaceId(11), FaceId(12), FaceId(15), FaceId(26), FaceId(45), FaceId(46)]
+blend.C5 | rerouted {FaceId(2)}, lost {FaceId(11), FaceId(12), FaceId(15), FaceId(26), FaceId(45), FaceId(46)}
 blend.failed | Breakthrough(FaceId(34))

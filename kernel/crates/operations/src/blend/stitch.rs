@@ -7,7 +7,7 @@
 //!
 //! - **C1 Rim:** the corners and curves of the sheet become vertices and edges among those of the body; edges of the
 //!   body are split at the corners on them. The sheet body gets a copy of each edge of a curve that bounds a piece,
-//!   between twins of its vertices.
+//!   between twins of its vertices, and a face per piece on them: a valid sheet before anything is asked of it.
 //! - **C2 Cuts:** first the events, every question once: the edges of the body and the curves of the sheet against
 //!   the pieces. Then every piece against every face of the body near it that does not lie on the surface of one of
 //!   its supports (with the corners on the edges of that face, the events on its edges and on the curves of the sheet
@@ -25,16 +25,16 @@
 //!   path along its cuts with the sheet (and along the continuations of its edges and the contact curves beyond it)
 //!   between the anchors of each gap in its rim; the lost faces are the strips, the consumed faces and what hangs
 //!   only on them.
-//! - **C6 Choice:** every piece split by its cuts into regions, each a face of the sheet body (before C5, which changes
-//!   only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face grew over)
+//! - **C6 Choice:** the face of every piece replaced by the faces of its regions, split by its cuts (before C5, which
+//!   changes only faces of the body); a region at a free rim (or at a contact curve beyond its support that no face grew over)
 //!   goes, a region in the wedge of another blend goes, at a cut with another piece outside a mitre inside a common
 //!   support the region on the side of the edge of that piece goes, and from there every place of an edge asks for
 //!   exactly two lanes, counted over the edge and its counterpart.
 //! - **C7 Assembly:** the regions that go and the lost faces removed, the rest of the sheet joined to the body along the
 //!   pairs and moved into it, the edges nobody uses removed, the tangential edges marked smooth.
 //!
-//! The pieces are planned before they become faces and split on the plan by chords and rings of cuts, not by
-//! imprinting the cuts into faces of the sheet: the cuts of a piece may cross without a common vertex (on the
+//! The faces of the pieces are split on a plan of their regions by chords and rings of cuts, not by imprinting the cuts
+//! into them: the cuts of a piece may cross without a common vertex (on the
 //! continuations of faces beyond their rims) or lie on each other (where an edge of the body lies on the blend), and
 //! the split decides those by the order of its search, which imprinting a face, made for a net of cuts that meet only
 //! at vertices, does not reproduce.
@@ -83,7 +83,7 @@ use pm_topology::{
 use pm_trace::Module;
 
 use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
-use super::sheet_body::SheetBody;
+use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
 use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
@@ -460,8 +460,8 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         };
         curve_edges.push(edge);
     }
-    // The sheet as a body of its own, beside the curves among the edges of the body; its faces after the groups.
-    let mut sheet_body = SheetBody::new(world, body, sheet, &curve_edges);
+    // The sheet as a body of its own, beside the curves among the edges of the body, a face per piece.
+    let mut sheet_body = SheetBody::new(world, body, sheet, &curve_edges, &names);
 
     pm_trace::Trace::step(pm_trace::Module::Operations, "blend.C1", || {
         (
@@ -952,7 +952,9 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
             }
         }
         world.vertex_mut(keep).raise_tol(g.tol);
-        sheet_body.merge_twins(world, keep, &vertices);
+        sheet_body
+            .merge_twins(world, keep, &vertices)
+            .map_err(|Collapses(a, b)| BlendError::BelowMinimumSize(a, b))?;
         group_vertex.push(keep);
     }
     for (i, p) in points.iter_mut().enumerate() {
@@ -994,26 +996,21 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
     let late = split_edges(world, &late_splits);
     sheet_body.split(world, sheet, &curve_edges, &late_splits, &late);
     split_pieces.extend(late);
-    // The pieces, planned on the edges of the sheet.
-    let regions: Vec<PlannedRegion> = sheet
-        .pieces
-        .iter()
-        .enumerate()
-        .map(|(i, p)| PlannedRegion {
+    // The pieces, the loops of their faces on the edges of the sheet.
+    let regions: Vec<PlannedRegion> = (0..sheet.pieces.len())
+        .map(|i| PlannedRegion {
             piece: i,
-            loops: p
-                .loops
-                .iter()
-                .map(|uses| {
-                    let lanes: Vec<PlannedLane> = uses
-                        .iter()
-                        .map(|u| PlannedLane {
-                            edge: sheet_body.curve_edge(u.curve).expect("a curve with a use has its edge"),
-                            direction: u.direction,
-                            pcurve: u.pcurve.clone(),
+            loops: world
+                .face(sheet_body.piece_face(i))
+                .loops()
+                .map(|l| {
+                    l.lanes()
+                        .map(|lane| PlannedLane {
+                            edge: lane.edge().id(),
+                            direction: lane.direction(),
+                            pcurve: lane.pcurve().clone(),
                         })
-                        .collect();
-                    with_pieces(world, &lanes, sheet_body.splits())
+                        .collect()
                 })
                 .collect(),
         })
@@ -2277,21 +2274,6 @@ pub(super) fn pieces_of(splits: &[EdgePieces], edge: EdgeId) -> Vec<EdgeId> {
         if let Some(at) = out.iter().position(|&e| e == split.edge) {
             out.splice(at..=at, split.pieces.iter().copied());
         }
-    }
-    out
-}
-
-/// The planned lanes with every lane on a split edge replaced by the lanes on its pieces, in the direction of travel,
-/// with the same curve in the parameter plane (the pieces share the curve of the edge and its parameter).
-fn with_pieces(world: &World, lanes: &[PlannedLane], splits: &[EdgePieces]) -> Vec<PlannedLane> {
-    let mut out = Vec::with_capacity(lanes.len());
-    for l in lanes {
-        let mut pieces = pieces_of(splits, l.edge);
-        pieces.retain(|&e| world.edges().try_get(e).is_some());
-        if l.direction == Direction::Against {
-            pieces.reverse();
-        }
-        out.extend(pieces.into_iter().map(|edge| PlannedLane { edge, ..l.clone() }));
     }
     out
 }
@@ -3918,8 +3900,8 @@ fn cut_tolerance(cut: &SewCut) -> Result<f64, BlendError> {
 }
 
 /// C6, step 1, the split: every piece split at the cuts that split it (`splits_piece`, per cut of `cuts`) into regions
-/// by [`split_region`], planned on the edges of the sheet, then every region made a face of the sheet body, named by
-/// `names` (one per piece). A cut that no region took splits nothing; its edges on the sheet go, and it keeps none
+/// by [`split_region`], planned on the loops of its face (`regions`) and the edges of the cuts, then its face replaced
+/// by the faces of its regions ([`SheetBody::replace_piece`]), named by `names` (one per piece). A cut that no region took splits nothing; its edges on the sheet go, and it keeps none
 /// there (its edge on a face stays, a path of C5 may run along it).
 ///
 /// Decision: a piece with a mitre beyond the contact curves (`is_mitre_beyond`) splits first at the cuts on their
@@ -3948,7 +3930,7 @@ fn split_at_cuts(
             .find(|c| c.edge == Some(edge) || c.own == Some(edge))
             .is_some_and(|c| !off_its_face(world, c, support_pieces))
     };
-    let mut planned: Vec<PlannedRegion> = Vec::new();
+    let mut planned: Vec<Vec<PlannedRegion>> = Vec::new();
     for r in regions {
         let on_piece: Vec<&SewCut> = cuts
             .iter()
@@ -3963,19 +3945,18 @@ fn split_at_cuts(
         } else {
             (on_piece, Vec::new())
         };
-        planned.extend(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
+        planned.push(split_region(world, traced, r, &on_faces, &off_faces, &on_a_face)?);
     }
-    let regions: Vec<Region> = planned
-        .into_iter()
-        .map(|r| {
-            let face = sheet_body.add_region(world, &traced.sheet, r.piece, names[r.piece].clone(), r.loop_specs());
-            Region {
-                piece: r.piece,
-                face,
-                loops: r.loops,
-            }
-        })
-        .collect();
+    let mut regions: Vec<Region> = Vec::new();
+    for (piece, of_piece) in planned.into_iter().enumerate() {
+        let specs: Vec<Vec<LoopSpec>> = of_piece.iter().map(PlannedRegion::loop_specs).collect();
+        let faces = sheet_body.replace_piece(world, &traced.sheet, piece, &names[piece], specs);
+        regions.extend(faces.into_iter().zip(of_piece).map(|(face, r)| Region {
+            piece: r.piece,
+            face,
+            loops: r.loops,
+        }));
+    }
     // The edges on the sheet of the cuts no region took: of a cut with a face its edge on the piece, of a cut between
     // two pieces both where neither took it (one of them alone is the place the other is counted at).
     let unused = |world: &World, e: Option<EdgeId>| e.is_some_and(|e| world.edge(e).lanes().next().is_none());

@@ -69,8 +69,8 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Placement, Range,
     Vec2, Vec3, atan2, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, equal_exact,
-    floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step, part_bound, part_bounds,
-    same_parameter, smaller_exact, smallest_exact, touch_zone,
+    exceeds_local_tolerance, floored_tolerance, larger_exact, larger_tolerance, largest_exact, parameter_step,
+    part_bound, part_bounds, same_parameter, smaller_exact, smallest_exact, touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
@@ -2787,25 +2787,62 @@ struct Corners<'w> {
 }
 
 impl Corners<'_> {
-    /// The corner at `position` on `on`, with at least the tolerance `tol` of the curves of the sheet that end there:
-    /// a corner on the same vertex, or on the same edge or on nothing within both tolerances, is the same corner
-    /// (three contact curves crossing in one point meet there pairwise, B6, and make one corner).
+    /// The corner at `position` on `on`, with at least the tolerance `tol` of the curves of the sheet that end there.
+    /// A corner is a place: a known corner within both tolerances is the same corner, whatever each was found on
+    /// (three contact curves crossing in one point meet there pairwise, B6, and make one corner), unless both lie on
+    /// different objects of the body that do not meet there: two vertices, two edges, or an edge and a vertex that is
+    /// none of its ends. The corner keeps the most specific of the two carriers ([`CornerOn::merged`]) and, where that
+    /// is the new one, its position; its tolerance encloses both. A corner whose tolerance exceeds the local tolerance
+    /// of the model is no place to join (the sewing fails it with `ToleranceExceeded`): it joins only a corner on the
+    /// same vertex or edge, as before.
+    ///
+    /// Decision: one corner per place whatever its carrier. The same place found once as lying on an edge of the body
+    /// (where a contact curve crosses it) and once as lying on nothing (where a cross curve or a free rim ends there)
+    /// made two corners within each other's tolerance: the loops of the pieces did not chain through them, and the
+    /// sheet was no body before the groups of the sewing merged them (twelve part tests, among them the round of a
+    /// gear at its corners and the teeth of a comb). Rejected: merging them in the sewing, which leaves the sheet of
+    /// phase B broken for every reader before.
     ///
     /// The tolerance encloses every curve that ends there, those of the body too ([`Corners::enclosing`]).
     ///
     /// # Preconditions
     /// The vertex or edge of `on` is an object of the world; `tol` ≥ 0.
+    ///
+    /// # Cost
+    /// O(corners) per corner added, an evaluation of an edge.
     fn add(&mut self, position: pm_numerics::Vec3, tol: f64, on: CornerOn) -> usize {
         let tol = self.enclosing(position, tol, on);
-        let known = self.corners.iter().position(|c| match (c.on, on) {
-            (CornerOn::Vertex(a), CornerOn::Vertex(b)) => a == b,
-            (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) => x == y && c.position.coincides(position, c.tol + tol),
-            (CornerOn::Nothing, CornerOn::Nothing) => c.position.coincides(position, c.tol + tol),
-            _ => false,
+        let world = self.world;
+        // A tolerance beyond the model makes no place: such a corner fails the sewing (C1), and it swallows no other.
+        let modelled = |t: f64| !exceeds_local_tolerance(t);
+        let known = self.corners.iter().position(|c| {
+            c.on.merged(on, world).is_some()
+                && match (c.on, on) {
+                    (CornerOn::Vertex(a), CornerOn::Vertex(b)) => a == b,
+                    // On one edge as before, whatever the tolerances.
+                    (CornerOn::Edge(x, _), CornerOn::Edge(y, _)) if x == y => {
+                        c.position.coincides(position, c.tol + tol)
+                    }
+                    _ if !modelled(c.tol) || !modelled(tol) => false,
+                    _ => c.position.coincides(position, c.tol + tol),
+                }
         });
         if let Some(i) = known {
             let corner = &mut self.corners[i];
-            corner.tol = larger_tolerance(larger_tolerance(corner.tol, tol), corner.position.dist(position));
+            let merged = corner
+                .on
+                .merged(on, world)
+                .expect("a corner found by its merged carrier has one");
+            let gap = corner.position.dist(position);
+            if merged == corner.on {
+                corner.tol = larger_tolerance(larger_tolerance(corner.tol, tol), gap);
+            } else {
+                // The new carrier is the more specific one: the corner moves to its place, and its tolerance encloses
+                // the curves that ended at the place before.
+                corner.tol = larger_tolerance(tol, corner.tol + gap);
+                corner.position = position;
+                corner.on = merged;
+            }
             return i;
         }
         self.corners.push(SheetCorner { position, tol, on });
@@ -10749,6 +10786,46 @@ mod tests {
 
     /// The radius of the round of the edge of the cube.
     const RADIUS: f64 = 2.0;
+
+    #[test]
+    fn one_place_is_one_corner_on_the_most_specific_object_it_was_found_on() {
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let edge = world.body(body).edges().next().expect("a block has edges");
+        let (e, start) = (edge.id(), edge.start().expect("an open edge").id());
+        let (t0, t1) = (edge.t0(), edge.t1());
+        let middle = (t0 + t1) / 2.0;
+        let on_edge = edge.curve().eval(middle);
+        let at_start = world.vertex(start).point();
+        let off = edge.curve().eval(middle) + Vec3::new(0.0, 0.0, 0.5 * TOL);
+        let mut corners = Corners {
+            world: &world,
+            corners: Vec::new(),
+        };
+        // Found on nothing first and on the edge after, within both tolerances: one corner, on the edge, at its point,
+        // holding the place found first.
+        let a = corners.add(off, TOL, CornerOn::Nothing);
+        let b = corners.add(on_edge, TOL, CornerOn::Edge(e, middle));
+        assert_eq!(a, b);
+        assert_eq!(corners.corners[a].on, CornerOn::Edge(e, middle));
+        assert_eq!(corners.corners[a].position, on_edge);
+        assert!(corners.corners[a].tol >= TOL + off.dist(on_edge));
+        // On the edge at its end and on its vertex: one corner, on the vertex; on nothing there after: the same.
+        let c = corners.add(at_start, TOL, CornerOn::Edge(e, t0));
+        let d = corners.add(at_start, TOL, CornerOn::Vertex(start));
+        let f = corners.add(at_start, TOL, CornerOn::Nothing);
+        assert_eq!((c, d, f), (c, c, c));
+        assert_eq!(corners.corners[c].on, CornerOn::Vertex(start));
+        // Two edges of the body that meet at no point there are two places, whatever the distance.
+        let other = world
+            .body(body)
+            .edges()
+            .find(|x| x.vertices().all(|v| v.id() != start) && x.id() != e)
+            .expect("an edge away from the vertex");
+        let g = corners.add(on_edge, TOL, CornerOn::Edge(other.id(), other.t0()));
+        assert_ne!(g, a);
+        assert_eq!(corners.corners.len(), 3);
+    }
 
     /// The tolerance of the points located: ten times the linear resolution, so that the tolerance of the point and
     /// that of the curve of the rim (the linear resolution, the curves of a folded blend are exact) differ.

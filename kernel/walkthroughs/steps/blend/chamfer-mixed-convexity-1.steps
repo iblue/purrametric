@@ -14,8 +14,8 @@ ssi.closed-form | plane x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 2 cuts: piece 0 x Face(FaceId(1)), piece 0 x Face(FaceId(2)); 12 points
 blend.C3 | 12 points in 8 groups
-blend.C4 | 2 strips: [FaceId(5), FaceId(25)]
-blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(5), FaceId(25)}
+blend.C4 | 2 strips: [FaceId(5), FaceId(18)]
+blend.C5 | rerouted {FaceId(1), FaceId(2)}, lost {FaceId(5), FaceId(18)}
 blend.C6 | 3 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors
@@ -30,8 +30,8 @@ fold.facing | normal Vec3 { x: 0.7071067811865476, y: -0.0, z: 0.707106781186547
 blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
 blend.B1 | plane: normal_reversed false, radius 1, width 1.0000
 blend.B4 | edge over [0.000, 5.000], piece over [-2.000, 7.000]; edge over [1.000, 6.000], piece over [-1.000, 8.000]
-blend.B2 | piece 0 side 0 on FaceId(24): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering]; piece 1 side 0 on FaceId(6): [Entering, Leaving]; piece 1 side 1 on FaceId(2): [Leaving]
-blend.B6 | 2 pieces, 18 curves, 17 corners, supports [FaceId(2), FaceId(6), FaceId(24)]
+blend.B2 | piece 0 side 0 on FaceId(17): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering]; piece 1 side 0 on FaceId(6): [Entering, Leaving]; piece 1 side 1 on FaceId(2): [Leaving]
+blend.B6 | 2 pieces, 18 curves, 17 corners, supports [FaceId(2), FaceId(6), FaceId(17)]
 blend.C1 | 17 corners became vertices, 6 edges of the body split at them, 18 curves became edges
 ssi.closed-form | plane x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
@@ -43,10 +43,10 @@ ssi.closed-form | plane x plane: a closed form applies, 1 branches
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | plane x plane: a closed form applies, 1 branches
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]
-blend.C2 | 5 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(28)), piece 1 x Face(FaceId(7)), piece 1 x Face(FaceId(28)), piece 0 x Piece(1); 31 points
+blend.C2 | 5 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(21)), piece 1 x Face(FaceId(7)), piece 1 x Face(FaceId(21)), piece 0 x Piece(1); 31 points
 blend.C3 | 31 points in 19 groups
-blend.C4 | 4 strips: [FaceId(2), FaceId(29), FaceId(31), FaceId(40)]
-blend.C5 | rerouted {FaceId(4), FaceId(7), FaceId(28)}, lost {FaceId(2), FaceId(29), FaceId(31), FaceId(40)}
+blend.C4 | 4 strips: [FaceId(2), FaceId(40), FaceId(42), FaceId(43)]
+blend.C5 | rerouted {FaceId(4), FaceId(7), FaceId(21)}, lost {FaceId(2), FaceId(40), FaceId(42), FaceId(43)}
 blend.C6 | 6 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors

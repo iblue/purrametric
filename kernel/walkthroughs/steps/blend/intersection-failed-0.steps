@@ -5443,8 +5443,8 @@ ssi.singular | 0 candidates, classified as []
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 blend.C2 | 8 cuts: piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 0 x Face(FaceId(12)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(3)), piece 0 x Piece(1); 29 points
 blend.C3 | 29 points in 20 groups
-blend.C4 | 5 strips: [FaceId(16), FaceId(32), FaceId(33), FaceId(34), FaceId(35)]
-blend.C5 | rerouted {FaceId(3), FaceId(12)}, lost {FaceId(16), FaceId(32), FaceId(33), FaceId(34), FaceId(35)}
+blend.C4 | 5 strips: [FaceId(16), FaceId(26), FaceId(27), FaceId(28), FaceId(29)]
+blend.C5 | rerouted {FaceId(3), FaceId(12)}, lost {FaceId(16), FaceId(26), FaceId(27), FaceId(28), FaceId(29)}
 blend.C6 | 9 regions, 2 kept
 blend.C7 | 2 new faces
 blend.D | check_topology: 0 errors

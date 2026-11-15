@@ -10,8 +10,8 @@ blend.B6 | 1 pieces, 2 curves, 0 corners, supports [FaceId(2), FaceId(11)]
 blend.C1 | 0 corners became vertices, 0 edges of the body split at them, 2 curves became edges
 blend.C2 | 0 cuts: ; 0 points
 blend.C3 | 0 points in 0 groups
-blend.C4 | 2 strips: [FaceId(11), FaceId(24)]
-blend.C5 | rerouted {}, lost {FaceId(11), FaceId(24)}
+blend.C4 | 2 strips: [FaceId(11), FaceId(17)]
+blend.C5 | rerouted {}, lost {FaceId(11), FaceId(17)}
 blend.C6 | 1 regions, 1 kept
 blend.C7 | 1 new faces
 blend.D | check_topology: 0 errors

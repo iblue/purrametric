@@ -3549,3 +3549,49 @@ fn a_cleared_name_leaves_an_edge_and_a_vertex_unnamed() {
         "both are reported unnamed"
     );
 }
+
+#[test]
+fn stripping_a_face_keeps_its_edges_and_vertices_for_a_face_on_the_same_loops() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("faces").id();
+    let edges: Vec<EdgeId> = world.face(face).edges().map(|e| e.id()).collect();
+    let vertices: Vec<VertexId> = world
+        .face(face)
+        .lanes()
+        .filter_map(|l| l.start_vertex().map(|v| v.id()))
+        .collect();
+    let (shell, surface, facing, name) = {
+        let f = world.face(face);
+        (f.shell().id(), f.surface().clone(), f.facing(), f.name().clone())
+    };
+    let loops: Vec<LoopSpec> = world
+        .face(face)
+        .loops()
+        .map(|r#loop| LoopSpec {
+            lanes: r#loop
+                .lanes()
+                .map(|l| LaneSpec {
+                    edge: l.edge().id(),
+                    direction: l.direction(),
+                    pcurve: l.pcurve().clone(),
+                })
+                .collect(),
+        })
+        .collect();
+    world.strip_face(face);
+    assert!(world.faces().try_get(face).is_none(), "the face is gone");
+    for &e in &edges {
+        assert_eq!(
+            world.edge(e).lanes().count(),
+            1,
+            "the edge {e:?} keeps the lane of its other face"
+        );
+    }
+    for &v in &vertices {
+        assert!(world.vertices().try_get(v).is_some(), "the vertex {v:?} stays");
+    }
+    // A face on the same loops takes its place, and the cube is whole again.
+    world.add_face(shell, surface, facing, name, None, loops);
+    assert_eq!(world.check_topology(CheckScope::Operation), Vec::new());
+}

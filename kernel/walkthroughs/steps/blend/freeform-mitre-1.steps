@@ -427,8 +427,8 @@ ssi.singular | 3 candidates, classified as [Junction]
 ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 blend.C2 | 16 cuts: piece 0 x Face(FaceId(2)), piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(4)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(1)), piece 1 x Face(FaceId(3)), piece 2 x Face(FaceId(2)), piece 2 x Face(FaceId(2)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(4)), piece 3 x Face(FaceId(1)), piece 3 x Face(FaceId(3)), piece 0 x Piece(1), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 64 points
 blend.C3 | 64 points in 40 groups
-blend.C4 | 12 strips: [FaceId(0), FaceId(3), FaceId(4), FaceId(6), FaceId(7), FaceId(24), FaceId(26), FaceId(27), FaceId(28), FaceId(29), FaceId(30), FaceId(31)]
-blend.C5 | rerouted {FaceId(1), FaceId(2), FaceId(33)}, lost {FaceId(0), FaceId(3), FaceId(4), FaceId(6), FaceId(7), FaceId(24), FaceId(26), FaceId(27), FaceId(28), FaceId(29), FaceId(30), FaceId(31)}
+blend.C4 | 12 strips: [FaceId(0), FaceId(3), FaceId(4), FaceId(10), FaceId(11), FaceId(12), FaceId(14), FaceId(15), FaceId(32), FaceId(33), FaceId(34), FaceId(35)]
+blend.C5 | rerouted {FaceId(1), FaceId(2), FaceId(37)}, lost {FaceId(0), FaceId(3), FaceId(4), FaceId(10), FaceId(11), FaceId(12), FaceId(14), FaceId(15), FaceId(32), FaceId(33), FaceId(34), FaceId(35)}
 blend.C6 | 20 regions, 4 kept
 blend.C7 | 4 new faces
 blend.D | check_topology: 0 errors

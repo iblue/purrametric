@@ -1088,8 +1088,8 @@ ssi.closed-form | torus R=26.5 r=3.5 x torus R=18.5 r=3.5: a closed form applies
 ssi.assemble | 0 branches, points []
 blend.C2 | 6 cuts: piece 0 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(3), piece 2 x Piece(3); 39 points
 blend.C3 | 39 points in 20 groups
-blend.C4 | 9 strips: [FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(33), FaceId(34), FaceId(35), FaceId(36), FaceId(38)]
-blend.C5 | rerouted {}, lost {FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(33), FaceId(34), FaceId(35), FaceId(36), FaceId(38)}
+blend.C4 | 9 strips: [FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(23), FaceId(40), FaceId(41), FaceId(42), FaceId(44)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(23), FaceId(40), FaceId(41), FaceId(42), FaceId(44)}
 blend.C6 | 10 regions, 6 kept
 blend.C7 | 6 new faces
 blend.D | check_topology: 0 errors

@@ -65,8 +65,8 @@ blend.B6 | 20 pieces, 48 curves, 24 corners, supports [FaceId(1), FaceId(2), Fac
 blend.C1 | 24 corners became vertices, 0 edges of the body split at them, 48 curves became edges
 blend.C2 | 0 cuts: ; 72 points
 blend.C3 | 72 points in 24 groups
-blend.C4 | 6 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(16)]
-blend.C5 | rerouted {}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(16)}
+blend.C4 | 6 strips: [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(28)]
+blend.C5 | rerouted {}, lost {FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6), FaceId(28)}
 blend.C6 | 20 regions, 20 kept
 blend.C7 | 20 new faces
 blend.D | check_topology: 0 errors

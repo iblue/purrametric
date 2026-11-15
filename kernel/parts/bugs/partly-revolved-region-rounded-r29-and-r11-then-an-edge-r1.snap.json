@@ -6,7 +6,7 @@
     "name": "Fillet 3",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "f53a1614d9a513dd",
+  "hash": "545dd7467c7f6b97",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -17,11 +17,11 @@
       "vertices": 26,
       "genus": 0,
       "volume": 2213400.314170203,
-      "area": 107426.34046724356,
+      "area": 107426.34046724357,
       "centroid": [
         -104.13985275193959,
         40.57816384303228,
-        -1.363613084039442
+        -1.3636130840394425
       ],
       "min": [
         -196.366974027224,
@@ -103,7 +103,7 @@
         "CurveSurfaceIntersections": 39,
         "Fits": 94,
         "IsolationParts": 2011,
-        "LeafCopies": 48,
+        "LeafCopies": 53,
         "MarchingSteps": 168,
         "NewtonSolves": 2651,
         "NewtonSteps": 2687,
