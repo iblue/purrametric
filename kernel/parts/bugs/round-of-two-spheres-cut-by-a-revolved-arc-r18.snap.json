@@ -102,16 +102,16 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "BlendSections": 1720,
+        "BlendSections": 1792,
         "Classifications": 34,
-        "CurveEvaluations": 22760,
+        "CurveEvaluations": 24871,
         "Fits": 28,
-        "NewtonSolves": 2455,
-        "NewtonSteps": 2961,
+        "NewtonSolves": 4319,
+        "NewtonSteps": 3131,
         "Projections": 1388,
         "QuadratureIntervals": 102,
-        "RootSteps": 376,
-        "SurfaceEvaluations": 33934
+        "RootSteps": 381,
+        "SurfaceEvaluations": 38342
       }
     }
   ]

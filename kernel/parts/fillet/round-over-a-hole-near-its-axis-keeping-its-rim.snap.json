@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "ffc06d20e8c3fa1f",
+  "hash": "b548c7935b7c848e",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 23,
       "vertices": 14,
       "genus": 1,
-      "volume": 1178223.4508527494,
-      "area": 76384.274653986,
+      "volume": 1178223.4508527487,
+      "area": 76384.27465398598,
       "centroid": [
-        0.08996045617110168,
-        0.9639747273836976,
-        -35.19286088356857
+        0.08996045617110804,
+        0.9639747273837421,
+        -35.19286088356859
       ],
       "min": [
         -92.24537440727259,
-        -47.99335512950724,
+        -47.993355129507194,
         -70.0
       ],
       "max": [
         92.24537440708706,
         46.85845955339059,
-        5.501445842889645
+        5.501445842885762
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right, Sketch 1 / Circle 1 Right)›)",
@@ -63,22 +63,22 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 1342,
+        "BlendSections": 4365,
         "Classifications": 43,
-        "CurveEvaluations": 249868,
+        "CurveEvaluations": 234390,
         "CurveSurfaceIntersections": 26,
         "Fits": 16,
-        "IsolationParts": 1925,
+        "IsolationParts": 1931,
         "LeafCopies": 22,
-        "MarchingSteps": 1843,
-        "NewtonSolves": 6995,
-        "NewtonSteps": 8457,
-        "NotConverged": 222,
-        "Projections": 116409,
+        "MarchingSteps": 1799,
+        "NewtonSolves": 13076,
+        "NewtonSteps": 12852,
+        "NotConverged": 43,
+        "Projections": 116395,
         "QuadratureIntervals": 1444,
-        "RootSteps": 15629,
+        "RootSteps": 15618,
         "SubdivisionPairs": 4861,
-        "SurfaceEvaluations": 269870,
+        "SurfaceEvaluations": 259698,
         "SurfaceIntersections": 5
       }
     }

@@ -99,15 +99,15 @@
     {
       "feature": "Fillet 4",
       "counters": {
-        "BlendSections": 216,
+        "BlendSections": 317,
         "Classifications": 24,
-        "CurveEvaluations": 20536,
+        "CurveEvaluations": 28431,
         "Fits": 22,
-        "NewtonSolves": 790,
-        "NewtonSteps": 402,
-        "Projections": 1059,
-        "RootSteps": 9955,
-        "SurfaceEvaluations": 9471
+        "NewtonSolves": 1203,
+        "NewtonSteps": 641,
+        "Projections": 1048,
+        "RootSteps": 14219,
+        "SurfaceEvaluations": 11170
       }
     }
   ]

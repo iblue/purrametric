@@ -206,22 +206,22 @@
     {
       "feature": "Chamfer 2",
       "counters": {
-        "BlendSections": 2702,
+        "BlendSections": 7919,
         "Classifications": 92,
-        "CurveEvaluations": 28306,
+        "CurveEvaluations": 54101,
         "CurveSurfaceIntersections": 80,
         "Fits": 12,
         "IsolationParts": 2158,
         "LeafCopies": 58,
         "MarchingSteps": 100,
-        "NewtonSolves": 3224,
-        "NewtonSteps": 2401,
-        "NotConverged": 2,
+        "NewtonSolves": 16352,
+        "NewtonSteps": 8333,
+        "NotConverged": 46,
         "Projections": 1407,
         "QuadratureIntervals": 1260,
         "RootSteps": 497,
         "SubdivisionPairs": 2508,
-        "SurfaceEvaluations": 55009,
+        "SurfaceEvaluations": 118529,
         "SurfaceIntersections": 14
       }
     }

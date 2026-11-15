@@ -112,19 +112,19 @@
       "counters": {
         "BlendSections": 154,
         "Classifications": 41,
-        "CurveEvaluations": 17783,
+        "CurveEvaluations": 17938,
         "CurveSurfaceIntersections": 15,
         "Fits": 16,
         "IsolationParts": 1022,
         "LeafCopies": 41,
         "MarchingSteps": 132,
-        "NewtonSolves": 853,
-        "NewtonSteps": 882,
+        "NewtonSolves": 1007,
+        "NewtonSteps": 883,
         "Projections": 930,
         "QuadratureIntervals": 1390,
         "RootSteps": 855,
         "SubdivisionPairs": 232,
-        "SurfaceEvaluations": 21338,
+        "SurfaceEvaluations": 21650,
         "SurfaceIntersections": 3
       }
     }

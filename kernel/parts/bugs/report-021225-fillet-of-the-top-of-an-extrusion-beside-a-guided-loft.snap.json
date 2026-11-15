@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "d93f8b3e41d7e32a",
+  "hash": "9b180030ebaa8105",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 48,
       "vertices": 28,
       "genus": 0,
-      "volume": 620934.6868198924,
-      "area": 47598.46978793233,
+      "volume": 620934.6868203364,
+      "area": 47598.469787955204,
       "centroid": [
-        -16.1778193277936,
-        -16.786331224927928,
-        58.2273781218171
+        -16.177819327853925,
+        -16.786331224938248,
+        58.22737812181499
       ],
       "min": [
         -140.50409015707268,
@@ -134,20 +134,20 @@
     {
       "feature": "Fillet 6",
       "counters": {
-        "BlendSections": 266,
+        "BlendSections": 530,
         "Classifications": 18,
-        "CurveEvaluations": 64684,
+        "CurveEvaluations": 81051,
         "CurveSurfaceIntersections": 16,
         "Fits": 10,
         "LeafCopies": 24,
-        "NewtonSolves": 441,
-        "NewtonSteps": 354,
+        "NewtonSolves": 1238,
+        "NewtonSteps": 822,
         "NotConverged": 2,
         "Projections": 280,
         "QuadratureIntervals": 544,
         "RootSteps": 28,
         "SubdivisionPairs": 132,
-        "SurfaceEvaluations": 34903,
+        "SurfaceEvaluations": 38620,
         "SurfaceIntersections": 8
       }
     },

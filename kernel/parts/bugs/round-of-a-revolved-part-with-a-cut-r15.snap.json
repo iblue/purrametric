@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "f526fe3342901a39",
+  "hash": "317ba16ab3a948e0",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 25,
       "vertices": 16,
       "genus": 0,
-      "volume": 471167.09949855594,
-      "area": 39915.9204232303,
+      "volume": 471167.09949909215,
+      "area": 39915.92042325289,
       "centroid": [
-        -4.869019081993527e-9,
-        145.00329415001565,
-        3.732508209779974
+        -4.846659432598087e-9,
+        145.00329414999345,
+        3.7325082098022033
       ],
       "min": [
-        -115.8981952167653,
-        92.9265739609684,
+        -115.89819521679907,
+        92.92657397572194,
         -35.05327456230277
       ],
       "max": [
-        115.89819526750102,
+        115.89819526750082,
         184.74751286390205,
-        32.07882322953113
+        32.07882322953114
       ],
       "faceNames": [
         "Extrude 1 · Side(Sketch 2 / Line 3)",
@@ -138,22 +138,22 @@
       "feature": "Fillet 2",
       "counters": {
         "BandParts": 10,
-        "BlendSections": 2214,
+        "BlendSections": 3408,
         "Classifications": 135,
-        "CurveEvaluations": 127223,
+        "CurveEvaluations": 122831,
         "CurveSurfaceIntersections": 65,
-        "Fits": 43,
-        "IsolationParts": 16612,
+        "Fits": 41,
+        "IsolationParts": 16610,
         "LeafCopies": 41,
-        "MarchingSteps": 2041,
-        "NewtonSolves": 11180,
-        "NewtonSteps": 13621,
-        "NotConverged": 131,
-        "Projections": 17548,
-        "QuadratureIntervals": 2558,
-        "RootSteps": 5182,
+        "MarchingSteps": 2039,
+        "NewtonSolves": 15681,
+        "NewtonSteps": 17349,
+        "NotConverged": 99,
+        "Projections": 17575,
+        "QuadratureIntervals": 2556,
+        "RootSteps": 5171,
         "SubdivisionPairs": 6742,
-        "SurfaceEvaluations": 213906,
+        "SurfaceEvaluations": 218824,
         "SurfaceIntersections": 9
       }
     }

@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5d3eb4e3218e8b4a",
+  "hash": "5f87501116fcbfd5",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 51,
       "vertices": 32,
       "genus": 0,
-      "volume": 386988.3184578637,
-      "area": 33501.99808783686,
+      "volume": 386988.3184578599,
+      "area": 33501.99808783672,
       "centroid": [
-        21.36968364558396,
-        -0.6218316110321327,
-        8.381418994311698
+        21.369683645583965,
+        -0.6218316110320083,
+        8.381418994311973
       ],
       "min": [
-        -0.0852770986490607,
+        -0.08527709869002113,
         -65.24061901448243,
-        -35.43736717462331
+        -35.43736717464356
       ],
       "max": [
         49.00000000000001,
-        69.65334869477293,
-        52.15478857042289
+        69.6533486947729,
+        52.15478857044378
       ],
       "faceNames": [
         "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›, Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 4 Left, Sketch 1 / Arc 1 Left)›)",
@@ -167,21 +167,21 @@
       "feature": "Fillet 6",
       "counters": {
         "BandParts": 7,
-        "BlendSections": 201,
+        "BlendSections": 266,
         "Classifications": 54,
-        "CurveEvaluations": 12310,
+        "CurveEvaluations": 12860,
         "CurveSurfaceIntersections": 17,
         "Fits": 15,
         "IsolationParts": 412,
         "LeafCopies": 37,
         "MarchingSteps": 64,
-        "NewtonSolves": 518,
-        "NewtonSteps": 490,
-        "Projections": 715,
-        "QuadratureIntervals": 595,
+        "NewtonSolves": 850,
+        "NewtonSteps": 670,
+        "Projections": 718,
+        "QuadratureIntervals": 593,
         "RootSteps": 94,
         "SubdivisionPairs": 268,
-        "SurfaceEvaluations": 20014,
+        "SurfaceEvaluations": 21250,
         "SurfaceIntersections": 4
       }
     }

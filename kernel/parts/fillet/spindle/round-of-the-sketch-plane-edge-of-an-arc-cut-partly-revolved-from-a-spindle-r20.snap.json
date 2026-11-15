@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "5d7e7e2e1bfa1cbf",
+  "hash": "8d7ed4df7cd1256e",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,12 +13,12 @@
       "edges": 11,
       "vertices": 8,
       "genus": 0,
-      "volume": 2867052.600938325,
-      "area": 129870.65945608442,
+      "volume": 2867052.600937437,
+      "area": 129870.65945612665,
       "centroid": [
-        4.493505769763026,
-        -67.04775156617373,
-        16.15277920937197
+        4.493505769766541,
+        -67.04775156616311,
+        16.152779209362098
       ],
       "min": [
         -85.9316875117355,
@@ -27,8 +27,8 @@
       ],
       "max": [
         78.12709814413807,
-        84.19724750386659,
-        116.04957251516652
+        84.19724750386663,
+        116.049572515171
       ],
       "faceNames": [
         "Fillet 7 · Blend(Edge(Revolve 3 · Side(Sketch 2 / Arc 1), Revolve 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Line 1 Right, Sketch 2 / Line 2 Right, Sketch 2 / Arc 1 Left)›)))",
@@ -102,21 +102,21 @@
     {
       "feature": "Fillet 7",
       "counters": {
-        "BlendSections": 553,
+        "BlendSections": 2903,
         "Classifications": 28,
-        "CurveEvaluations": 44765,
+        "CurveEvaluations": 47702,
         "CurveSurfaceIntersections": 13,
         "Fits": 6,
         "LeafCopies": 17,
         "MarchingSteps": 532,
-        "NewtonSolves": 2063,
-        "NewtonSteps": 3737,
-        "NotConverged": 121,
+        "NewtonSolves": 7186,
+        "NewtonSteps": 8232,
+        "NotConverged": 47,
         "Projections": 1937,
         "QuadratureIntervals": 429,
-        "RootSteps": 1563,
-        "SubdivisionPairs": 2298,
-        "SurfaceEvaluations": 83068,
+        "RootSteps": 1562,
+        "SubdivisionPairs": 2278,
+        "SurfaceEvaluations": 95537,
         "SurfaceIntersections": 2
       }
     }

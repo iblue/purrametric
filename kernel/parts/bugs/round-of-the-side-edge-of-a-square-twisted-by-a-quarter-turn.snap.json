@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "1dfc32e4bb925a4e",
+  "hash": "c33428083d97f68c",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 2,
       "vertices": 0,
       "genus": 1,
-      "volume": 11780791.440254115,
-      "area": 416738.61421722255,
+      "volume": 11780791.44027795,
+      "area": 416738.6142176355,
       "centroid": [
-        -1.2731714123806287e-10,
-        -182.92036846305442,
-        -4.516947639488997e-11
+        -4.281386853224196e-12,
+        -182.92036846285473,
+        -1.839012411997869e-12
       ],
       "min": [
         -247.4084209117659,
         -430.3287881509389,
-        -64.48805367259286
+        -64.48805367259284
       ],
       "max": [
         247.4084209117659,
-        64.48805367259287,
-        64.48805367259286
+        64.48805367259286,
+        64.48805367259284
       ],
       "faceNames": [
         "Fillet 3 · Blend(Merged(Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1)), Edge(Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))))",
@@ -62,16 +62,16 @@
     {
       "feature": "Fillet 3",
       "counters": {
-        "BlendSections": 871,
+        "BlendSections": 1623,
         "Classifications": 6,
-        "CurveEvaluations": 169329,
+        "CurveEvaluations": 229140,
         "Fits": 3,
         "LeafCopies": 8,
-        "NewtonSolves": 2666,
-        "NewtonSteps": 5426,
+        "NewtonSolves": 5041,
+        "NewtonSteps": 6202,
         "Projections": 1076,
         "QuadratureIntervals": 2182,
-        "SurfaceEvaluations": 161880
+        "SurfaceEvaluations": 175101
       }
     }
   ]

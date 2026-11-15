@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "eaa907d29ccbd91e",
+  "hash": "d06271ca24f661d1",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 3,
       "vertices": 0,
       "genus": 0,
-      "volume": 341060.94487805077,
-      "area": 31954.941763505645,
+      "volume": 341060.9448780098,
+      "area": 31954.941763508818,
       "centroid": [
-        2.2725224557028348e-10,
-        14.757232111477188,
-        16.63536523458066
+        2.2807025815972144e-10,
+        14.757232111512195,
+        16.635365234578618
       ],
       "min": [
-        -61.891096283338584,
+        -61.891096283423416,
         -58.15061367515821,
         0.0
       ],
       "max": [
-        61.891096283400685,
-        94.32857259996474,
-        39.55615716830385
+        61.89109628342341,
+        94.32857259997988,
+        39.5561571683382
       ],
       "faceNames": [
         "Fillet 1 · Blend(Edge(Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)))",
@@ -59,17 +59,17 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BlendSections": 441,
+        "BlendSections": 750,
         "Classifications": 6,
-        "CurveEvaluations": 33649,
+        "CurveEvaluations": 40403,
         "Fits": 3,
         "LeafCopies": 7,
-        "NewtonSolves": 488,
-        "NewtonSteps": 611,
-        "Projections": 78,
+        "NewtonSolves": 1547,
+        "NewtonSteps": 1271,
+        "Projections": 80,
         "QuadratureIntervals": 1142,
-        "RootSteps": 18,
-        "SurfaceEvaluations": 65283
+        "RootSteps": 20,
+        "SurfaceEvaluations": 70005
       }
     }
   ]

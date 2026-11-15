@@ -13,11 +13,15 @@ volume = 603627.9254543489
 area = 46582.711239277814
 centroid = [-16.453751436414866, -14.829564701248799, 58.31767026644979]
 
+# The Newton solves rose from 3 143 to 3 940 when the march of the cross sections of a blend took steps that turn its
+# ball by at most 0.11 rad and every cross section was corrected as its conditioning asks: the round of the rim of the
+# end cap (Fillet 6) solves 530 exact cross sections instead of 266, each counted twice, and the evaluations of the
+# surfaces rose by 3 %. The budget keeps its room of 2 %.
 [budget]
 surface_evaluations = 145000
 subdivision_pairs = 5000
 marching_steps = 560
-newton_solves = 3200
+newton_solves = 4000
 
 [budget.time_ms]
 "Extrude 3" = 60

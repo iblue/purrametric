@@ -8,11 +8,15 @@ error = "Operation.Blend.Unclosed"
 # whole again (their ends those of the definition, not of the window an operation names): the round of Fillet 99 fits
 # 1 345 exact cross sections instead of 1 027, each on the guided loft, in the last chunk of its extensions. The budget
 # follows with the room it had before.
+# The Newton solves rose from 13 932 to 20 292 when the march of the cross sections of a blend took steps that turn its
+# ball by at most 0.11 rad and every cross section was corrected as its conditioning asks: Fillet 99 solves 4 451 exact
+# cross sections instead of 1 335, each from a close predictor and counted twice, with as many evaluations of the
+# surfaces as before. The budget keeps its room of 4 %.
 [budget]
 surface_evaluations = 180000
 subdivision_pairs = 6400
 marching_steps = 1500
-newton_solves = 14500
+newton_solves = 21100
 
 [budget.time_ms]
 "Fillet 99" = 200
