@@ -54,7 +54,7 @@ use pm_geometry::{
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
     compare_exact, compare_parameters, equal_exact, is_finite_range, larger_exact, nearest_approaches,
-    parameter_resolution_at, part_bound, same_parameter, smaller_exact, sqrt,
+    parameter_resolution_at, part_bound, same_parameter, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::create;
@@ -87,6 +87,12 @@ const TOUCH_SECTIONS: usize = 24;
 /// ([`Pair::lies_over_run`]): 4, the ends, the quarters and the middle. A touch has one curvature difference over its
 /// zone, so a few places tell it from curves that lie on each other over a part, whose difference vanishes there.
 const RUN_PLACES: usize = 4;
+
+/// The share of the depth of a run within the tolerance below which the slope of the distance at a place, over half
+/// the run, leaves it level there ([`Pair::lies_over_run`]): a half. Curves that pass each other at a flat angle make
+/// the whole depth by their slope over half the run, at every place; curves that lie on each other make none of it
+/// where they do. Half of it leaves room between the two for the places that are not the middle of the run.
+const TOUCH_DEPTH_SHARE: f64 = 0.5;
 
 /// What the probe of the contact at a common point finds ([`Pair::probe`]).
 ///
@@ -1527,13 +1533,15 @@ impl Pair<'_> {
     /// True if the curves lie on each other over the run [lo, hi] of `a` that ends inside both ranges (where the
     /// distance reaches the tolerance on both sides), decided as the band decides a part with borders of one sign
     /// ([`pm_numerics::Band`]): the curves part to the same side at both ends (the separations from `b` there point the
-    /// same way, beyond the accuracy of their product: not a crossing, whose separations are opposite), and they do
-    /// not bend apart over the run, a touch, whose curvatures differ along that side by more than the accuracy of the
-    /// distance over the run at every place asked ([`RUN_PLACES`] places from end to end): half the difference of
-    /// the curvature vectors along the side times the square of half the run in space, against
-    /// [`PROJECTION_TARGET`]. Where they differ by less at some place, or change their side, the distance runs flat
-    /// there, and the run is the band of curves lying on each other: an overlap, which [`Pair::overlap`] confirms by
-    /// the largest distance in both directions.
+    /// same way, beyond the accuracy of their product: not a crossing, whose separations are opposite), and the
+    /// distance is level at some place of the run and not curved over it ([`RUN_PLACES`] places from end to end, each
+    /// change over half the run in space): level where the velocity of `a` across `b` along that side does not change
+    /// it by [`TOUCH_DEPTH_SHARE`] of the depth (the tolerance less the closest distance at the places), curved where
+    /// half the difference of the curvature vectors along it times the square of half the run changes it by more than
+    /// the accuracy of the distance, [`PROJECTION_TARGET`], at every place, with one sign. Such a run is the band of
+    /// curves lying on each other: an overlap, which [`Pair::overlap`] confirms by the largest distance in both
+    /// directions. A touch bends apart over its whole run; two curves that pass each other at a flat angle part by
+    /// their slope everywhere, level nowhere, also where their curvatures hardly differ.
     ///
     /// Deviation from the band: the curvatures measured at places of the run, not proven over it; as the general way
     /// of a curve against a surface without a signed distance decides a part (`Job::parts_of_touches`).
@@ -1561,22 +1569,44 @@ impl Pair<'_> {
             return false;
         };
         let reach = self.a.eval(lo).dist(self.a.eval(hi)) / 2.0;
+        let places: Vec<(f64, f64, f64)> = (0..=RUN_PLACES)
+            .map(|k| {
+                let t = part_bound(lo, hi, RUN_PLACES, k);
+                let (gap, s) = separation(t);
+                (t, s, gap.length())
+            })
+            .collect();
+        // The depth of the run below the tolerance, which a touch makes by the difference of its curvatures over its
+        // half width: its share of it is what the curvature at a place must account for.
+        let closest = smallest_exact(
+            places.iter().map(|&(_, _, d)| d),
+            self.tol,
+            "distances at the places of a run, the smallest of which is its depth; a tie changes nothing",
+        );
+        let depth = larger_exact(
+            (self.tol - closest) * TOUCH_DEPTH_SHARE,
+            0.0,
+            "a share of the depth of a run, not negative where its closest place lies at the tolerance by rounding",
+        );
+        // Per place the change of the distance over half the run by the velocity of `a` across `b` along the side
+        // (the first order) and by the difference of the curvatures along it (the second), each against the share of
+        // the depth.
         let mut sign: Option<Comparison> = None;
-        let curved = (0..=RUN_PLACES).all(|k| {
-            let t = part_bound(lo, hi, RUN_PLACES, k);
-            let (_, s) = separation(t);
-            let (Some(ka), Some(kb)) = (
-                self.a.derivatives(t, 2).curvature(),
-                self.b.derivatives(s, 2).curvature(),
-            ) else {
+        let mut level = false;
+        let mut curved = true;
+        for &(t, s, _) in &places {
+            let (da, db) = (self.a.derivatives(t, 2), self.b.derivatives(s, 2));
+            let (Some(ka), Some(kb), Some(along)) = (da.curvature(), db.curvature(), db.at(1).normalized()) else {
                 return false;
             };
-            match classify((ka - kb).dot(side) * reach * reach / 2.0, PROJECTION_TARGET) {
+            let across = da.at(1).perpendicular_to(along).dot(side);
+            level |= classify(across * reach, depth) == Comparison::Within;
+            curved &= match classify((ka - kb).dot(side) * reach * reach / 2.0, PROJECTION_TARGET) {
                 Comparison::Within => false,
                 apart => *sign.get_or_insert(apart) == apart,
-            }
-        });
-        !curved
+            };
+        }
+        level && !curved
     }
 
     /// Joins points between which the curves stay within the tolerance into one tangential point in the middle of
