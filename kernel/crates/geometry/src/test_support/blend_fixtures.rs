@@ -27,8 +27,8 @@
 //!   closed edge;
 //! - `hole_rim`: radius 1 where a hole meets a corner round, over [0, 44], extended to a third beyond its end, the
 //!   data over [0, 59.75], where its cross sections end ([`DomainLimit::NoSection`]);
-//! - `folding`: radius 1 between a mantle and a floor over [0, 1], extended to 3.5, the data over [0, 4.0] short of
-//!   the fold at 4, where the fit ends.
+//! - `folding`: radius 1 between a mantle and a floor over [0, 1], extended to 3.5, the data over [0, 3.998] short of
+//!   the fold at 4, where the cross sections end as far as the march reaches them ([`DomainLimit::NoSection`]).
 //!
 //! Two surfaces in two versions: the test of the contact curves on the supports reads the chunks beyond the end of an
 //! open edge, and the tests of curves and pieces on a surface whose data end at the end of its edge (the held range of
