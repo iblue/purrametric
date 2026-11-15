@@ -114,7 +114,7 @@ fn check_tangent_to_supports(b: &BlendSurface, us: &[f64]) {
 /// The surface along the half of the ellipse where two cylinders of radius `tube`, about the axes x and y, cross
 /// with z ≥ 0 or z ≤ 0 on the side x, y > 0, from the top of one to its bottom: the supports touch at both ends, a
 /// T of two tubes.
-fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
+pub(crate) fn tubes_in_a_t(tube: f64, r: f64) -> BlendSurface {
     let frame = |z: Vec3| Frame::new(Vec3::ZERO, z, z.any_perpendicular()).expect("an axis");
     let along_x = Surface::Cylinder(Cylinder::new(frame(Vec3::new(1.0, 0.0, 0.0)), tube));
     let along_y = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 1.0, 0.0)), tube));

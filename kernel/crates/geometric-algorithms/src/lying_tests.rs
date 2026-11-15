@@ -36,7 +36,7 @@ use crate::{
 
 /// The tolerance of the questions: an edge at the linear resolution against a face, which counts with the linear
 /// resolution; their sum, as the questions of low dimension pass it.
-const TOL: f64 = 2.0 * LINEAR_RESOLUTION;
+pub(crate) const TOL: f64 = 2.0 * LINEAR_RESOLUTION;
 
 /// How far the fitted curves of the matrix may lie from the curves they stand for: the accuracy of every fit of the
 /// kernel, a twentieth of the tolerance, well inside the margins of the verdicts (a tenth of the tolerance at 0.9 and
@@ -148,10 +148,10 @@ type Natural = Box<dyn Fn(f64) -> Option<(Curve, (f64, f64))>>;
 
 /// A surface of the matrix over a face, with a path in its parameter plane over t in [0, 1] (from, to), and the curves
 /// of closed forms that lie on it.
-struct Fixture {
+pub(crate) struct Fixture {
     name: &'static str,
-    surface: Surface,
-    face: Box2,
+    pub(crate) surface: Surface,
+    pub(crate) face: Box2,
     path: (Vec2, Vec2),
     natural: Vec<(&'static str, Natural)>,
 }
@@ -398,7 +398,7 @@ fn sweep() -> Fixture {
 /// A loft through a segment along x at y = −1 in z = 0, the lower arc of a circle of radius 1.4 in z = 1 and that of
 /// an ellipse in z = 2.5 under a cubic map (as in the tests of the curve against a surface), with the arc of its
 /// middle section as a curve of a closed form on it.
-fn loft() -> Fixture {
+pub(crate) fn loft() -> Fixture {
     let segment = LoftSection::new(
         Curve::Line(Line::new(Vec3::new(-1.0, -1.0, 0.0), Vec3::X)),
         SectionMap::Affine {
@@ -439,7 +439,7 @@ fn loft() -> Fixture {
 
 /// The segment from (0, 0, 0) to (2, 0, 0) and one at z = 4, its start guided along a circle of radius 3 in the
 /// plane y = 0 and its end kept: a guided loft whose sides bend.
-fn guided_loft() -> Fixture {
+pub(crate) fn guided_loft() -> Fixture {
     let segment = |z: f64, x: f64| {
         LoftSection::new(
             Curve::Line(Line::new(Vec3::new(x, 0.0, z), Vec3::X)),
@@ -568,18 +568,18 @@ fn fixtures() -> Vec<Fixture> {
 
 /// The cost of a question: its time in milliseconds and the counters of the search.
 #[derive(Clone, Copy, Debug, Default)]
-struct Cost {
-    ms: f64,
-    projections: u64,
-    band_parts: u64,
-    isolation_parts: u64,
-    subdivision_pairs: u64,
-    surface_evaluations: u64,
-    curve_evaluations: u64,
+pub(crate) struct Cost {
+    pub(crate) ms: f64,
+    pub(crate) projections: u64,
+    pub(crate) band_parts: u64,
+    pub(crate) isolation_parts: u64,
+    pub(crate) subdivision_pairs: u64,
+    pub(crate) surface_evaluations: u64,
+    pub(crate) curve_evaluations: u64,
 }
 
 /// `ask` with its cost.
-fn costed<T>(ask: impl FnOnce() -> T) -> (T, Cost) {
+pub(crate) fn costed<T>(ask: impl FnOnce() -> T) -> (T, Cost) {
     let start = monotonic_clock();
     let (x, record) = Trace::record(TraceLevel::Spans, "Matrix".to_string(), monotonic_clock, ask);
     let ms = (monotonic_clock() - start) as f64 / 1e6;
@@ -597,7 +597,7 @@ fn costed<T>(ask: impl FnOnce() -> T) -> (T, Cost) {
 }
 
 /// The name of the kind of a failure.
-fn failure(e: &IntersectionError) -> &'static str {
+pub(crate) fn failure(e: &IntersectionError) -> &'static str {
     match e {
         IntersectionError::NotConverged(_) => "fails NotConverged",
         IntersectionError::Coincident(_) => "fails Coincident",
@@ -917,7 +917,7 @@ fn the_matrix_of_curves_lying_on_curves() {
 /// the parameters `seeds` of edge(t0) on both, its centre on the first pair of sides of the normals that has a cross
 /// section and its contact with `right` above the plane z = 0 (the round at the foot of a wall on that plane, not
 /// below it on the continuation of the wall).
-fn blend_between(
+pub(crate) fn blend_between(
     (left, right): (&Surface, &Surface),
     edge: &Curve,
     (t0, t1): (f64, f64),
@@ -956,18 +956,18 @@ fn blend_between(
 
 /// A blend of the matrix on its supports: the blend, the side of its support of the cells, that support over its
 /// face, and the range of the edge the contact curves are asked over.
-struct OnSupport {
-    name: &'static str,
-    blend: BlendSurface,
-    side: SupportSide,
-    support: Surface,
-    support_face: Box2,
-    range: (f64, f64),
+pub(crate) struct OnSupport {
+    pub(crate) name: &'static str,
+    pub(crate) blend: BlendSurface,
+    pub(crate) side: SupportSide,
+    pub(crate) support: Surface,
+    pub(crate) support_face: Box2,
+    pub(crate) range: (f64, f64),
 }
 
 /// The blends whose contact curves lie on their supports: a plane (the round of the edge of a box), a cylinder (the
 /// round of the rim of a cylinder), a loft and a sweep (each the round at its foot on the plane z = 0).
-fn on_supports() -> Vec<OnSupport> {
+pub(crate) fn on_supports() -> Vec<OnSupport> {
     let wide = Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0));
     let (front, top, edge) = box_parts();
     let box_round = blend_between((&front, &top), &edge, (0.0, 10.0), seeds(&front, &top, &edge, 0.0), 2.0);

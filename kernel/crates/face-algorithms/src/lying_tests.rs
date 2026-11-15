@@ -5,18 +5,23 @@
 //! or that of the edge and the linear resolution of the face. The verdicts as in the matrix of the geometric
 //! algorithms: within the tolerance one section (overlap) over the whole edge, beyond it nothing, over a part one
 //! section that ends where the distance passes the tolerance.
+//!
+//! Beside it, thinner, the matrix of two faces that touch along a curve or in a point (the matrix of two surfaces of
+//! the geometric algorithms at the level of the faces): a face against another, displaced by 0, ±0.9 and ±1.5
+//! tolerances of the pair.
 
 use std::sync::Arc;
 
-use pm_geometric_algorithms::{GeometricAlgorithmsBlendSurface, IntersectionError};
+use pm_geometric_algorithms::{Contact, GeometricAlgorithmsBlendSurface, Hints, IntersectionError, PointKind};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Curve, CurveEval, Cylinder, Frame, Law, Line, Line2,
-    NormalSide, NurbsCurve, PCurve, Plane, Surface, SurfaceCurve, SurfaceEval,
+    NormalSide, NurbsCurve, PCurve, PCurveEval, Plane, SupportSide, Surface, SurfaceCurve, SurfaceEval,
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{Box2, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
 use pm_topology::{BodyKind, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, VertexId, World};
 
+use crate::FaceIntersection;
 use crate::prelude::*;
 
 /// The tolerance of an edge of the matrix: the linear resolution, the default of an edge.
@@ -331,4 +336,191 @@ fn the_matrix_of_edges_in_faces_and_on_edges() {
     let mut cells = edge_face_cells();
     cells.extend(edge_edge_cells());
     check(&cells);
+}
+
+/// The verdict of the intersection of two faces, as in the matrix of the surfaces of the geometric algorithms: `nT` n
+/// tangential pieces, `nX` n transversal pieces, `nP` n points `Touching` that no hint gave, `nU` n undecided regions
+/// beside the faces, `none` nothing; or the failure.
+fn face_verdict(x: &Result<FaceIntersection, IntersectionError>) -> String {
+    let x = match x {
+        Err(e) => return failure(e).to_string(),
+        Ok(x) => x,
+    };
+    let tangential = x.pieces.iter().filter(|p| p.contact == Contact::Tangential).count();
+    let transversal = x.pieces.len() - tangential;
+    let touching = x
+        .points
+        .iter()
+        .filter(|p| p.kind == PointKind::Touching && p.hint.is_none())
+        .count();
+    let parts: Vec<String> = [
+        (tangential, "T"),
+        (transversal, "X"),
+        (touching, "P"),
+        (x.uncertain.len(), "U"),
+    ]
+    .into_iter()
+    .filter(|&(n, _)| n > 0)
+    .map(|(n, mark)| format!("{n}{mark}"))
+    .collect();
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// The blend of radius `r` between `left` and `right` (their centres on the negative sides of the normals) along
+/// `edge` over [t0, t1], started at the edge.
+fn round_between(left: &Surface, right: &Surface, edge: &Curve, (t0, t1): (f64, f64), r: f64) -> BlendSurface {
+    let at = |s: &Surface| s.uv_of(edge.eval(t0), Vec2::ZERO).expect("an analytic support");
+    <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
+        BlendSupport::Surface(left.clone(), NormalSide::Negative),
+        BlendSupport::Surface(right.clone(), NormalSide::Negative),
+        Arc::new(BlendSection::Circular(Law::Constant(r))),
+        edge.clone(),
+        t0,
+        t1,
+        BlendStart::Edge([at(left), at(right)]),
+    )
+    .expect("a cross section everywhere")
+}
+
+/// The face of the band of `blend` over [u0, u1] between its contact curves, each side grown by half the width of the
+/// band, as the sewing asks a piece.
+fn band_of(blend: &BlendSurface, (u0, u1): (f64, f64)) -> Box2 {
+    let mut v = (f64::INFINITY, f64::NEG_INFINITY);
+    for side in [SupportSide::Left, SupportSide::Right] {
+        let (on_blend, _, _) = blend.contact_pcurves(side, u0, u1).expect("contact curves");
+        for i in 0..=8 {
+            let p = on_blend.eval(u0 + (u1 - u0) * f64::from(i) / 8.0);
+            v = (v.0.min(p.y), v.1.max(p.y));
+        }
+    }
+    let margin = (v.1 - v.0) / 2.0;
+    Box2::new(Vec2::new(u0, v.0 - margin), Vec2::new(u1, v.1 + margin))
+}
+
+/// The cells of faces touching along a curve, in a point, or at the joint of two rounds, each a face of a rectangle
+/// of its parameter plane against another, without hints, displaced by `k` tolerances of the question (positive
+/// apart): a plane and a cylinder lying on it, a round and its support, the rounds of a rim and of the straight edge
+/// that continues it at the joint of their chain, and a sphere on a plane.
+fn face_face_cells() -> Vec<Cell> {
+    let frame = |origin: Vec3, z: Vec3| {
+        Frame::new(origin, z, Vec3::X)
+            .or_else(|| Frame::new(origin, z, Vec3::Y))
+            .expect("a frame")
+    };
+    let plane = |origin: Vec3, normal: Vec3| Surface::Plane(Plane::new(frame(origin, normal)));
+    let rect = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+    let shifts = [0.0, 0.9, -0.9, 1.5, -1.5];
+    let along = |k: f64| match k {
+        k if k.abs() < 1.0 => "1T",
+        k if k > 0.0 => "none",
+        _ => "2X",
+    };
+    let at_point = |k: f64| match k {
+        k if k.abs() < 1.0 => "1P",
+        k if k > 0.0 => "none",
+        _ => "1X",
+    };
+    let mut cells = Vec::new();
+    let mut ask = |name: String, wanted: &'static str, a: (&Surface, Box2), b: (&Surface, Box2)| {
+        let mut world = World::new();
+        let fa = uv_sheet(&mut world, a.0, a.1);
+        let fb = uv_sheet(&mut world, b.0, b.1);
+        let got = face_verdict(&world.face(fa).intersect(world.face(fb), &Hints::default()));
+        cells.push((name, wanted, got));
+    };
+    for k in shifts {
+        let d = k * TOL;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, 0.0, 5.0 + d), Vec3::X), 5.0));
+        // The cylinder about x through z = 5 with its x axis along y touches z = 0 at u = 3π/2.
+        let contact = 1.5 * std::f64::consts::PI;
+        ask(
+            format!("plane / cylinder lying on it / {k:+}"),
+            along(k),
+            (&plane(Vec3::ZERO, Vec3::Z), rect((-8.0, 8.0), (-8.0, 8.0))),
+            (&cylinder, rect((contact - 1.0, contact + 1.0), (-6.0, 6.0))),
+        );
+    }
+    let (front, top) = (plane(Vec3::ZERO, -Vec3::Y), plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z));
+    let edge = Curve::Line(Line::new(Vec3::new(0.0, 0.0, 10.0), Vec3::X));
+    let round = round_between(&front, &top, &edge, (0.0, 10.0), 2.0);
+    let band = band_of(&round, (1.0, 9.0));
+    for k in shifts {
+        let moved = plane(Vec3::new(0.0, 0.0, 10.0 + k * TOL), Vec3::Z);
+        let support = if k == 0.0 { top.clone() } else { moved };
+        ask(
+            format!("round / its top support / {k:+}"),
+            along(k),
+            (&Surface::Blend(Arc::new(round.clone())), band),
+            (&support, rect((-2.0, 12.0), (-2.0, 12.0))),
+        );
+    }
+    // The rounds of radius 1 of the rim of a cylinder of radius 5 about z under its top z = 3 from u = 0 over a
+    // quarter, and of the straight edge of the plane x = 5 that continues the mantle at u = 0 along −y: their cross
+    // sections at the joint are one circle, each band on its side of it.
+    let (roof, mantle) = (
+        plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z),
+        Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0)),
+    );
+    let rim = Curve::Circle(pm_geometry::Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
+    let rim_round = round_between(&mantle, &roof, &rim, (0.0, std::f64::consts::FRAC_PI_2), 1.0);
+    let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+    let straight_edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), -Vec3::Y));
+    let straight = round_between(&roof, &wall, &straight_edge, (0.0, 5.0), 1.0);
+    ask(
+        "straight round / rim round at their joint".to_string(),
+        "1T",
+        (
+            &Surface::Blend(Arc::new(straight.clone())),
+            band_of(&straight, (0.0, 5.0)),
+        ),
+        (
+            &Surface::Blend(Arc::new(rim_round.clone())),
+            band_of(&rim_round, (0.0, std::f64::consts::FRAC_PI_2)),
+        ),
+    );
+    for k in shifts {
+        // The sphere about y, so that its lowest point, where it touches the plane, lies at (π/2, 0) inside the face.
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(
+            frame(Vec3::new(0.0, 0.0, 5.0 + k * TOL), Vec3::Y),
+            5.0,
+        ));
+        ask(
+            format!("sphere / plane it lies on / {k:+}"),
+            at_point(k),
+            (&sphere, rect((0.6, 2.6), (-1.0, 1.0))),
+            (&plane(Vec3::ZERO, Vec3::Z), rect((-8.0, 8.0), (-8.0, 8.0))),
+        );
+    }
+    cells
+}
+
+/// The verdict a cell of faces gives today where it differs from the tolerance model. Each is a defect of the
+/// intersection:
+///
+/// - **Two rounds at the joint of their chain** touch along the circle both cross sections share there, on the rim of
+///   both faces; the intersection of the surfaces subdivides along it to its limit and leaves it undecided.
+fn faces_today(name: &str) -> Option<&'static str> {
+    match name {
+        "straight round / rim round at their joint" => Some("fails NotConverged"),
+        _ => None,
+    }
+}
+
+#[test]
+fn the_matrix_of_faces_touching_each_other() {
+    let cells = face_face_cells();
+    for (name, wanted, got) in &cells {
+        let mark = if got == wanted { "right" } else { "WRONG" };
+        eprintln!("{name:<48} {wanted:<6} {mark:<5} {got}");
+    }
+    let changed: Vec<String> = cells
+        .iter()
+        .filter(|(name, wanted, got)| got != faces_today(name).unwrap_or(wanted))
+        .map(|(name, _, got)| format!("{name}: {got}"))
+        .collect();
+    assert!(changed.is_empty(), "cells that changed: {changed:#?}");
 }

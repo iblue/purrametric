@@ -55,6 +55,8 @@ mod surface_sweep;
 #[cfg(test)]
 mod surface_test_support;
 mod surface_traced;
+#[cfg(test)]
+mod touching_tests;
 mod traced;
 mod triangulation;
 

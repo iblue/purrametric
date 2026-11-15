@@ -60,7 +60,7 @@ mod seam_tests;
 #[cfg(test)]
 mod spine_tests;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 #[cfg(test)]
 mod tube_tests;
 
