@@ -220,30 +220,36 @@ const CROSSED_STEP: f64 = 0.1;
 /// within the time of the gate.
 const CROSSED_GATE_STEP: f64 = 1.0;
 
-/// The largest radius of the sweeps of the crossed rounds: 28.2, the largest before the rounds fail beyond the geometry
-/// they fit in (see [`CROSSED_BEYOND`]).
-const CROSSED_LARGEST: f64 = 28.2;
+/// The largest radius of the sweeps of the crossed rounds: 28.8, the largest the kernel builds, known to the step of the
+/// fine sweep. It is not the limit of the geometry, which lies higher (see [`CROSSED_FAILING`]).
+const CROSSED_LARGEST: f64 = 28.8;
 
 /// The radius from which the round of the crossing edge has consumed the rest of the arc face between both rounds:
-/// one face less. It is known to the step of the fine sweep.
+/// one face less. It is known to the step of the fine sweep. It is the largest circle in the profile of the second
+/// segment, (R − h) / 2 = 23.893 for its arc of R = 65.888 whose centre lies h = 18.101 below its chord: from there on
+/// every ball of the round of the crossing edge reaches below the base, and the rounds meet on it.
 const CROSSED_CONSUMED: f64 = 23.9;
 
 /// The faces of the body with both rounds while the arc face between them is left, and once they consumed it.
 const CROSSED_FACES: (u32, u32) = (7, 6);
 
-/// Radii beyond the sweep, where an intersection fails from 28.3 on: the fillet fails cleanly there, never as a bug. An
-/// intersection failed from 26.3 on until the sewing stopped intersecting the rounds with the faces on the surfaces of
-/// their supports.
-const CROSSED_BEYOND: [f64; 3] = [28.3, 29.0, 30.0];
+/// Radii beyond the sweep at which the fillet fails cleanly, never as a bug: from 29 on an intersection of the sewing
+/// fails. They lie inside the geometry, which the rounds fit up to 31.94: the ball of the round of the base edge touches
+/// the arc of the first segment (R = 64.665, centre Z = 15.716 above the base) at the height Z + R (r − Z) / (R − r),
+/// and the arc face rises no higher inside the second segment than its top, H = 47.787, which the contact reaches at
+/// r = R H / (R + H − Z) = 31.944; the ball of the crossing edge has both contacts on their faces beyond that. The
+/// failures are a gap of the kernel, not of the geometry; a radius that builds there moves [`CROSSED_LARGEST`]. 28.9 is
+/// left out: it aborts in the march of an intersection.
+const CROSSED_FAILING: [f64; 3] = [29.0, 30.0, 31.0];
 
 /// Sweeps the crossed rounds in steps of `step` up to the last multiple at or below [`CROSSED_LARGEST`]: they build at
 /// every radius with a falling volume and the faces of [`CROSSED_FACES`], and fail cleanly at the radii of
-/// [`CROSSED_BEYOND`].
+/// [`CROSSED_FAILING`].
 fn sweep_crossed(step: f64) {
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let test = part_test(CROSSED_TEST);
     // Half a fine step beyond the largest radius, to which it is known, so that the rounding of k · step does not
-    // decide; a coarse step that would round up to 28 stops below.
+    // decide; a coarse step that would round up to 29 stops below.
     let swept: Vec<f64> = radii(step, CROSSED_LARGEST)
         .into_iter()
         .filter(|&r| r < CROSSED_LARGEST + CROSSED_STEP / 2.0)
@@ -261,10 +267,10 @@ fn sweep_crossed(step: f64) {
             consumed
         }
     });
-    let beyond = runner
-        .sweep_fillet(&test, CROSSED_FILLET, &CROSSED_BEYOND)
+    let failing = runner
+        .sweep_fillet(&test, CROSSED_FILLET, &CROSSED_FAILING)
         .expect("the part has the fillet");
-    assert_fails_cleanly(&beyond, 1, CROSSED_FILLET);
+    assert_fails_cleanly(&failing, 1, CROSSED_FILLET);
 }
 
 #[test]
