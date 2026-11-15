@@ -229,6 +229,7 @@
     {
       "feature": "Fillet 3",
       "counters": {
+        "BandParts": 1,
         "BlendSections": 7258,
         "Classifications": 464,
         "CurveEvaluations": 369202,
@@ -240,11 +241,11 @@
         "NewtonSolves": 28949,
         "NewtonSteps": 26576,
         "NotConverged": 1340,
-        "Projections": 19488,
+        "Projections": 19486,
         "QuadratureIntervals": 20162,
         "RootSteps": 9494,
         "SubdivisionPairs": 9888,
-        "SurfaceEvaluations": 629790,
+        "SurfaceEvaluations": 629952,
         "SurfaceIntersections": 78
       }
     }

@@ -277,7 +277,7 @@
         "NotConverged": 312,
         "Projections": 2485,
         "QuadratureIntervals": 12169,
-        "RootSteps": 31509,
+        "RootSteps": 31512,
         "SubdivisionPairs": 972,
         "SurfaceEvaluations": 242200,
         "SurfaceIntersections": 20

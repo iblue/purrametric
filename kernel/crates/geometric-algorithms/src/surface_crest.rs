@@ -1237,33 +1237,62 @@ impl<'s> Crest<'s> {
     }
 
     /// [`Crest::band`] on the ribbon widened as far as the gap stays convex across it ([`Crest::widen`]); where the
-    /// band is undecided on it, on a ribbon half as wide, down to the ribbon of [`RIBBON_ZONES`] zones: the part of the
+    /// band is undecided on it, once more on the ribbon of [`RIBBON_ZONES`] zones it was widened from: the part of the
     /// ribbon the crest explains is then that of the width that decided it.
     ///
+    /// Decision: the least ribbon at once, not the widths between. A band undecided on the widened ribbon is mostly
+    /// undecided on every one (a part of the crest that nothing proves), and each width costs a whole band: a round
+    /// over a hole near its axis spent 10 ms per crest on the halved widths, to no end.
+    ///
     /// # Errors
-    /// Those of [`Crest::band`] on the narrowest ribbon.
+    /// Those of [`Crest::band`] on the least ribbon.
     ///
     /// # Cost
-    /// That of [`Crest::band`] per width tried, one where the widened ribbon is convex throughout.
+    /// That of [`Crest::band`], twice where the widened ribbon does not decide it.
     pub(crate) fn decided(&mut self) -> Result<Vec<CrestPart>, BandError> {
+        let least = self.width;
         self.widen();
-        loop {
-            match self.band() {
-                Ok(parts) => return Ok(parts),
-                Err(e) => {
-                    let narrower = self.width / 2.0;
-                    if compare_exact(
-                        narrower,
-                        RIBBON_ZONES * self.zone,
-                        "a halved half width of a ribbon against the least one, a choice of the search",
-                    ) == Ordering::Less
-                    {
-                        return Err(e);
-                    }
-                    self.width = narrower;
-                }
+        self.band().or_else(|e| {
+            if compare_exact(
+                self.width,
+                least,
+                "the half width of a ribbon against the one it was widened from: wider, or the same",
+            ) != Ordering::Greater
+            {
+                return Err(e);
             }
-        }
+            self.width = least;
+            self.band()
+        })
+    }
+
+    /// True if the point `uv` of the parameter plane of P lies on the crest: within the range followed along it and
+    /// within the ribbon of [`RIBBON_ZONES`] zones of it across, at some turn of a periodic direction it was followed
+    /// across. For telling a crest found again from another start, whether its band was decided or not.
+    ///
+    /// # Cost
+    /// The cubic through the nodes once per turn, at most nine.
+    pub(crate) fn passes(&self, uv: Vec2) -> bool {
+        let turns = |period: Option<f64>| match period {
+            Some(p) => vec![-p, 0.0, p],
+            None => vec![0.0],
+        };
+        let (along, across) = (self.across.other().index(), self.across.index());
+        let (lo, hi) = self.range();
+        turns(self.periods[0])
+            .into_iter()
+            .flat_map(|du| turns(self.periods[1]).into_iter().map(move |dv| uv + Vec2::new(du, dv)))
+            .any(|at| {
+                let s = at.component(along);
+                compare_exact(s, lo, "a parameter along a crest against the start of its range") != Ordering::Less
+                    && compare_exact(s, hi, "a parameter along a crest against the end of its range")
+                        != Ordering::Greater
+                    && compare_exact(
+                        (at.component(across) - self.place(s).0).abs(),
+                        RIBBON_ZONES * self.zone,
+                        "the distance of a point from a crest across against the least ribbon about it",
+                    ) != Ordering::Greater
+            })
     }
 
     /// The parts of the band of the least gap as parts of the band of the surfaces.

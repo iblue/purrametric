@@ -2044,12 +2044,12 @@ impl<'s> Search<'s> {
         else {
             return false;
         };
-        // The same touch again: the crest lies in a ribbon of a crest of this side found before.
+        // The same touch again: the point lies on a crest of this side found before, decided or not.
         if self
             .crests
             .borrow()
             .iter()
-            .any(|c| c.side == side && c.crest.explains_point(on))
+            .any(|c| c.side == side && c.crest.passes(on))
         {
             return false;
         }

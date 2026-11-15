@@ -63,20 +63,21 @@
     {
       "feature": "Extrude 2",
       "counters": {
+        "BandParts": 3,
         "CandidatePairs": 1,
         "Classifications": 9,
-        "CurveEvaluations": 80192,
-        "CurveSurfaceIntersections": 40,
+        "CurveEvaluations": 63207,
+        "CurveSurfaceIntersections": 18,
         "FaceIntersections": 1,
-        "IsolationParts": 77402,
+        "IsolationParts": 61468,
         "LeafCopies": 2,
-        "MarchingSteps": 272,
-        "NewtonSolves": 1312,
-        "NewtonSteps": 1071,
-        "Projections": 617,
-        "RootSteps": 233,
-        "SubdivisionPairs": 303,
-        "SurfaceEvaluations": 8557,
+        "MarchingSteps": 276,
+        "NewtonSolves": 1263,
+        "NewtonSteps": 983,
+        "Projections": 370,
+        "RootSteps": 136,
+        "SubdivisionPairs": 127,
+        "SurfaceEvaluations": 8429,
         "SurfaceIntersections": 1
       }
     }

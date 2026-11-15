@@ -238,20 +238,21 @@
     {
       "feature": "Fillet 6",
       "counters": {
+        "BandParts": 12,
         "BlendSections": 2170,
         "Classifications": 74,
-        "CurveEvaluations": 229780,
-        "CurveSurfaceIntersections": 82,
+        "CurveEvaluations": 229763,
+        "CurveSurfaceIntersections": 80,
         "Fits": 102,
         "LeafCopies": 24,
         "NewtonSolves": 5789,
         "NewtonSteps": 6369,
         "NotConverged": 368,
-        "Projections": 2882,
+        "Projections": 2813,
         "QuadratureIntervals": 6581,
-        "RootSteps": 40350,
-        "SubdivisionPairs": 2032,
-        "SurfaceEvaluations": 190687,
+        "RootSteps": 40369,
+        "SubdivisionPairs": 2000,
+        "SurfaceEvaluations": 190912,
         "SurfaceIntersections": 28
       }
     }

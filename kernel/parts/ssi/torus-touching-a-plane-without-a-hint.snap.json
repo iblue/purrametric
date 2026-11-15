@@ -9,30 +9,28 @@
           "type": "touching"
         },
         "position": [
-          5.999999998981366,
-          -0.00004577636717928435,
-          -0.00006103515615526097
+          6.0,
+          0.0,
+          -3.512269889748327e-16
         ],
         "hint": null
       }
     ]
   },
-  "hash": "24e6322232e5859e",
+  "hash": "c1862349e90830a7",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
+        "BandParts": 1,
         "Classifications": 2,
-        "CurveEvaluations": 3558,
-        "CurveSurfaceIntersections": 12,
+        "CurveEvaluations": 6,
         "FaceIntersections": 1,
-        "IsolationParts": 2994,
-        "NewtonSolves": 8,
-        "Projections": 339,
+        "Projections": 60,
         "QuadratureIntervals": 8,
-        "RootSteps": 122,
-        "SubdivisionPairs": 327,
-        "SurfaceEvaluations": 269,
+        "RootSteps": 25,
+        "SubdivisionPairs": 63,
+        "SurfaceEvaluations": 107,
         "SurfaceIntersections": 1
       }
     }
