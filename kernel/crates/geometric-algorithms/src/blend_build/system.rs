@@ -1,7 +1,7 @@
 //! The system of the cross section of a blend and its Newton: the radius along the edge, the values and the Jacobian of
 //! the four equations, the solve from a neighbouring cross section with the predictor of the implicit function
-//! theorem, the march with halved steps, the first cross section by continuation in the radius, and the second order
-//! of the solution.
+//! theorem, the march with a step control by the turn of the ball, the first cross section by continuation in the
+//! radius, and the second order of the solution.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -10,19 +10,40 @@ use std::sync::Arc;
 use pm_geometry::{BlendSection, BlendStart, BlendSupport, DRAWN_CHORDS, Law, SectionSolution};
 use pm_numerics::{
     Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, Newton, SolveError, TracedPoints, TracedPolyline, Vec2,
-    Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, solve_small,
+    Vec3, clamp_exact, classify, compare_exact, compare_with_tolerance, larger_exact, same_parameter, smaller_exact,
+    solve_small,
 };
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
 use super::support::SupportPoint;
+use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 
-/// How often the step from a known cross section to the one wanted is halved at most when Newton does not converge
-/// from the predictor. After 10 halvings the step is a thousandth of the way: so close that the predictor of first
-/// order is off by a millionth of it, well inside the basin of Newton wherever the cross section varies smoothly;
-/// failing there means that the cross section ends. The same depth bounds the bisection for the place where it ends,
-/// which therefore lies within a thousandth of a chunk.
+/// How often a range is halved at most to find a place: the bisection for the place where the cross sections end, which
+/// therefore lies within a thousandth (2⁻¹⁰) of a chunk, the ends tried where the fit of a chunk fails, the doubling
+/// steps of the radius towards the first cross section, and the step of a march halved because no solution follows
+/// ([`Build::march`]), down to a thousandth of its way. After 10 halvings the step of the radius is a thousandth of it:
+/// so close that the predictor of first order is off by a millionth of it, well inside the basin of Newton wherever the
+/// cross section varies smoothly.
 pub const BLEND_MARCH_HALVINGS: usize = 10;
+
+/// Most attempts of a step of one march ([`Build::march`]), those refused included: 2¹⁰, as many steps as the halving
+/// of the whole way over [`BLEND_MARCH_HALVINGS`] levels allowed before. A step turns the ball by about
+/// [`MARCH_TARGET_ANGLE`], so a whole turn of the ball takes some 63 steps; the most a march of the part tests took is
+/// 487 attempts, along the chord of a chamfer that meets a cylinder in a slow line. A march that has not arrived after
+/// them fails, so that a march costs at most this many Newton solves, also where its steps shrink without end towards a
+/// fold of the path of the ball.
+pub const BLEND_MARCH_STEPS: usize = 1 << BLEND_MARCH_HALVINGS;
+
+/// Why a step of the march ([`Build::march`]) was refused.
+enum Refused {
+    /// Newton found a solution, but its ball turned, or Newton moved it from the predictor, further than a step may
+    /// ([`Build::follows`]): the factor of the step at the aim of the march, below 1.
+    TooLong(f64),
+    /// No solution that follows: the error of Newton, or [`SolveError::NotConverged`] where its solution lies on
+    /// another sheet or side of a support, or has no cross section where the march needs one.
+    Failed(SolveError),
+}
 
 /// The residual a badly conditioned cross section is corrected to, as far as the rounding of the supports allows, in
 /// mm: a thousandth of [`CORRECTOR_TARGET`]. Two systems need it, in which that target leaves the exact cross sections
@@ -226,10 +247,114 @@ impl Build<'_> {
         })
     }
 
-    /// The cross section at u marched from the known one `from`: Newton from the predictor x + dx/du · Δu; where it
-    /// does not converge, or finds another ball ([`Self::follows`]), first to the middle and from there on, at most
-    /// [`BLEND_MARCH_HALVINGS`] times halved.
-    pub(crate) fn march(&self, from: &SectionSolution, u: f64, depth: usize) -> Result<SectionSolution, SolveError> {
+    /// The cross section at u marched from the known one `from` in steps along the branch of its ball: each step solves
+    /// Newton from the predictor x + dx/du · Δu of the solution before and keeps the solution where it follows
+    /// ([`Self::follows`]). The first step tries the whole way. After a step kept, the next is the one over which the
+    /// ball would turn by [`MARCH_TARGET_ANGLE`] ([`Self::aim`]), at most the rest of the way, and right after a step
+    /// refused at most as long as the one kept; a step refused as too long for its turn is shortened likewise, at most
+    /// halved; a step refused because Newton found no solution that follows is halved. The march fails where a step
+    /// halved because no solution follows falls below a thousandth of the way ([`BLEND_MARCH_HALVINGS`]), where a step
+    /// falls to the parameter resolution, and after [`BLEND_MARCH_STEPS`] attempts.
+    ///
+    /// Decision: a step control by the turn of the ball, as the tracing of the intersection of two surfaces has, aiming
+    /// at [`MARCH_TARGET_ANGLE`] below the bound [`MARCH_MAX_ANGLE`] of [`Self::follows`], so that a step at the aim
+    /// passes also where the turn grows a little along it. The aim reads the turn of the step before, so that a march
+    /// along a ball turning at a constant rate refuses no step after its first. Where the turn grows faster than the step
+    /// along the way, a step at the aim is refused, and the step after the one kept then does not grow, the rule of a
+    /// step control after a rejection, so that the march does not alternate between steps kept and refused. Rejected:
+    /// halving the way into a tree of steps (the march before), which refuses each step at every level above the one
+    /// that passes, about twice the solves, and whose depth bounded the shortest step relative to the whole way also
+    /// where the turn bounds it: where the foot of a ball on the rim of a hole turns about 200 times as fast as the ball
+    /// near the axis of the hole, steps of a thousandth of the way still turned too far.
+    ///
+    /// Decision: the shortest step relative to the way only where no solution follows, as before: it ends the march soon
+    /// where the cross sections end, which the bisection for that end asks often. A step the turn shortens has no such
+    /// bound but the parameter resolution and the attempts: near the axis of the hole above the steps fell to 6 · 10⁻⁴
+    /// with 0.57 of the way of 6.9 still to go, and the march arrived. Rejected: the rest of the way over the attempts
+    /// left as the shortest step, which ended that march; a shortest length of the motion of the ball, which a ball that
+    /// speeds up towards a fold of its path keeps above while the steps in u shrink without end.
+    ///
+    /// Consequence: the march reaches no cross section at a fold of the path of the ball, where the ball turns without
+    /// bound, only those before it; the bisection for the end of the cross sections ends the range there.
+    ///
+    /// # Errors
+    /// The error of the last Newton that failed, or [`SolveError::NotConverged`] where the march ends without one (see
+    /// above).
+    ///
+    /// # Cost
+    /// A Newton solve per attempt; along a ball whose rate turns by φ in all, about φ / [`MARCH_TARGET_ANGLE`] steps
+    /// and the first attempts over the whole way and its halves, at most [`BLEND_MARCH_STEPS`].
+    pub(crate) fn march(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, SolveError> {
+        let mut at = *from;
+        let mut h = u - from.u;
+        let shortest = h.abs() / f64::from(1u32 << BLEND_MARCH_HALVINGS);
+        let mut error = SolveError::NotConverged;
+        let mut refused = false;
+        for _ in 0..BLEND_MARCH_STEPS {
+            let rest = u - at.u;
+            let last = compare_exact(
+                rest.abs(),
+                h.abs(),
+                "the rest of the way against the step, both differences of the places of the march",
+            ) != Ordering::Greater;
+            let next = if last { u } else { at.u + h };
+            // A step within the parameter resolution reaches no other place: the solve there gives the solution before
+            // (beside a run-out its limit), and the march would stand still.
+            if !last && same_parameter(at.u, next) {
+                return Err(error);
+            }
+            match self.step(&at, next) {
+                Ok(s) if last => return Ok(s),
+                Ok(s) => {
+                    h = match (Self::aim(&at, &s), refused) {
+                        (Some(factor), false) => h * factor,
+                        // No turn the resolution tells: nothing bounds the next step but the way.
+                        (None, false) => rest,
+                        // After a step refused, the next one grows no longer than the one kept: the turn grew along the
+                        // way faster than in proportion to the step.
+                        (Some(factor), true) => {
+                            h * smaller_exact(factor, 1.0, "the aim of a step against no growth; a tie is the step")
+                        }
+                        (None, true) => h,
+                    };
+                    at = s;
+                    refused = false;
+                }
+                Err(Refused::TooLong(factor)) => {
+                    refused = true;
+                    h *= larger_exact(
+                        factor,
+                        0.5,
+                        "the aim of a step refused, at most halved as a refused step is: a tie halves either way",
+                    );
+                }
+                Err(Refused::Failed(e)) => {
+                    refused = true;
+                    error = e;
+                    h /= 2.0;
+                    if compare_exact(
+                        h.abs(),
+                        shortest,
+                        "a step halved or aimed from the way against the way halved as often as allowed",
+                    ) == Ordering::Less
+                    {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Err(error)
+    }
+
+    /// The cross section at u solved from the predictor of `from` where it follows `from` ([`Self::follows`]), and on a
+    /// blend that runs out or rolls along a curve where it has a cross section.
+    ///
+    /// # Errors
+    /// [`Refused::TooLong`] with the factor of the step at the aim ([`Self::aim`]) where the solution is no
+    /// continuation of `from` only because the ball turned, or Newton moved it, further than the step allows;
+    /// [`Refused::Failed`] with the error of Newton, or [`SolveError::NotConverged`] where the solution does not follow
+    /// otherwise or has no cross section where it needs one.
+    fn step(&self, from: &SectionSolution, u: f64) -> Result<SectionSolution, Refused> {
         let du = u - from.u;
         let predicted = std::array::from_fn(|i| from.x[i] + from.rate[i] * du);
         // Towards a run-out the two balls that touch both supports come together: the other one has no cross section,
@@ -240,51 +365,108 @@ impl Build<'_> {
         // step over a whole span landed 6 above the top of the block, where no cross section stands.
         let on_a_curve = matches!(self.definition.left(), BlendSupport::Curve(_))
             || matches!(self.definition.right(), BlendSupport::Curve(_));
-        let solved = self.solve(u, predicted).and_then(|s| {
-            if self.follows(from, &s) && (!(runs_out || on_a_curve) || self.cross_section(&s).is_ok()) {
-                Ok(s)
-            } else {
-                Err(SolveError::NotConverged)
-            }
-        });
-        match solved {
-            Ok(s) => Ok(s),
-            Err(error) if depth >= BLEND_MARCH_HALVINGS => Err(error),
-            Err(_) => {
-                let middle = self.march(from, from.u + du / 2.0, depth + 1)?;
-                self.march(&middle, u, depth + 1)
-            }
+        let s = self.solve(u, predicted).map_err(Refused::Failed)?;
+        if !Self::turns_within(from, &s) {
+            let [moved, _, _] = Self::ways(from, &s);
+            // A step that moves the ball by no more than the resolution turns it by nothing the resolution tells, and
+            // a shorter one would not correct less: Newton found another place, which no step is too long for. Beside
+            // a run-out, where the system is badly conditioned, Newton moved the ball by 6 · 10⁻⁵ from steps of any
+            // length down to 10⁻⁹, and a march that took that for a turn shortened its step 1,000 times.
+            return Err(match classify(moved, LINEAR_RESOLUTION) {
+                Comparison::Greater => Refused::TooLong(
+                    Self::aim(from, &s).expect("a step refused for its turn turned beyond the linear resolution"),
+                ),
+                Comparison::Less | Comparison::Within => Refused::Failed(SolveError::NotConverged),
+            });
+        }
+        if self.follows(from, &s) && (!(runs_out || on_a_curve) || self.cross_section(&s).is_ok()) {
+            Ok(s)
+        } else {
+            Err(Refused::Failed(SolveError::NotConverged))
         }
     }
 
-    /// Whether `to` is the cross section the march from `from` leads to: Newton moved its ball from the predictor by no
-    /// more than the predictor moved it from `from`, within the linear resolution, and its parameters on periodic
-    /// supports lie on the sheet of `from` as well as of the predictor.
+    /// The ways of the ball over the step from `from` to `to`, as lengths: how far the predictor moved it, |B′ · Δu|;
+    /// how far Newton moved it from the predictor; and how far the rate at `to` would have moved it differently,
+    /// |(B′(to) − B′(from)) · Δu|, its turn over the step.
+    fn ways(from: &SectionSolution, to: &SectionSolution) -> [f64; 3] {
+        let du = to.u - from.u;
+        let step = from.ball_rate * du;
+        [
+            step.length(),
+            (to.ball - from.ball - step).length(),
+            ((to.ball_rate - from.ball_rate) * du).length(),
+        ]
+    }
+
+    /// Whether over the step from `from` to `to` the rate of the ball turned, and Newton moved the ball from the
+    /// predictor, by at most [`MARCH_MAX_ANGLE`] of the way the predictor moved it ([`Self::ways`]), within the linear
+    /// resolution: the first condition of [`Self::follows`].
+    fn turns_within(from: &SectionSolution, to: &SectionSolution) -> bool {
+        let [moved, corrected, turned] = Self::ways(from, to);
+        let within = |way: f64| match compare_with_tolerance(way, moved * MARCH_MAX_ANGLE, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        within(turned) && within(corrected)
+    }
+
+    /// The factor of the step from `from` to `to` at which its ball would turn by [`MARCH_TARGET_ANGLE`]: the turn and
+    /// the correction of Newton ([`Self::ways`]), the larger of both, grow in proportion to the step, as both are
+    /// about ½ |B″| Δu² against the way |B′ Δu| the predictor moved the ball. Empty where neither exceeds the linear
+    /// resolution, so that the step tells no turn.
+    fn aim(from: &SectionSolution, to: &SectionSolution) -> Option<f64> {
+        let [moved, corrected, turned] = Self::ways(from, to);
+        let way = larger_exact(
+            turned,
+            corrected,
+            "two ways of one step, the larger of which bounds it; a tie is the same way",
+        );
+        match classify(way, LINEAR_RESOLUTION) {
+            Comparison::Greater => Some(MARCH_TARGET_ANGLE * moved / way),
+            Comparison::Less | Comparison::Within => None,
+        }
+    }
+
+    /// Whether `to` is the cross section the march from `from` leads to: over the step the rate of the ball changed by
+    /// at most [`MARCH_MAX_ANGLE`] of itself, Newton moved the ball from the predictor by at most as much, both measured
+    /// as lengths over the step against the way the predictor moved the ball and within the linear resolution, and its
+    /// parameters on periodic supports lie on the sheet of `from` as well as of the predictor.
     ///
     /// Why: the balls along an edge are one branch among all balls that touch both supports, and a predictor over a
-    /// long step can lie nearer to another. The round of the edge of a spindle cut by a revolved arc, whose span of
-    /// 0.64 in u has its first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for
-    /// r = 12, though every step of 1/64 of the span stays on it. A fit through such a point does not converge at that
-    /// place, and the round failed as too big at the end of its edge, with a cross section everywhere along it.
-    /// Rejected: a limit on the step in u, which knows no length of the branch; asking only that a cross section
-    /// exists, which that other ball passes; the corrector measured against a length, which depends on the model, where
-    /// this rule says that Newton has to correct a predictor, not replace it.
+    /// long step can lie nearer to another. The predictor is of first order, B + B′ · Δu, off the branch by about
+    /// ½ |B″| Δu² ≈ ½ |B′(to) − B′(from)| · |Δu|: a step over which the rate changes by φ of itself leaves Newton a way
+    /// of φ/2 of the step to the branch, and a ball of another branch within it is as close to the predictor as the
+    /// right one. Bounding φ by the turn a step of tracing a branch may take ([`MARCH_MAX_ANGLE`], as for the
+    /// intersection of two surfaces) bounds the way Newton has to go on the branch to half of the bound, and a solution
+    /// farther from the predictor than the bound, or whose rate turned further, is not the continuation. The march
+    /// shortens such a step ([`Self::march`]): the bound is its step control, a change of the rate of the ball rather
+    /// than a length of u, so the same for every model and parametrization of the edge.
+    ///
+    /// Cases: the chamfer of distance 1 along a circular edge of radius 35.7 between a plane and the wall of a loft
+    /// marched over a span of 70° of the edge in one step. Newton moved the ball 28 mm from the predictor, 0.6 of the
+    /// step, to another ball, which touches the plane at a radius of 34.2 inside the edge instead of 36.4 outside it,
+    /// and the wall 1.4 high instead of 0.6; it has no cross section, the march ended there, and the chamfer failed as
+    /// too big for every size. The round of the edge of a spindle cut by a revolved arc, whose span of 0.64 in u has its
+    /// first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for r = 12, though
+    /// every step of 1/64 of the span stays on it; a fit through such a point does not converge at that place.
+    ///
+    /// Rejected: Newton correcting the predictor by at most the way the predictor moved the ball (the rule before),
+    /// which allows a turn of up to about two radians and took the chamfer above; asking that a cross section exists,
+    /// which a ball of another branch may pass, and which costs a cross section per step; a limit on the step in u,
+    /// which knows no length of the branch; the corrector measured against a fixed length, which depends on the model.
     ///
     /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor
-    /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the same round the rate at the
-    /// start of the span led the predictor 2π off; the fit of the cross sections measures the circles, not the
-    /// parameters, and so carried contact points up to 203 mm off, from which the exact cross section of the surface
-    /// found other balls. Where the sheets of the start and of the predictor differ, the step is too long to tell.
+    /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the round of the spindle the
+    /// rate at the start of the span led the predictor 2π off; the fit of the cross sections measures the circles, not
+    /// the parameters, and so carried contact points up to 203 mm off, from which the exact cross section of the
+    /// surface found other balls. Where the sheets of the start and of the predictor differ, the step is too long to
+    /// tell.
     ///
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
     pub(crate) fn follows(&self, from: &SectionSolution, to: &SectionSolution) -> bool {
-        let step = from.ball_rate * (to.u - from.u);
-        let corrected = (to.ball - from.ball - step).length();
-        let on_branch = match compare_with_tolerance(corrected, step.length(), LINEAR_RESOLUTION) {
-            Comparison::Less | Comparison::Within => true,
-            Comparison::Greater => false,
-        };
+        let on_branch = Self::turns_within(from, to);
         on_branch
             && (0..2).all(|side| self.same_foot(side, from, to))
             && (0..2).all(|side| {

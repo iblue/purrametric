@@ -113,7 +113,7 @@ impl Build<'_> {
         marched.push(start);
         for &b in &order[1..] {
             let before = marched[marched.len() - 1];
-            match self.march(&before, b, 0).map(|s| (self.section_end(&s), s)) {
+            match self.march(&before, b).map(|s| (self.section_end(&s), s)) {
                 Ok((None, s)) => marched.push(s),
                 Ok((Some(why), _)) => return (marched, Some((b, why))),
                 Err(_) => return (marched, Some((b, DomainLimit::NoSection))),
@@ -228,7 +228,7 @@ impl Build<'_> {
                 Some(s) => Ok(s),
                 None => {
                     let nearest = nearest_solution(&known.borrow(), u);
-                    let s = self.march(&nearest, u, 0)?;
+                    let s = self.march(&nearest, u)?;
                     known.borrow_mut().insert(total_order_key(u), s);
                     Ok(s)
                 }
@@ -514,7 +514,7 @@ impl Build<'_> {
         to: f64,
         start: SectionSolution,
     ) -> (Option<(f64, SectionSolution)>, DomainLimit) {
-        let end = |u: f64, from: &SectionSolution| match self.march(from, u, 0) {
+        let end = |u: f64, from: &SectionSolution| match self.march(from, u) {
             Ok(s) => self.section_end(&s).map_or(Ok(s), Err),
             Err(_) => Err(DomainLimit::NoSection),
         };
@@ -693,7 +693,7 @@ impl Build<'_> {
             };
             let mut known: Vec<SectionSolution> = marched.iter().copied().take_while(|s| before(s.u)).collect();
             let last = known[known.len() - 1];
-            let Ok(at_end) = self.march(&last, end, 0) else {
+            let Ok(at_end) = self.march(&last, end) else {
                 continue;
             };
             if self.section_end(&at_end).is_some() {

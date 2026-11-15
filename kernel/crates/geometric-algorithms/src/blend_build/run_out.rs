@@ -181,7 +181,7 @@ impl Build<'_> {
         let mut path = vec![first];
         let (mut inner, mut conditioned) = (0, true);
         for u in towards {
-            let at = self.march(&path[path.len() - 1], u, 0)?;
+            let at = self.march(&path[path.len() - 1], u)?;
             conditioned = conditioned && self.is_conditioned(&at);
             if conditioned {
                 inner = path.len();
@@ -206,7 +206,7 @@ impl Build<'_> {
             .unwrap_or(&first);
         let mut beside: Vec<SectionSolution> = Vec::with_capacity(count);
         for j in (1..=count).rev() {
-            at = self.march(&at, end + step * j as f64, 0)?;
+            at = self.march(&at, end + step * j as f64)?;
             beside.push(at);
         }
         beside.reverse();
@@ -346,7 +346,7 @@ impl Build<'_> {
             if same_parameter(middle, anchor.u) || same_parameter(middle, beyond) {
                 return Ok(anchor);
             }
-            let at = self.march(&anchor, middle, 0)?;
+            let at = self.march(&anchor, middle)?;
             if self.is_conditioned(&at) {
                 anchor = at;
             } else {

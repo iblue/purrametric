@@ -10,6 +10,7 @@ use pm_numerics::*;
 use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
 
 use super::{BLEND_MARCH_HALVINGS, Build, SupportPoint, nearest_solution};
+use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 use crate::prelude::*;
 use pm_geometry::test_support::blend_fixtures::{
     box_parts, circular, moving_blends_of, rim_parts, round_and_hole, seeds,
@@ -389,7 +390,7 @@ fn check_anchor(b: &BlendSurface, anchor: &SectionSolution, end: f64) {
         "the anchor at {} is conditioned",
         anchor.u
     );
-    let half = build.march(anchor, (anchor.u + end) / 2.0, 0).expect("a cross section");
+    let half = build.march(anchor, (anchor.u + end) / 2.0).expect("a cross section");
     assert!(
         !build.is_conditioned(&half),
         "halfway from the anchor at {} to the end the cross section is not conditioned",
@@ -454,7 +455,7 @@ fn the_anchor_of_a_run_out_takes_the_cross_sections_known_on_the_way_as_places_o
     let near = 1.0 - (1.0 - bisected.u) / 4.0;
     let known: Vec<SectionSolution> = [0.25, 0.75, 0.9, near]
         .iter()
-        .map(|&u| build.march(&start, u, 0).expect("a cross section"))
+        .map(|&u| build.march(&start, u).expect("a cross section"))
         .collect();
     assert!(build.is_conditioned(&known[2]) && !build.is_conditioned(&known[3]));
     let narrowed = build
@@ -576,7 +577,7 @@ fn a_march_follows_the_ball_it_predicts_on_the_sheet_of_its_start() {
     )
     .expect("a blend");
     let from = Build::of_surface(&b).first().expect("the first cross section");
-    let to = Build::of_surface(&b).march(&from, 0.6, 0).expect("the next one");
+    let to = Build::of_surface(&b).march(&from, 0.6).expect("the next one");
     assert!(Build::of_surface(&b).follows(&from, &to));
     let elsewhere = SectionSolution {
         ball: to.ball + Vec3::new(0.0, 0.0, 10.0),
@@ -586,6 +587,68 @@ fn a_march_follows_the_ball_it_predicts_on_the_sheet_of_its_start() {
     let mut around = to;
     around.x[0] += TAU;
     assert!(!Build::of_surface(&b).follows(&from, &around));
+}
+
+#[test]
+fn a_march_over_a_long_way_takes_the_steps_its_turn_allows_and_lands_where_short_steps_do() {
+    // The ball of the round of the rim runs on a circle of radius 4 about the axis and turns by 2 rad from 0 to 2. One
+    // march over the whole way lands where a march in 200 steps does, in steps that each turn the ball by at most
+    // MARCH_MAX_ANGLE, and with the first attempts over the whole way and its halves, by about as many as the turn takes
+    // at the aim.
+    let b = rim_round();
+    let build = Build::of_surface(&b);
+    let from = build.first().expect("the first cross section");
+    let (far, [_, solves]) = solves_of(|| build.march(&from, 2.0).expect("a cross section"));
+    let mut near = from;
+    for k in 1..=200 {
+        near = build.march(&near, 2.0 * f64::from(k) / 200.0).expect("a cross section");
+    }
+    assert_eq!(near.u, 2.0);
+    assert!(
+        far.ball.dist(near.ball) < SECTION_MATCH,
+        "{:?} {:?}",
+        far.ball,
+        near.ball
+    );
+    assert!(far.contacts[0].dist(near.contacts[0]) < SECTION_MATCH);
+    assert!(far.contacts[1].dist(near.contacts[1]) < SECTION_MATCH);
+    let turn = 2.0;
+    let solves = solves as f64;
+    assert!(solves >= turn / MARCH_MAX_ANGLE, "{solves} solves");
+    assert!(
+        solves <= turn / MARCH_TARGET_ANGLE + 2.0 * BLEND_MARCH_HALVINGS as f64,
+        "{solves} solves"
+    );
+}
+
+#[test]
+fn a_march_does_not_take_the_ball_of_the_same_meridian_half_a_turn_on() {
+    // Half a turn on, the plane of the cross section of the rim is that of the start again, and the ball of the start
+    // is a solution there too: the other branch through that plane, on the near side of the axis. The rule before took
+    // it, since Newton moved the ball back from the predictor exactly as far as the predictor had moved it: a whole
+    // step corrected, which a continuation of the branch never needs. It does not follow, and the march lands on the
+    // far side of the axis.
+    let b = rim_round();
+    let build = Build::of_surface(&b);
+    let from = build.first().expect("the first cross section");
+    let u = from.u + PI;
+    let other = build.solve(u, from.x).expect("the ball of the start");
+    assert!(
+        other.ball.dist(from.ball) < SECTION_MATCH,
+        "{:?} {:?}",
+        other.ball,
+        from.ball
+    );
+    let step = from.ball_rate * (u - from.u);
+    let corrected = (other.ball - from.ball - step).length();
+    assert!(
+        corrected <= step.length() + LINEAR_RESOLUTION,
+        "the rule before: {corrected} {step:?}"
+    );
+    assert!(!build.follows(&from, &other));
+    let far = build.march(&from, u).expect("the far side");
+    let across = Vec3::new(-from.ball.x, -from.ball.y, from.ball.z);
+    assert!(far.ball.dist(across) < SECTION_MATCH, "{:?} {:?}", far.ball, across);
 }
 
 #[test]
@@ -611,7 +674,6 @@ fn a_support_whose_derivatives_are_parallel_has_no_point_for_the_system() {
     assert!(p.normal.dot(p.su).abs() < 1e-15 && p.normal.dot(p.sv).abs() < 1e-15);
     assert!(p.normal.dot(skew.normal(0.5, 0.5)) > 0.0);
 }
-
 
 #[test]
 fn a_blend_on_a_periodic_edge_ends_after_going_once_around() {
@@ -1846,34 +1908,25 @@ pub(super) fn folding() -> BlendSurface {
 }
 
 #[test]
-fn a_chunk_whose_fit_fails_at_a_fold_ends_before_it() {
-    // Ahead the cross sections reach the fold at u = 4; the centre y = √(16 − u²) has unbounded derivatives there,
-    // and the fit up to the fold fails. The chunk from t1 = 1 ends at the first end moved back from the last cross
-    // section by 2⁻ᵈ of the chunk at which the fit converges, with the end Singular.
-    // A chunk over [2.75, 4.75] marches up to the cross section at the fold itself, where the centre stands still
-    // across the edge, and its fit up to there fails.
-    let window = |b: BlendSurface| b.extended(0.0, 2.75).extended(0.0, 4.75);
-    let b = window(folding());
+fn a_chunk_across_a_fold_ends_at_the_last_cross_section_before_it() {
+    // A chunk over [2.75, 4.75] reaches no cross section beyond the fold at u = 4, nor at the fold itself, where the
+    // ball turns without bound and no step of the march is short enough: the chunk ends at the last cross section the
+    // bisection finds, within 2⁻ᴷ of the chunk before the fold, where the cross sections end.
+    let (inner, outer, fold) = (2.75, 4.75, 4.0);
+    let b = folding().extended(0.0, inner).extended(0.0, outer);
     let d = b.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0)));
-    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::Singular));
-    let (inner, fold) = (2.75, 4.0);
-    let ends: Vec<f64> = (1..=BLEND_MARCH_HALVINGS)
-        .map(|depth| fold + (inner - fold) / f64::from(1u32 << depth))
-        .collect();
+    assert_eq!(d.limit(SurfaceSide::UMax), Some(DomainLimit::NoSection));
     let end = d.range.max.x;
-    assert!(ends.contains(&end), "an end of the halvings, got {end}");
+    let reach = (outer - inner) / f64::from(1u32 << BLEND_MARCH_HALVINGS);
     assert!(
-        b.section_at(end).is_ok() && b.section_at(fold - (fold - end) / 2.0).is_err(),
-        "no cross section beyond the data"
+        end < fold && fold - end <= reach,
+        "within the bisection before the fold, got {end}"
     );
-    // Within the shortened chunk the fit is the exact surface; fitted again for the same window, the same bits.
+    assert!(b.section_at(end).is_ok() && b.section_at(fold + reach).is_err());
     for u in [inner, (inner + end) / 2.0, end] {
         let exact = b.exact(u, 0.4).expect("a cross section");
         assert!(b.eval(u, 0.4).dist(exact) <= FIT_MATCH, "at {u}");
     }
-    let again = window(folding());
-    assert_eq!(again.eval(end, 0.4), b.eval(end, 0.4));
-    assert_eq!(again.domain(Box2::new(Vec2::new(0.0, -1.0), Vec2::new(10.0, 1.0))), d);
 }
 
 /// The meridian in which the plane y = 0 cuts the sphere of `radius` about the z axis of `frame`, an axis in that
@@ -2132,8 +2185,8 @@ fn the_derivatives_of_a_cross_section_are_the_differences_of_its_neighbours() {
         for u in us {
             let s = solution_at(&b, u);
             let (lo, hi) = (
-                Build::of_surface(&b).march(&s, u - h, 0).expect("near"),
-                Build::of_surface(&b).march(&s, u + h, 0).expect("near"),
+                Build::of_surface(&b).march(&s, u - h).expect("near"),
+                Build::of_surface(&b).march(&s, u + h).expect("near"),
             );
             let d = 1.0 / (2.0 * h);
             // The second order of the system: x″ and B″ against the differences of x′ and B′.
