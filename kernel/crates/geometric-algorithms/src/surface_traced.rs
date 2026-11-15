@@ -1871,9 +1871,11 @@ impl<'s> Search<'s> {
             }
         }
         // A zone of the touch wider than the piece is no crest for it: across the piece the gap changes by less than
-        // the tolerance.
-        let extent = piece.max.component(across.index()) - piece.min.component(across.index());
-        let Some(mut crest) = Crest::follow(gap, across, at, range, periods, extent, self.tol) else {
+        // the tolerance. And its crest passes through it or beside it, within its own size.
+        let (lo, hi) = (piece.min.component(across.index()), piece.max.component(across.index()));
+        let extent = hi - lo;
+        let asked = (extent, (lo - extent, hi + extent));
+        let Some(mut crest) = Crest::follow(gap, across, at, range, periods, asked, self.tol) else {
             return false;
         };
         // The same touch again: where its band can have a part, the crest lies in a ribbon a crest found before
@@ -2044,9 +2046,7 @@ impl<'s> Search<'s> {
                 if earlier(found.crest.at(middle)) {
                     continue;
                 }
-                if let Some(crossings) = found.crest.crossings(middle) {
-                    starts.extend(crossings.map(guide));
-                }
+                starts.extend(found.crest.crossings(middle).into_iter().map(guide));
             }
         }
         points
