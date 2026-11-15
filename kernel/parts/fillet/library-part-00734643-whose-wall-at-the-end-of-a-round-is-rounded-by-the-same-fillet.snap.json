@@ -94,7 +94,7 @@
       "counters": {
         "BlendSections": 354,
         "Classifications": 61,
-        "CurveEvaluations": 21384,
+        "CurveEvaluations": 21378,
         "CurveSurfaceIntersections": 102,
         "Fits": 57,
         "IsolationParts": 1584,
@@ -116,7 +116,7 @@
         "BandParts": 60,
         "BlendSections": 472,
         "Classifications": 425,
-        "CurveEvaluations": 71954,
+        "CurveEvaluations": 71950,
         "CurveSurfaceIntersections": 420,
         "Fits": 76,
         "IsolationParts": 19186,
