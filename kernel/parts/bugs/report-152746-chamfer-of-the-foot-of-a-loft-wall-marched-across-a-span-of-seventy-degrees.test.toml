@@ -8,7 +8,8 @@ description = "Bug report 2026-11-14-152746: a loft of a circle and a sketch of 
 #   the radius of its centroid, summed over the angle, gives 77.343 removed against 77.354 here; the chord added and
 #   both legs removed, each times the radius of its middle, give −86.969 against −86.978 here. The legs vary from 0.64
 #   to 1.11 as the wall leans: the offsets are those of a ball of radius 1 (w · tan(a/2) from the edge for normals at
-#   the angle a), so ½ · 1 · 1 · 224.5 = 112 of a right angle does not apply.
+#   the angle a), so ½ · 1 · 1 · 224.5 = 112 of a right angle does not apply. The figures follow the convention of the
+#   kernel for a chamfer: the chord of the ball of radius `width`, legs w · tan(a/2) from the edge.
 
 [[bodies]]
 name = "Loft 1 · Body()"
