@@ -589,6 +589,31 @@ fn a_march_follows_the_ball_it_predicts_on_the_sheet_of_its_start() {
 }
 
 #[test]
+fn a_support_whose_derivatives_are_parallel_has_no_point_for_the_system() {
+    // A loft between a segment along x and the same line shifted along itself: S_v runs along S_u everywhere, so N
+    // vanishes and the loft has no normal. Between two skew segments the loft is regular, with the unit normal of N.
+    let map = SectionMap::Affine {
+        t_start: 0.0,
+        t_end: 2.0,
+    };
+    let section = |origin: Vec3, direction: Vec3| LoftSection::new(Curve::Line(Line::new(origin, direction)), map);
+    let loft = |top: LoftSection| {
+        Surface::Loft(Arc::new(LoftSurface::new(
+            vec![section(Vec3::ZERO, Vec3::X), top],
+            LoftBlend::new(&[0.0, 1.0]),
+        )))
+    };
+    let flat = loft(section(Vec3::X, Vec3::X));
+    assert!(SupportPoint::at(&flat, 0.5, 0.5).is_none());
+    let skew = loft(section(Vec3::Z, Vec3::Y));
+    let p = SupportPoint::at(&skew, 0.5, 0.5).expect("a regular point");
+    assert!((p.normal.length() - 1.0).abs() < 1e-15);
+    assert!(p.normal.dot(p.su).abs() < 1e-15 && p.normal.dot(p.sv).abs() < 1e-15);
+    assert!(p.normal.dot(skew.normal(0.5, 0.5)) > 0.0);
+}
+
+
+#[test]
 fn a_blend_on_a_periodic_edge_ends_after_going_once_around() {
     // The rim of a cylinder rounded over [0.5, 2]: ahead the blend reaches its start once around at 0.5 + 2π,
     // behind its end at 2 − 2π, and ends there instead of going on around.
