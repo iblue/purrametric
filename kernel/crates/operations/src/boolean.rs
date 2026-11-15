@@ -192,13 +192,16 @@ impl Operands {
         let sheets = [sheet(bodies[0]), sheet(tools[0])];
         let [of_target, of_tools] = faces;
         let specs = vec![
+            // Valid bodies, whose faces meet only along their edges.
             ParticipantSpec {
                 faces: of_target,
                 imprint: Imprint::Faces,
+                embedded: true,
             },
             ParticipantSpec {
                 faces: of_tools,
                 imprint: if sheets[0] { Imprint::EdgesOnly } else { Imprint::Faces },
+                embedded: true,
             },
         ];
         Operands {

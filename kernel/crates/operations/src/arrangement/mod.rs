@@ -12,8 +12,9 @@
 //! | 5 Stamping | each participant on its own: vertices, split edges, cut edges, split faces | `stamp` |
 //! | 6 Joining | after the selection: counterparts joined, fans at vertices separated, slits removed | `join` |
 //!
-//! Every answer belongs to exactly one pair of objects of two participants, so the participants enter the phases only
-//! through the question to which participant an object belongs ([`Participants::of_face`] and its siblings). The
+//! Every answer belongs to exactly one pair of objects of two participants, or of one participant that is not embedded
+//! (its faces may cut each other, [`ParticipantSpec::embedded`]), so the participants enter the phases only through the
+//! question to which participant an object belongs ([`Participants::of_face`] and its siblings). The
 //! boolean has two; more meet in one table only where no three of them meet at a point inside their faces, because no
 //! cut piece of two is asked against a face of a third ([`table::Table::build`]).
 //!
@@ -52,6 +53,11 @@ pub(crate) struct ParticipantSpec {
     /// Its faces, in any order.
     pub(crate) faces: Vec<FaceId>,
     pub(crate) imprint: Imprint,
+    /// Its faces meet each other only along their common edges and at their common vertices: the faces of a valid
+    /// solid, or of a sheet that does not cut itself. Where false (the sheet of a blend, whose pieces cut each other),
+    /// the pairs of its own faces, edges and vertices are asked too ([`table::Table::build`]). An embedded participant
+    /// asks them as well and finds nothing more; the flag is the optimisation that skips them.
+    pub(crate) embedded: bool,
 }
 
 /// A selection of faces of the world that takes part in an arrangement, with the edges and vertices of those faces.
@@ -64,6 +70,8 @@ pub(crate) struct Participant {
     pub(crate) edges: Vec<EdgeId>,
     pub(crate) vertices: Vec<VertexId>,
     pub(crate) imprint: Imprint,
+    /// See [`ParticipantSpec::embedded`].
+    pub(crate) embedded: bool,
 }
 
 /// The participants of one arrangement, indexed by [`ParticipantId`].
@@ -93,19 +101,26 @@ impl Participants {
         );
         let list: Vec<Participant> = specs
             .into_iter()
-            .map(|ParticipantSpec { mut faces, imprint }| {
-                faces.sort_unstable();
-                faces.dedup();
-                let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
-                edges.sort_unstable();
-                vertices.sort_unstable();
-                Participant {
-                    faces,
-                    edges,
-                    vertices,
-                    imprint,
-                }
-            })
+            .map(
+                |ParticipantSpec {
+                     mut faces,
+                     imprint,
+                     embedded,
+                 }| {
+                    faces.sort_unstable();
+                    faces.dedup();
+                    let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
+                    edges.sort_unstable();
+                    vertices.sort_unstable();
+                    Participant {
+                        faces,
+                        edges,
+                        vertices,
+                        imprint,
+                        embedded,
+                    }
+                },
+            )
             .collect();
         for (i, a) in list.iter().enumerate() {
             for b in &list[i + 1..] {
@@ -172,9 +187,10 @@ fn disjoint<T: Ord>(a: &[T], b: &[T]) -> bool {
     true
 }
 
-/// A pair of objects of two participants of an arrangement whose boxes, each grown by its tolerance, meet. Ordered by
-/// kind in the order of the dimensions and then by IDs. Of two objects of the same kind the one of the participant
-/// with the smaller index comes first; in a boolean, the target's.
+/// A pair of objects of two participants of an arrangement whose boxes, each grown by its tolerance, meet, or of one
+/// participant that is not embedded and that do not bound each other. Ordered by kind in the order of the dimensions
+/// and then by IDs. Of two objects of the same kind the one of the participant with the smaller index comes first (in
+/// a boolean, the target's), of one participant the smaller ID.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CandidatePair {
     /// A vertex of one participant and one of another, the smaller participant's first (in a boolean, the target's).
@@ -246,6 +262,7 @@ mod tests {
             .map(|faces| ParticipantSpec {
                 faces,
                 imprint: Imprint::Faces,
+                embedded: true,
             })
             .collect()
     }
