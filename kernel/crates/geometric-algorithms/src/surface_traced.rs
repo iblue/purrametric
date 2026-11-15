@@ -185,6 +185,22 @@
 //! - Of two start points within the tolerance the point of the hints is kept: it is the exact event where a rim of a
 //!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
 //!   touch, left the corrector no exit at the bound.
+//! - **Touches by the crest of the gap.** On the implicit way and the way along the cross sections, a piece of the
+//!   subdivided side that is nearly flat (its normals turn by at most [`TANGENCY_CANDIDATE_ANGLE`]) and that no test
+//!   decides asks for a crest of the gap through itself ([`Search::seek_crest`], the module [`crate::surface_crest`]):
+//!   the curve on which the distance from the other surface is extremal across, followed over the range of the side,
+//!   across a seam where the range is a whole period. The band of the least gap along it, in one dimension, decides
+//!   the ribbon about it by enclosures: a stretch within the tolerance is a branch `Tangential` along the crest, a
+//!   minimum within it a point `Touching`, a maximum within it a candidate of a crossing, resolved as in step 5, and
+//!   where the least gap lies below the band the surfaces cross on both sides of the crest, from where two starts
+//!   are traced as any. The part of the ribbon that the certificates cover holds nothing else: the subdivision drops
+//!   the pieces in it, and the starts, candidates and touches along rims found in it are the same touch seen again.
+//!   A stretch between two borders of the band that holds a point of the hints `touching` is that point. Without the
+//!   crest the subdivision halved along a touch that no hint gave down to the zone of the touch, √(2 · tol / λ) for
+//!   a curvature λ of the gap, and ended at [`SUBDIVISION_MAX_PAIRS`] with an undecided region or failed as
+//!   `Tangential`: a round against its cylinder moved by 0.9 tolerances, 28,000 pieces and 300 ms; now 1,600 and
+//!   25 ms, the band itself 2 ms. Not yet on the general way, where neither side has a signed distance, and not for a
+//!   crest that runs along a rim of the range.
 //! - **Singularities are declared, not searched.** Every surface names the parameter lines along which it is not
 //!   regular or not smooth ([`SurfaceEval::singularities`]); the search takes them from there and from nowhere else:
 //!   - A line of a jump (a joint across which a derivative up to the third may jump: a knot of a NURBS, a join of the
@@ -1854,20 +1870,12 @@ impl<'s> Search<'s> {
                 range.max = range.max.with_component(axis, f64::INFINITY);
             }
         }
-        let Some(mut crest) = Crest::follow(gap, across, at, range, periods, self.tol) else {
+        // A zone of the touch wider than the piece is no crest for it: across the piece the gap changes by less than
+        // the tolerance.
+        let extent = piece.max.component(across.index()) - piece.min.component(across.index());
+        let Some(mut crest) = Crest::follow(gap, across, at, range, periods, extent, self.tol) else {
             return false;
         };
-        // A zone of the touch wider than the piece: across the piece the gap changes by less than the tolerance, and
-        // what the piece lies on is no crest but, where anything, a region of both surfaces.
-        let extent = piece.max.component(across.index()) - piece.min.component(across.index());
-        if compare_exact(
-            crest.zone(),
-            extent,
-            "the zone of a touch against the size of the piece that asked for its crest, a choice of the search",
-        ) == Ordering::Greater
-        {
-            return false;
-        }
         // The same touch again: where its band can have a part, the crest lies in a ribbon a crest found before
         // explains, of this side.
         let again = crest.near().any(|on| {
@@ -2005,6 +2013,10 @@ impl<'s> Search<'s> {
                     }
                     CrestPart::Touch { s, .. } => {
                         let p = guide(found.crest.at(s));
+                        // A touch whose foot lies beyond the range of the other surface is none of the region.
+                        if !self.within_ranges(&p) {
+                            continue;
+                        }
                         points.push(IntersectionPoint {
                             position: p.position,
                             uv_a: p.uv_a,
@@ -2014,10 +2026,15 @@ impl<'s> Search<'s> {
                         });
                     }
                     // Two branches cross there within the tolerance: a candidate of a singular point.
-                    CrestPart::Saddle { s, .. } => candidates.push(Candidate {
-                        point: guide(found.crest.at(s)),
-                        ends: Vec::new(),
-                    }),
+                    CrestPart::Saddle { s, .. } => {
+                        let point = guide(found.crest.at(s));
+                        if self.within_ranges(&point) {
+                            candidates.push(Candidate {
+                                point,
+                                ends: Vec::new(),
+                            });
+                        }
+                    }
                     // One branch turns round there: traced from the stretch below the band beside it.
                     CrestPart::Turn { .. } => {}
                 }

@@ -3311,4 +3311,61 @@ mod tests {
         };
         assert!(curve.points().iter().all(|p| p.x <= end), "{:?}", curve.points());
     }
+    /// One surface of each type with a signed distance, in a frame that is not that of the world, one of them
+    /// mirrored.
+    fn implicit_surfaces() -> Vec<Surface> {
+        let frame = Frame::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(1.0, 2.0, 2.0), Vec3::X).expect("not parallel");
+        vec![
+            Surface::Plane(Plane::new(frame)),
+            Surface::Cylinder(Cylinder::new(frame, 2.0)).transformed(&crate::test_support::reflection()),
+            Surface::Cone(Cone::new(frame, 1.5, 0.4)),
+            Surface::Sphere(Sphere::new(frame, 3.0)),
+            Surface::Torus(Torus::new(frame, 4.0, 1.0)),
+        ]
+    }
+
+    #[test]
+    fn the_signed_distance_in_an_arithmetic_is_that_of_the_numbers_with_its_derivatives_and_its_range() {
+        use pm_numerics::{Jet, Range};
+        // A curve through space, away from every axis and middle circle: p(t) = a + b t + c t² / 2.
+        let (a, b, c) = (Vec3::new(4.0, 1.0, 2.5), Vec3::new(-0.3, 0.8, 0.2), Vec3::new(0.1, -0.4, 0.6));
+        let at = |t: f64| a + b * t + c * (t * t / 2.0);
+        for surface in implicit_surfaces() {
+            let implicit = surface.implicit().expect("a signed distance");
+            // Over numbers, the distance itself.
+            let p = at(0.3);
+            let direct = implicit.signed_distance(p).0;
+            assert!(
+                (implicit.signed_distance_of([p.x, p.y, p.z]) - direct).abs() < 1e-13,
+                "{surface}"
+            );
+            // Over jets, its derivatives along the curve, against differences of the distance.
+            let jets = |t: f64| -> [Jet<f64, 3>; 3] {
+                let (p, v) = (at(t), b + c * t);
+                [
+                    Jet::new([p.x, v.x, c.x]),
+                    Jet::new([p.y, v.y, c.y]),
+                    Jet::new([p.z, v.z, c.z]),
+                ]
+            };
+            let d = |t: f64| implicit.signed_distance(at(t)).0;
+            let jet = implicit.signed_distance_of(jets(0.3)).derivatives();
+            let h = 1e-4;
+            let first = (d(0.3 + h) - d(0.3 - h)) / (2.0 * h);
+            let second = (d(0.3 + h) - 2.0 * d(0.3) + d(0.3 - h)) / (h * h);
+            assert!((jet[0] - d(0.3)).abs() < 1e-13, "{surface}");
+            assert!((jet[1] - first).abs() < 1e-7, "{surface}: {} against {first}", jet[1]);
+            assert!((jet[2] - second).abs() < 1e-6, "{surface}: {} against {second}", jet[2]);
+            // Over ranges, a range that holds the distance of every point of a box.
+            let corner = at(0.3);
+            let boxed = [corner.x, corner.y, corner.z].map(|x| Range::new(x - 0.05, x + 0.05));
+            let range = implicit.signed_distance_of(boxed);
+            for k in 0..27 {
+                let offset = |digit: usize| [-0.05, 0.0, 0.05][k / 3_usize.pow(digit as u32) % 3];
+                let q = corner + Vec3::new(offset(0), offset(1), offset(2));
+                let value = implicit.signed_distance(q).0;
+                assert!(range.lo() <= value && value <= range.hi(), "{surface}: {value} in {range:?}");
+            }
+        }
+    }
 }

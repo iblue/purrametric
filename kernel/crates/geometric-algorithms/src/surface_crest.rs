@@ -225,6 +225,15 @@ impl<'s> Gap<'s> {
     /// One jet of the gap per step.
     fn valley(&self, across: ParameterAxis, s: f64, mut t: f64, limits: (f64, f64)) -> Option<Valley> {
         let along = across.other();
+        let outside = |t: f64| {
+            compare_exact(t, limits.0, "a place across against the lower limit of its range") == Ordering::Less
+                || compare_exact(t, limits.1, "a place across against the upper limit of its range")
+                    == Ordering::Greater
+        };
+        // Nothing is evaluated beyond the limits: the surface may end there.
+        if outside(t) {
+            return None;
+        }
         for _ in 0..CREST_NEWTON_STEPS {
             let uv = Vec2::ZERO.with_component(across.index(), t).with_component(along.index(), s);
             let jet = self.jet(uv)?;
@@ -256,11 +265,7 @@ impl<'s> Gap<'s> {
                 });
             }
             t += step;
-            let outside = compare_exact(t, limits.0, "a place across against the lower limit of its range")
-                == Ordering::Less
-                || compare_exact(t, limits.1, "a place across against the upper limit of its range")
-                    == Ordering::Greater;
-            if outside {
+            if outside(t) {
                 return None;
             }
         }
@@ -545,6 +550,9 @@ impl<'s> Crest<'s> {
     ///   bound, unbounded: the crest runs on across the seam.
     /// - `periods`: per parameter of P its period where `range` is unbounded in it, else nothing. A crest that comes
     ///   round once along such a direction is closed, and is followed over one period.
+    /// - `resolved`: the widest zone of the touch at the start, √(2τ / ∂ₜₜ g) in the parameter across, for which the
+    ///   crest is followed: the size across of what asked for it. Over a wider zone the gap changes by less than the
+    ///   tolerance across the asker, which then lies on no crest but, where on anything, on a region of both surfaces.
     ///
     /// # Preconditions
     /// `start` lies in `range`; `range` is bounded in every direction without a period in `periods`; `tol` > 0.
@@ -558,6 +566,7 @@ impl<'s> Crest<'s> {
         start: Vec2,
         range: Box2,
         periods: [Option<f64>; 2],
+        resolved: f64,
         tol: f64,
     ) -> Option<Crest<'s>> {
         let along = across.other();
@@ -574,6 +583,14 @@ impl<'s> Crest<'s> {
         let s0 = start.component(along.index());
         let first = gap.valley(across, s0, start.component(across.index()), limits)?;
         let zone = |across: f64| sqrt(2.0 * tol / across);
+        if compare_exact(
+            zone(first.across),
+            resolved,
+            "the zone of a touch against the size of what asked for its crest, a choice of the search",
+        ) == Ordering::Greater
+        {
+            return None;
+        }
         // Far beyond the band and going farther in the direction followed: the crest ends. Far and coming nearer, it is
         // followed on, towards the band.
         let far = |v: &Valley, direction: f64| {
@@ -686,7 +703,6 @@ impl<'s> Crest<'s> {
             tol,
         };
         crest.domain = crest.domain_about(crest.width);
-        crest.widen();
         Some(crest)
     }
 
@@ -741,12 +757,6 @@ impl<'s> Crest<'s> {
             self.width = wider;
             self.domain = domain;
         }
-    }
-
-    /// The widest zone of the touch along the crest, √(2τ / ∂ₜₜ g), in the parameter across: within it of the crest the
-    /// gap rises by less than the tolerance.
-    pub(crate) fn zone(&self) -> f64 {
-        self.zone
     }
 
     /// True if the crest comes round once along a periodic direction of P: its range is one period, and its end is its
@@ -907,8 +917,10 @@ impl<'s> Crest<'s> {
                 .jet(self.uv(s, t))
                 .map_or((f64::NAN, f64::NAN), |jet| (jet.value, jet.first.component(across)))
         };
+        // A rim of the ribbon beyond the domain of P is none to search up to.
+        let inside = |rim: f64| self.domain.contains(self.uv(s, rim));
         let zero = |rim: f64| {
-            (sign(value(rim).0) == Ordering::Greater)
+            (inside(rim) && sign(value(rim).0) == Ordering::Greater)
                 .then(|| {
                     let (a, b) = if rim < valley.t { (rim, valley.t) } else { (valley.t, rim) };
                     Roots::find_in(value, a, b, PROJECTION_TARGET).ok()
@@ -1113,9 +1125,9 @@ impl<'s> Crest<'s> {
         Ok(self.parts_of(parts))
     }
 
-    /// [`Crest::band`] on the ribbon as wide as it was widened; where the band is undecided on it, on a ribbon half as
-    /// wide, down to the ribbon of [`RIBBON_ZONES`] zones: the part of the ribbon the crest explains is then that of
-    /// the width that decided it.
+    /// [`Crest::band`] on the ribbon widened as far as the gap stays convex across it ([`Crest::widen`]); where the
+    /// band is undecided on it, on a ribbon half as wide, down to the ribbon of [`RIBBON_ZONES`] zones: the part of the
+    /// ribbon the crest explains is then that of the width that decided it.
     ///
     /// # Errors
     /// Those of [`Crest::band`] on the narrowest ribbon.
@@ -1123,6 +1135,7 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// That of [`Crest::band`] per width tried, one where the widened ribbon is convex throughout.
     pub(crate) fn decided(&mut self) -> Result<Vec<CrestPart>, BandError> {
+        self.widen();
         loop {
             match self.band() {
                 Ok(parts) => return Ok(parts),
@@ -1207,7 +1220,7 @@ mod tests {
     fn band(surface: &Surface, other: &Surface, start: Vec2, range: Box2) -> (Vec<CrestPart>, usize) {
         let level = other.implicit().expect("a signed distance");
         let (gap, across) = Gap::across(surface, level, start).expect("convex across");
-        let crest = Crest::follow(gap, across, start, range, [None; 2], TOL).expect("a crest");
+        let crest = Crest::follow(gap, across, start, range, [None; 2], f64::INFINITY, TOL).expect("a crest");
         (crest.band().expect("decided"), crest.nodes.len())
     }
 
@@ -1279,6 +1292,105 @@ mod tests {
             };
             assert_eq!(got, wanted, "shift {shift}: {parts:?}");
         }
+    }
+
+    /// The crest of the parabolic cylinder z = x² / 50 on the plane z = −`shift` · τ, with its band.
+    fn trough(shift: f64) -> (Surface, Surface) {
+        (
+            graph(|x, _| x * x / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]),
+            ground(-shift * TOL),
+        )
+    }
+
+    #[test]
+    fn a_crest_explains_the_rectangles_within_half_its_ribbon_and_no_others() {
+        let (surface, plane) = trough(0.0);
+        let level = plane.implicit().expect("a signed distance");
+        let start = Vec2::new(0.3, 0.7);
+        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        assert_eq!(across, ParameterAxis::U);
+        let mut crest = Crest::follow(gap, across, start, square(), [None; 2], f64::INFINITY, TOL).expect("a crest");
+        let parts = crest.decided().expect("decided");
+        assert!(matches!(parts.as_slice(), [CrestPart::Along { .. }]), "{parts:?}");
+        // The zone of the touch is √(2 τ · 25) ≈ 0.032; the ribbon is at least 16 zones wide, and half of it is
+        // explained: 0.2 beside the crest lies in it, as does the crest itself.
+        let rect = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+        assert!(crest.explains(rect((-0.2, 0.2), (-5.0, 5.0))));
+        assert!(crest.explains_point(Vec2::new(0.0, 1.0)));
+        // Beyond the range followed along, and beyond the ribbon across: not explained.
+        assert!(!crest.explains(rect((-0.2, 0.2), (-5.0, 5.5))));
+        assert!(!crest.explains(rect((-0.2, 4.9), (-1.0, 1.0))));
+        // The crest as a curve: the line u = 0 with v as its parameter.
+        let curve = crest.pcurve().expect("a spline through the nodes");
+        for v in [-5.0, -1.3, 0.0, 2.2, 5.0] {
+            use pm_geometry::PCurveEval;
+            assert!((curve.eval(v) - Vec2::new(0.0, v)).length() < 1e-9, "at {v}");
+        }
+    }
+
+    #[test]
+    fn where_the_gap_lies_below_the_band_the_surfaces_cross_on_both_sides_of_the_crest() {
+        // The plane 1.5 τ into the trough: the least gap is −1.5 τ along all of the crest, and the surfaces cross at
+        // x = ±√(50 · 1.5 τ) on every line across.
+        let (surface, plane) = trough(-1.5);
+        let level = plane.implicit().expect("a signed distance");
+        let start = Vec2::new(0.3, 0.7);
+        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let mut crest = Crest::follow(gap, across, start, square(), [None; 2], f64::INFINITY, TOL).expect("a crest");
+        let parts = crest.decided().expect("decided");
+        assert!(parts.is_empty(), "{parts:?}");
+        assert_eq!(crest.below(&parts), vec![(-5.0, 5.0)]);
+        let [left, right] = crest.crossings(1.0).expect("two crossings");
+        let x = sqrt(50.0 * 1.5 * TOL);
+        // To the target of a root of the gap, 10⁻⁸ mm, over its slope there, x / 25: the starts of two branches, which
+        // their corrector pulls onto both surfaces.
+        assert!((left - Vec2::new(-x, 1.0)).length() < 1e-4 && (right - Vec2::new(x, 1.0)).length() < 1e-4);
+        // Within the band there is no stretch below it, and no crossing is given on the crest.
+        let (surface, plane) = trough(0.5);
+        let level = plane.implicit().expect("a signed distance");
+        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let mut crest = Crest::follow(gap, across, start, square(), [None; 2], f64::INFINITY, TOL).expect("a crest");
+        let parts = crest.decided().expect("decided");
+        assert!(crest.below(&parts).is_empty());
+        assert!(crest.crossings(1.0).is_none());
+    }
+
+    #[test]
+    fn a_crest_runs_on_across_a_seam_and_closes_after_one_turn() {
+        // A torus lying on the plane z = −1: they touch along the lowest circle of the tube, v = −π/2, for every u.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 5.0, 1.0));
+        let plane = ground(-1.0);
+        let level = plane.implicit().expect("a signed distance");
+        let start = Vec2::new(0.1, -1.5);
+        let (gap, across) = Gap::across(&torus, level, start).expect("convex across");
+        assert_eq!(across, ParameterAxis::V);
+        let tau = std::f64::consts::TAU;
+        let unbounded = Box2::new(Vec2::new(f64::NEG_INFINITY, -3.0), Vec2::new(f64::INFINITY, 0.0));
+        let mut crest = Crest::follow(gap, across, start, unbounded, [Some(tau), None], f64::INFINITY, TOL)
+            .expect("a crest");
+        assert!(crest.is_closed());
+        let (lo, hi) = crest.range();
+        assert!((hi - lo - tau).abs() < 1e-12, "one turn: [{lo}, {hi}]");
+        let parts = crest.decided().expect("decided");
+        assert!(
+            matches!(parts.as_slice(), [CrestPart::Along { s0, s1, .. }] if *s0 == lo && *s1 == hi),
+            "{parts:?}"
+        );
+        // A point at another turn of u is explained as the one at the turn followed.
+        let on = Vec2::new(lo + 1.0, -std::f64::consts::FRAC_PI_2);
+        assert!(crest.explains_point(on) && crest.explains_point(on + Vec2::new(tau, 0.0)));
+    }
+
+    #[test]
+    fn a_zone_of_the_touch_wider_than_what_asked_is_no_crest() {
+        // The zone of the trough is about 0.032: a piece 0.01 wide lies within the band across all of itself.
+        let (surface, plane) = trough(0.0);
+        let level = plane.implicit().expect("a signed distance");
+        let start = Vec2::new(0.3, 0.7);
+        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        assert!(Crest::follow(gap, across, start, square(), [None; 2], 0.01, TOL).is_none());
+        assert!(Crest::follow(gap, across, start, square(), [None; 2], 0.1, TOL).is_some());
     }
 
     #[test]
