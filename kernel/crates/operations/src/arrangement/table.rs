@@ -10,8 +10,8 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
-use pm_face_algorithms::LaneIndex;
 use pm_face_algorithms::prelude::*;
+use pm_face_algorithms::{Containment, LaneIndex};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
@@ -20,7 +20,8 @@ use pm_geometric_algorithms::{
 use pm_geometry::{Curve, CurveEval, PCurve, PCurveEval, SurfaceEval, representative_in};
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec2, Vec3, classify,
-    compare_exact, compare_parameters, first_order_reach, larger_tolerance, largest_tolerance, same_parameter,
+    compare_exact, compare_parameters, first_order_reach, floored_tolerance, larger_tolerance, largest_tolerance,
+    same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, FaceRef, VertexId, World};
@@ -44,6 +45,9 @@ pub(crate) enum Carrier {
     OnEdge(EdgeId, f64),
     /// In the interior of a face, at (u, v).
     OnFace(FaceId, Vec2),
+    /// In the interior of the cut piece of this index as phase 3 made it (before phase 4b splits it), at the
+    /// parameter of its curve: where it meets a third face (phase 3b).
+    OnCut(usize, f64),
 }
 
 impl Carrier {
@@ -54,6 +58,8 @@ impl Carrier {
     /// O(edges at the vertex), one allocation.
     fn faces(self, world: &World) -> Vec<FaceId> {
         let mut faces: Vec<FaceId> = match self {
+            // Its event comes after the pairs of faces, of which it is no hint.
+            Carrier::OnCut(..) => return Vec::new(),
             Carrier::OnFace(f, _) => vec![f],
             Carrier::OnEdge(e, _) => world.edge(e).faces().map(|f| f.id()).collect(),
             Carrier::OnVertex(v) => return world.vertex(v).faces().map(|f| f.id()).collect(),
@@ -64,13 +70,14 @@ impl Carrier {
     }
 
     /// Where the carrier puts the point in space: on the curve of the edge at t or on the surface of the face at
-    /// (u, v); empty for a vertex, whose point is a member of the group itself.
+    /// (u, v); empty for a vertex, whose point is a member of the group itself, and for a cut piece, whose event has
+    /// the tolerance of the question that found it.
     ///
     /// # Cost
     /// One evaluation of a curve or a surface.
     pub(crate) fn point(self, world: &World) -> Option<Vec3> {
         match self {
-            Carrier::OnVertex(_) => None,
+            Carrier::OnVertex(_) | Carrier::OnCut(..) => None,
             Carrier::OnEdge(e, t) => Some(world.edge(e).curve().eval(t)),
             Carrier::OnFace(f, uv) => Some(world.face(f).surface().eval(uv.x, uv.y)),
         }
@@ -195,17 +202,17 @@ impl Table {
     /// their common vertices by the topology: the edges are known branches of their pair, the vertices hints, and a
     /// point of two of its edges, or of an edge and a face, at a common vertex is no event.
     ///
-    /// # Preconditions
-    /// No cut piece of two participants crosses a face of a third in its interior: the table asks no question of a
-    /// cut piece against a third face, so such a crossing, a point where three faces meet, would have no event. Two
-    /// participants cannot violate it. More than two meet that only where no three of them meet at a point inside
-    /// their faces.
+    /// Phase 3b asks every cut piece against every third face whose box meets it ([`Table::events_on_cuts`]), and
+    /// phase 4 splits the pieces at the groups of those events: afterwards two pieces on one face meet only at the
+    /// groups at their ends, so the net of the pieces on every face is a planar graph.
     ///
     /// # Errors
-    /// [`ArrangementError::IntersectionFailed`] for a pair whose intersection fails; the errors of the groups.
+    /// [`ArrangementError::IntersectionFailed`] for a pair whose intersection fails, and for a cut piece against a
+    /// third face ([`CandidatePair::CutFace`]); the errors of the groups.
     ///
     /// # Cost
-    /// Phase 1 O(N log N) for N objects; per pair one question; phase 4 O(events · log vertices).
+    /// Phase 1 O(N log N) for N objects; per pair one question; phase 3b one curve × surface per cut piece and third
+    /// face whose boxes meet, none for two embedded participants; phase 4 O(events · log vertices).
     pub(crate) fn build(world: &World, participants: &Participants) -> Result<Table, ArrangementError> {
         let pairs = candidates(world, participants);
         Trace::count(Counter::CandidatePairs, pairs.len() as u64);
@@ -241,6 +248,7 @@ impl Table {
                 .cut(world, participants, a, b)
                 .map_err(|e| ArrangementError::IntersectionFailed(CandidatePair::FaceFace(a, b), e))?;
         }
+        table.events_on_cuts(world, participants)?;
         table.group(world, participants)?;
         Ok(table)
     }
@@ -419,7 +427,9 @@ impl Table {
                     }
                 }
             }
-            CandidatePair::FaceFace(..) => unreachable!("pairs of faces are cut in phase 3"),
+            CandidatePair::FaceFace(..) | CandidatePair::CutFace(..) => {
+                unreachable!("pairs of faces are cut in phase 3, cut pieces asked in phase 3b")
+            }
         }
         Ok(())
     }
@@ -880,6 +890,184 @@ impl Table {
         on
     }
 
+    /// Phase 3b: every cut piece of phase 3 against the surface of every face whose box meets the box of the piece and
+    /// that is neither of its faces, over the range of that face. A hit inside the face, or on its rim, is a place
+    /// where three faces meet: an event with the carriers [`Carrier::OnCut`] and the place on the face (its interior,
+    /// or the edge or vertex of its rim there), at which phase 4 splits the piece. A hit within the tolerances of an
+    /// event at an end of the piece is that end. Two cut pieces on one face that cross meet there with the face of
+    /// each other: each is hit by the face of the other, and the groups join both events. A closed piece on a curve
+    /// without a period that is hit gets an event at the start of its range as well, its seam, where its last stretch
+    /// ends and its first begins.
+    ///
+    /// A face of an embedded participant of the piece is not asked: it meets the face of the piece of its participant
+    /// only on the rims of both, where the piece ends at an event already. That is the optimisation the flag stands for
+    /// ([`crate::arrangement::ParticipantSpec::embedded`]); for two embedded participants nothing is asked.
+    ///
+    /// Decision: the curve of the piece against the surface, knowing the surfaces of the piece with their curves there
+    /// ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]), at the sum of the deviation of the piece and the
+    /// largest tolerance of the edges of the face, the tolerance of two objects. A stretch of the piece that lies on
+    /// the face (three surfaces along one curve) is not resolved: the question fails honestly.
+    ///
+    /// # Errors
+    /// [`ArrangementError::IntersectionFailed`] with [`CandidatePair::CutFace`] where the question fails or the piece
+    /// lies on the face over a stretch ([`IntersectionError::Coincident`] at the middle of that stretch).
+    ///
+    /// # Cost
+    /// A box tree over the faces of the participants, a query per piece, a curve × surface per hit of the boxes and a
+    /// classification per point.
+    fn events_on_cuts(&mut self, world: &World, participants: &Participants) -> Result<(), ArrangementError> {
+        // Two embedded participants: every face is one of the participant of a face of each piece.
+        if participants.list.len() == 2 && participants.list.iter().all(|p| p.embedded) {
+            return Ok(());
+        }
+        let faces: Vec<(FaceId, ParticipantId)> = participants
+            .list
+            .iter()
+            .enumerate()
+            .flat_map(|(k, p)| p.faces.iter().map(move |&f| (f, ParticipantId(k))))
+            .collect();
+        if self.pieces.is_empty() || faces.is_empty() {
+            return Ok(());
+        }
+        let tree = BoxTree::new(
+            faces
+                .iter()
+                .map(|&(f, _)| world.face(f).space_box().expanded(LINEAR_RESOLUTION))
+                .collect(),
+        );
+        for c in 0..self.pieces.len() {
+            let piece = self.pieces[c].clone();
+            let space = piece.curve.bounding_box(piece.t0, piece.t1).expanded(piece.deviation);
+            let mut hit_any = false;
+            for i in tree.query(&space) {
+                let (z, of_z) = faces[i];
+                if piece.faces.contains(&z) || (participants[of_z].embedded && piece.of.contains(&of_z)) {
+                    continue;
+                }
+                let face = world.face(z);
+                let tol = floored_tolerance(piece.deviation + face.largest_edge_tolerance());
+                let carriers = [0, 1].map(|k| pm_geometry::Carrier {
+                    surface: world.face(piece.faces[k]).surface(),
+                    pcurve: piece.pcurves[k].clone(),
+                });
+                let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::CutFace(piece.faces, z), e);
+                let x = piece
+                    .curve
+                    .intersect_surface_knowing(face.surface(), piece.t0, piece.t1, face.uv_box(), tol, &carriers)
+                    .map_err(fail)?;
+                if let Some(section) = x.sections.first() {
+                    let middle = piece.curve.eval((section.t0 + section.t1) / 2.0);
+                    return Err(fail(IntersectionError::Coincident(middle)));
+                }
+                for hit in &x.points {
+                    let on_face = match face.classify(hit.uv) {
+                        Containment::Inside => Carrier::OnFace(z, hit.uv),
+                        Containment::Boundary(lane, _) => {
+                            let edge = face.lane_at(lane).edge();
+                            let (t, _) = edge.curve().project(hit.position, edge.t0(), edge.t1());
+                            on_edge(edge, t, hit.position)
+                        }
+                        Containment::Outside => continue,
+                    };
+                    let at_an_end = piece.ends.is_some_and(|(s, e)| {
+                        [s, e].iter().any(|&k| {
+                            let end = &self.events[k];
+                            end.position.coincides(hit.position, end.tol + tol)
+                        })
+                    });
+                    if at_an_end {
+                        continue;
+                    }
+                    let on = sided(piece.of[0], of_z, Carrier::OnCut(c, hit.t), on_face);
+                    self.event(world, hit.position, tol, on);
+                    hit_any = true;
+                }
+            }
+            if hit_any && piece.ends.is_none() && piece.curve.period().is_none() {
+                let uv = piece.pcurves[1].eval(piece.t0);
+                let on = (
+                    [Carrier::OnCut(c, piece.t0), Carrier::OnFace(piece.faces[1], uv)],
+                    piece.of,
+                );
+                self.event(world, piece.curve.eval(piece.t0), piece.deviation, on);
+            }
+        }
+        Ok(())
+    }
+
+    /// Phase 4b: every cut piece split at the groups of its events on it ([`Carrier::OnCut`]), each group once, none
+    /// at the groups of its ends: an open piece into the stretches between its ends and those places, a closed one
+    /// into the stretches between the places around it; on a curve without a period the first place is its seam at
+    /// the start of its range ([`Table::events_on_cuts`]), on a periodic one the last stretch runs on across the end
+    /// of the range by the period. The stretches keep the curves of the piece, which share its parameter.
+    ///
+    /// # Preconditions
+    /// `groups` holds every event.
+    ///
+    /// # Cost
+    /// O(events) to gather the places, a sort per piece hit; a piece per stretch.
+    fn split_at_events_on_cuts(&mut self, groups: &PointGroups) {
+        let mut places: BTreeMap<usize, Vec<(f64, usize)>> = BTreeMap::new();
+        for (i, event) in self.events.iter().enumerate() {
+            for carrier in event.on {
+                if let Carrier::OnCut(c, t) = carrier {
+                    places.entry(c).or_default().push((t, i));
+                }
+            }
+        }
+        if places.is_empty() {
+            return;
+        }
+        let pieces = std::mem::take(&mut self.pieces);
+        for (c, piece) in pieces.into_iter().enumerate() {
+            let Some(mut at) = places.remove(&c) else {
+                self.pieces.push(piece);
+                continue;
+            };
+            at.sort_by(|a, b| {
+                compare_exact(
+                    a.0,
+                    b.0,
+                    "parameters on one curve, sorted exactly: a tolerance is not transitive",
+                )
+            });
+            let mut seen: BTreeSet<usize> = piece
+                .ends
+                .map_or(Vec::new(), |(s, e)| vec![groups.group_of[s], groups.group_of[e]])
+                .into_iter()
+                .collect();
+            at.retain(|&(_, i)| seen.insert(groups.group_of[i]));
+            if at.is_empty() {
+                self.pieces.push(piece);
+                continue;
+            }
+            let stretch = |t0: f64, t1: f64, ends: (usize, usize)| CutPiece {
+                t0,
+                t1,
+                ends: Some(ends),
+                ..piece.clone()
+            };
+            let mut bounds: Vec<(f64, usize)> = Vec::with_capacity(at.len() + 2);
+            match piece.ends {
+                Some((s, e)) => {
+                    bounds.push((piece.t0, s));
+                    bounds.extend(at.iter().copied());
+                    bounds.push((piece.t1, e));
+                }
+                None => {
+                    // A single place on a closed piece gives one stretch around, from it to it.
+                    let first = at[0];
+                    bounds.extend(at.iter().copied());
+                    let wrap = piece.curve.period().map_or(piece.t1, |p| first.0 + p);
+                    bounds.push((wrap, first.1));
+                }
+            }
+            for w in bounds.windows(2) {
+                self.pieces.push(stretch(w[0].0, w[1].0, (w[0].1, w[1].1)));
+            }
+        }
+    }
+
     /// Phase 4: the events with their positions and tolerances, without a vertex; the vertices of all participants
     /// whose box meets the box of an event, grown by the tolerances, by ID with the participant as owner; every event
     /// linked with
@@ -955,6 +1143,7 @@ impl Table {
             GroupError::ToleranceExceeded(p, tol) => ArrangementError::ToleranceExceeded(p, tol),
             GroupError::BelowMinimumSize(a, b) => ArrangementError::BelowMinimumSize(a, b),
         })?;
+        self.split_at_events_on_cuts(&groups);
         let mut used = vec![false; groups.groups.len()];
         let mut transversal_end = vec![false; groups.groups.len()];
         for s in &self.sections {
@@ -1027,7 +1216,7 @@ impl Table {
         let bounds = |carrier: Carrier, face: FaceId| match carrier {
             Carrier::OnEdge(e, _) => world.edge(e).faces().any(|f| f.id() == face),
             Carrier::OnVertex(v) => world.vertex(v).faces().any(|f| f.id() == face),
-            Carrier::OnFace(..) => false,
+            Carrier::OnFace(..) | Carrier::OnCut(..) => false,
         };
         let runs_through = |ev: &Event, k: usize| {
             let Carrier::OnEdge(e, t) = ev.on[k] else {
@@ -1291,8 +1480,10 @@ mod tests {
     use pm_topology::{BodyId, Direction};
 
     use super::*;
+    use crate::OperationsWorld;
     use crate::arrangement::stamp::Stamping;
     use crate::arrangement::tests::imprinted;
+    use crate::boolean::BoolOp;
     use crate::boolean_tests::{block, extruded};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
@@ -1394,8 +1585,8 @@ mod tests {
     #[test]
     fn three_participants_find_what_the_arrangements_of_each_two_find() {
         // Three blocks in a row: B pokes into A and into C, A and C lie apart. No three faces meet at a point, so
-        // the table of three is complete (the precondition of `Table::build`), and it must hold exactly the answers
-        // of the two arrangements of two, as the boolean builds them: A with B, B with C.
+        // phase 3b finds nothing, and the table must hold exactly the answers of the two arrangements of two, as the
+        // boolean builds them: A with B, B with C.
         let mut world = World::new();
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0));
         let b = block(&mut world, 2, Vec3::new(1.0, 0.5, 0.5), Vec3::new(3.0, 1.5, 1.5));
@@ -1436,6 +1627,159 @@ mod tests {
             distinct.dedup();
             assert_eq!(owners.len(), distinct.len());
         }
+    }
+
+    /// Three blocks, each crossing the other two, such that two of their faces each meet a face of the third at a
+    /// point inside all three faces: (2, 1, 1.5) on x = 2 of A, y = 1 of B, z = 1.5 of C, and (1, 2, 1.5) on y = 2 of
+    /// A, x = 1 of B, z = 1.5 of C.
+    fn three_crossing_blocks(world: &mut World) -> [BodyId; 3] {
+        [
+            block(world, 1, Vec3::ZERO, Vec3::new(2.0, 2.0, 2.0)),
+            block(world, 2, Vec3::new(1.0, 1.0, 1.0), Vec3::new(3.0, 3.0, 3.0)),
+            block(world, 3, Vec3::new(0.5, 0.5, -1.0), Vec3::new(2.5, 2.5, 1.5)),
+        ]
+    }
+
+    /// The area of the faces of `bodies` in `world` that lie outside every other of them: the boundary of their union.
+    fn outside_area(world: &World, bodies: &[BodyId]) -> f64 {
+        use pm_analysis::prelude::*;
+        use pm_face_algorithms::Containment3;
+        let mut area = 0.0;
+        for &b in bodies {
+            for (f, a) in world.body(b).face_areas(1e-9).expect("the faces integrate") {
+                let face = world.face(f);
+                let x = face.point(face.inner_point());
+                let outside = bodies
+                    .iter()
+                    .filter(|&&o| o != b)
+                    .all(|&o| world.body(o).classify(x, None) == Containment3::Outside);
+                if outside {
+                    area += a;
+                }
+            }
+        }
+        area
+    }
+
+    #[test]
+    fn three_faces_meeting_in_a_point_split_the_cuts_there() {
+        // The precondition the table had: no three faces meet at a point inside them. Phase 3b makes the point an
+        // event on each cut through it, and phase 4 splits the cuts there, so every face is cut along a planar net.
+        let mut world = World::new();
+        let bodies = three_crossing_blocks(&mut world);
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
+        let table = Table::build(&world, &participants).expect("blocks in general position");
+        for corner in [Vec3::new(2.0, 1.0, 1.5), Vec3::new(1.0, 2.0, 1.5)] {
+            let on_cuts: Vec<&Event> = table
+                .events
+                .iter()
+                .filter(|e| e.position.coincides(corner, e.tol) && e.on.iter().any(|c| matches!(c, Carrier::OnCut(..))))
+                .collect();
+            assert_eq!(
+                on_cuts.len(),
+                3,
+                "each of the three cuts through {corner:?} meets the third face there"
+            );
+            let groups: BTreeSet<usize> = table
+                .events
+                .iter()
+                .enumerate()
+                .filter(|(_, e)| e.position.coincides(corner, e.tol))
+                .map(|(i, _)| table.group_of_event(i))
+                .collect();
+            assert_eq!(groups.len(), 1, "one place");
+            let ends = table
+                .pieces
+                .iter()
+                .filter_map(|p| p.ends)
+                .flat_map(|(a, b)| [a, b])
+                .filter(|&k| groups.contains(&table.group_of_event(k)))
+                .count();
+            assert_eq!(
+                ends, 6,
+                "three cuts, each split there into two pieces ending at the place"
+            );
+        }
+        // Stamped, every face is split along its net; the faces outside the other two blocks bound the union, as two
+        // booleans one after the other give it.
+        let mut stamped = world.clone();
+        Stamping::plan(&mut stamped, &participants, &table)
+            .and_then(|s| s.imprint(&mut stamped))
+            .expect("the nets are planar and close their rings");
+        let mut united = world.clone();
+        let first = united
+            .boolean(bodies[0], &[bodies[1]], BoolOp::Unite)
+            .expect("A with B");
+        let second = united
+            .boolean(first.bodies[0], &[bodies[2]], BoolOp::Unite)
+            .expect("and with C");
+        let union: f64 = {
+            use pm_analysis::prelude::*;
+            second
+                .bodies
+                .iter()
+                .map(|&b| united.body(b).area(1e-9).expect("the area integrates"))
+                .sum()
+        };
+        let area = outside_area(&stamped, &bodies);
+        assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
+    }
+
+    #[test]
+    fn a_closed_cut_met_by_a_third_face_is_split_at_both_places() {
+        // A column through the top of a slab cuts it in a circle; the wall x = 0 of a third block crosses that circle
+        // at (0, ±1, 0.5), inside all three faces. The ring becomes two pieces between those places, the last one
+        // running on across the start of the circle by its period.
+        let mut world = World::new();
+        let slab = block(&mut world, 1, Vec3::new(-2.0, -2.0, -1.0), Vec3::new(2.0, 2.0, 0.5));
+        let column = crate::boolean_tests::column(&mut world, 2, 0.0, 0.0, 1.0, -1.5, 3.0);
+        let wall = block(&mut world, 3, Vec3::new(0.0, -3.0, 0.0), Vec3::new(3.0, 3.0, 2.0));
+        let bodies = [slab, column, wall];
+        let participants = Participants::new(&world, imprinted(world.faces_of_bodies(&bodies)));
+        let table = Table::build(&world, &participants).expect("in general position");
+        let ring: Vec<&CutPiece> = table
+            .pieces
+            .iter()
+            .filter(|p| p.of == [ParticipantId(0), ParticipantId(1)] && matches!(p.curve, Curve::Circle(_)))
+            .filter(|p| p.curve.eval(p.t0).z > 0.0)
+            .collect();
+        assert_eq!(ring.len(), 2, "the circle on the top of the slab, split twice");
+        let mut length = 0.0;
+        for piece in &ring {
+            let (a, b) = piece.ends.expect("a stretch between two places");
+            let at = [a, b].map(|k| table.events[k].position);
+            assert!(
+                at.iter().all(|p| p.x.abs() < 1e-6 && (p.y.abs() - 1.0).abs() < 1e-6),
+                "{at:?}"
+            );
+            assert!(piece.t1 > piece.t0);
+            length += piece.t1 - piece.t0;
+        }
+        assert!(
+            (length - std::f64::consts::TAU).abs() < 1e-9,
+            "the stretches cover the circle once: {length}"
+        );
+        let mut stamped = world.clone();
+        Stamping::plan(&mut stamped, &participants, &table)
+            .and_then(|s| s.imprint(&mut stamped))
+            .expect("the nets are planar and close their rings");
+        let mut united = world.clone();
+        let first = united
+            .boolean(slab, &[column], BoolOp::Unite)
+            .expect("the slab with the column");
+        let second = united
+            .boolean(first.bodies[0], &[wall], BoolOp::Unite)
+            .expect("and with the wall");
+        let union: f64 = {
+            use pm_analysis::prelude::*;
+            second
+                .bodies
+                .iter()
+                .map(|&b| united.body(b).area(1e-9).expect("the area integrates"))
+                .sum()
+        };
+        let area = outside_area(&stamped, &bodies);
+        assert!((area - union).abs() < 1e-6 * union, "{area} against {union}");
     }
 
     #[test]

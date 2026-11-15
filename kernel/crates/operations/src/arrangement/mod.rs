@@ -15,8 +15,8 @@
 //! Every answer belongs to exactly one pair of objects of two participants, or of one participant that is not embedded
 //! (its faces may cut each other, [`ParticipantSpec::embedded`]), so the participants enter the phases only through the
 //! question to which participant an object belongs ([`Participants::of_face`] and its siblings). The
-//! boolean has two; more meet in one table only where no three of them meet at a point inside their faces, because no
-//! cut piece of two is asked against a face of a third ([`table::Table::build`]).
+//! boolean has two; with more, or with one that is not embedded, every cut piece is asked against the third faces it
+//! may meet, so that three faces meeting at a point make an event there ([`table::Table::build`]).
 //!
 //! The building blocks below it (groups of points, splitting edges, imprinting a face) are in `imprint`, which knows
 //! no operation.
@@ -205,6 +205,8 @@ pub enum CandidatePair {
     EdgeFace(EdgeId, FaceId),
     /// A face of one participant and one of another, the smaller participant's first (in a boolean, the target's).
     FaceFace(FaceId, FaceId),
+    /// A cut piece of the two faces against a third face (phase 3b of the table).
+    CutFace([FaceId; 2], FaceId),
 }
 
 /// Why an arrangement failed. All are failures, not bugs: they depend on the model. The operation on top of it maps

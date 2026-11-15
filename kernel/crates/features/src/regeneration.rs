@@ -201,6 +201,9 @@ impl<'a> Regeneration<'a> {
                         CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
                         CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
                         CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
+                        CandidatePair::CutFace([a, b], c) => {
+                            vec![world.face_name(a), world.face_name(b), world.face_name(c)]
+                        }
                     };
                     (objects, Some(why.near()))
                 }
