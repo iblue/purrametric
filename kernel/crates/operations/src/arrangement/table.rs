@@ -749,14 +749,21 @@ impl Table {
                 });
             }
         }
+        let positions: Vec<Vec3> = through
+            .iter()
+            .map(|&i| self.events[i].position)
+            .chain(vertex_hints.iter().map(|&v| world.vertex(v).point()))
+            .collect();
+        let carriers: Vec<Vec<Carrier>> = through
+            .iter()
+            .map(|&i| self.events[i].on.to_vec())
+            .chain(vertex_hints.iter().map(|&v| vec![Carrier::OnVertex(v)]))
+            .collect();
+        let ranges = [participants.extent(a), participants.extent(b)];
         let hints = Hints {
-            through: through
-                .iter()
-                .map(|&i| self.events[i].position)
-                .chain(vertex_hints.iter().map(|&v| world.vertex(v).point()))
-                .collect(),
+            touching: touching_hints([fa, fb], ranges, (&positions, &carriers)),
+            through: positions,
             known,
-            touching: Vec::new(),
         };
         let x = fa.intersect_over(fb, [participants.extent(a), participants.extent(b)], &hints)?;
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();
@@ -1295,6 +1302,51 @@ impl Table {
             .filter(|&i| runs_through(&self.events[i], 0) || runs_through(&self.events[i], 1))
             .collect()
     }
+}
+
+/// The hints among `positions` (the events of a pair of faces and their common vertices, `carriers` the carriers of
+/// each) at which the faces touch: where the normals of their surfaces, of unit length, are parallel within the
+/// angular resolution there. The point of a hint on each face is read from its carrier there (the face, an edge or a
+/// vertex of its loops, or its continuation), else the nearest point of its surface over the range it takes part with
+/// (`ranges`, or its own). At such a point the surfaces meet tangentially, and the intersection takes it as a point
+/// that touches ([`Hints::touching`]) instead of tracing a crossing from it. The rule of the table for every pair, the
+/// same as for its known branches ([`contact_along`]); the construction of an operation knows no more than it.
+///
+/// Decision: the normals at the hint, not the curvatures. Whether the faces only touch there or cross tangentially
+/// is the intersection's to decide about the point; that they are tangent there is all a hint may say. Rejected:
+/// touching hints chosen by the caller per pair (the sewing of a blend did so by its construction), a second source
+/// for what the geometry tells; and projecting every hint onto both surfaces, which cost the boolean up to 40 % more
+/// projections where the carriers give the point.
+///
+/// # Cost
+/// Per hint two normals and, per face, a lookup of the lane of its carrier, a projection only where none gives it.
+fn touching_hints(
+    faces: [FaceRef<'_>; 2],
+    ranges: [Option<Box2>; 2],
+    (positions, carriers): (&[Vec3], &[Vec<Carrier>]),
+) -> Vec<usize> {
+    let uv_at = |k: usize, h: usize| {
+        let face = faces[k];
+        let on = carriers[h].iter().find_map(|&c| match c {
+            Carrier::OnFace(f, uv) | Carrier::Beyond(f, uv) if f == face.id() => Some(uv),
+            Carrier::OnEdge(e, t) => face.lanes().find(|l| l.edge().id() == e).map(|l| l.pcurve().eval(t)),
+            Carrier::OnVertex(v) => face
+                .lanes()
+                .find(|l| l.start_vertex().map(|x| x.id()) == Some(v))
+                .map(|l| l.start_uv()),
+            Carrier::OnFace(..) | Carrier::Beyond(..) | Carrier::OnCut(..) => None,
+        });
+        on.unwrap_or_else(|| {
+            let range = ranges[k].unwrap_or_else(|| face.uv_box());
+            face.surface().project(positions[h], range).0
+        })
+    };
+    (0..positions.len())
+        .filter(|&h| {
+            let (na, nb) = (faces[0].normal(uv_at(0, h)), faces[1].normal(uv_at(1, h)));
+            classify(na.cross(nb).length(), ANGULAR_RESOLUTION) != Comparison::Greater
+        })
+        .collect()
 }
 
 /// Whether the faces `fa` and `fb` touch or cross along a curve of the parameter `t` with the curves `pcurves` on
@@ -2032,6 +2084,38 @@ mod tests {
         stamped.reroute(&mut world, half, [run, run], &path).expect("one loop");
         assert!((area(&world, half) - disc_area).abs() < 1e-6, "the whole disc");
         assert_eq!(world.face(half).loops().count(), 1);
+    }
+
+    #[test]
+    fn a_hint_touches_where_the_normals_of_both_faces_are_parallel() {
+        // A column of radius 0.5 lying on a block along y = 2 touches its top along a line: a hint there, carried on
+        // nothing (projected) or on the top face, touches. Where a wall of a second block stands on the top, the faces
+        // meet at a right angle: no touch.
+        let mut world = World::new();
+        let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(4.0, 4.0, 1.0));
+        let frame = pm_geometry::Frame::new(Vec3::new(0.5, 2.0, 1.5), Vec3::X, Vec3::Z).expect("not parallel");
+        let lying = crate::boolean_tests::column_on(&mut world, 2, frame, 0.5, 3.0);
+        let wall = block(&mut world, 3, Vec3::new(3.0, 0.5, 1.0), Vec3::new(3.5, 1.5, 2.0));
+        let face = |body: BodyId, keep: &dyn Fn(Box3) -> bool| {
+            world
+                .body(body)
+                .faces()
+                .find(|f| keep(f.space_box()))
+                .expect("the face")
+                .id()
+        };
+        let top = face(a, &|b| b.min.z > 0.5);
+        let side = face(lying, &|b| b.max.x - b.min.x > 2.0);
+        let wall_side = face(wall, &|b| b.max.x - b.min.x < 1e-9 && b.min.x > 3.25);
+        let on = Vec3::new(1.0, 2.0, 1.0);
+        let uv = world.face(top).surface().project(on, world.face(top).uv_box()).0;
+        let positions = [on, on];
+        let carriers = [vec![], vec![Carrier::OnFace(top, uv)]];
+        let faces = [world.face(top), world.face(side)];
+        assert_eq!(touching_hints(faces, [None, None], (&positions, &carriers)), vec![0, 1]);
+        let at_wall = Vec3::new(3.5, 1.0, 1.0);
+        let faces = [world.face(top), world.face(wall_side)];
+        assert!(touching_hints(faces, [None, None], (&[at_wall], &[vec![]])).is_empty());
     }
 
     #[test]
