@@ -30,6 +30,8 @@ mod lower;
 mod source;
 
 #[cfg(test)]
+mod lying_tests;
+#[cfg(test)]
 mod tests;
 
 pub use body::FaceIndex;

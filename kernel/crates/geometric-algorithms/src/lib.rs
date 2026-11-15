@@ -38,6 +38,8 @@ mod curve_curve;
 mod curve_distance;
 mod curve_surface;
 mod flatten;
+#[cfg(test)]
+mod lying_tests;
 mod march;
 mod patch_tree;
 mod plane_crossing;
