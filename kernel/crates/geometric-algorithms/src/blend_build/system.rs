@@ -16,6 +16,7 @@ use pm_numerics::{
 use pm_trace::{Counter, Module, Tagged, Trace, TraceValue};
 
 use super::Build;
+use super::run_out::RUN_OUT_CORRECTOR_TARGET;
 use super::support::SupportPoint;
 use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 
@@ -44,18 +45,6 @@ enum Refused {
     /// another sheet or side of a support, or has no cross section where the march needs one.
     Failed(SolveError),
 }
-
-/// The residual a badly conditioned cross section is corrected to, as far as the rounding of the supports allows, in
-/// mm: a thousandth of [`CORRECTOR_TARGET`]. Two systems need it, in which that target leaves the exact cross sections
-/// scattered by more than [`pm_numerics::FIT_ACCURACY`], so that a fit through them stalls:
-/// - a surface that runs out, conditioned like the inverse of the opening, where the opening is about a hundredth, as
-///   beside the end of the fit (a blend of r = 20 on two tubes of 7.25 mm stalled on its last span at 8 · 10⁻⁶ mm);
-/// - a ball that rolls along a curve, whose foot turns up to R / ρ times as fast as the ball moves, with ρ the distance
-///   of the contact curve from the centre of curvature of the curve (a round of r = 13.82 over a hole of r = 10.65,
-///   0.03 from its axis, stalled at 2 · 10⁻⁶ mm after 319 spans, and needs 170 with this target).
-///
-/// A Newton step more costs little: Newton converges quadratically there.
-pub(super) const CONDITIONED_CORRECTOR_TARGET: f64 = CORRECTOR_TARGET / 1000.0;
 
 impl Build<'_> {
     /// The radius at u and its first two derivatives by u: the course at the fraction f = s(u) / L of the arc length
@@ -103,7 +92,12 @@ impl Build<'_> {
         clippy::type_complexity,
         reason = "the values, the Jacobian and the partial derivative of one evaluation of the system"
     )]
-    fn system(&self, u: f64, x: &[f64; 4], r: [f64; 3]) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
+    pub(super) fn system(
+        &self,
+        u: f64,
+        x: &[f64; 4],
+        r: [f64; 3],
+    ) -> Option<([f64; 4], [[f64; 4]; 4], [f64; 4], Vec3)> {
         let a = self.support_point(0, x[0], x[1])?;
         let b = self.support_point(1, x[2], x[3])?;
         let (sa, sb) = (self.sigma(0) * r[0], self.sigma(1) * r[0]);
@@ -200,37 +194,59 @@ impl Build<'_> {
             upper,
             CORRECTOR_TARGET,
         )?;
-        // Beside a run-out, and on a ball that rolls along a curve, the system is badly conditioned, which multiplies
-        // what is left of the residual in the solution. Where the rounding of the supports allows no less, the solution
-        // above stands.
-        let badly_conditioned = matches!(self.definition.start(), BlendStart::RunOuts(_))
-            || matches!(self.definition.left(), BlendSupport::Curve(_))
-            || matches!(self.definition.right(), BlendSupport::Curve(_));
-        let x = if badly_conditioned {
-            Newton::solve(
-                |x: &[f64; 4]| match self.system(u, x, r) {
-                    Some((value, jacobian, _, _)) => (value, jacobian),
-                    None => ([f64::NAN; 4], [[0.0; 4]; 4]),
-                },
-                x,
-                lower,
-                upper,
-                CONDITIONED_CORRECTOR_TARGET,
+        // A residual of the target leaves the solution off by the target times the amplification of the system:
+        // where that exceeds the accuracy of the point, the solve goes on to the residual that keeps the point within
+        // it, as far as the rounding of the supports allows.
+        let (value, jacobian, _, _) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
+        let (a, b) = (
+            self.support_point(0, x[0], x[1]).ok_or(SolveError::Singular)?,
+            self.support_point(1, x[2], x[3]).ok_or(SolveError::Singular)?,
+        );
+        let target = Self::conditioned_target(&jacobian, &a, &b)?;
+        // Beside a run-out the rates of the cross sections are extrapolated to the end, and they need the residual of
+        // the run-out ([`RUN_OUT_CORRECTOR_TARGET`]), which the accuracy of the point does not ask for.
+        let target = if matches!(self.definition.start(), BlendStart::RunOuts(_)) {
+            smaller_exact(
+                target,
+                RUN_OUT_CORRECTOR_TARGET,
+                "two targets of one solve, the smaller of which both meet; a tie is either",
             )
-            .unwrap_or(x)
         } else {
-            x
+            target
         };
+        let corrected = Newton::solve_from(
+            |x: &[f64; 4]| match self.system(u, x, r) {
+                Some((value, jacobian, _, _)) => (value, jacobian),
+                None => ([f64::NAN; 4], [[0.0; 4]; 4]),
+            },
+            (value, jacobian),
+            x,
+            lower,
+            upper,
+            target,
+        )
+        .unwrap_or(x);
         let on_sheet = |side: usize| {
             let near = Vec2::new(start[2 * side], start[2 * side + 1]);
-            self.support_unrolled(side, Vec2::new(x[2 * side], x[2 * side + 1]), near)
+            self.support_unrolled(side, Vec2::new(corrected[2 * side], corrected[2 * side + 1]), near)
         };
-        let (a, b) = (on_sheet(0), on_sheet(1));
-        let x = [a.x, a.y, b.x, b.y];
+        let (ua, ub) = (on_sheet(0), on_sheet(1));
+        let solved = [ua.x, ua.y, ub.x, ub.y];
+        // The supports evaluated above serve where the solution kept their place to the bit.
+        let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
+        let (a, b) = if same {
+            (a, b)
+        } else {
+            (
+                self.support_point(0, solved[0], solved[1])
+                    .ok_or(SolveError::Singular)?,
+                self.support_point(1, solved[2], solved[3])
+                    .ok_or(SolveError::Singular)?,
+            )
+        };
+        let x = solved;
         let (_, jacobian, partial, ball) = self.system(u, &x, r).ok_or(SolveError::Singular)?;
         let rate = solve_small(jacobian, partial.map(|p| -p)).ok_or(SolveError::Singular)?;
-        let a = self.support_point(0, x[0], x[1]).ok_or(SolveError::Singular)?;
-        let b = self.support_point(1, x[2], x[3]).ok_or(SolveError::Singular)?;
         let sa = self.sigma(0) * r[0];
         let ball_rate = (a.su + a.nu * sa) * rate[0] + (a.sv + a.nv * sa) * rate[1] + a.normal * (self.sigma(0) * r[1]);
         Ok(SectionSolution {
@@ -245,6 +261,68 @@ impl Build<'_> {
             contacts: [a.point, b.point],
             contact_rates: [a.su * rate[0] + a.sv * rate[1], b.su * rate[2] + b.sv * rate[3]],
         })
+    }
+
+    /// The residual the solve of a cross section corrects to: [`CORRECTOR_TARGET`] over the amplification of the system
+    /// where that exceeds 1, the target itself elsewhere.
+    ///
+    /// Derivation: Newton stops where every equation is within its target t; the solution is then off by
+    /// δx = J⁻¹ · δF with |δF|∞ ≤ t, and each coordinate of a point of the cross section, the centre of the ball
+    /// (rows of the Jacobian of its first support) and the contact points (S_u, S_v of their supports), by at most
+    /// t · Σₖ |(M · J⁻¹)ₘₖ| for its row m of M. The amplification is the largest such sum. The exact cross sections are
+    /// what the fit measures itself and the contact points it carries against, so their points are to be accurate to
+    /// [`CORRECTOR_TARGET`], [`pm_numerics::FIT_ACCURACY`] over [`pm_numerics::TARGET_DIVISOR`]: with a residual of
+    /// that target over the amplification, every point is. One rule for every cross section: beside a run-out the
+    /// amplification grows like the inverse of the opening of the supports, on a ball that rolls along a curve like the
+    /// speed of its foot against the ball (up to R / ρ, with ρ the distance of the contact curve from the centre of
+    /// curvature), and beside a fold of the path of the ball like the speed of the ball against the edge. Where the
+    /// sections are well conditioned the amplification is small (2 on two planes at a right angle), and Newton has met
+    /// the target with room on its last, quadratic, step, so the solution stays as it is.
+    ///
+    /// Why: near the fold of a round between a cylinder and a floor the exact contact point solved from two starts lay
+    /// 7 · 10⁻⁷ apart, 70 times the target, and the error a chunk recorded for its contact points (3.7 · 10⁻⁷) did not
+    /// hold for the exact cross section the surface solves later. Replaced: a thousandth of the target for blends that
+    /// roll along a curve, a case known to be badly conditioned, which missed the fold and asked the last step of every
+    /// cross section of those blends, conditioned or not; the round of r = 13.82 over a hole of r = 10.65, 0.03 from
+    /// its axis, builds the same with this rule. Kept: the residual of a blend that runs out
+    /// ([`RUN_OUT_CORRECTOR_TARGET`]), which its rates need beyond the accuracy of its points.
+    ///
+    /// # Errors
+    /// [`SolveError::Singular`] where the Jacobian has no inverse.
+    ///
+    /// # Cost
+    /// Four solves of the Jacobian, O(1).
+    pub(super) fn conditioned_target(
+        jacobian: &[[f64; 4]; 4],
+        a: &SupportPoint,
+        b: &SupportPoint,
+    ) -> Result<f64, SolveError> {
+        let mut inverse = [[0.0; 4]; 4];
+        for (k, column) in inverse.iter_mut().enumerate() {
+            let unit = std::array::from_fn(|i| if i == k { 1.0 } else { 0.0 });
+            *column = solve_small(*jacobian, unit).ok_or(SolveError::Singular)?;
+        }
+        let amplified = |row: [f64; 4]| -> f64 {
+            inverse
+                .iter()
+                .map(|column| (0..4).map(|j| row[j] * column[j]).sum::<f64>().abs())
+                .sum()
+        };
+        let rows = (0..3).flat_map(|i| {
+            [
+                [jacobian[i][0], jacobian[i][1], 0.0, 0.0],
+                [a.su.component(i), a.sv.component(i), 0.0, 0.0],
+                [0.0, 0.0, b.su.component(i), b.sv.component(i)],
+            ]
+        });
+        let amplification = rows.map(amplified).fold(1.0, |most, m| {
+            larger_exact(
+                most,
+                m,
+                "amplifications of one system, the largest of which bounds every point; at most 1 leaves the target",
+            )
+        });
+        Ok(CORRECTOR_TARGET / amplification)
     }
 
     /// The cross section at u marched from the known one `from` in steps along the branch of its ball: each step solves

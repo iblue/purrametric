@@ -2347,3 +2347,87 @@ fn a_fit_that_carries_a_place_beyond_the_window_of_a_cliff_deviates_without_boun
         assert_eq!(cliff_deviation, f64::INFINITY, "at {beyond}");
     }
 }
+
+/// The amplification of the system of the cross section `s` of `b`: how many times the residual of Newton its points
+/// may move ([`Build::conditioned_target`]).
+fn amplification_of(b: &BlendSurface, s: &SectionSolution) -> f64 {
+    let build = Build::of_surface(b);
+    let (_, jacobian, _, _) = build
+        .system(s.u, &s.x, [s.radius, s.radius_rate, s.radius_accel])
+        .expect("a regular point of both supports");
+    let left = build.support_point(0, s.x[0], s.x[1]).expect("a regular point");
+    let right = build.support_point(1, s.x[2], s.x[3]).expect("a regular point");
+    CORRECTOR_TARGET / Build::conditioned_target(&jacobian, &left, &right).expect("a regular Jacobian")
+}
+
+#[test]
+fn a_well_conditioned_cross_section_keeps_the_solution_of_the_plain_target() {
+    // The round of the edge of a box between two planes at a right angle: a residual moves the centre and the contact
+    // points by at most twice itself, and Newton stopped far below half the target on its quadratic last step, so the
+    // solve keeps the bits of the plain one.
+    let b = box_round();
+    let build = Build::of_surface(&b);
+    let u = 5.0;
+    let f = b.fitted_point(u);
+    let start = [f.left.x, f.left.y, f.right.x, f.right.y];
+    let s = build.solve(u, start).expect("a cross section");
+    let amplification = amplification_of(&b, &s);
+    assert!((amplification - 2.0).abs() < 1e-12, "{amplification}");
+    let (lower, upper) = build.bounds(&start);
+    let r = [s.radius, s.radius_rate, s.radius_accel];
+    let plain = Newton::solve(
+        |x: &[f64; 4]| {
+            let (value, jacobian, _, _) = build.system(u, x, r).expect("a regular point");
+            (value, jacobian)
+        },
+        start,
+        lower,
+        upper,
+        CORRECTOR_TARGET,
+    )
+    .expect("converges");
+    assert_eq!(s.x.map(f64::to_bits), plain.map(f64::to_bits));
+}
+
+#[test]
+fn a_cross_section_beside_a_fold_is_corrected_until_its_points_hold_the_target() {
+    // Towards the fold of the round between a cylinder and a floor at u = 4 the ball speeds up against the edge, and
+    // a residual moves its points ever more: 2 times at u = 1, about 40 times at 3.998. Solved from two starts, the
+    // points agree within the target all the same.
+    let b = folding().extended(0.0, 3.5);
+    let build = Build::of_surface(&b);
+    let from = solution_at(&b, 1.0);
+    assert!(amplification_of(&b, &from) < 2.0 + 1e-12);
+    let near = build.march(&from, 3.998).expect("a cross section before the fold");
+    let amplification = amplification_of(&b, &near);
+    assert!(amplification > 30.0, "{amplification}");
+    let elsewhere = build
+        .solve(near.u, near.x.map(|v| v + 1e-3))
+        .expect("the same cross section");
+    for side in 0..2 {
+        let apart = near.contacts[side].dist(elsewhere.contacts[side]);
+        assert!(apart <= CORRECTOR_TARGET, "{side}: {apart}");
+    }
+    assert!(near.ball.dist(elsewhere.ball) <= CORRECTOR_TARGET);
+}
+
+#[test]
+fn beside_a_run_out_the_amplification_is_the_inverse_of_the_opening() {
+    // Two tubes that touch where the blend runs out: the system is conditioned like the inverse of the opening of
+    // their normals, the special case the general measure covers: at least half the inverse, and at most the inverse
+    // and the 2 of a well conditioned section.
+    let b = tubes_in_a_t(7.25, 20.0);
+    let build = Build::of_surface(&b);
+    let start = solution_at(&b, 0.0);
+    for u in [1.4, 1.5, 1.55, 1.565] {
+        let s = build.march(&start, u).expect("a cross section");
+        let left = build.support_point(0, s.x[0], s.x[1]).expect("a regular point");
+        let right = build.support_point(1, s.x[2], s.x[3]).expect("a regular point");
+        let inverse = 1.0 / left.normal.cross(right.normal).length();
+        let amplification = amplification_of(&b, &s);
+        assert!(
+            amplification <= inverse + 2.0 && amplification >= inverse / 2.0,
+            "at {u}: {amplification} against {inverse}"
+        );
+    }
+}

@@ -10,7 +10,6 @@ use pm_numerics::{
 };
 
 use super::Build;
-use super::system::CONDITIONED_CORRECTOR_TARGET;
 
 /// The weights of the derivative at the end of a range from values there and at 1, 2, 3 and 4 steps beside it, over the
 /// step: the polynomial of degree 4 through them, differentiated at the end, exact up to that degree.
@@ -23,12 +22,23 @@ const RUN_OUT_END_RATE: [f64; 5] = [-25.0 / 12.0, 4.0, -3.0, 4.0 / 3.0, -1.0 / 4
 /// a step of about 3 % of the stretch, where the opening of a stretch that closes linearly still is 3 % of its largest.
 const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 
+/// The residual a cross section of a blend that runs out is corrected to, as far as the rounding of the supports allows,
+/// in mm: a thousandth of [`pm_numerics::CORRECTOR_TARGET`], below the target that keeps its points accurate
+/// ([`Build::conditioned_target`]). The anchor of a run-out extrapolates the rates of the cross sections beside the end
+/// ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), and a rate carries the residual times 1 / opening², the point only times
+/// 1 / opening: a residual that keeps the point within its target leaves the rates off by up to the target over the
+/// opening, 4 · 10⁻⁶ mm at the opening of the anchor. A blend of r = 20 on two tubes of 7.25 mm stalled on its last
+/// span at 8 · 10⁻⁶ mm with the plain target.
+///
+/// A Newton step more costs little: Newton converges quadratically there.
+pub(super) const RUN_OUT_CORRECTOR_TARGET: f64 = pm_numerics::CORRECTOR_TARGET / 1000.0;
+
 /// The square of the least opening of the supports at a break of the edge beside a run-out up to which the stretch of
 /// [`RUN_OUT_SPAN_DIVISOR`] reaches: the opening is the sine of the angle between the normals of both supports at the
 /// contact points, which closes to 0 at the run-out. The system of the cross section is conditioned like the inverse of
 /// the opening there, so a solution carries what is left of its residual times 1 / opening in its point, and its
 /// derivatives by u, solved with its Jacobian off by that error of the point, carry it times 1 / opening². For those
-/// rates to stay within the accuracy of the fit, the opening² must be at least [`CONDITIONED_CORRECTOR_TARGET`] /
+/// rates to stay within the accuracy of the fit, the opening² must be at least [`RUN_OUT_CORRECTOR_TARGET`] /
 /// [`pm_numerics::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the
 /// circle that the differences at the end extrapolate.
 ///
@@ -38,7 +48,7 @@ const RUN_OUT_SPAN_DIVISOR: f64 = 32.0;
 /// turned the plane of the circle by up to 30°, the limit at the run-out came out 12.6° off the cross sections before
 /// them, and the fitted circle left its radius (|Y| up to 1.8 for r = 1.5875) and folded beside the band, which only
 /// the band was measured against. Every intersection with the surface there subdivided down to its limit.
-const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = CONDITIONED_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
+const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = RUN_OUT_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
 
 /// How long the stretch from the anchor of a run-out ([`Build::run_out_anchor`]) to the end may be at most, as a
 /// multiple of the part of it next to the end that is known not to be conditioned: the bisection between the anchor
