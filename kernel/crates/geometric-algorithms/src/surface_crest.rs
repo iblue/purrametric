@@ -58,11 +58,12 @@ use pm_geometry::{
     Implicit, NurbsCurve2, PCurve, ParameterAxis, Pieces, Ribbon, SingularityKind, SplineEnds, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Band, BandBounds, BandError, BandPart, Box2, Jet, MIN_FEATURE_FACTOR, Range, Roots, Vec2, Verdict, compare_exact,
-    larger_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
+    Band, BandBounds, BandError, BandPart, Box2, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range, Roots, Vec2, Vec3,
+    Verdict, compare_exact, cross_of_ranges, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
+    smallest_exact, sqrt,
 };
 
-use crate::PROJECTION_TARGET;
+use crate::{PROJECTION_TARGET, surface_distance};
 
 /// How far beyond the band, in tolerances, the least gap m must lie on a point of the crest for the crest to end
 /// there: 16. Beyond the band the surfaces part or cut cleanly, and the further the crest is followed the more of
@@ -77,14 +78,23 @@ const CREST_FAR: f64 = 16.0;
 /// other surface early. Depends on nothing else.
 const RIBBON_ZONES: f64 = 16.0;
 
-/// How many times the half width of the ribbon about a crest is doubled from [`RIBBON_ZONES`] zones while the gap
-/// stays convex across it: ten, up to a thousand times the first width, from the zone of a touch (hundredths of a
-/// millimetre) to the size of the surfaces. A choice of the search.
-const RIBBON_DOUBLINGS: usize = 10;
+/// How many times the part a crest explains is doubled on each side by a strip beside it over which the gap is
+/// proven above the band ([`Crest::spread`]): ten, up to a thousand times the part of the ribbon, from the zone of a
+/// touch (hundredths of a millimetre) to the size of the surfaces. A choice of the search.
+const SPREAD_DOUBLINGS: usize = 10;
 
-/// The share of the curvature of the gap across at the crest that it must keep over a widened ribbon: a half, so that
-/// the gap at the rim is at least half of what its curvature at the crest promises. A choice of the search.
-const RIBBON_CONVEXITY: f64 = 0.5;
+/// What the function of a certificate may miss of the gap over a part of a strip beside a ribbon that is proven by
+/// the rise of that function alone ([`Crest::above`]), as a share of the tolerance: a sixteenth. Where the band says
+/// the surfaces are apart and the gap is still that close to the band half a ribbon from the crest, it may lie below
+/// the tolerance in the strip by this share. Nothing is missed of a signed distance. A choice.
+const STRIP_MISSED: f64 = 1.0 / 16.0;
+
+/// The shortest part of a strip beside a ribbon over which the gap is still asked to be proven above the band, as a
+/// fraction of the shortest step of the crest: a quarter. A strip is tried over the whole crest first and halved
+/// along it where that does not decide; the enclosure of the gap over a strip tightens with the fourth power of its
+/// length, and a strip that a quarter of a step does not decide lies where the gap is not above the band, or where a
+/// surface ends. A choice of the search.
+const SPREAD_LEAST: f64 = 0.25;
 
 /// The largest distance of the cubic through two points of a crest from the crest at their middle, as a fraction of
 /// the zone of the touch: an eighth. The middle line of a ribbon follows the cubic, and the bound of the least gap
@@ -128,13 +138,29 @@ fn sign(bound: f64) -> Ordering {
     )
 }
 
-/// The gap g = σ · d ∘ S_P of a surface P from a surface with a signed distance d, see the module.
+/// The surface from which a gap is measured: by its signed distance in closed form, or any surface by the distance
+/// along its normal at the foot of the point.
+#[derive(Clone, Copy)]
+pub(crate) enum Other<'s> {
+    /// A surface with a signed distance of space ([`Surface::implicit`]).
+    Distance(Implicit<'s>),
+    /// A surface without one, over the range within which the feet of points are sought: d(p) = (p − q) · n with q
+    /// the foot of p on the surface and n its normal S_u × S_v there, made a unit vector.
+    Foot(&'s Surface, Box2),
+}
+
+/// The gap g = σ · d ∘ S_P of a surface P from another surface with the distance d, see the module.
+///
+/// Invariant: `side` is 1 or −1.
 #[derive(Clone, Copy)]
 pub(crate) struct Gap<'s> {
     surface: &'s Surface,
-    level: Implicit<'s>,
+    other: Other<'s>,
     /// σ: 1 where P comes near from the side of positive d, −1 from the other.
     side: f64,
+    /// A foot on the other surface near which the feet of the points asked first are sought, where the gap is
+    /// measured at one ([`Other::Foot`]) and one is known.
+    near: Option<Vec2>,
 }
 
 /// g at a point of the parameter plane of P with its derivatives up to the second order.
@@ -145,6 +171,8 @@ struct GapJet {
     first: Vec2,
     /// (∂uu g, ∂uv g, ∂vv g).
     second: [f64; 3],
+    /// The foot of the point on the other surface, where the gap is measured at one ([`Other::Foot`]).
+    foot: Option<Vec2>,
 }
 
 /// A point of a crest: the place across, the least gap there and its derivatives along the crest.
@@ -162,23 +190,90 @@ struct Valley {
     across: f64,
     /// c′, the slope of the crest in the parameter plane, −∂ₛₜ g / ∂ₜₜ g.
     turn: f64,
+    /// The foot of the point on the other surface, where the gap is measured at one ([`Other::Foot`]).
+    foot: Option<Vec2>,
 }
 
 impl<'s> Gap<'s> {
-    /// The gap of `surface` from the surface of `level`, on the side `side` (1 or −1).
-    pub(crate) fn new(surface: &'s Surface, level: Implicit<'s>, side: f64) -> Gap<'s> {
-        Gap { surface, level, side }
+    /// The gap of `surface` from `other`, on the side `side` (1 or −1).
+    pub(crate) fn new(surface: &'s Surface, other: Other<'s>, side: f64) -> Gap<'s> {
+        Gap {
+            surface,
+            other,
+            side,
+            near: None,
+        }
+    }
+
+    /// The distance d of the point `p` from the other surface, its gradient, a unit vector, and its second derivative
+    /// D²d there; empty where the distance has none: on the axis or the middle circle of a surface with a signed
+    /// distance, and for a surface without one where `p` has no foot in its range or the surface is not regular at
+    /// the foot.
+    ///
+    /// For a surface without a signed distance: with the foot q and its unit normal n, d = (p − q) · n and ∇d = n; D²d
+    /// has the principal directions e₁, e₂ of the surface at q as eigenvectors with the eigenvalues −kᵢ / (1 − d · kᵢ)
+    /// (kᵢ the principal curvatures for n: those of the surface offset by d through p), and n with 0. The foot is
+    /// sought by Newton from `start`, the foot of a point beside `p` ([`Surface::foot`]), or from the nearest point of
+    /// the range where none is given, and comes back with the distance.
+    ///
+    /// # Cost
+    /// A signed distance and its second derivative in closed form; or a foot, a few evaluations of the second
+    /// derivatives of the other surface, and its principal curvatures there; without a start a projection onto the
+    /// other surface before.
+    fn distance(&self, p: Vec3, start: Option<Vec2>) -> Option<(f64, Vec3, Mat3, Option<Vec2>)> {
+        match self.other {
+            Other::Distance(level) => {
+                let (distance, gradient) = level.signed_distance(p);
+                Some((distance, gradient, level.second_derivative(p)?, None))
+            }
+            Other::Foot(surface, range) => {
+                let q = Self::foot_on(surface, range, p, start)?;
+                let at = surface.derivatives(q.x, q.y, 2);
+                let normal = at.normal()?;
+                let distance = (p - at.at(0, 0)).dot(normal);
+                let principal = at.fundamental_forms()?.principal();
+                let (su, sv) = (at.at(1, 0), at.at(0, 1));
+                let mut rows = [Vec3::ZERO; 3];
+                for (k, d) in [(principal.k1, principal.d1), (principal.k2, principal.d2)] {
+                    // Beyond the centre of curvature the foot is no nearest point, and the distance not smooth.
+                    let room = 1.0 - distance * k;
+                    if sign(room) != Ordering::Greater {
+                        return None;
+                    }
+                    let e = su * d.x + sv * d.y;
+                    let value = -k / room;
+                    for (row, x) in rows.iter_mut().zip([e.x, e.y, e.z]) {
+                        *row = *row + e * (value * x);
+                    }
+                }
+                Some((distance, normal, Mat3::from_rows(rows[0], rows[1], rows[2]), Some(q)))
+            }
+        }
+    }
+
+    /// The foot of `p` on `surface` within `range`, by Newton from `start` or, without one, from the nearest point of
+    /// the range; empty where the foot lies beyond the range or Newton does not find it.
+    fn foot_on(surface: &Surface, range: Box2, p: Vec3, start: Option<Vec2>) -> Option<Vec2> {
+        let start = start.unwrap_or_else(|| surface_distance::project(surface, p, range).0);
+        surface.foot(p, start, range, PROJECTION_TARGET).ok()
     }
 
     /// The gap that is convex across at `uv`, with the parameter across: of both sides and both parameters the one
     /// along which σ · ∂ₓₓ g is largest in the measure of space (over |S_x|², a curvature in 1/mm), where it is
-    /// positive; empty where the second derivatives of the distance do not exist there or none is positive.
+    /// positive; empty where the second derivatives of the distance do not exist there or none is positive. `foot` is
+    /// a point of the other surface near the foot of the point at `uv`, where the gap is measured at one and such a
+    /// point is known; without it the nearest point of the range is sought.
     ///
     /// # Cost
-    /// One evaluation of the second derivatives of P and of the distance.
-    pub(crate) fn across(surface: &'s Surface, level: Implicit<'s>, uv: Vec2) -> Option<(Gap<'s>, ParameterAxis)> {
-        let gap = Gap::new(surface, level, 1.0);
-        let jet = gap.jet(uv)?;
+    /// One evaluation of the second derivatives of P and of the distance ([`Gap::distance`]).
+    pub(crate) fn across(
+        surface: &'s Surface,
+        other: Other<'s>,
+        uv: Vec2,
+        foot: Option<Vec2>,
+    ) -> Option<(Gap<'s>, ParameterAxis)> {
+        let gap = Gap::new(surface, other, 1.0);
+        let jet = gap.jet(uv, foot)?;
         let d = surface.derivatives(uv.x, uv.y, 1);
         let curvature = |axis: ParameterAxis| {
             let (second, speed) = match axis {
@@ -201,22 +296,27 @@ impl<'s> Gap<'s> {
             Ordering::Less => -1.0,
             Ordering::Equal => return None,
         };
-        Some((Gap::new(surface, level, side), axis))
+        Some((
+            Gap {
+                side,
+                near: jet.foot,
+                ..gap
+            },
+            axis,
+        ))
     }
 
     /// g at `uv` with its derivatives up to the second order; empty where the distance has no second derivative there
-    /// (on the axis of the other surface, on its middle circle).
+    /// (on the axis of the other surface, on its middle circle, without a foot in its range). `foot` is the foot on
+    /// the other surface of a point beside, where the gap is measured at one.
     ///
     /// # Cost
-    /// One evaluation of P to the second order, a signed distance and its second derivative.
-    fn jet(&self, uv: Vec2) -> Option<GapJet> {
+    /// One evaluation of P to the second order, a distance and its second derivative ([`Gap::distance`]).
+    fn jet(&self, uv: Vec2, foot: Option<Vec2>) -> Option<GapJet> {
         let d = self.surface.derivatives(uv.x, uv.y, 2);
-        let (distance, gradient) = self.level.signed_distance(d.at(0, 0));
-        let hessian = self.level.second_derivative(d.at(0, 0))?;
+        let (distance, gradient, hessian, foot) = self.distance(d.at(0, 0), foot)?;
         let (su, sv) = (d.at(1, 0), d.at(0, 1));
-        let second = |a: pm_numerics::Vec3, b: pm_numerics::Vec3, ab: pm_numerics::Vec3| {
-            self.side * (a.dot(hessian * b) + gradient.dot(ab))
-        };
+        let second = |a: Vec3, b: Vec3, ab: Vec3| self.side * (a.dot(hessian * b) + gradient.dot(ab));
         Some(GapJet {
             value: self.side * distance,
             first: Vec2::new(gradient.dot(su), gradient.dot(sv)) * self.side,
@@ -225,16 +325,25 @@ impl<'s> Gap<'s> {
                 second(su, sv, d.at(1, 1)),
                 second(sv, sv, d.at(0, 2)),
             ],
+            foot,
         })
     }
 
     /// The point of the crest on the line across at `s`, from the start `t` across, within `limits` of the parameter
     /// across: Newton on ∂ₜ g = 0 along t. Empty where g is not convex across on the way, the steps leave the limits,
-    /// or they do not settle within [`CREST_NEWTON_STEPS`].
+    /// or they do not settle within [`CREST_NEWTON_STEPS`]. `foot` is the foot on the other surface of a point of the
+    /// crest beside, where the gap is measured at one.
     ///
     /// # Cost
     /// One jet of the gap per step.
-    fn valley(&self, across: ParameterAxis, s: f64, mut t: f64, limits: (f64, f64)) -> Option<Valley> {
+    fn valley(
+        &self,
+        across: ParameterAxis,
+        s: f64,
+        mut t: f64,
+        limits: (f64, f64),
+        mut foot: Option<Vec2>,
+    ) -> Option<Valley> {
         let along = across.other();
         let outside = |t: f64| {
             compare_exact(t, limits.0, "a place across against the lower limit of its range") == Ordering::Less
@@ -249,7 +358,8 @@ impl<'s> Gap<'s> {
             let uv = Vec2::ZERO
                 .with_component(across.index(), t)
                 .with_component(along.index(), s);
-            let jet = self.jet(uv)?;
+            let jet = self.jet(uv, foot)?;
+            foot = jet.foot;
             let (g_t, g_s) = (jet.first.component(across.index()), jet.first.component(along.index()));
             let (g_tt, g_ss) = match across {
                 ParameterAxis::U => (jet.second[0], jet.second[2]),
@@ -275,6 +385,7 @@ impl<'s> Gap<'s> {
                     bend: g_ss - g_st * g_st / g_tt,
                     across: g_tt,
                     turn: -g_st / g_tt,
+                    foot,
                 });
             }
             t += step;
@@ -285,38 +396,425 @@ impl<'s> Gap<'s> {
         None
     }
 
-    /// g over `ribbon` with its derivatives along s up to the order I − 1 and across up to J − 1, in the coordinates of
-    /// the ribbon: the distance of the other surface in the arithmetic of jets of jets of ranges
-    /// ([`Implicit::signed_distance_of`]), from the derivatives of P that `given` names, ∂ₛⁱ ∂ₜʲ S̃ per coordinate as a
-    /// range, or nothing where the ribbon has no such derivative; the derivative ∂ₛⁱ ∂ₜʲ g is then valid where every
-    /// derivative of P up to (i, j) was given.
+    /// What is proven of the gap over `ribbon`, a ribbon of P; empty where nothing is: the other surface has no signed
+    /// distance and no ribbon matched to this one ([`Matched::of`]), or the points of P on the middle line do not
+    /// surely lie over the matched ribbon. `foot` is the foot on the other surface of a point of P near the centre of
+    /// the ribbon, where the gap is measured at one.
     ///
     /// # Cost
-    /// One distance on jets of jets, I · J numbers each: a product of two of them costs about I · (I + 1) · J ·
-    /// (J + 1) / 4 products of ranges. No allocation.
-    fn jets<const I: usize, const J: usize>(
-        &self,
-        given: impl Fn(usize, usize) -> Option<[Range; 3]>,
-    ) -> Jet<Jet<Range, J>, I> {
-        let zero = [Range::point(0.0); 3];
-        let sets: [[[Range; 3]; J]; I] = std::array::from_fn(|i| std::array::from_fn(|j| given(i, j).unwrap_or(zero)));
-        let point: [Jet<Jet<Range, J>, I>; 3] = std::array::from_fn(|c| {
-            Jet::new(std::array::from_fn(|i| {
-                Jet::new(std::array::from_fn(|j| sets[i][j][c]))
-            }))
-        });
-        self.level.signed_distance_of(point).scaled(self.side)
+    /// Some fifteen derivatives of the ribbon and three distances on jets of jets of ranges; where the other surface
+    /// has no signed distance a foot, a ribbon of it, as many of its derivatives and three gaps of the two ribbons on
+    /// jets of jets of ranges.
+    fn enclosure(&self, ribbon: &Ribbon, foot: Option<Vec2>) -> Option<Enclosure> {
+        let (middle, whole) = (Range::point(0.0), Range::new(-1.0, 1.0));
+        match self.other {
+            Other::Distance(level) => {
+                let order = ribbon.order();
+                let jets = |centre: bool, across: Range| {
+                    move |i: usize, j: usize| match centre {
+                        true => (i + j < order).then(|| ribbon.at_centre(i, j)),
+                        false => (i + j <= order).then(|| ribbon.over(i, j, across)),
+                    }
+                };
+                Some(Enclosure {
+                    certificate: Certificate {
+                        centre: distance_jets(level, self.side, jets(true, middle)),
+                        line: distance_jets(level, self.side, jets(false, middle)),
+                        whole: distance_jets(level, self.side, jets(false, whole)),
+                        order,
+                    },
+                    missed: Missed::NOTHING,
+                    matched: None,
+                })
+            }
+            Other::Foot(surface, range) => {
+                let matched = Matched::of(surface, range, ribbon, foot)?;
+                let missed = matched.missed();
+                // The point of the other surface straight below a point of the middle line lies on the matched ribbon.
+                if compare_exact(
+                    missed.beside_line(),
+                    matched.reach,
+                    "a certified bound of the distance of matched points in the tangent plane against the reach of \
+                     the matched ribbon about them: the bound is the decision",
+                ) == Ordering::Greater
+                {
+                    return None;
+                }
+                Some(Enclosure {
+                    certificate: Certificate {
+                        centre: matched.jets(self.side, None),
+                        line: matched.jets(self.side, Some(middle)),
+                        whole: matched.jets(self.side, Some(whole)),
+                        order: matched.order(),
+                    },
+                    missed,
+                    matched: Some(matched),
+                })
+            }
+        }
     }
+
+    /// The largest |∂ₛₛₜ| over `ribbon` of the function of the certificate of `enclosure`; empty where the certificate
+    /// is of an order below three, which holds no third derivative.
+    ///
+    /// # Cost
+    /// Six derivatives of the ribbon and a distance on jets of jets of ranges, or as many of both ribbons and a gap
+    /// of them.
+    fn bent(&self, ribbon: &Ribbon, enclosure: &Enclosure) -> Option<f64> {
+        if enclosure.certificate.order < BENT_ORDER {
+            return None;
+        }
+        let whole = Range::new(-1.0, 1.0);
+        let jets: Jet<Jet<Range, 2>, 3> = match (self.other, &enclosure.matched) {
+            (Other::Distance(level), _) => distance_jets(level, self.side, |i, j| Some(ribbon.over(i, j, whole))),
+            (Other::Foot(..), Some(matched)) => matched.jets(self.side, Some(whole)),
+            (Other::Foot(..), None) => return None,
+        };
+        Some(jets.derivative(2).derivative(1).largest_magnitude())
+    }
+}
+
+/// The least order of a certificate that holds the third derivatives of the gap, which the curvature of the least
+/// gap along a crest is proven with. Mathematics.
+const BENT_ORDER: usize = 3;
+
+/// The table of the derivatives ∂ₛⁱ ∂ₜʲ of a point over a ribbon as jets along s of jets across t, per coordinate; a
+/// derivative that `given` does not name counts as zero, and what is computed from the table is then valid up to the
+/// orders below it only.
+fn lifted<const I: usize, const J: usize>(
+    given: impl Fn(usize, usize) -> Option<[Range; 3]>,
+) -> Jet3<Jet<Range, J>, I> {
+    let zero = [Range::point(0.0); 3];
+    let sets: [[[Range; 3]; J]; I] = std::array::from_fn(|i| std::array::from_fn(|j| given(i, j).unwrap_or(zero)));
+    Jet3::new(std::array::from_fn(|c| {
+        Jet::new(std::array::from_fn(|i| {
+            Jet::new(std::array::from_fn(|j| sets[i][j][c]))
+        }))
+    }))
+}
+
+/// g = σ · d ∘ S̃ over a ribbon of P with its derivatives along s up to the order I − 1 and across up to J − 1, in the
+/// coordinates of the ribbon, for the signed distance d of `level` and the side σ = `side`: the distance in the
+/// arithmetic of jets of jets of ranges ([`Implicit::signed_distance_of`]), from the derivatives of P that `given`
+/// names, ∂ₛⁱ ∂ₜʲ S̃ per coordinate as a range, or nothing where the ribbon has no such derivative; the derivative
+/// ∂ₛⁱ ∂ₜʲ g is then valid where every derivative of P up to (i, j) was given.
+///
+/// # Cost
+/// One distance on jets of jets, I · J numbers each: a product of two of them costs about I · (I + 1) · J · (J + 1) / 4
+/// products of ranges. No allocation.
+fn distance_jets<const I: usize, const J: usize>(
+    level: Implicit<'_>,
+    side: f64,
+    given: impl Fn(usize, usize) -> Option<[Range; 3]>,
+) -> Jet<Jet<Range, J>, I> {
+    let point: Jet3<Jet<Range, J>, I> = lifted(given);
+    level
+        .signed_distance_of(std::array::from_fn(|c| point.coordinate(c)))
+        .scaled(side)
+}
+
+/// The part of the half length of the ribbon expanded on the other surface that the ribbon on P is matched to:
+/// fifteen sixteenths, so that ribbon runs on by a fifteenth of the half length beyond both ends. The point of the
+/// other surface straight below a point of P lies beside the point matched to it by their tangential distance, of the
+/// second order in the length of the ribbon, and must lie on the matched ribbon for the gap to be measured to it: a
+/// sixteenth holds that for a ribbon short enough to be decided, and widens the enclosures over the matched ribbon by
+/// as much only. A choice.
+const MATCH_INSIDE: f64 = 15.0 / 16.0;
+
+/// The factor of K |T|² in the bound of what the gap along the normal at a matched point misses of the distance: 4,
+/// from the proof ([`Enclosure`]). Mathematics.
+const MATCH_ERROR: f64 = 4.0;
+
+/// The ribbon on the other surface B that belongs to a ribbon on P, where B has no signed distance, see the module.
+///
+/// Invariant: `other` is the expansion of B about the foot of the centre of the ribbon on P, along the image of its
+/// vector along under the derivative of the foot map there and across the image of its vector across: the point
+/// matched to S̃_P(s, t) is S̃_B(s, t). It is the part within [`MATCH_INSIDE`] of a ribbon longer by that, over which
+/// its bounds hold. `apart` is the expansion of S̃_P − S̃_B. `curvature` is K, a bound of
+/// 2 |(q′ − q) · n| / |q′ − q|² for any two points q, q′ of the longer ribbon and the unit normal n of B at any point of
+/// it (of the curvature of B over it); K times its diameter in space is at most 1, and K times the distance of two
+/// matched points at most 1 / [`MATCH_ERROR`]. `reach` is a distance in the tangent plane at a point matched to the middle line
+/// of the ribbon on P within which the longer ribbon lies over every point of that plane. Established by
+/// [`Matched::of`].
+#[derive(Clone, Copy)]
+struct Matched {
+    other: Ribbon,
+    apart: Ribbon,
+    /// 1 where the normal of the ribbon, ∂ₛ S̃_B × ∂ₜ S̃_B, points as the normal of B, S_u × S_v, and −1 where against it:
+    /// the sign of the determinant of the vectors of the ribbon in the parameter plane of B.
+    sense: f64,
+    curvature: f64,
+    reach: f64,
+}
+
+impl Matched {
+    /// The ribbon of `surface` matched to `ribbon`, a ribbon of P; empty where the centre of the ribbon has no foot
+    /// within `range` (sought from `foot`, or from the nearest point of the range), the foot does not move smoothly
+    /// with it, the matched ribbon leaves the domain of the surface or has no bounds of its derivatives, or the
+    /// surface bends by more than the reciprocal of the diameter of the ribbon over it, or of four times the distance
+    /// of matched points.
+    ///
+    /// # Cost
+    /// A foot, a ribbon of the surface and some two hundred operations on ranges for the bound of its curvature and
+    /// the difference of the ribbons.
+    fn of(surface: &Surface, range: Box2, ribbon: &Ribbon, foot: Option<Vec2>) -> Option<Matched> {
+        let middle = |r: [Range; 3]| Vec3::new(r[0].middle(), r[1].middle(), r[2].middle());
+        let p = middle(ribbon.at_centre(0, 0));
+        let foot = Gap::foot_on(surface, range, p, foot)?;
+        let at = surface.derivatives(foot.x, foot.y, 2);
+        let along = at.foot_rate(p, middle(ribbon.at_centre(1, 0)))? * (1.0 / MATCH_INSIDE);
+        let across = at.foot_rate(p, middle(ribbon.at_centre(0, 1)))?;
+        let sense = match compare_exact(
+            along.x * across.y - along.y * across.x,
+            0.0,
+            "the determinant of the vectors of a ribbon as computed: its sign is the sense of the ribbon, and only \
+             a ribbon without area has none",
+        ) {
+            Ordering::Greater => 1.0,
+            Ordering::Less => -1.0,
+            Ordering::Equal => return None,
+        };
+        let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
+        let region = Box2::new(foot - reach, foot + reach);
+        let domain = surface.domain(region).range;
+        if !(domain.contains(region.min) && domain.contains(region.max)) {
+            return None;
+        }
+        let longer = Ribbon::of(surface, foot, along, across)?;
+        // The forms of the surface over the ribbon with each entry as a range over every pair of its points: the
+        // first, S_i(ξ) · S_j(ξ′), and the second against the normal at a third, S_ij(ξ) · n(ξ″).
+        let whole = Range::new(-1.0, 1.0);
+        let dot = |a: [Range; 3], b: [Range; 3]| a[0].times(b[0]).plus(a[1].times(b[1])).plus(a[2].times(b[2]));
+        let (s, t) = (longer.over(1, 0, whole), longer.over(0, 1, whole));
+        let (e, f, g) = (dot(s, s), dot(s, t), dot(t, t));
+        let normal = cross_of_ranges(s, t);
+        let length = dot(normal, normal).root();
+        let area = e.times(g).minus(f.times(f));
+        if sign(length.lo()) != Ordering::Greater || sign(area.lo()) != Ordering::Greater {
+            return None;
+        }
+        let second = |i: usize, j: usize| dot(longer.over(i, j, whole), normal).over(length);
+        let (l, m, n) = (second(2, 0), second(1, 1), second(0, 2));
+        // The largest magnitude of a principal curvature of any such pair of forms, |H| + √(H² − K).
+        let mean = e
+            .times(n)
+            .minus(f.times(m).scaled(2.0))
+            .plus(g.times(l))
+            .over(area.scaled(2.0));
+        let gauss = l.times(n).minus(m.times(m)).over(area);
+        let curvature = Range::point(mean.largest_magnitude())
+            .plus(mean.times(mean).minus(gauss).root())
+            .hi();
+        let diameter = e.root().plus(g.root()).scaled(2.0).hi();
+        if compare_exact(
+            Range::point(curvature).times(Range::point(diameter)).hi(),
+            1.0,
+            "a certified bound of the curvature of a ribbon times its diameter against one, below which the surface \
+             over it is a graph over each of its tangent planes: the bound is the decision",
+        ) == Ordering::Greater
+        {
+            return None;
+        }
+        // Two points of the ribbon lie apart by at least √λ times the distance of their coordinates, λ the least
+        // eigenvalue of the first form, at least its determinant over its trace; a point matched to the middle line
+        // lies 1 − MATCH_INSIDE from the ends of the longer ribbon; and of a distance in space at least 1 / √2 lies in
+        // the tangent plane, the surface being a graph over it.
+        let least = Range::point(area.lo()).over(Range::point(e.hi()).plus(Range::point(g.hi())));
+        let reach = least
+            .root()
+            .scaled((1.0 - MATCH_INSIDE) * std::f64::consts::FRAC_1_SQRT_2)
+            .lo();
+        let other = longer.shortened(MATCH_INSIDE);
+        let apart = ribbon.minus(&other);
+        let distance = apart.over(0, 0, whole);
+        if compare_exact(
+            Range::point(curvature)
+                .scaled(MATCH_ERROR)
+                .times(dot(distance, distance).root())
+                .hi(),
+            1.0,
+            "a certified bound of the curvature of a ribbon times four times the distance of matched points against \
+             one, below which the bound of the distance holds: the bound is the decision",
+        ) == Ordering::Greater
+        {
+            return None;
+        }
+        Some(Matched {
+            other,
+            apart,
+            sense,
+            curvature,
+            reach,
+        })
+    }
+
+    /// The order of the certificates of the gap from these ribbons: that of the difference of the ribbons, and one
+    /// less than that of the ribbon of the other surface, whose normal takes a derivative.
+    fn order(&self) -> usize {
+        self.apart.order().min(self.other.order() - 1)
+    }
+
+    /// σ · g̃ over the ribbons with its derivatives along s up to the order I − 1 and across up to J − 1, in their
+    /// common coordinates: with D = S̃_P − S̃_B the difference of matched points, from its own expansion, and
+    /// N = ± ∂ₛ S̃_B × ∂ₜ S̃_B the normal of the other surface at the matched point, g̃ = D · N / |N| the part of D along the
+    /// normal, in the arithmetic of jets of jets of ranges; at the centre of the ribbons (`across` empty), or over
+    /// the range `across` of t. A derivative ∂ₛⁱ ∂ₜʲ is valid for i + j below [`Matched::order`] at the centre, and up to
+    /// it over a range.
+    ///
+    /// # Cost
+    /// Some seventeen products of jets of jets, I · J numbers each: a product costs about I · (I + 1) · J · (J + 1) / 4
+    /// products of ranges. No allocation.
+    fn jets<const I: usize, const J: usize>(&self, side: f64, across: Option<Range>) -> Jet<Jet<Range, J>, I> {
+        let of = |ribbon: &Ribbon, i: usize, j: usize| match across {
+            None => (i + j < ribbon.order()).then(|| ribbon.at_centre(i, j)),
+            Some(across) => (i + j <= ribbon.order()).then(|| ribbon.over(i, j, across)),
+        };
+        let apart: Jet3<Jet<Range, J>, I> = lifted(|i, j| of(&self.apart, i, j));
+        let along: Jet3<Jet<Range, J>, I> = lifted(|i, j| of(&self.other, i + 1, j));
+        let across: Jet3<Jet<Range, J>, I> = lifted(|i, j| of(&self.other, i, j + 1));
+        let normal = along.cross(across);
+        apart
+            .dot(normal)
+            .over(normal.dot(normal).root())
+            .scaled(side * self.sense)
+    }
+
+    /// What the part of D along the normal misses of the gap over the ribbons ([`Missed`]): with F = D × N / |N|,
+    /// whose length is that of T, the part of the difference D of matched points in the tangent plane at the matched
+    /// point, bounds of |∂ₛₛ F|, |∂ₛₜ F| and |∂ₜₜ F| over the ribbons, from F in the arithmetic of jets of jets of ranges.
+    ///
+    /// # Cost
+    /// Some twenty products of jets of jets of nine numbers each, about 36 products of ranges per product. No
+    /// allocation.
+    fn missed(&self) -> Missed {
+        let whole = Range::new(-1.0, 1.0);
+        let of = |ribbon: &Ribbon, i: usize, j: usize| (i + j <= ribbon.order()).then(|| ribbon.over(i, j, whole));
+        let apart: Jet3<Jet<Range, 3>, 3> = lifted(|i, j| of(&self.apart, i, j));
+        let along: Jet3<Jet<Range, 3>, 3> = lifted(|i, j| of(&self.other, i + 1, j));
+        let across: Jet3<Jet<Range, 3>, 3> = lifted(|i, j| of(&self.other, i, j + 1));
+        let normal = along.cross(across);
+        let length = normal.dot(normal).root();
+        let beside = apart.cross(normal);
+        // The length of the vector of the derivative (i, j) of F over the ribbons, at most.
+        let second = |i: usize, j: usize| {
+            let square = (0..3).fold(Range::point(0.0), |sum, c| {
+                let d = beside.coordinate(c).over(length).derivative(i).derivative(j);
+                let magnitude = Range::point(d.largest_magnitude());
+                sum.plus(magnitude.times(magnitude))
+            });
+            square.root().hi()
+        };
+        Missed {
+            curvature: self.curvature,
+            bends: [second(2, 0), second(1, 1), second(0, 2)],
+        }
+    }
+}
+
+/// How far the gap lies at most from the function g̃ a certificate holds, over its ribbon ([`Enclosure`]).
+///
+/// With K = `curvature` the bound of the curvature of the other surface over the matched ribbon and T the part of the
+/// difference of matched points in the tangent plane there, the gap lies within [`MATCH_ERROR`] · K |T|² of g̃. T and
+/// its first derivatives vanish at the centre of the ribbons, where the point of the other surface is the foot and
+/// its ribbon the image of the derivative of the foot map, so with `bends` = (A, B, C) bounds of the lengths of its
+/// second derivatives ∂ₛₛ, ∂ₛₜ, ∂ₜₜ over the ribbons, |T(s, t)| ≤ (A s² + 2B |s t| + C t²) / 2, and the gap lies within
+/// K (A s² + 2B |s t| + C t²)² of g̃ at (s, t). Nothing for a surface with a signed distance, whose g̃ is the gap.
+#[derive(Clone, Copy, Debug)]
+struct Missed {
+    curvature: f64,
+    bends: [f64; 3],
+}
+
+impl Missed {
+    /// Nothing missed: the function is the gap.
+    const NOTHING: Missed = Missed {
+        curvature: 0.0,
+        bends: [0.0; 3],
+    };
+
+    /// A bound of |T| on the middle line of the ribbon: A / 2.
+    fn beside_line(&self) -> f64 {
+        Range::point(self.bends[0]).scaled(0.5).hi()
+    }
+
+    /// K (a + b)², rounded up: what is missed where the form A s² + 2B |s t| + C t² is at most a + b.
+    fn of_form(&self, form: Range) -> f64 {
+        Range::point(self.curvature).times(form.times(form)).hi()
+    }
+
+    /// What is missed at most on the middle line: K A².
+    fn on_line(&self) -> f64 {
+        self.of_form(Range::point(self.bends[0]))
+    }
+
+    /// What is missed at most over the whole ribbon: K (A + 2B + C)².
+    fn over_whole(&self) -> f64 {
+        let [a, b, c] = self.bends.map(Range::point);
+        self.of_form(a.plus(b.scaled(2.0)).plus(c))
+    }
+
+    /// What is missed at most of the least value across, where g̃ has its least on every line across within `reach` of
+    /// the middle line and is convex across with ∂ₜₜ g̃ ≥ `convexity` > 0 over the ribbon: the gap is nowhere on such a
+    /// line below that least value less this. Empty where the bound does not hold the gap up: the convexity does not
+    /// exceed what the bound itself bends by.
+    ///
+    /// Why: at |t| = `reach` + x the function lies at least `convexity` · x² / 2 above its least value, and what is
+    /// missed there is at most K (a₀ + a₁ x)² with a₀ = A + 2B · reach + C · reach² and a₁ = 2B + 2C; the least of
+    /// convexity · x² / 2 − K (a₀ + a₁ x)² over x ≥ 0 is −K a₀² · convexity / (convexity − 2K a₁²).
+    fn below_least(&self, reach: f64, convexity: f64) -> Option<f64> {
+        let [a, b, c] = self.bends.map(Range::point);
+        let reach = Range::point(reach);
+        let inner = a.plus(b.scaled(2.0).times(reach)).plus(c.times(reach).times(reach));
+        let outer = b.plus(c).scaled(2.0);
+        let convexity = Range::point(convexity);
+        let rest = convexity.minus(Range::point(self.curvature).scaled(2.0).times(outer).times(outer));
+        (sign(rest.lo()) == Ordering::Greater).then(|| {
+            Range::point(self.curvature)
+                .times(inner)
+                .times(inner)
+                .times(convexity)
+                .over(rest)
+                .hi()
+        })
+    }
+}
+
+/// What is proven of the gap over a ribbon: the certificate of a function g̃, and how far the gap lies from it at most
+/// ([`Missed`]).
+///
+/// For a surface with a signed distance g̃ is the gap itself. For a surface B without one it is the part of the
+/// difference D of a point p of P and the point q of B matched to it along the normal n of B at q, and the gap lies
+/// within 4K |T|² of it, T the part of D in the tangent plane at q and K the bound of the curvature of B over the
+/// matched ribbon ([`Matched`]). Why: over the tangent plane at q, any other point q′ of the ribbon lies at the height
+/// a = (q′ − q) · n with |a| ≤ K |q′ − q|² / 2, which with K times the diameter at most 1 is at most K β² for its distance β
+/// from q in the plane. With h = D · n: the point of B straight below p has a height of at most K |T|², so p lies on
+/// the side of B that h less that height names, at most |h| + K |T|² from it. And for every point q′ of the ribbon
+/// |p − q′|² ≥ (h − a)² + (β − |T|)² ≥ h² − 2 |h| K β² + (β − |T|)², least at β = |T| / (1 − 2K |h|), where it is
+/// h² − 2K |h| |T|² / (1 − 2K |h|): with K |h| at most a quarter no point of the ribbon is nearer to p than |h| − 4K |T|². So
+/// the signed distance of p from the ribbon lies within 4K |T|² of h. T grows with the square of the distance from
+/// the centre, the points being matched to the first order: the bound is of the fourth order in the size of the
+/// ribbon, as the remainder of the certificate is.
+///
+/// What the certificate proves of the derivatives of g̃ (that its least value along the crest rises or falls, or how
+/// it bends) is taken for the gap, which runs within what is missed of g̃: where one crosses a level, the other does
+/// within that of it.
+#[derive(Clone, Copy)]
+struct Enclosure {
+    certificate: Certificate,
+    missed: Missed,
+    /// The ribbon of the other surface the certificate rests on, where it has no signed distance.
+    matched: Option<Matched>,
 }
 
 /// The derivatives of the gap along s kept by a certificate: up to the fourth, the order of the remainder of a cubic.
 const ALONG: usize = 5;
 
-/// What is proven of the gap g over a ribbon, in the coordinates of the ribbon (s and t in [−1, 1]): its Taylor
-/// polynomial along the middle line about the centre with the remainder of Lagrange, for g and for its derivative
-/// across, and enclosures of its second derivatives over the whole ribbon.
+/// What is proven of a function g over a ribbon, the gap or a bound of it ([`Enclosure`]), in the coordinates of the
+/// ribbon (s and t in [−1, 1]): its Taylor polynomial along the middle line about the centre with the remainder of
+/// Lagrange, for g and for its derivative across, and enclosures of its second derivatives over the whole ribbon.
 ///
-/// With n the order of the ribbon: `centre` holds ∂ₛⁱ ∂ₜʲ g at the centre for i + j < n, `line` enclosures of them over
+/// With n the order of the certificate, that of the ribbon where the gap is a signed distance (4, or 3 where a third
+/// derivative of P jumps over it) and at least 2 ([`Matched::order`]): `centre` holds ∂ₛⁱ ∂ₜʲ g at the centre for i + j < n, `line` enclosures of them over
 /// the middle line for i + j ≤ n, and `whole` enclosures over the whole ribbon for i ≤ 1, j ≤ 3, as far as n reaches. A
 /// function F = ∂ₛⁱ ∂ₜʲ g along the middle line is its Taylor polynomial of the degree n − 1 − i − j, from the
 /// derivatives at the centre, plus ∂ₛⁿ⁻ʲ ∂ₜʲ g at some place of the line times sᵏ / k! for k = n − i − j
@@ -334,6 +832,7 @@ const ALONG: usize = 5;
 /// with it. The remainder is a bound of the fourth derivative of g by intervals, which does not see that g is flat
 /// along a touch: it is of the size of the remainder of the ribbon itself, a few times that, and falls with the fourth
 /// power of the length of the part.
+#[derive(Clone, Copy)]
 struct Certificate {
     centre: Jet<Jet<Range, 3>, ALONG>,
     line: Jet<Jet<Range, 3>, ALONG>,
@@ -342,21 +841,6 @@ struct Certificate {
 }
 
 impl Certificate {
-    /// The certificate of `gap` over `ribbon`.
-    ///
-    /// # Cost
-    /// Some fifteen derivatives of the ribbon and three distances on jets of jets of ranges.
-    fn new(gap: &Gap<'_>, ribbon: &Ribbon) -> Certificate {
-        let order = ribbon.order();
-        let middle = Range::point(0.0);
-        Certificate {
-            centre: gap.jets(|i, j| (i + j < order).then(|| ribbon.at_centre(i, j))),
-            line: gap.jets(|i, j| (i + j <= order).then(|| ribbon.over(i, j, middle))),
-            whole: gap.jets(|i, j| (i + j <= order).then(|| ribbon.over(i, j, Range::new(-1.0, 1.0)))),
-            order,
-        }
-    }
-
     /// A range that holds ∂ₛⁱ ∂ₜʲ g on the whole middle line of the ribbon, see the type.
     ///
     /// # Preconditions
@@ -372,7 +856,9 @@ impl Certificate {
         // [0, 1] for an even k and in [−1, 1] for an odd one.
         let last = self.line.derivative(self.order - j).derivative(j);
         let factorial = (1..=terms).fold(1.0, |f, k| f * k as f64);
-        let power = if terms.is_multiple_of(2) {
+        let power = if terms == 0 {
+            Range::point(1.0)
+        } else if terms.is_multiple_of(2) {
             Range::new(0.0, 1.0)
         } else {
             Range::new(-1.0, 1.0)
@@ -383,18 +869,28 @@ impl Certificate {
     /// A range that holds ∂ₛⁱ ∂ₜʲ g over the whole ribbon, by intervals alone.
     ///
     /// # Preconditions
-    /// i ≤ 1, j ≤ 3 and i + j ≤ the order of the ribbon.
+    /// i ≤ 1, j ≤ 3 and i + j ≤ the order of the certificate.
     fn over(&self, i: usize, j: usize) -> Range {
+        assert!(
+            i + j <= self.order,
+            "a certificate of the order {} holds no derivative ({i}, {j})",
+            self.order
+        );
         self.whole.derivative(i).derivative(j)
     }
 
     /// A range that holds ∂ₛⁱ ∂ₜʲ g over the whole ribbon: that on the middle line plus ∂ₛⁱ ∂ₜʲ⁺¹ g somewhere in the
-    /// ribbon times t in [−1, 1].
+    /// ribbon times t in [−1, 1]; for i + j the order of the certificate, which holds no derivative above, the
+    /// enclosure by intervals alone.
     ///
     /// # Preconditions
-    /// i ≤ 1, j ≤ 2 and i + j < the order of the ribbon.
+    /// i ≤ 1, j ≤ 2 and i + j ≤ the order of the certificate.
     fn across(&self, i: usize, j: usize) -> Range {
-        self.along(i, j).plus(self.over(i, j + 1).times(Range::new(-1.0, 1.0)))
+        if i + j < self.order {
+            self.along(i, j).plus(self.over(i, j + 1).times(Range::new(-1.0, 1.0)))
+        } else {
+            self.over(i, j)
+        }
     }
 
     /// What the certificate proves of g across the ribbon.
@@ -419,6 +915,9 @@ impl Certificate {
     /// The sign of m″, ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g at the crest, where it is proven, `Equal` where it is not: the
     /// derivatives on the middle line, each widened by the reach of the crest times its derivative across over the
     /// ribbon; `bent` is the largest |∂ₛₛₜ g| over the ribbon.
+    ///
+    /// # Preconditions
+    /// The order of the certificate is at least [`BENT_ORDER`].
     fn curvature(&self, proof: &Proof, bent: f64) -> Ordering {
         let (Some(reach), Some(convexity)) = (proof.reach(), proof.convexity()) else {
             return Ordering::Equal;
@@ -476,6 +975,21 @@ impl Proof {
             .then_some(reach)
     }
 
+    /// A lower bound of g over the whole ribbon, whether or not it holds a crest: on every line across,
+    /// g(s, t) ≥ g(s, 0) − |∂ₜ g(s, 0)| · |t| + Λ t² / 2 with Λ the lower bound of ∂ₜₜ g, so over |t| ≤ 1 at least the least
+    /// of g on the middle line, less the largest |∂ₜ g| there, less |Λ| / 2 where Λ is negative.
+    fn least(&self) -> f64 {
+        let bend = smaller_exact(
+            self.bend.lo(),
+            0.0,
+            "a certified lower bound of a curvature, which lowers the bound of the function only where negative",
+        );
+        Range::point(self.middle.lo())
+            .minus(Range::point(self.tilt))
+            .plus(Range::point(bend).scaled(0.5))
+            .lo()
+    }
+
     /// A lower bound of the least gap m on every line across the ribbon, g(s, 0) − (∂ₜ g)² / 2Λ, where the ribbon holds
     /// the crest ([`Proof::reach`]); empty otherwise.
     fn floor(&self) -> Option<f64> {
@@ -500,6 +1014,8 @@ struct Node {
     across: f64,
     /// m there.
     gap: f64,
+    /// The foot of the point on the other surface, where the gap is measured at one ([`Other::Foot`]).
+    foot: Option<Vec2>,
 }
 
 /// A crest of the gap of two surfaces, followed over a range of the parameter along it, see the module.
@@ -513,6 +1029,10 @@ pub(crate) struct Crest<'s> {
     nodes: Vec<Node>,
     /// The half width of the ribbon about the crest, in the parameter across.
     width: f64,
+    /// How far across from the crest, below and above it in the parameter across, the part reaches that the crest
+    /// explains: at first the part of the ribbon every certificate of the band covers, then with the strips beside
+    /// it over which the gap is proven above the band ([`Crest::spread`]).
+    reach: [f64; 2],
     /// The widest zone of the touch along the crest, in the parameter across.
     zone: f64,
     /// The range of the parameter across within which the crest is sought.
@@ -523,7 +1043,128 @@ pub(crate) struct Crest<'s> {
     periods: [Option<f64>; 2],
     /// Whether the crest comes round once along a periodic direction: its range is then one period.
     closed: bool,
+    /// The part of the other surface under the part of the ribbon the crest explains, where the gap is measured at
+    /// feet on it and the band was decided ([`Crest::decided`]) over feet that run on along one of its parameters.
+    under: Option<Under>,
     tol: f64,
+}
+
+/// The share of the image, on the other surface, of the part of a ribbon a crest explains that counts as lying under
+/// it: seven eighths. The image is taken by the derivative of the foot map at the nodes of the crest, to the first
+/// order across; an eighth is left for what the foot map bends across the ribbon. A choice.
+const UNDER_INSIDE: f64 = 7.0 / 8.0;
+
+/// The feet of a crest on the other surface B, as a curve of its parameter plane with the reach across it of the
+/// part of B under the part of the ribbon the crest explains.
+///
+/// Invariant: `nodes` are the feet of the nodes of the crest, at least two, ascending in the parameter `across`
+/// .other() of B. Established by [`Crest::under`].
+struct Under {
+    /// The parameter of B across the feet; the other runs along them.
+    across: ParameterAxis,
+    nodes: Vec<UnderNode>,
+    /// Per parameter of B its period.
+    periods: [Option<f64>; 2],
+}
+
+/// The foot of a node of a crest on the other surface.
+#[derive(Clone, Copy, Debug)]
+struct UnderNode {
+    /// The parameter of B along the feet.
+    s: f64,
+    /// The parameter of B across them.
+    t: f64,
+    /// The slope of the curve of the feet, dt / ds.
+    turn: f64,
+    /// How far across, at this s, the feet of the points of the part the crest explains reach from the curve of the
+    /// feet, below and above it in the parameter across of B, to the first order.
+    reach: [f64; 2],
+}
+
+impl Under {
+    /// True if the rectangle `piece` of the parameter plane of B lies under the part of the ribbon the crest
+    /// explains, at some turn of a periodic direction of B: along within the feet of the crest, and across within
+    /// [`UNDER_INSIDE`] of the least reach of the nodes about it from the curve of the feet over it.
+    ///
+    /// # Cost
+    /// The cubic through the feet at the nodes the rectangle reaches along, per turn; at most nine turns.
+    fn holds(&self, piece: Box2) -> bool {
+        let turns = |period: Option<f64>| match period {
+            Some(p) => vec![-p, 0.0, p],
+            None => vec![0.0],
+        };
+        turns(self.periods[0]).into_iter().any(|du| {
+            turns(self.periods[1]).into_iter().any(|dv| {
+                let shift = Vec2::new(du, dv);
+                self.holds_as_given(Box2::new(piece.min + shift, piece.max + shift))
+            })
+        })
+    }
+
+    /// [`Under::holds`] for the rectangle at the turn of the periodic directions it is given at.
+    fn holds_as_given(&self, piece: Box2) -> bool {
+        let (along, across) = (self.across.other().index(), self.across.index());
+        let (a, b) = (piece.min.component(along), piece.max.component(along));
+        let last = self.nodes.len() - 1;
+        if compare_exact(a, self.nodes[0].s, "a rectangle against the first foot of a crest") == Ordering::Less
+            || compare_exact(b, self.nodes[last].s, "a rectangle against the last foot of a crest") == Ordering::Greater
+        {
+            return false;
+        }
+        // The nodes about [a, b]: from the last one at or before a to the first one at or after b.
+        let before = |x: f64| {
+            self.nodes.partition_point(|n| {
+                compare_exact(n.s, x, "feet of a crest against a parameter along them") != Ordering::Greater
+            })
+        };
+        let first = before(a).clamp(1, last) - 1;
+        let end = self
+            .nodes
+            .partition_point(|n| {
+                compare_exact(n.s, b, "feet of a crest against a parameter along them") == Ordering::Less
+            })
+            .clamp(first + 1, last);
+        let mut hull = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut reach = [f64::INFINITY; 2];
+        for k in first..end {
+            let (from, to) = (self.nodes[k], self.nodes[k + 1]);
+            for (side, least) in reach.iter_mut().enumerate() {
+                *least = smallest_exact(
+                    [*least, from.reach[side], to.reach[side]],
+                    f64::INFINITY,
+                    "reaches of the feet of a crest, the least of which holds for all",
+                );
+            }
+            // The curve over the part of [a, b] between the two nodes: at its ends and its middle.
+            let lo = larger_exact(a, from.s, "the starts of two ranges, the later of which starts both");
+            let hi = smaller_exact(b, to.s, "the ends of two ranges, the earlier of which ends both");
+            for s in [lo, lo + (hi - lo) / 2.0, hi] {
+                let t = hermite((from.s, from.t, from.turn), (to.s, to.t, to.turn), s).0;
+                hull = (
+                    smaller_exact(
+                        hull.0,
+                        t,
+                        "places of the feet of a crest, the least of which bounds them",
+                    ),
+                    larger_exact(
+                        hull.1,
+                        t,
+                        "places of the feet of a crest, the largest of which bounds them",
+                    ),
+                );
+            }
+        }
+        compare_exact(
+            piece.min.component(across),
+            hull.1 - UNDER_INSIDE * reach[0],
+            "the lower side of a rectangle against the side of the part of a surface under a ribbon",
+        ) != Ordering::Less
+            && compare_exact(
+                piece.max.component(across),
+                hull.0 + UNDER_INSIDE * reach[1],
+                "the upper side of a rectangle against the side of the part of a surface under a ribbon",
+            ) != Ordering::Greater
+    }
 }
 
 /// A part of the band of the surfaces along a crest, see [`Crest::band`].
@@ -593,6 +1234,7 @@ impl<'s> Crest<'s> {
             turn: v.turn,
             across: v.across,
             gap: v.gap,
+            foot: v.foot,
         };
         let s0 = start.component(along.index());
         let near = (
@@ -607,7 +1249,7 @@ impl<'s> Crest<'s> {
                 "upper limits of a place across, the nearer of which holds",
             ),
         );
-        let first = gap.valley(across, s0, start.component(across.index()), near)?;
+        let first = gap.valley(across, s0, start.component(across.index()), near, gap.near)?;
         let zone = |across: f64| sqrt(2.0 * tol / across);
         if compare_exact(
             zone(first.across),
@@ -666,11 +1308,11 @@ impl<'s> Crest<'s> {
                 };
                 let accuracy = |a: f64, b: f64| CREST_ACCURACY * zone(smaller_exact(a, b, "curvatures across"));
                 let taken = gap
-                    .valley(across, s1, from.t + from.turn * (s1 - from.s), limits)
+                    .valley(across, s1, from.t + from.turn * (s1 - from.s), limits, from.foot)
                     .and_then(|to| {
                         let middle = from.s + (s1 - from.s) / 2.0;
                         let predicted = hermite((from.s, from.t, from.turn), (s1, to.t, to.turn), middle).0;
-                        let at = gap.valley(across, middle, predicted, limits)?;
+                        let at = gap.valley(across, middle, predicted, limits, from.foot)?;
                         Some((to, at, middle, (at.t - predicted).abs()))
                     });
                 let Some((to, at, middle, error)) = taken else {
@@ -740,11 +1382,13 @@ impl<'s> Crest<'s> {
             across,
             nodes,
             width: RIBBON_ZONES * widest,
+            reach: [RIBBON_ZONES * widest * (1.0 - CREST_INSIDE) - CREST_ACCURACY * widest; 2],
             zone: widest,
             limits,
             domain: Box2::new(Vec2::ZERO, Vec2::ZERO),
             periods,
             closed,
+            under: None,
             tol,
         };
         crest.domain = crest.domain_about(crest.width);
@@ -762,46 +1406,223 @@ impl<'s> Crest<'s> {
         self.gap.surface.domain(window.expanded(width)).range
     }
 
-    /// Doubles the half width of the ribbon while the gap stays convex across it, keeping at least
-    /// [`RIBBON_CONVEXITY`] of its curvature across at the crest, at up to five nodes of the crest (both ends, the
-    /// middle and the quarters), at most [`RIBBON_DOUBLINGS`] times.
+    /// Doubles the part the crest explains on each side, at most [`SPREAD_DOUBLINGS`] times, while the strip beside it
+    /// that the doubling adds is proven to hold nothing but what the band says, along the whole crest: the gap above
+    /// the band over it, or rising away from the crest where a stretch of the crest lies below the band
+    /// ([`Crest::above`]); and while the strip reaches into the range across in which the crest was sought.
     ///
-    /// The wider the ribbon, the farther apart the surfaces are at the rim of the part the crest explains, and the
-    /// larger the pieces at which the search beside it parts them: with the ribbon of a few zones, the search still
-    /// halved along the whole touch down to pieces whose boxes are thinner than the gap there, 64 τ. A part of the
-    /// band whose ribbon is not convex after all is undecided, and the band is then found again on a narrower ribbon
-    /// ([`Crest::band`]).
+    /// The wider the part, the farther apart the surfaces are at its rim, and the larger the pieces at which the
+    /// search beside it parts them: beside the ribbon alone, where the gap is 64 τ, the search halved along the whole
+    /// touch down to pieces as small as their distance from the crest.
+    ///
+    /// Decision: strips over which the gap is above the band, not a wider ribbon over which it is convex. Beside the
+    /// ribbon nothing is asked but that the surfaces are apart, which the value of the gap on the middle line of a
+    /// strip, its slope there and a bound of its curvature prove ([`Proof::least`]); that the gap is convex across a
+    /// ribbon many zones wide takes a bound of its third derivative across the whole of it, which the certificates
+    /// of a surface without a signed distance, one order lower, did not give at twice the ribbon (a round on a loft),
+    /// and the band over a ribbon so wide was decided a second time on the narrow one where it failed.
     ///
     /// # Cost
-    /// Per doubling and probed node a ribbon and a distance on jets of ranges.
-    fn widen(&mut self) {
-        let last = self.nodes.len() - 1;
-        let mut probes = vec![0, last / 4, last / 2, last - last / 4, last];
-        probes.dedup();
-        for _ in 0..RIBBON_DOUBLINGS {
-            let wider = self.width * 2.0;
-            let domain = self.domain_about(wider);
-            let convex = probes.iter().all(|&k| {
-                let node = self.nodes[k];
-                // Along, the piece to the next node: as long as a part of the band is.
-                let next = self.nodes[if k == last { k - 1 } else { k + 1 }];
-                let (a, b) = if k == last { (next.s, node.s) } else { (node.s, next.s) };
-                self.ribbon_of(a, b, wider, &domain).is_some_and(|ribbon| {
-                    // In the coordinates of the ribbon the curvature across is that of the parameter times W².
+    /// Per doubling and side a ribbon and its certificate per part of the strip that decides, and one per part that
+    /// was halved: at most twice as many as there are parts of the least length along the crest.
+    fn spread(&mut self) {
+        let step = smallest_exact(
+            self.nodes.windows(2).map(|w| w[1].s - w[0].s),
+            f64::INFINITY,
+            "the steps of a crest, the shortest of which bounds the parts of a strip",
+        );
+        let least = SPREAD_LEAST * step;
+        for side in 0..2 {
+            let direction = if side == 0 { -1.0 } else { 1.0 };
+            for _ in 0..SPREAD_DOUBLINGS {
+                let inner = self.reach[side];
+                let outer = 2.0 * inner;
+                // Beyond the range across nothing is asked of the crest.
+                let asked = self.nodes.iter().any(|n| {
+                    let rim = n.t + direction * inner;
                     compare_exact(
-                        Certificate::new(&self.gap, &ribbon).proof().bend.lo(),
-                        RIBBON_CONVEXITY * node.across * wider * wider,
-                        "a certified lower bound of the curvature across a ribbon against the share of that at the \
-                         crest it must keep, a choice of the search",
-                    ) != Ordering::Less
-                })
-            });
-            if !convex {
-                break;
+                        rim,
+                        self.limits.0,
+                        "the rim of what a crest explains against the range across",
+                    ) == Ordering::Greater
+                        && compare_exact(
+                            rim,
+                            self.limits.1,
+                            "the rim of what a crest explains against the range across",
+                        ) == Ordering::Less
+                });
+                if !asked {
+                    break;
+                }
+                let domain = self.domain_about(outer);
+                // A part of the least length at the middle of the crest first: where that is not proven, the strip
+                // is not, and nothing else is asked of it.
+                let (lo, hi) = self.range();
+                let middle = lo + (hi - lo) / 2.0;
+                let probe = (middle - least / 2.0, middle + least / 2.0);
+                if !self.above(probe, direction, (inner, outer), &domain, f64::INFINITY)
+                    || !self.above((lo, hi), direction, (inner, outer), &domain, least)
+                {
+                    break;
+                }
+                self.reach[side] = outer;
             }
-            self.width = wider;
-            self.domain = domain;
         }
+    }
+
+    /// True if the strip beside the crest along [a, b], on the side `direction` (−1 below the crest in the parameter
+    /// across, 1 above it), from `inner` to `outer` from the crest across, holds nothing but what the band says, as far
+    /// as P reaches within `domain`. By the certificate of the gap over a ribbon that holds the strip:
+    ///
+    /// - the gap is above the band over it ([`Proof::least`], less what the certificate misses of the gap): the
+    ///   surfaces are apart there; or
+    /// - over both halves of [a, b], where they are not shorter than `least`; or
+    /// - where they are, the gap rises away from the crest over it, ∂ₜ g̃ having the sign of the side: on every line
+    ///   across the gap then crosses zero in the strip at most once, the crossing of a stretch of the crest below
+    ///   the band, whose branches run beside the crest there; with what the certificate misses of the gap at most
+    ///   [`STRIP_MISSED`] of the tolerance.
+    ///
+    /// Decision: the rise alone only for a part of the least length. Above the band is the stronger statement and
+    /// holds for almost every strip; a long part over which the gap is only known to rise may hold a stretch above
+    /// the band and one below it, and is halved until each has its own.
+    ///
+    /// # Cost
+    /// A ribbon and its certificate, and those of the halves where it does not decide.
+    fn above(&self, (a, b): (f64, f64), direction: f64, strip: (f64, f64), domain: &Box2, least: f64) -> bool {
+        let middle = a + (b - a) / 2.0;
+        let halves = compare_exact(
+            middle - a,
+            least,
+            "half a part of a strip against the least length of one, a choice of the search",
+        ) != Ordering::Less;
+        let proven = match self.strip((a, b), direction, strip, domain) {
+            // Nothing of the strip lies on P there.
+            None => true,
+            Some(None) => false,
+            Some(Some(ribbon)) => self
+                .gap
+                .enclosure(&ribbon, self.foot_near(middle))
+                .is_some_and(|enclosure| {
+                    let missed = enclosure.missed.over_whole();
+                    let floor = Range::point(enclosure.certificate.proof().least())
+                        .minus(Range::point(missed))
+                        .lo();
+                    let apart = compare_exact(
+                        floor,
+                        self.tol,
+                        "a certified lower bound of the gap over a strip against the band: the bound is the decision",
+                    ) == Ordering::Greater;
+                    apart
+                        || (!halves
+                            && compare_exact(
+                                missed,
+                                STRIP_MISSED * self.tol,
+                                "a certified bound of what a certificate misses of the gap against the share of the \
+                                 tolerance it may: the bound is the decision",
+                            ) != Ordering::Greater
+                            && {
+                                let slope = enclosure.certificate.across(0, 1);
+                                sign(
+                                    direction
+                                        * if sign(direction) == Ordering::Greater {
+                                            slope.lo()
+                                        } else {
+                                            slope.hi()
+                                        },
+                                ) == Ordering::Greater
+                            })
+                }),
+        };
+        proven
+            || (halves
+                && self.above((a, middle), direction, strip, domain, least)
+                && self.above((middle, b), direction, strip, domain, least))
+    }
+
+    /// A ribbon that holds the strip beside the crest along [a, b] on the side `direction`, from `inner` to `outer`
+    /// from the crest across: about the chord of the crest moved across, as wide as the strip and as the crest
+    /// leaves its chord over [a, b]. Cut to `domain` across, where P ends: nothing at all (the outer `None`) where the
+    /// whole strip lies beyond it. The inner `None` where P has no bounds of its derivatives over the ribbon.
+    fn strip(
+        &self,
+        (a, b): (f64, f64),
+        direction: f64,
+        (inner, outer): (f64, f64),
+        domain: &Box2,
+    ) -> Option<Option<Ribbon>> {
+        let half = (b - a) / 2.0;
+        let (ta, tb) = (self.place(a).0, self.place(b).0);
+        // How far the crest leaves its chord, at the quarters of [a, b] and at the nodes within: nothing at its ends.
+        let inside = |n: &&Node| {
+            compare_exact(n.s, a, "a node of a crest against the start of a part of a strip") == Ordering::Greater
+                && compare_exact(n.s, b, "a node of a crest against the end of a part of a strip") == Ordering::Less
+        };
+        let quarters = [1.0, 2.0, 3.0].map(|k| a + half * k / 2.0);
+        let mut bow = (0.0, 0.0);
+        for s in quarters
+            .into_iter()
+            .chain(self.nodes.iter().filter(inside).map(|n| n.s))
+        {
+            let leaves = self.place(s).0 - (ta + (tb - ta) * (s - a) / (b - a));
+            bow = (
+                smaller_exact(
+                    bow.0,
+                    leaves,
+                    "what a crest leaves its chord by, the least of which bounds it",
+                ),
+                larger_exact(
+                    bow.1,
+                    leaves,
+                    "what a crest leaves its chord by, the largest of which bounds it",
+                ),
+            );
+        }
+        let slack = CREST_ACCURACY * self.zone;
+        // The strip against the chord: from its side nearer to the crest to its far side, cut where P ends.
+        let across = self.across.index();
+        let (lo, hi) = (domain.min.component(across), domain.max.component(across));
+        let (from, to) = if sign(direction) == Ordering::Greater {
+            let far = smaller_exact(
+                outer + bow.1 + slack,
+                hi - larger_exact(
+                    ta,
+                    tb,
+                    "the ends of a chord, the higher of which reaches the end of the surface first",
+                ),
+                "the far side of a strip and the end of the surface, the nearer of which bounds the strip",
+            );
+            (inner + bow.0 - slack, far)
+        } else {
+            let far = larger_exact(
+                -outer + bow.0 - slack,
+                lo - smaller_exact(
+                    ta,
+                    tb,
+                    "the ends of a chord, the lower of which reaches the end of the surface first",
+                ),
+                "the far side of a strip and the end of the surface, the nearer of which bounds the strip",
+            );
+            (far, -inner + bow.1 + slack)
+        };
+        if compare_exact(
+            from,
+            to,
+            "the sides of a strip cut to the surface: none of it is left where they pass",
+        ) != Ordering::Less
+        {
+            return None;
+        }
+        let centre = self.uv(a + half, ta + (tb - ta) / 2.0 + from + (to - from) / 2.0);
+        let along = self.uv(half, (tb - ta) / 2.0);
+        let wide = self.uv(0.0, (to - from) / 2.0);
+        let reach = Vec2::new(along.x.abs() + wide.x.abs(), along.y.abs() + wide.y.abs());
+        // Along, the strip lies in the range of the crest; across, it was cut to the surface.
+        let inside = domain.expanded(slack).contains(centre - reach) && domain.expanded(slack).contains(centre + reach);
+        Some(
+            inside
+                .then(|| Ribbon::of(self.gap.surface, centre, along, wide))
+                .flatten(),
+        )
     }
 
     /// True if the crest comes round once along a periodic direction of P: its range is one period, and its end is its
@@ -818,14 +1639,6 @@ impl<'s> Crest<'s> {
     /// Per parameter of P its period where the crest was followed without bounds in it.
     pub(crate) fn periods(&self) -> [Option<f64>; 2] {
         self.periods
-    }
-
-    /// The half width, in the parameter across, of the part of the ribbon about the crest that every certificate of
-    /// its band covers: a certificate holds over the ribbon about its middle line, from which the crest lies at most
-    /// [`CREST_INSIDE`] of the half width, so what lies within the rest of the half width of the crest lies in the
-    /// ribbon; less the accuracy of the cubic through the nodes, from which the distance is measured.
-    fn explained(&self) -> f64 {
-        self.width * (1.0 - CREST_INSIDE) - CREST_ACCURACY * self.zone
     }
 
     /// The range of the places across of the crest over [a, b] along it: the hull of the cubic through its nodes at
@@ -886,17 +1699,16 @@ impl<'s> Crest<'s> {
             return false;
         }
         let (least, largest) = self.places(a, b);
-        let reach = self.explained();
         let across = self.across.index();
         compare_exact(
             piece.min.component(across),
-            largest - reach,
-            "the lower side of a rectangle against the side of the part of a ribbon a crest explains",
+            largest - self.reach[0],
+            "the lower side of a rectangle against the side of the part a crest explains",
         ) != Ordering::Less
             && compare_exact(
                 piece.max.component(across),
-                least + reach,
-                "the upper side of a rectangle against the side of the part of a ribbon a crest explains",
+                least + self.reach[1],
+                "the upper side of a rectangle against the side of the part a crest explains",
             ) != Ordering::Greater
     }
 
@@ -975,9 +1787,9 @@ impl<'s> Crest<'s> {
     }
 
     /// The points of the parameter plane of P on the line across at `s`, on each side of the crest at most one, at
-    /// which the gap vanishes within the ribbon, where the least gap is negative there: between the crest and the rim
-    /// of the ribbon on that side, or the end of the domain of P where the ribbon reaches beyond it, where the gap is
-    /// positive there. None on a side where it is not: the surfaces then cross beyond the ribbon, or not on P.
+    /// which the gap vanishes within what the crest explains, where the least gap is negative there: between the crest
+    /// and the rim of the ribbon or of the part the crest explains on that side, the farther, or the end of the domain
+    /// of P where that reaches beyond it, where the gap is positive there. None on a side where it is not: the surfaces then cross beyond the ribbon, or not on P.
     ///
     /// # Cost
     /// A point of the crest and up to two root searches across, each a few jets of the gap.
@@ -991,17 +1803,30 @@ impl<'s> Crest<'s> {
         let across = self.across.index();
         let value = |t: f64| {
             self.gap
-                .jet(self.uv(s, t))
+                .jet(self.uv(s, t), valley.foot)
                 .map_or((f64::NAN, f64::NAN), |jet| (jet.value, jet.first.component(across)))
         };
-        let (lo, hi) = (self.domain.min.component(across), self.domain.max.component(across));
+        // Per side as far as the crest explains, and at least to the rim of the ribbon.
+        let reach = self.reach.map(|r| {
+            larger_exact(
+                r,
+                self.width,
+                "the reach a crest explains and the half width of its ribbon, the larger of which is searched",
+            )
+        });
+        let domain = self.domain_about(larger_exact(
+            reach[0],
+            reach[1],
+            "the reaches of a crest on both sides, the larger of which the domain is asked for",
+        ));
+        let (lo, hi) = (domain.min.component(across), domain.max.component(across));
         // Per side the bracket from the crest to the rim, ascending.
         let brackets = [
             (
                 larger_exact(
-                    valley.t - self.width,
+                    valley.t - reach[0],
                     lo,
-                    "a rim of a ribbon and the end of the domain, the nearer of which",
+                    "a rim of what a crest explains and the end of the domain, the nearer of which",
                 ),
                 valley.t,
                 true,
@@ -1009,9 +1834,9 @@ impl<'s> Crest<'s> {
             (
                 valley.t,
                 smaller_exact(
-                    valley.t + self.width,
+                    valley.t + reach[1],
                     hi,
-                    "a rim of a ribbon and the end of the domain, the nearer of which",
+                    "a rim of what a crest explains and the end of the domain, the nearer of which",
                 ),
                 false,
             ),
@@ -1071,7 +1896,17 @@ impl<'s> Crest<'s> {
 
     /// The point of the crest at `s` by Newton across from the cubic through its nodes.
     fn valley(&self, s: f64) -> Option<Valley> {
-        self.gap.valley(self.across, s, self.place(s).0, self.limits)
+        self.gap
+            .valley(self.across, s, self.place(s).0, self.limits, self.foot_near(s))
+    }
+
+    /// The foot on the other surface of the node of the crest about `s` that follows it, or of the last: the start of
+    /// the search of the foot of a point of the crest at `s`. Empty where the gap is not measured at a foot.
+    fn foot_near(&self, s: f64) -> Option<Vec2> {
+        let after = self.nodes.partition_point(|n| {
+            compare_exact(n.s, s, "nodes of a crest against a parameter along it") == Ordering::Less
+        });
+        self.nodes[after.min(self.nodes.len() - 1)].foot
     }
 
     /// The ribbon about the chord of the crest over [a, b]; empty where it leaves the domain of P or P has no bounds
@@ -1106,12 +1941,23 @@ impl<'s> Crest<'s> {
         let Some(ribbon) = self.ribbon(a, b) else {
             return Verdict::Open;
         };
-        let certificate = Certificate::new(&self.gap, &ribbon);
-        let proof = certificate.proof();
-        // Where the ribbon does not surely hold the crest, nothing is proven of the least gap.
-        let Some(floor) = proof.floor() else {
+        let Some(enclosure) = self.gap.enclosure(&ribbon, self.foot_near(a + (b - a) / 2.0)) else {
             return Verdict::Open;
         };
+        let proof = enclosure.certificate.proof();
+        // Where the ribbon does not surely hold the crest, nothing is proven of the least gap. It is at least the
+        // least of the function of the certificate less what that misses of the gap over the ribbon, and at most
+        // that function on the middle line and what it misses there.
+        let (Some(floor), Some(reach), Some(convexity)) = (proof.floor(), proof.reach(), proof.convexity()) else {
+            return Verdict::Open;
+        };
+        let Some(missed) = enclosure.missed.below_least(reach, convexity) else {
+            return Verdict::Open;
+        };
+        let floor = Range::point(floor).minus(Range::point(missed)).lo();
+        let ceiling = Range::point(proof.middle.hi())
+            .plus(Range::point(enclosure.missed.on_line()))
+            .hi();
         let tau = self.tol;
         let beyond = |bound: f64, level: f64| {
             compare_exact(
@@ -1123,19 +1969,20 @@ impl<'s> Crest<'s> {
         if beyond(floor, tau) == Ordering::Greater {
             return Verdict::Above;
         }
-        if beyond(proof.middle.hi(), -tau) == Ordering::Less {
+        if beyond(ceiling, -tau) == Ordering::Less {
             return Verdict::Below;
         }
-        if beyond(floor, -tau) != Ordering::Less && beyond(proof.middle.hi(), tau) != Ordering::Greater {
-            return Verdict::Within(Range::new(floor, proof.middle.hi()));
+        if beyond(floor, -tau) != Ordering::Less && beyond(ceiling, tau) != Ordering::Greater {
+            return Verdict::Within(Range::new(floor, ceiling));
         }
-        if certificate
+        if enclosure
+            .certificate
             .slope(&proof)
             .is_some_and(|slope| sign(slope.lo()) == Ordering::Greater || sign(slope.hi()) == Ordering::Less)
         {
             return Verdict::Monotone;
         }
-        match self.curvature(&ribbon, &certificate, &proof) {
+        match self.curvature(&ribbon, &enclosure) {
             Ordering::Equal => Verdict::Open,
             bend => Verdict::Curved(bend),
         }
@@ -1144,19 +1991,25 @@ impl<'s> Crest<'s> {
     /// The sign of m″ over a ribbon where its certificate proves it.
     ///
     /// # Cost
-    /// Six derivatives of the ribbon and a distance on jets of jets of ranges.
-    fn curvature(&self, ribbon: &Ribbon, certificate: &Certificate, proof: &Proof) -> Ordering {
-        let bent: Jet<Jet<Range, 2>, 3> = self.gap.jets(|i, j| Some(ribbon.over(i, j, Range::new(-1.0, 1.0))));
-        certificate.curvature(proof, bent.derivative(2).derivative(1).largest_magnitude())
+    /// That of [`Gap::bent`].
+    fn curvature(&self, ribbon: &Ribbon, enclosure: &Enclosure) -> Ordering {
+        match self.gap.bent(ribbon, enclosure) {
+            Some(bent) => enclosure.certificate.curvature(&enclosure.certificate.proof(), bent),
+            None => Ordering::Equal,
+        }
     }
 
     /// The sign of the curvature of the least gap over the part [a, b] where it is proven, for the band.
     fn curved(&self, a: f64, b: f64) -> Ordering {
-        let Some(ribbon) = self.ribbon(a, b) else {
-            return Ordering::Equal;
-        };
-        let certificate = Certificate::new(&self.gap, &ribbon);
-        self.curvature(&ribbon, &certificate, &certificate.proof())
+        let enclosure = self.ribbon(a, b).and_then(|ribbon| {
+            self.gap
+                .enclosure(&ribbon, self.foot_near(a + (b - a) / 2.0))
+                .map(|enclosure| (ribbon, enclosure))
+        });
+        match enclosure {
+            Some((ribbon, enclosure)) => self.curvature(&ribbon, &enclosure),
+            None => Ordering::Equal,
+        }
     }
 
     /// The parts of the band of the surfaces along the crest, ascending, see the module.
@@ -1194,6 +2047,7 @@ impl<'s> Crest<'s> {
             bend: f64::NAN,
             across: f64::NAN,
             turn: f64::NAN,
+            foot: None,
         };
         let g = |s: f64| {
             let v = self.valley(s).unwrap_or(lost);
@@ -1236,33 +2090,118 @@ impl<'s> Crest<'s> {
         Ok(self.parts_of(parts))
     }
 
-    /// [`Crest::band`] on the ribbon widened as far as the gap stays convex across it ([`Crest::widen`]); where the
-    /// band is undecided on it, once more on the ribbon of [`RIBBON_ZONES`] zones it was widened from: the part of the
-    /// ribbon the crest explains is then that of the width that decided it.
-    ///
-    /// Decision: the least ribbon at once, not the widths between. A band undecided on the widened ribbon is mostly
-    /// undecided on every one (a part of the crest that nothing proves), and each width costs a whole band: a round
-    /// over a hole near its axis spent 10 ms per crest on the halved widths, to no end.
+    /// [`Crest::band`], and with it decided the part the crest explains spread beside the ribbon as far as the gap
+    /// is proven above the band there ([`Crest::spread`]), with the part of the other surface under it where the gap
+    /// is measured at feet on that ([`Crest::under`]).
     ///
     /// # Errors
-    /// Those of [`Crest::band`] on the least ribbon.
+    /// Those of [`Crest::band`].
     ///
     /// # Cost
-    /// That of [`Crest::band`], twice where the widened ribbon does not decide it.
+    /// That of [`Crest::band`] and of [`Crest::spread`].
     pub(crate) fn decided(&mut self) -> Result<Vec<CrestPart>, BandError> {
-        let least = self.width;
-        self.widen();
-        self.band().or_else(|e| {
-            if compare_exact(
-                self.width,
-                least,
-                "the half width of a ribbon against the one it was widened from: wider, or the same",
-            ) != Ordering::Greater
-            {
-                return Err(e);
+        let parts = self.band()?;
+        self.spread();
+        self.under = self.under();
+        Ok(parts)
+    }
+
+    /// True if the band of the crest says how the part of the ribbon it explains lies to the rectangle `piece` of the
+    /// parameter plane of the other surface: always for a surface with a signed distance, which is that of the whole
+    /// surface; for one without, where the band was decided ([`Crest::decided`]) and the rectangle lies under that
+    /// part of the ribbon, about the feet of the crest ([`Under::holds`]). Another part of the other surface may come
+    /// near the ribbon too, and of that the band says nothing.
+    ///
+    /// # Cost
+    /// O(1) for a signed distance; else the cubic through the feet at the nodes the rectangle reaches along.
+    pub(crate) fn covers(&self, piece: Box2) -> bool {
+        match self.gap.other {
+            Other::Distance(_) => true,
+            Other::Foot(..) => self.under.as_ref().is_some_and(|under| under.holds(piece)),
+        }
+    }
+
+    /// The part of the other surface under the part of the ribbon the crest explains, where the gap is measured at
+    /// feet on it; empty where it is not, where the foot of a node does not move smoothly with it, or where the feet
+    /// do not run on along one parameter of the other surface (a crest whose feet turn back along both).
+    ///
+    /// Per node the curve of the feet has the direction of the image of the tangent of the crest under the
+    /// derivative of the foot map, and the feet of the line across the crest that of the image of the direction
+    /// across: the reach across the feet, at a fixed parameter along them, is the reach explained across the crest
+    /// times the area the two images span over the rate of the feet along, and the sign of that area says which side
+    /// of the crest lies on which side of its feet.
+    ///
+    /// # Cost
+    /// Per node of the crest an evaluation of both surfaces; one allocation.
+    fn under(&self) -> Option<Under> {
+        let Other::Foot(other, _) = self.gap.other else {
+            return None;
+        };
+        // Per node the foot, the rate of the feet along the crest and the rate of the feet across it.
+        let rates = self
+            .nodes
+            .iter()
+            .map(|node| {
+                let foot = node.foot?;
+                let on = self.uv(node.s, node.t);
+                let d = self.gap.surface.derivatives(on.x, on.y, 1);
+                let (ahead, aside) = match self.across {
+                    ParameterAxis::U => (d.at(0, 1), d.at(1, 0)),
+                    ParameterAxis::V => (d.at(1, 0), d.at(0, 1)),
+                };
+                let at = other.derivatives(foot.x, foot.y, 2);
+                let along = at.foot_rate(d.at(0, 0), ahead + aside * node.turn)?;
+                let across = at.foot_rate(d.at(0, 0), aside)?;
+                Some((foot, along, across, at))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        // The parameter of the other surface the feet run along: the one along which they move farther in space at
+        // the middle of the crest.
+        let (_, rate, _, at) = &rates[rates.len() / 2];
+        let across = match compare_exact(
+            (at.at(1, 0) * rate.x).length(),
+            (at.at(0, 1) * rate.y).length(),
+            "the speeds of the feet of a crest along both parameters, the larger of which is along; on a tie u",
+        ) {
+            Ordering::Less => ParameterAxis::U,
+            Ordering::Equal | Ordering::Greater => ParameterAxis::V,
+        };
+        let (i, j) = (across.other().index(), across.index());
+        let mut nodes = rates
+            .iter()
+            .map(|(foot, along, aside, _)| {
+                let ahead = along.component(i);
+                // The rate across the feet, at a fixed parameter along them, per unit across the crest.
+                let rate = (ahead * aside.component(j) - along.component(j) * aside.component(i)) / ahead;
+                let reach = match sign(rate) {
+                    Ordering::Greater => [self.reach[0] * rate, self.reach[1] * rate],
+                    Ordering::Less => [self.reach[1] * -rate, self.reach[0] * -rate],
+                    Ordering::Equal => return None,
+                };
+                (sign(ahead.abs()) == Ordering::Greater).then_some(UnderNode {
+                    s: foot.component(i),
+                    t: foot.component(j),
+                    turn: along.component(j) / ahead,
+                    reach,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let rising = |nodes: &[UnderNode]| {
+            nodes.windows(2).all(|w| {
+                compare_exact(w[0].s, w[1].s, "the feet of neighbouring nodes of a crest along them") == Ordering::Less
+            })
+        };
+        if !rising(&nodes) {
+            nodes.reverse();
+            if !rising(&nodes) {
+                return None;
             }
-            self.width = least;
-            self.band()
+        }
+        let periods = other.periods();
+        Some(Under {
+            across,
+            nodes,
+            periods: [periods.0, periods.1],
         })
     }
 
@@ -1362,7 +2301,7 @@ mod tests {
     /// of the crest.
     fn band(surface: &Surface, other: &Surface, start: Vec2, range: Box2) -> (Vec<CrestPart>, usize) {
         let level = other.implicit().expect("a signed distance");
-        let (gap, across) = Gap::across(surface, level, start).expect("convex across");
+        let (gap, across) = Gap::across(surface, Other::Distance(level), start, None).expect("convex across");
         let crest = Crest::follow(gap, across, start, range, [None; 2], ANYWHERE, TOL).expect("a crest");
         (crest.band().expect("decided"), crest.nodes.len())
     }
@@ -1472,23 +2411,33 @@ mod tests {
     }
 
     #[test]
-    fn a_crest_explains_the_rectangles_within_half_its_ribbon_and_no_others() {
+    fn a_crest_explains_the_rectangles_within_half_its_ribbon_and_the_strips_beside_it_and_no_others() {
         let (surface, plane) = trough(0.0);
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.3, 0.7);
-        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let rect = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+        // Sought within 1 of the crest across: the zone of the touch is √(2 τ · 25) ≈ 0.032, the ribbon 16 zones wide,
+        // and half of it is explained; the strips beside it double that while their inner rim lies in the range:
+        // 0.25 to 0.5, 0.5 to 1 and 1 to 2.
+        let narrow = rect((-1.0, 1.0), (-5.0, 5.0));
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         assert_eq!(across, ParameterAxis::U);
-        let mut crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
+        let mut crest = Crest::follow(gap, across, start, narrow, [None; 2], ANYWHERE, TOL).expect("a crest");
+        // Before its band is decided, half the ribbon: 0.2 beside the crest lies in it, 0.3 does not.
+        assert!(crest.explains(rect((-0.2, 0.2), (-5.0, 5.0))));
+        assert!(!crest.explains(rect((-0.3, 0.2), (-5.0, 5.0))));
         let parts = crest.decided().expect("decided");
         assert!(matches!(parts.as_slice(), [CrestPart::Along { .. }]), "{parts:?}");
-        // The zone of the touch is √(2 τ · 25) ≈ 0.032; the ribbon is at least 16 zones wide, and half of it is
-        // explained: 0.2 beside the crest lies in it, as does the crest itself.
-        let rect = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
-        assert!(crest.explains(rect((-0.2, 0.2), (-5.0, 5.0))));
+        assert!(crest.explains(rect((-0.9, 0.9), (-5.0, 5.0))));
         assert!(crest.explains_point(Vec2::new(0.0, 1.0)));
-        // Beyond the range followed along, and beyond the ribbon across: not explained.
+        // Beyond the range followed along, and beyond the last strip across: not explained.
         assert!(!crest.explains(rect((-0.2, 0.2), (-5.0, 5.5))));
-        assert!(!crest.explains(rect((-0.2, 4.9), (-1.0, 1.0))));
+        assert!(!crest.explains(rect((-0.2, 2.1), (-1.0, 1.0))));
+        // Over the strips the gap is above the band, as it is at their inner rim: τ · 0.25² / (2 τ · 25) · … = 62 τ.
+        for u in [-0.9, -0.3, 0.3, 0.9] {
+            let gap = gap.jet(Vec2::new(u, 2.0), None).expect("a jet").value;
+            assert!(gap > TOL, "{gap} at {u}");
+        }
         // The crest as a curve: the line u = 0 with v as its parameter.
         let curve = crest.pcurve().expect("a spline through the nodes");
         for v in [-5.0, -1.3, 0.0, 2.2, 5.0] {
@@ -1504,7 +2453,7 @@ mod tests {
         let (surface, plane) = trough(-1.5);
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.3, 0.7);
-        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         let mut crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
         let parts = crest.decided().expect("decided");
         assert!(parts.is_empty(), "{parts:?}");
@@ -1519,7 +2468,7 @@ mod tests {
         // Within the band there is no stretch below it, and no crossing is given on the crest.
         let (surface, plane) = trough(0.5);
         let level = plane.implicit().expect("a signed distance");
-        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         let mut crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
         let parts = crest.decided().expect("decided");
         assert!(crest.below(&parts).is_empty());
@@ -1534,7 +2483,7 @@ mod tests {
         let plane = ground(-1.0);
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.1, -1.5);
-        let (gap, across) = Gap::across(&torus, level, start).expect("convex across");
+        let (gap, across) = Gap::across(&torus, Other::Distance(level), start, None).expect("convex across");
         assert_eq!(across, ParameterAxis::V);
         let tau = std::f64::consts::TAU;
         let unbounded = Box2::new(Vec2::new(f64::NEG_INFINITY, -3.0), Vec2::new(f64::INFINITY, 0.0));
@@ -1559,7 +2508,7 @@ mod tests {
         let (surface, plane) = trough(0.0);
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.3, 0.7);
-        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         let whole = (f64::NEG_INFINITY, f64::INFINITY);
         assert!(Crest::follow(gap, across, start, square(), [None; 2], (0.01, whole), TOL).is_none());
         assert!(Crest::follow(gap, across, start, square(), [None; 2], (0.1, whole), TOL).is_some());
@@ -1572,11 +2521,211 @@ mod tests {
         let (surface, plane) = trough(0.0);
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.3, 0.7);
-        let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         let follow =
             |near: (f64, f64)| Crest::follow(gap, across, start, square(), [None; 2], (f64::INFINITY, near), TOL);
         assert!(follow((-0.5, 0.5)).is_some());
         assert!(follow((0.1, 0.5)).is_none());
+    }
+
+    #[test]
+    fn the_gap_from_a_surface_by_its_foot_is_that_by_its_signed_distance() {
+        use pm_geometry::Cylinder;
+        // A wavy graph beside a cylinder along y of radius 3 below it: the gap with its derivatives up to the second
+        // order by the foot on the cylinder, a surface like any other, against that by its signed distance.
+        let surface = graph(
+            |x, y| 0.4 + x * x / 30.0 + 0.02 * x * y + 0.01 * y * y,
+            vec![-5.0, -2.5, 0.0, 2.5, 5.0],
+        );
+        let frame = Frame::new(Vec3::new(0.0, 0.0, -3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 3.0));
+        let level = cylinder.implicit().expect("a signed distance");
+        let range = Box2::new(Vec2::new(-3.0, -10.0), Vec2::new(3.0, 10.0));
+        for at in [Vec2::new(0.2, 0.3), Vec2::new(-0.7, 1.9), Vec2::new(1.1, -2.4)] {
+            let (closed, axis) = Gap::across(&surface, Other::Distance(level), at, None).expect("convex across");
+            let (by_foot, same) =
+                Gap::across(&surface, Other::Foot(&cylinder, range), at, None).expect("convex across");
+            assert_eq!(axis, same);
+            let (a, b) = (
+                closed.jet(at, None).expect("a jet"),
+                by_foot.jet(at, None).expect("a jet"),
+            );
+            assert!((a.value - b.value).abs() < 1e-9, "{a:?} against {b:?}");
+            assert!((a.first - b.first).length() < 1e-9, "{a:?} against {b:?}");
+            for k in 0..3 {
+                assert!((a.second[k] - b.second[k]).abs() < 1e-7, "{a:?} against {b:?}");
+            }
+        }
+    }
+
+    /// The crest of `surface` against `other` through `start`, the gap measured by the signed distance of `other`
+    /// (`by_foot` false) or at the feet on it within `feet`, as on a surface without one.
+    fn crest_against<'s>(
+        surface: &'s Surface,
+        other: &'s Surface,
+        (by_foot, feet): (bool, Box2),
+        start: Vec2,
+        range: Box2,
+    ) -> Crest<'s> {
+        let other = if by_foot {
+            Other::Foot(other, feet)
+        } else {
+            Other::Distance(other.implicit().expect("a signed distance"))
+        };
+        let (gap, across) = Gap::across(surface, other, start, None).expect("convex across");
+        Crest::follow(gap, across, start, range, [None; 2], ANYWHERE, TOL).expect("a crest")
+    }
+
+    /// A part of a band as its kind and its extent, for comparing two bands.
+    fn outline(part: &CrestPart) -> (&'static str, (f64, f64)) {
+        match *part {
+            CrestPart::Along { s0, s1, .. } => ("along", (s0, s1)),
+            CrestPart::Touch { zone, .. } => ("touch", zone),
+            CrestPart::Saddle { zone, .. } => ("saddle", zone),
+            CrestPart::Turn { zone, .. } => ("turn", zone),
+        }
+    }
+
+    /// A cylinder of the radius `r` along y whose top line lies at the height `top` over the x axis.
+    fn roller(r: f64, top: f64) -> Surface {
+        use pm_geometry::Cylinder;
+        let frame = Frame::new(Vec3::new(0.0, 0.0, top - r), Vec3::Y, Vec3::Z).expect("not parallel");
+        Surface::Cylinder(Cylinder::new(frame, r))
+    }
+
+    #[test]
+    fn the_band_at_the_feet_on_a_surface_is_the_band_by_its_signed_distance() {
+        // The general case, the gap measured along the normal of the other surface at matched points with the bound
+        // of what that misses, against the special one of a surface with a signed distance: the same parts over the
+        // same stretches, for a plane (no curvature, nothing missed), a cylinder under a trough that touches it
+        // along a line, and a cylinder under a trough that rises along it, which the band leaves and enters.
+        let trough = |rise: f64| graph(move |x, y| x * x / 50.0 + rise * y * y, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        let feet = Box2::new(Vec2::new(-1.0, -20.0), Vec2::new(1.0, 20.0));
+        let wide = Box2::new(Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0));
+        let cases: [(&str, Surface, Box<dyn Fn(f64) -> Surface>, Box2); 3] = [
+            ("plane", trough(0.0), Box::new(|shift: f64| ground(-shift * TOL)), wide),
+            (
+                "cylinder",
+                trough(0.0),
+                Box::new(|shift: f64| roller(20.0, -shift * TOL)),
+                feet,
+            ),
+            (
+                "cylinder under a rising trough",
+                trough(2e-6),
+                Box::new(|shift: f64| roller(20.0, -shift * TOL)),
+                feet,
+            ),
+        ];
+        for (name, surface, other, feet) in &cases {
+            for shift in [0.0, 0.3, -0.9, 1.5, -1.5, -3.0] {
+                let other = other(shift);
+                let start = Vec2::new(0.3, 0.7);
+                let exact = crest_against(surface, &other, (false, *feet), start, square());
+                let general = crest_against(surface, &other, (true, *feet), start, square());
+                let (exact, general) = (
+                    exact.band().expect("decided"),
+                    general.band().expect("decided at the feet"),
+                );
+                assert_eq!(
+                    exact.len(),
+                    general.len(),
+                    "{name}, shift {shift}: {exact:?} against {general:?}"
+                );
+                for (a, b) in exact.iter().zip(&general) {
+                    let ((kind, extent), (kind_at_feet, extent_at_feet)) = (outline(a), outline(b));
+                    assert_eq!(
+                        kind, kind_at_feet,
+                        "{name}, shift {shift}: {exact:?} against {general:?}"
+                    );
+                    assert!(
+                        (extent.0 - extent_at_feet.0).abs() < 1e-3 && (extent.1 - extent_at_feet.1).abs() < 1e-3,
+                        "{name}, shift {shift}: {exact:?} against {general:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_functions_of_matched_ribbons_hold_the_gap_between_them() {
+        // A wavy surface over a cylinder: over a ribbon at an angle to the parameter lines of both, the gap by the
+        // signed distance of the cylinder lies between the two functions from the matched ribbons, on the middle
+        // line and over the whole ribbon, and they lie close: the bound of what the matched points miss is of the
+        // second order in their distance.
+        let surface = graph(
+            |x, y| 0.01 + x * x / 30.0 + 0.002 * x * y + 0.001 * y * y,
+            vec![-5.0, -2.5, 0.0, 2.5, 5.0],
+        );
+        let cylinder = roller(8.0, 0.0);
+        let level = cylinder.implicit().expect("a signed distance");
+        let feet = Box2::new(Vec2::new(-1.0, -20.0), Vec2::new(1.0, 20.0));
+        let (centre, along, across) = (Vec2::new(0.1, 0.4), Vec2::new(0.02, 0.2), Vec2::new(0.05, 0.0));
+        let ribbon = Ribbon::of(&surface, centre, along, across).expect("bounds of the derivatives");
+        let exact = Gap::new(&surface, Other::Distance(level), 1.0);
+        let general = Gap::new(&surface, Other::Foot(&cylinder, feet), 1.0);
+        let enclosure = general.enclosure(&ribbon, None).expect("a matched ribbon");
+        let proof = enclosure.certificate.proof();
+        let (lowest, highest) = (
+            proof.middle.lo() - enclosure.missed.on_line(),
+            proof.middle.hi() + enclosure.missed.on_line(),
+        );
+        let mut widest: f64 = 0.0;
+        for k in 0..=8 {
+            let s = -1.0 + 0.25 * k as f64;
+            let on_line = exact.jet(centre + along * s, None).expect("a jet").value;
+            assert!(
+                lowest <= on_line && on_line <= highest,
+                "{on_line} in {lowest} to {highest}"
+            );
+            widest = widest.max(highest - on_line).max(on_line - lowest);
+        }
+        // Over the whole ribbon: at its corners and the middles of its sides.
+        let least = proof.least() - enclosure.missed.over_whole();
+        for (s, t) in [
+            (-1.0, -1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (1.0, 1.0),
+            (0.0, -1.0),
+            (0.0, 1.0),
+        ] {
+            let at = exact.jet(centre + along * s + across * t, None).expect("a jet").value;
+            assert!(least <= at, "{at} above {least}");
+        }
+        // What the function of the certificate misses of the gap is small against the tolerance.
+        assert!(
+            enclosure.missed.on_line() < TOL / 16.0 && enclosure.missed.over_whole() < TOL / 4.0,
+            "{:?}",
+            enclosure.missed
+        );
+        // The gap changes by 6 · 10⁻⁴ along the line; the functions hold it to a fraction of the tolerance beyond.
+        let change = exact.jet(centre + along, None).expect("a jet").value
+            - exact.jet(centre - along, None).expect("a jet").value;
+        assert!(widest < change.abs() + TOL / 4.0, "{widest} against {change}");
+        // The curvature across is that of the gap, within a tenth.
+        let bend = exact.jet(centre, None).expect("a jet").second[0] * across.x * across.x;
+        assert!(
+            proof.bend.lo() > 0.9 * bend && proof.bend.hi() < 1.1 * bend,
+            "{:?} about {bend}",
+            proof.bend
+        );
+        // The order: that of the ribbon of P, less one for the normal of the other surface.
+        assert_eq!(enclosure.certificate.order, ribbon.order() - 1);
+    }
+
+    #[test]
+    fn a_ribbon_whose_feet_leave_the_other_surface_has_no_enclosure() {
+        let surface = graph(|x, _| x * x / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        let cylinder = roller(8.0, 0.0);
+        let ribbon = Ribbon::of(&surface, Vec2::new(0.0, 0.4), Vec2::new(0.0, 0.2), Vec2::new(0.05, 0.0))
+            .expect("bounds of the derivatives");
+        // The feet are sought along the cylinder up to 0.5 only: the centre of the ribbon has one, and the gap its
+        // enclosure; with the range ending before the centre, none.
+        let within = |v1: f64| Box2::new(Vec2::new(-1.0, -20.0), Vec2::new(1.0, v1));
+        let gap = |feet: Box2| Gap::new(&surface, Other::Foot(&cylinder, feet), 1.0);
+        assert!(gap(within(20.0)).enclosure(&ribbon, None).is_some());
+        assert!(gap(within(0.3)).enclosure(&ribbon, None).is_none());
     }
 
     #[test]

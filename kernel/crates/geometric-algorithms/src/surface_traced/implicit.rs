@@ -287,7 +287,7 @@ impl Search<'_> {
             });
             if flat && due {
                 asked[i] = Some(piece.diagonal());
-                if self.seek_crest(side, piece) && self.in_crest(side, piece) {
+                if self.seek_crest(side, piece, None) && self.in_crest(side, piece) {
                     note(PieceOutcome::Away);
                     continue;
                 }

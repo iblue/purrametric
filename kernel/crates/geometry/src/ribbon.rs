@@ -1,5 +1,6 @@
 //! The Taylor expansion of a surface over a ribbon of its parameter plane: a parallelogram about a point, long along
-//! one vector and narrow across it along another, which need not be perpendicular or run along the parameter lines.
+//! one vector and narrow across it along another, which need not be perpendicular or run along the parameter lines;
+//! and of the difference of two surfaces over two ribbons with common coordinates ([`Ribbon::minus`]).
 //! In the coordinates of the ribbon, S̃(s, t) = S(centre + s · along + t · across) for s, t ∈ [−1, 1], it gives every
 //! partial derivative ∂ₛⁱ ∂ₜʲ S̃ it can certify as a polynomial along s in Bernstein form whose points are boxes that
 //! hold the derivative of the exact surface over a range of t ([`Ribbon::points`]).
@@ -58,11 +59,12 @@ const THRICE_BERNSTEIN_OF_POWERS: [[f64; RIBBON_POINTS]; RIBBON_POINTS] = [
     [-3.0, 3.0, -3.0, 3.0],
 ];
 
-/// The Taylor expansion of a surface over a ribbon of its parameter plane, see the module.
+/// The Taylor expansion of a surface over a ribbon of its parameter plane, or of the difference of two, see the
+/// module.
 ///
 /// Invariant: `order` is 3 or 4; `derivatives[i][j]` holds ∂ₛⁱ ∂ₜʲ S̃ at the centre for i + j < `order` (as evaluated,
 /// see the module) and is zero above; `bounds[k]` bounds |∂ₛᵏ ∂ₜᵒʳᵈᵉʳ⁻ᵏ S̃| over the ribbon for k ≤ `order` and is
-/// finite. Established by [`Ribbon::of`].
+/// finite. Established by [`Ribbon::of`] and kept by [`Ribbon::shortened`] and [`Ribbon::minus`].
 ///
 /// # Cost
 /// About 800 bytes, `Copy`.
@@ -165,6 +167,105 @@ impl Ribbon {
     /// quadratic. A derivative ∂ₛⁱ ∂ₜʲ can be asked for i + j up to it.
     pub fn order(&self) -> usize {
         self.order
+    }
+
+    /// The expansion over the part of the ribbon within `share` of its half length about the centre, in the
+    /// coordinates of that part: of S̃(`share` · s, t) for s, t ∈ [−1, 1]. Its derivatives at the centre are those of
+    /// this ribbon times `share`ⁱ, and its bounds those of this ribbon, which hold over the part, times `share`ᵏ.
+    ///
+    /// For a ribbon that runs on beyond another it is compared with: expanded over the longer one, used over the
+    /// shorter.
+    ///
+    /// # Preconditions
+    /// 0 < `share` ≤ 1.
+    ///
+    /// # Cost
+    /// Some sixty operations on ranges; no allocation.
+    pub fn shortened(&self, share: f64) -> Ribbon {
+        assert!(
+            compare_exact(share, 0.0, "a share as given, checked as the precondition") == Ordering::Greater
+                && compare_exact(share, 1.0, "a share as given, checked as the precondition") != Ordering::Greater,
+            "a ribbon is shortened to a share of its length in (0, 1], got {share}"
+        );
+        let mut shortened = *self;
+        let mut power = Range::point(1.0);
+        let mut bound = UpperBound::new(1.0);
+        for i in 0..=RIBBON_MAX_ORDER {
+            if let Some(row) = shortened.derivatives.get_mut(i) {
+                for slot in row.iter_mut() {
+                    *slot = slot.map(|x| x.times(power));
+                }
+            }
+            shortened.bounds[i] = shortened.bounds[i] * bound;
+            power = power.scaled(share);
+            bound = bound.scaled(share);
+        }
+        shortened
+    }
+
+    /// The expansion of the difference of two surfaces over two ribbons, S̃ − Õ in their common coordinates: the
+    /// differences of the derivatives at the centres, and the sums of the bounds; of the lower of the two orders,
+    /// the ribbon of the higher one lowered to it ([`Ribbon::lowered`]).
+    ///
+    /// For two surfaces that lie close along the ribbons: their difference as a polynomial whose coefficients are
+    /// the small differences of theirs, where the difference of the boxes that hold each surface over a ribbon would
+    /// be as wide as the ribbon is long.
+    ///
+    /// # Cost
+    /// Some fifty operations on ranges; no allocation.
+    pub fn minus(&self, other: &Ribbon) -> Ribbon {
+        let order = self.order.min(other.order);
+        let (mut difference, other) = (self.lowered_to(order), other.lowered_to(order));
+        for (row, other_row) in difference.derivatives.iter_mut().zip(other.derivatives) {
+            for (slot, other_slot) in row.iter_mut().zip(other_row) {
+                for (c, o) in slot.iter_mut().zip(other_slot) {
+                    *c = c.minus(o);
+                }
+            }
+        }
+        for (bound, other_bound) in difference.bounds.iter_mut().zip(other.bounds) {
+            *bound = *bound + other_bound;
+        }
+        difference
+    }
+
+    /// The ribbon with the certificate of the order `order`, its own or one less: [`Ribbon::lowered`] where it is
+    /// less.
+    fn lowered_to(&self, order: usize) -> Ribbon {
+        if order < self.order { self.lowered() } else { *self }
+    }
+
+    /// The same expansion with a certificate one order lower: the Taylor polynomial without its terms of the highest
+    /// degree, and as the bound of each derivative of that order over the ribbon the length of its value at the centre
+    /// plus its deviation ([`Ribbon::deviation`]).
+    ///
+    /// # Preconditions
+    /// The order is [`RIBBON_MAX_ORDER`]: a ribbon has no order below one less.
+    fn lowered(&self) -> Ribbon {
+        assert!(
+            self.order == RIBBON_MAX_ORDER,
+            "only a ribbon of the order {RIBBON_MAX_ORDER} is lowered, got {}",
+            self.order
+        );
+        let order = self.order - 1;
+        let zero = [Range::point(0.0); 3];
+        let mut lowered = Ribbon {
+            derivatives: self.derivatives,
+            bounds: [UpperBound::ZERO; RIBBON_MAX_ORDER + 1],
+            order,
+        };
+        for k in 0..=order {
+            let at_centre = self.derivatives[k][order - k];
+            let length = at_centre
+                .iter()
+                .map(|c| UpperBound::new(c.largest_magnitude()))
+                .map(|c| c * c)
+                .sum::<UpperBound>()
+                .root();
+            lowered.bounds[k] = length + self.deviation(k, order - k);
+            lowered.derivatives[k][order - k] = zero;
+        }
+        lowered
     }
 
     /// A bound of |∂ₛⁱ ∂ₜʲ (S̃ − T)| over the ribbon, T the Taylor polynomial: the remainder of Lagrange of the order
@@ -479,6 +580,110 @@ mod tests {
             for (s, t) in [(-1.0, -1.0), (1.0, 1.0), (0.3, -0.7), (0.0, 0.0), (-0.5, 1.0)] {
                 let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
                 assert!(holds(whole, d), "{name}: ∂s{i} ∂t{j} at ({s}, {t})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_shortened_ribbon_is_the_ribbon_of_the_shorter_vector_within_wider_bounds() {
+        // The special case against the general one: the part of a ribbon within a share of its length holds the
+        // derivatives of the surface that the ribbon of the shorter vector holds, each box at least as wide.
+        for (name, surface, centre, size) in surfaces() {
+            let (along, across) = (Vec2::new(0.8, 0.5) * size, Vec2::new(-0.05, 0.1) * size);
+            let share = 0.75;
+            let long = Ribbon::of(&surface, centre, along, across).expect("bounds of the derivatives");
+            let short = Ribbon::of(&surface, centre, along * share, across).expect("bounds of the derivatives");
+            let shortened = long.shortened(share);
+            assert_eq!(shortened.order(), short.order(), "{name}");
+            let whole = Range::new(-1.0, 1.0);
+            for i in 0..=short.order() {
+                for j in 0..=short.order() - i {
+                    let (wide, tight) = (shortened.over(i, j, whole), short.over(i, j, whole));
+                    for c in 0..3 {
+                        let slack = 1e-12 * (1.0 + tight[c].largest_magnitude());
+                        assert!(
+                            wide[c].lo() <= tight[c].lo() + slack && tight[c].hi() <= wide[c].hi() + slack,
+                            "{name} ({i}, {j}): {:?} holds {:?}",
+                            wide[c],
+                            tight[c]
+                        );
+                    }
+                    if i + j < short.order() {
+                        let (a, b) = (shortened.at_centre(i, j), short.at_centre(i, j));
+                        for c in 0..3 {
+                            let slack = 1e-12 * (1.0 + b[c].largest_magnitude());
+                            assert!((a[c].middle() - b[c].middle()).abs() <= slack, "{name} ({i}, {j})");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_difference_of_two_ribbons_holds_the_difference_of_the_surfaces_tightly() {
+        // A torus and the same torus moved by a thousandth: the difference of the ribbons holds the difference of
+        // the surfaces, as narrow as the two deviations together, where the difference of the boxes of the two
+        // ribbons is as wide as the ribbon is long.
+        let frame = |at: Vec3| Frame::new(at, Vec3::Z, Vec3::X).expect("not parallel");
+        let shift = Vec3::new(0.0, 0.0, 1e-3);
+        let (a, b) = (
+            Surface::Torus(Torus::new(frame(Vec3::ZERO), 5.0, 1.0)),
+            Surface::Torus(Torus::new(frame(shift), 5.0, 1.0)),
+        );
+        let (centre, along, across) = (Vec2::new(0.3, 0.4), Vec2::new(0.07, 0.07), Vec2::new(0.007, -0.007));
+        let on_a = Ribbon::of(&a, centre, along, across).expect("bounds of the derivatives");
+        let on_b = Ribbon::of(&b, centre, along, across).expect("bounds of the derivatives");
+        let difference = on_a.minus(&on_b);
+        let whole = Range::new(-1.0, 1.0);
+        let value = difference.over(0, 0, whole);
+        let deviations = on_a.deviation(0, 0).value() + on_b.deviation(0, 0).value();
+        assert!(deviations < 1e-4, "{deviations}");
+        for (c, wanted) in [0.0, 0.0, -1e-3].into_iter().enumerate() {
+            assert!(value[c].lo() <= wanted && wanted <= value[c].hi(), "{:?}", value[c]);
+            assert!(
+                value[c].hi() - value[c].lo() < 2.0 * deviations + 1e-12,
+                "{:?}",
+                value[c]
+            );
+        }
+        // The difference of the boxes loses what the surfaces share: the length of the ribbon in space.
+        let boxes = on_a.over(0, 0, whole)[0].minus(on_b.over(0, 0, whole)[0]);
+        assert!(boxes.hi() - boxes.lo() > 0.1);
+        // A ribbon of the order 3 against one of the order 4: the difference has the lower order and still holds.
+        let lowered = on_a.lowered().minus(&on_b);
+        assert_eq!(lowered.order(), RIBBON_MAX_ORDER - 1);
+        let value = lowered.over(0, 0, whole);
+        for (c, wanted) in [0.0, 0.0, -1e-3].into_iter().enumerate() {
+            assert!(value[c].lo() <= wanted && wanted <= value[c].hi(), "{:?}", value[c]);
+        }
+    }
+
+    #[test]
+    fn a_lowered_ribbon_holds_the_derivatives_of_the_surface() {
+        for (name, surface, centre, size) in surfaces() {
+            let (along, across) = (Vec2::new(0.8, 0.5) * size, Vec2::new(-0.05, 0.1) * size);
+            let ribbon = Ribbon::of(&surface, centre, along, across).expect("bounds of the derivatives");
+            if ribbon.order() < RIBBON_MAX_ORDER {
+                continue;
+            }
+            let lowered = ribbon.lowered();
+            for i in 0..=lowered.order() {
+                for j in 0..=lowered.order() - i {
+                    let points = lowered.points(i, j, Range::point(0.5));
+                    for s in [-1.0, -0.3, 0.6, 1.0] {
+                        let wanted = exact(&surface, centre + along * s + across * 0.5, along, across, i, j);
+                        let held = value(&points, s);
+                        for (c, x) in [wanted.x, wanted.y, wanted.z].into_iter().enumerate() {
+                            let slack = slack(wanted);
+                            assert!(
+                                held[c].lo() - slack <= x && x <= held[c].hi() + slack,
+                                "{name} ({i}, {j}) at {s}: {:?} holds {x}",
+                                held[c]
+                            );
+                        }
+                    }
+                }
             }
         }
     }

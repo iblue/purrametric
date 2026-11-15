@@ -378,7 +378,7 @@ impl Search<'_> {
             });
             if due && matches!(outcome, CellOutcome::Split(_)) && cell.is_flat(surface, distance) {
                 cell.asked = Some(cell.piece.diagonal());
-                if self.seek_crest(side, cell.piece) && self.in_crest(side, cell.piece) {
+                if self.seek_crest(side, cell.piece, None) && self.in_crest(side, cell.piece) {
                     outcome = CellOutcome::Away;
                 }
             }

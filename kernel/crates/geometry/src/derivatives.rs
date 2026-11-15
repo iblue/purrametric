@@ -351,6 +351,56 @@ impl SurfaceDerivatives {
         )
     }
 
+    /// The rate at which the foot of a point moves in the parameter plane as the point moves: for the point `p` whose
+    /// foot on the surface is this point, moving with the velocity `rate`, the velocity H⁻¹ · (rate · S_u, rate · S_v)
+    /// of the parameters of its foot, with H the Hessian of ½·|S − p|² ([`Self::squared_distance_derivatives`]). It is
+    /// the derivative of the equations of the foot, (S − p) · S_u = (S − p) · S_v = 0. Empty where H is not positive
+    /// definite as computed: `p` lies at or beyond a centre of curvature of the surface, where the foot is no nearest
+    /// point or does not move smoothly, or S_u and S_v are parallel.
+    ///
+    /// # Preconditions
+    /// `order` ≥ 2; the point is the foot of `p`.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, Surface, SurfaceEval};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A point at twice the radius of a sphere: its foot moves half as fast as the point moves around the centre.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
+    /// let at = sphere.derivatives(0.4, 0.2, 2);
+    /// let p = at.at(0, 0) * 2.0;
+    /// let rate = at.foot_rate(p, at.at(1, 0)).expect("inside the centre of curvature");
+    /// assert!((rate.x - 0.5).abs() < 1e-12 && rate.y.abs() < 1e-12);
+    /// ```
+    pub fn foot_rate(&self, p: Vec3, rate: Vec3) -> Option<Vec2> {
+        let (_, h) = self.squared_distance_derivatives(p);
+        let det = h[0][0] * h[1][1] - h[0][1] * h[1][0];
+        let definite = compare_exact(
+            det,
+            0.0,
+            "a determinant as computed: only a positive one divides, and what rounding leaves of a singular Hessian \
+             gives a rate that its caller measures against the surface",
+        ) == Ordering::Greater
+            && compare_exact(
+                h[0][0],
+                0.0,
+                "a diagonal entry of a Hessian as computed, positive where it is definite",
+            ) == Ordering::Greater;
+        if !definite {
+            return None;
+        }
+        let (a, b) = (rate.dot(self.at(1, 0)), rate.dot(self.at(0, 1)));
+        Some(Vec2::new(
+            (h[1][1] * a - h[0][1] * b) / det,
+            (h[0][0] * b - h[1][0] * a) / det,
+        ))
+    }
+
     /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` U, v fixed)
     /// with the derivatives (k, 0), or the v line (`axis` V, u fixed) with (0, k).
     pub fn along(&self, axis: ParameterAxis) -> CurveDerivatives {
@@ -997,6 +1047,55 @@ mod tests {
         d.set(2, Vec3::new(-3.0, 0.0, 0.0));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(5.0, 0.0, 0.0)), (0.0, 15.0));
         assert_eq!(d.squared_distance_derivatives(Vec3::new(3.0, 1.0, 0.0)).0, -3.0);
+    }
+
+    #[test]
+    fn the_foot_of_a_point_on_the_surface_moves_as_its_parameters() {
+        use crate::{Frame, Surface, SurfaceEval, Torus};
+        // The special case of a point on the surface: moving along S_u moves the foot along u at the rate 1.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 5.0, 1.5));
+        let at = torus.derivatives(0.7, 1.1, 2);
+        let along_u = at.foot_rate(at.at(0, 0), at.at(1, 0)).expect("a regular point");
+        let along_v = at.foot_rate(at.at(0, 0), at.at(0, 1)).expect("a regular point");
+        assert!((along_u - Vec2::new(1.0, 0.0)).length() < 1e-12, "{along_u:?}");
+        assert!((along_v - Vec2::new(0.0, 1.0)).length() < 1e-12, "{along_v:?}");
+        // Moving along the normal leaves the foot where it is.
+        let normal = at.normal().expect("a regular point");
+        assert!(at.foot_rate(at.at(0, 0), normal).expect("a regular point").length() < 1e-12);
+    }
+
+    #[test]
+    fn the_rate_of_a_foot_is_the_difference_of_the_feet_of_two_near_points() {
+        use crate::{Frame, Surface, SurfaceEval, Torus};
+        use pm_numerics::{Box2, LINEAR_RESOLUTION};
+        // The general case, a point off the surface moving in any direction, against the feet themselves.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let torus = Surface::Torus(Torus::new(frame, 5.0, 1.5));
+        let uv = Vec2::new(0.7, 1.1);
+        let at = torus.derivatives(uv.x, uv.y, 2);
+        let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(2.0, 2.0));
+        for offset in [0.4, -0.3] {
+            let p = at.at(0, 0) + at.normal().expect("a regular point") * offset;
+            let rate = Vec3::new(0.3, -0.5, 0.8);
+            let step = 1e-5;
+            let foot = |q: Vec3| torus.foot(q, uv, region, LINEAR_RESOLUTION).expect("a foot");
+            let measured = (foot(p + rate * step) - foot(p - rate * step)) * (0.5 / step);
+            let given = at.foot_rate(p, rate).expect("inside the centres of curvature");
+            assert!((given - measured).length() < 1e-6, "{given:?} against {measured:?}");
+        }
+    }
+
+    #[test]
+    fn a_point_at_or_beyond_the_centre_of_curvature_has_no_rate_of_its_foot() {
+        use crate::{Frame, Sphere, Surface, SurfaceEval};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
+        let at = sphere.derivatives(0.4, 0.2, 2);
+        // At the centre every point of the sphere is a foot; beyond it this point is the farthest, not the nearest.
+        assert!(at.foot_rate(Vec3::ZERO, at.at(1, 0)).is_none());
+        assert!(at.foot_rate(at.at(0, 0) * -0.5, at.at(1, 0)).is_none());
+        assert!(at.foot_rate(at.at(0, 0) * 0.5, at.at(1, 0)).is_some());
     }
 
     #[test]
