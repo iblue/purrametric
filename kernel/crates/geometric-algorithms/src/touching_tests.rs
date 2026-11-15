@@ -156,8 +156,8 @@ fn shift_name(k: f64) -> String {
 /// - **Two rounds at the joint of their chain, one displaced within the tolerance**: undecided along the cross circle
 ///   both share within it, on the rim of both regions; exact, the relation of the two rounds gives it.
 /// - **A torus touching a plane at its outer equator, displaced into it** (−0.9): the small loop of the exact crossing
-///   besides the point (its candidate lies off the critical point, outside the zone); at −1.5 a second point besides the
-///   loop.
+///   besides the point (its candidate lies off the critical point, outside the zone); at −1.5 a second point
+///   besides the loop.
 /// - **A plane touching a cone along a generator, displaced within the tolerance**: nothing apart, crossings and
 ///   undecided regions into it; exact, the closed form through the apex decides.
 /// - **NURBS without a construction** touching a plane along a line, lying on it over a part, and a NURBS against its
@@ -265,7 +265,7 @@ fn print(cells: &[Cell]) {
     for c in cells {
         let mark = if c.got == c.wanted { "right" } else { "WRONG" };
         eprintln!(
-            "{:<58} {:<6} {:<5} {:<22} {:>10.3} ms  proj {:>6} band {:>5} iso {:>6} pairs {:>6} seval {:>8} ceval {:>7}",
+            "{:<58} {:<6} {:<5} {:<22} {:>9.3} ms  proj {:>6} band {:>5} iso {:>6} pairs {:>6} seval {:>8} ceval {:>7}",
             c.name,
             c.wanted,
             mark,
@@ -931,7 +931,8 @@ fn joint_cells() -> Vec<Cell> {
         ));
     }
     // Over their bands alone the rounds meet at that point; with the margins of the sewing beyond their contact curves
-    // also along the arc of the ellipse in the plane x = y where the cylinders of equal radius cross, which starts there.
+    // also along the arc of the ellipse in the plane x = y where the cylinders of equal radius cross, which starts
+    // there.
     for (margin, wanted) in [(0.0, "1P"), (BAND_MARGIN, "1X")] {
         let region = SearchRegion {
             uv_a: band_of_with(&along_x, range, margin),

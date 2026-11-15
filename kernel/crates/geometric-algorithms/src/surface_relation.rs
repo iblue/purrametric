@@ -37,11 +37,11 @@
 //! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
 //! projections of the strips about the known branches ([`Related::blend_first`]).
 //!
-//! Deviation from the plan (8.7): the relations live in the geometric algorithms, not as `Surface::constructed_contacts`
-//! in the geometry, because the contact curves of a blend in both parameter planes are fitted by the build of the blend
-//! there (`GeometricAlgorithmsBlendSurface::contact_pcurves`); and the support is recognised by
-//! [`Surface::coincidence`] as well as by its value, which takes in the twins of the same set of points that the
-//! definitions decide (13.11 S4, as far as `coincidence` decides it). The results carry no `origin` yet: an
+//! Deviation from the plan (8.7): the relations live in the geometric algorithms, not as
+//! `Surface::constructed_contacts` in the geometry, because the contact curves of a blend in both parameter planes are
+//! fitted by the build of the blend there (`GeometricAlgorithmsBlendSurface::contact_pcurves`); and the support is
+//! recognised by [`Surface::coincidence`] as well as by its value, which takes in the twins of the same set of points
+//! that the definitions decide (13.11 S4, as far as `coincidence` decides it). The results carry no `origin` yet: an
 //! [`crate::IntersectionBranch`] has no such field, which the plan gives it with phase 7b.
 //!
 //! Rejected: a rule for the supports without a signed distance (NURBS, extrusion, loft, guided loft, sweep, blend). The
@@ -59,14 +59,14 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
-    larger_exact, parameter_resolution_at, smaller_exact, sqrt,
+    is_sliver, larger_exact, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::is_longer_than;
 use crate::surface_surface::Raw;
 use crate::{
-    BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsPCurve, Hints,
-    IntersectionBranch, PointKind, SearchRegion, SurfaceIntersection,
+    BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, Hints, IntersectionBranch,
+    PointKind, SearchRegion, SurfaceIntersection,
 };
 
 /// How deep, in tolerances, the blend must lie beyond the support at the rim of the strip along the contact curve
@@ -91,6 +91,10 @@ const STRIP_SAMPLES: usize = 9;
 /// and the rule gives up after these cells, about two milliseconds, against the tens of the search it leaves the
 /// region to.
 const MAX_CELLS: usize = 512;
+
+/// The most boxes [`rim_cuts`] takes of a curve against one rim: a crossing needs about fifty halvings down to the
+/// parameter resolution, a curve running along the rim a box per piece; beyond, the open pieces are cuts as they are.
+const MAX_RIM_PIECES: usize = 1024;
 
 /// How many times a piece of a region is halved towards the joint by [`on_its_side`] before it gives up: from a region
 /// of a metre to the linear resolution, 2⁴⁰.
@@ -207,10 +211,10 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 /// # Cost
 /// Per support of a blend that is the other surface: the fits of its contact curve over the region
 /// ([`GeometricAlgorithmsBlendSurface::contact_pcurves`]), on a twin a fit of its curve on the other surface, the
-/// intersections of both curves in the parameter planes with the rims of the region, and on a support with a signed
-/// distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two blends: four circles of
-/// their fits, a map of their parameters per pair, and per region at most [`MAX_SIDE_HALVINGS`] boxes and bounds of the
-/// derivative. Nothing for a pair without a blend.
+/// crossings of both curves in the parameter planes with the rims of the region ([`pieces_in`]), and on a support
+/// with a signed distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two blends:
+/// four circles of their fits, a map of their parameters per pair, and per region at most [`MAX_SIDE_HALVINGS`] boxes
+/// and bounds of the derivative. Nothing for a pair without a blend.
 pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Related {
     let mut related = Related::default();
     let mut all = true;
@@ -358,7 +362,7 @@ fn contact(
             ),
         )
     };
-    let pieces = pieces_in([&on_blend, &on_y], [uv.0, uv.1], (u0, u1)).ok()?;
+    let pieces = pieces_in([&on_blend, &on_y], [uv.0, uv.1], (u0, u1));
     let branches = pieces
         .into_iter()
         .map(|(t0, t1)| Raw {
@@ -381,63 +385,30 @@ fn contact(
     })
 }
 
-/// The pieces of [t0, t1] over which both curves `pcurves` lie in their ranges `boxes`: the parameters where either
-/// meets a rim of its range ([`GeometricAlgorithmsPCurve::intersect_pcurve`] with each side as a line, the ends of a
-/// run along a side included) split the range, and the pieces whose middles lie in both ranges are kept, neighbours
-/// joined. Only the rims the box of a curve reaches beyond are asked: a curve whose box lies in its range (the contact
-/// curve on a blend over the range of the region, as a rule) crosses none.
+/// The pieces of [t0, t1] over which both curves `pcurves` lie in their ranges `boxes`: the places where either may
+/// cross a rim of its range ([`rim_cuts`]) split the range, and the pieces whose middles lie in both ranges are kept,
+/// neighbours joined. A cut more than needed costs only a join.
 ///
-/// Decision: the rims a curve reaches beyond, not all four. Besides the cost, a contact curve whose range begins at
-/// the rim of the region where the data of its blend begin met that rim at its own start, and the probe of the
-/// intersection of two curves stepped beyond its range there, onto the continuation of the fitted curve, which has no
-/// boxes of spans (a failure of a precondition of the projection onto a curve).
-///
-/// # Errors
-/// That of an intersection of a curve with a rim.
+/// Decision: the crossings of the rims isolated by the boxes of the curves over pieces of the range, not as
+/// intersections of two curves in the parameter plane. A contact curve whose range begins at the rim of the region,
+/// where the data of its blend begin, met that rim at its own start, and the probe of the intersection of two curves
+/// stepped beyond its range there, onto the continuation of the fitted curve, which has no boxes of spans (a failure of
+/// a precondition of the projection onto a curve, in four tests of the sewing with the supports asked).
 ///
 /// # Cost
-/// The box of each curve; at most four intersections of curves in the parameter plane per curve, none where it lies
-/// in its range.
-fn pieces_in(
-    pcurves: [&PCurve; 2],
-    boxes: [Box2; 2],
-    (t0, t1): (f64, f64),
-) -> Result<Vec<(f64, f64)>, crate::IntersectionError> {
+/// Per curve and rim it reaches beyond, [`rim_cuts`].
+fn pieces_in(pcurves: [&PCurve; 2], boxes: [Box2; 2], (t0, t1): (f64, f64)) -> Vec<(f64, f64)> {
     let mut cuts = vec![t0, t1];
     for (pcurve, b) in pcurves.into_iter().zip(boxes) {
         let reach = pcurve.bounding_box(t0, t1);
-        let beyond = |x: f64, bound: f64, below: bool| {
-            let order = compare_exact(x, bound, "the box of a curve against its range, beyond it or not");
-            if below {
-                order == Ordering::Less
-            } else {
-                order == Ordering::Greater
+        for (axis, (lo, hi)) in [(0, (b.min.x, b.max.x)), (1, (b.min.y, b.max.y))] {
+            let (rlo, rhi) = (reach.min.component(axis), reach.max.component(axis));
+            if compare_exact(rlo, lo, "the box of a curve against its range, beyond it or not") == Ordering::Less {
+                rim_cuts(pcurve, (t0, t1), axis, lo, &mut cuts);
             }
-        };
-        // Per side from the corner it starts at, counterclockwise: v = min, u = max, v = max, u = min.
-        let crossed = [
-            beyond(reach.min.y, b.min.y, true),
-            beyond(reach.max.x, b.max.x, false),
-            beyond(reach.max.y, b.max.y, false),
-            beyond(reach.min.x, b.min.x, true),
-        ];
-        let corners = [b.min, Vec2::new(b.max.x, b.min.y), b.max, Vec2::new(b.min.x, b.max.y)];
-        // The resolution of parameters at the size of the range: a crossing of a rim is found to it.
-        let resolution = parameter_resolution_at(larger_exact(
-            b.min.length(),
-            b.max.length(),
-            "lengths of the corners, the larger of which sets the resolution; a tie changes nothing",
-        ));
-        for i in (0..corners.len()).filter(|&i| crossed[i]) {
-            let (from, to) = (corners[i], corners[(i + 1) % corners.len()]);
-            let side = to - from;
-            let Some(direction) = side.normalized() else {
-                continue;
-            };
-            let rim = PCurve::Line2(Line2::new(from, direction));
-            let x = rim.intersect_pcurve(pcurve, 0.0, side.length(), t0, t1, resolution)?;
-            cuts.extend(x.points.iter().map(|p| p.s));
-            cuts.extend(x.overlaps.iter().flat_map(|o| [o.s0, o.s1]));
+            if compare_exact(rhi, hi, "the box of a curve against its range, beyond it or not") == Ordering::Greater {
+                rim_cuts(pcurve, (t0, t1), axis, hi, &mut cuts);
+            }
         }
     }
     cuts.sort_by(|p, q| compare_exact(*p, *q, "parameters of crossings, sorted exactly; a tie is one cut"));
@@ -464,15 +435,55 @@ fn pieces_in(
             _ => pieces.push((s, e)),
         }
     }
-    Ok(pieces)
+    pieces
+}
+
+/// The places where `pcurve` over [t0, t1] may cross the line where its coordinate `axis` (0 for u, 1 for v) is
+/// `value`, added to `cuts`: the range halved while the box of the curve over a piece holds the value, a piece whose
+/// box lies on one side dropped; the ends of the pieces left at the parameter resolution, or once [`MAX_RIM_PIECES`]
+/// pieces are open (a curve that runs along the line), are the cuts. Each crossing lies within its piece, and no piece
+/// without one is left: the boxes enclose the curve.
+///
+/// # Cost
+/// A box of the curve over a piece per halving: about the depth to the parameter resolution per crossing, at most
+/// [`MAX_RIM_PIECES`] pieces.
+fn rim_cuts(pcurve: &PCurve, (t0, t1): (f64, f64), axis: usize, value: f64, cuts: &mut Vec<f64>) {
+    let mut open = vec![(t0, t1)];
+    let mut boxes = 0;
+    while let Some((a, b)) = open.pop() {
+        boxes += 1;
+        let r = pcurve.bounding_box(a, b);
+        let (lo, hi) = (r.min.component(axis), r.max.component(axis));
+        if compare_exact(
+            value,
+            lo,
+            "a rim against a box rounded outward, the curve beyond it or not",
+        ) == Ordering::Less
+            || compare_exact(
+                value,
+                hi,
+                "a rim against a box rounded outward, the curve beyond it or not",
+            ) == Ordering::Greater
+        {
+            continue;
+        }
+        if is_sliver(a, b) || boxes > MAX_RIM_PIECES {
+            cuts.extend([a, b]);
+            continue;
+        }
+        let m = (a + b) / 2.0;
+        open.push((a, m));
+        open.push((m, b));
+    }
 }
 
 /// Whether the touch of the round `blend` (the surface `x`) along `contact` with a support that has the signed
-/// distance `implicit` is all the region `uv` of the blend holds within `tol` (see the module): the centres of its balls
-/// lie at their radius on one side of the support, and every cell of the region outside the strip along the contact
-/// curve ([`contact_strip`]) lies farther than `tol` on that side by the enclosure of the distance over its box. False
-/// where the centre does not lie at its radius from the support (the support is not the one the blend rolls on, as a
-/// twin with another sense of its normal is), where the strip finds no width, or beyond [`MAX_CELLS`] cells.
+/// distance `implicit` is all the region `uv` of the blend holds within `tol` (see the module): the centres of its
+/// balls lie at their radius on one side of the support (the side of the centre in the middle, whichever sense the
+/// normal of a twin has), and every cell of the region outside the strip along the contact curve ([`contact_strip`])
+/// lies farther than `tol` on that side by the enclosure of the distance over its box. False where the centre does not
+/// lie at its radius from the support (the support is not the one the blend rolls on), where the strip finds no width,
+/// or beyond [`MAX_CELLS`] cells.
 ///
 /// Decision: the cells halve along the longer side in space (its extent in the parameter times the bound of the
 /// derivative across it), so that their boxes, whose size the enclosure loses, stay round.
@@ -728,13 +739,13 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(
 }
 
 /// Whether the region `uv` of the round `surface`, which ends at the cross section u = `joint`, lies on one side of the
-/// plane z = 0 of the frame that `inverse` maps onto the world frame, whether that side is above it (z > 0) and the reach of its sliver at the
-/// joint. Halving the stretch towards the joint, every piece lies on the side of the first, or on the plane within
-/// `slack` (the circle of the other round lies on this one within it); the pieces farther than `tol` + `slack` from
-/// the plane are beyond the slab in which the other round can come within the tolerance, and the stretch from the first
-/// piece that is not (or after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its
-/// length times the bound of the derivative along u of the cross section at the joint. Empty where a piece lies on the
-/// other side, or the bound is missing.
+/// plane z = 0 of the frame that `inverse` maps onto the world frame, whether that side is above it (z > 0), and the
+/// reach of its sliver at the joint. Halving the stretch towards the joint, every piece lies on the side of the first,
+/// or on the plane within `slack` (the circle of the other round lies on this one within it); the pieces farther than
+/// `tol` + `slack` from the plane are beyond the slab in which the other round can come within the tolerance, and the
+/// stretch from the first piece that is not (or after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver,
+/// whose points lie within its length times the bound of the derivative along u of the cross section at the joint.
+/// Empty where a piece lies on the other side, or the bound is missing.
 ///
 /// Why this suffices for [`joint`]: two points of the rounds within the tolerance of each other have heights over the
 /// plane that differ by at most it, and with each round on its closed side both lie within `tol` + `slack` of the
@@ -1011,9 +1022,9 @@ mod tests {
 
     #[test]
     fn two_rounds_on_one_side_of_the_circle_they_share_are_left_to_the_search_with_it() {
-        // The round of the edge of the plane x = 5 along +y from the joint lies on the side of the rim round: both tubes
-        // of radius 1 run on beyond the circle there, and cross near it where they part. The circle is a known branch
-        // for the search, not all the region holds.
+        // The round of the edge of the plane x = 5 along +y from the joint lies on the side of the rim round: both
+        // tubes of radius 1 run on beyond the circle there, and cross near it where they part. The circle is a known
+        // branch for the search, not all the region holds.
         let (_, rim) = joint_pair();
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
         let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
@@ -1062,10 +1073,10 @@ mod tests {
             Box2::new(Vec2::ZERO, Vec2::new(2.0, 2.0)),
             Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0)),
         ];
-        let pieces = pieces_in([&circle, &line], boxes, (0.0, TAU)).expect("lines against curves");
+        let pieces = pieces_in([&circle, &line], boxes, (0.0, TAU));
         assert_eq!(pieces.len(), 1);
         assert!(
-            pieces[0].0.abs() < 1e-12 && (pieces[0].1 - std::f64::consts::SQRT_2).abs() < 1e-12,
+            pieces[0].0.abs() < 1e-11 && (pieces[0].1 - std::f64::consts::SQRT_2).abs() < 1e-11,
             "{pieces:?}"
         );
     }
