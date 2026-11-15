@@ -1076,6 +1076,67 @@ fn situation_cells() -> Vec<Cell> {
             cost,
         });
     }
+    // The cost of a curve lying on a procedural surface over 100 mm: a line along the round of the edge of a box of
+    // that length, an edge of a body on the round; and a NURBS curve along an extruded ellipse and along a twisted
+    // sweep, each over 100 mm.
+    let (front, top, edge) = box_parts();
+    let long = blend_between(
+        (&front, &top),
+        &edge,
+        (0.0, 100.0),
+        seeds(&front, &top, &edge, 0.0),
+        2.0,
+    );
+    let long = Surface::Blend(Arc::new(long));
+    let line = Curve::Line(Line::new(long.eval(0.0, 0.0), Vec3::X));
+    let face = Box2::new(Vec2::new(0.0, -BLEND_FACE_V), Vec2::new(100.0, BLEND_FACE_V));
+    let (x, cost) = costed(|| line.intersect_surface(&long, 0.0, 100.0, face, TOL));
+    cells.push(Cell {
+        name: "a line of 100 mm on a round".to_string(),
+        wanted: whole.wanted(),
+        got: surface_verdict(&x, (0.0, 100.0), whole),
+        cost,
+    });
+    let profile = Curve::Ellipse(Ellipse::new(frame(Vec3::ZERO, Vec3::Z), 3.0, 1.5));
+    let extruded = Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)));
+    let twisted = Surface::Sweep(Arc::new(SweepSurface::new(
+        Curve::Line(Line::new(Vec3::new(1.0, 0.0, -1.0), Vec3::Z)),
+        Curve::Line(Line::new(Vec3::ZERO, Vec3::Y)),
+        Vec3::Z,
+        0.0,
+        Twist::Rate(0.03),
+    )));
+    for (name, surface, from, to, face) in [
+        (
+            "an extrusion",
+            &extruded,
+            Vec2::new(0.5, -50.0),
+            Vec2::new(0.5, 50.0),
+            Box2::new(Vec2::new(0.0, -60.0), Vec2::new(TAU, 60.0)),
+        ),
+        (
+            "a sweep",
+            &twisted,
+            Vec2::new(1.0, 0.0),
+            Vec2::new(1.0, 100.0),
+            Box2::new(Vec2::new(0.0, -1.0), Vec2::new(2.0, 101.0)),
+        ),
+    ] {
+        let curve = Curve::Nurbs(Arc::new(fitted(
+            |t| {
+                let uv = from + (to - from) * t;
+                surface.eval(uv.x, uv.y)
+            },
+            &[],
+        )));
+        let (x, cost) = costed(|| curve.intersect_surface(surface, 0.0, 1.0, face, TOL));
+        cells.push(Cell {
+            name: format!("a curve of 100 mm on {name}"),
+            wanted: whole.wanted(),
+            got: surface_verdict(&x, (0.0, 1.0), whole),
+            cost,
+        });
+    }
     // Two consecutive pieces of the round of the edge of a box, over [0, 5] and [5, 10], and their common cross
     // section at x = 5 as a curve on each, over the angles of the face of the round.
     let (front, top, edge) = box_parts();
