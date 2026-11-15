@@ -266,6 +266,22 @@ pub(super) enum CornerOn {
 }
 
 impl CornerOn {
+    /// The carrier of the place `s` of `edge`, a parameter measured on its curve: the vertex at an end that holds the
+    /// place ([`EdgeRef::vertex_at`]), else the place inside the edge. C1 splits the edge at a place inside, and one
+    /// within the tolerances of an end would leave a piece no longer than those tolerances.
+    ///
+    /// # Preconditions
+    /// `s` is finite.
+    ///
+    /// # Cost
+    /// One evaluation of the curve of the edge.
+    pub(super) fn on_edge(edge: EdgeRef<'_>, s: f64) -> CornerOn {
+        match edge.vertex_at(s) {
+            Some(v) => CornerOn::Vertex(v),
+            None => CornerOn::Edge(edge.id(), s),
+        }
+    }
+
     /// The carrier of one place found on `self` and on `other`: the more specific one (a vertex before an edge before
     /// nothing), or empty where both name objects of the body that do not meet at a point: two vertices, two edges,
     /// or an edge and a vertex that is none of its ends. Of two carriers on one edge the first, with its parameter.
@@ -458,7 +474,7 @@ mod tests {
     use std::f64::consts::TAU;
 
     use pm_geometry::{Circle, Curve, CurveEval, Frame, Line2, PCurve};
-    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3};
+    use pm_numerics::{LINEAR_RESOLUTION, Vec2, Vec3, same_parameter};
     use pm_topology::{FaceId, World};
 
     use super::{CornerOn, SheetCorner, SheetCurveKind, mitre_limit};
@@ -507,6 +523,24 @@ mod tests {
         let closed = apart.edge(closed);
         assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, 1.0), 0.0);
         assert_eq!(corner(CornerOn::Vertex(v)).parameter_on(closed, TAU - 1.0), TAU);
+    }
+
+    #[test]
+    fn a_place_measured_on_an_edge_within_the_tolerances_of_an_end_is_carried_by_its_vertex() {
+        // On a line of a block (parametrized by length): two measurements of the end that differ by far less than the
+        // tolerance, one beyond the resolution of the parameter, are both the vertex; a place beyond the tolerances
+        // of edge and vertex together lies inside the edge.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
+        let line = world.body(body).edges().next().expect("an edge");
+        let end = line.end().expect("an open edge").id();
+        let t1 = line.t1();
+        let measured = 1.2e-9;
+        assert!(!same_parameter(t1 - measured, t1));
+        assert_eq!(CornerOn::on_edge(line, t1), CornerOn::Vertex(end));
+        assert_eq!(CornerOn::on_edge(line, t1 - measured), CornerOn::Vertex(end));
+        let beyond = t1 - 3.0 * LINEAR_RESOLUTION;
+        assert_eq!(CornerOn::on_edge(line, beyond), CornerOn::Edge(line.id(), beyond));
     }
 
     #[test]

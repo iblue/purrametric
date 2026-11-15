@@ -6658,10 +6658,7 @@ impl<'w> Builder<'w> {
         };
         let position = contact.curve.eval(t);
         let tol = larger_tolerance(contact.deviation, edge.tolerance());
-        let on = match edge.vertex_at(s) {
-            Some(v) => CornerOn::Vertex(v),
-            None => CornerOn::Edge(edge.id(), s),
-        };
+        let on = CornerOn::on_edge(edge, s);
         let at = match on {
             CornerOn::Vertex(v) => self.world.vertex(v).point(),
             _ => position,
@@ -7559,25 +7556,19 @@ impl<'w> Builder<'w> {
                 "parameters of distinct vertices on one contact curve, sorted exactly",
             )
         });
-        // The place on the edge of the contact point at u, and the vertex where that place is clamped to an end.
-        let on_edge = |u: f64| {
-            let (at, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            (at, e.vertex_at(at))
-        };
+        // The place on the edge of the contact point at u.
+        let on_edge = |u: f64| e.curve().project(contact.curve.eval(u), e.t0(), e.t1()).0;
         for (k, (u, corner)) in [(a, ends[0]), (b, ends[1])].into_iter().enumerate() {
             if capped[k].is_some() {
                 continue;
             }
-            let (at, vertex) = on_edge(u);
+            let at = on_edge(u);
             let point = contact.curve.eval(u);
             // Beyond a vertex the contact point lies on the continuation of the curve, off the edge.
             if classify(point.dist(e.curve().eval(at)), tol + e.tolerance()) == Comparison::Greater {
                 continue;
             }
-            let on = match vertex {
-                Some(v) => CornerOn::Vertex(v),
-                None => CornerOn::Edge(edge, at),
-            };
+            let on = CornerOn::on_edge(e, at);
             let c = &mut self.corners.corners[corner];
             if matches!(c.on, CornerOn::Nothing) {
                 c.on = on;
@@ -7594,7 +7585,7 @@ impl<'w> Builder<'w> {
         let mut from = (a, ends[0]);
         for to in splits.into_iter().chain([(b, ends[1])]) {
             let middle = (from.0 + to.0) / 2.0;
-            let (_, vertex) = on_edge(middle);
+            let vertex = e.vertex_at(on_edge(middle));
             out.push(Segment {
                 t0: from.0,
                 t1: to.0,
@@ -7653,10 +7644,7 @@ impl<'w> Builder<'w> {
             let s = (t - beta) / alpha;
             let c = &mut self.corners.corners[corner];
             if matches!(c.on, CornerOn::Nothing) {
-                c.on = match self.world.edge(edge).vertex_at(s) {
-                    Some(v) => CornerOn::Vertex(v),
-                    None => CornerOn::Edge(edge, s),
-                };
+                c.on = CornerOn::on_edge(self.world.edge(edge), s);
             }
         }
         *segment = on_edge;
@@ -8036,7 +8024,7 @@ impl<'w> Builder<'w> {
             return Ok(None);
         };
         let edge = support.lane_at(span.lane).edge();
-        let (edge_id, t0, t1) = (edge.id(), edge.t0(), edge.t1());
+        let (t0, t1) = (edge.t0(), edge.t1());
         let Some(c) = self.continued((index, piece), side, v, k, within)? else {
             return Ok(None);
         };
@@ -8055,8 +8043,8 @@ impl<'w> Builder<'w> {
             );
             self.corners.corners[place].on
         } else {
-            let (r, _) = self.world.edge(edge_id).curve().project(c.position, t0, t1);
-            CornerOn::Edge(edge_id, r)
+            let (r, _) = edge.curve().project(c.position, t0, t1);
+            CornerOn::on_edge(edge, r)
         };
         let corner = self.add_extension(Pierced {
             edge: c.edge,
@@ -10622,10 +10610,7 @@ fn support_change(
         if !between || !smooth {
             return None;
         }
-        on_edge_within(e, p, tol).map(|t| match e.vertex_at(t) {
-            Some(v) => CornerOn::Vertex(v),
-            None => CornerOn::Edge(e.id(), t),
-        })
+        on_edge_within(e, p, tol).map(|t| CornerOn::on_edge(e, t))
     });
     on_edge.or_else(|| {
         let off = !on_support(world, (a, uv_a)) || !on_support(world, (b, uv_b));
