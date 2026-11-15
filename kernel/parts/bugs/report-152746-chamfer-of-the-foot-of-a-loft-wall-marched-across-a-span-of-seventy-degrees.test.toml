@@ -1,0 +1,22 @@
+description = "Bug report 2026-11-14-152746: a loft of a circle and a sketch of lines and arcs 60 above it, an extrusion, rounds, chamfers and holes, and a second loft whose side meets the start face of the first along a circle of radius 35.73; that edge chamfered with distance 1 (Chamfer 2), propagated around the whole circle in a chain of four edges. The march of the cross sections went over a span of 70 degrees of the edge in one step, from u = 5.05 to 2 pi: its predictor of first order lay 27 mm off the branch and Newton found another ball, touching the plane at a radius of 34.2 inside the edge and the wall 1.4 high; it had no cross section, and the chamfer failed as Operation.Blend.TooBig for every size from 0.05 to 2. Now a step of the march turns the ball by at most 0.11 rad and Newton moves it from the predictor by no more, and the chamfer builds."
+
+# Checked, against the body before Chamfer 2 (46 faces, 102 edges, 58 vertices, volume 72 339.699, area 31 482.185):
+# - Counts: 8 faces, 20 edges and 12 vertices more for the chain of four edges; V − E + F stays 2, as before (genus 4,
+#   with its rings). Which faces they are is not checked.
+# - Volume and area by Pappus over the exact cross sections of the march, 910 places around the circle: the triangle
+#   between the edge, the contact on the plane and the contact on the wall in the plane through the axis, its area times
+#   the radius of its centroid, summed over the angle, gives 77.343 removed against 77.354 here; the chord added and
+#   both legs removed, each times the radius of its middle, give −86.969 against −86.978 here. The legs vary from 0.64
+#   to 1.11 as the wall leans: the offsets are those of a ball of radius 1 (w · tan(a/2) from the edge for normals at
+#   the angle a), so ½ · 1 · 1 · 224.5 = 112 of a right angle does not apply.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 54
+edges = 122
+vertices = 70
+genus = 4
+volume = 72262.34489949806
+area = 31395.20661487977
+centroid = [-0.05007562350376716, 1.3297729051633882, 31.477592306788075]
