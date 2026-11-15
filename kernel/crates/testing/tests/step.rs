@@ -23,13 +23,17 @@ fn every_part_test_that_builds_comes_back_from_step() {
 }
 
 #[test]
-fn a_plate_and_a_loft_come_back_from_step() {
-    // Two part tests, the plate with its hole exact and the loft fitted: the sweep in small, in the gate, so that it
-    // cannot rot.
+fn a_plate_a_loft_blends_across_their_periods_and_an_apple_come_back_from_step() {
+    // The sweep in small, in the gate, so that it cannot rot: the plate with its hole exact, the loft fitted; two bodies
+    // with a blend whose loops lie in different copies of its periods, whose fit over the union of the boxes of the
+    // loops was the complement of the face; and an apple, a whole face bounded by vertex loops at its poles.
     let runner = TestRunner::new(repository_parts(), Timing::Reported);
     let filters = [
         "extrude/blind/plate-with-hole".to_string(),
         "loft/circle-against-a-crescent".to_string(),
+        "bugs/oblique-swept-cylinder-with-a-rounded-end-cut-across-the-round".to_string(),
+        "bugs/four-swept-circles-united-with-a-cylinder-whose-foot-is-rounded-r3".to_string(),
+        "bugs/apple-from-an-arc-ending-on-its-axis".to_string(),
     ];
     let results = step_round_trips(&runner, &filters, None).expect("the tests exist");
     let report = step_round_trip_report(&results);

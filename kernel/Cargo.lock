@@ -272,6 +272,7 @@ dependencies = [
  "pm-naming",
  "pm-numerics",
  "pm-operations",
+ "pm-oriented-geometry",
  "pm-topology",
 ]
 

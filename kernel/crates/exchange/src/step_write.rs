@@ -9,15 +9,20 @@
 //!   caller, all in one `ADVANCED_BREP_SHAPE_REPRESENTATION` of one product. Sheets are refused
 //!   ([`StepWriteError::NotSolid`]): AP214 holds them in a representation of their own, and the reader has none.
 //! - **Faces:** `ADVANCED_FACE` with a `FACE_BOUND` per loop and `same_sense` from the facing of the face and the
-//!   orientation of the written surface against the kernel's; a face without loops (a whole sphere or torus) gets a
-//!   `VERTEX_LOOP` at a point of its surface, which bounds nothing and makes no vertex when read.
+//!   orientation of the written surface against the kernel's; a face without loops (a whole sphere, apple or torus)
+//!   gets a `VERTEX_LOOP` at each pole of its surface, or at a point of a surface without one (a ring torus), which
+//!   bound nothing and make no vertex when read ([`whole_face_points`]).
 //! - **Edges:** `EDGE_CURVE` from the start vertex to the end vertex along the curve (`same_sense` true: every curve
 //!   is written with the parameter of the kernel's). A closed edge has its one vertex at both ends, as the standard
 //!   writes it, also on a B-spline that closes without a period (the import takes such an edge over the whole range
 //!   of the curve); a ring (an edge without vertices) gets a vertex at its start, so that it reads back as a closed
-//!   edge with one vertex more than the body has. An edge the kernel runs through twice in one loop of a face (a seam,
-//!   e.g. the side of a closed profile swept with a twist) is written twice in its `EDGE_LOOP`, as the standard has a
-//!   seam; the import of the kernel refuses such a face yet ([`pm_operations::ImportError::Seam`]).
+//!   edge with one vertex more than the body has. An edge a face runs through twice (a seam) is written twice in its
+//!   `EDGE_LOOP`, as the standard has a seam, where it closes the written surface; a seam where the surface meets
+//!   itself otherwise (the side of a closed profile swept with a twist) is refused ([`StepWriteError::Seam`]).
+//! - **Check:** every face as written is checked against the kernel's ([`Writer::check`]): its surface is fitted over
+//!   the range of its layout, the copy of the parameter plane in which its loops bound it together; every lane lies
+//!   inside the patch written; the gap between every written edge and the written surfaces of its faces is measured,
+//!   and the uncertainty the file states covers it. A face that fails is refused, never written wrong.
 //!
 //! Decision on closed edges: not split. Splitting a closed edge in two at its middle would give the body a vertex it
 //! does not have and every system a seam the kernel never had; the form with one vertex is the standard's, and where
@@ -54,15 +59,20 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, FIT_TRUE_ACCURACY, Frame, KnotVector, NurbsCurve, NurbsSurface, Surface, SurfaceEval,
+    Curve, CurveEval, FIT_SAMPLES_PER_SPAN, FIT_TRUE_ACCURACY, Frame, KnotVector, NurbsCurve, NurbsSurface, PCurveEval,
+    ParameterAxis, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_parameters, compare_with_tolerance,
-    equal_exact, larger_exact, largest_tolerance, parameter_resolution_at, same_parameter,
+    Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, compare_exact, compare_parameters,
+    compare_with_tolerance, equal_exact, exceeds_local_tolerance, larger_exact, larger_tolerance, largest_tolerance,
+    parameter_resolution_at, parameter_step, part_bounds, same_parameter,
 };
+use pm_oriented_geometry::UvLayout;
+use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, EdgeRef, FaceId, FaceRef, Facing, ShellRef, VertexId, VertexRef, World,
 };
@@ -90,7 +100,26 @@ pub enum StepWriteError {
     Surface(FaceId),
     /// The curve of the edge has no form in the file and its fit does not converge.
     Curve(EdgeId),
+    /// A lane of the face leaves the patch of the surface written for it: the file would not hold the face.
+    Region(FaceId),
+    /// The edge as written lies farther from the surface written for one of its faces than the largest local
+    /// tolerance allows a file to state.
+    Gap(EdgeId),
+    /// The face runs through one of its edges twice at places that do not close its written surface (the side of a
+    /// closed profile swept with a twist that turns it onto its neighbour), which the writer refuses rather than
+    /// writing a seam a reader takes for a closure of the surface.
+    Seam(FaceId),
 }
+
+/// Places per span of a written curve at which [`Writer::check`] measures the gap of an edge to the surface of its
+/// face: twice as many as a fit measures itself at ([`pm_geometry::FIT_SAMPLES_PER_SPAN`]), so that the check falls
+/// between the places of the fits as well.
+const CHECK_PLACES_PER_SPAN: usize = 2 * FIT_SAMPLES_PER_SPAN;
+
+/// The factor between the largest gap the check measures and the uncertainty a file states: the ratio of the true
+/// deviation of a fit to the one measured at its places ([`FIT_TRUE_ACCURACY`] over [`pm_numerics::FIT_ACCURACY`]),
+/// as the gap between the places of the check may exceed the one at them by as much.
+const GAP_MARGIN: f64 = FIT_TRUE_ACCURACY / FIT_ACCURACY;
 
 /// A body to write, with the name the file gives it.
 #[derive(Clone, Copy, Debug)]
@@ -129,9 +158,13 @@ pub struct WrittenStep {
     pub fitted_edges: usize,
     /// The largest deviation of a fit measured at its places, in mm.
     pub deviation: f64,
-    /// The uncertainty the file states, in mm: the largest tolerance of an edge or a vertex of the solids, plus
-    /// [`FIT_TRUE_ACCURACY`] for the fitted surfaces and once more for the fitted curves, if any, as an edge fitted
-    /// and its face fitted may each lie that far from where the kernel has them.
+    /// The uncertainty the file states, in mm: the larger of the largest tolerance of an edge or a vertex of the
+    /// solids and the largest gap measured between a written edge and the written surface of one of its faces or one
+    /// of its vertices, times [`GAP_MARGIN`] for the places between those of the measurement.
+    ///
+    /// Decision: measured, not summed from bounds. The sum of the largest tolerance and the accuracy of each fit
+    /// holds only against the kernel's exact geometry; what a reader meets is the fitted edge against the fitted
+    /// surface, which the check measures as written.
     pub uncertainty: f64,
 }
 
@@ -150,7 +183,9 @@ pub struct WrittenStep {
 ///
 /// # Errors
 /// [`StepWriteError::NoSolid`] for no body, [`StepWriteError::NotSolid`] for a sheet, [`StepWriteError::Surface`]
-/// and [`StepWriteError::Curve`] where a fit does not converge.
+/// and [`StepWriteError::Curve`] where a fit does not converge, [`StepWriteError::Seam`] for a face that runs through
+/// an edge twice, [`StepWriteError::Region`] where a face leaves its written patch and [`StepWriteError::Gap`] where an
+/// edge lies farther from its written surface than a tolerance may be.
 ///
 /// # Cost
 /// O(faces + edges + vertices) instances, and a fit per face on a surface without a form in the file and per edge on
@@ -213,10 +248,13 @@ pub fn write_step(
         file: Part21::default(),
         vertices: BTreeMap::new(),
         edges: BTreeMap::new(),
+        curves: BTreeMap::new(),
         exact_faces: 0,
         fitted_faces: 0,
         fitted_edges: 0,
         deviation: 0.0,
+        gap: 0.0,
+        gap_edge: None,
     };
     let mut items = Vec::with_capacity(bodies.len() + 1);
     for b in bodies {
@@ -228,8 +266,13 @@ pub fn write_step(
             .map(|e| e.tolerance())
             .chain(body.vertices().map(|v| v.tolerance()))
     }));
-    let fitted = |count: usize| if count > 0 { FIT_TRUE_ACCURACY } else { 0.0 };
-    let uncertainty = tolerance + fitted(writer.fitted_faces) + fitted(writer.fitted_edges);
+    let gap = writer.gap * GAP_MARGIN;
+    if let Some(edge) = writer.gap_edge
+        && exceeds_local_tolerance(gap)
+    {
+        return Err(StepWriteError::Gap(edge));
+    }
+    let uncertainty = larger_tolerance(tolerance, gap);
     writer.product(items, header.product, uncertainty);
     Ok(WrittenStep {
         text: writer.file.to_text(&header_section(header)),
@@ -337,6 +380,36 @@ fn control_order(knots: &KnotVector) -> Vec<usize> {
     }
 }
 
+/// Whether the two places `a` and `b` of one point of the written surface `surface`, the parameters of the two lanes of
+/// a seam at one place of its edge, lie across a closure of the surface, as a reader takes a seam: in each direction
+/// either at the same parameter (up to whole periods of a periodic direction) or the whole width of the range of the
+/// knots apart (the two ends of a patch that closes there, e.g. a closed spline that is not periodic, extruded), within
+/// the change of the parameter that covers `reach` at the speed of the surface at `a`.
+///
+/// Decision: a seam that does not close the surface is refused, not written twice in one loop. Such a seam joins two
+/// places that are no closure apart, e.g. the side of a square profile swept around a closed path with a quarter turn,
+/// whose rims meet each other a quarter of its period shifted: written so, a CADFS read the twisted ring as
+/// a body without volume (its swept face with an area of −1,018 mm²), and the import of the kernel refuses it
+/// ([`pm_operations::ImportError::Seam`]). Rejected: cutting such a face along new edges into faces without a seam,
+/// which needs new curves on the surface and new vertices, a topology the body does not have.
+///
+/// # Cost
+/// One evaluation of the first derivatives.
+fn closes_across(surface: &Surface, a: Vec2, b: Vec2, reach: f64) -> bool {
+    let d = surface.derivatives(a.x, a.y, 1);
+    let offset = surface.unrolled(b, a) - a;
+    let widths = surface.defined_widths();
+    let closes = |offset: f64, width: f64, speed: f64| {
+        let Some(tolerance) = parameter_step(reach, speed) else {
+            // At a standstill, a pole, every change stays at the point.
+            return true;
+        };
+        let at = |target: f64| compare_with_tolerance(offset.abs(), target, tolerance) == Comparison::Within;
+        at(0.0) || (width.is_finite() && at(width))
+    };
+    closes(offset.x, widths.x, d.at(1, 0).length()) && closes(offset.y, widths.y, d.at(0, 1).length())
+}
+
 /// Whether the range [lo, hi] of an edge or a face lies within the range of the knots of a direction: a periodic
 /// direction holds every range, an open one its own, up to the parameter that a step of the linear resolution in
 /// space takes at `speed`, the largest speed of the spline at the ends of its knots in that direction (at least the
@@ -391,11 +464,17 @@ struct Writer {
     vertices: BTreeMap<VertexId, u64>,
     /// The `EDGE_CURVE` of every edge written.
     edges: BTreeMap<EdgeId, u64>,
+    /// The curve written for every edge written, with the parameter of the kernel's.
+    curves: BTreeMap<EdgeId, Curve>,
     exact_faces: usize,
     fitted_faces: usize,
     fitted_edges: usize,
     /// The largest deviation of a fit measured.
     deviation: f64,
+    /// The largest gap measured between a written edge and the written surface of one of its faces or one of its
+    /// vertices ([`Writer::check`]), and the edge.
+    gap: f64,
+    gap_edge: Option<EdgeId>,
 }
 
 impl Writer {
@@ -498,18 +577,21 @@ impl Writer {
                 vec![text(""), Parameter::Reference(edge_loop), flag(!void)],
             ));
         }
-        let (surface, agrees) = self.surface(face)?;
+        let layout = face.uv_layout();
+        let (surface, agrees, written) = self.surface(face, layout.range)?;
+        self.check(face, &layout, &written)?;
         if bounds.is_empty() {
-            // A face that is a whole closed surface: a vertex loop at a point of it, which bounds nothing.
-            let s = face.surface();
-            let middle = s.principal_region(Box2::unbounded()).center();
-            let point = self.point(s.eval(middle.x, middle.y));
-            let vertex = self.add("VERTEX_POINT", vec![text(""), Parameter::Reference(point)]);
-            let vertex_loop = self.add("VERTEX_LOOP", vec![text(""), Parameter::Reference(vertex)]);
-            bounds.push(self.add(
-                "FACE_BOUND",
-                vec![text(""), Parameter::Reference(vertex_loop), flag(true)],
-            ));
+            // A face that is a whole closed surface: a vertex loop at each of its singular points, which bound nothing
+            // and close it there; without one, at a point of it.
+            for point in whole_face_points(face.surface()) {
+                let point = self.point(point);
+                let vertex = self.add("VERTEX_POINT", vec![text(""), Parameter::Reference(point)]);
+                let vertex_loop = self.add("VERTEX_LOOP", vec![text(""), Parameter::Reference(vertex)]);
+                bounds.push(self.add(
+                    "FACE_BOUND",
+                    vec![text(""), Parameter::Reference(vertex_loop), flag(true)],
+                ));
+            }
         }
         let same_sense = ((face.facing() == Facing::Outward) == agrees) != void;
         Ok(self.add(
@@ -521,6 +603,86 @@ impl Writer {
                 flag(same_sense),
             ],
         ))
+    }
+
+    /// Checks the face as written against the kernel's and measures how far its written edges lie from its written
+    /// surface: at [`CHECK_PLACES_PER_SPAN`] places per span of the written curve of every lane, the point of the
+    /// written curve against the point of the written surface at the parameters of the lane in the layout of the face,
+    /// which must lie inside the written patch, and the vertices at the ends against the curve. The largest distance
+    /// is the gap of the file ([`Writer::gap`]), from which its uncertainty follows.
+    ///
+    /// An edge the face runs through twice (a seam) must close the written surface: see [`closes_across`].
+    ///
+    /// Why: a reader bounds the face on the written surface by the written edges alone. Where an edge leaves the patch
+    /// the face is not on it; where the edges lie farther from the surface than the file says, a reader trims elsewhere.
+    ///
+    /// # Errors
+    /// [`StepWriteError::Region`] if a lane leaves the patch written for its face, [`StepWriteError::Seam`] if a seam
+    /// does not close the written surface.
+    ///
+    /// # Cost
+    /// Per lane [`CHECK_PLACES_PER_SPAN`] evaluations per span of the curve, of the curve in the parameter plane and of
+    /// the surface.
+    fn check(&mut self, face: FaceRef<'_>, layout: &UvLayout, written: &Surface) -> Result<(), StepWriteError> {
+        let patch = match written {
+            Surface::Nurbs(nurbs) => Some((Arc::clone(nurbs), written.defined_speeds())),
+            _ => None,
+        };
+        let inside = |uv: Vec2| {
+            patch.as_ref().is_none_or(|(nurbs, speeds)| {
+                within_knots(nurbs.u_knots(), uv.x, uv.x, speeds.x)
+                    && within_knots(nurbs.v_knots(), uv.y, uv.y, speeds.y)
+            })
+        };
+        let mut seams: BTreeMap<EdgeId, Vec2> = BTreeMap::new();
+        for (lp, &shift) in face.loops().zip(&layout.shifts) {
+            for lane in lp.lanes() {
+                let edge = lane.edge();
+                let curve = self
+                    .curves
+                    .get(&edge.id())
+                    .expect("every edge of a face is written before its check")
+                    .clone();
+                let (t0, t1) = (edge.t0(), edge.t1());
+                let middle = lane.pcurve().eval((t0 + t1) / 2.0) + shift;
+                if let Some(&first) = seams.get(&edge.id()) {
+                    if !closes_across(written, first, middle, 2.0 * edge.tolerance()) {
+                        return Err(StepWriteError::Seam(face.id()));
+                    }
+                } else {
+                    seams.insert(edge.id(), middle);
+                }
+                let spans = curve.spans(t0, t1);
+                for span in spans.windows(2) {
+                    for t in part_bounds(span[0], span[1], CHECK_PLACES_PER_SPAN) {
+                        let uv = lane.pcurve().eval(t) + shift;
+                        if !inside(uv) {
+                            return Err(StepWriteError::Region(face.id()));
+                        }
+                        self.measured(edge.id(), curve.eval(t).dist(written.eval(uv.x, uv.y)));
+                    }
+                }
+                for (vertex, t) in [(edge.start(), t0), (edge.end(), t1)] {
+                    if let Some(vertex) = vertex {
+                        self.measured(edge.id(), curve.eval(t).dist(vertex.point()));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a gap measured at the edge `edge`.
+    fn measured(&mut self, edge: EdgeId, gap: f64) {
+        let wider = compare_exact(
+            gap,
+            self.gap,
+            "gaps measured in one file, the largest of which it states; a tie keeps the first",
+        ) == Ordering::Greater;
+        if wider {
+            self.gap = gap;
+            self.gap_edge = Some(edge);
+        }
     }
 
     /// The `VERTEX_POINT` of a vertex, written at its first use.
@@ -564,40 +726,35 @@ impl Writer {
     }
 
     /// The curve of an edge, with the parameter of the kernel's curve: exact where it has a form, fitted over the range
-    /// of the edge otherwise (periodic where the edge closes and the curve repeats after its range).
+    /// of the edge otherwise (periodic where the edge closes and the curve repeats after its range). Kept as written
+    /// for the check of the faces ([`Writer::check`]).
     fn curve(&mut self, edge: EdgeRef<'_>) -> Result<u64, StepWriteError> {
         let (t0, t1) = (edge.t0(), edge.t1());
-        match edge.curve() {
+        let (written, curve) = match edge.curve() {
             Curve::Line(line) => {
                 let origin = self.point(line.origin());
                 let direction = self.direction(line.direction());
                 let vector = self.add("VECTOR", vec![text(""), Parameter::Reference(direction), real(1.0)]);
-                Ok(self.add(
-                    "LINE",
-                    vec![text(""), Parameter::Reference(origin), Parameter::Reference(vector)],
-                ))
+                let entity = vec![text(""), Parameter::Reference(origin), Parameter::Reference(vector)];
+                (self.add("LINE", entity), edge.curve().clone())
             }
             Curve::Circle(circle) => {
                 let placement = self.placement(circle.frame());
-                Ok(self.add(
-                    "CIRCLE",
-                    vec![text(""), Parameter::Reference(placement), real(circle.radius())],
-                ))
+                let entity = vec![text(""), Parameter::Reference(placement), real(circle.radius())];
+                (self.add("CIRCLE", entity), edge.curve().clone())
             }
             Curve::Ellipse(ellipse) => {
                 let placement = self.placement(ellipse.frame());
-                Ok(self.add(
-                    "ELLIPSE",
-                    vec![
-                        text(""),
-                        Parameter::Reference(placement),
-                        real(ellipse.major()),
-                        real(ellipse.minor()),
-                    ],
-                ))
+                let entity = vec![
+                    text(""),
+                    Parameter::Reference(placement),
+                    real(ellipse.major()),
+                    real(ellipse.minor()),
+                ];
+                (self.add("ELLIPSE", entity), edge.curve().clone())
             }
             Curve::Nurbs(nurbs) if winds_not(nurbs) && within_knots(nurbs.knots(), t0, t1, end_speed(nurbs)) => {
-                Ok(self.nurbs_curve(nurbs))
+                (self.nurbs_curve(nurbs), edge.curve().clone())
             }
             curve => {
                 let closed = edge.start().map(|v| v.id()) == edge.end().map(|v| v.id())
@@ -607,9 +764,11 @@ impl Writer {
                     .map_err(|_| StepWriteError::Curve(edge.id()))?;
                 self.fitted_edges += 1;
                 self.fitted(deviation);
-                Ok(self.nurbs_curve(&fitted))
+                (self.nurbs_curve(&fitted), Curve::Nurbs(Arc::new(fitted)))
             }
-        }
+        };
+        self.curves.insert(edge.id(), curve);
+        Ok(written)
     }
 
     /// A NURBS curve as a `B_SPLINE_CURVE_WITH_KNOTS`, rational as the complex instance with
@@ -659,17 +818,26 @@ impl Writer {
     /// of a plane is right-handed with z the normal in both. The inner sheet of a degenerate torus (a lemon, the
     /// kernel's negative major radius) has STEP's normal turned against the kernel's, as the reader takes it. B-splines,
     /// exact or fitted, have the kernel's parameters and so its normal S_u × S_v.
-    fn surface(&mut self, face: FaceRef<'_>) -> Result<(u64, bool), StepWriteError> {
+    ///
+    /// # Returns
+    /// The instance of the surface, whether its normal is the kernel's, and the surface as written, with the kernel's
+    /// parameters: the kernel's own where it is written exactly, the B-spline otherwise.
+    fn surface(&mut self, face: FaceRef<'_>, region: Box2) -> Result<(u64, bool, Surface), StepWriteError> {
         let outward = |frame: &Frame| compare_exact(frame.sigma(), 0.0, "σ is ±1") == Ordering::Greater;
+        let same = face.surface().clone();
         let exact = match face.surface() {
             Surface::Plane(plane) => {
                 let placement = self.placement(plane.frame());
-                Some((self.add("PLANE", vec![text(""), Parameter::Reference(placement)]), true))
+                Some((
+                    self.add("PLANE", vec![text(""), Parameter::Reference(placement)]),
+                    true,
+                    same,
+                ))
             }
             Surface::Cylinder(cylinder) => {
                 let placement = self.placement(cylinder.frame());
                 let entity = vec![text(""), Parameter::Reference(placement), real(cylinder.radius())];
-                Some((self.add("CYLINDRICAL_SURFACE", entity), outward(cylinder.frame())))
+                Some((self.add("CYLINDRICAL_SURFACE", entity), outward(cylinder.frame()), same))
             }
             Surface::Cone(cone) => {
                 let placement = self.placement(cone.frame());
@@ -679,12 +847,12 @@ impl Writer {
                     real(cone.radius()),
                     real(cone.half_angle()),
                 ];
-                Some((self.add("CONICAL_SURFACE", entity), outward(cone.frame())))
+                Some((self.add("CONICAL_SURFACE", entity), outward(cone.frame()), same))
             }
             Surface::Sphere(sphere) => {
                 let placement = self.placement(sphere.frame());
                 let entity = vec![text(""), Parameter::Reference(placement), real(sphere.radius())];
-                Some((self.add("SPHERICAL_SURFACE", entity), outward(sphere.frame())))
+                Some((self.add("SPHERICAL_SURFACE", entity), outward(sphere.frame()), same))
             }
             Surface::Torus(torus) => {
                 let placement = self.placement(torus.frame());
@@ -704,26 +872,24 @@ impl Writer {
                     ];
                     self.add("DEGENERATE_TOROIDAL_SURFACE", parameters)
                 };
-                Some((entity, outward(torus.frame()) != lemon))
+                Some((entity, outward(torus.frame()) != lemon, same))
             }
             Surface::Nurbs(nurbs) => {
-                let region = face_region(face);
                 let speeds = face.surface().defined_speeds();
                 let inside = within_knots(nurbs.u_knots(), region.min.x, region.max.x, speeds.x)
                     && within_knots(nurbs.v_knots(), region.min.y, region.max.y, speeds.y);
-                inside.then(|| (self.nurbs_surface(nurbs), true))
+                inside.then(|| (self.nurbs_surface(nurbs), true, face.surface().clone()))
             }
             Surface::Extrusion(extrusion) => {
-                // In v as far as a fit would reach, the extrusion has no end there; in u within the profile's knots.
-                let (region, heights) = (face_region(face), fit_region(face));
+                // In v as far as the face reaches, the extrusion has no end there; in u within the profile's knots.
                 let speed = match extrusion.profile() {
                     Curve::Nurbs(profile) => end_speed(profile),
                     _ => 0.0,
                 };
                 extrusion
-                    .nurbs_between(heights.min.y, heights.max.y)
+                    .nurbs_between(region.min.y, region.max.y)
                     .filter(|nurbs| within_knots(nurbs.u_knots(), region.min.x, region.max.x, speed))
-                    .map(|nurbs| (self.nurbs_surface(&nurbs), true))
+                    .map(|nurbs| (self.nurbs_surface(&nurbs), true, Surface::Nurbs(Arc::new(nurbs))))
             }
             Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => None,
         };
@@ -733,11 +899,11 @@ impl Writer {
         }
         let (fitted, deviation) = face
             .surface()
-            .fitted(fit_region(face))
+            .fitted(fit_region(face.surface(), region))
             .map_err(|_| StepWriteError::Surface(face.id()))?;
         self.fitted_faces += 1;
         self.fitted(deviation);
-        Ok((self.nurbs_surface(&fitted), true))
+        Ok((self.nurbs_surface(&fitted), true, Surface::Nurbs(Arc::new(fitted))))
     }
 
     /// A NURBS surface as a `B_SPLINE_SURFACE_WITH_KNOTS`, rational as the complex instance with
@@ -899,6 +1065,29 @@ impl Writer {
     }
 }
 
+/// The points of the vertex loops of a face that is a whole closed surface: its poles, the singular points where the
+/// surface closes (the two of a sphere and of an apple or a lemon on the axis); for a surface without one, closed by
+/// its periods alone (a ring torus), the middle of its principal region.
+///
+/// Decision: a vertex loop at a singular point. There the face has a point that bounds it, as an apex or a pole bounds
+/// a face in the files of other systems; a CADFS flagged an apple bounded by a vertex loop at a regular
+/// point of its equator, which it does not flag at a pole.
+fn whole_face_points(surface: &Surface) -> Vec<Vec3> {
+    let poles: Vec<Vec3> = surface
+        .poles()
+        .iter()
+        .map(|pole| match pole.axis {
+            ParameterAxis::U => surface.eval(0.0, pole.at),
+            ParameterAxis::V => surface.eval(pole.at, 0.0),
+        })
+        .collect();
+    if !poles.is_empty() {
+        return poles;
+    }
+    let middle = surface.principal_region(Box2::unbounded()).center();
+    vec![surface.eval(middle.x, middle.y)]
+}
+
 /// The year of the application protocol definition AP214 as its schema names it.
 const STEP_PROTOCOL_YEAR: i64 = 2000;
 
@@ -911,28 +1100,21 @@ fn winds_not(nurbs: &NurbsCurve) -> bool {
     ) == Ordering::Equal
 }
 
-/// The region of the parameter plane the loops of a face cover: the union of the boxes of the curves of its lanes; for
-/// a face without loops the principal region of its surface.
-fn face_region(face: FaceRef<'_>) -> Box2 {
-    let region = face.lanes().fold(Box2::empty(), |b, lane| b.union(&lane.uv_box()));
-    if region.is_empty() {
-        face.surface().principal_region(Box2::unbounded())
-    } else {
-        region
-    }
-}
-
-/// The region over which the surface of a face is fitted: the region of the face ([`face_region`]) cut to the domain of
-/// the surface; one whole period from its start in a periodic direction where the region reaches a period, within the
-/// parameter resolution.
+/// The region over which the surface of a face is fitted: `region`, the range of the face in its layout
+/// ([`OrientedFaceRef::uv_layout`]), cut to the domain of the surface; one whole period from its start in a periodic
+/// direction where the region reaches a period, within the parameter resolution.
+///
+/// Decision: the range of the layout, the copy in which the loops bound the face together, not the union of the
+/// boxes of the lanes. On a periodic surface each loop lies in a copy of its own, and that union was the complement of
+/// the face where its loops lay in copies a period apart: the round along the end of an oblique swept cylinder, a band
+/// across v = 2π of a blend about a closed edge, was fitted over the 5.84 radians between its contact curves on the
+/// other side, and a reader took the 16,415 mm² between them on that patch for the face of 7,523 mm².
 ///
 /// Decision: no margin around the region. The edges of the face then lie on the border of the fitted surface, as they
 /// lie on the border of a trimmed surface in every file. Rejected: a margin of a 64th of the width, which kept the
 /// border free of the edges, but reached into the fold of a blend surface beside its band, where no regular fit
 /// exists (the round over a hole keeping its rim, singular a 40th of a radian beyond its contact curve).
-pub(crate) fn fit_region(face: FaceRef<'_>) -> Box2 {
-    let surface = face.surface();
-    let region = face_region(face);
+pub(crate) fn fit_region(surface: &Surface, region: Box2) -> Box2 {
     let (pu, pv) = surface.periods();
     let widen = |lo: f64, hi: f64, period: Option<f64>| -> (f64, f64) {
         match period.map(|p| (p, compare_parameters(hi - lo, p))) {

@@ -78,8 +78,10 @@ pub fn step_file(
             let object = match &error {
                 StepWriteError::NoSolid => None,
                 StepWriteError::NotSolid(body) => Some(world.body(*body).name().clone()),
-                StepWriteError::Surface(face) => Some(world.face(*face).name().clone()),
-                StepWriteError::Curve(edge) => world.edge(*edge).name().cloned(),
+                StepWriteError::Surface(face) | StepWriteError::Region(face) | StepWriteError::Seam(face) => {
+                    Some(world.face(*face).name().clone())
+                }
+                StepWriteError::Curve(edge) | StepWriteError::Gap(edge) => world.edge(*edge).name().cloned(),
             };
             Refusal::Export(error, object)
         })

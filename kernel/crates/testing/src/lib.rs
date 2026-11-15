@@ -50,7 +50,8 @@ pub use library::{
 pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
 pub use sketch_sources::SketchSources;
 pub use step_round_trip::{
-    BodyRoundTrip, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips, step_round_trips_agree,
+    BodyRoundTrip, FaceDifference, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips,
+    step_round_trips_agree,
 };
 pub use test::{
     CountedKind, DiscoveryError, Expectation, PART_EXTENSION, PartSource, PartTest, SNAPSHOT_EXTENSION, TEST_EXTENSION,

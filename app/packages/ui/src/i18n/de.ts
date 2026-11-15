@@ -107,6 +107,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Export.NotSolid': '{o0} ist kein Volumenkörper: Als STEP werden nur Volumenkörper exportiert.',
   'error.Export.Surface': 'Die Fläche von {o0} konnte für die STEP-Datei nicht angenähert werden.',
   'error.Export.Curve': 'Die Kurve von {o0} konnte für die STEP-Datei nicht angenähert werden.',
+  'error.Export.Region': 'Die Fläche von {o0} ließ sich nicht so schreiben, dass sie die ganze Face enthält.',
+  'error.Export.Gap':
+    'Die Edge {o0} läge in der STEP-Datei weiter von ihren Faces entfernt, als eine Toleranz sein darf.',
+  'error.Export.Seam': '{o0} läuft zweimal durch eine ihrer Edges; das kann der STEP-Export noch nicht schreiben.',
   'command.xray': 'Röntgenblick',
   'command.finishSketch': 'Skizze beenden',
   'command.cancelSketch': 'Änderungen der Skizze verwerfen',

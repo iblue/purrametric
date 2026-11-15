@@ -23,7 +23,9 @@ features = [
   "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "geometric-algorithms",
   "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
-exchange = ["operations", "analysis", "topology", "geometric-algorithms", "geometry", "numerics", "naming"]
+exchange = [
+  "operations", "analysis", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics", "naming",
+]
 operations = [
   "analysis", "face-algorithms", "oriented-geometry", "topology", "geometric-algorithms", "geometry", "numerics",
   "naming", "errors", "trace", "cache", "arena",

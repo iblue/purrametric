@@ -293,14 +293,44 @@ fn a_box_with_a_hole_is_written_exactly_with_its_rings() {
     }
 }
 
+/// The points of the vertex loops of a file.
+fn vertex_loop_points(text: &str) -> Vec<Vec3> {
+    let file = crate::Part21::parse(text.as_bytes()).expect("well formed");
+    let referred = |p: &crate::Parameter| p.as_reference().and_then(|r| file.get(r)).expect("a reference");
+    file.instances()
+        .filter(|(_, i)| i.simple_name() == Some("VERTEX_LOOP"))
+        .map(|(_, l)| {
+            let vertex = referred(&l.first_part().1[1]);
+            let point = referred(&vertex.first_part().1[1]);
+            let c: Vec<f64> = point.first_part().1[1]
+                .as_list()
+                .expect("coordinates")
+                .iter()
+                .map(|x| x.as_number().expect("a number"))
+                .collect();
+            Vec3::new(c[0], c[1], c[2])
+        })
+        .collect()
+}
+
 #[test]
 fn a_sphere_a_torus_and_a_cone_with_their_poles_are_written_exactly() {
-    // A whole sphere and a whole torus: one face without a loop each, a vertex loop in the file.
-    for profile in [half_disc(2.0), circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along)] {
+    // A whole sphere and a whole torus: one face without a loop each, vertex loops in the file: at the two poles of the
+    // sphere on the axis, at one point of the ring torus, which has none.
+    for (profile, poles) in [
+        (half_disc(2.0), 2),
+        (circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along), 0),
+    ] {
         let (world, solid) = revolved(std::slice::from_ref(&profile), TAU);
         assert_eq!(world.body(solid).edges().count(), 0);
         let (written, _, _) = round_trip(&world, &[solid]);
-        assert!(written.text.contains("VERTEX_LOOP"));
+        let points = vertex_loop_points(&written.text);
+        assert_eq!(points.len(), poles.max(1));
+        if poles > 0 {
+            for p in points {
+                assert!((p.x.abs() + p.z.abs()) < 1e-12, "a pole on the axis, got {p:?}");
+            }
+        }
         // Part of a turn: caps, the seam-less periodic faces bounded by circles and the poles on edges.
         let (world, solid) = revolved(&[profile], 2.0);
         round_trip(&world, &[solid]);
@@ -346,6 +376,15 @@ fn an_apple_and_a_lemon_are_degenerate_tori_with_their_sheet() {
             .expect("a torus");
         assert!(torus.is_spindle());
         let (written, _, _) = round_trip(&world, &[solid]);
+        // Its vertex loops at its two poles on the axis, not at a regular point of its sheet.
+        let points = vertex_loop_points(&written.text);
+        assert_eq!(points.len(), 2, "{x}");
+        for p in points {
+            assert!(
+                (p.x.abs() + p.z.abs()) < 1e-12 && (p.y.abs() - half).abs() < 1e-12,
+                "a pole, got {p:?}"
+            );
+        }
         let select_outer = if x > 0.0 { ",.T.);" } else { ",.F.);" };
         assert!(
             written
@@ -470,7 +509,10 @@ fn an_extruded_spline_is_a_b_spline_exactly_and_its_fit_is_the_same_solid() {
         .faces()
         .find(|f| matches!(f.surface(), Surface::Extrusion(_)))
         .expect("the side of the spline");
-    let region = crate::step_write::fit_region(face);
+    let region = crate::step_write::fit_region(
+        face.surface(),
+        pm_oriented_geometry::prelude::OrientedFaceRef::uv_layout(face).range,
+    );
     let (fitted, deviation) = face.surface().fitted(region).expect("a smooth surface");
     assert!(deviation <= pm_numerics::FIT_ACCURACY);
     let Surface::Nurbs(exact) = read
@@ -608,6 +650,53 @@ fn a_twisted_sweep_is_fitted_within_the_accuracy() {
     let (written, _, _) = round_trip(&world, &[solid]);
     assert_eq!(written.fitted_faces, 4);
     assert!(written.fitted_edges > 0, "the side edges are curves on the sweep");
+}
+
+#[test]
+fn a_ring_twisted_onto_its_neighbour_is_refused_for_its_seam_and_one_without_a_twist_is_written() {
+    // A square swept around a whole circle: with a quarter turn of twist each side comes back as its neighbour, so the
+    // sides are one face that runs through its edge at the start twice, a quarter of its period shifted; without a
+    // twist each side closes on itself.
+    let (radius, half) = (5.0, 0.5);
+    let square = polygon(&[
+        Vec3::new(radius - half, -half, 0.0),
+        Vec3::new(radius + half, -half, 0.0),
+        Vec3::new(radius + half, half, 0.0),
+        Vec3::new(radius - half, half, 0.0),
+    ]);
+    let around = Frame::new(Vec3::ZERO, Vec3::Y, Vec3::X).expect("not parallel");
+    for (twist, sides) in [(FRAC_PI_2 / (TAU * radius), 1), (0.0, 4)] {
+        let path = SweepPath {
+            chain: CurveChain::new(
+                vec![ChainPiece::new(
+                    Curve::Circle(Circle::new(around, radius)),
+                    0.0,
+                    TAU,
+                    false,
+                )],
+                true,
+            ),
+            normal: Vec3::Y,
+            twist,
+        };
+        let mut world = World::new();
+        let profile = sheet(&mut world, std::slice::from_ref(&square));
+        let solid = world
+            .sweep(profile, &path, named(Token::Body, 1), by_cell())
+            .expect("a ring");
+        world.remove_body(profile);
+        assert_eq!(world.body(solid).faces().count(), sides);
+        if sides == 4 {
+            round_trip(&world, &[solid]);
+        } else {
+            let body = [StepBody {
+                body: solid,
+                name: "twisted",
+            }];
+            let error = write_step(&world, &body, &HEADER).expect_err("a seam that does not close");
+            assert!(matches!(error, StepWriteError::Seam(_)), "{error:?}");
+        }
+    }
 }
 
 #[test]

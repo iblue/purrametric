@@ -2,7 +2,9 @@
 //! ([`write_step`]) and read back by the reader of the kernel ([`read_step`]), compared body by body with the solids
 //! they were: as many shells, faces and edges, the vertices and one more per ring (a STEP edge has vertices, a ring
 //! none), and the volume, the area and the centroid within the tolerances the file and the measurement leave open
-//! ([`BodyRoundTrip`]). A body that does not come back is a finding about the writer, the reader or the import, listed
+//! ([`BodyRoundTrip`]), and face by face in the order of the file the number of loops and lanes and the area
+//! ([`FaceDifference`]), so that a face over the wrong part of its surface fails even where a neighbour makes up for
+//! it in the totals. The body read back passes the full check of the kernel, its edges on its surfaces among it. A body that does not come back is a finding about the writer, the reader or the import, listed
 //! with the kinds of its surfaces.
 //!
 //! Sheets are not written ([`pm_exchange::StepWriteError::NotSolid`]), so a test counts its sheets and leaves them out.
@@ -16,7 +18,7 @@ use pm_analysis::prelude::*;
 use pm_exchange::{StepBody, StepHeader, read_step, write_step};
 use pm_geometry::CurveEval;
 use pm_numerics::{Comparison, Transform, Vec3, compare_with_tolerance, larger_exact};
-use pm_topology::{BodyId, BodyKind, BodyRef, World};
+use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceRef, World};
 
 use crate::library::{panic_text, reference_name};
 use crate::runner::{AREA_TOLERANCE, MASS_TARGET};
@@ -55,19 +57,42 @@ pub struct BodyRoundTrip {
     /// twice the accuracy of a measurement ([`MASS_TARGET`]) of the box of the body, and for the area
     /// [`AREA_TOLERANCE`] relative.
     pub allowed: (f64, f64, f64),
+    /// The faces that came back otherwise than they were, face by face in the order of the file: a body whose totals
+    /// agree may still have a face over the wrong part of its surface and a neighbour that makes up for it.
+    pub faces: Vec<FaceDifference>,
+}
+
+/// A face that came back otherwise than it was.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FaceDifference {
+    /// The index of the face in its body, in the order of the file: shell by shell, the faces of each in their order.
+    pub index: usize,
+    /// The kind of its surface before ([`pm_geometry::Surface::variant_name`]).
+    pub surface: &'static str,
+    /// What differs: `loops`, `lanes` or `area`.
+    pub what: &'static str,
+    /// The value before and read back.
+    pub values: (f64, f64),
+    /// The deviation allowed; 0 for a count.
+    pub allowed: f64,
 }
 
 impl BodyRoundTrip {
     /// True if the body came back: the same counts and every figure within what is allowed.
     pub fn agrees(&self) -> bool {
-        let within = |a: f64, b: f64, tol: f64| match compare_with_tolerance(a, b, tol) {
-            Comparison::Within => true,
-            Comparison::Less | Comparison::Greater => false,
-        };
         self.counts.is_empty()
+            && self.faces.is_empty()
             && within(self.volume.0, self.volume.1, self.allowed.0)
             && within(self.area.0, self.area.1, self.allowed.1)
             && within(self.centroid.0.dist(self.centroid.1), 0.0, self.allowed.2)
+    }
+}
+
+/// Whether the measured figures `a` and `b` agree within `allowed`.
+fn within(a: f64, b: f64, allowed: f64) -> bool {
+    match compare_with_tolerance(a, b, allowed) {
+        Comparison::Within => true,
+        Comparison::Less | Comparison::Greater => false,
     }
 }
 
@@ -112,13 +137,69 @@ fn figures(body: BodyRef<'_>) -> Result<(f64, f64, Vec3), String> {
 ///
 /// # Errors
 /// A text for the developer if the length of an edge does not converge.
-fn edge_length(body: BodyRef<'_>) -> Result<f64, String> {
-    body.edges().try_fold(0.0, |sum, e| {
+fn edge_length<'w>(edges: impl Iterator<Item = EdgeRef<'w>>) -> Result<f64, String> {
+    edges.into_iter().try_fold(0.0, |sum, e| {
         e.curve()
             .length(e.t0(), e.t1())
             .map(|length| sum + length)
-            .map_err(|error| format!("{}: the length of an edge ({error:?})", body.name().to_text()))
+            .map_err(|error| format!("the length of an edge does not converge ({error:?})"))
     })
+}
+
+/// The faces of `after` that came back otherwise than those of `before`, face by face in the order of the file, shell
+/// by shell (the faces of a body in the order of their ids mix its shells): the
+/// number of loops and lanes, and the area, within the accuracy of a measurement of the face (the larger of
+/// [`AREA_TOLERANCE`] relative and twice [`MASS_TARGET`] of `size` squared) and the uncertainty of the file times twice
+/// the length of its boundary, as each of its edges may lie that far beside where it was.
+///
+/// # Errors
+/// A text for the developer if an area or a length does not converge.
+fn face_differences(
+    before: BodyRef<'_>,
+    after: BodyRef<'_>,
+    size: f64,
+    uncertainty: f64,
+) -> Result<Vec<FaceDifference>, String> {
+    let mut differences = Vec::new();
+    let (a_faces, b_faces) = (
+        before.shells().flat_map(|s| s.faces()),
+        after.shells().flat_map(|s| s.faces()),
+    );
+    for (index, (a, b)) in a_faces.zip(b_faces).enumerate() {
+        let surface = a.surface().variant_name();
+        let counts = [
+            ("loops", a.loops().count(), b.loops().count()),
+            ("lanes", a.lanes().count(), b.lanes().count()),
+        ];
+        for (what, x, y) in counts {
+            if x != y {
+                differences.push(FaceDifference {
+                    index,
+                    surface,
+                    what,
+                    values: (x as f64, y as f64),
+                    allowed: 0.0,
+                });
+            }
+        }
+        let area = |f: FaceRef<'_>| f.area().map_err(|e| format!("the area of a face ({e:?})"));
+        let (x, y) = (area(a)?, area(b)?);
+        let allowed = larger_exact(
+            AREA_TOLERANCE * x,
+            2.0 * MASS_TARGET * size * size,
+            "two bounds of the deviation of an area, the larger of which is allowed; a tie changes nothing",
+        ) + 2.0 * edge_length(a.lanes().map(|l| l.edge()))? * uncertainty;
+        if !within(x, y, allowed) {
+            differences.push(FaceDifference {
+                index,
+                surface,
+                what: "area",
+                values: (x, y),
+                allowed,
+            });
+        }
+    }
+    Ok(differences)
 }
 
 /// Writes the solids `solids` of `world`, into `out` if given, reads them back and compares them.
@@ -169,9 +250,10 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
                 AREA_TOLERANCE * a0,
                 measurement * size * size,
                 "two bounds of the deviation of an area, the larger of which is allowed; a tie changes nothing",
-            ) + 2.0 * edge_length(before)? * written.uncertainty,
+            ) + 2.0 * edge_length(before.edges())? * written.uncertainty,
             written.uncertainty + measurement * size,
         );
+        let faces = face_differences(before, after, size, written.uncertainty)?;
         result.push(BodyRoundTrip {
             name: before.name().to_text(),
             surfaces: surface_kinds([before]),
@@ -187,6 +269,7 @@ fn compared(world: &World, solids: &[BodyId], out: Option<&Path>) -> Result<Vec<
             area: (a0, a1),
             centroid: (c0, c1),
             allowed,
+            faces,
         });
     }
     Ok(result)
@@ -292,7 +375,7 @@ pub fn step_round_trip_report(results: &[(String, TestRoundTrip)]) -> String {
                     writeln!(
                         findings,
                         "DIFFERS {test} / {}: counts {:?}; volume {} → {} (Δ {:.3e}, allowed {:.3e}); area {} → {} \
-                         (Δ {:.3e}, allowed {:.3e}); centroid Δ {:.3e} (allowed {:.3e}); surfaces {:?}",
+                         (Δ {:.3e}, allowed {:.3e}); centroid Δ {:.3e} (allowed {:.3e}); faces {:?}; surfaces {:?}",
                         b.name,
                         b.counts,
                         b.volume.0,
@@ -305,6 +388,7 @@ pub fn step_round_trip_report(results: &[(String, TestRoundTrip)]) -> String {
                         b.allowed.1,
                         b.centroid.0.dist(b.centroid.1),
                         b.allowed.2,
+                        b.faces,
                         b.surfaces
                     )
                     .expect("a string");
@@ -348,6 +432,7 @@ mod tests {
             area: (30.0, after.1),
             centroid: (Vec3::ZERO, after.2),
             allowed: (1e-4, 1e-4, 1e-5),
+            faces: Vec::new(),
         }
     }
 
@@ -367,6 +452,36 @@ mod tests {
             !body((10.0, 30.0, Vec3::ZERO), vec![("faces", 6, 7)]).agrees(),
             "the counts"
         );
+        let mut one_face = body((10.0, 30.0, Vec3::ZERO), Vec::new());
+        one_face.faces.push(FaceDifference {
+            index: 2,
+            surface: "Plane",
+            what: "area",
+            values: (5.0, 5.1),
+            allowed: 1e-4,
+        });
+        assert!(!one_face.agrees(), "a face, though the totals agree");
+    }
+
+    #[test]
+    fn faces_differ_by_their_area_and_not_within_the_measurement() {
+        // The box of 20 × 10 × 5 mm against itself, and against the same box 6 mm high: its four sides larger by 6/5,
+        // its bottom and its top the same.
+        let mut world = World::new();
+        let text = std::str::from_utf8(crate::library::tests::BOX).expect("text");
+        let large = text.replace(",5.0));", ",6.0));");
+        assert_ne!(large, text, "the top at z = 5");
+        let a = read_step(text.as_bytes(), &mut world, reference_name).expect("read")[0];
+        let b = read_step(large.as_bytes(), &mut world, reference_name).expect("read")[0];
+        let size = world.body(a).bounding_box(&Transform::IDENTITY).diagonal();
+        let same = face_differences(world.body(a), world.body(a), size, 1e-5).expect("measured");
+        assert!(same.is_empty(), "{same:?}");
+        let larger = face_differences(world.body(a), world.body(b), size, 1e-5).expect("measured");
+        assert_eq!(larger.len(), 4, "{larger:?}");
+        for d in &larger {
+            assert_eq!(d.what, "area");
+            assert!((5.0 * d.values.1 - 6.0 * d.values.0).abs() < 1e-9 * d.values.1, "{d:?}");
+        }
     }
 
     #[test]

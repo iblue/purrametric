@@ -771,8 +771,8 @@ pub enum Refusal {
     /// code of the material).
     Look(LookError),
     /// The solids could not be written as a file for other systems. Its code is `Export.<variant>` of the error of the
-    /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`), with the name of the body, the
-    /// face or the edge it names, if it names one that has a name.
+    /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`, `Export.Region`, `Export.Gap`,
+    /// `Export.Seam`), with the name of the body, the face or the edge it names, if it names one that has a name.
     Export(StepWriteError, Option<Name>),
 }
 
@@ -868,6 +868,9 @@ impl Coded for Unexported<'_> {
             StepWriteError::NotSolid(_) => "NotSolid",
             StepWriteError::Surface(_) => "Surface",
             StepWriteError::Curve(_) => "Curve",
+            StepWriteError::Region(_) => "Region",
+            StepWriteError::Gap(_) => "Gap",
+            StepWriteError::Seam(_) => "Seam",
         });
         data.objects(self.1);
     }
@@ -1236,6 +1239,13 @@ mod tests {
                 "Export.Surface",
             ),
             (StepWriteError::Curve(EdgeId::from_index(5)), None, "Export.Curve"),
+            (
+                StepWriteError::Region(FaceId::from_index(1)),
+                Some(face()),
+                "Export.Region",
+            ),
+            (StepWriteError::Gap(EdgeId::from_index(4)), Some(face()), "Export.Gap"),
+            (StepWriteError::Seam(FaceId::from_index(3)), Some(face()), "Export.Seam"),
         ];
         for (error, object, code) in cases {
             let refusal = Refusal::Export(error, object.clone());
