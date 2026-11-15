@@ -1,12 +1,7 @@
 ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
 ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.4997, y: 0.4997 }, max: Vec2 { x: 0.5003, y: 0.5003 } }
-ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | line intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with plane as a curve against a surface: 1 points, 0 sections
-ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with plane as a curve against a surface: 1 points, 0 sections
-ssi.rim-general | nurbs degree 1 with 2 points, rational intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.rim-general | nurbs degree 1 with 2 points, rational intersected with plane as a curve against a surface: 0 points, 0 sections
-ssi.classify | λ₁ = 0.00000, λ₂ = 2.00000, λ₁·λ₂ > 0, w₁ = inf, w₂ = 0.0032, gap 5.49e-10: Tangential, one eigenvalue flat across the region at the bottom, and no known curve explains the touch
-ssi.failed | Tangential(Vec3 { x: -2.343749999911271e-5, y: -0.005976562500000394, z: 2.74656741794388e-10 })
+ssi.crest | a crest over [0.4997, 0.5003] across U: [Along { s0: 0.4997, s1: 0.5003, gap: Range { lo: 0.0, hi: 0.0 } }]
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

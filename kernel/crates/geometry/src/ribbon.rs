@@ -89,7 +89,7 @@ impl Ribbon {
     ///
     /// # Examples
     /// ```
-    /// use pm_geometry::{Frame, Ribbon, Surface, Torus};
+    /// use pm_geometry::{Frame, Ribbon, Surface, SurfaceEval, Torus};
     /// use pm_numerics::{Range, Vec2, Vec3};
     ///
     /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
@@ -260,13 +260,13 @@ impl Ribbon {
             let rest = degree - i - j;
             for (a, slot) in along.iter_mut().enumerate().take(rest + 1) {
                 let mut power = Range::point(1.0);
-                for b in 0..=rest - a {
+                for (b, factorial) in FACTORIALS.iter().enumerate().take(rest - a + 1) {
                     if b > 0 {
                         power = if b == 2 { square(across) } else { power.times(across) };
                     }
                     let term = self.derivatives[a + i][b + j];
                     for (c, value) in slot.iter_mut().zip(term) {
-                        *c = c.plus(value.times(power).over(Range::point(FACTORIALS[b])));
+                        *c = c.plus(value.times(power).over(Range::point(*factorial)));
                     }
                 }
             }
@@ -339,12 +339,13 @@ mod tests {
         let mut sum = Vec3::ZERO;
         for p in 0..=i {
             for q in 0..=j {
+                let power = |x: f64, n: usize| (0..n).fold(1.0, |product, _| product * x);
                 let weight = binomial(i, p)
                     * binomial(j, q)
-                    * along.x.powi(p as i32)
-                    * along.y.powi((i - p) as i32)
-                    * across.x.powi(q as i32)
-                    * across.y.powi((j - q) as i32);
+                    * power(along.x, p)
+                    * power(along.y, i - p)
+                    * power(across.x, q)
+                    * power(across.y, j - q);
                 sum = sum + at.at(p + q, i + j - p - q) * weight;
             }
         }

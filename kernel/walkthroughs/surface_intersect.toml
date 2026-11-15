@@ -87,9 +87,9 @@ stops = [[0.0, "0 branches, 1 undecided"]]
 id = "parabola-touch"
 title = "Patch touching a plane along a line"
 group = "ladder"
-why = "The same over a whole line: the subdivision runs out of pieces along the touch before Tangential is decided, and the pieces still open along the line are an undecided region."
+why = "The same over a whole line, which no closed form and no hint gives: the crest of the gap runs along it, and the band of the least gap along the crest decides the touch as one branch."
 model = "parabola-touch"
-stops = [[0.0, "0 branches, 1 undecided"]]
+stops = [[0.0, "1 branches"]]
 
 [[case]]
 id = "coincident"
@@ -102,10 +102,14 @@ stops = [[0.002, "Coincident"], [0.001, "Coincident"]]
 [[case]]
 id = "tangential"
 title = "Touch along a curve nobody knows, small region"
-group = "error"
-why = "One eigenvalue of Q is flat across the region, and no known curve explains the touch."
+group = "ladder"
+why = "One eigenvalue of Q is flat across the region, and no known curve explains the touch: the crest of the gap is that curve, also in a region this small."
 model = "tangential"
-stops = [[0.01, "Tangential"], [0.006, "Tangential"]]
+stops = [[0.01, "1 branches"], [0.006, "1 branches"]]
+
+[[uncovered]]
+error = "Tangential"
+reason = "Where a side has a signed distance, a touch along a curve is decided along the crest of the gap (parabola-touch, tangential). Tangential leaves intersect only on the general way, where neither side has one, for a touch along a curve that no hint and no relation of the surfaces gives; no model of this catalog is such a pair."
 
 [[uncovered]]
 error = "Unsupported"

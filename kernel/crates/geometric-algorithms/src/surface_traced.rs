@@ -9352,7 +9352,10 @@ mod tests {
         // z = x² / 50 − 10⁻⁴ · max(y, 0)³ on the plane z = 0: for y ≤ 0 the surface lies on the plane along the line
         // x = 0; beyond, it dips into it, by the tolerance at y = 0.2^(1/3) ≈ 0.585, and cuts it in the two arms
         // x = ±√(0.005 · y³) from there on.
-        let dip = |x: f64, y: f64| x * x / 50.0 - 1e-4 * y.max(0.0).powi(3);
+        let dip = |x: f64, y: f64| {
+            let beyond = y.max(0.0);
+            x * x / 50.0 - 1e-4 * beyond * beyond * beyond
+        };
         let breaks = vec![-5.0, -2.5, 0.0, 2.5, 5.0];
         let (graph, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
             Ok(Vec3::new(x, y, dip(x, y)))
@@ -9367,7 +9370,8 @@ mod tests {
         };
         let x = traced(&surface, &plane, &region, &Hints::default(), TOL).expect("decided");
         assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
-        let border = (TOL / 1e-4).cbrt();
+        // The place where the dip reaches the tolerance, the root of 10⁻⁴ · y³ = τ, by Newton from 1.
+        let border = (0..40).fold(1.0, |y: f64, _| y - (1e-4 * y * y * y - TOL) / (3e-4 * y * y));
         let (touches, arms): (Vec<&Raw>, Vec<&Raw>) = x.branches.iter().partition(|b| b.contact == Contact::Tangential);
         let [touch] = touches.as_slice() else {
             panic!("one touch along the line, got {}", touches.len());
@@ -9397,7 +9401,7 @@ mod tests {
             for k in 1..8 {
                 let p = arm.curve.eval(arm.t0 + (arm.t1 - arm.t0) * f64::from(k) / 8.0);
                 if p.y > 1.0 {
-                    assert!((p.x.abs() - (0.005 * p.y.powi(3)).sqrt()).abs() < 1e-4, "{p:?}");
+                    assert!((p.x.abs() - sqrt(0.005 * p.y * p.y * p.y)).abs() < 1e-4, "{p:?}");
                 }
             }
         }

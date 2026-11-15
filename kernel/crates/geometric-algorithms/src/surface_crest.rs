@@ -372,7 +372,7 @@ impl Certificate {
         // [0, 1] for an even k and in [−1, 1] for an odd one.
         let last = self.line.derivative(self.order - j).derivative(j);
         let factorial = (1..=terms).fold(1.0, |f, k| f * k as f64);
-        let power = if terms % 2 == 0 {
+        let power = if terms.is_multiple_of(2) {
             Range::new(0.0, 1.0)
         } else {
             Range::new(-1.0, 1.0)
