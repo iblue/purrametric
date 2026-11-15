@@ -897,6 +897,42 @@ impl<'w> EdgeRef<'w> {
         self.curve().eval((self.t0() + self.t1()) / 2.0)
     }
 
+    /// The vertex at the end of the edge where the place `t` of its curve lies, empty for a place inside the edge or
+    /// an edge without vertices. A place lies at an end if `t` is that end within the parameter resolution, or if the
+    /// point of the curve at `t` coincides with the vertex there within the tolerances of the edge and the vertex
+    /// together: a point of the edge against the ball of the vertex, two objects and the sum of their tolerances. A
+    /// vertex at such a place would lie in the ball of the end, and a split there would leave a piece no longer than
+    /// the tolerances, no edge of its own. For places that a projection, a crossing or an intersection measured.
+    ///
+    /// Of two ends that both hold the place, the start: a ring whose ends are one vertex, or an edge no longer than
+    /// its tolerances, which a valid world does not have (its edges are at least [`MIN_FEATURE_FACTOR`] times their
+    /// largest tolerance long).
+    ///
+    /// Decision: the place is decided in space, not only in the parameter. A measured place carries the error of the
+    /// measurement, far above the resolution of the parameter: the end of the contact curve of a round on the edge of
+    /// a loft lay in one run exactly at the end of the edge and in another 1.2 · 10⁻⁹ before it (relative 2 · 10⁻¹¹,
+    /// beyond the parameter resolution) after its cross sections were solved 10⁻⁷ more accurately; the second run put
+    /// a vertex of its own 1.2 · 10⁻⁹ beside the end, and the edge beyond that vertex had no piece between the corners
+    /// of the round. A contact curve that runs into a tangent edge finds its crossing to the second order only,
+    /// 8 · 10⁻⁸ beside the vertex at a chamfer as wide as its face. Rejected: the parameter alone, which is what
+    /// flipped; the tolerance of the edge alone, which a vertex whose ball is larger than the tube of its edge does not
+    /// hold.
+    ///
+    /// # Preconditions
+    /// `t` is finite.
+    ///
+    /// # Cost
+    /// One evaluation of the curve.
+    pub fn vertex_at(self, t: f64) -> Option<VertexId> {
+        let point = self.curve().eval(t);
+        let holds = |vertex: Option<VertexRef<'w>>, end: f64| {
+            vertex.filter(|v| same_parameter(t, end) || point.coincides(v.point(), self.tolerance() + v.tolerance()))
+        };
+        holds(self.start(), self.t0())
+            .or_else(|| holds(self.end(), self.t1()))
+            .map(|v| v.id())
+    }
+
     /// The stored local tolerance; empty means the linear resolution.
     pub fn tol(self) -> Option<f64> {
         self.data().tol

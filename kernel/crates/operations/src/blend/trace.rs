@@ -5453,7 +5453,7 @@ fn caps_beyond_end(
             let at = crossing
                 .lanes
                 .iter()
-                .find_map(|span| vertex_at(support.lane_at(span.lane).edge(), span.lane_t0))
+                .find_map(|span| support.lane_at(span.lane).edge().vertex_at(span.lane_t0))
                 .expect("a crossing in several lanes that enters a face beyond lies in a vertex (`through_vertex`)");
             (
                 contact.on_support.eval(t),
@@ -5612,7 +5612,7 @@ fn through_vertex(
     let face = world.face(support);
     let v = crossing.lanes.iter().find_map(|span| {
         let edge = face.lane_at(span.lane).edge();
-        vertex_at(edge, span.lane_t0)
+        edge.vertex_at(span.lane_t0)
     })?;
     // The lanes of the support at v: the walks around v begin with them.
     let at_v: Vec<LaneRef<'_>> = crossing
@@ -6658,7 +6658,7 @@ impl<'w> Builder<'w> {
         };
         let position = contact.curve.eval(t);
         let tol = larger_tolerance(contact.deviation, edge.tolerance());
-        let on = match vertex_at(edge, s).or_else(|| vertex_near(edge, position)) {
+        let on = match edge.vertex_at(s) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(edge.id(), s),
         };
@@ -7504,7 +7504,7 @@ impl<'w> Builder<'w> {
                         continue;
                     };
                     let hit = self.world.face(other.supports[k]).lane_at(span.lane).edge().id() == edge;
-                    if !hit || !in_a_point(&crossing) || vertex_at(e, span.lane_t0).is_some() {
+                    if !hit || !in_a_point(&crossing) || e.vertex_at(span.lane_t0).is_some() {
                         continue;
                     }
                     let (u, distance) = contact.curve.project(on_it.curve.eval(crossing.t0), a, b);
@@ -7536,7 +7536,7 @@ impl<'w> Builder<'w> {
             // Beyond a vertex of the edge the contact curve lies on its continuation, and the place caps nothing.
             let (at, _) = e.curve().project(found.position, e.t0(), e.t1());
             let off = found.position.dist(e.curve().eval(at));
-            if classify(off, found.tol + e.tolerance()) == Comparison::Greater || vertex_at(e, at).is_some() {
+            if classify(off, found.tol + e.tolerance()) == Comparison::Greater || e.vertex_at(at).is_some() {
                 continue;
             }
             let corner = self.add_extension(Pierced {
@@ -7562,7 +7562,7 @@ impl<'w> Builder<'w> {
         // The place on the edge of the contact point at u, and the vertex where that place is clamped to an end.
         let on_edge = |u: f64| {
             let (at, _) = e.curve().project(contact.curve.eval(u), e.t0(), e.t1());
-            (at, vertex_at(e, at))
+            (at, e.vertex_at(at))
         };
         for (k, (u, corner)) in [(a, ends[0]), (b, ends[1])].into_iter().enumerate() {
             if capped[k].is_some() {
@@ -7653,7 +7653,7 @@ impl<'w> Builder<'w> {
             let s = (t - beta) / alpha;
             let c = &mut self.corners.corners[corner];
             if matches!(c.on, CornerOn::Nothing) {
-                c.on = match vertex_at(self.world.edge(edge), s) {
+                c.on = match self.world.edge(edge).vertex_at(s) {
                     Some(v) => CornerOn::Vertex(v),
                     None => CornerOn::Edge(edge, s),
                 };
@@ -8194,7 +8194,9 @@ impl<'w> Builder<'w> {
     /// `c.s_v` is an end of the range of the edge, at a vertex.
     fn add_extension(&mut self, c: Pierced) -> usize {
         let e = self.world.edge(c.edge);
-        let v = vertex_at(e, c.s_v).expect("a continuation starts at a vertex of its edge, the precondition");
+        let v = e
+            .vertex_at(c.s_v)
+            .expect("a continuation starts at a vertex of its edge, the precondition");
         let corner = self.corners.add(c.position, c.tol, c.on);
         let vertex = self.world.vertex(v);
         let at_v = self
@@ -8961,7 +8963,7 @@ impl<'w> Builder<'w> {
             if !in_plane || !x.vertices().any(|w| w.id() == v) {
                 return Err(BlendError::NoCap(v));
             }
-            on[side] = match vertex_at(x, span.lane_t0) {
+            on[side] = match x.vertex_at(span.lane_t0) {
                 Some(w) if w == v => return Err(BlendError::NoCap(v)),
                 Some(w) => CornerOn::Vertex(w),
                 None => CornerOn::Edge(x.id(), span.lane_t0),
@@ -9080,7 +9082,7 @@ impl<'w> Builder<'w> {
                         s_v,
                         s,
                         "parameters on one edge, the corner off the vertex by more than the parameter resolution \
-                         (`vertex_at`)",
+                         (`EdgeRef::vertex_at`)",
                     ) == Ordering::Less;
                     let (t0, t1, start, end) = if ascending {
                         (s_v, s, at_v, to)
@@ -10578,35 +10580,6 @@ fn end_at_section(world: &World, piece: &mut TracedPiece, end: &mut PieceEnd, k:
     *end = PieceEnd::Section;
 }
 
-/// The vertex at the end of `edge` whose parameter is s, empty inside the edge.
-fn vertex_at(edge: EdgeRef<'_>, s: f64) -> Option<VertexId> {
-    if same_parameter(s, edge.t0()) {
-        edge.start().map(|v| v.id())
-    } else if same_parameter(s, edge.t1()) {
-        edge.end().map(|v| v.id())
-    } else {
-        None
-    }
-}
-
-/// The vertex at an end of `edge` that `point` lies on, within the tolerance of the edge; empty elsewhere.
-///
-/// Decision: a crossing of a contact curve is at a vertex in space, not only in the parameter of the edge. A contact curve
-/// that runs into a tangent edge finds its crossing to the second order only, 8 · 10⁻⁸ beside the vertex at a chamfer as
-/// wide as its face (library part 00167632): far inside the tolerance of the edge and outside the resolution of its
-/// parameter. A vertex there would stand beside the one that is already there, and the contact curve along the edge next
-/// to it would find no piece between them. Rejected: the distance in the parameter alone, which is what failed.
-///
-/// # Cost
-/// O(1).
-fn vertex_near(edge: EdgeRef<'_>, point: Vec3) -> Option<VertexId> {
-    [edge.start(), edge.end()]
-        .into_iter()
-        .flatten()
-        .find(|v| v.point().coincides(point, edge.tolerance()))
-        .map(|v| v.id())
-}
-
 /// Whether a contact curve, by its `segments`, lies on its support somewhere within `range` of its parameter: a segment
 /// inside the support or along an edge of it overlaps that range by more than a point.
 fn touches_within(segments: &[Segment], range: Range) -> bool {
@@ -10649,7 +10622,7 @@ fn support_change(
         if !between || !smooth {
             return None;
         }
-        on_edge_within(e, p, tol).map(|t| match vertex_at(e, t) {
+        on_edge_within(e, p, tol).map(|t| match e.vertex_at(t) {
             Some(v) => CornerOn::Vertex(v),
             None => CornerOn::Edge(e.id(), t),
         })

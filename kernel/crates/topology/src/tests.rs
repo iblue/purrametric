@@ -10,7 +10,7 @@ use pm_geometry::{
     NurbsCurve, PCurve, PCurveEval, Plane, Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3};
+use pm_numerics::{Box3, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, parameter_resolution_at, same_parameter};
 use pm_trace::TopologyKind;
 
 use crate::*;
@@ -376,6 +376,93 @@ fn the_middle_of_an_edge_lies_halfway_along_its_range() {
             "a ring over [0, 2π] is halved at π"
         );
     }
+}
+
+/// The length of the line of [`line_edge`], that of the edge of the loft where a corner of a round once flipped
+/// between its vertex and a place 1.2 · 10⁻⁹ before it.
+const LINE_LENGTH: f64 = 65.0;
+
+/// A line edge along y over [0, [`LINE_LENGTH`]], parametrized by length, between two vertices with the tolerances
+/// given (empty: the linear resolution); returns the edge and its vertices.
+fn line_edge(world: &mut World, start_tol: Option<f64>, end_tol: Option<f64>) -> (EdgeId, VertexId, VertexId) {
+    let line = Curve::Line(Line::new(Vec3::ZERO, Vec3::Y));
+    let a = world.add_vertex(Vec3::ZERO, start_tol, None);
+    let b = world.add_vertex(Vec3::new(0.0, LINE_LENGTH, 0.0), end_tol, None);
+    (
+        world.add_edge(line, 0.0, LINE_LENGTH, Some(a), Some(b), None, None),
+        a,
+        b,
+    )
+}
+
+#[test]
+fn a_place_at_an_end_of_an_edge_within_the_resolution_of_its_parameter_is_its_vertex() {
+    let mut world = World::new();
+    let (edge, a, b) = line_edge(&mut world, None, None);
+    let edge = world.edge(edge);
+    assert_eq!(edge.vertex_at(0.0), Some(a));
+    assert_eq!(edge.vertex_at(LINE_LENGTH), Some(b));
+    let rounding = parameter_resolution_at(LINE_LENGTH) / 2.0;
+    assert_eq!(
+        edge.vertex_at(LINE_LENGTH + rounding),
+        Some(b),
+        "a rounding beyond the end"
+    );
+    assert_eq!(edge.vertex_at(LINE_LENGTH / 2.0), None, "the middle");
+}
+
+#[test]
+fn a_place_within_the_tolerances_of_an_end_is_its_vertex_beyond_the_resolution_of_the_parameter() {
+    let mut world = World::new();
+    let (edge, _, b) = line_edge(&mut world, None, None);
+    let edge = world.edge(edge);
+    // Two measurements of one place that differ by far less than the tolerance: the one 1.2 · 10⁻⁹ before the end
+    // lies beyond the resolution of the parameter there, and both are the vertex.
+    let measured = 1.2e-9;
+    assert!(!same_parameter(LINE_LENGTH - measured, LINE_LENGTH));
+    assert_eq!(edge.vertex_at(LINE_LENGTH), Some(b));
+    assert_eq!(edge.vertex_at(LINE_LENGTH - measured), Some(b));
+    // The tolerances of edge and vertex together, the linear resolution each.
+    let reach = 2.0 * LINEAR_RESOLUTION;
+    assert_eq!(edge.vertex_at(LINE_LENGTH - 0.9 * reach), Some(b), "inside the sum");
+    assert_eq!(edge.vertex_at(LINE_LENGTH - 1.1 * reach), None, "beyond the sum");
+}
+
+#[test]
+fn the_ball_of_a_tolerant_vertex_holds_a_place_beyond_the_tolerance_of_its_edge() {
+    let mut world = World::new();
+    let ball = 10.0 * LINEAR_RESOLUTION;
+    let (edge, a, _) = line_edge(&mut world, Some(ball), None);
+    let edge = world.edge(edge);
+    assert_eq!(
+        edge.vertex_at(ball),
+        Some(a),
+        "inside the ball, beyond the tube of the edge"
+    );
+    assert_eq!(
+        edge.vertex_at(ball + 2.0 * LINEAR_RESOLUTION),
+        None,
+        "beyond ball and tube"
+    );
+}
+
+#[test]
+fn a_place_at_either_end_of_a_closed_edge_is_its_one_vertex_and_an_edge_without_vertices_has_none() {
+    let mut world = World::new();
+    let circle = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+        1.0,
+    ));
+    let v = world.add_vertex(Vec3::X, None, None);
+    let closed = world.add_edge(circle.clone(), 0.0, TAU, Some(v), Some(v), None, None);
+    let closed = world.edge(closed);
+    // On the unit circle the parameter is the length.
+    let measured = LINEAR_RESOLUTION / 2.0;
+    assert_eq!(closed.vertex_at(measured), Some(v));
+    assert_eq!(closed.vertex_at(TAU - measured), Some(v));
+    assert_eq!(closed.vertex_at(PI), None);
+    let ring = world.add_edge(circle, 0.0, TAU, None, None, None, None);
+    assert_eq!(world.edge(ring).vertex_at(0.0), None);
 }
 
 /// The hash of the bits of a world.
