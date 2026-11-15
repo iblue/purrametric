@@ -265,11 +265,9 @@ impl Frame {
             p[1].minus(S::constant(o.y)),
             p[2].minus(S::constant(o.z)),
         ];
-        [self.x, self.y, self.z].map(|e| {
-            d[0].times(S::constant(e.x))
-                .plus(d[1].times(S::constant(e.y)))
-                .plus(d[2].times(S::constant(e.z)))
-        })
+        // A product with a constant is a scaling: the same ends over ranges, and over jets the work of one number
+        // per derivative instead of that of a product of two jets.
+        [self.x, self.y, self.z].map(|e| d[0].scaled(e.x).plus(d[1].scaled(e.y)).plus(d[2].scaled(e.z)))
     }
 
     /// The ranges of the coordinates in this frame ([`Frame::local`]) of the points of the box `bounds`, each operation

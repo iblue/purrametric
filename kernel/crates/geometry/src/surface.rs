@@ -1351,6 +1351,68 @@ impl Implicit<'_> {
         }
     }
 
+    /// The signed distance ([`Implicit::signed_distance`]) of a point given in the arithmetic `S`: over ranges, a range
+    /// that holds the distance of every point of a box; over jets ([`pm_numerics::Jet`]), the distance along a curve
+    /// or a surface with its derivatives, from the jets of the coordinates of its points; over jets of ranges,
+    /// enclosures of those derivatives over a piece. The formulas of the types: the local height h for a plane;
+    /// σ · (ρ − r) with ρ = √(a² + b²) for a cylinder, with ρ = √(a² + b² + h²) for a sphere; σ · (cos α · (ρ − R) −
+    /// sin α · h) for a half cone; σ · (√((ρ − R)² + h²) − r) for a torus with R > r. Where the points may lie on the
+    /// axis, in the centre or on the middle circle, the distance is not smooth and its derivatives are unbounded: over
+    /// ranges every derivative then is.
+    ///
+    /// For the distance of a surface from an analytic one along a piece of it as a function with certified
+    /// derivatives, e.g. where two surfaces touch.
+    ///
+    /// # Cost
+    /// Nine products with constants and up to five products and two square roots in the arithmetic of `S`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_numerics::{Jet, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    /// let implicit = cylinder.implicit().expect("a cylinder has a signed distance");
+    /// // Along the line (2, t, 0), tangent to the cylinder at t = 0: d = √(4 + t²) − 2, so d = 0, d′ = 0, d″ = 1/2.
+    /// let point = [Jet::new([2.0, 0.0, 0.0]), Jet::new([0.0, 1.0, 0.0]), Jet::new([0.0, 0.0, 0.0])];
+    /// assert_eq!(implicit.signed_distance_of(point).derivatives(), [0.0, 0.0, 0.5]);
+    /// ```
+    pub fn signed_distance_of<S: Bounded>(&self, p: [S; 3]) -> S {
+        let number = S::constant;
+        let frame = each_implicit!(self, s => s.frame());
+        let [a, b, h] = frame.local_of(p);
+        let rho = || a.times(a).plus(b.times(b)).root();
+        match self {
+            Implicit::Plane(_) => h,
+            Implicit::Cylinder(s) => rho().minus(number(s.radius())).scaled(frame.sigma()),
+            Implicit::Sphere(s) => a
+                .times(a)
+                .plus(b.times(b))
+                .plus(h.times(h))
+                .root()
+                .minus(number(s.radius()))
+                .scaled(frame.sigma()),
+            Implicit::Cone(s) => {
+                let (sine, cosine) = S::sine_cosine(s.half_angle());
+                rho()
+                    .minus(number(s.radius()))
+                    .times(cosine)
+                    .minus(h.times(sine))
+                    .scaled(frame.sigma())
+            }
+            Implicit::Torus(s) => {
+                let across = rho().minus(number(s.major()));
+                across
+                    .times(across)
+                    .plus(h.times(h))
+                    .root()
+                    .minus(number(s.minor()))
+                    .scaled(frame.sigma())
+            }
+        }
+    }
+
     /// The radial part of the signed distance of a cylinder or a sphere at `p`: d = σ · (ρ − r) with ρ = |Π(p − o)|,
     /// Π the projection along the axis for a cylinder and the identity for a sphere; (σ, ρ, the unit direction n of
     /// Π(p − o), the axis of a cylinder). Empty for a plane (d is affine), a cone and a torus.

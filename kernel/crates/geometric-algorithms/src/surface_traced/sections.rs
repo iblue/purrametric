@@ -34,7 +34,7 @@ use pm_numerics::{
 use super::implicit::Level;
 use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
-    below_minimum_size, rims_on, swapped,
+    TANGENCY_CANDIDATE_ANGLE, below_minimum_size, rims_on, swapped,
 };
 use crate::march::{GuidePoint, Side};
 use crate::patch_tree::Tree;
@@ -167,6 +167,30 @@ struct Cell {
     piece: Box2,
     bounds: TurnBounds,
     depth: u32,
+}
+
+impl Cell {
+    /// True if the blend surface turns by at most [`TANGENCY_CANDIDATE_ANGLE`] over the cell, by the bound of the
+    /// change of S_v over it against the length of S_v at its middle: a nearly flat piece, on which the surfaces may
+    /// touch where no test decides it.
+    ///
+    /// # Cost
+    /// One evaluation of the first derivatives.
+    fn is_flat(&self, surface: &Surface) -> bool {
+        let m = self.piece.center();
+        let (hu, hv) = (
+            (self.piece.max.x - self.piece.min.x) / 2.0,
+            (self.piece.max.y - self.piece.min.y) / 2.0,
+        );
+        let bend = self.bounds.turn * hu + self.bounds.radius * hv;
+        let length = surface.derivatives(m.x, m.y, 1).at(0, 1).length();
+        compare_exact(
+            bend,
+            TANGENCY_CANDIDATE_ANGLE * length,
+            "the turn of a cell against the bound of a candidate of a touch, a choice of the search: the bound is the \
+             decision",
+        ) != Ordering::Greater
+    }
 }
 
 /// What a cell is, see [`Search::section_start_points`].
@@ -316,12 +340,26 @@ impl Search<'_> {
         while let Some(cell) = stack.pop() {
             cells += 1;
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
-            let outcome = self.cell(side, distance, &cell, (zones, &found, &*curves), min_size);
             let mut note = |outcome: PieceOutcome| {
                 if recording {
                     log.push((cell.depth, outcome, cell.piece));
                 }
             };
+            // In the part of a ribbon a crest explains, the band of the crest is all the surfaces hold.
+            if self.in_crest(side, cell.piece) {
+                note(PieceOutcome::Away);
+                continue;
+            }
+            let mut outcome = self.cell(side, distance, &cell, (zones, &found, &*curves), min_size);
+            // A cell to be halved that is nearly flat may lie on a touch: a crest of the gap through it, where there
+            // is one, decides the ribbon about itself, and with it this cell where it lies in the ribbon.
+            if matches!(outcome, CellOutcome::Split(_))
+                && cell.is_flat(surface)
+                && self.seek_crest(side, cell.piece)
+                && self.in_crest(side, cell.piece)
+            {
+                outcome = CellOutcome::Away;
+            }
             match outcome {
                 CellOutcome::Away => note(PieceOutcome::Away),
                 CellOutcome::Sweep(space) => {

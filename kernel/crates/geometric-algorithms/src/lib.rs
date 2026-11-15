@@ -46,6 +46,7 @@ mod plane_crossing;
 mod result;
 mod sample;
 mod surface_axial;
+mod surface_crest;
 mod surface_distance;
 mod surface_lift;
 mod surface_relation;

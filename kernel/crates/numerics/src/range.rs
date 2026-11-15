@@ -282,6 +282,44 @@ impl Range {
         }
     }
 
+    /// A range that holds Σₖ dₖ · xᵏ / k! for every x in [−1, 1] and every choice of the dₖ in `derivatives` (place k
+    /// the k-th derivative at 0, up to the third): the hull of the Bernstein coefficients of the cubic over [−1, 1],
+    /// each a combination of the coefficients of the powers with the Bernstein coefficients of 1, x, x² and x³ there,
+    /// (1, 1, 1, 1), (−1, −⅓, ⅓, 1), (1, −⅓, −⅓, 1) and (−1, 1, −1, 1), rounded outward. Exact at both ends of the
+    /// interval, and within the curvature of the polynomial over it elsewhere.
+    ///
+    /// For the range of a Taylor polynomial over the reach it is used on, e.g. of a function along a piece of a curve
+    /// about its middle, whose remainder the caller adds.
+    ///
+    /// # Cost
+    /// Some thirty operations on ranges.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::Range;
+    ///
+    /// // 1 + x²: value 1, slope 0, second derivative 2. Over [−1, 1] it lies in [1, 2].
+    /// let range = Range::of_cubic_over_unit([1.0, 0.0, 2.0, 0.0].map(Range::point));
+    /// assert!(range.lo() <= 1.0 && range.hi() >= 2.0 && range.lo() >= 1.0 / 3.0 && range.hi() <= 2.0 + 1e-12);
+    /// ```
+    pub fn of_cubic_over_unit(derivatives: [Range; 4]) -> Range {
+        let [c0, c1, c2, c3] = [
+            derivatives[0],
+            derivatives[1],
+            derivatives[2].scaled(0.5),
+            derivatives[3].over(Range::point(6.0)),
+        ];
+        let third = |r: Range| r.over(Range::point(3.0));
+        let ends = c0.plus(c2);
+        let odd = c1.plus(c3);
+        let inner = c0.minus(third(c2));
+        let inner_odd = third(c1).minus(c3);
+        ends.minus(odd)
+            .union(inner.minus(inner_odd))
+            .union(inner.plus(inner_odd))
+            .union(ends.plus(odd))
+    }
+
     /// The ranges that hold sin t and cos t of the number `t` as it stands: the computed values ([`crate::sin_cos`])
     /// widened by their error bound ([`crate::SIN_COS_ERROR_ULPS`]), cut to [−1, 1]. E.g. the value of c + p cos t +
     /// q sin t at an end of a range of t, by interval arithmetic.
@@ -758,6 +796,24 @@ fn backwards(lo: f64, hi: f64) -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_range_of_a_cubic_over_the_unit_interval_holds_its_values_and_is_exact_at_the_ends() {
+        // Derivatives in ranges: every polynomial with derivatives in them lies in the range at every x.
+        let d = [Range::new(0.5, 0.6), Range::new(-2.0, -1.5), Range::new(3.0, 3.5), Range::new(-7.0, 9.0)];
+        let range = Range::of_cubic_over_unit(d);
+        for corner in 0..16 {
+            let pick = |k: usize| if corner >> k & 1 == 1 { d[k].hi() } else { d[k].lo() };
+            for step in 0..=20 {
+                let x = -1.0 + f64::from(step) / 10.0;
+                let value = pick(0) + pick(1) * x + pick(2) * x * x / 2.0 + pick(3) * x * x * x / 6.0;
+                assert!(range.lo() <= value && value <= range.hi(), "{value} at {x} in {range:?}");
+            }
+        }
+        // A line: its range over [−1, 1] is that of its ends.
+        let line = Range::of_cubic_over_unit([2.0, 3.0, 0.0, 0.0].map(Range::point));
+        assert!((line.lo() + 1.0).abs() < 1e-12 && (line.hi() - 5.0).abs() < 1e-12);
+    }
 
     /// The range a step outward of [lo, hi]: what the arithmetic of ranges gives where the ends it rounds are exact.
     fn outward(lo: f64, hi: f64) -> Range {

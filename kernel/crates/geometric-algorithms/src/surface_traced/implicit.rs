@@ -32,7 +32,8 @@ use pm_numerics::{
 
 use super::{
     Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_MAX_PAIRS,
-    SUBDIVISION_MAX_WITH_TOUCHES, Search, below_minimum_size, patch_rims_on, rims_on, swapped,
+    SUBDIVISION_MAX_WITH_TOUCHES, Search, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, patch_rims_on, rims_on,
+    swapped,
 };
 use crate::curve_surface::closed_form;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, NodeBounds, Tree};
@@ -258,6 +259,19 @@ impl Search<'_> {
                 }
                 None => {}
             }
+            // A piece that is nearly flat and comes near the other surface without a test deciding it may lie on a
+            // touch: a crest of the gap through it, where there is one, decides the ribbon about itself, and with it
+            // this piece where it lies in the ribbon.
+            let flat = compare_exact(
+                bounds.cone.half_angle(),
+                TANGENCY_CANDIDATE_ANGLE,
+                "a half angle of a cone against the bound of a candidate of a touch, a choice of the search: the bound \
+                 is the decision",
+            ) != Ordering::Greater;
+            if flat && self.seek_crest(side, piece) && self.in_crest(side, piece) {
+                note(PieceOutcome::Away);
+                continue;
+            }
             if below_minimum_size(bounds.size(), min_size) {
                 note(PieceOutcome::Suspicious);
                 // The search for the critical point starts from the centre of the exact box, as in the general way: at
@@ -364,6 +378,10 @@ impl Search<'_> {
         } else {
             (bounds.core_space, bounds.core_cone, 0.0)
         };
+        // In the part of a ribbon a crest explains, the band of the crest is all the surfaces hold.
+        if self.in_crest(implicit.other(), piece) {
+            return Some(PieceOutcome::Away);
+        }
         let half = space.diagonal() / 2.0;
         let centre = space.center();
         let from_range = surface_distance::project(self.pair.surface(implicit), centre, self.uv(implicit)).1;

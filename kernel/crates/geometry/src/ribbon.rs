@@ -1,0 +1,460 @@
+//! The Taylor expansion of a surface over a ribbon of its parameter plane: a parallelogram about a point, long along
+//! one vector and narrow across it along another, which need not be perpendicular or run along the parameter lines.
+//! In the coordinates of the ribbon, S̃(s, t) = S(centre + s · along + t · across) for s, t ∈ [−1, 1], it gives every
+//! partial derivative ∂ₛⁱ ∂ₜʲ S̃ it can certify as a polynomial along s in Bernstein form whose points are boxes that
+//! hold the derivative of the exact surface over a range of t ([`Ribbon::points`]).
+//!
+//! For deciding how two surfaces lie to each other along a curve where they touch: the curve runs along s, the
+//! surfaces part across it along t, and what decides is how the distance behaves across (its value, its slope and its
+//! curvature along t) as a function along s. A formula evaluated on these points by an arithmetic of ranges, or of
+//! jets of ranges along t and s, gives that function with its derivatives as polynomials along s whose coefficients
+//! are certified ([`crate::Implicit::level_of`]).
+//!
+//! **Construction.** The derivatives of S at the centre up to the order n − 1 give those of S̃ there by the chain rule
+//! of an affine map, Dᵐ S[alongⁱ, acrossʲ] with m = i + j: the Taylor polynomial T of S̃ of the degree n − 1, with n = 4
+//! where the bounds of the fourth derivatives of S are finite over the box of the ribbon and n = 3 where only those
+//! of the third are (a line across which a third derivative jumps runs through it).
+//!
+//! **Certificate.** ∂ₛⁱ ∂ₜʲ T is the Taylor polynomial of ∂ₛⁱ ∂ₜʲ S̃ of the degree n − 1 − i − j, so along the segment
+//! from the centre to a point of the ribbon, as for a patch over a rectangle ([`crate::Approximation`]), the remainder
+//! of Lagrange bounds their difference by Σₐ M̃ₐ₊ᵢ / (a! (n − i − j − a)!) over a = 0 … n − i − j, the half widths of the
+//! ribbon being 1 in its own coordinates, with M̃ₖ a bound of |∂ₛᵏ ∂ₜⁿ⁻ᵏ S̃| = |Dⁿ S[alongᵏ, acrossⁿ⁻ᵏ]| over the ribbon:
+//! the form expanded into the partial derivatives of S of the order n, each by its bound over the box of the ribbon,
+//! times the magnitudes of the coordinates of the vectors.
+//!
+//! Decision: the expansion in the coordinates of the ribbon, not a patch over the box of the ribbon cut to it. A
+//! contact curve runs at any angle to the parameter lines, and what is needed of it is thin across and long along: the
+//! polynomial along s at a fixed t, or over a narrow range of t, loses nothing to the width of a box. Rejected: the
+//! Taylor patch over the box ([`crate::Surface::approximate`]) composed with the line of the ribbon, a polynomial of
+//! twice the degree whose points are those of this expansion after a detour; and bounds of the derivatives of the
+//! composition from the lengths of the derivatives of the surface and of the line alone, which add terms that cancel.
+//!
+//! Rounding: the derivatives of S̃ at the centre and every point are computed on ranges rounded outward
+//! ([`pm_numerics::Range`]) and the bounds rounded up ([`pm_numerics::UpperBound`]), so a point holds its derivative
+//! for the quantities as the formulas name them. Not added, as for a patch: the error of the evaluation of the
+//! derivatives of S at the centre, which belongs to the evaluator of each type.
+
+use pm_numerics::{Box2, LowerBound, Range, UpperBound, Vec2, binomial, compare_exact};
+use std::cmp::Ordering;
+
+use crate::approximation::{FACTORIALS, form_bound};
+use crate::eval::SurfaceEval;
+
+/// The number of Bernstein points along s of a derivative of a ribbon ([`Ribbon::points`]): those of a cubic, the
+/// degree of the Taylor polynomial of the highest order certified. Follows from the order of the certificate.
+pub const RIBBON_POINTS: usize = 4;
+
+/// The highest total order i + j of a derivative ∂ₛⁱ ∂ₜʲ a ribbon may be asked for where its Taylor polynomial is
+/// cubic: 4, the order of the bounds its certificate rests on. One less where it is quadratic ([`Ribbon::order`]).
+pub const RIBBON_MAX_ORDER: usize = 4;
+
+/// The Bernstein coefficients over [−1, 1] of the cubic 1, s, s², s³ (row = power), times 3 so that every entry is a
+/// whole number: the blossoms of the monomials at the arguments (−1, −1, −1), (−1, −1, 1), (−1, 1, 1), (1, 1, 1), e.g.
+/// (s₁ s₂ + s₁ s₃ + s₂ s₃) / 3 for s². Mathematics.
+const THRICE_BERNSTEIN_OF_POWERS: [[f64; RIBBON_POINTS]; RIBBON_POINTS] = [
+    [3.0, 3.0, 3.0, 3.0],
+    [-3.0, -1.0, 1.0, 3.0],
+    [3.0, -1.0, -1.0, 3.0],
+    [-3.0, 3.0, -3.0, 3.0],
+];
+
+/// The Taylor expansion of a surface over a ribbon of its parameter plane, see the module.
+///
+/// Invariant: `order` is 3 or 4; `derivatives[i][j]` holds ∂ₛⁱ ∂ₜʲ S̃ at the centre for i + j < `order` (as evaluated,
+/// see the module) and is zero above; `bounds[k]` bounds |∂ₛᵏ ∂ₜᵒʳᵈᵉʳ⁻ᵏ S̃| over the ribbon for k ≤ `order` and is
+/// finite. Established by [`Ribbon::of`].
+///
+/// # Cost
+/// About 800 bytes, `Copy`.
+#[derive(Clone, Copy, Debug)]
+pub struct Ribbon {
+    derivatives: [[[Range; 3]; RIBBON_POINTS]; RIBBON_POINTS],
+    bounds: [UpperBound; RIBBON_MAX_ORDER + 1],
+    order: usize,
+}
+
+impl Ribbon {
+    /// The expansion of `surface` over the ribbon about `centre` with the half length `along` and the half width
+    /// `across`, both vectors of the parameter plane; empty where the surface has no finite bounds of its third
+    /// derivatives over the box of the ribbon.
+    ///
+    /// # Preconditions
+    /// The box of the ribbon, `centre` ± (|along| + |across|) per coordinate, lies in the domain of `surface`; the
+    /// vectors are finite.
+    ///
+    /// # Cost
+    /// One evaluation of the derivatives of the surface up to the third order (the second where a third derivative
+    /// may jump over the box), one call of [`SurfaceEval::tight_higher_derivative_bounds`] over the box, and some two
+    /// hundred operations on ranges; no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Ribbon, Surface, Torus};
+    /// use pm_numerics::{Range, Vec2, Vec3};
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let torus = Surface::Torus(Torus::new(frame, 5.0, 1.0));
+    /// // A ribbon along a diagonal of the parameter plane, 0.2 long and 0.02 wide.
+    /// let ribbon = Ribbon::of(&torus, Vec2::new(0.3, 0.4), Vec2::new(0.07, 0.07), Vec2::new(0.007, -0.007))
+    ///     .expect("a torus has bounds of its derivatives");
+    /// // Its middle line (t = 0) as a cubic along s: the first point holds the surface at s = −1.
+    /// let line = ribbon.points(0, 0, Range::point(0.0));
+    /// let start = torus.eval(0.23, 0.33);
+    /// assert!(line[0][0].lo() <= start.x && start.x <= line[0][0].hi());
+    /// ```
+    pub fn of(surface: &impl SurfaceEval, centre: Vec2, along: Vec2, across: Vec2) -> Option<Ribbon> {
+        assert!(
+            along.x.is_finite() && along.y.is_finite() && across.x.is_finite() && across.y.is_finite(),
+            "the vectors of a ribbon are finite, got {along:?} and {across:?}"
+        );
+        let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
+        let region = Box2::new(centre - reach, centre + reach);
+        let higher = surface.tight_higher_derivative_bounds(region)?;
+        let finite = |b: &[UpperBound]| b.iter().all(|x| x.is_finite());
+        let partials: &[UpperBound] = if finite(&higher.fourth) {
+            &higher.fourth
+        } else if finite(&higher.third) {
+            &higher.third
+        } else {
+            return None;
+        };
+        let order = partials.len() - 1;
+        let magnitude = |v: Vec2| Vec2::new(v.x.abs(), v.y.abs());
+        let (along_size, across_size) = (magnitude(along), magnitude(across));
+        // |Dⁿ S[alongᵏ, acrossⁿ⁻ᵏ]| over the ribbon, from the bounds of the partial derivatives over its box.
+        let mut bounds = [UpperBound::ZERO; RIBBON_MAX_ORDER + 1];
+        for (k, slot) in bounds.iter_mut().enumerate().take(order + 1) {
+            let mut vectors = [across_size; RIBBON_MAX_ORDER];
+            for v in vectors.iter_mut().take(k) {
+                *v = along_size;
+            }
+            *slot = form_bound(partials, &vectors[..order]);
+        }
+        let at = surface.derivatives(centre.x, centre.y, order - 1);
+        let zero = [Range::point(0.0); 3];
+        let mut derivatives = [[zero; RIBBON_POINTS]; RIBBON_POINTS];
+        let number = Range::point;
+        let power = |x: f64, n: usize| (0..n).fold(number(1.0), |p, _| p.times(number(x)));
+        for (i, row) in derivatives.iter_mut().enumerate() {
+            for (j, slot) in row.iter_mut().enumerate().take(order - i.min(order)) {
+                // Dᵐ S[alongⁱ, acrossʲ]: p of the i and q of the j vectors contribute their u, the others their v.
+                let m = i + j;
+                for p in 0..=i {
+                    for q in 0..=j {
+                        let weight = power(along.x, p)
+                            .times(power(along.y, i - p))
+                            .times(power(across.x, q))
+                            .times(power(across.y, j - q))
+                            .scaled(binomial(i, p) * binomial(j, q));
+                        let partial = at.at(p + q, m - p - q);
+                        for (c, value) in slot.iter_mut().zip([partial.x, partial.y, partial.z]) {
+                            *c = c.plus(weight.times(number(value)));
+                        }
+                    }
+                }
+            }
+        }
+        Some(Ribbon {
+            derivatives,
+            bounds,
+            order,
+        })
+    }
+
+    /// The order of the bounds the certificate rests on: 4 where the Taylor polynomial is cubic, 3 where it is
+    /// quadratic. A derivative ∂ₛⁱ ∂ₜʲ can be asked for i + j up to it.
+    pub fn order(&self) -> usize {
+        self.order
+    }
+
+    /// A bound of |∂ₛⁱ ∂ₜʲ (S̃ − T)| over the ribbon, T the Taylor polynomial: the remainder of Lagrange of the order
+    /// n − i − j with n = [`Ribbon::order`], see the module. For i + j = n the bound of the derivative itself, the
+    /// polynomial having none of that order.
+    ///
+    /// # Preconditions
+    /// i + j ≤ [`Ribbon::order`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn deviation(&self, i: usize, j: usize) -> UpperBound {
+        assert!(
+            i + j <= self.order,
+            "a ribbon of the order {} certifies no derivative ({i}, {j})",
+            self.order
+        );
+        let rest = self.order - i - j;
+        (0..=rest)
+            .map(|a| self.bounds[a + i].over(LowerBound::new(FACTORIALS[a] * FACTORIALS[rest - a])))
+            .sum()
+    }
+
+    /// ∂ₛⁱ ∂ₜʲ S̃ at the centre of the ribbon, per coordinate a range that holds it as evaluated (see the module): the
+    /// coefficients of the Taylor polynomial of the exact surface there.
+    ///
+    /// # Preconditions
+    /// i + j < [`Ribbon::order`].
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn at_centre(&self, i: usize, j: usize) -> [Range; 3] {
+        assert!(
+            i + j < self.order,
+            "a ribbon of the order {} holds no derivative ({i}, {j}) at its centre",
+            self.order
+        );
+        self.derivatives[i][j]
+    }
+
+    /// A box that holds ∂ₛⁱ ∂ₜʲ S̃(s, t) of the exact surface for every s in [−1, 1] and every t in `across`: the hull of
+    /// the points of [`Ribbon::points`].
+    ///
+    /// # Preconditions
+    /// As for [`Ribbon::points`].
+    ///
+    /// # Cost
+    /// That of [`Ribbon::points`].
+    pub fn over(&self, i: usize, j: usize, across: Range) -> [Range; 3] {
+        let points = self.points(i, j, across);
+        std::array::from_fn(|c| {
+            points[1..]
+                .iter()
+                .fold(points[0][c], |hull, point| hull.union(point[c]))
+        })
+    }
+
+    /// The Bernstein points along s ∈ [−1, 1] of a cubic with boxes as points that holds ∂ₛⁱ ∂ₜʲ S̃(s, t) of the exact
+    /// surface for every t in `across`: at each s and t the derivative is the combination of one point from each box
+    /// with the Bernstein weights of (s + 1) / 2. The points of the Taylor polynomial over the range of t, each
+    /// widened by the bound of the deviation of this derivative ([`Ribbon::deviation`]).
+    ///
+    /// # Parameters
+    /// - `i`, `j`: how often the derivative is taken along s and along t.
+    /// - `across`: the range of t, within [−1, 1]; a point for a line of the ribbon.
+    ///
+    /// # Preconditions
+    /// i + j ≤ [`Ribbon::order`]; `across` lies in [−1, 1].
+    ///
+    /// # Cost
+    /// Some sixty operations on ranges; no allocation.
+    pub fn points(&self, i: usize, j: usize, across: Range) -> [[Range; 3]; RIBBON_POINTS] {
+        assert!(
+            compare_exact(across.lo(), -1.0, "a range of a ribbon against its lower side, both as given")
+                != Ordering::Less
+                && compare_exact(across.hi(), 1.0, "a range of a ribbon against its upper side, both as given")
+                    != Ordering::Greater,
+            "a range across a ribbon lies in [−1, 1], got {across:?}"
+        );
+        let widening = Range::around(0.0, self.deviation(i, j).value());
+        let zero = Range::point(0.0);
+        // The derivative of the polynomial, of the degree n − 1 − i − j: per power a of s its a-th derivative along s
+        // at s = 0 as a polynomial along t over the range, Σ_b d[a + i][b + j] · tᵇ / b!.
+        let degree = self.order - 1;
+        let mut along = [[zero; 3]; RIBBON_POINTS];
+        if i + j <= degree {
+            let rest = degree - i - j;
+            for (a, slot) in along.iter_mut().enumerate().take(rest + 1) {
+                let mut power = Range::point(1.0);
+                for b in 0..=rest - a {
+                    if b > 0 {
+                        power = if b == 2 { square(across) } else { power.times(across) };
+                    }
+                    let term = self.derivatives[a + i][b + j];
+                    for (c, value) in slot.iter_mut().zip(term) {
+                        *c = c.plus(value.times(power).over(Range::point(FACTORIALS[b])));
+                    }
+                }
+            }
+        }
+        let three = Range::point(3.0);
+        std::array::from_fn(|k| {
+            std::array::from_fn(|c| {
+                let sum = (0..RIBBON_POINTS).fold(zero, |sum, a| {
+                    // The coefficient of sᵃ is the a-th derivative over a!.
+                    sum.plus(
+                        along[a][c]
+                            .scaled(THRICE_BERNSTEIN_OF_POWERS[a][k])
+                            .over(Range::point(FACTORIALS[a])),
+                    )
+                });
+                sum.over(three).plus(widening)
+            })
+        })
+    }
+}
+
+/// {t² : t ∈ r}: not negative, unlike the product of the range with itself where it holds 0.
+fn square(r: Range) -> Range {
+    let product = r.times(r);
+    match (
+        compare_exact(r.lo(), 0.0, "the lower end of a range against zero, the sign of its values"),
+        compare_exact(r.hi(), 0.0, "the upper end of a range against zero, the sign of its values"),
+    ) {
+        (Ordering::Less, Ordering::Greater) => Range::new(0.0, product.hi()),
+        _ => product,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use pm_numerics::Vec3;
+
+    use super::*;
+    use crate::approximation_tests::{loft, rim_round, tilted_segment, twisted_ring, wave};
+    use crate::{Frame, Surface, Torus};
+
+    /// The value at s of the cubic with the boxes `points` as Bernstein points over [−1, 1]: the range of the
+    /// combinations of one point from each box.
+    fn value(points: &[[Range; 3]; RIBBON_POINTS], s: f64) -> [Range; 3] {
+        let x = (s + 1.0) / 2.0;
+        let weights = [
+            (1.0 - x) * (1.0 - x) * (1.0 - x),
+            3.0 * x * (1.0 - x) * (1.0 - x),
+            3.0 * x * x * (1.0 - x),
+            x * x * x,
+        ];
+        std::array::from_fn(|c| {
+            (0..RIBBON_POINTS).fold(Range::point(0.0), |sum, k| sum.plus(points[k][c].scaled(weights[k])))
+        })
+    }
+
+    /// Dᵐ S[alongⁱ, acrossʲ] of the exact surface at `uv`.
+    fn exact(surface: &Surface, uv: Vec2, along: Vec2, across: Vec2, i: usize, j: usize) -> Vec3 {
+        let at = surface.derivatives(uv.x, uv.y, i + j);
+        let mut sum = Vec3::ZERO;
+        for p in 0..=i {
+            for q in 0..=j {
+                let weight = binomial(i, p)
+                    * binomial(j, q)
+                    * along.x.powi(p as i32)
+                    * along.y.powi((i - p) as i32)
+                    * across.x.powi(q as i32)
+                    * across.y.powi((j - q) as i32);
+                sum = sum + at.at(p + q, i + j - p - q) * weight;
+            }
+        }
+        sum
+    }
+
+    fn surfaces() -> Vec<(&'static str, Surface, Vec2, f64)> {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        vec![
+            ("torus", Surface::Torus(Torus::new(frame, 5.0, 1.0)), Vec2::new(0.3, 0.4), 0.2),
+            ("NURBS", Surface::Nurbs(Arc::new(wave())), Vec2::new(0.2, 0.2), 0.05),
+            ("blend", Surface::Blend(Arc::new(rim_round())), Vec2::new(1.0, 0.1), 0.2),
+            ("sweep", Surface::Sweep(Arc::new(twisted_ring())), Vec2::new(1.0, 2.0), 0.2),
+            ("loft", Surface::Loft(Arc::new(loft())), Vec2::new(0.4, 0.5), 0.1),
+            ("guided loft", Surface::GuidedLoft(Arc::new(tilted_segment())), Vec2::new(0.5, 0.5), 0.1),
+        ]
+    }
+
+    /// The slack of a comparison of an exact derivative with its enclosure: the rounding of the evaluation of the
+    /// derivative of the test itself, some units in the last place of its terms.
+    fn slack(v: Vec3) -> f64 {
+        1e-9 * (1.0 + v.length())
+    }
+
+    #[test]
+    fn the_points_of_a_ribbon_hold_the_derivatives_of_the_surface_along_and_across_it() {
+        for (name, surface, centre, size) in surfaces() {
+            // A ribbon at an angle to the parameter lines, a tenth as wide as long.
+            let along = Vec2::new(0.8 * size, 0.6 * size);
+            let across = Vec2::new(-0.06 * size, 0.08 * size);
+            let ribbon = Ribbon::of(&surface, centre, along, across).unwrap_or_else(|| panic!("{name}: a ribbon"));
+            for i in 0..=2 {
+                for j in 0..=2 {
+                    // The surfaces deliver their derivatives up to the third order: what the test can compare.
+                    if i + j > ribbon.order().min(crate::MAX_DERIVATIVE_ORDER) {
+                        continue;
+                    }
+                    for (t0, t1) in [(0.0, 0.0), (-1.0, 1.0), (0.25, 0.5)] {
+                        let points = ribbon.points(i, j, Range::new(t0, t1));
+                        for s in [-1.0, -0.6, -0.1, 0.0, 0.3, 0.75, 1.0] {
+                            for t in [t0, (t0 + t1) / 2.0, t1] {
+                                let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
+                                let held = value(&points, s);
+                                for (c, x) in [d.x, d.y, d.z].into_iter().enumerate() {
+                                    assert!(
+                                        held[c].lo() - slack(d) <= x && x <= held[c].hi() + slack(d),
+                                        "{name}: ∂s{i} ∂t{j} at ({s}, {t}), coordinate {c}: {x} not in {:?}",
+                                        held[c]
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_deviation_of_a_ribbon_falls_with_the_power_of_its_order() {
+        for (name, surface, centre, size) in surfaces() {
+            let ribbon = |scale: f64| {
+                let along = Vec2::new(0.8 * size, 0.6 * size) * scale;
+                let across = Vec2::new(-0.06 * size, 0.08 * size) * scale;
+                Ribbon::of(&surface, centre, along, across).unwrap_or_else(|| panic!("{name}: a ribbon"))
+            };
+            let (whole, half) = (ribbon(1.0), ribbon(0.5));
+            // Half the size, a sixteenth of the remainder of the fourth order (an eighth of that of the third, where a
+            // join of the pieces of a fit runs through the ribbon), or less where the bounds of the derivatives gain
+            // over the smaller box: at least three quarters of that factor.
+            let factor = if whole.order() == 4 { 12.0 } else { 6.0 };
+            assert!(
+                half.deviation(0, 0).value() * factor <= whole.deviation(0, 0).value(),
+                "{name}: {:?} against {:?}",
+                half.deviation(0, 0),
+                whole.deviation(0, 0)
+            );
+            // The derivative across of the order of the bounds has no polynomial: its points are its bound.
+            let top = whole.points(0, whole.order(), Range::new(-1.0, 1.0));
+            assert!(top.iter().flatten().all(|r| r.lo() <= 0.0 && r.hi() >= 0.0));
+        }
+    }
+
+    #[test]
+    fn a_thin_ribbon_deviates_by_its_length_alone() {
+        // The deviation of a ribbon a thousandth as wide as long is that of its middle line: the bound of the fourth
+        // derivative along it over 24, within a hundredth.
+        let (_, surface, centre, size) = surfaces().remove(0);
+        let along = Vec2::new(0.8 * size, 0.6 * size);
+        let across = Vec2::new(-0.6 * size, 0.8 * size) * 1e-3;
+        let ribbon = Ribbon::of(&surface, centre, along, across).expect("a ribbon");
+        let along_alone = ribbon.bounds[4].value() / 24.0;
+        let deviation = ribbon.deviation(0, 0).value();
+        assert!(deviation >= along_alone && deviation <= along_alone * 1.01, "{deviation} against {along_alone}");
+    }
+
+    #[test]
+    fn the_box_of_a_derivative_holds_it_and_the_centre_has_it_as_evaluated() {
+        let (name, surface, centre, size) = surfaces().remove(0);
+        let along = Vec2::new(0.8 * size, 0.6 * size);
+        let across = Vec2::new(-0.06 * size, 0.08 * size);
+        let ribbon = Ribbon::of(&surface, centre, along, across).expect("a ribbon");
+        let holds = |held: [Range; 3], d: Vec3| {
+            [d.x, d.y, d.z]
+                .into_iter()
+                .zip(held)
+                .all(|(x, r)| r.lo() - slack(d) <= x && x <= r.hi() + slack(d))
+        };
+        for (i, j) in [(0, 0), (1, 0), (0, 1), (1, 1), (2, 0), (0, 2), (2, 1), (1, 2)] {
+            let at = exact(&surface, centre, along, across, i, j);
+            assert!(holds(ribbon.at_centre(i, j), at), "{name}: ∂s{i} ∂t{j} at the centre");
+            let whole = ribbon.over(i, j, Range::new(-1.0, 1.0));
+            for (s, t) in [(-1.0, -1.0), (1.0, 1.0), (0.3, -0.7), (0.0, 0.0), (-0.5, 1.0)] {
+                let d = exact(&surface, centre + along * s + across * t, along, across, i, j);
+                assert!(holds(whole, d), "{name}: ∂s{i} ∂t{j} at ({s}, {t})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_square_of_a_range_about_zero_is_not_negative() {
+        let r = square(Range::new(-0.5, 1.0));
+        assert!(r.lo() == 0.0 && r.hi() >= 1.0);
+        let r = square(Range::new(0.5, 1.0));
+        assert!(r.lo() <= 0.25 && r.lo() > 0.24 && r.hi() >= 1.0);
+    }
+}

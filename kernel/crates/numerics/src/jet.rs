@@ -321,6 +321,61 @@ impl<T: JetScalar, const N: usize> Jet<T, N> {
     }
 }
 
+/// A jet as the number of another arithmetic: a formula written over [`JetScalar`] and evaluated on jets gives the
+/// derivatives of what it defines along the variable of the jet, e.g. the level of an implicit surface along a piece
+/// with its derivatives across the piece. A constant is the jet of a constant.
+impl<T: JetScalar, const N: usize> JetScalar for Jet<T, N> {
+    #[inline]
+    fn constant(value: f64) -> Jet<T, N> {
+        Jet::constant(T::constant(value))
+    }
+
+    #[inline]
+    fn plus(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::plus(self, other)
+    }
+
+    #[inline]
+    fn minus(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::minus(self, other)
+    }
+
+    #[inline]
+    fn times(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::times(self, other)
+    }
+
+    #[inline]
+    fn scaled(self, factor: f64) -> Jet<T, N> {
+        Jet::scaled(self, factor)
+    }
+
+    #[inline]
+    fn over(self, other: Jet<T, N>) -> Jet<T, N> {
+        Jet::over(self, other)
+    }
+
+    #[inline]
+    fn root(self) -> Jet<T, N> {
+        Jet::root(self)
+    }
+}
+
+/// The least value of a jet is that of its value, the function itself: the choices a formula takes on it (a radius
+/// that must be positive) concern the function, not its derivatives. Its constants are jets of constants.
+impl<T: Bounded, const N: usize> Bounded for Jet<T, N> {
+    #[inline]
+    fn least(self) -> f64 {
+        self.value().least()
+    }
+
+    #[inline]
+    fn sine_cosine(angle: f64) -> (Jet<T, N>, Jet<T, N>) {
+        let (sine, cosine) = T::sine_cosine(angle);
+        (Jet::constant(sine), Jet::constant(cosine))
+    }
+}
+
 /// A vector of space as a function of one variable at one place: a [`Jet`] per coordinate.
 ///
 /// Invariant: those of its jets. Established by the constructors.
@@ -632,5 +687,45 @@ mod tests {
         let inner = [y, 2.0 * x, 2.0, 0.0];
         assert!(close(composed(outer, inner), power(6, x).derivatives()));
         assert_eq!(composed([1.0, 2.0], [3.0, 4.0]), [1.0, 8.0]);
+    }
+
+    /// (a · b − c) / a, written once over any arithmetic.
+    fn formula<S: Bounded>(a: S, b: S, c: S) -> S {
+        a.times(b).minus(c).over(a).plus(S::constant(1.0)).scaled(2.0)
+    }
+
+    #[test]
+    fn a_formula_over_the_arithmetic_of_jets_gives_the_derivatives_of_the_formula_over_numbers() {
+        // With a = x², b = x³ and c = x: 2 · ((x⁵ − x) / x² + 1) = 2 · (x³ − 1 / x + 1).
+        let x = 1.6;
+        let jets = formula(power(2, x), power(3, x), power(1, x));
+        let expected = power(3, x).minus(power(-1, x)).plus(Jet::constant(1.0)).scaled(2.0);
+        assert!(close(jets.derivatives(), expected.derivatives()));
+        // The value is that of the formula on the numbers (a quotient of jets is a product with the reciprocal, so
+        // within the rounding), and the least value that of the value.
+        assert!((jets.value() - formula(x * x, x * x * x, x)).abs() <= 1e-12);
+        assert_eq!(Bounded::least(jets), jets.value());
+        let (sine, cosine): (Jet<f64, 3>, Jet<f64, 3>) = Bounded::sine_cosine(0.5);
+        assert_eq!(sine.derivatives(), [sin_cos(0.5).0, 0.0, 0.0]);
+        assert_eq!(cosine.derivatives(), [sin_cos(0.5).1, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn a_formula_over_jets_of_ranges_encloses_its_derivatives_over_the_interval() {
+        // x ∈ [1.5, 1.7]: the jets of the powers over the interval hold those at every point of it.
+        let over = |p: i32| -> Jet<Range, 4> {
+            let (lo, hi) = (power(p, 1.5).derivatives(), power(p, 1.7).derivatives());
+            // Every derivative of these powers is monotone over the interval.
+            Jet::new(std::array::from_fn(|k| Range::spanning(lo[k], hi[k])))
+        };
+        let enclosed = formula(over(2), over(3), over(1));
+        for x in [1.5, 1.55, 1.6, 1.65, 1.7] {
+            let at = formula(power(2, x), power(3, x), power(1, x)).derivatives();
+            for (k, value) in at.into_iter().enumerate() {
+                let range = enclosed.derivative(k);
+                assert!(range.lo() <= value && value <= range.hi(), "derivative {k} at {x}");
+            }
+        }
+        assert_eq!(Bounded::least(enclosed), enclosed.value().lo());
     }
 }

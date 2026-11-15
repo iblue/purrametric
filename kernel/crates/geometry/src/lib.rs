@@ -91,6 +91,7 @@ mod piece_on_surface;
 mod piece_on_surface_tests;
 mod pieces;
 mod plane;
+mod ribbon;
 mod singularity;
 mod sinusoid2;
 mod sphere;
@@ -173,6 +174,7 @@ pub use periodic::{
 pub use piece_on_surface::{
     MEASUREMENT_SIZE_FLOOR, NoProof, NotSpanData, PieceDeviation, PieceOnSurface, ProofWay, RemainderTerms,
 };
+pub use ribbon::{RIBBON_MAX_ORDER, RIBBON_POINTS, Ribbon};
 pub use pieces::{
     Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, SplineEnds, hermite_points, polynomial, power_form,
 };

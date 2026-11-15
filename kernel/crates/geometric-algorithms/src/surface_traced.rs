@@ -237,6 +237,7 @@ use crate::march::{
     Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
 };
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
+use crate::surface_crest::{Crest, CrestPart, Gap};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
@@ -1148,6 +1149,20 @@ struct Search<'s> {
     /// The undecided regions found so far, in the order found ([`Search::undecided`]): filled while the search and
     /// tracing run, which work through shared references, and taken by the result.
     uncertain: RefCell<Vec<UncertainRegion>>,
+    /// The crests found so far ([`Search::seek_crest`]), in the order found: filled while the search runs, and read by
+    /// the tests of its pieces and by the result.
+    crests: RefCell<Vec<FoundCrest<'s>>>,
+}
+
+/// A crest of the gap of the two surfaces that the search followed, see the module [`crate::surface_crest`].
+struct FoundCrest<'s> {
+    /// The side of the surface in whose parameter plane the crest lies; the other enters by its signed distance.
+    side: Side,
+    crest: Crest<'s>,
+    /// The parts of its band, where the band was decided: then the part of the ribbon the crest explains holds
+    /// nothing but what they say. Empty where it was not: the crest then only marks where one was followed, so that it
+    /// is not followed again.
+    parts: Option<Vec<CrestPart>>,
 }
 
 /// What became of a piece of a subdivision, for the step of its level.
@@ -1720,6 +1735,7 @@ impl<'s> Search<'s> {
             through: Vec::with_capacity(through.len()),
             tol,
             uncertain: RefCell::new(Vec::new()),
+            crests: RefCell::new(Vec::new()),
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
@@ -1744,7 +1760,21 @@ impl<'s> Search<'s> {
         }
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
-        let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        let (mut starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        // In the part of a ribbon a crest explains, the surfaces meet only as the band of the crest says: what the
+        // search found there besides is the same touch seen again, and goes; the crest gives its touches, its points
+        // and the starts of the branches beside it.
+        starts.retain(|p| !self.in_crest_at(p));
+        candidates.retain(|c| !self.in_crest_at(&c.point));
+        touches.retain(|r| {
+            let t = r.t0 + (r.t1 - r.t0) / 2.0;
+            !self.in_crest_at(&GuidePoint {
+                position: r.curve.eval(t),
+                uv_a: r.pcurve_a.eval(t),
+                uv_b: r.pcurve_b.eval(t),
+            })
+        });
+        let crest_points = self.crest_results(&mut touches, &mut starts);
         // The balls the subdivision found are zones and candidates as those about the points of the hints.
         let mut zones = zones;
         for (point, ball) in found.balls.drain(..) {
@@ -1758,7 +1788,218 @@ impl<'s> Search<'s> {
             point,
             ends: Vec::new(),
         }));
-        self.trace(starts, candidates, touches, hints, &zones, found.searched)
+        let mut geometry = self.trace(starts, candidates, touches, hints, &zones, found.searched)?;
+        geometry.points.extend(crest_points);
+        Ok(geometry)
+    }
+
+    /// The surface of `side`, for as long as the search borrows it.
+    fn surface_of(&self, side: Side) -> &'s Surface {
+        match side {
+            Side::A => self.a,
+            Side::B => self.b,
+        }
+    }
+
+    /// True if the rectangle `piece` of the parameter plane of the surface of `side` lies in the part of a ribbon that
+    /// a crest with a decided band explains ([`Crest::explains`]).
+    ///
+    /// # Cost
+    /// Per crest of that side a few evaluations of a cubic.
+    pub(super) fn in_crest(&self, side: Side, piece: Box2) -> bool {
+        self.crests
+            .borrow()
+            .iter()
+            .any(|c| c.side == side && c.parts.is_some() && c.crest.explains(piece))
+    }
+
+    /// True if the point `p` lies, on the side of a crest with a decided band, in the part of its ribbon it explains.
+    fn in_crest_at(&self, p: &GuidePoint) -> bool {
+        self.crests.borrow().iter().any(|c| {
+            let uv = match c.side {
+                Side::A => p.uv_a,
+                Side::B => p.uv_b,
+            };
+            c.parts.is_some() && c.crest.explains_point(uv)
+        })
+    }
+
+    /// Looks for a crest of the gap of the surface of `side` from the other surface, which has a signed distance,
+    /// through the line across at `at`, a point of the parameter plane of the surface of `side`; follows it over the
+    /// range of that surface and decides its band ([`Crest::band`]). True if a crest with a decided band was found
+    /// that was not known before.
+    ///
+    /// A crest whose band is not decided is kept without parts: its ribbon is not explained, but a later start in it
+    /// is the same crest and is not followed again.
+    ///
+    /// # Cost
+    /// A jet of the gap where it is not convex there; otherwise the following of the crest and its band.
+    pub(super) fn seek_crest(&self, side: Side, piece: Box2) -> bool {
+        let at = piece.center();
+        let Some(level) = self.surface_of(side.other()).implicit() else {
+            return false;
+        };
+        let Some((gap, across)) = Gap::across(self.surface_of(side), level, at) else {
+            return false;
+        };
+        // In a periodic direction the search does not bound, the crest runs on across the seam.
+        let surface_periods = self.surface_of(side).periods();
+        let index = if side == Side::A { 0 } else { 1 };
+        let mut range = self.uv(side);
+        let mut periods = [None; 2];
+        for (axis, period) in [surface_periods.0, surface_periods.1].into_iter().enumerate() {
+            if !self.bounded[index][axis] {
+                periods[axis] = period;
+                range.min = range.min.with_component(axis, f64::NEG_INFINITY);
+                range.max = range.max.with_component(axis, f64::INFINITY);
+            }
+        }
+        let Some(mut crest) = Crest::follow(gap, across, at, range, periods, self.tol) else {
+            return false;
+        };
+        // A zone of the touch wider than the piece: across the piece the gap changes by less than the tolerance, and
+        // what the piece lies on is no crest but, where anything, a region of both surfaces.
+        let extent = piece.max.component(across.index()) - piece.min.component(across.index());
+        if compare_exact(
+            crest.zone(),
+            extent,
+            "the zone of a touch against the size of the piece that asked for its crest, a choice of the search",
+        ) == Ordering::Greater
+        {
+            return false;
+        }
+        // The same touch again: where its band can have a part, the crest lies in a ribbon a crest found before
+        // explains, of this side.
+        let again = crest.near().any(|on| {
+            self.crests
+                .borrow()
+                .iter()
+                .any(|c| c.side == side && c.crest.explains_point(on))
+        });
+        if again {
+            return false;
+        }
+        let (lo, hi) = crest.range();
+        let parts = crest.decided().ok();
+        let decided = parts.is_some();
+        pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.crest", || {
+            (
+                format!(
+                    "a crest over [{lo}, {hi}] across {across:?}: {}",
+                    parts
+                        .as_ref()
+                        .map_or("its band is not decided".to_string(), |p| format!("{p:?}"))
+                ),
+                Vec::new(),
+            )
+        });
+        self.crests.borrow_mut().push(FoundCrest { side, crest, parts });
+        decided
+    }
+
+    /// What the crests with a decided band give the result: the touches along them go to `touches`, the starts of the
+    /// branches on both sides of a crest where the least gap lies below the band to `starts`, and the points where
+    /// the surfaces touch in a point are returned.
+    ///
+    /// A touch along a crest whose curve on the other surface cannot be fitted is an undecided region over the box of
+    /// the crest there.
+    ///
+    /// # Cost
+    /// Per touch along a crest the fit of its curve on the other surface; per stretch below the band two root
+    /// searches across.
+    fn crest_results(&self, touches: &mut Vec<Raw>, starts: &mut Vec<GuidePoint>) -> Vec<IntersectionPoint> {
+        let mut points = Vec::new();
+        let crests = self.crests.borrow();
+        for (number, found) in crests.iter().enumerate() {
+            let Some(parts) = &found.parts else {
+                continue;
+            };
+            let (surface, other) = (self.surface_of(found.side), self.surface_of(found.side.other()));
+            let window = self.uv(found.side);
+            // What lies in the ribbon of a crest found before is decided by that one: the same touch from another
+            // start, or a second crest across it through the same point.
+            let earlier = |uv: Vec2| {
+                crests[..number]
+                    .iter()
+                    .any(|c| c.side == found.side && c.parts.is_some() && c.crest.explains_point(uv))
+            };
+            let guide = |uv: Vec2| {
+                // In a periodic direction followed across the seam, the turn of the window of the search.
+                let periods = found.crest.periods();
+                let uv = Vec2::new(
+                    periods[0].map_or(uv.x, |p| representative_from(uv.x, window.min.x, p)),
+                    periods[1].map_or(uv.y, |p| representative_from(uv.y, window.min.y, p)),
+                );
+                let position = surface.eval(uv.x, uv.y);
+                let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
+                let p = GuidePoint {
+                    position,
+                    uv_a: uv,
+                    uv_b: foot,
+                };
+                if found.side == Side::A { p } else { swapped(p) }
+            };
+            for part in parts {
+                let (from, to) = part.extent();
+                if earlier(found.crest.at(from + (to - from) / 2.0)) {
+                    continue;
+                }
+                match *part {
+                    CrestPart::Along { s0, s1, gap } => {
+                        // A touch along the whole of a crest that comes round is closed.
+                        let whole = found.crest.range();
+                        let closed = found.crest.is_closed()
+                            && same_parameter(s0, whole.0)
+                            && same_parameter(s1, whole.1);
+                        let touch = found.crest.pcurve().and_then(|on_surface| {
+                            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
+                            let (on_other, fitted) = curve.pcurve_on(other, s0, s1, false).ok()?;
+                            let (pcurve_a, pcurve_b) = match found.side {
+                                Side::A => (on_surface, on_other),
+                                Side::B => (on_other, on_surface),
+                            };
+                            Some(Raw {
+                                deviation: larger_exact(
+                                    gap.largest_magnitude(),
+                                    fitted,
+                                    "deviations of a touch, the largest of which bounds all; a tie changes nothing",
+                                ),
+                                ..Raw::exact(curve, pcurve_a, pcurve_b, (s0, s1), closed, Contact::Tangential)
+                            })
+                        });
+                        match touch {
+                            Some(touch) => touches.push(touch),
+                            None => {
+                                let ends = [guide(found.crest.at(s0)), guide(found.crest.at(s1))];
+                                self.undecided_over(&ends, UncertainReason::Tracing);
+                            }
+                        }
+                    }
+                    CrestPart::Touch { s, .. } => {
+                        let p = guide(found.crest.at(s));
+                        points.push(IntersectionPoint {
+                            position: p.position,
+                            uv_a: p.uv_a,
+                            uv_b: p.uv_b,
+                            kind: PointKind::Touching,
+                            hint: None,
+                        });
+                    }
+                    // The branches that cross or turn there are traced from the stretches below the band beside it.
+                    CrestPart::Saddle { .. } | CrestPart::Turn { .. } => {}
+                }
+            }
+            for (a, b) in found.crest.below(parts) {
+                let middle = a + (b - a) / 2.0;
+                if earlier(found.crest.at(middle)) {
+                    continue;
+                }
+                if let Some(crossings) = found.crest.crossings(middle) {
+                    starts.extend(crossings.map(guide));
+                }
+            }
+        }
+        points
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then

@@ -65,7 +65,7 @@ pub(crate) const TAYLOR_DEGREE: usize = 3;
 
 /// The factorials 0! … 4!, for the coefficients of the Taylor polynomials and their remainders. Follow from the
 /// mathematics.
-const FACTORIALS: [f64; 5] = [1.0, 1.0, 2.0, 6.0, 24.0];
+pub(crate) const FACTORIALS: [f64; 5] = [1.0, 1.0, 2.0, 6.0, 24.0];
 
 /// Bounds of the partial derivatives of the third and the fourth order of a surface over a region: `third[i]` bounds
 /// |∂uⁱ ∂v³⁻ⁱ S|, `fourth[i]` bounds |∂uⁱ ∂v⁴⁻ⁱ S|.
@@ -652,7 +652,7 @@ pub(crate) fn composed_surface_bounds(partials: [[UpperBound; 5]; 4], inner: [Ve
 ///
 /// # Preconditions
 /// 1 ≤ m ≤ 4; `partials` has m + 1 entries; every entry is not negative.
-fn form_bound(partials: &[UpperBound], w: &[Vec2]) -> UpperBound {
+pub(crate) fn form_bound(partials: &[UpperBound], w: &[Vec2]) -> UpperBound {
     let m = w.len();
     (0..1_usize << m)
         .map(|choice| {
