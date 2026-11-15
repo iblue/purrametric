@@ -25,15 +25,22 @@
 //! intersection decides.
 //!
 //! **Certificates.** A part [a, b] of the crest is decided over a ribbon about the chord of the crest
-//! ([`pm_geometry::Ribbon`]): the level of the other surface offset by c along the middle line of the ribbon
-//! ([`Implicit::level_of`]), a polynomial q along s with the sign of g − c, evaluated on jets across and along, gives
-//! as polynomials along s with certified coefficients q, ∂ₜ q and ∂ₛ q on the middle line and ∂ₜₜ q, ∂ₛₜ q over the
-//! whole ribbon. With Λ > 0 a lower bound of ∂ₜₜ q over the ribbon, q(s, t) ≥ q(s, 0) + ∂ₜ q(s, 0) · t + Λ t² / 2, so
-//! on every line across the least value of q is at least q(s, 0) − (∂ₜ q(s, 0))² / 2Λ, at a place within |∂ₜ q| / Λ of
-//! the middle line, and at most q(s, 0). The least value of q on a line has the sign of m − c. So the levels at ±τ
-//! prove m above the band, below it or within it over the part, and the derivative of that least value along s,
-//! ∂ₛ q at the crest, proves that m crosses a level at most once. Nothing here compares a size with a bound that
-//! names nothing: a part the levels do not decide is halved, and one below the least width is undecided.
+//! ([`pm_geometry::Ribbon`]), in whose coordinates s runs along and t across, both over [−1, 1]. The distance of the
+//! other surface is evaluated on jets along s of jets across t ([`Implicit::signed_distance_of`]) from the derivatives
+//! of P that the ribbon gives: at its centre, where they are those of the exact surface, for the Taylor polynomial of
+//! g and of ∂ₜ g along the middle line, and over the middle line and over the whole ribbon as ranges, for the
+//! remainder of that polynomial and for how the derivatives change across ([`Certificate`]). With Λ > 0 a lower bound
+//! of ∂ₜₜ g over the ribbon, g(s, t) ≥ g(s, 0) + ∂ₜ g(s, 0) · t + Λ t² / 2, so on every line across the least gap m is
+//! at least g(s, 0) − (∂ₜ g(s, 0))² / 2Λ, at a place within |∂ₜ g| / Λ of the middle line, and at most g(s, 0). That
+//! proves m above the band, below it or within it over the part; the derivative of m along the crest, ∂ₛ g there,
+//! proves it monotone, and ∂ₛₛ g − (∂ₛₜ g)² / ∂ₜₜ g there its curvature, for a touch in a point. Nothing here compares a
+//! size with a bound that names nothing: a part that nothing decides is halved, and one below the least width is
+//! undecided.
+//!
+//! **What the search takes.** The part of the ribbon that every certificate covers holds nothing but what the band
+//! says ([`Crest::explains`]): the subdivision drops its pieces there. A stretch of the band is a touch along the
+//! crest, as a curve on P ([`Crest::pcurve`]); a stretch between two parts over which the least gap lies below the
+//! band has the two crossings beside the crest ([`Crest::below`], [`Crest::crossings`]).
 //!
 //! Decision: the structure of the band along the crest, in one dimension, not over cells of the parameter plane. A
 //! cell proves g beyond the band by a bound of the first order only where it is as small as the zone of the touch,
@@ -213,7 +220,11 @@ impl<'s> Gap<'s> {
         Some(GapJet {
             value: self.side * distance,
             first: Vec2::new(gradient.dot(su), gradient.dot(sv)) * self.side,
-            second: [second(su, su, d.at(2, 0)), second(su, sv, d.at(1, 1)), second(sv, sv, d.at(0, 2))],
+            second: [
+                second(su, su, d.at(2, 0)),
+                second(su, sv, d.at(1, 1)),
+                second(sv, sv, d.at(0, 2)),
+            ],
         })
     }
 
@@ -235,7 +246,9 @@ impl<'s> Gap<'s> {
             return None;
         }
         for _ in 0..CREST_NEWTON_STEPS {
-            let uv = Vec2::ZERO.with_component(across.index(), t).with_component(along.index(), s);
+            let uv = Vec2::ZERO
+                .with_component(across.index(), t)
+                .with_component(along.index(), s);
             let jet = self.jet(uv)?;
             let (g_t, g_s) = (jet.first.component(across.index()), jet.first.component(along.index()));
             let (g_tt, g_ss) = match across {
@@ -286,8 +299,7 @@ impl<'s> Gap<'s> {
         given: impl Fn(usize, usize) -> Option<[Range; 3]>,
     ) -> Jet<Jet<Range, J>, I> {
         let zero = [Range::point(0.0); 3];
-        let sets: [[[Range; 3]; J]; I] =
-            std::array::from_fn(|i| std::array::from_fn(|j| given(i, j).unwrap_or(zero)));
+        let sets: [[[Range; 3]; J]; I] = std::array::from_fn(|i| std::array::from_fn(|j| given(i, j).unwrap_or(zero)));
         let point: [Jet<Jet<Range, J>, I>; 3] = std::array::from_fn(|c| {
             Jet::new(std::array::from_fn(|i| {
                 Jet::new(std::array::from_fn(|j| sets[i][j][c]))
@@ -382,8 +394,7 @@ impl Certificate {
     /// # Preconditions
     /// i ≤ 1, j ≤ 2 and i + j < the order of the ribbon.
     fn across(&self, i: usize, j: usize) -> Range {
-        self.along(i, j)
-            .plus(self.over(i, j + 1).times(Range::new(-1.0, 1.0)))
+        self.along(i, j).plus(self.over(i, j + 1).times(Range::new(-1.0, 1.0)))
     }
 
     /// What the certificate proves of g across the ribbon.
@@ -585,8 +596,16 @@ impl<'s> Crest<'s> {
         };
         let s0 = start.component(along.index());
         let near = (
-            larger_exact(near.0, limits.0, "lower limits of a place across, the nearer of which holds"),
-            smaller_exact(near.1, limits.1, "upper limits of a place across, the nearer of which holds"),
+            larger_exact(
+                near.0,
+                limits.0,
+                "lower limits of a place across, the nearer of which holds",
+            ),
+            smaller_exact(
+                near.1,
+                limits.1,
+                "upper limits of a place across, the nearer of which holds",
+            ),
         );
         let first = gap.valley(across, s0, start.component(across.index()), near)?;
         let zone = |across: f64| sqrt(2.0 * tol / across);
@@ -633,7 +652,11 @@ impl<'s> Crest<'s> {
                 {
                     break;
                 }
-                let step = smaller_exact(h, left, "a step and what is left of the range, the smaller of which is taken");
+                let step = smaller_exact(
+                    h,
+                    left,
+                    "a step and what is left of the range, the smaller of which is taken",
+                );
                 let s1 = if compare_exact(step, left, "a step against what is left of the range: the same value")
                     == Ordering::Equal
                 {
@@ -642,12 +665,14 @@ impl<'s> Crest<'s> {
                     from.s + direction * step
                 };
                 let accuracy = |a: f64, b: f64| CREST_ACCURACY * zone(smaller_exact(a, b, "curvatures across"));
-                let taken = gap.valley(across, s1, from.t + from.turn * (s1 - from.s), limits).and_then(|to| {
-                    let middle = from.s + (s1 - from.s) / 2.0;
-                    let predicted = hermite((from.s, from.t, from.turn), (s1, to.t, to.turn), middle).0;
-                    let at = gap.valley(across, middle, predicted, limits)?;
-                    Some((to, at, middle, (at.t - predicted).abs()))
-                });
+                let taken = gap
+                    .valley(across, s1, from.t + from.turn * (s1 - from.s), limits)
+                    .and_then(|to| {
+                        let middle = from.s + (s1 - from.s) / 2.0;
+                        let predicted = hermite((from.s, from.t, from.turn), (s1, to.t, to.turn), middle).0;
+                        let at = gap.valley(across, middle, predicted, limits)?;
+                        Some((to, at, middle, (at.t - predicted).abs()))
+                    });
                 let Some((to, at, middle, error)) = taken else {
                     h = step / 2.0;
                     if compare_exact(
@@ -674,8 +699,16 @@ impl<'s> Crest<'s> {
                 // The point at the middle is on the crest too: a node of its own.
                 nodes.push(node(middle, &at));
                 nodes.push(node(s1, &to));
-                least = smaller_exact(least, s1, "the ends a crest has reached, the least of which is its start");
-                most = larger_exact(most, s1, "the ends a crest has reached, the largest of which is its end");
+                least = smaller_exact(
+                    least,
+                    s1,
+                    "the ends a crest has reached, the least of which is its start",
+                );
+                most = larger_exact(
+                    most,
+                    s1,
+                    "the ends a crest has reached, the largest of which is its end",
+                );
                 from = node(s1, &to);
                 ended = far(&to, direction);
                 if compare_exact(
@@ -695,7 +728,11 @@ impl<'s> Crest<'s> {
         }
         nodes.sort_by(|a, b| compare_exact(a.s, b.s, "parameters of the nodes of a crest, distinct by construction"));
         let widest = nodes.iter().fold(0.0, |w, n| {
-            larger_exact(w, zone(n.across), "zones of a crest, the widest of which sets its ribbon")
+            larger_exact(
+                w,
+                zone(n.across),
+                "zones of a crest, the widest of which sets its ribbon",
+            )
         });
         let closed = period.is_some_and(|p| same_parameter(most - least, p));
         let mut crest = Crest {
@@ -869,6 +906,33 @@ impl<'s> Crest<'s> {
         self.explains(Box2::new(uv, uv))
     }
 
+    /// Where the point `uv` of the parameter plane of P lies against the crest, where it lies in the part of the
+    /// ribbon the crest explains: its parameter along the crest, at the turn of a periodic direction at which the
+    /// crest was followed, and whether it lies on the side of the growing parameter across. Empty elsewhere.
+    ///
+    /// # Cost
+    /// That of [`Crest::explains`] per turn, at most nine.
+    pub(crate) fn locate(&self, uv: Vec2) -> Option<(f64, bool)> {
+        let turns = |period: Option<f64>| match period {
+            Some(p) => vec![-p, 0.0, p],
+            None => vec![0.0],
+        };
+        let (along, across) = (self.across.other().index(), self.across.index());
+        turns(self.periods[0])
+            .into_iter()
+            .flat_map(|du| turns(self.periods[1]).into_iter().map(move |dv| uv + Vec2::new(du, dv)))
+            .find(|&at| self.explains_as_given(Box2::new(at, at)))
+            .map(|at| {
+                let s = at.component(along);
+                let above = compare_exact(
+                    at.component(across),
+                    self.place(s).0,
+                    "a place across against the crest, for the side it lies on; on the crest the lower side",
+                ) == Ordering::Greater;
+                (s, above)
+            })
+    }
+
     /// The crest as a curve in the parameter plane of P, with the parameter along it as its parameter over
     /// [`Crest::range`]: the quintic spline through the places and slopes of its nodes, joined C2 as every curve of
     /// the geometry is ([`Pieces::interpolating`]); empty where the nodes lie too close for a spline.
@@ -900,7 +964,9 @@ impl<'s> Crest<'s> {
         ends.push(hi);
         ends.chunks(2)
             .map(|c| (c[0], c[1]))
-            .filter(|&(a, b)| compare_exact(a, b, "the ends of a stretch between two parts of a band") == Ordering::Less)
+            .filter(|&(a, b)| {
+                compare_exact(a, b, "the ends of a stretch between two parts of a band") == Ordering::Less
+            })
             .filter(|&(a, b)| {
                 self.valley(a + (b - a) / 2.0)
                     .is_some_and(|v| sign(v.gap) == Ordering::Less)
@@ -932,13 +998,21 @@ impl<'s> Crest<'s> {
         // Per side the bracket from the crest to the rim, ascending.
         let brackets = [
             (
-                larger_exact(valley.t - self.width, lo, "a rim of a ribbon and the end of the domain, the nearer of which"),
+                larger_exact(
+                    valley.t - self.width,
+                    lo,
+                    "a rim of a ribbon and the end of the domain, the nearer of which",
+                ),
                 valley.t,
                 true,
             ),
             (
                 valley.t,
-                smaller_exact(valley.t + self.width, hi, "a rim of a ribbon and the end of the domain, the nearer of which"),
+                smaller_exact(
+                    valley.t + self.width,
+                    hi,
+                    "a rim of a ribbon and the end of the domain, the nearer of which",
+                ),
                 false,
             ),
         ];
@@ -972,9 +1046,9 @@ impl<'s> Crest<'s> {
 
     /// The place across and the slope of the crest at `s`, on the cubic through the nodes about it.
     fn place(&self, s: f64) -> (f64, f64) {
-        let after = self
-            .nodes
-            .partition_point(|n| compare_exact(n.s, s, "nodes of a crest against a parameter along it") != Ordering::Greater);
+        let after = self.nodes.partition_point(|n| {
+            compare_exact(n.s, s, "nodes of a crest against a parameter along it") != Ordering::Greater
+        });
         let k = after.clamp(1, self.nodes.len() - 1);
         let (a, b) = (self.nodes[k - 1], self.nodes[k]);
         hermite((a.s, a.t, a.turn), (b.s, b.t, b.turn), s)
@@ -1018,7 +1092,9 @@ impl<'s> Crest<'s> {
         let across = self.uv(0.0, width);
         let reach = Vec2::new(along.x.abs() + across.x.abs(), along.y.abs() + across.y.abs());
         let inside = domain.contains(centre - reach) && domain.contains(centre + reach);
-        inside.then(|| Ribbon::of(self.gap.surface, centre, along, across)).flatten()
+        inside
+            .then(|| Ribbon::of(self.gap.surface, centre, along, across))
+            .flatten()
     }
 
     /// What is proven of the least gap m over the part [a, b] of the crest, see the module: above the band, below it,
@@ -1038,7 +1114,11 @@ impl<'s> Crest<'s> {
         };
         let tau = self.tol;
         let beyond = |bound: f64, level: f64| {
-            compare_exact(bound, level, "a certified bound of the gap against a side of the band: the bound decides")
+            compare_exact(
+                bound,
+                level,
+                "a certified bound of the gap against a side of the band: the bound decides",
+            )
         };
         if beyond(floor, tau) == Ordering::Greater {
             return Verdict::Above;
@@ -1090,7 +1170,11 @@ impl<'s> Crest<'s> {
     /// exact surfaces, each value a point of the crest by Newton across.
     pub(crate) fn band(&self) -> Result<Vec<CrestPart>, BandError> {
         let (lo, hi) = self.range();
-        let magnitude = larger_exact(lo.abs(), hi.abs(), "magnitudes of the ends of a range, the larger of which sets its resolution");
+        let magnitude = larger_exact(
+            lo.abs(),
+            hi.abs(),
+            "magnitudes of the ends of a range, the larger of which sets its resolution",
+        );
         let d = self.gap.surface.derivatives(self.at(lo).x, self.at(lo).y, 1);
         let speed = match self.across {
             ParameterAxis::U => d.at(0, 1).length(),
@@ -1141,7 +1225,14 @@ impl<'s> Crest<'s> {
             width,
             cuts: &cuts,
         };
-        let parts = Band::find((lo, hi), bounds, |a, b| self.verdict(a, b), g, slope, |a, b| self.curved(a, b))?;
+        let parts = Band::find(
+            (lo, hi),
+            bounds,
+            |a, b| self.verdict(a, b),
+            g,
+            slope,
+            |a, b| self.curved(a, b),
+        )?;
         Ok(self.parts_of(parts))
     }
 
@@ -1223,8 +1314,8 @@ mod tests {
     const ANYWHERE: (f64, (f64, f64)) = (f64::INFINITY, (f64::NEG_INFINITY, f64::INFINITY));
 
     fn graph(f: impl Fn(f64, f64) -> f64, breaks: Vec<f64>) -> Surface {
-        let (s, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y))))
-            .expect("smooth");
+        let (s, _) =
+            NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y)))).expect("smooth");
         Surface::Nurbs(Arc::new(s))
     }
 
@@ -1250,12 +1341,24 @@ mod tests {
     #[test]
     fn a_parabolic_cylinder_on_a_plane_touches_it_along_its_crest_within_the_tolerance() {
         let surface = graph(|x, _| x * x / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
-        for (shift, wanted) in [(0.0, 1), (0.3, 1), (-0.3, 1), (0.9, 1), (-0.9, 1), (1.5, 0), (-1.5, 0), (3.0, 0)] {
+        for (shift, wanted) in [
+            (0.0, 1),
+            (0.3, 1),
+            (-0.3, 1),
+            (0.9, 1),
+            (-0.9, 1),
+            (1.5, 0),
+            (-1.5, 0),
+            (3.0, 0),
+        ] {
             // The plane lifted towards the surface cuts into it: a shift of the plane by −k τ is a gap of k τ.
             let (parts, _) = band(&surface, &ground(-shift * TOL), Vec2::new(0.3, 0.7), square());
             assert_eq!(parts.len(), wanted, "shift {shift}: {parts:?}");
             if let Some(CrestPart::Along { s0, s1, gap }) = parts.first() {
-                assert!((*s0 + 5.0).abs() < 1e-9 && (*s1 - 5.0).abs() < 1e-9, "shift {shift}: {parts:?}");
+                assert!(
+                    (*s0 + 5.0).abs() < 1e-9 && (*s1 - 5.0).abs() < 1e-9,
+                    "shift {shift}: {parts:?}"
+                );
                 assert!(gap.lo() <= shift * TOL && shift * TOL <= gap.hi());
             } else {
                 assert!(parts.is_empty(), "shift {shift}: {parts:?}");
@@ -1270,7 +1373,9 @@ mod tests {
         let surface = graph(|x, _| x * x / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
         let rise = 1e-5;
         let normal = Vec3::new(0.0, -rise, 1.0).normalized().expect("not zero");
-        let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel")));
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::ZERO, normal, Vec3::X).expect("not parallel"),
+        ));
         // The surfaces cut in the parabola x² = 50 · 10⁻⁵ · y, one branch that turns round on the crest at y = 0, where
         // the gap crosses zero; the band about the turn reaches from −2 to 2.
         let (parts, _) = band(&surface, &plane, Vec2::new(0.3, 0.7), square());
@@ -1284,7 +1389,13 @@ mod tests {
     #[test]
     fn a_paraboloid_on_a_plane_touches_it_in_a_point_and_cuts_it_in_a_loop_below_the_band() {
         let surface = graph(|x, y| (x * x + y * y) / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
-        for (shift, wanted) in [(0.0, "touch"), (0.9, "touch"), (-0.9, "touch"), (1.5, "none"), (-1.5, "loop")] {
+        for (shift, wanted) in [
+            (0.0, "touch"),
+            (0.9, "touch"),
+            (-0.9, "touch"),
+            (1.5, "none"),
+            (-1.5, "loop"),
+        ] {
             let (parts, _) = band(&surface, &ground(-shift * TOL), Vec2::new(0.3, 0.7), square());
             let got = match parts.as_slice() {
                 [] => "none",
@@ -1301,7 +1412,13 @@ mod tests {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         let torus = Surface::Torus(Torus::new(frame, 5.0, 1.0));
         let range = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
-        for (shift, wanted) in [(0.0, "touch"), (-0.9, "touch"), (0.9, "touch"), (-1.5, "loop"), (1.5, "none")] {
+        for (shift, wanted) in [
+            (0.0, "touch"),
+            (-0.9, "touch"),
+            (0.9, "touch"),
+            (-1.5, "loop"),
+            (1.5, "none"),
+        ] {
             // The plane x = 6 + shift · τ, its normal along x: the torus reaches x = 6 at u = v = 0.
             let plane = Surface::Plane(Plane::new(
                 Frame::new(Vec3::new(6.0 + shift * TOL, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel"),
@@ -1427,7 +1544,8 @@ mod tests {
         let level = plane.implicit().expect("a signed distance");
         let start = Vec2::new(0.3, 0.7);
         let (gap, across) = Gap::across(&surface, level, start).expect("convex across");
-        let follow = |near: (f64, f64)| Crest::follow(gap, across, start, square(), [None; 2], (f64::INFINITY, near), TOL);
+        let follow =
+            |near: (f64, f64)| Crest::follow(gap, across, start, square(), [None; 2], (f64::INFINITY, near), TOL);
         assert!(follow((-0.5, 0.5)).is_some());
         assert!(follow((0.1, 0.5)).is_none());
     }

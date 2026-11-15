@@ -34,7 +34,7 @@ use pm_numerics::{
 use super::implicit::Level;
 use super::{
     Ball, Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, SUBDIVISION_MAX_PAIRS, Search,
-    TANGENCY_CANDIDATE_ANGLE, below_minimum_size, rims_on, swapped,
+    TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, rims_on, swapped,
 };
 use crate::march::{GuidePoint, Side};
 use crate::patch_tree::Tree;
@@ -167,16 +167,30 @@ struct Cell {
     piece: Box2,
     bounds: TurnBounds,
     depth: u32,
+    /// The size of the last of its ancestors (or itself) that asked for a crest, none where none did: it asks again
+    /// only once it is smaller by [`TANGENCY_ASK_SHRINK`].
+    asked: Option<f64>,
 }
 
 impl Cell {
     /// True if the blend surface turns by at most [`TANGENCY_CANDIDATE_ANGLE`] over the cell, by the bound of the
-    /// change of S_v over it against the length of S_v at its middle: a nearly flat piece, on which the surfaces may
-    /// touch where no test decides it.
+    /// change of S_v over it against the length of S_v at its middle, and the gradients of `distance` over the box of
+    /// the cell by no more: both sides nearly flat there, so that the surfaces may touch where no test decides it.
     ///
     /// # Cost
-    /// One evaluation of the first derivatives.
-    fn is_flat(&self, surface: &Surface) -> bool {
+    /// One evaluation of the first derivatives, the box of the cell and the cone of the gradients over it.
+    fn is_flat(&self, surface: &Surface, distance: Distance<'_>) -> bool {
+        let gradients = distance.gradient_cone(&surface.bounding_box(self.piece));
+        if gradients.is_all()
+            || compare_exact(
+                gradients.half_angle(),
+                TANGENCY_CANDIDATE_ANGLE,
+                "a half angle of a cone against the bound of a candidate of a touch, a choice of the search: the \
+                 bound is the decision",
+            ) == Ordering::Greater
+        {
+            return false;
+        }
         let m = self.piece.center();
         let (hu, hv) = (
             (self.piece.max.x - self.piece.min.x) / 2.0,
@@ -321,6 +335,7 @@ impl Search<'_> {
                     piece: Box2::new(Vec2::new(w[0], z[0]), Vec2::new(w[1], z[1])),
                     bounds,
                     depth: 0,
+                    asked: None,
                 });
             }
         }
@@ -337,7 +352,7 @@ impl Search<'_> {
         // The touches along rims, and those a candidate at the bottom asks for ([`Search::bottom_touch`]).
         let mut touches = Vec::new();
         let mut cells = 0usize;
-        while let Some(cell) = stack.pop() {
+        while let Some(mut cell) = stack.pop() {
             cells += 1;
             pm_trace::Trace::count(pm_trace::Counter::SubdivisionPairs, 1);
             let mut note = |outcome: PieceOutcome| {
@@ -353,12 +368,19 @@ impl Search<'_> {
             let mut outcome = self.cell(side, distance, &cell, (zones, &found, &*curves), min_size);
             // A cell to be halved that is nearly flat may lie on a touch: a crest of the gap through it, where there
             // is one, decides the ribbon about itself, and with it this cell where it lies in the ribbon.
-            if matches!(outcome, CellOutcome::Split(_))
-                && cell.is_flat(surface)
-                && self.seek_crest(side, cell.piece)
-                && self.in_crest(side, cell.piece)
-            {
-                outcome = CellOutcome::Away;
+            let due = cell.asked.is_none_or(|last| {
+                compare_exact(
+                    cell.piece.diagonal(),
+                    TANGENCY_ASK_SHRINK * last,
+                    "the size of a cell against that of the one that last asked, a choice of the search: the bound is \
+                     the decision",
+                ) != Ordering::Greater
+            });
+            if due && matches!(outcome, CellOutcome::Split(_)) && cell.is_flat(surface, distance) {
+                cell.asked = Some(cell.piece.diagonal());
+                if self.seek_crest(side, cell.piece) && self.in_crest(side, cell.piece) {
+                    outcome = CellOutcome::Away;
+                }
             }
             match outcome {
                 CellOutcome::Away => note(PieceOutcome::Away),
@@ -910,11 +932,13 @@ fn halved(surface: &Surface, cell: &Cell, axis: ParameterAxis) -> Option<(Cell, 
                 piece: lo,
                 bounds: turn_bounds(surface, lo.min.x, lo.max.x)?,
                 depth,
+                asked: cell.asked,
             },
             Cell {
                 piece: hi,
                 bounds: turn_bounds(surface, hi.min.x, hi.max.x)?,
                 depth,
+                asked: cell.asked,
             },
         ));
     }
@@ -1201,6 +1225,7 @@ mod tests {
             piece: Box2::new(Vec2::new(2.0, 0.0), Vec2::new(4.0, v1)),
             bounds,
             depth: 3,
+            asked: None,
         };
         // In u: each half with the bounds of its own range, no larger than those of the cell.
         let (first, second) = halved(&blend, &cell(0.01), ParameterAxis::U).expect("finite");
@@ -1248,6 +1273,7 @@ mod tests {
                     piece,
                     bounds: turn_bounds(&blend, u0, u0 + 0.5).expect("finite"),
                     depth: 0,
+                    asked: None,
                 };
                 let m = piece.center();
                 let tangent = blend.derivatives(m.x, m.y, 1).at(0, 1);
@@ -1291,6 +1317,7 @@ mod tests {
             piece: Box2::new(Vec2::new(1.0, 0.0), Vec2::new(9.0, TAU)),
             bounds: turn_bounds(&blend, 1.0, 9.0).expect("finite"),
             depth: 0,
+            asked: None,
         };
         let boxed = blend.bounding_box(whole.piece);
         assert!(SecondOrder::of(&blend, coaxial.implicit().expect("a cylinder"), &whole, &boxed).is_none());
@@ -1333,6 +1360,7 @@ mod tests {
             piece: Box2::new(Vec2::new(0.0, v0), Vec2::new(10.0, v1)),
             bounds,
             depth: 0,
+            asked: None,
         };
         let crossing = Vec3::new(0.0, 1.0, 9.0);
         let across = (-8..8)

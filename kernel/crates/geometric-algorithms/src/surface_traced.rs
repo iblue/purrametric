@@ -32,7 +32,7 @@
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    first place along the curve where a coordinate of its curves in the parameter planes reaches a bound, or a point
 //!    of the hints there, see [`Search::exit`]) or the branch ends. A branch that comes back to its seed either way is
-//!    built again as closed (see [`Search::branch`]). Every start point within the tolerance of the branch then lies
+//!    built again as closed (see [`Search::branch_with`]). Every start point within the tolerance of the branch then lies
 //!    on it. A seed beyond the ranges (from a point of the hints) starts nothing: the piece of its branch within them
 //!    crosses a rim of a leaf. A branch that leaves a range both ways within the minimum size of its seed touches or
 //!    grazes a bound and falls away: within the ranges it is no edge but a point, which the intersections of the rims
@@ -234,7 +234,7 @@ use std::sync::Arc;
 
 use pm_geometry::{
     Approach, ApproachBuffers, Approximation, BlendSurface, Curve, CurveEval, DomainLimit, Line2, NurbsError, PCurve,
-    PCurveEval, ParameterAxis, Segment, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
+    PCurveEval, ParameterAxis, Segment, SingularityKind, SupportSide, Surface, SurfaceCurve, SurfaceEval, SurfaceSide,
     TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
@@ -800,7 +800,7 @@ enum Stop {
     Uncertain(f64, usize),
 }
 
-/// What tracing from a seed gives ([`Search::branch`]): the branch as data, none where the guide takes no step from the
+/// What tracing from a seed gives ([`Search::branch_with`]): the branch as data, none where the guide takes no step from the
 /// seed either way; with the ends (0 its start, 1 its end) where it runs into a singular point, and that point.
 type Walked = (Option<Raw>, Vec<(usize, Vec3)>);
 
@@ -1178,6 +1178,13 @@ struct Search<'s> {
 #[derive(Clone, Copy, Debug)]
 struct BesideCrest {
     start: GuidePoint,
+    /// The crest, by its index among those found, the stretch along it below the band, and the side of the crest the
+    /// start lies on (that of the growing parameter across, or the other).
+    crest: usize,
+    stretch: (f64, f64),
+    above: bool,
+    /// Whether a branch was traced from the start and kept.
+    traced: bool,
     /// The direction in space in which the parameter along the crest grows at the start.
     along: Vec3,
     /// Towards the start and towards the end of the stretch: the point of the crest at the border where a touch along
@@ -1185,8 +1192,8 @@ struct BesideCrest {
     stops: [Option<(GuidePoint, f64)>; 2],
 }
 
-/// At how many places along a branch, besides its start, it is asked whether it runs into the ribbon of a crest
-/// ([`Search::runs_into_crest`]): 32. A branch beside a crest runs through the ribbon over the whole stretch below the
+/// At how many places along a branch, besides its start, it is asked whether it runs beside a crest
+/// ([`Search::runs_beside_crest`]): 32. A branch beside a crest runs through the ribbon over the whole stretch below the
 /// band, far longer than a thirty-second of the branch unless the branch is far longer than the crest; its ends are
 /// among the places, and a branch that leaves the ribbon at its end and runs on has its other end beyond. A choice of
 /// the search.
@@ -1838,21 +1845,29 @@ impl<'s> Search<'s> {
         Ok(geometry)
     }
 
-    /// True if the branch `raw` has a point in the part of a ribbon that a crest with a decided band explains, at
-    /// [`CREST_BRANCH_SAMPLES`] places along it, its ends among them.
+    /// True if the branch `raw` runs, at one of [`CREST_BRANCH_SAMPLES`] places along it (its ends among them), in the
+    /// part of a ribbon a crest explains, over a stretch below the band and on a side of the crest where the branch
+    /// beside the crest was traced ([`BesideCrest`]): it is that branch.
     ///
     /// # Cost
-    /// Per sample three evaluations and the test of each crest.
-    fn runs_into_crest(&self, raw: &Raw) -> bool {
-        if self.crests.borrow().iter().all(|c| c.parts.is_none()) {
+    /// Nothing where no branch beside a crest was traced; per sample three evaluations and the place against each
+    /// crest.
+    fn runs_beside_crest(&self, raw: &Raw) -> bool {
+        let beside = self.beside_crests.borrow();
+        if !beside.iter().any(|b| b.traced) {
             return false;
         }
+        let crests = self.crests.borrow();
         (0..=CREST_BRANCH_SAMPLES).any(|k| {
             let t = raw.t0 + (raw.t1 - raw.t0) * (k as f64 / CREST_BRANCH_SAMPLES as f64);
-            self.in_crest_at(&GuidePoint {
-                position: raw.curve.eval(t),
-                uv_a: raw.pcurve_a.eval(t),
-                uv_b: raw.pcurve_b.eval(t),
+            let (uv_a, uv_b) = (raw.pcurve_a.eval(t), raw.pcurve_b.eval(t));
+            beside.iter().filter(|b| b.traced).any(|b| {
+                let found = &crests[b.crest];
+                let uv = if found.side == Side::A { uv_a } else { uv_b };
+                found
+                    .crest
+                    .locate(uv)
+                    .is_some_and(|(s, above)| above == b.above && crest_holds(None, s, b.stretch))
             })
         })
     }
@@ -1971,6 +1986,17 @@ impl<'s> Search<'s> {
         let Some(level) = self.surface_of(side.other()).implicit() else {
             return false;
         };
+        // At a pole the parameters do not resolve the surface: a derivative of the gap along the pole vanishes
+        // whatever the surfaces do, and a crest in the parameters says nothing. A touch there is decided as every
+        // singular point at a pole is.
+        if self
+            .surface_of(side)
+            .singularities(piece)
+            .iter()
+            .any(|line| line.kind == SingularityKind::Pole)
+        {
+            return false;
+        }
         let Some((gap, across)) = Gap::across(self.surface_of(side), level, at) else {
             return false;
         };
@@ -2128,11 +2154,11 @@ impl<'s> Search<'s> {
                         if known_point {
                             continue;
                         }
-                        let closed = found.crest.is_closed()
-                            && same_parameter(s0, whole.0)
-                            && same_parameter(s1, whole.1);
+                        let closed =
+                            found.crest.is_closed() && same_parameter(s0, whole.0) && same_parameter(s1, whole.1);
                         let touch = found.crest.pcurve().and_then(|on_surface| {
-                            let curve = Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
+                            let curve =
+                                Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
                             let (on_other, fitted) = curve.pcurve_on(other, s0, s1, false).ok()?;
                             let (pcurve_a, pcurve_b) = match found.side {
                                 Side::A => (on_surface, on_other),
@@ -2207,6 +2233,14 @@ impl<'s> Search<'s> {
                         (point, reach)
                     })
                 };
+                // Beside a crossing of two branches the stretch has its branches from the resolution of the crossing,
+                // which traces each half branch from the crossing itself.
+                let at_crossing = parts.iter().any(|part| {
+                    matches!(*part, CrestPart::Saddle { zone, .. } if same_parameter(zone.0, b) || same_parameter(zone.1, a))
+                });
+                if at_crossing {
+                    continue;
+                }
                 let stops = [stop(a), stop(b)];
                 let along = found.crest.across().other();
                 for uv in found.crest.crossings(middle) {
@@ -2214,6 +2248,10 @@ impl<'s> Search<'s> {
                     let d = surface.derivatives(uv.x, uv.y, 1);
                     self.beside_crests.borrow_mut().push(BesideCrest {
                         start,
+                        crest: number,
+                        stretch: (a, b),
+                        above: found.crest.locate(uv).is_some_and(|(_, above)| above),
+                        traced: false,
                         along: match along {
                             ParameterAxis::U => d.at(1, 0),
                             ParameterAxis::V => d.at(0, 1),
@@ -2363,13 +2401,17 @@ impl<'s> Search<'s> {
                 });
                 continue;
             };
-            // In the part of a ribbon a crest explains, the only branches are those beside the crest, traced before
-            // every other from their starts there: a branch from another start that runs into the ribbon is one of
-            // them, found again where the band of a shallow crossing, τ / sin θ, is wider than the tolerance by
-            // which a start is told to lie on a branch.
-            if !self.beside_crests.borrow().iter().any(|b| b.start == start) && self.runs_into_crest(&raw) {
-                self.step_skipped("runs into the ribbon of a crest, whose branches are traced", &start);
+            // In the part of a ribbon a crest explains, the only branches over a stretch below the band are the two
+            // beside the crest, traced before every other from their starts there: a branch from another start that
+            // runs into the ribbon there, on the side of one of them, is that one, found again where the band of a
+            // shallow crossing, τ / sin θ, is wider than the tolerance by which a start is told to lie on a branch.
+            let beside = self.beside_crests.borrow().iter().position(|b| b.start == start);
+            if beside.is_none() && self.runs_beside_crest(&raw) {
+                self.step_skipped("runs beside a crest where its branch is traced", &start);
                 continue;
+            }
+            if let Some(k) = beside {
+                self.beside_crests.borrow_mut()[k].traced = true;
             }
             self.step_branch(branches.len(), &start, &seed, &raw);
             if !raw.closed
@@ -4519,14 +4561,11 @@ impl<'s> Search<'s> {
     /// on the direction n_a × n_b alone, and with a and b swapped the walk ahead came back and the branch was closed.
     /// Rejected: an open branch from the exit ahead around to the seed, which as the end of the walk behind is no point
     /// of exit, and which ends at a bound the loop does not cross.
-    fn branch(&self, seed: GuidePoint) -> Result<Walked, IntersectionError> {
-        self.branch_with(seed, [None, None])
-    }
-
-    /// The same with the zones `preset` (behind, ahead) from the start: an end towards a crossing known before the
-    /// branch is traced, fixed at that crossing, where the guide ends also if tracing passes the crossing instead of
+    ///
+    /// With the zones `preset` (behind, ahead) from the start: an end towards a crossing or a border of a touch known
+    /// before the branch is traced, fixed at that point, where the guide ends also if tracing passes it instead of
     /// running into it (see [`TouchZone::end`]). A singular end with a preset zone keeps it; the others get theirs as
-    /// in [`Search::branch`].
+    /// said above. Without a preset, both empty.
     fn branch_with(&self, seed: GuidePoint, preset: [Option<TouchZone>; 2]) -> Result<Walked, IntersectionError> {
         // A seed where the surfaces do not cut across: they touch along a curve no closed form gives, e.g. a torus and
         // a cylinder tangent along a circle, where another branch meets it.
@@ -7912,7 +7951,7 @@ mod tests {
                     search.walk(&open, Direction::Ahead).end().is_none(),
                     "at {at}, {side:?}: the walk ahead comes back"
                 );
-                let (raw, singular) = search.branch(seed).expect("a transversal loop");
+                let (raw, singular) = search.branch_with(seed, [None, None]).expect("a transversal loop");
                 let raw = raw.expect("a branch");
                 assert!(raw.closed, "at {at}, {side:?}: the loop is closed");
                 assert!(singular.is_empty());

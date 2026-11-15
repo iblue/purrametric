@@ -238,10 +238,16 @@ impl Ribbon {
     /// Some sixty operations on ranges; no allocation.
     pub fn points(&self, i: usize, j: usize, across: Range) -> [[Range; 3]; RIBBON_POINTS] {
         assert!(
-            compare_exact(across.lo(), -1.0, "a range of a ribbon against its lower side, both as given")
-                != Ordering::Less
-                && compare_exact(across.hi(), 1.0, "a range of a ribbon against its upper side, both as given")
-                    != Ordering::Greater,
+            compare_exact(
+                across.lo(),
+                -1.0,
+                "a range of a ribbon against its lower side, both as given"
+            ) != Ordering::Less
+                && compare_exact(
+                    across.hi(),
+                    1.0,
+                    "a range of a ribbon against its upper side, both as given"
+                ) != Ordering::Greater,
             "a range across a ribbon lies in [−1, 1], got {across:?}"
         );
         let widening = Range::around(0.0, self.deviation(i, j).value());
@@ -286,8 +292,16 @@ impl Ribbon {
 fn square(r: Range) -> Range {
     let product = r.times(r);
     match (
-        compare_exact(r.lo(), 0.0, "the lower end of a range against zero, the sign of its values"),
-        compare_exact(r.hi(), 0.0, "the upper end of a range against zero, the sign of its values"),
+        compare_exact(
+            r.lo(),
+            0.0,
+            "the lower end of a range against zero, the sign of its values",
+        ),
+        compare_exact(
+            r.hi(),
+            0.0,
+            "the upper end of a range against zero, the sign of its values",
+        ),
     ) {
         (Ordering::Less, Ordering::Greater) => Range::new(0.0, product.hi()),
         _ => product,
@@ -340,12 +354,27 @@ mod tests {
     fn surfaces() -> Vec<(&'static str, Surface, Vec2, f64)> {
         let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
         vec![
-            ("torus", Surface::Torus(Torus::new(frame, 5.0, 1.0)), Vec2::new(0.3, 0.4), 0.2),
+            (
+                "torus",
+                Surface::Torus(Torus::new(frame, 5.0, 1.0)),
+                Vec2::new(0.3, 0.4),
+                0.2,
+            ),
             ("NURBS", Surface::Nurbs(Arc::new(wave())), Vec2::new(0.2, 0.2), 0.05),
             ("blend", Surface::Blend(Arc::new(rim_round())), Vec2::new(1.0, 0.1), 0.2),
-            ("sweep", Surface::Sweep(Arc::new(twisted_ring())), Vec2::new(1.0, 2.0), 0.2),
+            (
+                "sweep",
+                Surface::Sweep(Arc::new(twisted_ring())),
+                Vec2::new(1.0, 2.0),
+                0.2,
+            ),
             ("loft", Surface::Loft(Arc::new(loft())), Vec2::new(0.4, 0.5), 0.1),
-            ("guided loft", Surface::GuidedLoft(Arc::new(tilted_segment())), Vec2::new(0.5, 0.5), 0.1),
+            (
+                "guided loft",
+                Surface::GuidedLoft(Arc::new(tilted_segment())),
+                Vec2::new(0.5, 0.5),
+                0.1,
+            ),
         ]
     }
 
@@ -424,7 +453,10 @@ mod tests {
         let ribbon = Ribbon::of(&surface, centre, along, across).expect("a ribbon");
         let along_alone = ribbon.bounds[4].value() / 24.0;
         let deviation = ribbon.deviation(0, 0).value();
-        assert!(deviation >= along_alone && deviation <= along_alone * 1.01, "{deviation} against {along_alone}");
+        assert!(
+            deviation >= along_alone && deviation <= along_alone * 1.01,
+            "{deviation} against {along_alone}"
+        );
     }
 
     #[test]

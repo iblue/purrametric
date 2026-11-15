@@ -800,14 +800,22 @@ mod tests {
     #[test]
     fn the_range_of_a_cubic_over_the_unit_interval_holds_its_values_and_is_exact_at_the_ends() {
         // Derivatives in ranges: every polynomial with derivatives in them lies in the range at every x.
-        let d = [Range::new(0.5, 0.6), Range::new(-2.0, -1.5), Range::new(3.0, 3.5), Range::new(-7.0, 9.0)];
+        let d = [
+            Range::new(0.5, 0.6),
+            Range::new(-2.0, -1.5),
+            Range::new(3.0, 3.5),
+            Range::new(-7.0, 9.0),
+        ];
         let range = Range::of_cubic_over_unit(d);
         for corner in 0..16 {
             let pick = |k: usize| if corner >> k & 1 == 1 { d[k].hi() } else { d[k].lo() };
             for step in 0..=20 {
                 let x = -1.0 + f64::from(step) / 10.0;
                 let value = pick(0) + pick(1) * x + pick(2) * x * x / 2.0 + pick(3) * x * x * x / 6.0;
-                assert!(range.lo() <= value && value <= range.hi(), "{value} at {x} in {range:?}");
+                assert!(
+                    range.lo() <= value && value <= range.hi(),
+                    "{value} at {x} in {range:?}"
+                );
             }
         }
         // A line: its range over [−1, 1] is that of its ends.

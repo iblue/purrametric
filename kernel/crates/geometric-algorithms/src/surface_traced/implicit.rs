@@ -32,8 +32,8 @@ use pm_numerics::{
 
 use super::{
     Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_MAX_PAIRS,
-    SUBDIVISION_MAX_WITH_TOUCHES, Search, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, patch_rims_on, rims_on,
-    swapped,
+    SUBDIVISION_MAX_WITH_TOUCHES, Search, TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size,
+    patch_rims_on, rims_on, swapped,
 };
 use crate::curve_surface::closed_form;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, NodeBounds, Tree};
@@ -198,6 +198,9 @@ impl Search<'_> {
         let min_size = self.min_size();
         let mut tree = Tree::patched(surface, self.uv(side));
         let mut nodes = vec![Tree::ROOT];
+        // Per node of the tree the size of the last of its ancestors (or itself) that asked for a crest, none where
+        // none did: it asks again only once it is smaller by [`TANGENCY_ASK_SHRINK`].
+        let mut asked: Vec<Option<f64>> = vec![None];
         let mut leaves: Vec<usize> = Vec::new();
         // The leaves and the suspicious leaves: where P comes near the implicit surface.
         let mut near: Vec<usize> = Vec::new();
@@ -262,15 +265,32 @@ impl Search<'_> {
             // A piece that is nearly flat and comes near the other surface without a test deciding it may lie on a
             // touch: a crest of the gap through it, where there is one, decides the ribbon about itself, and with it
             // this piece where it lies in the ribbon.
-            let flat = compare_exact(
-                bounds.cone.half_angle(),
-                TANGENCY_CANDIDATE_ANGLE,
-                "a half angle of a cone against the bound of a candidate of a touch, a choice of the search: the bound \
-                 is the decision",
-            ) != Ordering::Greater;
-            if flat && self.seek_crest(side, piece) && self.in_crest(side, piece) {
-                note(PieceOutcome::Away);
-                continue;
+            let narrow = |cone: &NormalCone| {
+                !cone.is_all()
+                    && compare_exact(
+                        cone.half_angle(),
+                        TANGENCY_CANDIDATE_ANGLE,
+                        "a half angle of a cone against the bound of a candidate of a touch, a choice of the search: \
+                         the bound is the decision",
+                    ) != Ordering::Greater
+            };
+            // Both sides nearly flat there: the piece, and the other surface over its box (not about an apex or an
+            // axis, where the gradients of its distance turn all the way round).
+            let flat = narrow(&bounds.cone) && narrow(&distance.gradient_cone(&bounds.space));
+            let due = asked[i].is_none_or(|last| {
+                compare_exact(
+                    piece.diagonal(),
+                    TANGENCY_ASK_SHRINK * last,
+                    "the size of a piece against that of the one that last asked, a choice of the search: the bound \
+                     is the decision",
+                ) != Ordering::Greater
+            });
+            if flat && due {
+                asked[i] = Some(piece.diagonal());
+                if self.seek_crest(side, piece) && self.in_crest(side, piece) {
+                    note(PieceOutcome::Away);
+                    continue;
+                }
             }
             if below_minimum_size(bounds.size(), min_size) {
                 note(PieceOutcome::Suspicious);
@@ -307,6 +327,10 @@ impl Search<'_> {
                 }
             }
             note(PieceOutcome::Split);
+            asked.resize(asked.len().max(children.end), None);
+            for child in children.clone() {
+                asked[child] = asked[i];
+            }
             nodes.extend(children);
         }
         if recording {

@@ -3328,7 +3328,11 @@ mod tests {
     fn the_signed_distance_in_an_arithmetic_is_that_of_the_numbers_with_its_derivatives_and_its_range() {
         use pm_numerics::{Jet, Range};
         // A curve through space, away from every axis and middle circle: p(t) = a + b t + c t² / 2.
-        let (a, b, c) = (Vec3::new(4.0, 1.0, 2.5), Vec3::new(-0.3, 0.8, 0.2), Vec3::new(0.1, -0.4, 0.6));
+        let (a, b, c) = (
+            Vec3::new(4.0, 1.0, 2.5),
+            Vec3::new(-0.3, 0.8, 0.2),
+            Vec3::new(0.1, -0.4, 0.6),
+        );
         let at = |t: f64| a + b * t + c * (t * t / 2.0);
         for surface in implicit_surfaces() {
             let implicit = surface.implicit().expect("a signed distance");
@@ -3364,7 +3368,10 @@ mod tests {
                 let offset = |digit: usize| [-0.05, 0.0, 0.05][k / 3_usize.pow(digit as u32) % 3];
                 let q = corner + Vec3::new(offset(0), offset(1), offset(2));
                 let value = implicit.signed_distance(q).0;
-                assert!(range.lo() <= value && value <= range.hi(), "{surface}: {value} in {range:?}");
+                assert!(
+                    range.lo() <= value && value <= range.hi(),
+                    "{surface}: {value} in {range:?}"
+                );
             }
         }
     }
