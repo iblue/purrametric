@@ -1016,6 +1016,9 @@ struct Resolved {
     dropped: Vec<usize>,
     /// The pieces rebuilt at the crossing, see [`Search::replace_meeting`].
     rebuilt: Vec<usize>,
+    /// No branch ends at the crossing, and every one of its half branches starts beyond the ranges of the region: the
+    /// surfaces cross there, and their regions meet in the point alone (a corner both ranges share).
+    isolated: bool,
 }
 
 /// A part of a branch rebuilt at a crossing (see [`Search::replace_meeting`]): the piece, which of its ends lie at the
@@ -6166,12 +6169,25 @@ impl<'s> Search<'s> {
                     }
                     Err(e) => return Err(e),
                 };
+                // A crossing all of whose half branches start beyond the ranges, with no branch ending at it, is a
+                // point the regions share and nothing else: on no branch, as a point where the surfaces touch.
+                if resolved.isolated {
+                    self.step_classify(
+                        &p,
+                        "Touching",
+                        "every half branch of the crossing starts beyond the ranges: the regions meet in the point alone",
+                    );
+                }
                 crossings.push((p.position, radius, points.len()));
                 points.push(IntersectionPoint {
                     position: p.position,
                     uv_a: p.uv_a,
                     uv_b: p.uv_b,
-                    kind: PointKind::Junction,
+                    kind: if resolved.isolated {
+                        PointKind::Touching
+                    } else {
+                        PointKind::Junction
+                    },
                     hint: None,
                 });
                 for [from, to] in resolved.moved {
@@ -6490,6 +6506,8 @@ impl<'s> Search<'s> {
                 }
             }
         }
+        // The half branches whose seeds lie beyond the ranges of the region.
+        let mut beyond = 0;
         // The half branches nobody traced: from a seed at s₀ along them, the end towards the crossing fixed there.
         for (k, &(d, length)) in halves.iter().enumerate() {
             if at.claimed(&leaving)[k] {
@@ -6501,10 +6519,13 @@ impl<'s> Search<'s> {
             let Ok(seed) = self.seed_beside(&p, (d, length)) else {
                 continue;
             };
-            if !self.within_ranges(&seed)
-                || crossings
-                    .iter()
-                    .any(|&(x, r, _)| within_bound(x.dist(seed.position), r))
+            if !self.within_ranges(&seed) {
+                beyond += 1;
+                continue;
+            }
+            if crossings
+                .iter()
+                .any(|&(x, r, _)| within_bound(x.dist(seed.position), r))
                 || branches
                     .iter()
                     .chain(&passed)
@@ -6550,6 +6571,7 @@ impl<'s> Search<'s> {
                 }
             }
         }
+        out.isolated = ending.is_empty() && beyond == halves.len();
         for (b, end) in ending {
             end_at_junction(&mut branches[b], end, junction, p);
         }

@@ -359,7 +359,9 @@ pub struct Hints {
 /// What kind of point of an intersection of two surfaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum PointKind {
-    /// An isolated point where the surfaces touch, on no branch.
+    /// An isolated point of the intersection, on no branch: where the surfaces touch in a point, or where they cross
+    /// in two branches of which no half lies in the region, so that the regions meet in that point alone (a corner
+    /// both ranges share, as of the bands of two rounds at a corner of a body).
     Touching,
     /// Branches meet: a branch is split here, at a point of [`Hints::through`].
     Junction,

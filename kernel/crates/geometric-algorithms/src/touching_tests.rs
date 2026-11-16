@@ -164,7 +164,6 @@ fn shift_name(k: f64) -> String {
 ///   refinement: undecided, failures `Tangential` or `Coincident`, or crossings where the surfaces lie on each other.
 /// - **A circle swept along its axis against its cylinder**: two tangential branches instead of a region, undecided
 ///   displaced; lying on a plane: undecided.
-/// - **Two rounds of a corner over their bands alone**: nothing, where they touch at the corner both regions share.
 fn today(name: &str) -> Option<&'static str> {
     match name {
         "nurbs / its refinement / +0.3" => Some("1U"),
@@ -181,7 +180,6 @@ fn today(name: &str) -> Option<&'static str> {
         "nurbs lying on a plane over a part / plane / -0.3" => Some("1T 1X 2U"),
         "nurbs lying on a plane over a part / plane / -0.9" => Some("1T 1X"),
         "nurbs lying on a plane over a part / plane / exact" => Some("fails Tangential"),
-        "round along x / round along y at the corner, margin 0" => Some("none"),
         "twisted sweep of a circle / its cylinder / +0.3" => Some("2T 1U"),
         "twisted sweep of a circle / its cylinder / +0.9" => Some("2T"),
         "twisted sweep of a circle / its cylinder / +1.5" => Some("1U"),
