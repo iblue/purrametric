@@ -683,13 +683,57 @@ fn the_touch_of_a_round_along_its_side_is_answered_over_the_range_of_its_knots()
     }
 }
 
+/// Over the regions the import asked before, with the touch along a knot line inside the range: the search ends
+/// there too. A branch whose pieces end before its guide does (no exact point is found behind its seed) has no zone
+/// of touch at that end, and ends at a junction there as it is; before, it got the zone of its guide, which lay
+/// elsewhere, and ending it at the junction aborted.
 #[test]
-#[ignore = "open: the search aborts where the touch runs along a knot line inside the range, in the zones of touch \
-            of a crossing; the import no longer asks over such a range"]
 fn the_touch_of_a_round_along_its_side_is_answered_over_its_continuation_too() {
     for (name, pair) in PAIRS {
         asked(pair(), name);
     }
+}
+
+/// Two pipe bends of one tube radius whose centre circles cross in two points 11.8 apart, over a whole turn of both:
+/// about each of the two points the tubes meet like two equal cylinders with crossing axes, in two branches that
+/// cross where the tubes touch, above and below. The edge of the file runs from the inner equator of one bend to
+/// one of those crossings; over a whole turn the search follows all the branches around both tori.
+fn pipe_bends() -> Pair {
+    let frame = |origin: Vec3| Frame::new(origin, -Vec3::Y, -Vec3::Z).expect("not parallel");
+    let a = Surface::Torus(Torus::new(
+        frame(Vec3::new(228.6, -127.0, 296.996651963108)),
+        152.4,
+        25.4,
+    ));
+    let b = Surface::Torus(Torus::new(frame(Vec3::new(457.2, -127.0, 457.2)), 127.0, 25.4));
+    let turn = Box2::new(
+        Vec2::new(0.0, 0.0),
+        Vec2::new(std::f64::consts::TAU, std::f64::consts::TAU),
+    );
+    let region = SearchRegion {
+        uv_a: turn,
+        uv_b: turn,
+        space: Box3::new(
+            Vec3::new(329.08355963836703, -152.41001, 374.63999),
+            Vec3::new(349.92307865611093, -126.98998999999999, 389.25035753759),
+        ),
+    };
+    let hints = Hints {
+        through: vec![
+            Vec3::new(329.093569638367, -127.0, 374.65),
+            Vec3::new(349.91306865611097, -152.4, 389.240347537589),
+        ],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000289845704e-5)
+}
+
+#[test]
+#[ignore = "open: over a whole turn of both tori the search aborts in the bookkeeping of a crossing, where a branch \
+            that was replaced by its parts is ended at a junction; the import no longer asks over a whole turn"]
+fn two_pipe_bends_are_answered_over_a_whole_turn_of_both() {
+    asked(pipe_bends(), "00032662");
 }
 
 /// The pair of a part that was read until the box of its edge stayed within the knots of its round: the touch then

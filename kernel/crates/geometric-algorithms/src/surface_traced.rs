@@ -5421,6 +5421,14 @@ impl<'s> Search<'s> {
     /// pieces are built, because the corrector fails within it. The branch is closed if its walk comes back to the seed
     /// either way: ahead first, and behind only if ahead it ends.
     ///
+    /// Decision: a zone only for an end of the walk that is the end of its guide ([`TracedBranch::in_touch_zone`]). The
+    /// walk also ends as at a singular point where the pieces of the curve cannot be built further, before the guide
+    /// ends ([`Search::cut`]); the zone of the guide then lies at its own end, away from the end of the branch, which
+    /// has no zone to end in. Before, such an end got a zone all the same, and ending the branch at a junction asked
+    /// for an end in its zone and aborted: a branch that began at its seed, behind which no exact point was found,
+    /// with the zone of its guide 1.8 further back (the side of a round read from a file against the cylinder it
+    /// touches).
+    ///
     /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
     /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a walk
     /// leaves them where a stretch beyond a bound reaches a node, or lies beyond it by more than the tolerance
@@ -5541,6 +5549,16 @@ impl<'s> Search<'s> {
                 })
             {
                 zones[index] = Some(TouchZone { length, end: None });
+            }
+        }
+        // The zone of touch of a guide lies at its end. A singular end of the walk is that end, or the place before it
+        // at which the pieces of the curve end ([`Search::cut`]): such an end has no zone, the curve has no parameter
+        // beyond it, and the branch ends there as it was walked.
+        let with_zones = open.with_touch_zones(zones);
+        for &(index, _) in &singular {
+            let (direction, t) = [(Direction::Behind, t0), (Direction::Ahead, t1)][index];
+            if preset[index].is_none() && zones[index].is_some() && !with_zones.in_touch_zone(direction, t) {
+                zones[index] = None;
             }
         }
         if zones == preset {
