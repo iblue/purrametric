@@ -2618,6 +2618,17 @@ impl<'s> Crest<'s> {
             .collect()
     }
 
+    /// True if the crest lies on a rim of the range across at `s`: held there ([`Held`]), or free with its place on
+    /// the rim within the resolution of the parameter. On the side of that rim the range has nothing of the touch.
+    ///
+    /// # Cost
+    /// A point of the crest.
+    pub(crate) fn on_rim_at(&self, s: f64) -> bool {
+        self.valley(s).is_some_and(|v| {
+            v.held != Held::Free || same_parameter(v.t, self.limits.0) || same_parameter(v.t, self.limits.1)
+        })
+    }
+
     /// The points of the parameter plane of P on the line across at `s`, on each side of the crest at most one, at
     /// which the gap vanishes within what the crest explains, where the least gap is negative there: between the crest
     /// and the rim of the ribbon or of the part the crest explains on that side, the farther, or the end of the domain
@@ -4317,6 +4328,66 @@ mod tests {
         // The rectangle that holds what the crest explains over a stretch reaches as far as its widest zone asks.
         let hull = crest.explained_over(wide, narrow);
         assert!(hull.contains(Vec2::new(6.0 * narrowing_zone(wide), wide)));
+    }
+
+    /// A trough tilted along its lowest line, z = x² / 50 + y / 1000, through the ground: the least gap crosses zero
+    /// at y = 0, and below it the trough cuts through the ground along x = ±√(−y / 20). Over a strip from the lowest
+    /// line to x = 0.025, narrower than the zone of the touch (0.032), the branch crosses the strip within the zone
+    /// of that turn, from the far rim at y = −0.0125 to the lowest line, which is the near rim: no stretch below the
+    /// band holds it. It is traced from where it leaves through the far rim and ends where the least gap vanishes on
+    /// the near one. Over a wider part it is the same branch, longer, and over both sides it turns round there.
+    #[test]
+    fn a_branch_across_a_strip_narrower_than_the_zone_of_a_touch_is_traced_from_the_rim_it_leaves_through() {
+        use pm_geometry::CurveEval;
+
+        use crate::{BranchEnds, Contact, GeometricAlgorithmsSurface, Hints, SearchRegion};
+        let surface = graph(|x, y| x * x / 50.0 + y / 1000.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        let other = ground(0.0);
+        let space = pm_numerics::Box3::new(Vec3::new(-6.0, -6.0, -1.0), Vec3::new(6.0, 6.0, 1.0));
+        assert!(
+            sqrt(50.0 * TOL) > 0.025,
+            "the strip is narrower than the zone of the touch"
+        );
+        // Per range across: where the branch ends, as (x, y).
+        let cases = [
+            ((0.0, 0.025), [(0.025, -0.0125), (0.0, 0.0)]),
+            ((0.0, 0.2), [(0.2, -0.8), (0.0, 0.0)]),
+            ((-0.2, 0.2), [(0.2, -0.8), (-0.2, -0.8)]),
+        ];
+        for ((x0, x1), wanted) in cases {
+            let region = SearchRegion {
+                uv_a: Box2::new(Vec2::new(x0, -5.0), Vec2::new(x1, 5.0)),
+                uv_b: Box2::new(Vec2::new(-6.0, -6.0), Vec2::new(6.0, 6.0)),
+                space,
+            };
+            let x = surface
+                .intersect(&other, &region, &Hints::default(), TOL)
+                .expect("answered");
+            assert!(x.uncertain.is_empty(), "x in [{x0}, {x1}]: {:?}", x.uncertain);
+            let [branch] = &x.branches[..] else {
+                panic!("x in [{x0}, {x1}]: one branch, got {}", x.branches.len());
+            };
+            assert_eq!(branch.contact, Contact::Transversal);
+            assert!(matches!(branch.ends, BranchEnds::Open(..)));
+            let ends = [branch.curve.eval(branch.t0), branch.curve.eval(branch.t1)];
+            for (x, y) in wanted {
+                let at = Vec3::new(x, y, 0.0);
+                assert!(
+                    ends.iter().any(|end| end.dist(at) < 1e-5),
+                    "x in [{x0}, {x1}]: an end at {at:?}, got {ends:?}"
+                );
+            }
+            // On the curve −y = 20 x², in the ground.
+            for k in 0..=16 {
+                let p = branch
+                    .curve
+                    .eval(branch.t0 + (branch.t1 - branch.t0) * f64::from(k) / 16.0);
+                assert!(
+                    (p.y + 20.0 * p.x * p.x).abs() < 1e-4 && p.z.abs() < TOL,
+                    "x in [{x0}, {x1}]: {p:?}"
+                );
+            }
+        }
     }
 
     #[test]

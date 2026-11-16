@@ -151,7 +151,7 @@
         "BlendSections": 666,
         "Classifications": 226,
         "CurveEvaluations": 51265,
-        "CurveSurfaceIntersections": 72,
+        "CurveSurfaceIntersections": 74,
         "Fits": 25,
         "IsolationParts": 5680,
         "LeafCopies": 99,
@@ -163,7 +163,7 @@
         "QuadratureIntervals": 1558,
         "RootSteps": 679,
         "SubdivisionPairs": 1538,
-        "SurfaceEvaluations": 81171,
+        "SurfaceEvaluations": 81173,
         "SurfaceIntersections": 20
       }
     }

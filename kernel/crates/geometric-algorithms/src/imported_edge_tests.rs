@@ -874,3 +874,30 @@ fn pair_00806958_at_its_pole() -> Pair {
 fn a_round_that_runs_out_in_a_pole_is_answered_about_the_edge_along_its_other_side() {
     asked(pair_00806958_at_its_pole(), "00806958");
 }
+
+/// The pair whose region is a strip of the round narrower than the zone of its touch with the cylinder, along its side:
+/// the side weaves through the cylinder by up to 24 tolerances, so the least gap of the strip crosses the band and
+/// touches it from below again and again. The crest of the strip, held at its rims, decides all of it: no region is
+/// left at the limit of the pairs, the strip touches along its rim where the least gap comes up into the band, and
+/// where it crosses zero a branch crosses the strip. Before, a strip narrower than the zone asked for no crest, and
+/// the subdivision proved the crossings at 3 · 10⁻⁴ of a radian piece by piece, in a second, leaving five regions.
+#[test]
+fn a_strip_narrower_than_the_zone_of_its_touch_is_decided_by_the_crest_along_its_rim() {
+    let (a, b, region, hints, tol) = within_the_knots(pair_00822892());
+    asked(within_the_knots(pair_00822892()), "00822892");
+    let x = a.intersect(&b, &region, &hints, tol).expect("answered");
+    assert!(
+        x.uncertain
+            .iter()
+            .all(|u| u.reason != crate::UncertainReason::PairLimit),
+        "{:?}",
+        x.uncertain
+    );
+    let touches = x
+        .branches
+        .iter()
+        .filter(|r| r.contact == crate::Contact::Tangential)
+        .count();
+    let crossings = x.branches.len() - touches;
+    assert_eq!((touches, crossings), (5, 2));
+}

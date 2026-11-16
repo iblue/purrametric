@@ -1324,8 +1324,22 @@ const TOUCH_KEEPS_CURVATURE: f64 = 0.75;
 /// the same, not where the gap starts to rise. A choice of the search.
 const REGION_REACH: f64 = 2.0;
 
+/// Where a branch beside a crest ends at a border of its stretch: in a point of the crest.
+#[derive(Clone, Copy, Debug)]
+struct CrestStop {
+    /// The point of the crest the branch ends in.
+    point: GuidePoint,
+    /// The distance of the branch from that point at the border of the band.
+    reach: f64,
+    /// Whether a touch along the crest begins there, which ends in that point too: they are joined in a junction.
+    /// Otherwise the crest lies on a rim of its range where the least gap crosses zero, and the branch leaves the
+    /// range in that point.
+    touch: bool,
+}
+
 /// A start of a branch beside a crest, on a stretch of it over which the least gap lies below the band: the branch
-/// runs along the crest on its side of it, and ends where the stretch borders a touch along the crest.
+/// runs along the crest on its side of it, and ends where the stretch borders a touch along the crest, or where the
+/// least gap crosses zero on a rim of the range of the crest.
 #[derive(Clone, Copy, Debug)]
 struct BesideCrest {
     start: GuidePoint,
@@ -1338,9 +1352,9 @@ struct BesideCrest {
     traced: bool,
     /// The direction in space in which the parameter along the crest grows at the start.
     along: Vec3,
-    /// Towards the start and towards the end of the stretch: the point of the crest at the border where a touch along
-    /// the crest begins there, with the distance of the branch from it at the border; empty where none does.
-    stops: [Option<(GuidePoint, f64)>; 2],
+    /// Towards the start and towards the end of the stretch: the point of the crest the branch ends in there; empty
+    /// where it ends in none.
+    stops: [Option<CrestStop>; 2],
 }
 
 /// At how many places along a branch, besides its start, it is asked whether it runs beside a crest
@@ -2067,10 +2081,10 @@ impl<'s> Search<'s> {
         let Some(node) = self.pair.node(*seed, 0.0) else {
             return [None, None];
         };
-        let zone = |stop: Option<(GuidePoint, f64)>| {
-            stop.map(|(point, reach)| TouchZone {
-                length: CREST_STOP_FACTOR * reach,
-                end: Some(point),
+        let zone = |stop: Option<CrestStop>| {
+            stop.map(|stop| TouchZone {
+                length: CREST_STOP_FACTOR * stop.reach,
+                end: Some(stop.point),
             })
         };
         // The guide runs ahead along its tangent: towards the end of the stretch where that points the way the
@@ -2089,7 +2103,13 @@ impl<'s> Search<'s> {
     fn join_at_crests(&self, geometry: &mut Geometry) {
         let mut joined: Vec<GuidePoint> = Vec::new();
         for beside in self.beside_crests.borrow().iter() {
-            for (point, _) in beside.stops.into_iter().flatten() {
+            for point in beside
+                .stops
+                .into_iter()
+                .flatten()
+                .filter(|stop| stop.touch)
+                .map(|stop| stop.point)
+            {
                 if joined.iter().any(|j| j.position.coincides(point.position, self.tol)) {
                     continue;
                 }
@@ -2221,10 +2241,18 @@ impl<'s> Search<'s> {
         // In a periodic direction the search does not bound, the crest runs on across the seam.
         let (range, periods) = self.unrolled(side);
         // A zone of the touch wider than the piece is no crest for it: across the piece the gap changes by less than
-        // the tolerance. And its crest passes through it or beside it, within its own size.
+        // the tolerance. And its crest passes through it or beside it, within its own size. But for a piece that
+        // spans the range across from rim to rim: nothing wider can ask, and the crest of the range, held at its
+        // rims where the gap has its least value beyond them, says what the whole strip holds. Without it a strip
+        // narrower than the zone of a touch was subdivided until a crossing at a few 10⁻⁴ of a radian was proven
+        // piece by piece (the side of a round against the cylinder beside it: a second, and regions at the limit of
+        // the pairs).
         let (lo, hi) = (piece.min.component(across.index()), piece.max.component(across.index()));
         let extent = hi - lo;
-        let asked = (extent, (lo - extent, hi + extent));
+        let spans = same_parameter(lo, range.min.component(across.index()))
+            && same_parameter(hi, range.max.component(across.index()));
+        let resolved = if spans { f64::INFINITY } else { extent };
+        let asked = (resolved, (lo - extent, hi + extent));
         // First beside the piece alone, along the crest too: only a crest that comes near the band there is the touch
         // the piece may lie on. The gap has a crest through almost every piece, far from the band, and following
         // each over the whole range and deciding its band cost more than the search it spares (a round against a
@@ -2623,6 +2651,35 @@ impl<'s> Search<'s> {
                 };
                 if found.side == Side::A { p } else { swapped(p) }
             };
+            // The turns of this crest, each with the place of its zero and its zone, and the stretches below the band
+            // that have no start within the ranges: each asked for its branches, and neither side of the crest gave
+            // one.
+            let mut turns: Vec<(f64, (f64, f64))> = Vec::new();
+            let mut unstarted: Vec<(f64, f64)> = Vec::new();
+            // Where a branch beside the crest ends at the border `border` of a turn whose zero lies at `s`: where the
+            // crest lies on a rim of its range there, in the point of the crest at the zero. The branch cannot turn
+            // round on the crest, whose other side lies beyond the rim: it leaves the range in that point, where the
+            // surfaces cross too flatly for a guide to reach it.
+            let turn_stop = |s: f64, border: f64| {
+                found.crest.on_rim_at(s).then(|| {
+                    let point = guide(found.crest.at(s));
+                    let reach = largest_exact(
+                        found
+                            .crest
+                            .crossings(border)
+                            .into_iter()
+                            .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
+                        0.0,
+                        "distances of the branches from the zero of a turn at its border, the largest of which sets \
+                         the zone",
+                    );
+                    CrestStop {
+                        point,
+                        reach,
+                        touch: false,
+                    }
+                })
+            };
             for part in parts {
                 let (from, to) = part.extent();
                 if earlier(found.crest.at(from + (to - from) / 2.0)) {
@@ -2711,8 +2768,9 @@ impl<'s> Search<'s> {
                             });
                         }
                     }
-                    // One branch turns round there: traced from the stretch below the band beside it.
-                    CrestPart::Turn { .. } => {}
+                    // One branch turns round there: traced from the stretch below the band beside it, or, where that
+                    // has no start within the ranges, from where it leaves them (below).
+                    CrestPart::Turn { s, zone } => turns.push((s, zone)),
                 }
             }
             for (a, b) in found.crest.below(parts) {
@@ -2725,19 +2783,31 @@ impl<'s> Search<'s> {
                     let touch_begins = parts.iter().any(|part| {
                         matches!(*part, CrestPart::Along { s0, s1, .. } if same_parameter(s0, border) || same_parameter(s1, border))
                     });
-                    touch_begins.then(|| {
-                        let point = guide(found.crest.at(border));
-                        let reach = largest_exact(
-                            found
-                                .crest
-                                .crossings(border)
-                                .into_iter()
-                                .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
-                            0.0,
-                            "distances of the branches from the crest at a border, the largest of which sets the zone",
-                        );
-                        (point, reach)
-                    })
+                    touch_begins
+                        .then(|| {
+                            let point = guide(found.crest.at(border));
+                            let reach = largest_exact(
+                                found
+                                    .crest
+                                    .crossings(border)
+                                    .into_iter()
+                                    .map(|uv| surface.eval(uv.x, uv.y).dist(point.position)),
+                                0.0,
+                                "distances of the branches from the crest at a border, the largest of which sets the \
+                                 zone",
+                            );
+                            CrestStop {
+                                point,
+                                reach,
+                                touch: true,
+                            }
+                        })
+                        .or_else(|| {
+                            turns
+                                .iter()
+                                .find(|(_, zone)| same_parameter(zone.0, border) || same_parameter(zone.1, border))
+                                .and_then(|&(s, _)| turn_stop(s, border))
+                        })
                 };
                 // Beside a crossing of two branches the stretch has its branches from the resolution of the crossing,
                 // which traces each half branch from the crossing itself.
@@ -2750,6 +2820,7 @@ impl<'s> Search<'s> {
                 let stops = [stop(a), stop(b)];
                 let along = found.crest.across().other();
                 let period = found.crest.periods()[along.index()];
+                let before = starts.len();
                 let on_rims: Vec<GuidePoint> = explained
                     .iter()
                     .copied()
@@ -2807,6 +2878,65 @@ impl<'s> Search<'s> {
                         });
                         starts.push(start);
                     }
+                }
+                if starts.len() == before {
+                    unstarted.push((a, b));
+                }
+            }
+            // A turn beside a stretch below the band that has no start within the ranges: the branch that turns there
+            // leaves the ranges before it comes beside the crest (a range across narrower than the zone of the touch,
+            // which the branch crosses within the zone of the turn). Where a rim of a range crosses the other surface
+            // within that zone, the branch leaves there, and that crossing is its start; on the crest itself the
+            // surfaces cross too flatly for one. It is a start beside the crest over the half of the zone below the
+            // band, and ends as every branch beside the crest does.
+            let along = found.crest.across().other();
+            let period = found.crest.periods()[along.index()];
+            for (s, zone) in turns {
+                // The half of the zone on the side of the stretch without a start, with the stop at the zero.
+                let after = unstarted.iter().any(|&(a, _)| same_parameter(a, zone.1));
+                let before = unstarted.iter().any(|&(_, b)| same_parameter(b, zone.0));
+                let (stretch, stops) = if after {
+                    ((s, zone.1), [turn_stop(s, zone.1), None])
+                } else if before {
+                    ((zone.0, s), [None, turn_stop(s, zone.0)])
+                } else {
+                    continue;
+                };
+                let at_rims: Vec<GuidePoint> = explained
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        self.at_rim(Side::A, Box2::new(p.uv_a, p.uv_a))
+                            || self.at_rim(Side::B, Box2::new(p.uv_b, p.uv_b))
+                    })
+                    .chain(self.rim_crossings_beside(found, zone)?)
+                    .collect();
+                for start in at_rims {
+                    let uv = if found.side == Side::A { start.uv_a } else { start.uv_b };
+                    let Some((_, above)) = found
+                        .crest
+                        .locate(uv)
+                        .filter(|&(at, _)| crest_holds(period, at, stretch))
+                    else {
+                        continue;
+                    };
+                    if !self.within_ranges(&start) {
+                        continue;
+                    }
+                    let d = surface.derivatives(uv.x, uv.y, 1);
+                    self.beside_crests.borrow_mut().push(BesideCrest {
+                        start,
+                        crest: number,
+                        stretch,
+                        above,
+                        traced: false,
+                        along: match along {
+                            ParameterAxis::U => d.at(1, 0),
+                            ParameterAxis::V => d.at(0, 1),
+                        },
+                        stops,
+                    });
+                    starts.push(start);
                 }
             }
         }
@@ -6637,13 +6767,20 @@ impl<'s> Search<'s> {
 
     /// True if a curve along which the surfaces are known to touch passes within `reach` of `p` (the distance across
     /// which they stay within the tolerance of each other around `p`), or within the tolerance and its deviation: a
-    /// tangential branch of the hints `known` over its range, or the parameter line of a touch along a rim over its
-    /// whole extent in the region (a whole period, or the range of the line grown by the diagonal of the space of the
-    /// region). The reach, because the critical point of the distance of two surfaces touching along a curve lies
-    /// anywhere in the band around it in which they stay within the tolerance; the extent, because a touch along a rim
-    /// ends where the range of its own surface ends, while the surfaces touch on along the line, and a singular point
-    /// found by the subdivision there lies up to the minimum size beyond that end. The grown range stays within the
-    /// domain of the curve: the contact curve of a blend surface ends where the blend has no cross section.
+    /// tangential branch of the hints `known` over its range, or a touch along a rim, beyond each end at which the
+    /// range of its surface ends along the line over the extent of that line in the region (a whole period, or the
+    /// range of the line grown by the diagonal of the space of the region). The reach, because the critical point of
+    /// the distance of two surfaces touching along a curve lies anywhere in the band around it in which they stay
+    /// within the tolerance; the extent, because a touch along a rim ends where the range of its own surface ends,
+    /// while the surfaces touch on along the line, and a singular point found by the subdivision there lies up to the
+    /// minimum size beyond that end. The grown range stays within the domain of the curve: the contact curve of a
+    /// blend surface ends where the blend has no cross section.
+    ///
+    /// Decision: a touch is not continued beyond an end inside the range of its line. There the touch itself ends:
+    /// the band of a crest along the rim leaves the tolerance, and beyond it the surfaces are apart or cross. Taken
+    /// over the whole line, five short touches along a rim made every start within the reach of that rim a point of
+    /// a touch, also where a branch crosses the rim between two of them (the side of a round that weaves through the
+    /// cylinder beside it), and those branches were not traced.
     fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
         let grow = self.region.space.diagonal();
         // Within the reach (a bound of the zone) or within the tolerance and the deviation of the curve (the sum of
@@ -6657,13 +6794,18 @@ impl<'s> Search<'s> {
             .filter(|k| self.touches_along(k))
             .any(|k| near(project(&k.curve, p, k.t0, k.t1).1, k.tolerance()))
             || touches.iter().any(|r| {
+                let ends = self.ends_with_its_range(r);
                 let (t0, t1) = match r.curve.period() {
-                    Some(period) => (r.t0, r.t0 + period),
+                    Some(period) if ends[0] && ends[1] => (r.t0, r.t0 + period),
+                    Some(_) => (r.t0, r.t1),
                     None => {
                         let along = grow / r.curve.derivative(r.t0).length();
                         let grown = r
                             .curve
-                            .domain(r.t0 - along, r.t1 + along)
+                            .domain(
+                                if ends[0] { r.t0 - along } else { r.t0 },
+                                if ends[1] { r.t1 + along } else { r.t1 },
+                            )
                             .range
                             .expect("the range of the touch lies in the domain of its curve");
                         (grown.lo(), grown.hi())
@@ -6671,6 +6813,37 @@ impl<'s> Search<'s> {
                 };
                 near(project(&r.curve, p, t0, t1).1, r.deviation)
             })
+    }
+
+    /// Per end of the touch `r` (its start, its end): whether the range of the surface it is a parameter line of ends
+    /// there along that line, within the resolution of the parameter. A touch that is no parameter line of either
+    /// surface (the curve of a crest inside a range) ends with its curve at both: true for both.
+    ///
+    /// # Cost
+    /// O(1).
+    fn ends_with_its_range(&self, r: &Raw) -> [bool; 2] {
+        let line =
+            [(Side::A, &r.pcurve_a), (Side::B, &r.pcurve_b)]
+                .into_iter()
+                .find_map(|(side, pcurve)| match pcurve {
+                    PCurve::Line2(line) => Some((side, line.direction())),
+                    _ => None,
+                });
+        let Some((side, direction)) = line else {
+            return [true, true];
+        };
+        // A parameter line runs along one parameter at the rate one: that parameter is the parameter of the touch.
+        let axis = [ParameterAxis::U, ParameterAxis::V]
+            .into_iter()
+            .find(|axis| same_parameter(direction.component(axis.index()), 1.0));
+        let Some(axis) = axis else {
+            return [true, true];
+        };
+        let range = self.uv(side);
+        [
+            same_parameter(r.t0, range.min.component(axis.index())),
+            same_parameter(r.t1, range.max.component(axis.index())),
+        ]
     }
 
     /// The point of the hints `touching` nearest to `p` among those `holds` is true for, with its feet on both
