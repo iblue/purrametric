@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "fe554ec90e0c6fff",
+  "hash": "458728c8c5f2b40d",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -13,21 +13,21 @@
       "edges": 36,
       "vertices": 24,
       "genus": 2,
-      "volume": 6285.571768577584,
-      "area": 10056.610344486293,
+      "volume": 6285.572053512293,
+      "area": 10056.610365919558,
       "centroid": [
-        79.81956453025623,
-        -1.5667515337003773e-6,
-        4.4963389739262976
+        79.81956475782928,
+        -1.566751723280377e-6,
+        4.496338991662389
       ],
       "min": [
-        40.49935146295513,
-        -102.22073122936908,
-        -2.3405588561829305
+        40.499351462995605,
+        -102.22073115642173,
+        -2.3405578192604035
       ],
       "max": [
-        124.34668914848959,
-        102.22073122936843,
+        124.34668913136987,
+        102.22073115642146,
         10.345864522065824
       ],
       "faceNames": [
@@ -77,20 +77,20 @@
       "counters": {
         "CandidatePairs": 103,
         "Classifications": 99,
-        "CurveEvaluations": 29348,
+        "CurveEvaluations": 6592,
         "CurveSurfaceIntersections": 58,
         "FaceIntersections": 29,
         "Fits": 5,
-        "IsolationParts": 4766,
+        "IsolationParts": 4212,
         "LeafCopies": 15,
         "MarchingSteps": 32,
-        "NewtonSolves": 185,
+        "NewtonSolves": 181,
         "NewtonSteps": 130,
         "Projections": 1162,
         "QuadratureIntervals": 20,
-        "RootSteps": 799,
+        "RootSteps": 787,
         "SubdivisionPairs": 30,
-        "SurfaceEvaluations": 11898,
+        "SurfaceEvaluations": 2370,
         "SurfaceIntersections": 29
       }
     },
@@ -107,11 +107,11 @@
         "BandParts": 21,
         "CandidatePairs": 94,
         "Classifications": 76,
-        "CurveEvaluations": 65688,
+        "CurveEvaluations": 15621,
         "CurveSurfaceIntersections": 119,
         "FaceIntersections": 25,
-        "Fits": 6,
-        "IsolationParts": 11432,
+        "Fits": 8,
+        "IsolationParts": 10506,
         "LeafCopies": 35,
         "MarchingSteps": 80,
         "NewtonSolves": 516,
@@ -119,9 +119,9 @@
         "NotConverged": 2,
         "Projections": 1029,
         "QuadratureIntervals": 18,
-        "RootSteps": 1834,
+        "RootSteps": 1813,
         "SubdivisionPairs": 164,
-        "SurfaceEvaluations": 99208,
+        "SurfaceEvaluations": 4248,
         "SurfaceIntersections": 25
       }
     },
@@ -138,7 +138,7 @@
         "BandParts": 4,
         "CandidatePairs": 9,
         "Classifications": 31,
-        "CurveEvaluations": 3375,
+        "CurveEvaluations": 3435,
         "CurveSurfaceIntersections": 9,
         "FaceIntersections": 5,
         "IsolationParts": 1136,
@@ -146,11 +146,11 @@
         "MarchingSteps": 32,
         "NewtonSolves": 224,
         "NewtonSteps": 146,
-        "Projections": 425,
+        "Projections": 423,
         "QuadratureIntervals": 18,
-        "RootSteps": 221,
+        "RootSteps": 219,
         "SubdivisionPairs": 3,
-        "SurfaceEvaluations": 1343,
+        "SurfaceEvaluations": 1407,
         "SurfaceIntersections": 5
       }
     },
@@ -171,21 +171,21 @@
         "BandParts": 58,
         "CandidatePairs": 152,
         "Classifications": 346,
-        "CurveEvaluations": 57885,
+        "CurveEvaluations": 26172,
         "CurveSurfaceIntersections": 152,
         "FaceIntersections": 34,
         "Fits": 4,
-        "IsolationParts": 7048,
+        "IsolationParts": 6360,
         "LeafCopies": 6,
         "MarchingSteps": 64,
-        "NewtonSolves": 1708,
-        "NewtonSteps": 1335,
+        "NewtonSolves": 1710,
+        "NewtonSteps": 1339,
         "NotConverged": 1,
-        "Projections": 3910,
+        "Projections": 3908,
         "QuadratureIntervals": 74,
-        "RootSteps": 1187,
+        "RootSteps": 1175,
         "SubdivisionPairs": 92,
-        "SurfaceEvaluations": 66721,
+        "SurfaceEvaluations": 6842,
         "SurfaceIntersections": 34
       }
     }

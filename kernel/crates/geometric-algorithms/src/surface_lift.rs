@@ -17,8 +17,8 @@ use pm_geometry::{
     periods_meeting, representative_from, unroll,
 };
 use pm_numerics::{
-    Box2, Isolated, LINEAR_RESOLUTION, Lipschitz, Range, Roots, SolveError, Vec2, clamp_exact, compare_exact,
-    is_sliver, larger_exact, parameter_resolution_at, smaller_exact,
+    Box2, Box3, Isolated, LINEAR_RESOLUTION, Lipschitz, Range, Roots, SolveError, Vec2, clamp_exact, compare_exact,
+    is_sliver, larger_exact, parameter_resolution_at, part_bound, smaller_exact,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -130,17 +130,29 @@ pub(crate) struct Lifted<'c> {
 /// ends runs into its region. Decision: a region, not the failure of the whole intersection, which a part that may as
 /// well lie beside the faces would otherwise make (a circle on a sphere passing near its pole beside the face).
 ///
+/// Where a curve in a parameter plane is fitted, the piece is first cut to its parts near the region ([`parts_near`]
+/// of the box in space both ranges share, [`near_region`]), and only those are fitted: the fit costs by the length of
+/// the curve, of which the ranges often hold a short arc (the circle of a plane on a sphere against a face of the
+/// sphere), and nothing where the curve passes the region by. The parts are a superset of what the ranges hold, so
+/// the cut to the ranges gives the same pieces as on the whole curve; should a piece ever reach the end of such a
+/// part, the whole piece is fitted as before.
+///
 /// # Errors
 /// [`Unclosed::Failed`] if a fit fails.
 pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry) -> Result<(), Unclosed> {
-    let Pair { a, b, region, tol } = pair;
+    emit_cut(pair, lifted, true, geometry)
+}
+
+/// [`emit`], the pieces cut to their parts near the region before their curves are fitted where `near` holds, and
+/// fitted whole otherwise: the general case, against which the cut is tested.
+fn emit_cut(pair: Pair<'_>, lifted: &Lifted<'_>, near: bool, geometry: &mut Geometry) -> Result<(), Unclosed> {
     let Lifted {
         curve,
         range: (t0, t1, closed),
         lifts,
         stops,
-        contact,
         deviation,
+        ..
     } = *lifted;
     let period = curve.period().filter(|_| closed);
     // The pieces between the stops, each end with the stop it lies at.
@@ -200,7 +212,138 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
         }
     }
     let whole = period.is_some() && stops.is_empty();
-    for (p0, p1, start, end) in pieces {
+    let near = near.then(|| near_region(pair, deviation)).flatten();
+    for piece in pieces {
+        let (p0, p1, start, end) = piece;
+        let fitted = lifts.iter().any(|lift| lift.exact(p0, p1).is_none());
+        let Some(near) = near.filter(|_| fitted) else {
+            emit_piece(pair, lifted, piece, (p0, p1), whole, geometry)?;
+            continue;
+        };
+        let mut parts = parts_near(curve, (p0, p1), &near);
+        // On a whole closed curve the part at the end of the period continues into the part at its start.
+        if let Some(period) = period.filter(|_| whole)
+            && parts.len() > 1
+            && same_end(parts[0].0, p0)
+            && same_end(parts[parts.len() - 1].1, p1)
+        {
+            let first = parts.remove(0);
+            let last = parts.len() - 1;
+            parts[last].1 = first.1 + period;
+        }
+        if parts.len() == 1 && same_end(parts[0].0, p0) && same_end(parts[0].1, p1) {
+            emit_piece(pair, lifted, piece, (p0, p1), whole, geometry)?;
+            continue;
+        }
+        // Each part with the stops of the piece at the ends it shares with it. A part whose pieces reach an end that
+        // the region cut says that the cut was no superset there: nothing of the parts is kept, and the piece is
+        // fitted whole.
+        let mark = (geometry.branches.len(), geometry.uncertain.len());
+        let mut complete = true;
+        for (x, y) in parts {
+            let part = (x, y, start.filter(|_| same_end(x, p0)), end.filter(|_| same_end(y, p1)));
+            if !emit_piece(pair, lifted, part, (p0, p1), false, geometry)? {
+                complete = false;
+                break;
+            }
+        }
+        if !complete {
+            geometry.branches.truncate(mark.0);
+            geometry.uncertain.truncate(mark.1);
+            emit_piece(pair, lifted, piece, (p0, p1), whole, geometry)?;
+        }
+    }
+    Ok(())
+}
+
+/// True if the parameters `x` and `y` of ends of parts are the same end: parts keep the ends of what they are cut
+/// from exactly.
+fn same_end(x: f64, y: f64) -> bool {
+    compare_exact(
+        x,
+        y,
+        "an end of a part against an end of what it was cut from, kept exactly",
+    ) == Ordering::Equal
+}
+
+/// Into how many equal parts a piece of a curve of a closed form is divided to find those near the region
+/// ([`parts_near`]): 64. A part is kept or dropped as a whole, so up to two parts beside what the region holds are
+/// fitted with it, a thirty-second of the piece; finer parts would cost boxes for nothing. A choice.
+const NEAR_PARTS: usize = 64;
+
+/// The box in space that holds every point of both surfaces over the ranges of the region of `pair`, grown by the
+/// tolerance and by `deviation`, the distance a curve of the closed form may lie from the surfaces: a point of such a
+/// curve whose places in both parameter planes lie in the ranges lies in it. From the boxes of the surfaces over
+/// their ranges, of those that are bounded; empty (no such box) where neither is.
+///
+/// # Cost
+/// The box of each surface over its range.
+fn near_region(pair: Pair<'_>, deviation: f64) -> Option<Box3> {
+    let Pair { a, b, region, tol } = pair;
+    [(a, region.uv_a), (b, region.uv_b)]
+        .into_iter()
+        .filter(|(_, uv)| uv.is_finite())
+        .map(|(s, uv)| s.bounding_box(uv))
+        .reduce(|x, y| x.intersection(&y))
+        .map(|both| both.expanded(tol + deviation))
+}
+
+/// The parts of [p0, p1] over which `curve` may come into the box `near`, ascending and apart: of [`NEAR_PARTS`] equal
+/// parts those whose boxes meet `near`, neighbours joined. A superset of where the curve lies in the box; its ends
+/// are those of the equal parts, p0 and p1 exactly where a part starts or ends there. At an end that is neither, the
+/// curve lies outside `near`: the part beyond it does.
+///
+/// # Preconditions
+/// p0 < p1, both finite.
+///
+/// # Cost
+/// [`NEAR_PARTS`] boxes of the curve; one allocation.
+fn parts_near(curve: &Curve, (p0, p1): (f64, f64), near: &Box3) -> Vec<(f64, f64)> {
+    let mut parts: Vec<(f64, f64)> = Vec::new();
+    let mut joins = false;
+    for k in 0..NEAR_PARTS {
+        let (x, y) = (part_bound(p0, p1, NEAR_PARTS, k), part_bound(p0, p1, NEAR_PARTS, k + 1));
+        let meets = curve.bounding_box(x, y).intersects(near);
+        if meets {
+            match parts.last_mut() {
+                Some(last) if joins => last.1 = y,
+                _ => parts.push((x, y)),
+            }
+        }
+        joins = meets;
+    }
+    parts
+}
+
+/// The branches of the piece `piece` of the curve of `lifted`, a part of its piece `of` between two stops (or all of
+/// it): its curves in the parameter planes, exact or fitted over the piece, cut to the parameter ranges of the
+/// region, see [`emit`]. `whole`: the piece is a whole closed curve.
+///
+/// # Returns
+/// False, with nothing added to the geometry, where a part kept reaches an end of the piece that is no end of `of`:
+/// the piece was cut there on the grounds that the curve leaves the region before it.
+///
+/// # Errors
+/// [`Unclosed::Failed`] if a fit fails.
+fn emit_piece(
+    pair: Pair<'_>,
+    lifted: &Lifted<'_>,
+    (p0, p1, start, end): (f64, f64, Option<Stop>, Option<Stop>),
+    of: (f64, f64),
+    whole: bool,
+    geometry: &mut Geometry,
+) -> Result<bool, Unclosed> {
+    let Pair { a, b, region, tol } = pair;
+    let Lifted {
+        curve,
+        range: (_, _, closed),
+        lifts,
+        contact,
+        deviation,
+        ..
+    } = *lifted;
+    let period = curve.period().filter(|_| closed);
+    {
         let mut curves = Vec::with_capacity(2);
         for (lift, s) in [(lifts[0], a), (lifts[1], b)] {
             curves.push(match lift.exact(p0, p1) {
@@ -232,6 +375,16 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
                 }
                 kept = next;
             }
+        }
+        // A part kept, or one of unknown extent, that reaches an end at which the piece was cut off its own: the curve
+        // does not leave the region before that end.
+        let reaches = |parts: &[(f64, f64)]| {
+            parts
+                .iter()
+                .any(|&(x, y)| (same_end(x, p0) && !same_end(p0, of.0)) || (same_end(y, p1) && !same_end(p1, of.1)))
+        };
+        if reaches(&kept) || reaches(&unknown) {
+            return Ok(false);
         }
         // Each part of unknown extent an undecided region where it may lie in both ranges; the ends of the parts kept
         // that lie at it run into it.
@@ -343,7 +496,7 @@ pub(crate) fn emit(pair: Pair<'_>, lifted: &Lifted<'_>, geometry: &mut Geometry)
             });
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The rectangle of the curve `pcurve` in the parameter plane of `surface` over [x, y] ([`PCurveEval::bounding_box`])
@@ -929,6 +1082,166 @@ mod tests {
         };
         assert!(emit(pair, &lifted, &mut geometry).is_ok());
         assert!(geometry.branches.is_empty() && geometry.uncertain.is_empty());
+    }
+
+    /// A circle of radius 5 about the origin in the plane z = 0, over one turn.
+    fn circle_of_five() -> Curve {
+        Curve::Circle(pm_geometry::Circle::new(
+            crate::surface_test_support::frame(Vec3::ZERO, Vec3::Z),
+            5.0,
+        ))
+    }
+
+    #[test]
+    fn the_parts_near_a_box_hold_where_the_curve_lies_in_it_and_keep_the_ends_exactly() {
+        let circle = circle_of_five();
+        let cube = |centre: Vec3, half: f64| {
+            Box3::new(
+                centre - Vec3::new(half, half, half),
+                centre + Vec3::new(half, half, half),
+            )
+        };
+        // About the point at t = 0: the circle lies in the box for |t| below asin(1 / 5), on both sides of the start
+        // of its turn, so a part at each end of the range, each with that end exactly.
+        let parts = parts_near(&circle, (0.0, TAU), &cube(Vec3::new(5.0, 0.0, 0.0), 1.0));
+        let reach = (1.0f64 / 5.0).asin();
+        let [first, last] = parts[..] else {
+            panic!("a part at each end of the turn, got {parts:?}");
+        };
+        assert_eq!((first.0, last.1), (0.0, TAU));
+        assert!(first.1 >= reach && last.0 <= TAU - reach, "{parts:?}");
+        // No more than the two equal parts beside what the box holds.
+        let part = TAU / NEAR_PARTS as f64;
+        assert!(
+            first.1 <= reach + 2.0 * part && last.0 >= TAU - reach - 2.0 * part,
+            "{parts:?}"
+        );
+        // About the point at t = π: one part inside the range.
+        let parts = parts_near(&circle, (0.0, TAU), &cube(Vec3::new(-5.0, 0.0, 0.0), 1.0));
+        let [(x, y)] = parts[..] else {
+            panic!("one part, got {parts:?}");
+        };
+        assert!(
+            x <= PI - reach && y >= PI + reach && y - x <= 2.0 * reach + 4.0 * part,
+            "{parts:?}"
+        );
+        // A box the curve passes by, and one that holds all of it.
+        assert!(parts_near(&circle, (0.0, TAU), &cube(Vec3::new(0.0, 0.0, 3.0), 1.0)).is_empty());
+        assert_eq!(
+            parts_near(&circle, (0.0, TAU), &cube(Vec3::ZERO, 6.0)),
+            vec![(0.0, TAU)]
+        );
+    }
+
+    /// The special case against the general one: a circle of a plane on a sphere, its curves in both parameter
+    /// planes fitted, gives the same pieces whether it is cut to the parts near the region before the fit or fitted
+    /// whole; over a face that holds an arc, one that holds the arc through the start of the turn of the circle, the
+    /// whole sphere (a closed piece) and a face the circle passes by. The cut fits less, and nothing where the
+    /// circle passes by.
+    #[test]
+    fn a_curve_cut_to_the_region_before_its_fit_gives_the_pieces_of_the_curve_fitted_whole() {
+        use pm_trace::{Counter, Trace, TraceLevel, monotonic_clock};
+        // The sphere of radius 5 about the origin and a plane tilted against its axis at the distance 3: a circle of
+        // radius 4 that is no parallel of the sphere.
+        let sphere = Surface::Sphere(pm_geometry::Sphere::new(
+            crate::surface_test_support::frame(Vec3::ZERO, Vec3::Z),
+            5.0,
+        ));
+        let normal = Vec3::new(0.3, 0.1, 1.0).normalized().expect("a direction");
+        let plane = crate::surface_test_support::plane(normal * 3.0, normal);
+        let circle = Curve::Circle(pm_geometry::Circle::new(
+            crate::surface_test_support::frame(normal * 3.0, normal),
+            4.0,
+        ));
+        let flat = Box2::new(Vec2::new(-10.0, -10.0), Vec2::new(10.0, 10.0));
+        let space = Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+        // Where the circle starts its turn, on the sphere.
+        let start = sphere.uv_of(circle.eval(0.0), Vec2::ZERO).expect("a sphere inverts");
+        let about = |centre: Vec2, half: f64| Box2::new(centre - Vec2::new(half, half), centre + Vec2::new(half, half));
+        let cases = [
+            ("an arc", about(Vec2::new(1.0, 0.6), 0.5), 1, false),
+            ("the arc through the start of the turn", about(start, 0.4), 1, false),
+            (
+                "the whole sphere",
+                Box2::new(Vec2::new(0.0, -FRAC_PI_2), Vec2::new(TAU, FRAC_PI_2)),
+                1,
+                true,
+            ),
+            ("beside the circle", about(Vec2::new(1.0, -0.8), 0.3), 0, false),
+        ];
+        for (name, uv_b, pieces, closed) in cases {
+            let region = SearchRegion {
+                uv_a: flat,
+                uv_b,
+                space,
+            };
+            let pair = Pair {
+                a: &plane,
+                b: &sphere,
+                region: &region,
+                tol: 1e-5,
+            };
+            let lifted = Lifted {
+                curve: &circle,
+                range: (0.0, TAU, true),
+                lifts: [&Lift::Fitted, &Lift::Fitted],
+                stops: &[],
+                contact: Contact::Transversal,
+                deviation: 0.0,
+            };
+            let emitted = |near: bool| {
+                let (geometry, record) = Trace::record(TraceLevel::Spans, name.to_string(), monotonic_clock, || {
+                    let mut geometry = Geometry::default();
+                    emit_cut(pair, &lifted, near, &mut geometry).unwrap_or_else(|_| panic!("{name}: a fit failed"));
+                    geometry
+                });
+                (geometry, record.expect("recorded").counters)
+            };
+            let ((cut, cost), (whole, whole_cost)) = (emitted(true), emitted(false));
+            assert!(cut.uncertain.is_empty() && whole.uncertain.is_empty(), "{name}");
+            assert_eq!((cut.branches.len(), whole.branches.len()), (pieces, pieces), "{name}");
+            for (x, y) in cut.branches.iter().zip(&whole.branches) {
+                assert_eq!((x.closed, y.closed), (closed, closed), "{name}");
+                // The ends are where a fitted curve leaves the range: the same within the accuracy of two fits.
+                assert!(
+                    (x.t0 - y.t0).abs() < 1e-6 && (x.t1 - y.t1).abs() < 1e-6,
+                    "{name}: {} to {} against {} to {}",
+                    x.t0,
+                    x.t1,
+                    y.t0,
+                    y.t1
+                );
+                // The curves in the parameter plane of the sphere give the points of the circle, both of them.
+                for k in 0..=8 {
+                    let t = x.t0 + (x.t1 - x.t0) * f64::from(k) / 8.0;
+                    for raw in [x, y] {
+                        let uv = raw.pcurve_b.eval(t);
+                        // A fit lies within the accuracy of a fit at its places of measurement, and a little more
+                        // between them.
+                        assert!(
+                            sphere.eval(uv.x, uv.y).dist(circle.eval(t)) < 2.0 * pm_numerics::FIT_ACCURACY,
+                            "{name}: the curve on the sphere at {t}"
+                        );
+                    }
+                }
+            }
+            let (fits, whole_fits) = (cost.get(Counter::Fits), whole_cost.get(Counter::Fits));
+            let (evaluations, whole_evaluations) = (
+                cost.get(Counter::SurfaceEvaluations),
+                whole_cost.get(Counter::SurfaceEvaluations),
+            );
+            match name {
+                // Nothing near the region: nothing is fitted, where the whole circle was, in both planes.
+                "beside the circle" => assert_eq!((fits, whole_fits), (0, 2), "{name}"),
+                // The same fit of the whole circle.
+                "the whole sphere" => assert_eq!(evaluations, whole_evaluations, "{name}"),
+                // An arc of a fifth of the circle and less: under half the work.
+                _ => assert!(
+                    2 * evaluations < whole_evaluations,
+                    "{name}: {evaluations} against {whole_evaluations}"
+                ),
+            }
+        }
     }
 
     #[test]
