@@ -102,7 +102,7 @@ ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 6.2770, f = d ∘ C by
 ssi.rim | circle r=6 along v over [3.1416, 4.1847] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [4.2215, 6.2832] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.roots | 224 rims of leaves, 60 zeros of the distance along them
-ssi.clean | 50 start points, 48 after merging those within the tolerance
+ssi.clean | 54 start points, 52 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0
 ssi.seed | pulled onto both surfaces along n_a × n_b, moved 0.000e0, sin θ = 0.5000
@@ -123,6 +123,10 @@ ssi.skip | start at [17.601237742295186, 1.9038077923529855, -5.543277195067719]
 ssi.skip | start at [17.601237742295186, -1.9038077923529928, -5.543277195067719] lies on a branch already traced
 ssi.skip | start at [17.553428962479558, 1.728861852244903, -5.515674783171537] lies on a branch already traced
 ssi.skip | start at [17.553428962479558, -1.7288618522449013, -5.515674783171537] lies on a branch already traced
+ssi.skip | start at [17.29055353983715, 0.8494304261825097, -5.363903587145606] lies on a branch already traced
+ssi.skip | start at [17.29055353983715, -0.8494304261825111, -5.363903587145606] lies on a branch already traced
+ssi.skip | start at [16.923318032130254, 0.20769078388675408, -5.151880067915041] lies on a branch already traced
+ssi.skip | start at [16.923318032130254, -0.20769078388675, -5.151880067915041] lies on a branch already traced
 ssi.skip | start at [16.913777189755415, 0.2331122177582788, -5.146371660001632] lies on a branch already traced
 ssi.skip | start at [16.913777189755415, -0.23311221775827903, -5.146371660001632] lies on a branch already traced
 ssi.skip | start at [16.845089626883897, 0.4135237396413527, -5.106714877087781] lies on a branch already traced

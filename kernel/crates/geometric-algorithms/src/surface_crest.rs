@@ -182,6 +182,14 @@ const CREST_NEWTON_STEPS: usize = 12;
 /// decided: a half. Within it the ribbon holds the crest with room on both sides for the rims to lie beyond the band.
 const CREST_INSIDE: f64 = 0.5;
 
+/// By how much the zone of the touch, in the parameter across, may grow or shrink along one crest against that at
+/// its start: a factor of two, so that the widest zone of a crest is at most four times its narrowest. What a crest
+/// explains across is told in zones of the touch where it is asked ([`Crest::reach_within`]), from one factor for the
+/// whole crest; that holds a crest together only while its zones are of one order. Towards a pole of P the parameter
+/// across stops resolving the surface and the zone grows without bound: there the crest ends, and the stretch beyond
+/// is left to a crest of its own, sought from there. A choice.
+const CREST_ZONE_RATIO: f64 = 2.0;
+
 /// How far beyond a rim of the range across the gap may still fall for the crest to run along that rim
 /// ([`Held`]), in zones of the touch: 4, half of what a ribbon surely holds of a crest ([`RIBBON_ZONES`] times
 /// [`CREST_INSIDE`]), so that the bounds of a certificate, looser than the values at a point, still hold the place of
@@ -1490,6 +1498,9 @@ struct Chord {
     rim: Held,
     /// The least and the largest place across of the line.
     places: (f64, f64),
+    /// The half width of the ribbon about the line, in the parameter across: [`RIBBON_ZONES`] of the widest zone of
+    /// the touch over the part ([`Crest::zones_over`]).
+    width: f64,
 }
 
 /// A crest of the gap of two surfaces, followed over a range of the parameter along it, see the module.
@@ -1503,15 +1514,16 @@ pub(crate) struct Crest<'s> {
     gap: Gap<'s>,
     across: ParameterAxis,
     nodes: Vec<Node>,
-    /// The half width of the ribbon about the crest, in the parameter across.
+    /// The half width of the widest ribbon about the crest, in the parameter across: [`RIBBON_ZONES`] of its widest
+    /// zone. The ribbon of a part is as wide as the zones over that part ask ([`Crest::chord`]).
     width: f64,
     /// How far beyond its first and its last node the crest still explains, in the parameter along it: the least
     /// size of a feature, [`MIN_FEATURE_FACTOR`] tolerances, over the speed of the crest in space there. A piece of the
     /// search that reaches beyond an end of the crest by less is not split further, and lies within that of the end.
     margin: [f64; 2],
-    /// How far across from the crest, below and above it in the parameter across, the part reaches that the crest
-    /// explains: at first the part of the ribbon every certificate of the band covers, then with the strips beside
-    /// it over which the gap is proven above the band ([`Crest::spread`]).
+    /// How far across from the crest, below and above it, the part reaches that the crest explains, as a multiple of
+    /// the part of the ribbon the certificates of the band cover at each place ([`Crest::reach_within`]): one at
+    /// first, then widened by the strips beside it over which the gap is proven above the band ([`Crest::spread`]).
     reach: [f64; 2],
     /// The widest zone of the touch along the crest, in the parameter across.
     zone: f64,
@@ -1712,7 +1724,8 @@ impl<'s> Crest<'s> {
     ///
     /// Across, the crest is that of `range`: where the gap has its least value on a line across beyond a rim of the
     /// range, the crest runs along that rim ([`Held`]), for as long as the gap falls by at most [`HELD_ZONES`] zones
-    /// beyond it.
+    /// beyond it. Along, it ends where the zone of the touch has changed by [`CREST_ZONE_RATIO`] against that at the
+    /// start.
     ///
     /// # Preconditions
     /// `start` lies in `range`; `range` is bounded in every direction without a period in `periods`; `tol` > 0.
@@ -1768,6 +1781,20 @@ impl<'s> Crest<'s> {
         {
             return None;
         }
+        // One crest runs as far as its zone stays of the order of that at its start.
+        let started = zone(first.across);
+        let steady = |v: &Valley| {
+            compare_exact(
+                zone(v.across),
+                started * CREST_ZONE_RATIO,
+                "the zone of a touch against the widest for the crest it began, a choice of the search",
+            ) != Ordering::Greater
+                && compare_exact(
+                    zone(v.across) * CREST_ZONE_RATIO,
+                    started,
+                    "the zone of a touch against the narrowest for the crest it began, a choice of the search",
+                ) != Ordering::Less
+        };
         // Far beyond the band and going farther in the direction followed: the crest ends. Far and coming nearer, it is
         // followed on, towards the band.
         let far = |v: &Valley, direction: f64| {
@@ -1816,11 +1843,15 @@ impl<'s> Crest<'s> {
                     from.s + direction * step
                 };
                 let accuracy = |a: f64, b: f64| CREST_ACCURACY * zone(smaller_exact(a, b, "curvatures across"));
-                let ahead = |s: f64| gap.valley(across, s, from.t + from.turn * (s - from.s), limits, dip, from.foot);
+                let ahead = |s: f64| {
+                    gap.valley(across, s, from.t + from.turn * (s - from.s), limits, dip, from.foot)
+                        .filter(steady)
+                };
                 let Some(to) = ahead(s1) else {
                     // The crest has no point there: it ends before, where the gap ends (the other surface), is no
-                    // longer convex across, or falls too far beyond a rim of the range across for a crest along that
-                    // rim ([`HELD_ZONES`]). Where, by halving between the last point and
+                    // longer convex across, falls too far beyond a rim of the range across for a crest along that
+                    // rim ([`HELD_ZONES`]), or has a zone of another order than that of the start
+                    // ([`CREST_ZONE_RATIO`]). Where, by halving between the last point and
                     // this place, to the resolution of the parameter; the steps then run up to there. Decision: not
                     // a step per halving, each with its nodes: thirty nodes closer and closer to the end were no
                     // nodes a spline runs through, and a touch that ended at the rim of the other surface had no
@@ -1855,6 +1886,7 @@ impl<'s> Crest<'s> {
                     let middle = from.s + (s1 - from.s) / 2.0;
                     let predicted = hermite((from.s, from.t, from.turn), (s1, to.t, to.turn), middle).0;
                     gap.valley(across, middle, predicted, limits, dip, from.foot)
+                        .filter(steady)
                         .map(|at| (to, at, middle, (at.t - predicted).abs()))
                 };
                 let Some((to, at, middle, error)) = taken else {
@@ -1925,7 +1957,7 @@ impl<'s> Crest<'s> {
             nodes,
             width: RIBBON_ZONES * widest,
             margin: [0.0; 2],
-            reach: [RIBBON_ZONES * widest * (1.0 - CREST_INSIDE) - CREST_ACCURACY * widest; 2],
+            reach: [1.0; 2],
             zone: widest,
             limits,
             domain: Box2::new(Vec2::ZERO, Vec2::ZERO),
@@ -1947,6 +1979,62 @@ impl<'s> Crest<'s> {
             MIN_FEATURE_FACTOR * tol / (ahead + aside * node.turn).length()
         });
         Some(crest)
+    }
+
+    /// The narrowest and the widest zone of the touch, in the parameter across, at the nodes of the crest over [a, b]:
+    /// those within it, the last at or before a and the first at or after b.
+    ///
+    /// # Preconditions
+    /// a ≤ b.
+    fn zones_over(&self, a: f64, b: f64) -> (f64, f64) {
+        let first = self
+            .nodes
+            .partition_point(|n| {
+                compare_exact(n.s, a, "nodes of a crest against the start of a part") != Ordering::Greater
+            })
+            .saturating_sub(1);
+        let last = self
+            .nodes
+            .partition_point(|n| compare_exact(n.s, b, "nodes of a crest against the end of a part") == Ordering::Less)
+            .min(self.nodes.len() - 1);
+        self.nodes[first..=last.max(first)]
+            .iter()
+            .map(|n| sqrt(2.0 * self.tol / n.across))
+            .fold((f64::INFINITY, 0.0), |(narrowest, widest), zone| {
+                (
+                    smaller_exact(
+                        narrowest,
+                        zone,
+                        "zones of a part of a crest, the narrowest of which is asked",
+                    ),
+                    larger_exact(widest, zone, "zones of a part of a crest, the widest of which is asked"),
+                )
+            })
+    }
+
+    /// How far across from the crest, on `side` (0 below it in the parameter across, 1 above), the part the crest
+    /// explains reaches at every place over [a, b] along it: [`Crest::reach`] times the part of the ribbon that the
+    /// certificates of the band cover there, [`RIBBON_ZONES`] of the narrowest zone over [a, b] less the share the
+    /// crest may lie from the middle line ([`CREST_INSIDE`]) and less the accuracy of the cubic through its nodes
+    /// ([`CREST_ACCURACY`] of the widest zone).
+    ///
+    /// Decision: in zones of the touch where it is asked, not one width for the whole crest. The ribbon of a part is
+    /// as wide as its own zones ask; a width from the widest zone of the crest said of its narrow end what no
+    /// certificate there covered, and one from the narrowest zone left the branches beside the wide end outside
+    /// (two parts with a fifth more pieces of the subdivision).
+    ///
+    /// # Cost
+    /// The zones of the nodes over [a, b].
+    fn reach_within(&self, side: usize, a: f64, b: f64) -> f64 {
+        let (narrowest, widest) = self.zones_over(a, b);
+        self.reach[side] * (RIBBON_ZONES * (1.0 - CREST_INSIDE) * narrowest - CREST_ACCURACY * widest)
+    }
+
+    /// The farthest across from the crest, on `side`, that the part the crest explains reaches anywhere over [a, b]:
+    /// as [`Crest::reach_within`], of the widest zone there.
+    fn reach_about(&self, side: usize, a: f64, b: f64) -> f64 {
+        let (_, widest) = self.zones_over(a, b);
+        self.reach[side] * RIBBON_ZONES * (1.0 - CREST_INSIDE) * widest
     }
 
     /// The domain of P about the crest grown by twice the half width `width` of a ribbon, which then lies inside it
@@ -2003,11 +2091,10 @@ impl<'s> Crest<'s> {
             let direction = if side == 0 { -1.0 } else { 1.0 };
             let left = Cell::new(SPREAD_CERTIFICATES * steps + 2 * SPREAD_STRIPS);
             for _ in 0..SPREAD_STRIPS {
-                let inner = self.reach[side];
-                let outer = SPREAD_FACTOR * inner;
+                let (lo, hi) = self.range();
                 // Beyond the range across nothing is asked of the crest.
                 let asked = self.nodes.iter().any(|n| {
-                    let rim = n.t + direction * inner;
+                    let rim = n.t + direction * self.reach_within(side, n.s, n.s);
                     compare_exact(
                         rim,
                         self.limits.0,
@@ -2020,7 +2107,7 @@ impl<'s> Crest<'s> {
                         ) == Ordering::Less
                 });
                 let slender = compare_exact(
-                    inner * speed * SPREAD_SLENDER,
+                    self.reach_about(side, lo, hi) * speed * SPREAD_SLENDER,
                     length,
                     "the reach of what a crest explains against the share of its length up to which a strip is \
                      asked for, a choice of the search",
@@ -2028,18 +2115,17 @@ impl<'s> Crest<'s> {
                 if !asked || !slender {
                     break;
                 }
-                let domain = self.domain_about(outer);
+                let domain = self.domain_about(SPREAD_FACTOR * self.reach_about(side, lo, hi));
                 // Over the whole crest at once; where that is not proven, the step at the middle of the crest first:
                 // where that is not proven either, the strip is not, and nothing else is asked of it.
-                let strip = (inner, outer);
                 let probe = (self.nodes[steps / 2].s, self.nodes[steps / 2 + 1].s);
-                let proven = self.above(self.range(), direction, strip, &domain, (None, &left))
-                    || (self.above(probe, direction, strip, &domain, (Some(0), &left))
-                        && self.above(self.range(), direction, strip, &domain, (Some(SPREAD_HALVINGS), &left)));
+                let proven = self.above((lo, hi), side, &domain, (None, &left))
+                    || (self.above(probe, side, &domain, (Some(0), &left))
+                        && self.above((lo, hi), side, &domain, (Some(SPREAD_HALVINGS), &left)));
                 if !proven {
                     break;
                 }
-                self.reach[side] = outer;
+                self.reach[side] *= SPREAD_FACTOR;
             }
         }
     }
@@ -2068,14 +2154,20 @@ impl<'s> Crest<'s> {
     fn above(
         &self,
         (a, b): (f64, f64),
-        direction: f64,
-        strip: (f64, f64),
+        side: usize,
         domain: &Box2,
         (halvings, left): (Option<usize>, &Cell<usize>),
     ) -> bool {
         if left.get() == 0 {
             return false;
         }
+        let direction = if side == 0 { -1.0 } else { 1.0 };
+        // From the rim of what the crest explains over the part, the nearest to the crest, to the far rim of what the
+        // strip adds, the farthest.
+        let strip = (
+            self.reach_within(side, a, b),
+            SPREAD_FACTOR * self.reach_about(side, a, b),
+        );
         left.set(left.get() - 1);
         let middle = a + (b - a) / 2.0;
         // Where the part is cut: at the node nearest to its middle, or within a step at the middle while halvings
@@ -2139,8 +2231,8 @@ impl<'s> Crest<'s> {
         };
         proven
             || cut.is_some_and(|(at, halvings)| {
-                self.above((a, at), direction, strip, domain, (Some(halvings), left))
-                    && self.above((at, b), direction, strip, domain, (Some(halvings), left))
+                self.above((a, at), side, domain, (Some(halvings), left))
+                    && self.above((at, b), side, domain, (Some(halvings), left))
             })
     }
 
@@ -2284,7 +2376,10 @@ impl<'s> Crest<'s> {
     /// The cubic through the nodes at the nodes of the stretch, at least three evaluations.
     pub(crate) fn explained_over(&self, a: f64, b: f64) -> Box2 {
         let (least, largest) = self.places(a, b);
-        Box2::from_points([self.uv(a, least - self.reach[0]), self.uv(b, largest + self.reach[1])])
+        Box2::from_points([
+            self.uv(a, least - self.reach_about(0, a, b)),
+            self.uv(b, largest + self.reach_about(1, a, b)),
+        ])
     }
 
     /// True if the rectangle `piece` of the parameter plane of P lies in the part that the band of the crest explains:
@@ -2336,16 +2431,17 @@ impl<'s> Crest<'s> {
                 "a parameter along a crest held to its range, whose ends are the bounds",
             )
         };
-        let (least, largest) = self.places(within(a), within(b));
+        let (a, b) = (within(a), within(b));
+        let (least, largest) = self.places(a, b);
         let across = self.across.index();
         compare_exact(
             piece.min.component(across),
-            largest - self.reach[0],
+            largest - self.reach_within(0, a, b),
             "the lower side of a rectangle against the side of the part a crest explains",
         ) != Ordering::Less
             && compare_exact(
                 piece.max.component(across),
-                least + self.reach[1],
+                least + self.reach_within(1, a, b),
                 "the upper side of a rectangle against the side of the part a crest explains",
             ) != Ordering::Greater
     }
@@ -2544,9 +2640,9 @@ impl<'s> Crest<'s> {
         }
         let across = self.across.index();
         // Per side as far as the crest explains, and at least to the rim of the ribbon.
-        let reach = self.reach.map(|r| {
+        let reach = [0, 1].map(|side| {
             larger_exact(
-                r,
+                self.reach_about(side, s, s),
                 self.width,
                 "the reach a crest explains and the half width of its ribbon, the larger of which is searched",
             )
@@ -2700,10 +2796,12 @@ impl<'s> Crest<'s> {
     /// The middle line of the ribbon about the crest over [a, b]: midway between the chord of the crest and the crest
     /// at the middle, the line nearest to the crest over the part, from the cubic through the nodes held to the range
     /// across; on a rim of that range where the cubic lies on it at both ends and at the middle, within the
-    /// resolution of the parameter.
+    /// resolution of the parameter. With it the width of that ribbon, as wide as the zones of the touch over the part
+    /// ask, not as the widest zone of the crest does: over a ribbon several times too wide for its part the gap is
+    /// not proven convex across (a round against the torus beside it, a fifth of the round across).
     ///
     /// # Cost
-    /// Three evaluations of the cubic through the nodes.
+    /// Three evaluations of the cubic through the nodes, and the zones of the nodes of the part.
     fn chord(&self, a: f64, b: f64) -> Chord {
         let half = (b - a) / 2.0;
         let middle = a + half;
@@ -2733,13 +2831,14 @@ impl<'s> Crest<'s> {
             along: self.uv(half, slant),
             rim,
             places: (centre - slant.abs(), centre + slant.abs()),
+            width: RIBBON_ZONES * self.zones_over(a, b).1,
         }
     }
 
     /// The ribbon about the middle line `chord` of a part of the crest ([`Crest::chord`]); empty where it leaves the
     /// domain of P or P has no bounds of its derivatives over it.
     fn ribbon(&self, chord: &Chord) -> Option<Ribbon> {
-        let across = self.uv(0.0, self.width);
+        let across = self.uv(0.0, chord.width);
         let reach = Vec2::new(
             chord.along.x.abs() + across.x.abs(),
             chord.along.y.abs() + across.y.abs(),
@@ -2768,7 +2867,7 @@ impl<'s> Crest<'s> {
     /// in half widths of the ribbon, the middle line lies farther than that from both rims of the range across. The
     /// least gap of the range is then that of the surfaces, where ∂ₜ g = 0.
     fn is_free(&self, chord: &Chord, reach: f64) -> bool {
-        let room = reach * self.width;
+        let room = reach * chord.width;
         compare_exact(
             chord.places.0 - room,
             self.limits.0,
@@ -3037,12 +3136,14 @@ impl<'s> Crest<'s> {
                 let at = other.derivatives(foot.x, foot.y, 2);
                 let along = at.foot_rate(d.at(0, 0), ahead + aside * node.turn)?;
                 let across = at.foot_rate(d.at(0, 0), aside)?;
-                Some((foot, along, across, at))
+                // What the crest explains across at the node, below and above it.
+                let explained = [0, 1].map(|side| self.reach_within(side, node.s, node.s));
+                Some((foot, along, across, at, explained))
             })
             .collect::<Option<Vec<_>>>()?;
         // The parameter of the other surface the feet run along: the one along which they move farther in space at
         // the middle of the crest.
-        let (_, rate, _, at) = &rates[rates.len() / 2];
+        let (_, rate, _, at, _) = &rates[rates.len() / 2];
         let across = match compare_exact(
             (at.at(1, 0) * rate.x).length(),
             (at.at(0, 1) * rate.y).length(),
@@ -3054,13 +3155,13 @@ impl<'s> Crest<'s> {
         let (i, j) = (across.other().index(), across.index());
         let mut nodes = rates
             .iter()
-            .map(|(foot, along, aside, _)| {
+            .map(|(foot, along, aside, _, explained)| {
                 let ahead = along.component(i);
                 // The rate across the feet, at a fixed parameter along them, per unit across the crest.
                 let rate = (ahead * aside.component(j) - along.component(j) * aside.component(i)) / ahead;
                 let reach = match sign(rate) {
-                    Ordering::Greater => [self.reach[0] * rate, self.reach[1] * rate],
-                    Ordering::Less => [self.reach[1] * -rate, self.reach[0] * -rate],
+                    Ordering::Greater => [explained[0] * rate, explained[1] * rate],
+                    Ordering::Less => [explained[1] * -rate, explained[0] * -rate],
                     Ordering::Equal => return None,
                 };
                 (sign(ahead.abs()) == Ordering::Greater).then_some(UnderNode {
@@ -3803,17 +3904,18 @@ mod tests {
         let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
         let mut crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
         let domain = crest.domain_about(1.0);
-        let strip = (crest.reach[1], 4.0 * crest.reach[1]);
-        assert!(!crest.above(crest.range(), 1.0, strip, &domain, (None, &Cell::new(100))));
+        assert!(!crest.above(crest.range(), 1, &domain, (None, &Cell::new(100))));
         // Cut at the nodes: a certificate per step and per part the steps were cut from.
         let left = Cell::new(100);
-        assert!(crest.above(crest.range(), 1.0, strip, &domain, (Some(0), &left)));
+        assert!(crest.above(crest.range(), 1, &domain, (Some(0), &left)));
         assert_eq!(100 - left.get(), 2 * (crest.nodes.len() - 1) - 1);
         // With too few certificates left, nothing is proven.
-        assert!(!crest.above(crest.range(), 1.0, strip, &domain, (Some(0), &Cell::new(5))));
+        assert!(!crest.above(crest.range(), 1, &domain, (Some(0), &Cell::new(5))));
         let parts = crest.decided().expect("decided");
         assert!(parts.is_empty(), "{parts:?}");
-        assert!(crest.reach[0] > 0.9 && crest.reach[1] > 0.9, "{:?}", crest.reach);
+        let (lo, hi) = crest.range();
+        let reach = [crest.reach_within(0, lo, hi), crest.reach_within(1, lo, hi)];
+        assert!(reach[0] > 0.9 && reach[1] > 0.9, "{reach:?}");
         let [left, right] = crest.crossings(1.0)[..] else {
             panic!("two crossings");
         };
@@ -4140,6 +4242,81 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A trough z = x² (1 + 0.18 y) / 50 on the ground: it touches along x = 0, and its curvature across grows with
+    /// y, from a tenth at y = −5 to 1.9 at y = 5. The zone of the touch, √(50 τ / (1 + 0.18 y)), narrows with it.
+    fn narrowing_trough() -> Surface {
+        graph(|x, y| x * x * (1.0 + 0.18 * y) / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0])
+    }
+
+    /// The zone of the touch of [`narrowing_trough`] at y.
+    fn narrowing_zone(y: f64) -> f64 {
+        sqrt(50.0 * TOL / (1.0 + 0.18 * y))
+    }
+
+    /// One crest runs as far as the zone of its touch stays within a factor of two of that at its start: from y =
+    /// 0.7, down to where the curvature across is a quarter of that there, and up to the end of the range, where it
+    /// has not yet grown fourfold. The stretch beyond is a crest of its own from a start there.
+    #[test]
+    fn a_crest_ends_where_the_zone_of_its_touch_has_doubled() {
+        let surface = narrowing_trough();
+        let other = ground(0.0);
+        let level = other.implicit().expect("a signed distance");
+        let follow = |start: Vec2| {
+            let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
+            Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest")
+        };
+        let crest = follow(Vec2::new(0.3, 0.7));
+        // 1 + 0.18 y = (1 + 0.18 · 0.7) / 4.
+        let wanted = ((1.0 + 0.18 * 0.7) / 4.0 - 1.0) / 0.18;
+        let (lo, hi) = crest.range();
+        assert!(
+            (lo - wanted).abs() < 1e-6 && (hi - 5.0).abs() < 1e-9,
+            "{lo} to {hi}, wanted from {wanted}"
+        );
+        let (narrowest, widest) = crest.zones_over(lo, hi);
+        assert!((widest - narrowing_zone(lo)).abs() < 1e-9 && (narrowest - narrowing_zone(5.0)).abs() < 1e-9);
+        assert!(widest <= 2.0 * narrowing_zone(0.7) * (1.0 + 1e-9));
+        // Beyond its end: a crest of its own, to the end of the range.
+        let beyond = follow(Vec2::new(0.3, -4.5));
+        let (lo, hi) = beyond.range();
+        assert!((lo + 5.0).abs() < 1e-9 && hi > wanted, "{lo} to {hi}");
+    }
+
+    /// What a crest explains across is told in zones of the touch at the place asked: beside the wide end of its
+    /// touch farther than beside the narrow end. A small rectangle six zones of its own place from the crest is
+    /// explained at either end; at the narrow end one as far out as six zones of the wide end is not.
+    #[test]
+    fn a_crest_explains_as_far_across_as_the_zone_of_the_touch_at_each_place_asks() {
+        let surface = narrowing_trough();
+        let other = ground(0.0);
+        let level = other.implicit().expect("a signed distance");
+        let start = Vec2::new(0.3, 0.7);
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
+        let crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
+        assert!(matches!(crest.band().expect("decided")[..], [CrestPart::Along { .. }]));
+        let (wide, narrow) = (-3.5, 4.5);
+        assert!(narrowing_zone(wide) > 2.0 * narrowing_zone(narrow));
+        let beside = |y: f64, x: f64| Box2::new(Vec2::new(x, y), Vec2::new(x + 1e-6, y + 1e-6));
+        for y in [wide, narrow] {
+            assert!(
+                crest.explains(beside(y, 6.0 * narrowing_zone(y))),
+                "six zones beside the crest at {y}"
+            );
+            assert!(
+                crest.explains(beside(y, -6.0 * narrowing_zone(y))),
+                "six zones beside the crest at {y}"
+            );
+            assert!(
+                !crest.explains(beside(y, 9.0 * narrowing_zone(y))),
+                "nine zones beside the crest at {y}"
+            );
+        }
+        assert!(!crest.explains(beside(narrow, 6.0 * narrowing_zone(wide))));
+        // The rectangle that holds what the crest explains over a stretch reaches as far as its widest zone asks.
+        let hull = crest.explained_over(wide, narrow);
+        assert!(hull.contains(Vec2::new(6.0 * narrowing_zone(wide), wide)));
     }
 
     #[test]
