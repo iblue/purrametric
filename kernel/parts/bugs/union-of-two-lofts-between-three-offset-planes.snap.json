@@ -111,7 +111,7 @@
         "BandParts": 15,
         "CandidatePairs": 288,
         "Classifications": 188,
-        "CurveEvaluations": 206712,
+        "CurveEvaluations": 206736,
         "CurveSurfaceIntersections": 154,
         "FaceIntersections": 42,
         "Fits": 28,
@@ -124,7 +124,7 @@
         "Projections": 3198,
         "RootSteps": 64,
         "SubdivisionPairs": 496,
-        "SurfaceEvaluations": 100206,
+        "SurfaceEvaluations": 100214,
         "SurfaceIntersections": 42
       }
     }

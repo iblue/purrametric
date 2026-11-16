@@ -89,9 +89,10 @@ use pm_geometry::{
     Implicit, NurbsCurve2, PCurve, ParameterAxis, Pieces, Ribbon, SingularityKind, SplineEnds, Surface, SurfaceEval,
 };
 use pm_numerics::{
-    Band, BandBounds, BandError, BandPart, Box2, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range, Roots, Vec2, Vec3,
-    Verdict, clamp_exact, compare_exact, cross_of_ranges, larger_exact, parameter_resolution_at, same_parameter,
-    smaller_exact, smallest_exact, sqrt,
+    Band, BandBounds, BandError, BandPart, Box2, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range,
+    Roots, Vec2, Vec3, Verdict, clamp_exact, compare_exact, cross_of_ranges, is_regular_within,
+    is_same_curvature_within, is_same_normal_within, larger_exact, parameter_resolution_at, same_parameter,
+    second_order_reach, smaller_exact, smallest_exact, sqrt,
 };
 
 use crate::{PROJECTION_TARGET, surface_distance};
@@ -243,6 +244,47 @@ struct Valley {
     turn: f64,
     /// The foot of the point on the other surface, where the gap is measured at one ([`Other::Foot`]).
     foot: Option<Vec2>,
+}
+
+/// Along how many rays from a point the gap is followed to tell whether the surfaces agree there to the second order
+/// ([`Gap::stays_within`]): 8, both parameter lines and both diagonals, both ways. A difference of curvatures has two
+/// principal directions, of which a diagonal is at most 22.5° off; along it the gap rises by at least cos² of that, 85
+/// % of what it rises along the direction itself. A choice.
+const REGION_RAYS: usize = 8;
+
+/// At how many places along a ray from a point the gap is measured ([`Gap::stays_within`]): 8, at equal steps up to
+/// the reach. A gap that leaves the band by its curvature does so at the far end; one that leaves it by a crossing
+/// does within the first step of any ray across it, far from parallel to the crossing. A choice.
+const REGION_STEPS: usize = 8;
+
+/// What one certificate over a rectangle says of the gap against the band of the tolerance ([`Gap::banded`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Banded {
+    /// |g| ≤ τ over the whole rectangle.
+    Within,
+    /// g beyond the band over the whole rectangle, above or below.
+    Beyond,
+    /// Neither is proven: the gap may leave the band over the rectangle, by its enclosure.
+    Open(Range),
+    /// No certificate over the rectangle.
+    Unknown,
+}
+
+/// Whether the surfaces lie on each other at a point, by the definition of a region ([`Gap::lies_at`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lies {
+    /// The gap lies within the tolerance.
+    pub(crate) in_band: bool,
+    /// The surfaces are regular there and their normals and curvatures are the same.
+    pub(crate) equal: bool,
+    /// (∂u g, ∂v g).
+    pub(crate) slope: Vec2,
+    /// The largest curvature of the gap, the difference of the curvatures of the surfaces.
+    pub(crate) bend: f64,
+    /// The step in (u, v) to the place at which the gap has no slope across the direction of its largest curvature,
+    /// by its second order: one Newton step along that direction. The line of a touch from a place in its zone, and
+    /// a step towards the rim of a region from a place beside it. Empty where the gap has no curvature.
+    pub(crate) critical: Option<Vec2>,
 }
 
 impl<'s> Gap<'s> {
@@ -450,6 +492,252 @@ impl<'s> Gap<'s> {
             }
         }
         None
+    }
+
+    /// What one certificate over the rectangle `piece` of the parameter plane of P says of the gap against the band
+    /// of the tolerance `tol`: within it over the whole rectangle, beyond it over the whole rectangle (above or
+    /// below), or neither proven, then with the enclosure of the gap. The certificate holds the function between its
+    /// least and its most over the rectangle ([`Proof::least`], [`Proof::most`]), widened by what it misses of the
+    /// gap. With a signed distance only: where the gap is measured at feet, nothing is proven here.
+    ///
+    /// # Cost
+    /// A ribbon of P over the rectangle and its certificate ([`Gap::enclosure`]).
+    pub(crate) fn banded(&self, piece: Box2, tol: f64) -> Banded {
+        if matches!(self.other, Other::Foot(..)) {
+            return Banded::Unknown;
+        }
+        let half = (piece.max - piece.min) * 0.5;
+        let Some(ribbon) = Ribbon::of(
+            self.surface,
+            piece.center(),
+            Vec2::new(half.x, 0.0),
+            Vec2::new(0.0, half.y),
+        ) else {
+            return Banded::Unknown;
+        };
+        let Some(enclosure) = self.enclosure(&ribbon, None) else {
+            return Banded::Unknown;
+        };
+        let proof = enclosure.certificate.proof();
+        let missed = Range::point(enclosure.missed.over_whole());
+        let lo = Range::point(proof.least()).minus(missed).lo();
+        let hi = Range::point(proof.most()).plus(missed).hi();
+        let against = |bound: f64, level: f64| {
+            compare_exact(
+                bound,
+                level,
+                "a certified bound of the gap against a side of the band: the bound decides",
+            )
+        };
+        if against(lo, -tol) != Ordering::Less && against(hi, tol) != Ordering::Greater {
+            Banded::Within
+        } else if against(lo, tol) == Ordering::Greater || against(hi, -tol) == Ordering::Less {
+            Banded::Beyond
+        } else {
+            Banded::Open(Range::new(lo, hi))
+        }
+    }
+
+    /// Whether the surfaces lie on each other at the point `uv` of P, by the definition of a region (decided with the
+    /// user on 2026-11-16): the gap lies within the tolerance there, and the surfaces agree to the second order as far
+    /// as one surface moved by the tolerance agrees with itself, in its normals by τ κ and in its curvatures by τ κ²,
+    /// each times [`pm_numerics::DISPLACEMENT_FACTOR`], with κ the largest principal curvature of both there. Where
+    /// the curvatures differ by more, the surfaces touch, however wide the zone is in which they stay within the
+    /// tolerance; where the normals differ, they cross.
+    ///
+    /// How the two orders are measured depends on κ against the extent `size`:
+    ///
+    /// - **Curved at the scale of the extent.** The largest difference of curvatures that still counts as the same
+    ///   lifts the gap by the tolerance over the distance √(2 τ / (c τ κ²)) = √(2 / c) / κ
+    ///   ([`pm_numerics::second_order_reach`]), for c = 2 the radius of curvature; a larger difference, or normals
+    ///   that differ, lift it out of the band sooner. Where that distance is less than `size`, the surfaces agree
+    ///   where the gap stays within the band along eight rays from the point up to that distance, within `range`
+    ///   ([`Gap::stays_within`]). Decision: the gap over a distance, not its derivatives at the point. A fitted
+    ///   surface lies within the accuracy of its fit of the exact one, but its second derivatives differ from those
+    ///   of the exact one by its error over the square of its spans, 76 times 2 τ κ² for a patch fitted to a cylinder
+    ///   of radius 8; over the distance at which a difference of curvatures counts, that ripple is nothing.
+    /// - **Flat at the scale of the extent.** No such distance fits the extent, and two flat surfaces are told apart
+    ///   by the rules of the tolerance model over it: the angle between the normals (the slope of the gap by arc
+    ///   length) and the largest curvature of the gap (the eigenvalues of its second derivative by arc length on P)
+    ///   part the surfaces by at most the tolerance over `size` ([`pm_numerics::is_same_normal_within`],
+    ///   [`pm_numerics::is_same_curvature_within`]). At the point, so that a patch lying on a plane over a part of
+    ///   its range lies on it there and not beyond.
+    ///
+    /// No region where a surface curves within the least size of a feature ([`pm_numerics::is_regular_within`]).
+    /// Empty where the gap has no second derivatives at the point or P is not regular there.
+    ///
+    /// # Preconditions
+    /// `uv` lies in `range`, the range of P that is compared; `size` ≥ 0, the extent over which directions count,
+    /// e.g. the diagonal of the space of the search region.
+    ///
+    /// # Cost
+    /// A jet of the gap, the second derivative of the distance and the principal curvatures of P; where the surfaces
+    /// are curved at the scale of the extent up to [`REGION_RAYS`] · [`REGION_STEPS`] distances more.
+    pub(crate) fn lies_at(&self, uv: Vec2, foot: Option<Vec2>, range: Box2, size: f64, tol: f64) -> Option<Lies> {
+        let jet = self.jet(uv, foot)?;
+        let d = self.surface.derivatives(uv.x, uv.y, 2);
+        let (_, _, hessian, _) = self.distance(d.at(0, 0), foot)?;
+        let (su, sv) = (d.at(1, 0), d.at(0, 1));
+        // The first fundamental form of P: lengths and curvatures by arc length from derivatives by (u, v).
+        let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = e * g - f * f;
+        if sign(det) != Ordering::Greater {
+            return None;
+        }
+        // The angle between the normals: the length of the gradient of the gap by arc length.
+        let (gu, gv) = (jet.first.x, jet.first.y);
+        let tilt = sqrt(larger_exact(
+            (g * gu * gu - 2.0 * f * gu * gv + e * gv * gv) / det,
+            0.0,
+            "a squared length, not negative but for its rounding",
+        ));
+        // The difference of the curvatures: the larger eigenvalue, by magnitude, of the second derivative of the gap
+        // by arc length, G⁻¹ H.
+        let [guu, guv, gvv] = jet.second;
+        let (m11, m12) = ((g * guu - f * guv) / det, (g * guv - f * gvv) / det);
+        let (m21, m22) = ((e * guv - f * guu) / det, (e * gvv - f * guv) / det);
+        let (half, product) = ((m11 + m22) / 2.0, m11 * m22 - m12 * m21);
+        let root = sqrt(larger_exact(
+            half * half - product,
+            0.0,
+            "a discriminant of a symmetric form, not negative but for its rounding",
+        ));
+        let bend = larger_exact(
+            (half + root).abs(),
+            (half - root).abs(),
+            "the magnitudes of two curvatures, the larger of which bounds both",
+        );
+        // The Newton step of the slope along the direction of that curvature λ, an eigenvector v of G⁻¹ H: by arc
+        // length the gap has the slope ∇g · v / |v| and the curvature λ along it, so the step is −(∇g · v) / (λ |v|²)
+        // times v, with |v|² = vᵀ G v. Of the two forms of the eigenvector the longer; where both vanish every
+        // direction has that curvature, and the step runs along the gradient G⁻¹ ∇g.
+        let lambda = if compare_exact(
+            (half + root).abs(),
+            (half - root).abs(),
+            "the magnitudes of two curvatures, of which the larger is taken",
+        ) == Ordering::Less
+        {
+            half - root
+        } else {
+            half + root
+        };
+        let squared = |v: (f64, f64)| e * v.0 * v.0 + 2.0 * f * v.0 * v.1 + g * v.1 * v.1;
+        let forms = [(m12, lambda - m11), (lambda - m22, m21)];
+        let across = if compare_exact(
+            squared(forms[0]),
+            squared(forms[1]),
+            "the lengths of two forms of one eigenvector, of which the longer is the better conditioned",
+        ) == Ordering::Less
+        {
+            forms[1]
+        } else {
+            forms[0]
+        };
+        let gradient = ((g * gu - f * gv) / det, (e * gv - f * gu) / det);
+        let along = [across, gradient]
+            .into_iter()
+            .find(|&v| sign(squared(v)) == Ordering::Greater);
+        let critical = (sign(bend) == Ordering::Greater).then(|| match along {
+            Some(v) => {
+                let k = -(gu * v.0 + gv * v.1) / (lambda * squared(v));
+                Vec2::new(k * v.0, k * v.1)
+            }
+            // No gradient where every direction has the curvature: the place itself.
+            None => Vec2::new(0.0, 0.0),
+        });
+        // The largest principal curvature of both surfaces: of P by its fundamental forms, of the other one by the
+        // second derivative of its distance, whose eigenvalues are its principal curvatures at the foot (and 0).
+        let own = d.fundamental_forms()?.principal();
+        let own = larger_exact(
+            own.k1.abs(),
+            own.k2.abs(),
+            "the magnitudes of two curvatures, the larger of which bounds both",
+        );
+        let other: f64 = hessian.values.iter().map(|x| x * x).sum();
+        let curvature = larger_exact(
+            own,
+            sqrt(other),
+            "the curvatures of two surfaces, the larger of which bounds both",
+        );
+        let in_band = compare_exact(
+            jet.value.abs(),
+            tol,
+            "a gap against the tolerance, for the definition of a region",
+        ) != Ordering::Greater;
+        // The distance over which the largest difference of curvatures that counts as the same parts the surfaces by
+        // the tolerance.
+        let reach = second_order_reach(DISPLACEMENT_FACTOR * tol * curvature * curvature, tol);
+        let curved = compare_exact(
+            reach,
+            size,
+            "the reach of a difference of curvatures against the extent, which chooses how the orders are measured",
+        ) == Ordering::Less;
+        let same = if curved {
+            in_band && self.stays_within(uv, (su, sv), foot, reach, range, tol)
+        } else {
+            is_same_normal_within(tilt, curvature, size, tol) && is_same_curvature_within(bend, curvature, size, tol)
+        };
+        Some(Lies {
+            in_band,
+            equal: is_regular_within(curvature, tol) && same,
+            slope: jet.first,
+            bend,
+            critical,
+        })
+    }
+
+    /// True if the gap stays within the band of the tolerance `tol` along [`REGION_RAYS`] rays from the point `uv` of
+    /// P up to the distance `reach` in space, at [`REGION_STEPS`] places each: along both parameters and both
+    /// diagonals, both ways, each ray measured by the speed of P at `uv` (`speeds`, S_u and S_v there) and ending where
+    /// it leaves `range`. Beyond the range there is nothing to compare: a range narrower than the reach is asked as
+    /// far as it goes.
+    ///
+    /// # Cost
+    /// Up to [`REGION_RAYS`] · [`REGION_STEPS`] distances, each an evaluation of P.
+    fn stays_within(
+        &self,
+        uv: Vec2,
+        (su, sv): (Vec3, Vec3),
+        foot: Option<Vec2>,
+        reach: f64,
+        range: Box2,
+        tol: f64,
+    ) -> bool {
+        const DIRECTIONS: [(f64, f64); REGION_RAYS] = [
+            (1.0, 0.0),
+            (-1.0, 0.0),
+            (0.0, 1.0),
+            (0.0, -1.0),
+            (1.0, 1.0),
+            (1.0, -1.0),
+            (-1.0, 1.0),
+            (-1.0, -1.0),
+        ];
+        DIRECTIONS.iter().all(|&(du, dv)| {
+            // The step of the parameters that moves the point by the reach along this direction, to the first order.
+            let speed = (su * du + sv * dv).length();
+            if sign(speed) != Ordering::Greater {
+                return true;
+            }
+            let whole = Vec2::new(du, dv) * (reach / speed);
+            let mut near = foot;
+            (1..=REGION_STEPS).all(|k| {
+                let at = uv + whole * (k as f64 / REGION_STEPS as f64);
+                if !range.contains(at) {
+                    return true;
+                }
+                let p = self.surface.eval(at.x, at.y);
+                let Some((distance, _, _, found)) = self.distance(p, near) else {
+                    return false;
+                };
+                near = found;
+                compare_exact(
+                    distance.abs(),
+                    tol,
+                    "a gap against the tolerance, along a ray from a point",
+                ) != Ordering::Greater
+            })
+        })
     }
 
     /// What is proven of the gap over `ribbon`, a ribbon of P; empty where nothing is: the other surface has no signed
@@ -1050,6 +1338,16 @@ impl Proof {
             tilt.minus(bend.scaled(0.5)).hi()
         };
         Range::point(self.middle.lo()).minus(Range::point(below)).lo()
+    }
+
+    /// An upper bound of g over the whole ribbon: [`Proof::least`] of −g, negated.
+    fn most(&self) -> f64 {
+        let mirrored = Proof {
+            middle: Range::new(-self.middle.hi(), -self.middle.lo()),
+            tilt: self.tilt,
+            bend: Range::new(-self.bend.hi(), -self.bend.lo()),
+        };
+        -mirrored.least()
     }
 
     /// A lower bound of the least gap m on every line across the ribbon, g(s, 0) − (∂ₜ g)² / 2Λ, where the ribbon holds
@@ -2617,6 +2915,11 @@ mod tests {
         Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0))
     }
 
+    /// A flat patch over the square at the height `lift`.
+    fn flat_at(lift: f64) -> Surface {
+        graph(move |_, _| lift, vec![-5.0, 0.0, 5.0])
+    }
+
     /// The parts of the band of `surface` against `other` along the crest through `start`, with the number of steps
     /// of the crest.
     fn band(surface: &Surface, other: &Surface, start: Vec2, range: Box2) -> (Vec<CrestPart>, usize) {
@@ -2671,6 +2974,115 @@ mod tests {
             part.max.component(across) - part.min.component(across) < 1.0,
             "{part:?}"
         );
+    }
+
+    /// One certificate over a rectangle against the band: a flat patch half a tolerance over a plane lies within it
+    /// as a whole, two tolerances over it beyond it as a whole (above or below), and a patch tilted through the plane
+    /// is neither, its enclosure holding zero. Where the gap is measured at feet nothing is said.
+    #[test]
+    fn a_certificate_over_a_rectangle_tells_whether_the_gap_lies_within_the_band_or_beyond_it_as_a_whole() {
+        let flat = |lift: f64| graph(move |_, _| lift, vec![-5.0, 0.0, 5.0]);
+        let level = ground(0.0);
+        let piece = Box2::new(Vec2::new(-2.0, -1.0), Vec2::new(3.0, 4.0));
+        let banded = |surface: &Surface| {
+            let plane = level.implicit().expect("a signed distance");
+            Gap::new(surface, Other::Distance(plane), 1.0).banded(piece, TOL)
+        };
+        assert!(matches!(banded(&flat(0.5 * TOL)), Banded::Within));
+        assert!(matches!(banded(&flat(-0.9 * TOL)), Banded::Within));
+        assert!(matches!(banded(&flat(2.0 * TOL)), Banded::Beyond));
+        assert!(matches!(banded(&flat(-2.0 * TOL)), Banded::Beyond));
+        let tilted = graph(|x, _| 1e-3 * x, vec![-5.0, 0.0, 5.0]);
+        let Banded::Open(range) = banded(&tilted) else {
+            panic!("a patch through the plane is neither within nor beyond the band");
+        };
+        assert!(range.lo() < -1e-3 && range.hi() > 2e-3, "{range:?}");
+        // The enclosure holds what the gap takes over the rectangle: from −2 · 10⁻³ to 3 · 10⁻³.
+        assert!(range.lo() <= -2e-3 && range.hi() >= 3e-3, "{range:?}");
+        let other = flat(0.0);
+        let at_feet = Gap::new(&other, Other::Foot(&level, square()), 1.0);
+        assert!(matches!(at_feet.banded(piece, TOL), Banded::Unknown));
+    }
+
+    /// The definition of a region at a point. Flat at the scale of the extent, where the orders are taken at the
+    /// point: a flat patch on a plane lies on it; a trough that touches the plane along a line lies within the band
+    /// there, but its curvature is not that of the plane; a patch tilted through the plane lies within the band at
+    /// the crossing, but its normal is not that of the plane.
+    #[test]
+    fn flat_surfaces_lie_on_each_other_at_a_point_where_gap_normals_and_curvatures_agree() {
+        const SIZE: f64 = 14.0;
+        let level = ground(0.0);
+        let plane = level.implicit().expect("a signed distance");
+        let lies = |surface: &Surface, uv: Vec2| {
+            Gap::new(surface, Other::Distance(plane), 1.0)
+                .lies_at(uv, None, square(), SIZE, TOL)
+                .expect("a regular point")
+        };
+        let on = lies(&flat_at(0.5 * TOL), Vec2::new(1.0, 2.0));
+        assert!(on.in_band && on.equal, "{on:?}");
+        // A trough of radius 25 against an extent of 14: not flat by much, but its reach is beyond the extent.
+        let trough = graph(|x, _| x * x / 50.0, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        let touch = lies(&trough, Vec2::new(0.0, 2.0));
+        assert!(touch.in_band && !touch.equal, "{touch:?}");
+        assert!((touch.bend - 1.0 / 25.0).abs() < 1e-9, "{touch:?}");
+        // On the line the gap has no slope across it, and the step to where it has none is none; a thousandth beside
+        // the line the step leads back to it.
+        let on_line = touch.critical.expect("a gap with a curvature");
+        assert!(on_line.length() < 1e-12, "{touch:?}");
+        let beside = lies(&trough, Vec2::new(1e-3, 2.0));
+        assert!(beside.in_band && !beside.equal, "{beside:?}");
+        let back = beside.critical.expect("a gap with a curvature");
+        assert!((back - Vec2::new(-1e-3, 0.0)).length() < 1e-9, "{beside:?}");
+        // A flat patch on the plane has no curvature of the gap to step by, but for the rounding of its fit.
+        assert!(on.bend < 1e-12, "{on:?}");
+        let tilted = graph(|x, _| 1e-3 * x, vec![-5.0, 0.0, 5.0]);
+        let crossing = lies(&tilted, Vec2::new(0.0, 2.0));
+        assert!(crossing.in_band && !crossing.equal, "{crossing:?}");
+        // Beside the band nothing lies, whatever the orders say.
+        let beside = lies(&flat_at(3.0 * TOL), Vec2::new(1.0, 2.0));
+        assert!(!beside.in_band, "{beside:?}");
+    }
+
+    /// The definition of a region at a point of surfaces curved at the scale of the extent, where the gap is followed
+    /// over the reach of a difference of curvatures: a patch fitted to a cylinder of radius 8 lies on that cylinder,
+    /// though the second derivatives of the fit are not those of the cylinder; and on a cylinder that touches it
+    /// along a line with a radius larger by one and a half tolerances, not by three, the bound of two tolerances
+    /// between them. Over a range narrower than the reach the three are not told apart: there the surfaces stay
+    /// within the tolerance of each other as far as the range goes.
+    #[test]
+    fn curved_surfaces_lie_on_each_other_at_a_point_where_the_gap_stays_within_the_band_over_their_reach() {
+        const SIZE: f64 = 40.0;
+        let radius = 8.0;
+        // The cylinder of radius 8 about the line z = −8 along y, between x = −7.5 and 7.5: 70° to each side.
+        let arc = graph(
+            move |x, _| sqrt(radius * radius - x * x) - radius,
+            vec![-7.5, -5.0, -2.5, 0.0, 2.5, 5.0, 7.5],
+        );
+        let wide = Box2::new(Vec2::new(-7.5, -7.5), Vec2::new(7.5, 7.5));
+        let against = |clearance: f64, range: Box2| {
+            // The cylinder of the larger radius that touches the patch along the line x = 0, z = 0.
+            let larger = roller(radius + clearance, 0.0);
+            let level = larger.implicit().expect("a signed distance");
+            Gap::new(&arc, Other::Distance(level), 1.0)
+                .lies_at(Vec2::new(0.0, 0.5), None, range, SIZE, TOL)
+                .expect("a regular point")
+        };
+        let same = against(0.0, wide);
+        assert!(same.in_band && same.equal, "{same:?}");
+        // The second derivatives of the fit differ from those of the cylinder by far more than a move by the
+        // tolerance would change them (measured: 76 times).
+        assert!(
+            same.bend > 10.0 * DISPLACEMENT_FACTOR * TOL / (radius * radius),
+            "{same:?}"
+        );
+        let near = against(1.5 * TOL, wide);
+        assert!(near.in_band && near.equal, "{near:?}");
+        let apart = against(3.0 * TOL, wide);
+        assert!(apart.in_band && !apart.equal, "{apart:?}");
+        // Over a strip of 15° to each side the gap of three tolerances of clearance rises by a tenth of one.
+        let narrow = Box2::new(Vec2::new(-2.0, -7.5), Vec2::new(2.0, 7.5));
+        let strip = against(3.0 * TOL, narrow);
+        assert!(strip.in_band && strip.equal, "{strip:?}");
     }
 
     #[test]

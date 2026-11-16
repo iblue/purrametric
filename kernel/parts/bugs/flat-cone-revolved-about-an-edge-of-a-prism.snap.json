@@ -83,7 +83,7 @@
         "QuadratureIntervals": 32,
         "RootSteps": 14,
         "SubdivisionPairs": 41,
-        "SurfaceEvaluations": 1757,
+        "SurfaceEvaluations": 1777,
         "SurfaceIntersections": 2
       }
     },
@@ -114,7 +114,7 @@
         "QuadratureIntervals": 103,
         "RootSteps": 89,
         "SubdivisionPairs": 86,
-        "SurfaceEvaluations": 6818,
+        "SurfaceEvaluations": 6860,
         "SurfaceIntersections": 10
       }
     }

@@ -224,6 +224,15 @@ before = 0
 after = 5
 
 [[step]]
+key = "ssi.lying"
+title = "Surfaces on each other"
+text = "A piece of one surface lies within the tolerance of the other over all its area, by one certificate of the gap over the piece, and at its middle and its corners the surfaces agree to the second order: normals and curvatures the same, as far as they part the surfaces by the tolerance over the extent or a move by the tolerance changes them. That is a region of the result, given without its boundary. Start points, candidates and touches in it or at its rim, where the surfaces part or cross within the tolerance, are no branches of their own."
+file = "geometric-algorithms/src/surface_traced.rs"
+anchor = "if let Some(x) = *self.lying.borrow() {"
+before = 1
+after = 13
+
+[[step]]
 key = "ssi.related"
 title = "Relation of the surfaces"
 text = "The surfaces know of each other from their construction: a round touches its support along its contact curve, two rounds touch along the circle they share at a joint. A rule shows the relation is all the region holds, so the search ends here."

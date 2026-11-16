@@ -349,6 +349,130 @@ pub fn second_order_reach(curvature_difference: f64, tol: f64) -> f64 {
     sqrt(2.0 * tol / curvature_difference.abs())
 }
 
+/// How far two surfaces may differ in their normals and in their curvatures and still be one surface moved by at
+/// most the tolerance ([`is_same_normal_within`], [`is_same_curvature_within`]), as a multiple of what such a move
+/// changes of them: 2.
+///
+/// A surface moved by d along its normals keeps them and has the curvatures κ / (1 − d κ) ≈ κ + d κ²; moved by d in
+/// another direction, its gap along the normal is d · cos θ, whose slope is at most d κ and whose curvature about d κ².
+/// Measured over the pairs of the matrix of touches: a bicubic graph against its copy moved by 0.9 tolerances reaches
+/// 1.34 τ κ², every pair that touches along a curve at least 9,700 τ κ². Decided with the user on 2026-11-16; depends
+/// on nothing else.
+pub const DISPLACEMENT_FACTOR: f64 = 2.0;
+
+/// True if a surface with the largest principal curvature `curvature` is regular at the scale of the tolerance `tol`:
+/// its radius of curvature is at least the least size of a feature, [`MIN_FEATURE_FACTOR`] tolerances. Below that (a
+/// fold, the neighbourhood of a pole) a move by the tolerance changes its normals and its curvatures by any amount,
+/// and nothing is the same within what such a move changes.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `curvature` not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{LINEAR_RESOLUTION, is_regular_within};
+///
+/// // A round of radius 1 mm is regular at the linear resolution; a fold of radius 10⁻⁵ mm is not.
+/// assert!(is_regular_within(1.0, LINEAR_RESOLUTION));
+/// assert!(!is_regular_within(1e5, LINEAR_RESOLUTION));
+/// ```
+pub fn is_regular_within(curvature: f64, tol: f64) -> bool {
+    assert!(tol >= 0.0, "a tolerance is not negative, got {tol}");
+    assert!(!curvature.is_nan(), "a curvature is a number");
+    curvature.abs() * (MIN_FEATURE_FACTOR * tol) <= 1.0
+}
+
+/// True if two surfaces whose normals at a point are turned against each other by `angle` (in rad) have the same
+/// normal there within the tolerance `tol`, by either of two rules:
+///
+/// - the rule for directions: the angle parts them by at most the tolerance over the extent `size` that matters,
+///   angle · size ≤ tol, at least the [`ANGULAR_RESOLUTION`];
+/// - what one surface moved by the tolerance turns its own normals: the angle is at most τ κ for the largest principal
+///   curvature `curvature` of both, times [`DISPLACEMENT_FACTOR`].
+///
+/// The first order of two surfaces lying on each other; the second is [`is_same_curvature_within`]. The first rule
+/// alone refuses a curved surface against its copy moved within the tolerance, whose normals differ by up to τ κ
+/// whatever the extent; the second alone refuses two flat surfaces whose normals differ by their rounding.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `size` ≥ 0; `angle` and `curvature` not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{LINEAR_RESOLUTION, is_same_normal_within};
+///
+/// // On a cylinder of radius 10 a move by the resolution turns the normals by up to 10⁻⁶ rad, over any extent.
+/// assert!(is_same_normal_within(1.5e-6, 0.1, 100.0, LINEAR_RESOLUTION));
+/// assert!(!is_same_normal_within(1e-3, 0.1, 100.0, LINEAR_RESOLUTION));
+/// // Two planes at 10⁻⁸ rad part by 10⁻⁶ over an extent of 100, within the resolution; at 10⁻⁶ rad they cross.
+/// assert!(is_same_normal_within(1e-8, 0.0, 100.0, LINEAR_RESOLUTION));
+/// assert!(!is_same_normal_within(1e-6, 0.0, 100.0, LINEAR_RESOLUTION));
+/// ```
+pub fn is_same_normal_within(angle: f64, curvature: f64, size: f64, tol: f64) -> bool {
+    assert!(
+        tol >= 0.0 && size >= 0.0,
+        "a tolerance and an extent are not negative, got {tol} and {size}"
+    );
+    assert!(
+        !angle.is_nan() && !curvature.is_nan(),
+        "an angle and a curvature are numbers"
+    );
+    let angle = angle.abs();
+    angle <= ANGULAR_RESOLUTION || angle * size <= tol || angle <= DISPLACEMENT_FACTOR * tol * curvature.abs()
+}
+
+/// True if two surfaces whose curvatures at a point differ by `curvature_difference` (the largest curvature of their
+/// gap there, in 1/mm) have the same curvatures within the tolerance `tol`, by either of two rules:
+///
+/// - the second order over the extent: the difference parts them by at most the tolerance over the extent `size`
+///   that matters, ½ · |Δκ| · size² ≤ tol (the zone of the difference, [`second_order_reach`], covers the extent);
+/// - what one surface moved by the tolerance changes of its own curvatures: the difference is at most τ κ² for the
+///   largest principal curvature `curvature` of both, times [`DISPLACEMENT_FACTOR`].
+///
+/// The second order of two surfaces lying on each other: where their curvatures differ by more, they touch (along a
+/// curve or in a point) however wide the zone is in which they stay within the tolerance. The first rule alone
+/// refuses a curved surface against its copy moved within the tolerance over a large extent; the second alone
+/// refuses two flat surfaces, which no move changes, by the rounding of their second derivatives.
+///
+/// # Preconditions
+/// `tol` ≥ 0, `size` ≥ 0; `curvature_difference` and `curvature` not NaN.
+///
+/// # Cost
+/// O(1).
+///
+/// # Examples
+/// ```
+/// use pm_numerics::{LINEAR_RESOLUTION, is_same_curvature_within};
+///
+/// // A shaft of radius 20 in a bore, over an extent of 60: the curvatures differ by the clearance over the squared
+/// // radius, so they are the same up to a clearance of two tolerances.
+/// let difference = |clearance: f64| 1.0 / 20.0 - 1.0 / (20.0 + clearance);
+/// assert!(is_same_curvature_within(difference(1.5 * LINEAR_RESOLUTION), 1.0 / 20.0, 60.0, LINEAR_RESOLUTION));
+/// assert!(!is_same_curvature_within(difference(3.0 * LINEAR_RESOLUTION), 1.0 / 20.0, 60.0, LINEAR_RESOLUTION));
+/// // A cylinder of radius 10 lying on a plane differs from it by its own curvature.
+/// assert!(!is_same_curvature_within(0.1, 0.1, 60.0, LINEAR_RESOLUTION));
+/// // Two flat patches differ by the rounding of their second derivatives.
+/// assert!(is_same_curvature_within(1e-16, 0.0, 60.0, LINEAR_RESOLUTION));
+/// ```
+pub fn is_same_curvature_within(curvature_difference: f64, curvature: f64, size: f64, tol: f64) -> bool {
+    assert!(
+        tol >= 0.0 && size >= 0.0,
+        "a tolerance and an extent are not negative, got {tol} and {size}"
+    );
+    assert!(
+        !curvature_difference.is_nan() && !curvature.is_nan(),
+        "curvatures are numbers"
+    );
+    let difference = curvature_difference.abs();
+    difference * size * size / 2.0 <= tol || difference <= DISPLACEMENT_FACTOR * tol * curvature * curvature
+}
+
 /// The angle at which two curves or surfaces that touch part at the edge of the zone of the touch: their curvatures,
 /// differing by `curvature_difference`, turn them by |Δκ| · d = √(2 · |Δκ| · tol) over its width d
 /// ([`second_order_reach`]). At a smaller angle a direction may still lie in the zone. Zero where the curvatures do not
@@ -532,6 +656,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The rules of two surfaces lying on each other at a point, at their bounds: a surface is regular down to a
+    /// radius of curvature of the least size of a feature; the normals and the curvatures are the same where they
+    /// part the surfaces by at most the tolerance over the extent, or differ by at most twice what a move by the
+    /// tolerance changes of them.
+    #[test]
+    fn surfaces_agree_at_a_point_over_an_extent_or_as_far_as_a_move_by_the_tolerance_changes_them() {
+        let tol = LINEAR_RESOLUTION;
+        // Regular: κ · 10 τ ≤ 1.
+        let least = 1.0 / (MIN_FEATURE_FACTOR * tol);
+        assert!(is_regular_within(least, tol) && is_regular_within(-least, tol) && is_regular_within(0.0, tol));
+        assert!(!is_regular_within(1.01 * least, tol));
+        // The normals over a large extent: only the move counts, 2 τ κ.
+        let (kappa, far) = (0.25, 1e4);
+        let turn = DISPLACEMENT_FACTOR * tol * kappa;
+        assert!(is_same_normal_within(turn, kappa, far, tol) && is_same_normal_within(-turn, -kappa, far, tol));
+        assert!(!is_same_normal_within(1.01 * turn, kappa, far, tol));
+        // Flat surfaces: only the extent counts, angle · size ≤ τ, and the angular resolution.
+        let size = 50.0;
+        assert!(is_same_normal_within(tol / size, 0.0, size, tol));
+        assert!(!is_same_normal_within(1.01 * tol / size, 0.0, size, tol));
+        assert!(is_same_normal_within(ANGULAR_RESOLUTION, 0.0, 1e9, tol));
+        // The curvatures over a large extent: only the move counts, 2 τ κ².
+        let change = DISPLACEMENT_FACTOR * tol * kappa * kappa;
+        assert!(is_same_curvature_within(change, kappa, far, tol));
+        assert!(is_same_curvature_within(-change, -kappa, far, tol));
+        assert!(!is_same_curvature_within(1.01 * change, kappa, far, tol));
+        // Flat surfaces: only the extent counts, ½ Δκ size² ≤ τ: the zone of the difference covers the extent.
+        let over = 2.0 * tol / (size * size);
+        assert!(is_same_curvature_within(over, 0.0, size, tol));
+        assert!(!is_same_curvature_within(1.01 * over, 0.0, size, tol));
+        assert!(second_order_reach(over, tol) >= size * (1.0 - 1e-12));
+        // A surface moved along its normals by the tolerance, the case the rule is made for: κ becomes κ / (1 − τ κ).
+        let moved = kappa / (1.0 - tol * kappa);
+        assert!(is_same_curvature_within(moved - kappa, kappa, far, tol));
+        // The measures of the pairs of the matrix of touches: a copy moved by 0.9 tolerances and the least touch.
+        assert!(is_same_curvature_within(1.34 * tol * kappa * kappa, kappa, far, tol));
+        assert!(!is_same_curvature_within(
+            9_700.0 * tol * kappa * kappa,
+            kappa,
+            far,
+            tol
+        ));
     }
 
     #[test]

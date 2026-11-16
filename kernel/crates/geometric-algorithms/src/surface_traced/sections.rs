@@ -219,8 +219,9 @@ enum CellOutcome {
     /// Below the minimum size without being a sweep or a leaf: with the box of S over the cell and the point of P at
     /// its centre with its foot on X.
     Bottom(Box3, GuidePoint),
-    /// To be halved along the axis ([`halving_axis`]).
-    Split(ParameterAxis),
+    /// To be halved along the axis ([`halving_axis`]): with the signed distance of the point of P at its middle from
+    /// X, which the tests measured.
+    Split(ParameterAxis, f64),
 }
 
 impl Search<'_> {
@@ -376,9 +377,25 @@ impl Search<'_> {
                      the decision",
                 ) != Ordering::Greater
             });
-            if due && matches!(outcome, CellOutcome::Split(_)) && cell.is_flat(surface, distance) {
+            if due && matches!(outcome, CellOutcome::Split(..)) && cell.is_flat(surface, distance) {
                 cell.asked = Some(cell.piece.diagonal());
                 if self.seek_crest(side, cell.piece, None) && self.in_crest(side, cell.piece) {
+                    outcome = CellOutcome::Away;
+                }
+            }
+            // A cell no crest explains may lie on the other surface, at the rim of where it does, or apart from it
+            // as a whole, as a piece of the implicit way ([`Search::seek_flat`]). Asked only where X has a signed
+            // distance of its own, which the answer is read from: the distance from a tube says nothing of X over its
+            // range, and costs a projection per cell.
+            if let (CellOutcome::Split(_, at_middle), Distance::Implicit(_)) = (&outcome, distance) {
+                let near_middle = compare_exact(
+                    at_middle.abs(),
+                    super::REGION_ASK * self.tol,
+                    "the distance of the middle of a cell against the tolerance, a choice of when to ask",
+                ) != Ordering::Greater;
+                if (near_middle || cell.is_flat(surface, distance))
+                    && self.seek_flat(side, cell.piece) != super::Flat::Open
+                {
                     outcome = CellOutcome::Away;
                 }
             }
@@ -410,7 +427,7 @@ impl Search<'_> {
                         candidates.push(c);
                     }
                 }
-                CellOutcome::Split(axis) => {
+                CellOutcome::Split(axis, _) => {
                     note(PieceOutcome::Split);
                     if cells + stack.len() + 2 > SUBDIVISION_MAX_PAIRS {
                         self.step_declined(|| "more cells than the limit of the subdivision".to_string());
@@ -485,7 +502,8 @@ impl Search<'_> {
         if !space.expanded(self.tol).intersects(&self.region.space) {
             return CellOutcome::Away;
         }
-        if self.apart(distance, x_side, p, reach).0
+        let (away, at_middle) = self.apart(distance, x_side, p, reach);
+        if away
             || zones.iter().any(|z| z.holds(&space))
             || found.iter().any(|z| z.holds(&space))
             || curves.holds(&[space])
@@ -556,11 +574,12 @@ impl Search<'_> {
                 at_centre.abs() * spread,
                 "the fractions of their bounds that two tests reach, the nearer of which picks the axis; a tie the reach",
             ) == Ordering::Greater;
-        CellOutcome::Split(if sweep_nearer {
+        let axis = if sweep_nearer {
             halving_axis(surface, distance, cell, (spread, room), min_size)
         } else {
             reach_axis(cell)
-        })
+        };
+        CellOutcome::Split(axis, at_middle)
     }
 
     /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its

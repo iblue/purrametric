@@ -28,8 +28,11 @@ axis = [1.0, 0.0, 0.0]
 pieces = 0
 points = 1
 
+# The evaluations rose from 25 to 31 when the pieces about the touch were asked whether they lie on the plane: within
+# the tolerance of it over all their area, with a curvature of their own, the zone of a touch. The budget keeps its
+# room of 10 %.
 [budget]
-surface_evaluations = 25
+surface_evaluations = 34
 subdivision_pairs = 11
 newton_solves = 1
 time_ms = 10.0

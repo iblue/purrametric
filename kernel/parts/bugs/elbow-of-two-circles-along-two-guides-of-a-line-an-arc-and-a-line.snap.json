@@ -78,12 +78,12 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 16502,
+        "CurveEvaluations": 16830,
         "FaceIntersections": 32,
         "Projections": 366,
         "QuadratureIntervals": 56,
         "SubdivisionPairs": 1376,
-        "SurfaceEvaluations": 1996,
+        "SurfaceEvaluations": 2078,
         "SurfaceIntersections": 32
       }
     },

@@ -1,4 +1,7 @@
 ssi.no-closed-form | plane x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
 ssi.region | a = plane, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.4999, y: 0.4999 }, max: Vec2 { x: 0.5001, y: 0.5001 } }
-ssi.classify | λ₁ = 0.00000, λ₂ = 0.00000, λ₁·λ₂ > 0, w₁ = inf, w₂ = inf, gap 7.03e-16: Coincident, both eigenvalues flat across the region at the bottom: the surfaces lie on each other
-ssi.failed | Coincident(Vec3 { x: -0.0019687499999995195, y: -0.0019687499999992975, z: 0.0 })
+ssi.subdivide | level 0: 1 away, 0 split, 0 leaf, 0 suspicious
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.lying | the surfaces lie on each other, Same: a region of the result
+ssi.assemble | 0 branches, points []

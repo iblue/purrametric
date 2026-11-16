@@ -82,12 +82,12 @@
     {
       "feature": "Loft 1",
       "counters": {
-        "CurveEvaluations": 16514,
+        "CurveEvaluations": 16842,
         "FaceIntersections": 32,
         "Projections": 366,
         "QuadratureIntervals": 56,
         "SubdivisionPairs": 1376,
-        "SurfaceEvaluations": 1996,
+        "SurfaceEvaluations": 2078,
         "SurfaceIntersections": 32
       }
     },
@@ -102,7 +102,7 @@
       "counters": {
         "CandidatePairs": 54,
         "Classifications": 225,
-        "CurveEvaluations": 122287,
+        "CurveEvaluations": 123411,
         "CurveSurfaceIntersections": 27,
         "FaceIntersections": 19,
         "Fits": 2,
@@ -116,7 +116,7 @@
         "QuadratureIntervals": 166,
         "RootSteps": 802,
         "SubdivisionPairs": 580,
-        "SurfaceEvaluations": 32027,
+        "SurfaceEvaluations": 32308,
         "SurfaceIntersections": 19
       }
     },

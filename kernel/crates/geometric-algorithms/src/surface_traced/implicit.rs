@@ -292,6 +292,21 @@ impl Search<'_> {
                     continue;
                 }
             }
+            // A piece no crest explains may lie on the other surface, at the rim of where it does, or apart from it as
+            // a whole ([`Search::seek_flat`]).
+            // Asked of a nearly flat piece, and of any piece whose middle lies within a few tolerances of the other
+            // surface: one that lies on it as a whole is found at its size, not piece by piece once its normals are
+            // narrow.
+            let middle = piece.center();
+            let near_middle = compare_exact(
+                distance.signed_distance(surface.eval(middle.x, middle.y)).0.abs(),
+                super::REGION_ASK * self.tol,
+                "the distance of the middle of a piece against the tolerance, a choice of when to ask",
+            ) != Ordering::Greater;
+            if (flat || near_middle) && self.seek_flat(side, piece) != super::Flat::Open {
+                note(PieceOutcome::Away);
+                continue;
+            }
             if below_minimum_size(bounds.size(), min_size) {
                 note(PieceOutcome::Suspicious);
                 // The search for the critical point starts from the centre of the exact box, as in the general way: at

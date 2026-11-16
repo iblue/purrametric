@@ -259,8 +259,9 @@ use pm_geometry::{
 use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
     Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact,
-    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
-    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
+    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within, is_sliver,
+    larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt,
+    touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -272,7 +273,7 @@ use crate::march::{
     Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
 };
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
-use crate::surface_crest::{Crest, CrestPart, Gap, Other};
+use crate::surface_crest::{Banded, Crest, CrestPart, Gap, Lies, Other};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
@@ -1263,7 +1264,50 @@ struct Search<'s> {
     /// The starts of the branches beside the crests where the least gap lies below the band, with where each branch
     /// ends ([`Search::crest_results`]): read when such a start is traced.
     beside_crests: RefCell<Vec<BesideCrest>>,
+    /// A point at which the surfaces lie on each other by the definition of a region ([`Gap::lies_at`]), where the
+    /// search found one ([`Search::seek_flat`]): the result then has a region, with the orientation there.
+    lying: RefCell<Option<Vec3>>,
 }
+
+/// What a piece that comes near the other surface is where no crest explains it ([`Search::seek_flat`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Flat {
+    /// The surfaces lie on each other over it: within the band, the curvatures equal.
+    Lying,
+    /// It lies at the rim of a region: the surfaces do not cross over it, or lie within the band over all of it, and
+    /// where they are within the band a point of a region lies within the reach of the difference of the curvatures.
+    Rim,
+    /// The surfaces are farther apart than the tolerance over it.
+    Apart,
+    /// Nothing of these is found.
+    Open,
+}
+
+/// Within how many tolerances of the other surface the middle of a piece must lie for the piece to be asked whether
+/// it lies on that surface, at the rim of where it does, or apart from it as a whole ([`Search::seek_flat`]): 4.
+/// Within one the piece may lie on it; up to four it may run beside it just beyond the tolerance, which the boxes of
+/// its pieces do not tell before they are of the size of the tolerance. A choice of the search.
+pub(super) const REGION_ASK: f64 = 4.0;
+
+/// At how many places on each side a point of a region is sought from a point of the band beside it
+/// ([`Search::beside_region`]): 16, a sixteenth of the reach apart. A choice of the search.
+const REGION_PROBES: usize = 16;
+
+/// The part of its curvature a gap keeps from a place in the zone of a touch to the line of the touch, one Newton
+/// step across it ([`Lies::critical`]), from which the place counts as lying in that zone
+/// ([`Search::beside_region`]): 3/4. In the
+/// zone of a touch the curvatures of the surfaces differ by as much everywhere, and the gap keeps all of its
+/// curvature. Beside a region the gap leaves it with an order p ≥ 3 (as x^p), since slope and curvature vanish at its
+/// rim; the Newton step towards that rim then divides the distance to it by p − 1 and leaves
+/// ((p − 2) / (p − 1))^(p − 2) of the curvature: a half for p = 3, less for every higher order, towards 1/e. Between
+/// the two; a choice of the search.
+const TOUCH_KEEPS_CURVATURE: f64 = 0.75;
+
+/// How far from a point of the band a point of a region is sought, as a multiple of the width √(2τ/Δκ) of the zone
+/// of the difference Δκ of the curvatures there ([`pm_numerics::second_order_reach`]): twice, since the gap may rise
+/// from −τ to τ on the way, which is √2 of that width, and the rim of the region is where the curvatures stop being
+/// the same, not where the gap starts to rise. A choice of the search.
+const REGION_REACH: f64 = 2.0;
 
 /// A start of a branch beside a crest, on a stretch of it over which the least gap lies below the band: the branch
 /// runs along the crest on its side of it, and ends where the stretch borders a touch along the crest.
@@ -1880,6 +1924,7 @@ impl<'s> Search<'s> {
             uncertain: RefCell::new(Vec::new()),
             crests: RefCell::new(Vec::new()),
             beside_crests: RefCell::new(Vec::new()),
+            lying: RefCell::new(None),
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
         Some(search)
@@ -1912,6 +1957,18 @@ impl<'s> Search<'s> {
         let (explained, mut starts): (Vec<GuidePoint>, Vec<GuidePoint>) =
             starts.into_iter().partition(|p| self.in_crest_at(p));
         candidates.retain(|c| !self.in_crest_at(&c.point));
+        // Where the surfaces lie on each other, or at the rim of where they do, they have nothing else in common: what
+        // the search found there is the region, a crossing within its rim too.
+        starts.retain(|p| !self.at_region(p));
+        candidates.retain(|c| !self.at_region(&c.point));
+        touches.retain(|r| {
+            let t = r.t0 + (r.t1 - r.t0) / 2.0;
+            !self.at_region(&GuidePoint {
+                position: r.curve.eval(t),
+                uv_a: r.pcurve_a.eval(t),
+                uv_b: r.pcurve_b.eval(t),
+            })
+        });
         touches.retain(|r| {
             let t = r.t0 + (r.t1 - r.t0) / 2.0;
             !self.in_crest_at(&GuidePoint {
@@ -1937,6 +1994,20 @@ impl<'s> Search<'s> {
         let mut geometry = self.trace(starts, candidates, touches, hints, &zones, found.searched)?;
         geometry.points.extend(crest_points);
         self.join_at_crests(&mut geometry);
+        // The region, without its boundary, as the closed forms give one.
+        if let Some(x) = *self.lying.borrow() {
+            let orientation = crate::surface_surface::orientation(self.a, self.b, x, &self.region);
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.lying", || {
+                (
+                    format!("the surfaces lie on each other, {orientation:?}: a region of the result"),
+                    vec![pm_trace::Tagged::value(
+                        "region",
+                        pm_numerics::TracedPoints::new(vec![x]),
+                    )],
+                )
+            });
+            geometry.regions.push(crate::CoincidentRegion { orientation });
+        }
         Ok(geometry)
     }
 
@@ -2195,6 +2266,225 @@ impl<'s> Search<'s> {
         });
         self.crests.borrow_mut().push(FoundCrest { side, crest, parts });
         decided
+    }
+
+    /// What the rectangle `piece` of the parameter plane of the surface of `side` is against the other surface, where
+    /// that has a signed distance: lying on it, at the rim of where the surfaces lie on each other, apart from it as
+    /// a whole, or none of these.
+    ///
+    /// One certificate of the gap over the piece ([`Gap::banded`]) says whether it lies within the band of the
+    /// tolerance as a whole, beyond it as a whole, or whether it may cross the other surface (its enclosure holds
+    /// zero: nothing is said, the rims of the piece are searched for the branch). Then the definition of a region is
+    /// asked at the middle and the corners of the piece ([`Gap::lies_at`]):
+    ///
+    /// - **lying**: within the band as a whole, and the surfaces agree at all five places;
+    /// - **rim**: the surfaces do not cross over the piece, at least one of the places lies within the band, and each
+    ///   place within the band either agrees or has a point of a region beside it ([`Search::beside_region`]): the
+    ///   surfaces stay within the tolerance of each other from the region to there;
+    /// - **apart**: beyond the band as a whole.
+    ///
+    /// A piece that lies or lies at a rim with a place where the surfaces agree records the region of the result.
+    ///
+    /// Decision: the band over the piece is certified, the first and the second order are taken at five places.
+    /// Within the band a piece is part of a region or of its rim, which the result does not tell apart (a region
+    /// comes without its boundary), so a place between the five where the curvatures differ changes nothing; and a
+    /// crossing inside a piece that lies within the band as a whole with the same normals at five places would need
+    /// the surfaces to turn against each other and back within the piece. Rejected: enclosures of the slope and of
+    /// the curvature of the gap over the piece against bounds of the curvatures of both surfaces over it, whose cost
+    /// buys no other result.
+    ///
+    /// Decision: a piece without a place within the band among the five is none of these, though the gap may enter
+    /// the band inside it: what lies within the band there is not seen, and may be a touch a crest has yet to
+    /// explain.
+    ///
+    /// # Cost
+    /// A ribbon and its certificate, up to five jets of the gap with the curvatures of both surfaces, and per place
+    /// within the band where the surfaces do not agree what [`Search::beside_region`] asks: one place in the zone of
+    /// a touch, where the piece is done, else its probes.
+    pub(super) fn seek_flat(&self, side: Side, piece: Box2) -> Flat {
+        let Some(level) = self.surface_of(side.other()).implicit() else {
+            return Flat::Open;
+        };
+        let surface = self.surface_of(side);
+        let gap = Gap::new(surface, Other::Distance(level), 1.0);
+        let within = match gap.banded(piece, self.tol) {
+            Banded::Beyond => return Flat::Apart,
+            Banded::Unknown => return Flat::Open,
+            Banded::Within => true,
+            // The surfaces may cross over the piece: its rims are searched for the branch.
+            Banded::Open(range)
+                if sign_of_bound(range.lo()) != Ordering::Greater && sign_of_bound(range.hi()) != Ordering::Less =>
+            {
+                return Flat::Open;
+            }
+            Banded::Open(_) => false,
+        };
+        let places = [
+            piece.center(),
+            piece.min,
+            piece.max,
+            Vec2::new(piece.min.x, piece.max.y),
+            Vec2::new(piece.max.x, piece.min.y),
+        ];
+        let mut all = true;
+        // A place within the band: without one, what of the piece lies within the band is not seen, and nothing is
+        // said of it.
+        let mut seen = false;
+        let mut region = None;
+        for uv in places {
+            let Some(lies) = gap.lies_at(uv, None, self.uv(side), self.region.space.diagonal(), self.tol) else {
+                return Flat::Open;
+            };
+            seen |= lies.in_band;
+            if lies.in_band && lies.equal {
+                region.get_or_insert(uv);
+                continue;
+            }
+            all = false;
+            // A place within the band that neither agrees nor has a region beside it: the piece is none of these,
+            // whatever its other places say.
+            if lies.in_band && !self.beside_region(&gap, side, uv, &lies) {
+                return Flat::Open;
+            }
+        }
+        let flat = if within && all {
+            Flat::Lying
+        } else if seen {
+            Flat::Rim
+        } else {
+            Flat::Open
+        };
+        if let (Some(uv), true) = (region, flat != Flat::Open) {
+            let mut lying = self.lying.borrow_mut();
+            if lying.is_none() {
+                *lying = Some(surface.eval(uv.x, uv.y));
+            }
+        }
+        flat
+    }
+
+    /// True if a point of a region lies beside the point `uv` of the surface of `side`, a point within the band at
+    /// which the surfaces do not agree (`lies`): within [`REGION_REACH`] times the width of the zone of the difference
+    /// of the curvatures there, along the gradient of the gap by arc length or against it, at one of
+    /// [`REGION_PROBES`] places on each side. The surfaces then stay within the tolerance of each other from the
+    /// region to the point: it lies at the rim of the region, where the surfaces part or cross.
+    ///
+    /// A place beyond the range is asked at the nearest place of the range, on its rim: from a point on a rim of the
+    /// range the gradient leads out of it wherever it is not exactly along that rim, as the rounding of a fitted
+    /// surface makes it, and the region beside the point is then found along the rim.
+    ///
+    /// False without asking where the gap is steeper at the point than its curvature turns it within that reach,
+    /// slope > bend · reach: the normals agree at no place within the reach then. Decision: the bound of the reach
+    /// itself, taken to the first order. False too where the gap curves within the least size of a feature
+    /// ([`pm_numerics::is_regular_within`]): no region lies where a surface does, and the reach there is below that
+    /// size; beside the end of a round that runs out in a point every place asked all its probes within less than a
+    /// tenth of a tolerance.
+    ///
+    /// False after one place where the point lies in the zone of a touch: the place where the gap loses its slope
+    /// across the direction of its largest curvature by its second order, one Newton step ([`Lies::critical`]), lies
+    /// within the reach and within the band and keeps [`TOUCH_KEEPS_CURVATURE`] of the curvature of the gap. Decision: a touch and the rim of a region both keep the
+    /// surfaces within the tolerance where their curvatures differ, and what tells them apart is whether that
+    /// difference stays (a touch has a critical line with it) or fades towards the region. Without it every piece
+    /// along a touch asked all its places, each with all its probes: a blend that touches a plane along its rim cost
+    /// 170,000 evaluations of its surface so, against 6,000 for all the rest of that intersection.
+    ///
+    /// # Cost
+    /// One jet of the gap with the curvatures of both surfaces in the zone of a touch, else up to twice
+    /// [`REGION_PROBES`] more.
+    fn beside_region(&self, gap: &Gap<'_>, side: Side, uv: Vec2, lies: &Lies) -> bool {
+        let surface = self.surface_of(side);
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        let (su, sv) = (d.at(1, 0), d.at(0, 1));
+        // The direction of the steepest change of the gap by arc length, in the parameter plane.
+        let (e, f, g) = (su.dot(su), su.dot(sv), sv.dot(sv));
+        let det = e * g - f * f;
+        if sign_of_bound(det) != Ordering::Greater || sign_of_bound(lies.bend) != Ordering::Greater {
+            return false;
+        }
+        // A gap that curves within the least size of a feature: a fold or the neighbourhood of a pole of a surface,
+        // where nothing is a region and the reach is a few tolerances.
+        if !is_regular_within(lies.bend, self.tol) {
+            return false;
+        }
+        let steepest = Vec2::new(
+            (g * lies.slope.x - f * lies.slope.y) / det,
+            (e * lies.slope.y - f * lies.slope.x) / det,
+        );
+        let speed = (su * steepest.x + sv * steepest.y).length();
+        if sign_of_bound(speed) != Ordering::Greater {
+            return false;
+        }
+        let reach = REGION_REACH * second_order_reach(lies.bend, self.tol);
+        // Over the reach the curvature of the gap turns its slope by at most bend · reach. A gap that is steeper at
+        // the point has no place within the reach at which the normals agree: the surfaces cross here, however near
+        // a region is. Nothing is asked then, which is every crossing at an angle that is not flat.
+        let turned = lies.bend * reach;
+        if compare_exact(
+            speed,
+            turned,
+            "the slope of a gap against what its curvature turns it by within a reach, a bound of the search",
+        ) == Ordering::Greater
+        {
+            return false;
+        }
+        let range = self.uv(side);
+        let size = self.region.space.diagonal();
+        // The place at which the gap has no slope across the direction of its largest curvature by its second order,
+        // one Newton step ([`Lies::critical`]). Within the band with nearly the curvature of the gap here, it lies on
+        // the line of a touch, in whose zone this point lies: the curvatures of the surfaces differ along the whole
+        // zone, and no region lies in it.
+        if let Some(step) = lies.critical {
+            let within_reach = compare_exact(
+                (su * step.x + sv * step.y).length(),
+                reach,
+                "a Newton step of the gap against the reach of the search, a bound of the search",
+            ) != Ordering::Greater;
+            let critical = within_reach
+                .then(|| gap.lies_at(range.held(uv + step), None, range, size, self.tol))
+                .flatten();
+            if let Some(there) = critical.filter(|there| there.in_band) {
+                if there.equal {
+                    return true;
+                }
+                let kept = compare_exact(
+                    there.bend,
+                    TOUCH_KEEPS_CURVATURE * lies.bend,
+                    "the curvature of a gap at its critical point against a part of that beside it, a choice of the \
+                     search: the bound is the decision",
+                ) == Ordering::Greater;
+                if kept {
+                    return false;
+                }
+            }
+        }
+        [1.0, -1.0].into_iter().any(|way| {
+            (1..=REGION_PROBES).any(|k| {
+                let at = range.held(uv + steepest * (way * reach * (k as f64 / REGION_PROBES as f64) / speed));
+                gap.lies_at(at, None, range, size, self.tol)
+                    .is_some_and(|there| there.in_band && there.equal)
+            })
+        })
+    }
+
+    /// True if the search found a region and the point `p` lies in it or at its rim ([`Search::beside_region`]): a
+    /// crossing of the surfaces there is the rim of the region, no branch of its own, and a touch along a rim of a
+    /// range there is the region seen along that rim.
+    ///
+    /// # Cost
+    /// Nothing without a region; else a jet of the gap and the probes of [`Search::beside_region`].
+    fn at_region(&self, p: &GuidePoint) -> bool {
+        if self.lying.borrow().is_none() {
+            return false;
+        }
+        [Side::A, Side::B].into_iter().any(|side| {
+            let Some(level) = self.surface_of(side.other()).implicit() else {
+                return false;
+            };
+            let gap = Gap::new(self.surface_of(side), Other::Distance(level), 1.0);
+            let uv = if side == Side::A { p.uv_a } else { p.uv_b };
+            gap.lies_at(uv, None, self.uv(side), self.region.space.diagonal(), self.tol)
+                .is_some_and(|lies| (lies.in_band && lies.equal) || self.beside_region(&gap, side, uv, &lies))
+        })
     }
 
     /// The side in whose parameter plane the general way follows a crest of the gap, the other surface entering by
@@ -10127,6 +10417,139 @@ mod tests {
             (ends[1], ends[0])
         };
         assert!(low.dist(Vec3::new(0.0, -10.0, 0.0)) < 1e-6 && high.dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-6);
+    }
+
+    /// Surfaces that lie on each other give a region and nothing else, by the definition of a region
+    /// ([`Search::seek_flat`]). A patch that is flat for x ≤ 0 and lifts off beyond lies on the plane z = 0 over that
+    /// part: a region, whether the plane lies on the flat part, 0.9 tolerances above it or below it; lifted off the
+    /// plane the patch crosses it at a flat angle within the rim of the region, which is no branch of its own. With
+    /// the plane 1.5 tolerances above the flat part there is no region, and the crossing is a branch. And a patch
+    /// fitted to a cylinder lies on that cylinder, though the fit is not the cylinder: a region, and nothing 1.5
+    /// tolerances off it. The patch is small: over a patch of the size of the radius the certificate that the gap
+    /// stays within the tolerance decides only pieces of hundredths of the radius, and their number is the cost.
+    #[test]
+    fn surfaces_that_lie_on_each_other_give_a_region_and_nothing_else() {
+        let graph = |f: &dyn Fn(f64, f64) -> f64, breaks: Vec<f64>| {
+            let (s, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y))))
+                .expect("a smooth graph");
+            Surface::Nurbs(Arc::new(s))
+        };
+        let breaks = || vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+        let lifting = graph(
+            &|x, _| {
+                let beyond = if x > 0.0 { x } else { 0.0 };
+                0.00125 * beyond * beyond * beyond
+            },
+            breaks(),
+        );
+        let square = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0));
+        let space = Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+        let asked = |a: &Surface, b: &Surface, uv_a: Box2, uv_b: Box2| {
+            let region = SearchRegion { uv_a, uv_b, space };
+            let x = traced(a, b, &region, &Hints::default(), TOL).expect("decided");
+            assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+            (x.regions.len(), x.branches.len(), x.points.len())
+        };
+        for lift in [0.0, 0.9, -0.9] {
+            let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, lift * TOL), Vec3::Z)));
+            assert_eq!(
+                asked(&lifting, &plane, square, square),
+                (1, 0, 0),
+                "the plane {lift} tolerances above the flat part"
+            );
+        }
+        let above = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.5 * TOL), Vec3::Z)));
+        let (regions, branches, _) = asked(&lifting, &above, square, square);
+        assert_eq!(
+            (regions, branches),
+            (0, 1),
+            "the plane beyond the tolerance of the flat part"
+        );
+
+        // The cylinder of radius 8 about the line z = −8 along y, and a patch of 2 by 2 fitted to it about its top.
+        let radius = 8.0;
+        let arc = graph(
+            &|x, _| pm_numerics::sqrt(radius * radius - x * x) - radius,
+            vec![-1.0, 0.0, 1.0],
+        );
+        let patch = Box2::new(Vec2::new(-1.0, -1.0), Vec2::new(1.0, 1.0));
+        let around = Box2::new(Vec2::new(-PI, -10.0), Vec2::new(PI, 10.0));
+        let cylinder = |r: f64| {
+            let frame = Frame::new(Vec3::new(0.0, 0.0, -radius), Vec3::Y, Vec3::Z).expect("not parallel");
+            Surface::Cylinder(Cylinder::new(frame, r))
+        };
+        assert_eq!(
+            asked(&arc, &cylinder(radius), patch, around),
+            (1, 0, 0),
+            "on its cylinder"
+        );
+        assert_eq!(
+            asked(&arc, &cylinder(radius - 1.5 * TOL), patch, around),
+            (0, 0, 0),
+            "beyond the tolerance of the cylinder"
+        );
+    }
+
+    /// What a piece of a patch is against a plane ([`Search::seek_flat`]), and where a region is sought beside a point
+    /// of the band at which the curvatures differ ([`Search::beside_region`]). A patch that is flat for x ≤ 0 and
+    /// lifts off as x³ beyond lies on the plane over its flat part, lies at the rim of that region where it has
+    /// lifted off within the tolerance, and is apart further on. A trough that touches the plane along a line lies
+    /// within the tolerance about that line with a curvature of its own: the zone of a touch, beside which no region
+    /// is sought, on the line or off it. And a patch tilted through the plane crosses it.
+    #[test]
+    fn a_piece_lies_on_a_plane_at_the_rim_of_where_it_does_apart_from_it_or_none_of_these() {
+        let graph = |f: &dyn Fn(f64, f64) -> f64| {
+            let breaks = vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+            let (s, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y))))
+                .expect("a smooth graph");
+            Surface::Nurbs(Arc::new(s))
+        };
+        let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        let square = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0));
+        let region = SearchRegion {
+            uv_a: square,
+            uv_b: square,
+            space: Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0)),
+        };
+        let about = |x: f64, half: f64| Box2::new(Vec2::new(x - half, -half), Vec2::new(x + half, half));
+        // Whether a region is sought and found beside the point (x, 0) of the patch, a point of the band.
+        let beside = |search: &Search<'_>, surface: &Surface, x: f64| {
+            let level = plane.implicit().expect("a signed distance");
+            let gap = Gap::new(surface, Other::Distance(level), 1.0);
+            let lies = gap
+                .lies_at(Vec2::new(x, 0.0), None, square, region.space.diagonal(), TOL)
+                .expect("a regular point");
+            assert!(
+                lies.in_band && !lies.equal,
+                "a point of the band where the surfaces do not agree: {lies:?}"
+            );
+            search.beside_region(&gap, Side::A, Vec2::new(x, 0.0), &lies)
+        };
+
+        let lifting = graph(&|x, _| {
+            let beyond = if x > 0.0 { x } else { 0.0 };
+            0.00125 * beyond * beyond * beyond
+        });
+        let search = Search::new(&lifting, &plane, &region, &Hints::default(), TOL).expect("a search");
+        assert_eq!(search.seek_flat(Side::A, about(-1.0, 0.25)), Flat::Lying);
+        // At x = 0.05 the patch has lifted off by 0.16 tolerances, with a curvature that fades towards the region.
+        assert_eq!(search.seek_flat(Side::A, about(0.05, 0.01)), Flat::Rim);
+        assert!(beside(&search, &lifting, 0.05));
+        // At x = 3.5 it stands 0.05 above the plane.
+        assert_eq!(search.seek_flat(Side::A, about(3.5, 0.25)), Flat::Apart);
+
+        let trough = graph(&|x, _| x * x / 50.0);
+        let search = Search::new(&trough, &plane, &region, &Hints::default(), TOL).expect("a search");
+        // Within 0.002 of the line the trough lies within a tenth of a tolerance of the plane.
+        assert_eq!(search.seek_flat(Side::A, about(0.0, 0.002)), Flat::Open);
+        assert_eq!(search.seek_flat(Side::A, about(0.003, 0.002)), Flat::Open);
+        assert!(!beside(&search, &trough, 0.002), "beside the line of the touch");
+        assert!(!beside(&search, &trough, 0.0), "on it");
+        assert_eq!(search.seek_flat(Side::A, about(3.5, 0.25)), Flat::Apart);
+
+        let tilted = graph(&|x, _| 1e-3 * x);
+        let search = Search::new(&tilted, &plane, &region, &Hints::default(), TOL).expect("a search");
+        assert_eq!(search.seek_flat(Side::A, about(0.0, 0.0005)), Flat::Open, "a crossing");
     }
 
     /// The touch of [`two_patches_that_touch_along_a_line_from_rim_to_rim_of_both_touch_along_it`], along x = 0 from

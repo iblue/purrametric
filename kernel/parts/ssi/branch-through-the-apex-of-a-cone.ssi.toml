@@ -47,9 +47,12 @@ range = [0.0, 2.0]
 curve = { type = "line", origin = [0.0, 0.0, 0.0], direction = [-0.2590347239999257, -0.4034226801113349, 0.8775825618903728] }
 range = [0.0, 2.0]
 
-# The first measurement (release, under load), the class of 5 ms.
+# The first measurement (release, under load), the class of 5 ms. The evaluations rose from 639 to 855 when every
+# piece no test decides was evaluated at its middle, to ask whether it lies within four tolerances of the other surface
+# and may lie on it: one evaluation per such piece, of which this pair has many about the apex. The budget keeps its
+# room of 10 %.
 [budget]
-surface_evaluations = 770
+surface_evaluations = 940
 subdivision_pairs = 400
 newton_solves = 140
 time_ms = 10.0

@@ -127,7 +127,7 @@
         "BandParts": 6,
         "CandidatePairs": 183,
         "Classifications": 180,
-        "CurveEvaluations": 130963,
+        "CurveEvaluations": 131061,
         "CurveSurfaceIntersections": 82,
         "FaceIntersections": 26,
         "Fits": 16,
@@ -141,7 +141,7 @@
         "QuadratureIntervals": 11,
         "RootSteps": 22,
         "SubdivisionPairs": 100,
-        "SurfaceEvaluations": 53720,
+        "SurfaceEvaluations": 53762,
         "SurfaceIntersections": 26
       }
     },
@@ -185,7 +185,7 @@
         "QuadratureIntervals": 852,
         "RootSteps": 456,
         "SubdivisionPairs": 3540,
-        "SurfaceEvaluations": 118621,
+        "SurfaceEvaluations": 119281,
         "SurfaceIntersections": 3
       }
     }

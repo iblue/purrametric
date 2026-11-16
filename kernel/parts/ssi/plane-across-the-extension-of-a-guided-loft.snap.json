@@ -95,7 +95,7 @@
       "feature": "Intersect",
       "counters": {
         "Classifications": 2,
-        "CurveEvaluations": 8507,
+        "CurveEvaluations": 8603,
         "FaceIntersections": 1,
         "IsolationParts": 82,
         "MarchingSteps": 128,
@@ -104,7 +104,7 @@
         "Projections": 139,
         "RootSteps": 33,
         "SubdivisionPairs": 63,
-        "SurfaceEvaluations": 2800,
+        "SurfaceEvaluations": 2832,
         "SurfaceIntersections": 1
       }
     }

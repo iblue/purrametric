@@ -147,44 +147,17 @@ fn shift_name(k: f64) -> String {
 /// The verdict a cell gives today where it differs from the tolerance model, by the name of the cell (pair /
 /// displacement); empty where it gives what the model wants. Each is a defect of the intersection:
 ///
-/// - **A blend against its procedural support** (extrusion, loft, guided loft, sweep) moved off the place the blend
-///   knows, so that no relation of the surfaces holds: undecided (`U`), the subdivision runs along the touch to its
-///   limit; no band on the general way. As the blend knows it, the relation gives the contact curve.
-/// - **A blend against its analytic support displaced near the tolerance** beyond what [`Surface::coincidence`] takes
-///   for the same surface: the touch or the crossings with an undecided region beside them, or only that region: the
-///   implicit way leaves the zone beside a touch undecided.
-/// - **Two rounds at the joint of their chain, one displaced within the tolerance**: undecided along the cross circle
-///   both share within it, on the rim of both regions; exact, the relation of the two rounds gives it.
-/// - **A torus touching a plane at its outer equator, displaced into it** (−0.9): the small loop of the exact crossing
-///   besides the point (its candidate lies off the critical point, outside the zone); at −1.5 a second point
-///   besides the loop.
-/// - **A plane touching a cone along a generator, displaced within the tolerance**: nothing apart, crossings and
-///   undecided regions into it; exact, the closed form through the apex decides.
-/// - **NURBS without a construction** touching a plane along a line, lying on it over a part, and a NURBS against its
-///   refinement moved beyond the tolerance: undecided, failures `Tangential` or `Coincident`, or crossings where the
-///   surfaces lie on each other. Within the tolerance the refinement is the same map, which the definitions tell.
-/// - **A circle swept along its axis against its cylinder**: two tangential branches instead of a region, undecided
-///   displaced; lying on a plane: undecided.
+/// - **A NURBS against its refinement moved beyond the tolerance** (by 1.5 and by 3 tolerances): undecided (`U`)
+///   where the surfaces are apart everywhere. Neither has a signed distance, so the gap is measured at the feet on
+///   the other, and where the feet pass a knot line of the other surface the certificate that the surfaces are apart
+///   loses its order: the subdivision runs to its limit along those lines. Within the tolerance the refinement is
+///   the same map, which the definitions of the two tell without a search.
 fn today(name: &str) -> Option<&'static str> {
     match name {
         "nurbs / its refinement / +1.5" => Some("1U"),
         "nurbs / its refinement / +3" => Some("1U"),
         "nurbs / its refinement / -1.5" => Some("1U"),
         "nurbs / its refinement / -3" => Some("1U"),
-        "nurbs lying on a plane over a part / plane / +0.3" => Some("fails Coincident"),
-        "nurbs lying on a plane over a part / plane / +0.9" => Some("fails Coincident"),
-        "nurbs lying on a plane over a part / plane / -0.3" => Some("1T 1X 2U"),
-        "nurbs lying on a plane over a part / plane / -0.9" => Some("1T 1X"),
-        "nurbs lying on a plane over a part / plane / exact" => Some("fails Tangential"),
-        "twisted sweep of a circle / its cylinder / +0.3" => Some("2T 1U"),
-        "twisted sweep of a circle / its cylinder / +0.9" => Some("2T"),
-        "twisted sweep of a circle / its cylinder / +1.5" => Some("1U"),
-        "twisted sweep of a circle / its cylinder / +3" => Some("1U"),
-        "twisted sweep of a circle / its cylinder / -0.3" => Some("2T 1U"),
-        "twisted sweep of a circle / its cylinder / -0.9" => Some("2T"),
-        "twisted sweep of a circle / its cylinder / -1.5" => Some("1U"),
-        "twisted sweep of a circle / its cylinder / -3" => Some("1U"),
-        "twisted sweep of a circle / its cylinder / exact" => Some("2T"),
         _ => None,
     }
 }

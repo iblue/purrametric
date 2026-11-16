@@ -262,7 +262,7 @@
         "LeafCopies": 24,
         "Projections": 82,
         "SubdivisionPairs": 44,
-        "SurfaceEvaluations": 1920,
+        "SurfaceEvaluations": 1940,
         "SurfaceIntersections": 4
       }
     },
@@ -300,7 +300,7 @@
         "QuadratureIntervals": 2228,
         "RootSteps": 20250,
         "SubdivisionPairs": 600,
-        "SurfaceEvaluations": 85472,
+        "SurfaceEvaluations": 85720,
         "SurfaceIntersections": 200
       }
     },

@@ -102,10 +102,10 @@ stops = [[1.0, "1 branches"]]
 [[case]]
 id = "coincident"
 title = "Surfaces on each other in a small region"
-group = "error"
-why = "Only a region small enough for the subdivision to reach the minimum size gets a candidate. There both eigenvalues of Q are flat across the region."
+group = "ladder"
+why = "A flat patch on a plane, without a definition that tells they are one surface: the piece lies within the tolerance of the plane over all its area, by the signed distance of the plane, and at its middle and its corners the normals and the curvatures of both are the same. That is the definition of a region, so the result is the region and no branch, also in a region this small."
 model = "coincident"
-stops = [[0.002, "Coincident"], [0.001, "Coincident"]]
+stops = [[0.002, "0 branches, 1 regions"], [0.001, "0 branches, 1 regions"]]
 
 [[case]]
 id = "tangential"
@@ -114,6 +114,10 @@ group = "ladder"
 why = "One eigenvalue of Q is flat across the region, and no known curve explains the touch: the crest of the gap is that curve, also in a region this small."
 model = "tangential"
 stops = [[0.01, "1 branches"], [0.006, "1 branches"]]
+
+[[uncovered]]
+error = "Coincident"
+reason = "Surfaces that lie on each other are a region of the result where one side has a signed distance (coincident) or the definitions tell they are one map (identical-patches). Coincident leaves intersect only where neither holds and a candidate at the bottom of the subdivision finds the surfaces flat against each other in every direction, which no model here reaches."
 
 [[uncovered]]
 error = "Tangential"
