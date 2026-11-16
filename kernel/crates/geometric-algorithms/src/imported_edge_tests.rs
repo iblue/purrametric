@@ -1,0 +1,702 @@
+//! The pairs an import asks: two surfaces without faces, over the region about an edge of the file, with the vertices
+//! of the edge as the points the intersection runs through and their distance from the surfaces as the tolerance
+//! (ten times the linear resolution here, the accuracy of the file). Each is a pair of a part of the library of real
+//! parts whose reference could not be read: the edge is a side of a round, a rational surface of degree (3, 2), along
+//! which the round touches the cylinder or torus beside it. In three of the four the round runs out in a pole of its
+//! patch, one of the two vertices.
+//!
+//! What the tolerance model wants of each is one tangential branch between the two vertices. What the search gives
+//! today is less: pieces of crossings within the tolerance of the touch with undecided regions between them, or a
+//! failure. The import takes a branch between the vertices where there is one and keeps the curve of the file where
+//! there is none, so both serve it; an abort does not. The tests hold what must hold either way: the search ends, and
+//! what it gives lies on both surfaces.
+//!
+//! The regions of the fixtures are those the import asked before the box of an edge stayed within the range the
+//! definition of a surface gives ([`crate::GeometricAlgorithmsCurve::uv_box_on`]): about the pole they reach beyond
+//! the knots of the round by its whole width, onto its continuation, and the touch then runs along the last knot line
+//! inside the range.
+
+#![allow(
+    clippy::approx_constant,
+    reason = "the numbers are those of the files, written to fifteen digits: a knot of 3.14159265358979 is that \
+              knot, and the constant of the language would be another surface"
+)]
+
+use std::sync::Arc;
+
+use pm_geometry::{CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Surface, Torus};
+use pm_numerics::{Box2, Box3, Vec2, Vec3};
+
+use crate::{GeometricAlgorithmsSurface, Hints, SearchRegion};
+
+/// A pair as an import asks it: both surfaces, the region, the points through and the tolerance.
+type Pair = (Surface, Surface, SearchRegion, Hints, f64);
+
+/// A pair with the number of its part.
+type NamedPair = (&'static str, fn() -> Pair);
+
+/// The four pairs by the number of their part.
+const PAIRS: [NamedPair; 4] = [
+    ("00018485", pair_00018485),
+    ("00459992", pair_00459992),
+    ("00806958", pair_00806958),
+    ("00851599", pair_00851599),
+];
+
+/// At how many places along a branch it is measured against both surfaces: 9, its ends and seven between.
+const SAMPLES: usize = 9;
+
+/// A torus or cylinder against a round: over this region the search aborted where a branch ended at a junction
+/// beside the zone of touch of its guide.
+fn pair_00018485() -> Pair {
+    let a = Surface::Torus(Torus::new(
+        Frame::new(
+            Vec3::new(-38.1, 0.0, 17.78),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .expect("not parallel"),
+        36.83,
+        5.08,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    1.19262238973405e-17,
+                    1.19262238973405e-17,
+                    1.19262238973405e-17,
+                    1.19262238973405e-17,
+                    0.00555797865448286,
+                    0.0111159573089657,
+                    0.0166739359634485,
+                    0.0222319146179314,
+                    0.0222319146179314,
+                    0.0222319146179314,
+                    0.0222319146179314,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(-16.9653721643839, -30.162499999999998, 12.7),
+            Vec3::new(-16.9653721643839, -31.75, 12.7),
+            Vec3::new(-16.9653721643839, -31.75, 11.1125),
+            Vec3::new(-18.698948120696, -30.3729802533219, 12.7),
+            Vec3::new(-18.5911691753781, -31.749999999991203, 12.5026056112514),
+            Vec3::new(-18.8464299878076, -31.75, 11.112500003751),
+            Vec3::new(-22.160719158825703, -30.7838359432015, 13.081154603636499),
+            Vec3::new(-22.02403759085, -31.750000000005002, 12.5890420505212),
+            Vec3::new(-22.5168991298749, -31.75, 11.6127654155315),
+            Vec3::new(-27.472035757098798, -31.313068188405097, 14.333324965659099),
+            Vec3::new(-27.5056441690999, -31.749999999994802, 13.816903064913099),
+            Vec3::new(-27.8879534344102, -31.75, 13.2562390178967),
+            Vec3::new(-32.7708894504592, -31.666501839649502, 15.9665773408585),
+            Vec3::new(-32.836204024351204, -31.7500000000153, 15.656496984752799),
+            Vec3::new(-33.0370414510791, -31.75, 15.399882759742),
+            Vec3::new(-36.335161856444195, -31.75, 17.1794119403228),
+            Vec3::new(-36.379282808103405, -31.749999999967997, 17.0855700551444),
+            Vec3::new(-36.4234037640478, -31.75, 16.9917281716752),
+            Vec3::new(-38.1, -31.75, 17.78),
+            Vec3::new(-38.1, -31.75, 17.78),
+            Vec3::new(-38.1, -31.75, 17.78),
+        ];
+        let weights = vec![
+            1.0,
+            0.707106781186548,
+            1.0,
+            1.0,
+            0.753983006131274,
+            1.0,
+            1.0,
+            0.836404265494326,
+            1.0,
+            1.0,
+            0.929652520920083,
+            1.0,
+            1.0,
+            0.986970377851517,
+            1.0,
+            1.0,
+            0.999999999999794,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(4.712074019754768, 3.1396241496527852),
+            Vec2::new(5.323894303719943, 4.714357484321694),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(-1.0609015111525165e-5, -1.0000408068551296),
+            Vec2::new(0.0222319146179314, 1.0040728504598742),
+        ),
+        space: Box3::new(
+            Vec3::new(-38.11001, -31.76001, 12.68999),
+            Vec3::new(-16.9553621643839, -30.152489999999997, 17.790010000000002),
+        ),
+    };
+    let hints = Hints {
+        through: vec![
+            Vec3::new(-16.9653721643839, -30.162499999999998, 12.7),
+            Vec3::new(-38.1, -31.75, 17.78),
+        ],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000025680493e-5)
+}
+
+/// A torus or cylinder against a round: over this region the search aborted where a branch ended at a junction
+/// beside the zone of touch of its guide.
+fn pair_00459992() -> Pair {
+    let a = Surface::Cylinder(Cylinder::new(
+        Frame::new(
+            Vec3::new(0.0, 1.46957615897682e-15, 24.0),
+            Vec3::new(0.0, 0.0, -1.0),
+            Vec3::new(-1.0, 0.0, 0.0),
+        )
+        .expect("not parallel"),
+        24.0,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    8.67361737988404e-19,
+                    8.67361737988404e-19,
+                    8.67361737988404e-19,
+                    8.67361737988404e-19,
+                    0.00221922120123036,
+                    0.00443844240246072,
+                    0.00887688480492144,
+                    0.0133153272073822,
+                    0.0155345484086125,
+                    0.0177537696098429,
+                    0.0221922120123036,
+                    0.0266306544147643,
+                    0.031069096817225,
+                    0.0355075392196857,
+                    0.0355075392196857,
+                    0.0355075392196857,
+                    0.0355075392196857,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(9.31034482758621, 22.1205216753909, -5.0),
+            Vec3::new(6.25, 23.4085955307126, -5.0),
+            Vec3::new(6.25, 26.7289636910974, -5.0),
+            Vec3::new(9.31034482665298, 22.1205216757837, -4.248955807282639),
+            Vec3::new(6.24999999908782, 23.4085955309444, -4.489455808818709),
+            Vec3::new(6.25, 26.7289636915677, -4.5827532262677),
+            Vec3::new(9.18855983485889, 22.1724158537429, -2.77795683129109),
+            Vec3::new(6.129796152182959, 23.4394978403441, -3.48450819692106),
+            Vec3::new(6.1682461851543495, 26.791669156608002, -3.76553157293969),
+            Vec3::new(8.46609219378357, 22.4656817791427, 0.079017443076061),
+            Vec3::new(5.43235634934155, 23.6065254875477, -1.58611886149009),
+            Vec3::new(5.68325633395361, 27.1460321497963, -2.17832364273541),
+            Vec3::new(6.75051726299813, 23.0834321913299, 3.1529583167389),
+            Vec3::new(3.84608204921342, 23.9026153427098, 0.227752440115484),
+            Vec3::new(4.53159723667803, 27.892480564524, -0.470578712922876),
+            Vec3::new(4.20774653584414, 23.6786430951667, 5.22677105303924),
+            Vec3::new(2.08535999498936, 24.0082753214435, 1.0012290081273298),
+            Vec3::new(2.8246446652724804, 28.611693739993, 0.681539473910693),
+            Vec3::new(1.84613336011264, 23.9516654603429, 6.10121292279216),
+            Vec3::new(0.850946280973656, 24.0045609198112, 1.22177065032762),
+            Vec3::new(1.23930248711189, 28.941595764581, 1.16734051266231),
+            Vec3::new(-0.5976751747194821, 24.048810335787202, 6.39892084736955),
+            Vec3::new(-0.27579235031441496, 23.9942082182307, 1.27567189362414),
+            Vec3::new(-0.40121713117957597, 29.0589791557429, 1.3327338040941898),
+            Vec3::new(-3.68378157170339, 23.8023405654412, 5.6535259369034705),
+            Vec3::new(-1.6936453485171699, 24.028316411069202, 1.1638982876917),
+            Vec3::new(-2.4729089254259002, 28.7611615165749, 0.918625520501925),
+            Vec3::new(-6.75121361915949, 23.0834628079859, 3.15495727843588),
+            Vec3::new(-3.84609877537593, 23.9041602242349, 0.231326031717842),
+            Vec3::new(-4.5320646981322295, 27.8925175596492, -0.46946817864673396),
+            Vec3::new(-8.80770830328999, 22.3413832205846, -0.538689530381074),
+            Vec3::new(-5.7330990733365095, 23.5484814208484, -1.93046504832543),
+            Vec3::new(-5.9125819625384395, 26.995838058207998, -2.5214941835450397),
+            Vec3::new(-9.31034482656472, 22.1205216758208, -3.49759236141285),
+            Vec3::new(-6.249999998997761, 23.4085955309847, -3.9786945959957403),
+            Vec3::new(-6.25, 26.7289636916134, -4.1653290896738095),
+            Vec3::new(-9.31034482758621, 22.1205216753909, -5.0),
+            Vec3::new(-6.25, 23.4085955307126, -5.0),
+            Vec3::new(-6.25, 26.7289636910973, -5.0),
+        ];
+        let weights = vec![
+            1.0,
+            0.83304592745021,
+            1.0,
+            1.0,
+            0.833045927426654,
+            1.0,
+            1.0,
+            0.829973422480179,
+            1.0,
+            1.0,
+            0.812323305040765,
+            1.0,
+            1.0,
+            0.773284556368771,
+            1.0,
+            1.0,
+            0.731215226568719,
+            1.0,
+            1.0,
+            0.710797429131903,
+            1.0,
+            1.0,
+            0.703357304859469,
+            1.0,
+            1.0,
+            0.722401798806643,
+            1.0,
+            1.0,
+            0.773316531048437,
+            1.0,
+            1.0,
+            0.820133405584817,
+            1.0,
+            1.0,
+            0.833045927424606,
+            1.0,
+            1.0,
+            0.833045927450209,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(1.171993886680399, 17.739989704691773),
+            Vec2::new(1.9695987669093944, 29.01),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(-1.2066727852122172e-5, 0.0),
+            Vec2::new(0.03551960594753802, 0.0024317620391846187),
+        ),
+        space: Box3::new(
+            Vec3::new(-9.32035482758621, 22.1105116753909, -5.010009999999999),
+            Vec3::new(9.32035482758621, 24.010853615054952, 6.261735308613892),
+        ),
+    };
+    let hints = Hints {
+        through: vec![
+            Vec3::new(9.31034482758621, 22.1205216753909, -5.0),
+            Vec3::new(-9.31034482758621, 22.1205216753909, -5.0),
+        ],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000001776358e-5)
+}
+
+/// A torus or cylinder against a round: over this region the search aborted where the end fixed for a zone of
+/// touch did not lie ahead of the guide.
+fn pair_00806958() -> Pair {
+    let a = Surface::Cylinder(Cylinder::new(
+        Frame::new(
+            Vec3::new(-13.0, 14.0, 0.5),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        )
+        .expect("not parallel"),
+        1.0,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    3.14159265358979,
+                    3.14159265358979,
+                    3.14159265358979,
+                    3.14159265358979,
+                    3.53429173528852,
+                    3.92699081698724,
+                    4.71238898038469,
+                    4.71238898038469,
+                    4.71238898038469,
+                    4.71238898038469,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(-11.700000000000001, -14.0, 0.5),
+            Vec3::new(-12.0, -14.0, 0.5),
+            Vec3::new(-12.0, -13.700000000000001, 0.5),
+            Vec3::new(-11.700000000019301, -14.0, 0.630899719718063),
+            Vec3::new(-11.9999999997824, -13.9999999997827, 0.591629656628372),
+            Vec3::new(-12.0, -13.7000000000193, 0.630899719718063),
+            Vec3::new(-11.7677761096091, -14.0521354689368, 0.8924717757610899),
+            Vec3::new(-12.0121958335904, -14.012195833590301, 0.767533293377617),
+            Vec3::new(-12.052135468936799, -13.7677761096091, 0.8924717757610899),
+            Vec3::new(-12.152772313798598, -14.3482863952257, 1.33730914067913),
+            Vec3::new(-12.2207361670973, -14.2207361670973, 1.23787911711373),
+            Vec3::new(-12.3482863952257, -14.152772313798598, 1.33730914067913),
+            Vec3::new(-12.659660762297401, -14.7382005863823, 1.5),
+            Vec3::new(-12.6989306297982, -14.698930629798399, 1.49999999995779),
+            Vec3::new(-12.7382005863823, -14.659660762297401, 1.5),
+            Vec3::new(-13.0, -15.0, 1.5),
+            Vec3::new(-13.0, -15.0, 1.5),
+            Vec3::new(-13.0, -15.0, 1.5),
+        ];
+        let weights = vec![
+            1.0,
+            0.707106781186548,
+            1.0,
+            1.0,
+            0.707106781260106,
+            1.0,
+            1.0,
+            0.746332197603168,
+            1.0,
+            1.0,
+            0.911046408252733,
+            1.0,
+            1.0,
+            0.999999999986774,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(1.5607963267948968, 27.69),
+            Vec2::new(3.151592653589793, 29.01),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(3.1315926555616813, -2.6217916726523072e-11),
+            Vec2::new(4.71238898038469, 2.000000000209951),
+        ),
+        space: Box3::new(
+            Vec3::new(-13.01, -15.01, 0.49),
+            Vec3::new(-11.99, -13.690000000000001, 1.5100000000000002),
+        ),
+    };
+    let hints = Hints {
+        through: vec![Vec3::new(-13.0, -15.0, 1.5), Vec3::new(-12.0, -13.700000000000001, 0.5)],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000001777225e-5)
+}
+
+/// A torus or cylinder against a round: over this region the search aborted where the end fixed for a zone of
+/// touch did not lie ahead of the guide.
+fn pair_00851599() -> Pair {
+    let a = Surface::Torus(Torus::new(
+        Frame::new(
+            Vec3::new(25.9807336657471, -4.0, 15.0666419205577),
+            Vec3::new(0.0, -1.0, 0.0),
+            Vec3::new(0.0, 0.0, -1.0),
+        )
+        .expect("not parallel"),
+        19.0,
+        3.0,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    3.29597460435593e-17,
+                    3.29597460435593e-17,
+                    3.29597460435593e-17,
+                    3.29597460435593e-17,
+                    0.00106728720369005,
+                    0.00213457440738007,
+                    0.0042691488147601,
+                    0.0042691488147601,
+                    0.0042691488147601,
+                    0.0042691488147601,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(36.8005480484484, -5.99676543242945, 0.115153637918732),
+            Vec3::new(36.7577335081915, -6.9701308107067295, 0.139872624261243),
+            Vec3::new(36.269484042370905, -6.99514814864417, -0.703258957818618),
+            Vec3::new(36.4070538818961, -5.97830324298734, 0.34233760090223997),
+            Vec3::new(36.2641831129962, -6.87207074948176, 0.419827247829842),
+            Vec3::new(35.866521697858104, -6.967454915106919, -0.38547007660420496),
+            Vec3::new(35.5958203272475, -5.792515669054421, 0.668057159873834),
+            Vec3::new(35.3627947940358, -6.47051520192501, 0.7358242846225781),
+            Vec3::new(35.070850583092295, -6.68877348056983, 0.118792464147346),
+            Vec3::new(34.0138707634505, -5.1077489786732295, 0.8788706392930821),
+            Vec3::new(33.8615497634931, -5.44080617706061, 0.8525202285891911),
+            Vec3::new(33.6421854275445, -5.66162348181705, 0.645924066650194),
+            Vec3::new(32.9617102352018, -4.43966129295843, 0.6529340239143769),
+            Vec3::new(32.8823956798074, -4.54957663741346, 0.6187106267484049),
+            Vec3::new(32.8030810809726, -4.6594919394370296, 0.584487210811279),
+            Vec3::new(32.3196398620909, -4.0, 0.375887405082528),
+            Vec3::new(32.3196398620909, -4.0, 0.375887405082528),
+            Vec3::new(32.3196398620909, -4.0, 0.375887405082528),
+        ];
+        let weights = vec![
+            1.0,
+            0.716136124726148,
+            1.0,
+            1.0,
+            0.74348434021114,
+            1.0,
+            1.0,
+            0.817558934884634,
+            1.0,
+            1.0,
+            0.954330466132611,
+            1.0,
+            1.0,
+            0.999999999996919,
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(0.40672943951086027, 1.6243439201040724),
+            Vec2::new(0.5787063150943396, 3.1449259869231265),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(-8.431436771258344e-6, -0.0011774946658436036),
+            Vec2::new(0.0042691488147601, 2.0007828826380107),
+        ),
+        space: Box3::new(
+            Vec3::new(32.3096298620909, -7.00515814864417, -0.713268957818611),
+            Vec3::new(36.27949404237091, -3.98999, 0.6330381162640136),
+        ),
+    };
+    let hints = Hints {
+        through: vec![
+            Vec3::new(36.269484042370905, -6.99514814864417, -0.703258957818615),
+            Vec3::new(32.3196398620909, -4.0, 0.375887405082526),
+        ],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000002997603e-5)
+}
+
+/// A cylinder against a round without a pole, over the region the import asks with the box of the edge kept within
+/// the knots of the round: the touch runs along the side v = 0 of the round, a rim of the range.
+fn pair_00822892() -> Pair {
+    let a = Surface::Cylinder(Cylinder::new(
+        Frame::new(
+            Vec3::new(0.0, 0.0, -43.963222414255206),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        )
+        .expect("not parallel"),
+        12.5,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    0.0438358825856935,
+                    0.0438358825856935,
+                    0.0438358825856935,
+                    0.0438358825856935,
+                    0.0469360169228295,
+                    0.0500361512599655,
+                    0.0531362855971015,
+                    0.0562364199342376,
+                    0.0593365542713736,
+                    0.0624366886085096,
+                    0.0655368229456456,
+                    0.0686369572827816,
+                    0.0686369572827816,
+                    0.0686369572827816,
+                    0.0686369572827816,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(6.676248285814831, -10.5677674475811, -2.48086778181548),
+            Vec3::new(5.0530879701294, -11.593208377176701, -1.74143645864531),
+            Vec3::new(4.67337380007038, -13.5458535222458, -1.21614484564796),
+            Vec3::new(6.45118693263772, -10.709951260841999, -3.44857964758156),
+            Vec3::new(4.91571837378815, -11.631809358024201, -2.52081494535623),
+            Vec3::new(4.51583085258387, -13.486196847956599, -1.85720977240459),
+            Vec3::new(5.799366815845939, -11.105032993475099, -5.25333090870565),
+            Vec3::new(4.41809306386663, -11.809170638443, -3.93591350939701),
+            Vec3::new(4.05955677121399, -13.5313581744201, -2.967191277067),
+            Vec3::new(4.21675654990079, -11.820387017903, -7.2556954637054),
+            Vec3::new(3.1381323622461497, -12.1787792428394, -5.38732696678179),
+            Vec3::new(2.95172958489797, -13.8914769271889, -4.08692550709397),
+            Vec3::new(2.21289128326517, -12.3666606471041, -8.45039102511712),
+            Vec3::new(1.60611932305029, -12.440926515184, -6.18860279106733),
+            Vec3::new(1.54902389829415, -14.2304422620262, -4.720243371803781),
+            Vec3::new(-0.008503414160190102, -12.5671588110337, -8.84563178669529),
+            Vec3::new(-0.00612924215667091, -12.529908951328101, -6.44106171758654),
+            Vec3::new(-0.00595238991365547, -14.3623623807923, -4.9248025787338),
+            Vec3::new(-2.22090974393472, -12.3646923307678, -8.446278636619391),
+            Vec3::new(-1.61213905534712, -12.4400249450003, -6.18590171302162),
+            Vec3::new(-1.55463682075674, -14.2291914755011, -4.7180780572722),
+            Vec3::new(-4.22061696995703, -11.8188790087846, -7.25216394165478),
+            Vec3::new(-3.14128705726621, -12.177972975201099, -5.3848451751661495),
+            Vec3::new(-2.9544318789586397, -13.890567793049, -4.08505432400001),
+            Vec3::new(-5.79973899038188, -11.1046485701451, -5.25033596137916),
+            Vec3::new(-4.4182727159782695, -11.809074365572501, -3.93348706443147),
+            Vec3::new(-4.05981729331003, -13.5316004450625, -2.96519446740625),
+            Vec3::new(-6.4500678058664, -10.710663708894101, -3.45365148134559),
+            Vec3::new(-4.9150635102162195, -11.6319844506412, -2.5248916139335904),
+            Vec3::new(-4.51504746401433, -13.4858447227298, -1.8605924823103699),
+            Vec3::new(-6.67642965010692, -10.5676528674618, -2.4800878531006396),
+            Vec3::new(-5.05319907710876, -11.593177159605599, -1.74080593811829),
+            Vec3::new(-4.67350075507484, -13.5459016184384, -1.21562816932604),
+        ];
+        let weights = vec![
+            1.0,
+            0.924770095866934,
+            1.0,
+            1.0,
+            0.928265141460734,
+            1.0,
+            1.0,
+            0.928999105211984,
+            1.0,
+            1.0,
+            0.91855360102847,
+            1.0,
+            1.0,
+            0.907510126080456,
+            1.0,
+            1.0,
+            0.90303565071868,
+            1.0,
+            1.0,
+            0.907551730502869,
+            1.0,
+            1.0,
+            0.91858214803264,
+            1.0,
+            1.0,
+            0.928986157375539,
+            1.0,
+            1.0,
+            0.928284938086134,
+            1.0,
+            1.0,
+            0.924767278437449,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(4.151233686188305, 35.24001847674491),
+            Vec2::new(5.273544274581477, 41.355188425522506),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(0.04396883478662349, -0.0002762933484315839),
+            Vec2::new(0.06850398787514228, 0.0029619831447423887),
+        ),
+        space: Box3::new(
+            Vec3::new(-6.6535998651435095, -12.510167842554965, -8.723572170562344),
+            Vec3::new(6.65359986514775, -10.578319127095801, -2.6080239887327),
+        ),
+    };
+    let hints = Hints {
+        through: vec![
+            Vec3::new(6.64358986514775, -10.5883291270958, -2.6180339887326998),
+            Vec3::new(-6.64358986514351, -10.5883291270985, -2.6180339887501),
+        ],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.9105929911949087e-5)
+}
+
+/// The pair over the region the import asks: on the round, the range of its knots, beyond which it has no points of
+/// its own.
+fn within_the_knots((a, b, region, hints, tol): Pair) -> Pair {
+    let Surface::Nurbs(round) = &b else {
+        panic!("the second surface of every pair is its round");
+    };
+    let region = SearchRegion {
+        uv_b: region.uv_b.intersection(&round.knot_range()),
+        ..region
+    };
+    (a, b, region, hints, tol)
+}
+
+/// Asks the pair and checks what must hold of any answer: every branch lies on both surfaces within the tolerance
+/// and its own deviation at [`SAMPLES`] places, and every point given by a hint lies at that hint.
+fn asked((a, b, region, hints, tol): Pair, name: &str) {
+    let Ok(x) = a.intersect(&b, &region, &hints, tol) else {
+        // A failure the caller meets by keeping the curve it has.
+        return;
+    };
+    for branch in &x.branches {
+        for k in 0..SAMPLES {
+            let t = branch.t0 + (branch.t1 - branch.t0) * (k as f64 / (SAMPLES - 1) as f64);
+            let p = branch.curve.eval(t);
+            let off = [(&a, region.uv_a), (&b, region.uv_b)].map(|(s, range)| s.project(p, range).1);
+            let bound = tol + branch.deviation;
+            assert!(
+                off[0] <= bound && off[1] <= bound,
+                "{name}: a branch {off:?} off the surfaces at t = {t}"
+            );
+        }
+    }
+    for point in &x.points {
+        if let Some(hint) = point.hint {
+            let off = point.position.dist(hints.through[hint]);
+            assert!(off <= tol, "{name}: the point of hint {hint} lies {off} off it");
+        }
+    }
+}
+
+#[test]
+fn the_touch_of_a_round_along_its_side_is_answered_over_the_range_of_its_knots() {
+    for (name, pair) in PAIRS {
+        asked(within_the_knots(pair()), name);
+    }
+}
+
+#[test]
+#[ignore = "open: the search aborts where the touch runs along a knot line inside the range, in the zones of touch \
+            of a crossing; the import no longer asks over such a range"]
+fn the_touch_of_a_round_along_its_side_is_answered_over_its_continuation_too() {
+    for (name, pair) in PAIRS {
+        asked(pair(), name);
+    }
+}
+
+/// The pair of a part that was read until the box of its edge stayed within the knots of its round: the touch then
+/// runs along a rim of the range, the surfaces weave through each other within the tolerance along it, and a branch
+/// traced towards a crossing stopped at the zone of another touch on its way. It ends there; before, its end was
+/// moved to the point fixed for it wherever it stopped, which aborted.
+#[test]
+fn a_branch_that_stops_before_the_crossing_it_was_traced_towards_ends_where_it_stopped() {
+    asked(pair_00822892(), "00822892");
+}

@@ -1957,7 +1957,9 @@ pub struct TouchZone {
     /// of the node before it; the nodes from which it does not lie ahead within [`MARCH_MAX_ANGLE`] give way to it, so
     /// that the guide runs into it along its tangent. The guide ends there also where tracing passes it instead of
     /// running into it: a step comes within the length of the zone of it, the point ahead of its first node and no
-    /// longer ahead of its second. Empty: the guide ends where tracing ran into the singular point.
+    /// longer ahead of its second. A guide that stops at a singular place elsewhere, beyond the zone of this end or
+    /// with it behind, ends where it stopped: it did not run into the point fixed for it. Empty: the guide ends where
+    /// tracing ran into the singular point.
     pub end: Option<GuidePoint>,
 }
 
@@ -2274,6 +2276,29 @@ impl TracedBranch {
         })
     }
 
+    /// True if the guide, stopped at a singular place with the nodes `nodes` of its last chunk, ran into the end fixed
+    /// for `zone`: its last node lies in the zone of that end ([`TouchZone::holds`]), and the end lies ahead of the
+    /// first node of the chunk or on it. False for a zone without a fixed end.
+    ///
+    /// Decision: asked where tracing stops, not assumed. The creator fixes the end where it decided, with the
+    /// tolerance and the second order of both surfaces at a point, that branches cross; the guide from its seed
+    /// follows the surfaces themselves. Where they touch along a curve within the tolerance and weave through each
+    /// other on the way (the side of a round read from a file, lying within the accuracy of that file on the cylinder
+    /// beside it), the guide meets the zone of another touch before the point fixed for it, or runs past that point
+    /// farther off than its zone: it stops at a singular place that is not its end. Moved to the fixed end from
+    /// there, the branch would bridge a stretch it never followed; it ends where it stopped, and its creator finds
+    /// that it does not end at the point it fixed. Before, the end was taken from the zone wherever tracing stopped,
+    /// and a part of the library of real parts aborted on the precondition of [`TracedBranch::end_at`].
+    fn ran_into(&self, nodes: &[GuideNode], zone: &TouchZone, sign: f64) -> bool {
+        let Some(end) = zone.end else {
+            return false;
+        };
+        let (first, last) = (nodes[0], nodes[nodes.len() - 1]);
+        zone.holds(last.position.dist(end.position))
+            && (first.position.coincides(end.position, LINEAR_RESOLUTION)
+                || lies_ahead(first.position, end.position, first.direction() * sign))
+    }
+
     /// True if `node` lies in the zone of the end fixed for `direction` ([`TouchZone::holds`]), where the nodes may yet
     /// give way to that end ([`TracedBranch::end_at`]).
     ///
@@ -2338,7 +2363,7 @@ impl TracedBranch {
                 }
                 Step::Singular(next) => {
                     nodes.extend(next);
-                    if let Some(zone) = self.zones[direction.index()].filter(|z| z.end.is_some()) {
+                    if let Some(zone) = self.zones[direction.index()].filter(|z| self.ran_into(&nodes, z, sign)) {
                         self.end_at(&mut nodes, zone, sign);
                     }
                     limit = Some(DomainLimit::Singular);
@@ -4220,6 +4245,40 @@ mod tests {
             end: Some(behind),
         };
         branch.end_at(&mut vec![seed], zone, Direction::Ahead.sign());
+    }
+
+    /// A guide that stopped at a singular place ran into the end fixed for its zone where that end lies ahead of the
+    /// first node of its last chunk, or on it, and its last node lies in the zone of that end; not where the end lies
+    /// behind, where the guide stopped farther from it than its zone is long, or where no end is fixed.
+    #[test]
+    fn a_guide_ran_into_its_fixed_end_only_where_the_end_lies_ahead_and_within_its_zone() {
+        let branch = line_of_a_plane_and_a_cylinder();
+        let seed = branch.seed;
+        let sign = Direction::Ahead.sign();
+        let at = |s: f64| GuidePoint {
+            position: seed.position + seed.direction() * s,
+            ..seed.point()
+        };
+        let zone = |length: f64, end: Option<GuidePoint>| TouchZone { length, end };
+        let nodes = [seed];
+        assert!(
+            branch.ran_into(&nodes, &zone(1.0, Some(at(0.5))), sign),
+            "half a unit ahead in a zone of one"
+        );
+        assert!(
+            branch.ran_into(&nodes, &zone(1.0, Some(seed.point())), sign),
+            "on the node"
+        );
+        assert!(!branch.ran_into(&nodes, &zone(1.0, Some(at(-0.5))), sign), "behind");
+        assert!(
+            !branch.ran_into(&nodes, &zone(0.25, Some(at(0.5))), sign),
+            "ahead, beyond the zone"
+        );
+        assert!(!branch.ran_into(&nodes, &zone(1.0, None), sign), "no end fixed");
+        // Against the direction of tracing the same holds mirrored.
+        let back = Direction::Behind.sign();
+        assert!(branch.ran_into(&nodes, &zone(1.0, Some(at(-0.5))), back));
+        assert!(!branch.ran_into(&nodes, &zone(1.0, Some(at(0.5))), back));
     }
 
     /// The loop where a cylinder of radius 50 about z meets one of radius 36 about x, 24.61 off the first axis in y, as

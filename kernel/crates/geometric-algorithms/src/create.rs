@@ -1444,13 +1444,13 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
     let uv = match (surface, near) {
         // Newton has no direction along a pole to go by: no search for a foot starts there.
         (Surface::Nurbs(_), Some(near)) if surface.is_pole(near, LINEAR_RESOLUTION) => {
-            surface_distance::project(surface, p, defined_range(surface)).0
+            surface_distance::project(surface, p, range_to_invert(surface)).0
         }
         (
             Surface::Nurbs(_) | Surface::Loft(_) | Surface::GuidedLoft(_) | Surface::Blend(_) | Surface::Extrusion(_),
             None,
         ) => {
-            let start = surface_distance::project(surface, p, defined_range(surface)).0;
+            let start = surface_distance::project(surface, p, range_to_invert(surface)).0;
             if surface.is_pole(start, LINEAR_RESOLUTION) {
                 start
             } else {
@@ -1468,7 +1468,7 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
                 // direction continues: a point beside the ruled side of a surface and near its end in the other
                 // direction would otherwise jump to the defined range, and the fit never close that jump.
                 Err(_) => {
-                    let defined = defined_range(surface);
+                    let defined = range_to_invert(surface);
                     let (reach_u, reach_v) = (defined.max.x - defined.min.x, defined.max.y - defined.min.y);
                     let wider = Box2::new(
                         Vec2::new(defined.min.x - reach_u, defined.min.y - reach_v),
@@ -1602,10 +1602,10 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
 /// their projections ([`surface_distance::project`]) are those of the probes. Rejected: a curve in the parameter plane
 /// from the projections alone, without Newton between them, which follows a foot held on a rim of the range.
 ///
-/// # Preconditions
-/// The surface is a NURBS, a loft, a blend or an extrusion surface; every other surface inverts without a range.
-fn defined_range(surface: &Surface) -> Box2 {
-    match surface {
+/// Empty for a surface with an inverse in closed form (a plane, a cylinder, a cone, a sphere, a torus, a sweep), whose
+/// definition gives no range.
+fn defined_range(surface: &Surface) -> Option<Box2> {
+    Some(match surface {
         Surface::Nurbs(n) => n.knot_range(),
         Surface::Loft(l) => l.defined_range(),
         Surface::GuidedLoft(l) => l.defined_range(),
@@ -1629,10 +1629,13 @@ fn defined_range(surface: &Surface) -> Box2 {
         | Surface::Cone(_)
         | Surface::Sphere(_)
         | Surface::Torus(_)
-        | Surface::Sweep(_) => {
-            panic!("only surfaces without an inverse in closed form are inverted over a range, got {surface}")
-        }
-    }
+        | Surface::Sweep(_) => return None,
+    })
+}
+
+/// [`defined_range`] of a surface that is inverted from a foot, which has one.
+fn range_to_invert(surface: &Surface) -> Box2 {
+    defined_range(surface).expect("only surfaces without an inverse in closed form are inverted over a range")
 }
 
 /// The largest distance of the curve at the parameters `ts` (ascending, within [t0, t1]) from the whole `surface`,
@@ -1703,7 +1706,12 @@ pub(crate) fn uv_box_on(
     let table = unrolled(curve, surface, t0, t1)?;
     let grow = surface.parameter_reach(table.iter().map(|&(_, uv)| uv), reach);
     let uv = Box2::from_points(table.iter().map(|&(_, uv)| uv).chain(tops_between_samples(&table)));
-    Ok(Box2::new(uv.min - grow, uv.max + grow))
+    let grown = Box2::new(uv.min - grow, uv.max + grow);
+    // The points of the surface near the curve: where its definition gives a range, it has none of its own beyond.
+    Ok(match defined_range(surface) {
+        Some(defined) => grown.intersection(&defined).union(&uv),
+        None => grown,
+    })
 }
 
 /// The extrema of each coordinate of the unrolled curve between the samples of `table`: of the parabola through each
@@ -2874,8 +2882,34 @@ mod tests {
             .uv_box_on(&patch, 0.0, a.length(), 0.5)
             .expect("a line along the patch");
         assert!(near.is_finite(), "{near:?}");
-        // The range of a search over that box reaches the far side of the patch.
-        assert!(near.min.y < 0.0 && near.max.y >= 1.0, "{near:?}");
+        // The range of a search over that box reaches the far side of the patch, and ends there: about the pole the
+        // box grows by the width of the patch, but only within its knots, beyond which the patch has no points. The
+        // line itself is in the box as its inverse gives it, to the accuracy of a foot.
+        const FOOT: f64 = 1e-9;
+        assert!(near.min.y.abs() < FOOT && (near.max.y - 1.0).abs() < FOOT, "{near:?}");
+        assert!(near.min.x.abs() < FOOT && (near.max.x - 1.0).abs() < FOOT, "{near:?}");
+        // Without a reach the box is that of the line, which runs along the side v = 0.
+        let plain = side
+            .uv_box_on(&patch, 0.0, a.length(), 0.0)
+            .expect("a line along the patch");
+        assert!(plain.min.y.abs() < FOOT && plain.max.y.abs() < FOOT, "{plain:?}");
+    }
+
+    #[test]
+    fn the_box_of_a_curve_on_an_analytic_surface_grows_wherever_the_surface_goes() {
+        // A plane has no range of its own: the box of a line on it grows by the reach to every side.
+        let plane = Surface::Plane(Plane::new(frame()));
+        let f = frame();
+        let line = Curve::Line(Line::new(f.origin(), f.x()));
+        let near = line.uv_box_on(&plane, 0.0, 2.0, 0.5).expect("a line on the plane");
+        assert!(
+            (near.min.x + 0.5).abs() < 1e-12 && (near.max.x - 2.5).abs() < 1e-12,
+            "{near:?}"
+        );
+        assert!(
+            (near.min.y + 0.5).abs() < 1e-12 && (near.max.y - 0.5).abs() < 1e-12,
+            "{near:?}"
+        );
     }
 
     #[test]

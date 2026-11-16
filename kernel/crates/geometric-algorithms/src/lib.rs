@@ -39,6 +39,8 @@ mod curve_distance;
 mod curve_surface;
 mod flatten;
 #[cfg(test)]
+mod imported_edge_tests;
+#[cfg(test)]
 mod lying_tests;
 mod march;
 mod patch_tree;
@@ -338,6 +340,13 @@ pub trait GeometricAlgorithmsCurve {
     /// it. Not a bound: the top of a parabola is an estimate, and the length of a step may be smaller elsewhere; at a
     /// pole (a step of length zero) the box grows by the width of the surface in that direction, and is unbounded in a
     /// periodic one.
+    ///
+    /// The box grows only within the range the definition of the surface gives (the knots of a NURBS surface, the
+    /// sections of a loft, the data of a blend surface, the profile of an extrusion): beyond it the surface has no
+    /// points of its own, only its continuation, and the curve itself stays in the box wherever it runs. Decision:
+    /// about the edge of a round that runs out in a pole of its patch, along the last knot line, the box grew by the
+    /// width of the patch to both sides of that line, and a search over it met the touch of the two surfaces along a
+    /// line across which the patch ends, inside its range instead of on its rim.
     ///
     /// # Preconditions
     /// As for [`Self::pcurve_on`]; `reach` ≥ 0.
