@@ -1901,11 +1901,13 @@ impl<'s> Search<'s> {
         }
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
-        let (mut starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
         // In the part of a ribbon a crest explains, the surfaces meet only as the band of the crest says: what the
         // search found there besides is the same touch seen again, and goes; the crest gives its touches, its points
-        // and the starts of the branches beside it.
-        starts.retain(|p| !self.in_crest_at(p));
+        // and the starts of the branches beside it. Of the starts that go, those on a rim of a range tell the crest
+        // where a branch beside it leaves the region.
+        let (explained, mut starts): (Vec<GuidePoint>, Vec<GuidePoint>) =
+            starts.into_iter().partition(|p| self.in_crest_at(p));
         candidates.retain(|c| !self.in_crest_at(&c.point));
         touches.retain(|r| {
             let t = r.t0 + (r.t1 - r.t0) / 2.0;
@@ -1915,7 +1917,7 @@ impl<'s> Search<'s> {
                 uv_b: r.pcurve_b.eval(t),
             })
         });
-        let crest_points = self.crest_results(hints, &mut touches, &mut starts, &mut candidates);
+        let crest_points = self.crest_results(hints, &explained, &mut touches, &mut starts, &mut candidates)?;
         // The balls the subdivision found are zones and candidates as those about the points of the hints.
         let mut zones = zones;
         for (point, ball) in found.balls.drain(..) {
@@ -2240,6 +2242,26 @@ impl<'s> Search<'s> {
     /// into a junction with its four half branches ([`Search::crossing`]), and the points where the surfaces touch in
     /// a point are returned.
     ///
+    /// A branch beside a crest lies in the region only where its points lie in the ranges of both surfaces, and the
+    /// band of the crest knows nothing of the range of the other surface. Over a stretch below the band the branch of
+    /// a side is cut at the places where it crosses a rim of a range: those among `explained`, the start points the
+    /// search found in the parts the crests explain, and those of the rims through the part the crest explains over
+    /// the stretch ([`Search::rim_crossings_beside`]), which no way searches, since the pieces a crest explains fall
+    /// away before their rims are. Between two such places next to each other, and between one and an end of the
+    /// stretch, the branch lies in the region as a whole or not at all. Each of these pieces has its start at its
+    /// middle, where that lies in the ranges ([`Search::within_ranges`]). Without such a place the branch of the side
+    /// has the one start at the middle of the stretch, or none.
+    ///
+    /// Decision: the crest stays the one that starts the branches beside it, with the rims as the cuts. Rejected:
+    /// keeping the start points on the rims and tracing from them, which gives the branch no end where a touch along
+    /// the crest begins, and two branches where a start lies within the band of a shallow crossing but not within
+    /// the tolerance of the branch traced from the crest (see [`Search::trace`]). A loop of a sphere through a blend,
+    /// of which the range of the sphere held a piece 0.03 long beside its rim, had its starts at the middle of the
+    /// stretch beyond that range, their feet pulled onto its rim, and the piece was lost.
+    ///
+    /// # Errors
+    /// Those of [`Search::rim_crossings_beside`].
+    ///
     /// A touch along a crest whose curve on the other surface cannot be fitted is an undecided region over the box of
     /// the crest there.
     ///
@@ -2257,10 +2279,11 @@ impl<'s> Search<'s> {
     fn crest_results(
         &self,
         hints: &Hints,
+        explained: &[GuidePoint],
         touches: &mut Vec<Raw>,
         starts: &mut Vec<GuidePoint>,
         candidates: &mut Vec<Candidate>,
-    ) -> Vec<IntersectionPoint> {
+    ) -> Result<Vec<IntersectionPoint>, IntersectionError> {
         let mut points = Vec::new();
         let crests = self.crests.borrow();
         for (number, found) in crests.iter().enumerate() {
@@ -2402,26 +2425,143 @@ impl<'s> Search<'s> {
                 }
                 let stops = [stop(a), stop(b)];
                 let along = found.crest.across().other();
-                for uv in found.crest.crossings(middle) {
-                    let start = guide(uv);
-                    let d = surface.derivatives(uv.x, uv.y, 1);
-                    self.beside_crests.borrow_mut().push(BesideCrest {
-                        start,
-                        crest: number,
-                        stretch: (a, b),
-                        above: found.crest.locate(uv).is_some_and(|(_, above)| above),
-                        traced: false,
-                        along: match along {
-                            ParameterAxis::U => d.at(1, 0),
-                            ParameterAxis::V => d.at(0, 1),
-                        },
-                        stops,
-                    });
-                    starts.push(start);
+                let period = found.crest.periods()[along.index()];
+                let on_rims: Vec<GuidePoint> = explained
+                    .iter()
+                    .copied()
+                    .filter(|p| {
+                        self.at_rim(Side::A, Box2::new(p.uv_a, p.uv_a))
+                            || self.at_rim(Side::B, Box2::new(p.uv_b, p.uv_b))
+                    })
+                    .chain(self.rim_crossings_beside(found, (a, b))?)
+                    .collect();
+                for above in [false, true] {
+                    // Where the branch of this side crosses a rim of a range, along the crest.
+                    let mut cuts: Vec<f64> = on_rims
+                        .iter()
+                        .filter_map(|p| found.crest.locate(if found.side == Side::A { p.uv_a } else { p.uv_b }))
+                        .filter(|&(s, side)| side == above && crest_holds(period, s, (a, b)))
+                        .map(|(s, _)| s)
+                        .collect();
+                    cuts.sort_by(|x, y| compare_exact(*x, *y, "parameters along a crest, in their order"));
+                    let ends: Vec<f64> = [a].into_iter().chain(cuts).chain([b]).collect();
+                    for piece in ends.windows(2).filter(|piece| !same_parameter(piece[0], piece[1])) {
+                        let at = piece[0] + (piece[1] - piece[0]) / 2.0;
+                        let on_side = found
+                            .crest
+                            .crossings(at)
+                            .into_iter()
+                            .find(|&uv| found.crest.locate(uv).is_some_and(|(_, side)| side == above));
+                        let Some(uv) = on_side else {
+                            continue;
+                        };
+                        let start = guide(uv);
+                        // A piece beyond the range of a surface is none of the region.
+                        if !self.within_ranges(&start) {
+                            continue;
+                        }
+                        let d = surface.derivatives(uv.x, uv.y, 1);
+                        self.beside_crests.borrow_mut().push(BesideCrest {
+                            start,
+                            crest: number,
+                            stretch: (a, b),
+                            above,
+                            traced: false,
+                            along: match along {
+                                ParameterAxis::U => d.at(1, 0),
+                                ParameterAxis::V => d.at(0, 1),
+                            },
+                            stops,
+                        });
+                        starts.push(start);
+                    }
                 }
             }
         }
-        points
+        Ok(points)
+    }
+
+    /// The points where the rims of the ranges of both surfaces cross the other surface in the part of its ribbon
+    /// that the crest `found` explains over the stretch `stretch` along it: each parameter line at a bound of the
+    /// range of the other surface ([`Search::range_rims`]) against the surface of the crest over the rectangle that
+    /// holds that part ([`Crest::explained_over`]), and each bound of the range of the surface of the crest that runs
+    /// along the crest through that rectangle, over the stretch, against the other surface over its range.
+    ///
+    /// The pieces a crest explains fall away from the subdivision before their rims are searched, so the bounds of
+    /// the ranges are searched here where a crest has branches beside it. The touches along those lines are left to
+    /// the band of the crest.
+    ///
+    /// # Errors
+    /// Those of [`Search::curve_starts`].
+    ///
+    /// # Cost
+    /// One intersection of a parameter line with a surface per bound of the range of the other surface, at most four,
+    /// each over a rectangle of the size of the stretch; rarely one more per bound of the own range along the crest.
+    fn rim_crossings_beside(
+        &self,
+        found: &FoundCrest<'_>,
+        (a, b): (f64, f64),
+    ) -> Result<Vec<GuidePoint>, IntersectionError> {
+        let (side, other) = (found.side, found.side.other());
+        let (own, opposite) = (self.uv(side), self.uv(other));
+        let part = found.crest.explained_over(a, b);
+        let mut crossings = Vec::new();
+        // The band of the crest says where the surfaces touch: a touch along a rim found here is not asked.
+        let mut touches = Vec::new();
+        let against = part.intersection(&own);
+        if !against.is_empty() {
+            for line in self.range_rims(other) {
+                let axis = line.axis.index();
+                let rim = Rim {
+                    line,
+                    t0: opposite.min.component(axis),
+                    t1: opposite.max.component(axis),
+                    other: against,
+                };
+                self.line_starts(line, &[rim], against, &mut crossings, &mut touches)?;
+            }
+        }
+        let (along, across) = (found.crest.across().other(), found.crest.across().index());
+        let (t0, t1) = (
+            larger_exact(
+                a,
+                own.min.component(along.index()),
+                "the start of a stretch of a crest and of the range it lies in, the later of which starts the rim",
+            ),
+            smaller_exact(
+                b,
+                own.max.component(along.index()),
+                "the end of a stretch of a crest and of the range it lies in, the earlier of which ends the rim",
+            ),
+        );
+        if compare_exact(t0, t1, "the ends of the piece of a rim along a crest, in their order") != Ordering::Less {
+            return Ok(crossings);
+        }
+        for line in self.range_rims(side).filter(|line| {
+            line.axis == along
+                && compare_exact(
+                    line.at,
+                    part.min.component(across),
+                    "a bound of a range against the lower side of what a crest explains",
+                ) != Ordering::Less
+                && compare_exact(
+                    line.at,
+                    part.max.component(across),
+                    "a bound of a range against the upper side of what a crest explains",
+                ) != Ordering::Greater
+        }) {
+            let Some(curve) = self.pair.surface(side).parameter_line(line.axis, line.at) else {
+                continue;
+            };
+            let rim = Rim {
+                line,
+                t0,
+                t1,
+                other: opposite,
+            };
+            self.curve_starts(&curve, rim, None, &[rim], &mut crossings, &mut touches)?;
+        }
+        Ok(crossings)
     }
 
     /// Traces from every start point (and every point of the hints `through`) that lies on no branch yet, then

@@ -1849,6 +1849,21 @@ impl<'s> Crest<'s> {
         hull
     }
 
+    /// The rectangle of the parameter plane of P that holds the part of the ribbon the crest explains over the stretch
+    /// [a, b] along it ([`Crest::explains`]), at the turn of a periodic direction at which the crest was followed:
+    /// along the stretch, across from the least place of the crest less its reach below to the largest plus its reach
+    /// above. The hull of that part, not the part: a rectangle in it need not be explained.
+    ///
+    /// # Preconditions
+    /// a ≤ b, both in the range of the crest.
+    ///
+    /// # Cost
+    /// The cubic through the nodes at the nodes of the stretch, at least three evaluations.
+    pub(crate) fn explained_over(&self, a: f64, b: f64) -> Box2 {
+        let (least, largest) = self.places(a, b);
+        Box2::from_points([self.uv(a, least - self.reach[0]), self.uv(b, largest + self.reach[1])])
+    }
+
     /// True if the rectangle `piece` of the parameter plane of P lies in the part that the band of the crest explains:
     /// along within the range the crest was followed over, and beyond its ends by less than the least size of a
     /// feature; across within the reach of that part from the crest, the part of the ribbon every certificate covers
@@ -2609,6 +2624,53 @@ mod tests {
         let (gap, across) = Gap::across(surface, Other::Distance(level), start, None).expect("convex across");
         let crest = Crest::follow(gap, across, start, range, [None; 2], ANYWHERE, TOL).expect("a crest");
         (crest.band().expect("decided"), crest.nodes.len())
+    }
+
+    /// The rectangle of what a crest explains over a stretch runs along that stretch and holds every point the crest
+    /// explains there: the points of the crest itself, and none far across.
+    #[test]
+    fn the_rectangle_of_what_a_crest_explains_over_a_stretch_holds_the_points_it_explains_there() {
+        // A trough whose crest runs askew to the parameter lines: along x = 0.1 · y.
+        let surface = graph(
+            |x, y| (x - 0.1 * y) * (x - 0.1 * y) / 50.0,
+            vec![-5.0, -2.5, 0.0, 2.5, 5.0],
+        );
+        let plane = ground(0.0);
+        let level = plane.implicit().expect("a signed distance");
+        let start = Vec2::new(0.07, 0.7);
+        let (gap, across) = Gap::across(&surface, Other::Distance(level), start, None).expect("convex across");
+        let crest = Crest::follow(gap, across, start, square(), [None; 2], ANYWHERE, TOL).expect("a crest");
+        crest.band().expect("decided");
+        let (a, b) = (-1.0, 2.0);
+        let part = crest.explained_over(a, b);
+        let along = across.other().index();
+        assert_eq!((part.min.component(along), part.max.component(along)), (a, b));
+        let mut explained = 0;
+        for i in 0..=30 {
+            for j in -40..=40 {
+                let uv = Vec2::ZERO
+                    .with_component(along, a + (b - a) * f64::from(i) / 30.0)
+                    .with_component(across.index(), f64::from(j) * 0.01);
+                if crest.explains_point(uv) {
+                    explained += 1;
+                    assert!(part.contains(uv), "{uv:?} is explained, outside {part:?}");
+                }
+            }
+        }
+        assert!(
+            explained > 30,
+            "the crest explains points along the stretch, got {explained}"
+        );
+        // The crest lies in the rectangle, and the rectangle about the crest: its places run from −0.1 to 0.2.
+        let across = across.index();
+        assert!(
+            part.min.component(across) < -0.1 && part.max.component(across) > 0.2,
+            "{part:?}"
+        );
+        assert!(
+            part.max.component(across) - part.min.component(across) < 1.0,
+            "{part:?}"
+        );
     }
 
     #[test]

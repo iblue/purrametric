@@ -1,0 +1,70 @@
+description = """
+A sphere that passes through a blend band in a small closed loop, 0.36 long, with the face of the sphere the upper
+half of its range in u: the face holds a piece of the loop 0.035 long that reaches 0.0026 in from its rim, 1 open
+piece with both ends on that rim. The gap of the two has a crest through the loop, which explains the part about it
+and starts the branches beside itself. Pair 6953 of the robust run with the seed 1, the upper half of its check of
+divisibility: the crest took its starts at the middle of the stretch below the band, beyond the range of the sphere,
+and no way searched the rim of that range in the part the crest explains; the piece was lost.
+"""
+through = []
+touching = []
+known = []
+
+[a]
+facing = "inward"
+polygon = [[2.370468435232487, -0.47468476674707816], [2.9614258413786585, -0.47468476674707816], [2.9614258413786585, 0.6803485006977306], [2.370468435232487, 0.6803485006977306]]
+holes = []
+
+[a.surface]
+type = "sphere"
+origin = [0.9964961758503792, -1.7358804888592132, 0.817933228252157]
+axis = [0.27434789356932254, -0.11021222877413205, -0.9552939327362622]
+x = [-0.37724912319983595, -0.9261106100613424, -0.0014956526212039634]
+radius = 1.2350555367808331
+
+[b]
+facing = "inward"
+polygon = [[0.0, -0.8298141815151328], [4.221763264657837, -0.8298141815151328], [4.221763264657837, 0.8298141815151328], [0.0, 0.8298141815151328]]
+holes = []
+
+[b.surface]
+type = "blend"
+radius = 0.9709898464788644
+range = [0.0, 4.221763264657837]
+
+[b.surface.left]
+side = "negative"
+
+[b.surface.left.surface]
+type = "plane"
+origin = [0.521745250484685, -1.2483287384450246, 0.1610153377592517]
+axis = [-0.08035874984160507, -0.795198856203618, -0.6010002083330356]
+x = [0.9129021339484953, 0.1833629125212537, -0.36467483618150404]
+
+[b.surface.right]
+side = "negative"
+
+[b.surface.right.surface]
+type = "plane"
+origin = [0.521745250484685, -1.2483287384450246, 0.1610153377592517]
+axis = [0.40574126956919526, -0.5051340435777554, 0.7617175461988283]
+x = [0.9129021339484953, 0.1833629125212537, -0.36467483618150404]
+
+[b.surface.edge]
+type = "line"
+origin = [-1.4052830961810676, -1.6353861425364733, 0.930800751227346]
+direction = [0.9129021339484953, 0.1833629125212537, -0.36467483618150404]
+
+[expect]
+pieces = 1
+closed = 0
+points = 2
+uncertain = 0
+
+# Measured (release): 2.4 ms; 40 pairs, 94 Newton solves (the rim of the range in the part the crest explains among them).
+[budget]
+surface_evaluations = 700
+subdivision_pairs = 44
+newton_solves = 105
+marching_steps = 18
+time_ms = 10.0
