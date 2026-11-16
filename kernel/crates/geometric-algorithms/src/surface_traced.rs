@@ -189,18 +189,26 @@
 //!   subdivided side that is nearly flat (its normals turn by at most [`TANGENCY_CANDIDATE_ANGLE`]) and that no test
 //!   decides asks for a crest of the gap through itself ([`Search::seek_crest`], the module [`crate::surface_crest`]):
 //!   the curve on which the distance from the other surface is extremal across, followed over the range of the side,
-//!   across a seam where the range is a whole period. The band of the least gap along it, in one dimension, decides
+//!   across a seam where the range is a whole period. On the general way a pair of nearly flat pieces whose normal
+//!   cones overlap asks the same: the crest lies in the parameter plane of one surface ([`Search::crest_side`]), and
+//!   the gap is measured at the feet on the other, the first sought from the piece of that surface in the pair. The band of the least gap along it, in one dimension, decides
 //!   the ribbon about it by enclosures: a stretch within the tolerance is a branch `Tangential` along the crest, a
 //!   minimum within it a point `Touching`, a maximum within it a candidate of a crossing, resolved as in step 5, and
 //!   where the least gap lies below the band the surfaces cross on both sides of the crest, from where two starts
-//!   are traced as any. The part of the ribbon that the certificates cover holds nothing else: the subdivision drops
-//!   the pieces in it, and the starts, candidates and touches along rims found in it are the same touch seen again.
+//!   are traced as any. The part of the ribbon that the certificates cover, and the strips beside it over which the
+//!   gap is proven above the band or rising, hold nothing else: the subdivision drops the pieces in it, and the
+//!   starts, candidates and touches along rims found in it are the same touch seen again. A pair of the general way
+//!   is dropped where its piece of the other surface lies under that part, about the feet of the crest
+//!   ([`Search::in_crest_of_pair`]): the gap at the feet says nothing of another part of that surface that may come
+//!   near the ribbon too.
 //!   A stretch between two borders of the band that holds a point of the hints `touching` is that point. Without the
 //!   crest the subdivision halved along a touch that no hint gave down to the zone of the touch, √(2 · tol / λ) for
 //!   a curvature λ of the gap, and ended at [`SUBDIVISION_MAX_PAIRS`] with an undecided region or failed as
-//!   `Tangential`: a round against its cylinder moved by 0.9 tolerances, 28,000 pieces and 300 ms; now 1,600 and
-//!   25 ms, the band itself 2 ms. Not yet on the general way, where neither side has a signed distance, and not for a
-//!   crest that runs along a rim of the range.
+//!   `Tangential`: a round against its cylinder moved by 0.9 tolerances, 28,000 pieces and 300 ms; now 46 and
+//!   18 ms. A round against a loft, a sweep or an extrusion it lies on, moved by up to three tolerances, was
+//!   undecided after the limit of the pairs; it is decided in 60 to 150 ms, of which the crest takes 10 to 30 and the
+//!   pairs beside it the rest. Not yet for a crest that runs along a rim of a range, or whose feet run along a rim of
+//!   the other surface.
 //! - **Singularities are declared, not searched.** Every surface names the parameter lines along which it is not
 //!   regular or not smooth ([`SurfaceEval::singularities`]); the search takes them from there and from nowhere else:
 //!   - A line of a jump (a joint across which a derivative up to the third may jump: a knot of a NURBS, a join of the
@@ -2006,6 +2014,17 @@ impl<'s> Search<'s> {
     /// A jet of the gap where it is not convex there; otherwise the following of the crest and its band.
     pub(super) fn seek_crest(&self, side: Side, piece: Box2, beside: Option<Box2>) -> bool {
         let at = piece.center();
+        // A crest found before runs through the piece or beside it: the search from here would follow it again. Asked
+        // before anything is evaluated: beside a touch every piece that is not yet explained asks, once per size, and
+        // where the gap is measured at feet each jet of it is a search of one.
+        if self
+            .crests
+            .borrow()
+            .iter()
+            .any(|c| c.side == side && c.crest.runs_by(piece))
+        {
+            return false;
+        }
         // Without a signed distance the gap is measured to the part of the other surface about the feet: only a pair
         // says which part that is, and only a pair is then dropped ([`Search::in_crest_of_pair`]).
         let other = match (self.surface_of(side.other()).implicit(), beside) {
@@ -9481,6 +9500,130 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_touch_of_two_patches_without_a_signed_distance_is_found_over_the_range_and_over_its_halves() {
+        // A bilinear patch in the plane z = 0 and the cubic patch z = x² (x − 5) / 250 over [−10, 10] × [−10, 8]: they
+        // touch along the line x = 0 and cross along x = 5. Neither has a signed distance, so the crest of the gap
+        // lies on one and the gap is measured at the feet on the other; over each half of the range of the first,
+        // where the crest ends at the feet on the rim of that half, the same.
+        let knots = |degree: usize| {
+            let mut k = vec![0.0; degree + 1];
+            k.extend(vec![1.0; degree + 1]);
+            Arc::new(KnotVector::new(degree, k, false).expect("valid knots"))
+        };
+        let flat = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(
+                knots(1),
+                knots(1),
+                vec![
+                    Vec3::new(-12.0, -12.0, 0.0),
+                    Vec3::new(-12.0, 12.0, 0.0),
+                    Vec3::new(12.0, -12.0, 0.0),
+                    Vec3::new(12.0, 12.0, 0.0),
+                ],
+                Vec::new(),
+            )
+            .expect("regular"),
+        ));
+        // The Bézier points of x² (x − 5) / 250 over [−10, 10].
+        let rows = [
+            (-10.0, -6.0),
+            (-10.0 / 3.0, 14.0 / 3.0),
+            (10.0 / 3.0, -10.0 / 3.0),
+            (10.0, 2.0),
+        ];
+        let mut points = Vec::new();
+        for (x, z) in rows {
+            for y in [-10.0, 8.0] {
+                points.push(Vec3::new(x, y, z));
+            }
+        }
+        let cubic = Surface::Nurbs(Arc::new(
+            NurbsSurface::new(knots(3), knots(1), points, Vec::new()).expect("regular"),
+        ));
+        // The range of the flat patch along y: all of it, and its halves at y = 0.
+        for (name, v0, v1, (y0, y1)) in [
+            ("whole", 0.05, 0.95, (-10.0, 8.0)),
+            ("lower", 0.05, 0.5, (-10.0, 0.0)),
+            ("upper", 0.5, 0.95, (0.0, 8.0)),
+        ] {
+            let region = SearchRegion {
+                uv_a: Box2::new(Vec2::new(0.1, v0), Vec2::new(0.9, v1)),
+                uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
+                space: Box3::new(Vec3::new(-20.0, -20.0, -20.0), Vec3::new(20.0, 20.0, 20.0)),
+            };
+            let x = traced(&flat, &cubic, &region, &Hints::default(), TOL).expect("decided");
+            assert!(x.uncertain.is_empty(), "{name}: {:?}", x.uncertain);
+            let [touch] = x
+                .branches
+                .iter()
+                .filter(|b| b.contact == Contact::Tangential)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("{name}: one touch along the line x = 0");
+            };
+            let [cut] = x
+                .branches
+                .iter()
+                .filter(|b| b.contact == Contact::Transversal)
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("{name}: one crossing along the line x = 5");
+            };
+            for (branch, at) in [(touch, 0.0), (cut, 5.0)] {
+                let ends = [branch.curve.eval(branch.t0), branch.curve.eval(branch.t1)];
+                let (low, high) = if ends[0].y < ends[1].y {
+                    (ends[0], ends[1])
+                } else {
+                    (ends[1], ends[0])
+                };
+                assert!(low.dist(Vec3::new(at, y0, 0.0)) < 1e-6, "{name}: from {low:?}");
+                assert!(high.dist(Vec3::new(at, y1, 0.0)) < 1e-6, "{name}: to {high:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn two_patches_that_touch_along_a_line_from_rim_to_rim_of_both_touch_along_it() {
+        // z = 4 x² / 100 and z = −x² / 100 over the same square: they touch along x = 0, which runs from rim to rim of
+        // both ranges, so the feet of the crest end where the range of the other patch ends, to the rounding of a
+        // foot. The pieces at those ends lie within the least size of a feature of the end of the crest: they are
+        // explained with it, and no pair at the bottom of the subdivision is left to fail as a touch nobody gave.
+        let patch = |k: f64| {
+            let knots_u = Arc::new(KnotVector::new(2, vec![0., 0., 0., 1., 1., 1.], false).expect("clamped"));
+            let knots_v = Arc::new(KnotVector::new(1, vec![0., 0., 1., 1.], false).expect("clamped"));
+            let mut points = Vec::new();
+            for (x, z) in [(-10.0, k), (0.0, -k), (10.0, k)] {
+                for y in [-10.0, 10.0] {
+                    points.push(Vec3::new(x, y, z));
+                }
+            }
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(knots_u, knots_v, points, vec![1.0; 6]).expect("a valid patch"),
+            ))
+        };
+        let (a, b) = (patch(4.0), patch(-1.0));
+        let unit = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        let region = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space: Box3::new(Vec3::new(-60.0, -60.0, -60.0), Vec3::new(60.0, 60.0, 60.0)),
+        };
+        let x = traced(&a, &b, &region, &Hints::default(), TOL).expect("decided");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        let [touch] = &x.branches[..] else {
+            panic!("one touch along the line, got {} branches", x.branches.len());
+        };
+        assert_eq!(touch.contact, Contact::Tangential);
+        let ends = [touch.curve.eval(touch.t0), touch.curve.eval(touch.t1)];
+        let (low, high) = if ends[0].y < ends[1].y {
+            (ends[0], ends[1])
+        } else {
+            (ends[1], ends[0])
+        };
+        assert!(low.dist(Vec3::new(0.0, -10.0, 0.0)) < 1e-6 && high.dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-6);
     }
 
     #[test]

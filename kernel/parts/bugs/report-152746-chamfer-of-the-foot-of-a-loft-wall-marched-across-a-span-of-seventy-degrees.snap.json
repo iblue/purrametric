@@ -160,7 +160,7 @@
         "NotConverged": 288,
         "Projections": 45529,
         "QuadratureIntervals": 791,
-        "RootSteps": 227379,
+        "RootSteps": 227427,
         "SubdivisionPairs": 3726,
         "SurfaceEvaluations": 242982,
         "SurfaceIntersections": 38
@@ -237,7 +237,7 @@
         "NotConverged": 128,
         "Projections": 4036,
         "QuadratureIntervals": 4309,
-        "RootSteps": 68045,
+        "RootSteps": 68455,
         "SubdivisionPairs": 1987,
         "SurfaceEvaluations": 207538,
         "SurfaceIntersections": 89
@@ -257,7 +257,7 @@
         "NotConverged": 28,
         "Projections": 1948,
         "QuadratureIntervals": 4629,
-        "RootSteps": 29040,
+        "RootSteps": 29221,
         "SubdivisionPairs": 744,
         "SurfaceEvaluations": 117956,
         "SurfaceIntersections": 20
@@ -277,7 +277,7 @@
         "NotConverged": 312,
         "Projections": 2485,
         "QuadratureIntervals": 12169,
-        "RootSteps": 31512,
+        "RootSteps": 31562,
         "SubdivisionPairs": 972,
         "SurfaceEvaluations": 242200,
         "SurfaceIntersections": 20

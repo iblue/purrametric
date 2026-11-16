@@ -1,0 +1,16 @@
+ssi.no-closed-form | nurbs surface degree (2, 1) with 3 × 2 points, rational x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
+ssi.region | a = nurbs surface degree (2, 1) with 3 × 2 points, rational, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.0, y: 1.0 } }
+ssi.crest | a crest over [0, 1] across U: [Along { s0: 0.0, s1: 1.0, gap: Range { lo: -2.134238603724594e-10, hi: 2.134238599791673e-10 } }]
+ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 1: 0 away, 4 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 2: 0 away, 16 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 3: 40 away, 24 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 4: 56 away, 40 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 5: 104 away, 56 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 6: 136 away, 88 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 7: 232 away, 120 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 8: 480 away, 0 split, 0 leaf, 0 suspicious
+ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
+ssi.clean | 0 start points, 0 after merging those within the tolerance
+ssi.singular | 0 candidates, classified as []
+ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]

@@ -1,6 +1,6 @@
 ssi.no-closed-form | plane x torus R=20 r=6: no closed form applies to this position
 ssi.region | a = plane, b = torus R=20 r=6, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 6.283185307179586, y: 6.283185307179586 } }
-ssi.crest | a crest over [-0.782330201821677, 0.7884661249732196] across V: [Touch { s: 0.0, zone: (-0.0013187617507389108, 0.0013187621476313997), gap: Range { lo: -9.999998223643162e-9, hi: 1.0000001776356841e-8 } }]
+ssi.crest | a crest over [-0.782330201821677, 0.7884661249732196] across V: [Touch { s: 0.0, zone: (-0.0013187629127942191, 0.0013187621476313997), gap: Range { lo: -9.999998223643162e-9, hi: 1.0000001776356841e-8 } }]
 ssi.subdivide | level 0: 0 away, 1 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 1: 0 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 2: 2 away, 2 split, 0 leaf, 0 suspicious
@@ -15,7 +15,12 @@ ssi.subdivide | level 10: 2 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 11: 2 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 12: 2 away, 2 split, 0 leaf, 0 suspicious
 ssi.subdivide | level 13: 2 away, 2 split, 0 leaf, 0 suspicious
-ssi.subdivide | level 14: 4 away, 0 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 14: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 15: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 16: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 17: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 18: 2 away, 2 split, 0 leaf, 0 suspicious
+ssi.subdivide | level 19: 4 away, 0 split, 0 leaf, 0 suspicious
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points [Touching]

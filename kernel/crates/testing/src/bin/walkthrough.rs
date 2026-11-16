@@ -1073,6 +1073,10 @@ fn intersection_model(model: &str, p: f64) -> (Surface, Surface, Box2, Box2, f64
             let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
             (plane_at(Vec3::Z, 0.0), parabolic_patch(4.0), window(30.0), range, 60.0)
         }
+        "patches-touch" => {
+            let range = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+            (parabolic_patch(4.0), parabolic_patch(-p), range, range, 60.0)
+        }
         "coincident" => {
             let half = p / 20.0;
             let range = Box2::new(Vec2::new(0.5 - half, 0.5 - half), Vec2::new(0.5 + half, 0.5 + half));

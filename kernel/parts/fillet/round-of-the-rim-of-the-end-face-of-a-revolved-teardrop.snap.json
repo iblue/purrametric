@@ -64,7 +64,7 @@
     {
       "feature": "Fillet 1",
       "counters": {
-        "BandParts": 8,
+        "BandParts": 14,
         "BlendSections": 683,
         "Classifications": 68,
         "CurveEvaluations": 26589,
@@ -74,13 +74,13 @@
         "LeafCopies": 19,
         "MarchingSteps": 205,
         "NewtonSolves": 3102,
-        "NewtonSteps": 2621,
+        "NewtonSteps": 2623,
         "NotConverged": 14,
-        "Projections": 1746,
+        "Projections": 1716,
         "QuadratureIntervals": 706,
         "RootSteps": 1076,
-        "SubdivisionPairs": 688,
-        "SurfaceEvaluations": 54049,
+        "SubdivisionPairs": 666,
+        "SurfaceEvaluations": 54032,
         "SurfaceIntersections": 5
       }
     }

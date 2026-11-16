@@ -201,22 +201,22 @@
     {
       "feature": "Fillet 2",
       "counters": {
-        "BandParts": 360,
+        "BandParts": 364,
         "BlendSections": 17550,
         "Classifications": 284,
-        "CurveEvaluations": 750113,
+        "CurveEvaluations": 760971,
         "CurveSurfaceIntersections": 120,
         "Fits": 56,
-        "IsolationParts": 24684,
+        "IsolationParts": 35194,
         "LeafCopies": 58,
-        "MarchingSteps": 1200,
-        "NewtonSolves": 41768,
-        "NewtonSteps": 58040,
+        "MarchingSteps": 1186,
+        "NewtonSolves": 41730,
+        "NewtonSteps": 57966,
         "NotConverged": 1472,
-        "Projections": 6778,
-        "RootSteps": 4110,
-        "SubdivisionPairs": 592,
-        "SurfaceEvaluations": 374696,
+        "Projections": 6826,
+        "RootSteps": 4150,
+        "SubdivisionPairs": 624,
+        "SurfaceEvaluations": 374300,
         "SurfaceIntersections": 28
       }
     }

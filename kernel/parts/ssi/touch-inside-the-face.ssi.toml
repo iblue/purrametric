@@ -1,8 +1,8 @@
 description = """
 U2. U1 with the face on the plane a square that holds the line along which the cubic patch touches the plane: the
-undecided region over the touch lies in both faces, and the intersection of the faces fails with NotConverged at it,
-as before the regions existed. After Phase 8a the band decides the touch: the result of B2 beside the branch along
-x = 5.
+touch along x = 0, decided along the crest of the gap of the two patches, is a tangential piece of the faces beside
+the piece along x = 5: 2 pieces with their ends on the rims of the cubic patch. Before the crest the undecided region
+over the touch lay in both faces, and the intersection of the faces failed with NotConverged at it.
 """
 
 [a]
@@ -36,13 +36,15 @@ points = [
 ]
 
 [expect]
-error = "NotConverged"
+pieces = 2
+closed = 0
+points = 4
+uncertain = 0
 
-# The first measurement (release): 70 to 83 ms, above the target of 20 ms of its class, the subdivision along the
-# touch up to the limit of the pairs (Phase 8a); the time budget is the target.
+# Measured (release): 17 ms; 2,547 pairs, 1,385 Newton solves (the feet along the crest among them).
 [budget]
-surface_evaluations = 15000
-subdivision_pairs = 12500
-newton_solves = 1150
+surface_evaluations = 12000
+subdivision_pairs = 3000
+newton_solves = 1600
 marching_steps = 10
 time_ms = 20.0

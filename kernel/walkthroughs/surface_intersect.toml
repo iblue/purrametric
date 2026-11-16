@@ -92,6 +92,14 @@ model = "parabola-touch"
 stops = [[0.0, "1 branches"]]
 
 [[case]]
+id = "patches-touch"
+title = "Two patches touching along a line"
+group = "ladder"
+why = "Neither patch has a signed distance: pairs of pieces are subdivided, and a pair of nearly flat pieces asks for the crest of the gap. It lies on one patch, the gap is measured at the feet on the other, and the band along it decides the touch as one branch."
+model = "patches-touch"
+stops = [[1.0, "1 branches"]]
+
+[[case]]
 id = "coincident"
 title = "Surfaces on each other in a small region"
 group = "error"
@@ -109,7 +117,7 @@ stops = [[0.01, "1 branches"], [0.006, "1 branches"]]
 
 [[uncovered]]
 error = "Tangential"
-reason = "Where a side has a signed distance, a touch along a curve is decided along the crest of the gap (parabola-touch, tangential). Tangential leaves intersect only on the general way, where neither side has one, for a touch along a curve that no hint and no relation of the surfaces gives; no model of this catalog is such a pair."
+reason = "A touch along a curve is decided along the crest of the gap, by the signed distance of a side (parabola-touch, tangential) or at the feet on the other surface (patches-touch). Tangential leaves intersect only where no crest is decided: for a touch along a rim of a range that no hint and no relation of the surfaces gives; no model of this catalog is such a pair."
 
 [[uncovered]]
 error = "Unsupported"

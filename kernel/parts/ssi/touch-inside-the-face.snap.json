@@ -1,32 +1,195 @@
 {
   "test": "ssi/touch-inside-the-face",
   "outcome": {
-    "type": "failed",
-    "error": "NotConverged",
-    "near": [
-      -2.220446049250313e-16,
-      -1.0,
-      0.0
+    "type": "intersected",
+    "pieces": [
+      {
+        "contact": "tangential",
+        "t0": 0.0,
+        "t1": 1.0,
+        "ends": {
+          "type": "open",
+          "start": 0,
+          "end": 1
+        },
+        "deviation": 1.5987211554602254e-14,
+        "samples": [
+          [
+            -2.2648549702353193e-14,
+            -10.0,
+            0.0
+          ],
+          [
+            -2.2648549702353193e-14,
+            -7.749999999999998,
+            -8.326672684688674e-17
+          ],
+          [
+            -2.2648549702353193e-14,
+            -5.5,
+            0.0
+          ],
+          [
+            -2.2426505097428162e-14,
+            -3.25,
+            1.3877787807814457e-16
+          ],
+          [
+            -2.2426505097428162e-14,
+            -1.0000000000000004,
+            -2.220446049250313e-16
+          ],
+          [
+            -2.2648549702353193e-14,
+            1.25,
+            0.0
+          ],
+          [
+            -2.2648549702353193e-14,
+            3.5,
+            0.0
+          ],
+          [
+            -2.2648549702353193e-14,
+            5.750000000000001,
+            0.0
+          ],
+          [
+            -2.2648549702353193e-14,
+            8.0,
+            0.0
+          ]
+        ]
+      },
+      {
+        "contact": "transversal",
+        "t0": -7.999999999999996,
+        "t1": 10.0,
+        "ends": {
+          "type": "open",
+          "start": 2,
+          "end": 3
+        },
+        "deviation": 0.00001,
+        "samples": [
+          [
+            5.000000000034792,
+            7.999999999999995,
+            0.0
+          ],
+          [
+            5.000000000034793,
+            5.749999999999998,
+            0.0
+          ],
+          [
+            5.000000000034791,
+            3.499999999999996,
+            0.0
+          ],
+          [
+            5.000000000034793,
+            1.2499999999999976,
+            0.0
+          ],
+          [
+            5.00000000003479,
+            -1.0000000000000027,
+            0.0
+          ],
+          [
+            5.000000000034792,
+            -3.250000000000003,
+            0.0
+          ],
+          [
+            5.000000000034792,
+            -5.500000000000001,
+            0.0
+          ],
+          [
+            5.000000000034792,
+            -7.75,
+            0.0
+          ],
+          [
+            5.000000000034792,
+            -9.999999999999996,
+            0.0
+          ]
+        ]
+      }
+    ],
+    "points": [
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          -2.2648549702353193e-14,
+          -10.0,
+          0.0
+        ],
+        "hint": null
+      },
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          -2.2648549702353193e-14,
+          8.0,
+          0.0
+        ],
+        "hint": null
+      },
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          5.000000000034792,
+          7.999999999999995,
+          0.0
+        ],
+        "hint": null
+      },
+      {
+        "kind": {
+          "type": "boundary",
+          "limit": null
+        },
+        "position": [
+          5.000000000034792,
+          -9.999999999999996,
+          0.0
+        ],
+        "hint": null
+      }
     ]
   },
-  "hash": "ef0d31dff8f6aa9c",
+  "hash": "c1d72bc158974628",
   "counters": [
     {
       "feature": "Intersect",
       "counters": {
-        "Classifications": 3,
-        "CurveEvaluations": 108,
+        "BandParts": 1,
+        "Classifications": 4,
+        "CurveEvaluations": 868,
         "FaceIntersections": 1,
-        "IsolationParts": 136,
+        "Fits": 1,
+        "IsolationParts": 402,
         "MarchingSteps": 8,
-        "NewtonSolves": 1060,
-        "NewtonSteps": 1054,
-        "Projections": 23,
+        "NewtonSolves": 636,
+        "NewtonSteps": 1325,
+        "Projections": 28,
         "RootSteps": 12,
-        "SubdivisionPairs": 11538,
-        "SurfaceEvaluations": 13639,
-        "SurfaceIntersections": 1,
-        "UncertainRegions": 1
+        "SubdivisionPairs": 2387,
+        "SurfaceEvaluations": 7534,
+        "SurfaceIntersections": 1
       }
     }
   ]
