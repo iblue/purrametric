@@ -937,6 +937,60 @@ impl Surface {
         }
     }
 
+    /// The foot of `p` to the rounding of the arithmetic, from the foot `near` found within an accuracy
+    /// ([`Surface::foot`]), with the derivatives of the surface up to the second there: one more step of Newton on
+    /// the equations of the foot, taken wherever `near` lies.
+    ///
+    /// A foot found within an accuracy ε stays where it is while the point moves by less than ε along the surface, so
+    /// whatever is measured at it as a function of the point (the direction to the point, the derivatives of its
+    /// distance) changes in steps of ε times the curvature instead of smoothly; a search for a root of such a
+    /// derivative never settles below those steps. From a foot within ε Newton converges quadratically: one step
+    /// leaves about ε² over the length on which the curvature changes, for the accuracy of a projection far below the
+    /// rounding of the points. Taken always, the step makes the foot follow the point smoothly.
+    ///
+    /// # Returns
+    /// The (u, v) of the foot, held in `region`, and the derivatives there. `near` and its derivatives where the
+    /// equations have no step: the Hessian of the squared distance is not positive definite there
+    /// ([`SurfaceDerivatives::foot_rate`]), `p` lying at or beyond a centre of curvature, where a foot is no nearest
+    /// point.
+    ///
+    /// # Preconditions
+    /// `near` is a foot of `p` within the accuracy of a projection, a small fraction of the least radius of curvature
+    /// of the surface, and lies in `region`, which is not empty.
+    ///
+    /// # Cost
+    /// Two evaluations of the second derivatives; one where there is no step. No allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Sphere, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A point above a sphere of radius 3, and a foot of it that is off by a millionth of the parameter.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let sphere = Surface::Sphere(Sphere::new(frame, 3.0));
+    /// let on = Vec2::new(0.4, 0.2);
+    /// let p = sphere.eval(on.x, on.y) * 1.5;
+    ///
+    /// let (uv, at) = sphere.refined_foot(p, on + Vec2::new(1e-6, -1e-6), Box2::unbounded());
+    /// assert!((uv - on).length() < 1e-11);
+    /// assert!((at.at(0, 0) - sphere.eval(on.x, on.y)).length() < 1e-10);
+    /// ```
+    pub fn refined_foot(&self, p: Vec3, near: Vec2, region: Box2) -> (Vec2, SurfaceDerivatives) {
+        assert!(
+            region.contains(near),
+            "a foot is refined within the region it was found in, got {near:?} outside {region:?}"
+        );
+        let at = self.derivatives(near.x, near.y, 2);
+        match at.foot_rate(p, p - at.at(0, 0)) {
+            Some(step) => {
+                let uv = region.held(near + step);
+                (uv, self.derivatives(uv.x, uv.y, 2))
+            }
+            None => (near, at),
+        }
+    }
+
     /// The surface as an analytic one whose signed distance is a distance near the whole surface
     /// ([`AnalyticSurface::is_implicit`]): plane, cylinder, sphere, the half of a cone, a torus with R > r. Empty for
     /// every other surface.
@@ -3004,6 +3058,98 @@ mod tests {
             extrusion.foot(p, start, region, 1e-10),
             foot(&extrusion, p, start, region, 1e-10)
         );
+    }
+
+    /// A surface without a closed form of its feet: a circle of radius 3 about the z axis, extruded along it.
+    fn extruded_circle() -> Surface {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let profile = crate::Curve::Circle(crate::Circle::new(frame, 3.0));
+        Surface::Extrusion(Arc::new(ExtrusionSurface::new(profile, Vec3::Z)))
+    }
+
+    #[test]
+    fn a_refined_foot_is_the_foot_that_newton_finds_to_a_far_tighter_accuracy() {
+        let surface = extruded_circle();
+        let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 4.0));
+        let p = Vec3::new(3.5, 0.5, 2.0);
+        let start = Vec2::new(0.2, 1.5);
+        // Found within a thousandth of a millimetre, the foot is off by up to that; refined, by its square.
+        let coarse = surface.foot(p, start, region, 1e-3).expect("a foot within the region");
+        let tight = surface.foot(p, start, region, 1e-13).expect("a foot within the region");
+        let (refined, at) = surface.refined_foot(p, coarse, region);
+        assert!(
+            (coarse - tight).length() > 1e-9,
+            "the coarse foot is not the foot yet: {coarse:?}"
+        );
+        assert!((refined - tight).length() < 1e-9, "{refined:?} against {tight:?}");
+        assert_eq!(at, surface.derivatives(refined.x, refined.y, 2));
+        // From the tight foot the step is the rounding.
+        let (again, _) = surface.refined_foot(p, tight, region);
+        assert!((again - tight).length() < 1e-13, "{again:?} against {tight:?}");
+    }
+
+    /// What the refinement is for: a point moved by less than the accuracy keeps the foot Newton found for it before,
+    /// while its refined foot moves with it at the rate of the feet.
+    #[test]
+    fn a_refined_foot_follows_a_point_that_moves_by_less_than_the_accuracy_of_its_foot() {
+        const ACCURACY: f64 = 1e-8;
+        let surface = extruded_circle();
+        let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 4.0));
+        let on = Vec2::new(0.3, 2.0);
+        let at = surface.derivatives(on.x, on.y, 2);
+        let normal = at.normal().expect("a regular point");
+        let p = at.at(0, 0) + normal * 0.5;
+        let found = surface.foot(p, on, region, ACCURACY).expect("the start is the foot");
+        // A tenth of the accuracy along the circle, whose points at the distance 3.5 move 3.5 / 3 as far as their feet.
+        let moved = p + at.at(1, 0).normalized().expect("a regular point") * (ACCURACY / 10.0);
+        let held = surface
+            .foot(moved, found, region, ACCURACY)
+            .expect("within the accuracy of the start");
+        assert_eq!(held, found, "Newton accepts the foot of the point before");
+        let (refined, _) = surface.refined_foot(moved, held, region);
+        let expected = (ACCURACY / 10.0) * 3.0 / 3.5 / at.at(1, 0).length();
+        assert!(
+            ((refined.x - on.x) - expected).abs() < 1e-3 * expected && (refined.y - on.y).abs() < 1e-15,
+            "{refined:?} from {on:?}, expected a move of {expected:e} along u"
+        );
+    }
+
+    /// The special case against the general one: where the foot is in closed form it is exact, and its refinement
+    /// leaves it where it is, to the rounding.
+    #[test]
+    fn a_refined_closed_foot_stays_where_it_is() {
+        for surface in analytic_surfaces() {
+            let on = Vec2::new(0.7, 0.2);
+            let at = surface.derivatives(on.x, on.y, 1);
+            let p = at.at(0, 0) + at.normal().expect("a regular point") * 0.25;
+            let foot = surface.foot(p, on, Box2::unbounded(), 1e-10).expect("the closed form");
+            let (refined, _) = surface.refined_foot(p, foot, Box2::unbounded());
+            assert!(
+                (refined - foot).length() < 1e-12,
+                "{refined:?} against {foot:?} on {surface:?}"
+            );
+        }
+    }
+
+    /// Beyond the centre of curvature a stationary point of the distance is no nearest point, and the equations of the
+    /// foot have no step there: the point given comes back.
+    #[test]
+    fn a_foot_beyond_the_centre_of_curvature_is_not_refined() {
+        let surface = extruded_circle();
+        let on = Vec2::new(0.3, 2.0);
+        let at = surface.derivatives(on.x, on.y, 2);
+        // The far side of the axis of the circle, seen from its point at `on`.
+        let (sine, cosine) = sin_cos(on.x);
+        let p = at.at(0, 0) - Vec3::new(cosine, sine, 0.0) * 4.0;
+        let (refined, back) = surface.refined_foot(p, on, Box2::unbounded());
+        assert_eq!((refined, back), (on, at));
+    }
+
+    #[test]
+    #[should_panic(expected = "a foot is refined within the region it was found in")]
+    fn a_foot_outside_its_region_is_not_refined() {
+        let region = Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, 4.0));
+        extruded_circle().refined_foot(Vec3::new(3.5, 0.5, 2.0), Vec2::new(2.0, 1.0), region);
     }
 
     #[test]

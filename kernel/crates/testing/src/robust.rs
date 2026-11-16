@@ -374,6 +374,19 @@ pub fn pair_test(seed: u64, index: usize) -> IntersectionTest {
     test_of(seed, index, Pair::new(seed, index).file)
 }
 
+/// The test of the pair `index` of the seed `seed` under the rigid motion `motion` of its check R3 (counted from 0 as
+/// the findings of the check name it), made in memory: its file is the one `--toml --motion` writes, so that a
+/// finding of the check is a test of its own.
+///
+/// # Cost
+/// The motions of the pair up to `motion` and one copy of its file.
+pub fn moved_pair_test(seed: u64, index: usize, motion: usize) -> IntersectionTest {
+    let mut last = Pair::motions(seed, index, motion + 1)
+        .pop()
+        .expect("the motions up to one of a pair are at least one");
+    test_of(seed, index, Pair::new(seed, index).mapped(&mut last))
+}
+
 /// The test of `file`, a variant of the pair `index` of the seed `seed`.
 fn test_of(seed: u64, index: usize, file: crate::intersection::IntersectionFile) -> IntersectionTest {
     IntersectionTest::generated(format!("robust/{seed}/{index}"), file)
@@ -385,13 +398,15 @@ fn first_line(detail: &str) -> &str {
 }
 
 /// The result of an intersection of faces in a few words, by kind: the pieces open and closed, transversal and
-/// tangential, the points by kind; or the error; or the bug. Two results of the same pair moved or disturbed have the
-/// same words where they have the same topology.
+/// tangential, the points by kind; or the error; or the bug with its message ([`first_line`]), which tells one abort
+/// from another where the kind does not. Two results of the same pair moved or disturbed have the same words where
+/// they have the same topology.
 pub(crate) fn shape(x: &Intersected) -> String {
-    let Ok(Ok(found)) = &x.result else {
-        return summary(&outcome(x));
-    };
-    shape_of(found)
+    match &x.result {
+        Ok(Ok(found)) => shape_of(found),
+        Ok(Err(_)) => summary(&outcome(x)),
+        Err(bug) => format!("aborts with the bug {:?}: {}", bug.kind, first_line(&bug.detail)),
+    }
 }
 
 /// The words of [`shape`] for the result `found`.
@@ -660,5 +675,42 @@ mod tests {
     #[test]
     fn the_shape_names_pieces_and_points_by_kind() {
         assert_eq!(shape_of(&FaceIntersection::default()), "nothing");
+    }
+
+    #[test]
+    fn the_shape_of_an_abort_names_the_kind_and_the_message_without_the_stack() {
+        let aborted = Intersected {
+            result: Err(pm_errors::BugPayload {
+                kind: pm_errors::BugKind::Unspecified,
+                module: None,
+                objects: Vec::new(),
+                detail: "a step is finite\nat some place\nstack".to_string(),
+            }),
+            record: None,
+            nanos: 0,
+        };
+        assert_eq!(shape(&aborted), "aborts with the bug Unspecified: a step is finite");
+    }
+
+    /// The moved test of a pair is the pair under the motion the check R3 draws at that place, whatever the number of
+    /// motions of the run, and differs from the pair itself.
+    #[test]
+    fn the_moved_test_of_a_pair_is_the_pair_under_that_motion_of_its_check() {
+        let (seed, index) = (DEFAULT_SEED, 3);
+        let motions = Pair::motions(seed, index, 4);
+        for (k, motion) in motions.iter().enumerate() {
+            let expected = test_of(seed, index, Pair::new(seed, index).mapped(&mut motion.clone()));
+            let moved = moved_pair_test(seed, index, k);
+            assert_eq!(
+                moved.text().expect("a generated pair writes its file"),
+                expected.text().expect("a generated pair writes its file"),
+                "motion {k}"
+            );
+        }
+        let plain = pair_test(seed, index).text().expect("a generated pair writes its file");
+        let moved = moved_pair_test(seed, index, 0)
+            .text()
+            .expect("a generated pair writes its file");
+        assert_ne!(plain, moved, "a motion changes the file of the pair");
     }
 }

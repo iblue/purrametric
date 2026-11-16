@@ -449,15 +449,17 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     }
 }
 
-/// The command `robust`, after its name: runs the pairs and writes the report, or the file of one pair.
+/// The command `robust`, after its name: runs the pairs and writes the report, or the file of one pair, as drawn or
+/// under one of the rigid motions of its check R3.
 ///
 /// # Errors
 /// A text for the developer if an option is unknown, its value missing or the file of a pair cannot be written.
 fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
     let usage = "usage: pm-testing robust [--seed <n>] [--pairs <n>] [--threads <n>] [--grid <n>] [--placements <n>] \
-                 [--corner <n>] [--pair <k> [--toml]] [--json] | --report <file.json>";
+                 [--corner <n>] [--pair <k> [--toml [--motion <j>]]] [--json] | --report <file.json>";
     let mut options = RobustOptions::default();
     let (mut json, mut toml) = (false, false);
+    let mut motion = None;
     while let Some(arg) = args.next() {
         let mut number = || -> Result<usize, String> {
             args.next()
@@ -474,6 +476,7 @@ fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
             "--pair" => options.only = Some(number()?),
             "--json" => json = true,
             "--toml" => toml = true,
+            "--motion" => motion = Some(number()?),
             "--report" => {
                 let path = args.next().ok_or(format!("--report needs a file; {usage}"))?;
                 let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
@@ -492,8 +495,17 @@ fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
         let index = options
             .only
             .ok_or(format!("--toml writes the file of one pair, named by --pair; {usage}"))?;
-        print!("{}", robust::pair_test(options.seed, index).text()?);
+        let test = match motion {
+            Some(motion) => robust::moved_pair_test(options.seed, index, motion),
+            None => robust::pair_test(options.seed, index),
+        };
+        print!("{}", test.text()?);
         return Ok(true);
+    }
+    if motion.is_some() {
+        return Err(format!(
+            "--motion names the motion of the file that --toml writes; {usage}"
+        ));
     }
     // A bug of a pair is a finding of the report; the messages of the aborts would only drown it.
     std::panic::set_hook(Box::new(|_| {}));

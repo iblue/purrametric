@@ -110,14 +110,14 @@
         "IsolationParts": 960,
         "LeafCopies": 20,
         "MarchingSteps": 733,
-        "NewtonSolves": 8894,
-        "NewtonSteps": 10789,
+        "NewtonSolves": 8766,
+        "NewtonSteps": 10753,
         "NotConverged": 38,
         "Projections": 5026,
         "QuadratureIntervals": 1424,
         "RootSteps": 5817,
         "SubdivisionPairs": 3681,
-        "SurfaceEvaluations": 144459,
+        "SurfaceEvaluations": 144634,
         "SurfaceIntersections": 4
       }
     }

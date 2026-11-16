@@ -184,6 +184,7 @@ cargo run --release -p pm-testing -- robust --seed 7 --pairs 500 --threads 6
 cargo run --release -p pm-testing -- robust --json > r.json          # jedes Paar als JSON
 cargo run --release -p pm-testing -- robust --report r.json          # der Text eines gespeicherten Laufs
 cargo run --release -p pm-testing -- robust --pair 257 --toml > ssi/p257.ssi.toml   # ein Befund als SSI-Test
+cargo run --release -p pm-testing -- robust --pair 3883 --toml --motion 0 > ssi/p3883m0.ssi.toml   # ein Befund von R3
 ```
 
 Der Rundlauf durch STEP (`step`) läuft ebenfalls nicht im Gate, sondern vor einem Push oder nach einer Änderung am Schreiber, am Leser oder am Import: Er baut jeden Part-Test, der baut, schreibt seine Volumenkörper als STEP-Datei, liest sie mit dem Leser des Kernels zurück und vergleicht Körper für Körper Anzahlen (Shells, Faces, Edges, Vertices und einen Vertex mehr je Ring-Edge), Volumen, Fläche und Schwerpunkt mit den Toleranzen, die die Unsicherheit der Datei und die Messung lassen, und Face für Face Loops, Lanes und Fläche. Er endet mit Status 1, solange ein Körper nicht zurückkommt, und nennt jeden mit seinen Abweichungen und den Arten seiner Flächen; über alle Part-Tests dauert er im Release-Build etwa 12 Minuten. Im Gate läuft er an fünf Part-Tests (`crates/testing/tests/step.rs`), über alle als ignorierter Test.

@@ -267,10 +267,15 @@ impl<'s> Gap<'s> {
     /// sought by Newton from `start`, the foot of a point beside `p` ([`Surface::foot`]), or from the nearest point of
     /// the range where none is given, and comes back with the distance.
     ///
+    /// The foot is refined to the rounding of the arithmetic ([`Surface::refined_foot`]): the gradient is the normal
+    /// at the foot, and a crest is the root of a derivative of the gap across. With a foot that stays where it was
+    /// found while `p` moves by less than the accuracy of a projection, that derivative changes in steps, and Newton
+    /// across never settles below them (a face of a blend against one of a NURBS, moved rigidly, aborted so).
+    ///
     /// # Cost
-    /// A signed distance and its second derivative in closed form; or a foot, a few evaluations of the second
-    /// derivatives of the other surface, and its principal curvatures there; without a start a projection onto the
-    /// other surface before.
+    /// A signed distance and its second derivative in closed form; or a foot, its refinement (two evaluations of the
+    /// second derivatives of the other surface), and its principal curvatures there; without a start a projection
+    /// onto the other surface before.
     fn distance(&self, p: Vec3, start: Option<Vec2>) -> Option<(f64, Vec3, Mat3, Option<Vec2>)> {
         match self.other {
             Other::Distance(level) => {
@@ -278,8 +283,8 @@ impl<'s> Gap<'s> {
                 Some((distance, gradient, level.second_derivative(p)?, None))
             }
             Other::Foot(surface, range) => {
-                let q = Self::foot_on(surface, range, p, start)?;
-                let at = surface.derivatives(q.x, q.y, 2);
+                let found = Self::foot_on(surface, range, p, start)?;
+                let (q, at) = surface.refined_foot(p, found, range);
                 let normal = at.normal()?;
                 let distance = (p - at.at(0, 0)).dot(normal);
                 let principal = at.fundamental_forms()?.principal();
@@ -3108,6 +3113,66 @@ mod tests {
         );
         // The order: that of the ribbon of P, less one for the normal of the other surface.
         assert_eq!(enclosure.certificate.order, ribbon.order() - 1);
+    }
+
+    /// Two surfaces without a signed distance, a shallow bowl over a hill ten times as curved across x: the gap has a
+    /// crest near x = 0.03, where the slopes of both agree, and nearly all of its curvature across comes from the
+    /// hill, the surface the feet lie on.
+    fn bowl_over_a_hill() -> (Surface, Surface) {
+        let breaks = || vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+        let bowl = graph(|x, y| 0.01 + x * x / 200.0 + 0.001 * y * y, breaks());
+        let hill = graph(|x, y| 0.003 * x - x * x / 20.0 + 0.0005 * x * y, breaks());
+        (bowl, hill)
+    }
+
+    /// A foot found by Newton within the accuracy of a projection stays where the search started, where the start
+    /// already lies within it; the gap is measured at the foot refined, so its value and its slope do not depend on
+    /// the start. Unrefined, the slopes from starts a quarter of the accuracy apart differed by that times the
+    /// curvature of the other surface, 10⁻¹⁰ here.
+    #[test]
+    fn the_slope_of_a_gap_measured_at_a_foot_does_not_depend_on_where_the_search_of_the_foot_started() {
+        let (bowl, hill) = bowl_over_a_hill();
+        let gap = Gap::new(&bowl, Other::Foot(&hill, square()), 1.0);
+        let uv = Vec2::new(0.3, 0.7);
+        let wanted = gap.jet(uv, None).expect("a jet from the nearest point");
+        let foot = wanted.foot.expect("measured at a foot");
+        for (du, dv) in [(1.0, 0.0), (-1.0, 0.0), (0.0, 1.0), (0.0, -1.0), (0.7, -0.7)] {
+            let start = foot + Vec2::new(du, dv) * (PROJECTION_TARGET / 4.0);
+            let jet = gap.jet(uv, Some(start)).expect("a jet from a start beside the foot");
+            assert!(
+                (jet.first - wanted.first).length() < 1e-14 && (jet.value - wanted.value).abs() < 1e-15,
+                "from {start:?}: {:?} against {:?}",
+                (jet.value, jet.first),
+                (wanted.value, wanted.first)
+            );
+            assert!((jet.foot.expect("measured at a foot") - foot).length() < 1e-13);
+        }
+    }
+
+    /// The point of a crest is the root of the slope of the gap across; Newton finds it to the resolution of the
+    /// parameter whatever foot the search of the first foot starts from, as it does on a signed distance. With feet
+    /// that stay where they were found, the slope was that of the bowl alone between two moves of a foot, a tenth of
+    /// the slope of the gap, and the steps shrank by a tenth each instead of settling.
+    #[test]
+    fn the_point_of_a_crest_between_surfaces_without_a_signed_distance_is_found_from_any_foot_beside_the_first() {
+        let (bowl, hill) = bowl_over_a_hill();
+        let uv = Vec2::new(0.3, 0.7);
+        let (gap, across) = Gap::across(&bowl, Other::Foot(&hill, square()), uv, None).expect("convex across");
+        assert_eq!(across, ParameterAxis::U);
+        let limits = (-5.0, 5.0);
+        let wanted = gap
+            .valley(across, uv.y, uv.x, limits, None)
+            .expect("a point of the crest");
+        // The slopes of both agree at the crest, to the first order in them: x / 100 = 0.003 − x / 10 + 0.0005 · y.
+        assert!((wanted.t - (0.003 + 0.0005 * uv.y) / 0.11).abs() < 1e-4, "{}", wanted.t);
+        let foot = wanted.foot.expect("measured at a foot");
+        for k in -8..=8 {
+            let start = foot + Vec2::new(1.0, 0.5) * (f64::from(k) * PROJECTION_TARGET / 8.0);
+            let found = gap
+                .valley(across, uv.y, wanted.t + 1e-7, limits, Some(start))
+                .unwrap_or_else(|| panic!("the crest is lost from the foot {start:?}"));
+            assert!((found.t - wanted.t).abs() < 1e-11, "{} against {}", found.t, wanted.t);
+        }
     }
 
     #[test]

@@ -118,7 +118,8 @@ pub enum BandError {
         /// Where the search stopped.
         t: f64,
     },
-    /// A root search did not converge in [t0, t1] (only for values that are not numbers).
+    /// g or g′ is no number at a place of [t0, t1] by which the search decides (t0 = t1 for a single place), or a root
+    /// search did not converge in [t0, t1], which happens only on such values.
     NotConverged {
         /// The start of the bracket.
         t0: f64,
@@ -249,7 +250,10 @@ impl Band {
     /// # Errors
     /// [`BandError::Undecided`] where no verdict decides a part of at most the width; [`BandError::PartLimit`] beyond
     /// [`BAND_MAX_PARTS`] parts, also in the proof of the sign of g″ over a part of the band;
-    /// [`BandError::NotConverged`] where a root search fails, only for values that are not numbers.
+    /// [`BandError::NotConverged`] where g or g′ is no number at a place the search decides by (an end of a part, a
+    /// border, an extremum), or a root search fails, which it does only on such values: a function that cannot be
+    /// evaluated somewhere says so with a value that is no number, and the band fails there instead of being decided
+    /// by it.
     ///
     /// # Cost
     /// One verdict per part visited; two values of g per monotone part (one shared with its neighbour), a search of a
@@ -347,6 +351,19 @@ impl Search<'_> {
             .min_by(|x, y| (x - middle).abs().total_cmp(&(y - middle).abs()))
     }
 
+    /// `f` at `t` for a decision of the search, `f` being g or g′ with its slope: what it returns where its first
+    /// component, the one decided by, is a number. The second only proposes steps of a root search.
+    ///
+    /// # Errors
+    /// [`BandError::NotConverged`] at `t` where the first component is no number.
+    fn at(f: &impl Fn(f64) -> (f64, f64), t: f64) -> Result<(f64, f64), BandError> {
+        let found = f(t);
+        if found.0.is_nan() {
+            return Err(BandError::NotConverged { t0: t, t1: t });
+        }
+        Ok(found)
+    }
+
     /// Where the value `value` of g lies against the band, its borders in it within the accuracy.
     fn level(&self, value: f64) -> Level {
         match classify(value - self.tau, self.accuracy) {
@@ -370,8 +387,8 @@ impl Search<'_> {
         // The value of g at the end of the last monotone piece, which the next one starts at where they meet.
         let mut last: Option<(f64, f64)> = None;
         let value = |last: Option<(f64, f64)>, t: f64| match last {
-            Some((s, v)) if s == t => v,
-            _ => g(t).0,
+            Some((s, v)) if s == t => Ok(v),
+            _ => Self::at(g, t).map(|found| found.0),
         };
         let mut stack = vec![(self.lo, self.hi)];
         let mut visited = 0usize;
@@ -385,7 +402,7 @@ impl Search<'_> {
                 Verdict::Above | Verdict::Below => pieces.push(Piece::Out),
                 Verdict::Within(range) => pieces.push(Piece::In { t0: a, t1: b, range }),
                 Verdict::Monotone => {
-                    let (va, vb) = (value(last, a), g(b).0);
+                    let (va, vb) = (value(last, a)?, Self::at(g, b)?.0);
                     last = Some((b, vb));
                     pieces.push(Piece::Monotone {
                         a: (a, va),
@@ -394,9 +411,9 @@ impl Search<'_> {
                     });
                 }
                 Verdict::Curved(sign) => {
-                    let (sa, sb) = (slope(a), slope(b));
-                    let va = value(last, a);
-                    let vb = g(b).0;
+                    let (sa, sb) = (Self::at(slope, a)?, Self::at(slope, b)?);
+                    let va = value(last, a)?;
+                    let vb = Self::at(g, b)?.0;
                     last = Some((b, vb));
                     let curved = Some(sign);
                     let extremum = if Roots::brackets(sa.0, sb.0) {
@@ -408,7 +425,7 @@ impl Search<'_> {
                     };
                     match extremum {
                         Some(t) => {
-                            let vt = g(t).0;
+                            let vt = Self::at(g, t)?.0;
                             pieces.push(Piece::Monotone {
                                 a: (a, va),
                                 b: (t, vt),
@@ -555,14 +572,14 @@ impl Search<'_> {
                 part.before = if part.t0 == self.lo {
                     Border::End
                 } else {
-                    self.beside(g, part.t0)
+                    Self::beside(g, part.t0)?
                 };
             }
             if part.after == Border::Open {
                 part.after = if part.t1 == self.hi {
                     Border::End
                 } else {
-                    self.beside(g, part.t1)
+                    Self::beside(g, part.t1)?
                 };
             }
             if let Some(decided) = self.decided(&part, pieces, g, slope, curved)? {
@@ -574,8 +591,12 @@ impl Search<'_> {
 
     /// The border at t where a part of the band meets a piece beyond it without a monotone piece between: on the side
     /// of g there.
-    fn beside(&self, g: &impl Fn(f64) -> (f64, f64), t: f64) -> Border {
-        if g(t).0 < 0.0 { Border::Below } else { Border::Above }
+    fn beside(g: &impl Fn(f64) -> (f64, f64), t: f64) -> Result<Border, BandError> {
+        Ok(if Self::at(g, t)?.0 < 0.0 {
+            Border::Below
+        } else {
+            Border::Above
+        })
     }
 
     /// The result of the part of the band `part`, see the module; empty only for a part of no width between borders
@@ -602,7 +623,7 @@ impl Search<'_> {
             // borders belong to the band); or it reaches the band just at an end of the range, a part at the end.
             return match (part.before, part.after) {
                 (Border::Below, Border::Below) | (Border::Above, Border::Above) => {
-                    Ok(Some(self.touch(g, part.t0, zone)))
+                    self.touch(g, part.t0, zone).map(Some)
                 }
                 (Border::End, _) | (_, Border::End) => self.at_end(part, pieces, g, slope, curved).map(Some),
                 _ => Ok(None),
@@ -615,7 +636,7 @@ impl Search<'_> {
                     return Ok(Some(lying));
                 }
                 Ok(Some(match self.extremum(slope, zone, None)? {
-                    Some(t) => self.touch(g, t, zone),
+                    Some(t) => self.touch(g, t, zone)?,
                     None => lying,
                 }))
             }
@@ -638,7 +659,7 @@ impl Search<'_> {
     ) -> Result<BandPart, BandError> {
         let zone = (part.t0, part.t1);
         let end = if part.after == Border::End { part.t1 } else { part.t0 };
-        let (va, vb) = (g(part.t0), g(part.t1));
+        let (va, vb) = (Self::at(g, part.t0)?, Self::at(g, part.t1)?);
         if Roots::brackets(va.0, vb.0) {
             return self.crossing(g, zone);
         }
@@ -654,7 +675,7 @@ impl Search<'_> {
             });
         }
         match self.extremum(slope, zone, Some(end))? {
-            Some(t) => Ok(self.touch(g, t, zone)),
+            Some(t) => self.touch(g, t, zone),
             // g″ keeps its sign and g′ does not change it over the part: g is monotone over it.
             None => Ok(BandPart::Crossing { t: end, zone }),
         }
@@ -666,7 +687,7 @@ impl Search<'_> {
     /// g, or a place within the parameter resolution of a change of sign of g.
     fn crossing(&self, g: &impl Fn(f64) -> (f64, f64), zone: (f64, f64)) -> Result<BandPart, BandError> {
         let (a, b) = zone;
-        let (va, vb) = (g(a), g(b));
+        let (va, vb) = (Self::at(g, a)?, Self::at(g, b)?);
         let t = if Roots::brackets(va.0, vb.0) {
             Roots::find_in_from(g, (a, va), (b, vb), self.accuracy)
                 .map_err(|_| BandError::NotConverged { t0: a, t1: b })?
@@ -679,12 +700,12 @@ impl Search<'_> {
     }
 
     /// The touch at the extremum t of a part of the band, with the value of g there widened by the accuracy.
-    fn touch(&self, g: &impl Fn(f64) -> (f64, f64), t: f64, zone: (f64, f64)) -> BandPart {
-        BandPart::Touch {
+    fn touch(&self, g: &impl Fn(f64) -> (f64, f64), t: f64, zone: (f64, f64)) -> Result<BandPart, BandError> {
+        Ok(BandPart::Touch {
             t,
             zone,
-            gap: Range::around(g(t).0, self.accuracy),
-        }
+            gap: Range::around(Self::at(g, t)?.0, self.accuracy),
+        })
     }
 
     /// The extremum of g in the part `zone` over which g″ keeps its sign: the root of g′ where it changes its sign
@@ -696,13 +717,17 @@ impl Search<'_> {
         (a, b): (f64, f64),
         end: Option<f64>,
     ) -> Result<Option<f64>, BandError> {
-        let (sa, sb) = (slope(a), slope(b));
+        let (sa, sb) = (Self::at(slope, a)?, Self::at(slope, b)?);
         if Roots::brackets(sa.0, sb.0) {
             let t = Roots::find_in_from(slope, (a, sa), (b, sb), 0.0)
                 .map_err(|_| BandError::NotConverged { t0: a, t1: b })?;
             return Ok(Some(t));
         }
-        Ok(end.filter(|&e| classify(slope(e).0 * self.width, self.accuracy) == Comparison::Within))
+        let Some(end) = end else {
+            return Ok(None);
+        };
+        let flat = classify(Self::at(slope, end)?.0 * self.width, self.accuracy) == Comparison::Within;
+        Ok(flat.then_some(end))
     }
 
     /// The sign of g″ over the part `part` where it is proven over all of it, from the verdicts of its pieces where
@@ -1179,6 +1204,35 @@ mod tests {
             },
         );
         assert!(matches!(parts, Err(BandError::PartLimit { .. })), "{parts:?}");
+    }
+
+    /// A function that cannot be evaluated at a place the search decides by says so with a value that is no number;
+    /// the band fails there, whatever the verdict of the part: at the end of a monotone part, at the end of a curved
+    /// one, and for the slope of a curved one.
+    #[test]
+    fn a_value_that_is_no_number_at_an_end_of_a_part_fails_the_band() {
+        let tau = 1e-3;
+        let lost_from = |from: f64| move |t: f64| if t >= from { (f64::NAN, 1.0) } else { (t - 0.5, 1.0) };
+        for verdict in [Verdict::Monotone, Verdict::Curved(Ordering::Greater)] {
+            let parts = Band::find(
+                (0.0, 1.0),
+                bounds(tau),
+                |_, _| verdict,
+                lost_from(1.0),
+                |_| (1.0, 0.0),
+                |_, _| Ordering::Equal,
+            );
+            assert_eq!(parts, Err(BandError::NotConverged { t0: 1.0, t1: 1.0 }), "{verdict:?}");
+        }
+        let parts = Band::find(
+            (0.0, 1.0),
+            bounds(tau),
+            |_, _| Verdict::Curved(Ordering::Greater),
+            |t| (t - 0.5, 1.0),
+            |t| if t <= 0.0 { (f64::NAN, 0.0) } else { (1.0, 0.0) },
+            |_, _| Ordering::Equal,
+        );
+        assert_eq!(parts, Err(BandError::NotConverged { t0: 0.0, t1: 0.0 }));
     }
 
     #[test]
