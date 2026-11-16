@@ -1,0 +1,15 @@
+# Checked: the library compares the body with the reference of the part, volume and area, and finds it correct; the
+# volume is that of the disc and of the rod beyond its rim less the round around the whole rim, plus the part of that
+# round inside the rod (31808.626 + 393.041 - 240.299 + 2.165 = 31963.533, integrated numerically).
+description = "Library part 00067828: a disc of radius 45 and thickness 5 with a rod of diameter 5 along a radius and 20 beyond the rim, so that the rod touches both faces of the disc along a line. The rim of the disc at a face is one closed edge, the whole circle from its only vertex, where the rod comes out, round to it again. Its round of radius 2 runs around the rim to the rod on both sides; an edge that is its whole period leaves no rest of the period for the ends of the round to share, and the round was reported too big at every radius."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 8
+vertices = 4
+genus = 0
+volume = 31963.5309011862
+area = 14210.499345812412
+centroid = [-0.00000000000004471318266758087, -2.4847062118267504, -0.6792251848516138]

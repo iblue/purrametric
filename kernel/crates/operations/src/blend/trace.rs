@@ -7352,13 +7352,28 @@ impl<'w> Builder<'w> {
                     // The contact curve stays on its support beyond the end of the chain: the continuation of the
                     // edge of the support at the vertex ends it there (Beyond), and the face beyond that edge grows
                     // up to the sheet.
+                    // An edge that is the whole period of its curve, from its one vertex round to it again, leaves
+                    // no rest of the period for its ends to share: any sheet beyond the vertex is bounded by the
+                    // loop, whatever its radius, and the bound says nothing of whether the round fits.
+                    let whole_period = {
+                        let e = self.world.edge(piece.edge);
+                        e.curve()
+                            .period()
+                            .is_some_and(|period| same_parameter(e.t1() - e.t0(), period))
+                    };
                     let bounded = match self.bounded.get(&(piece.edge, k)) {
                         // Bounded where the continuation of the edge comes back to the edge itself, and capped by
                         // nothing before: the blend needs more of the edge than its loop has, and beyond the sheet
                         // would lie over the edge. The round does not fit, as for a ball too big for its edge; not a
                         // continuation that ends. Rejected: CannotExtend with the reason, which names a cause that
                         // is none (the continuation reaches as far as the loop).
-                        Some(&DomainLimit::Loop) => Some(BlendError::TooBig(
+                        //
+                        // But for an edge that is its whole period: there the continuation ends at the loop for
+                        // every radius, and the failure is that of a continuation that ends, which the fallback at
+                        // the cross section answers (the rim of a disc whose one vertex is where a rod of the
+                        // thickness of the disc touches its face: the round runs around the rim to the rod on both
+                        // sides, and was reported too big at every radius).
+                        Some(&DomainLimit::Loop) if !whole_period => Some(BlendError::TooBig(
                             piece.edge,
                             if k == 0 { out[at].t0 } else { out[at].t1 },
                         )),
