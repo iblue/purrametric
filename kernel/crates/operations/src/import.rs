@@ -474,6 +474,37 @@ fn given(
     Ok((geometry, deviation))
 }
 
+/// Where the intersection of the surfaces `a` and `b` is sought that `curve` over `range` approximates, running
+/// through the points `through`: in space the box of the curve and the points, grown by
+/// [`MAX_CURVE_APPROXIMATION`]; on each surface the box of its points within that distance of the curve
+/// ([`GeometricAlgorithmsCurve::uv_box_on`]), as a region of that surface ([`SurfaceEval::region_about`]). Empty where
+/// the curve cannot be followed on a surface.
+///
+/// Decision: the part of each surface about the curve, also in a periodic direction. The range in space bounds only
+/// where the search starts, and a branch is followed to a rim of the ranges on the surfaces; over a whole period
+/// that is every curve the two surfaces have in common through the start, around both of them. Two pipe bends of one
+/// radius whose centre lines cross (two tori) have five crossings of branches, of which an edge from an equator to
+/// the nearest one sees one, and every tangential edge of a round against a cylinder was followed around the
+/// cylinder. Rejected: one period per periodic direction, which did that.
+///
+/// # Cost
+/// The table of the curve on both surfaces.
+fn region_about(curve: &Curve, (t0, t1): (f64, f64), [a, b]: [&Surface; 2], through: &[Vec3]) -> Option<SearchRegion> {
+    let space = curve
+        .bounding_box(t0, t1)
+        .union(&Box3::from_points(through.iter().copied()))
+        .expanded(MAX_CURVE_APPROXIMATION);
+    let range = |s: &Surface| -> Option<Box2> {
+        let uv = curve.uv_box_on(s, t0, t1, MAX_CURVE_APPROXIMATION).ok()?;
+        Some(s.region_about(uv))
+    };
+    Some(SearchRegion {
+        uv_a: range(a)?,
+        uv_b: range(b)?,
+        space,
+    })
+}
+
 /// The geometry of edge `i` as the intersection of the surfaces of the two faces that run through it, which its curve
 /// over `range` approximates: the branch between its vertices, the intersection split at them, that lies nearest to
 /// the curve, with its curves on both surfaces. Searched near the curve (its box grown by
@@ -500,20 +531,7 @@ fn intersected(
     } else {
         vec![spec.vertices[edge.start], spec.vertices[edge.end]]
     };
-    let space = edge
-        .curve
-        .bounding_box(t0, t1)
-        .union(&Box3::from_points(through.iter().copied()))
-        .expanded(MAX_CURVE_APPROXIMATION);
-    let range = |s: &Surface| -> Option<Box2> {
-        let uv = edge.curve.uv_box_on(s, t0, t1, MAX_CURVE_APPROXIMATION).ok()?;
-        Some(s.principal_region(uv))
-    };
-    let region = SearchRegion {
-        uv_a: range(a)?,
-        uv_b: range(b)?,
-        space,
-    };
+    let region = region_about(&edge.curve, (t0, t1), [a, b], &through)?;
     let reach = largest_exact(
         through
             .iter()
@@ -1155,6 +1173,54 @@ mod tests {
         let curve = pm_geometry::NurbsCurve::new(std::sync::Arc::new(knots), points, Vec::new()).expect("regular");
         spec.edges[e].curve = Curve::Nurbs(std::sync::Arc::new(curve));
         (spec, e)
+    }
+
+    /// The search for the curve of an edge stays about the edge, also around a surface: a quarter of the circle in
+    /// which a cylinder of radius 2 meets the plane z = 1, across the seam of the cylinder, is sought over a little
+    /// more than a quarter of its turn, beginning in its first period, and found there as one branch between its two
+    /// ends. A whole circle is sought over one period.
+    #[test]
+    fn the_curve_of_an_edge_is_sought_about_the_edge_also_around_a_periodic_surface() {
+        use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, TAU};
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(pm_geometry::Cylinder::new(frame, 2.0));
+        let plane = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X).expect("not parallel"),
+        ));
+        let at = Frame::new(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let circle = Curve::Circle(pm_geometry::Circle::new(at, 2.0));
+        let ends = [circle.eval(-FRAC_PI_4), circle.eval(FRAC_PI_4)];
+        let region =
+            region_about(&circle, (-FRAC_PI_4, FRAC_PI_4), [&cylinder, &plane], &ends).expect("on both surfaces");
+        let (u0, u1) = (region.uv_a.min.x, region.uv_a.max.x);
+        assert!((0.0..TAU).contains(&u0), "begins in the first period: {u0}");
+        assert!(
+            u1 - u0 > FRAC_PI_2 && u1 - u0 < FRAC_PI_2 + 0.1,
+            "about the quarter: {u0} to {u1}"
+        );
+        assert!(
+            u0 < TAU - FRAC_PI_4 && u1 > TAU + FRAC_PI_4,
+            "the quarter across the seam: {u0} to {u1}"
+        );
+        let hints = Hints {
+            through: ends.to_vec(),
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let x = cylinder
+            .intersect(&plane, &region, &hints, LINEAR_RESOLUTION)
+            .expect("a circle");
+        let between: Vec<_> = x
+            .branches
+            .iter()
+            .filter(|b| matches!(b.ends, BranchEnds::Open(s, e) if x.points[s].hint.is_some() && x.points[e].hint.is_some()))
+            .collect();
+        assert_eq!(between.len(), 1, "one branch between the ends: {:?}", x.branches.len());
+        let middle = between[0].curve.eval((between[0].t0 + between[0].t1) / 2.0);
+        assert!(middle.dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-9, "{middle:?}");
+        // The whole circle: one period of the cylinder.
+        let whole = region_about(&circle, (0.0, TAU), [&cylinder, &plane], &[circle.eval(0.0)]).expect("on both");
+        assert_eq!((whole.uv_a.min.x, whole.uv_a.max.x), (0.0, TAU));
     }
 
     #[test]

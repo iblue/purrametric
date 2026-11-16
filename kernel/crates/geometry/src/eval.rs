@@ -21,6 +21,7 @@ use crate::derivatives::{CurveDerivatives, PCurveDerivatives, SurfaceDerivatives
 use crate::domain::{CurveDomain, Domain, ParameterAxis};
 use crate::normal_cone::NormalCone;
 use crate::pcurve::PCurve;
+use crate::periodic::representative_from;
 use crate::singularity::{Singularity, SingularityKind};
 use crate::surface::Surface;
 
@@ -804,6 +805,61 @@ pub trait SurfaceEval {
         let (pu, pv) = self.periods();
         let (u0, u1) = pu.map_or((within.min.x, within.max.x), |p| (0.0, p));
         let (v0, v1) = pv.map_or((within.min.y, within.max.y), |p| (0.0, p));
+        self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
+    }
+
+    /// The region of a search about the box `about` of the parameter plane, e.g. the box of a curve on the surface:
+    /// the same part of the surface, where a face on it would have its range. Per periodic direction the range of
+    /// `about` moved by whole periods so that it begins in [0, P), and one period [0, P] where `about` is as wide as
+    /// the period or wider (within the parameter resolution) or unbounded; in the others the range of `about`; cut
+    /// to the domain. Against [`SurfaceEval::principal_region`] it keeps to the part asked about in a periodic
+    /// direction too: a search over a whole period follows every curve it finds around the surface.
+    ///
+    /// # Parameters
+    /// - `about`: the box the search is about, in any representation of the periodic directions; a side may be
+    ///   unbounded.
+    ///
+    /// # Returns
+    /// The region, with every bounded periodic range beginning in [0, P).
+    ///
+    /// # Preconditions
+    /// `about` is not empty.
+    ///
+    /// # Cost
+    /// One call of `domain`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Cylinder, Frame, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    /// use std::f64::consts::TAU;
+    ///
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Cylinder::new(frame, 2.0);
+    /// // A box across the seam, as a curve unrolled from u = −0.2 to 0.3 has it, between the heights 1 and 4.
+    /// let region = cylinder.region_about(Box2::new(Vec2::new(-0.2, 1.0), Vec2::new(0.3, 4.0)));
+    /// assert!((region.min.x - (TAU - 0.2)).abs() < 1e-12 && (region.max.x - (TAU + 0.3)).abs() < 1e-12);
+    /// assert_eq!((region.min.y, region.max.y), (1.0, 4.0));
+    /// // A box all the way round is one period.
+    /// let round = cylinder.region_about(Box2::new(Vec2::new(-4.0, 1.0), Vec2::new(4.0, 4.0)));
+    /// assert_eq!((round.min.x, round.max.x), (0.0, TAU));
+    /// ```
+    fn region_about(&self, about: Box2) -> Box2 {
+        let (pu, pv) = self.periods();
+        let along = |lo: f64, hi: f64, period: Option<f64>| match period {
+            None => (lo, hi),
+            Some(p) => {
+                let local = lo.is_finite() && hi.is_finite() && compare_parameters(hi - lo, p) == Comparison::Less;
+                if local {
+                    let start = representative_from(lo, 0.0, p);
+                    (start, start + (hi - lo))
+                } else {
+                    (0.0, p)
+                }
+            }
+        };
+        let (u0, u1) = along(about.min.x, about.max.x, pu);
+        let (v0, v1) = along(about.min.y, about.max.y, pv);
         self.domain(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1))).range
     }
 
@@ -1865,6 +1921,49 @@ mod tests {
         let line2 = Line2::new(Vec2::ZERO, Vec2::new(0.0, 1.0));
         let d = line2.domain(f64::NEG_INFINITY, f64::INFINITY);
         assert_eq!(line2.principal_range(f64::NEG_INFINITY, f64::INFINITY), d.range);
+    }
+
+    /// The region about a box stays with the part asked about: in a periodic direction the range moved into the
+    /// first period, across its end where the box lies across the seam; one period where the box is as wide as the
+    /// period, wider or unbounded; the range itself in a direction without a period, cut to the domain.
+    #[test]
+    fn the_region_about_a_box_keeps_its_part_of_a_periodic_direction() {
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let about = |u0: f64, u1: f64, v0: f64, v1: f64| Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1));
+        let close = |a: Box2, b: Box2| (a.min - b.min).length() < 1e-12 && (a.max - b.max).length() < 1e-12;
+        let torus = Torus::new(frame, 5.0, 1.0);
+        // Within the first period: as given. A period further on in u and across the seam in v: moved back.
+        assert!(close(
+            torus.region_about(about(1.0, 2.0, 3.0, 4.0)),
+            about(1.0, 2.0, 3.0, 4.0)
+        ));
+        assert!(close(
+            torus.region_about(about(1.0 + TAU, 2.0 + TAU, -0.5, 0.25)),
+            about(1.0, 2.0, TAU - 0.5, TAU + 0.25)
+        ));
+        // As wide as the period, wider, or unbounded: one period.
+        for wide in [about(0.3, 0.3 + TAU, 1.0, 2.0), about(-9.0, 9.0, 1.0, 2.0)] {
+            assert!(close(torus.region_about(wide), about(0.0, TAU, 1.0, 2.0)), "{wide:?}");
+        }
+        let unbounded = Box2::new(Vec2::new(f64::NEG_INFINITY, 1.0), Vec2::new(f64::INFINITY, 2.0));
+        assert!(close(torus.region_about(unbounded), about(0.0, TAU, 1.0, 2.0)));
+        // A sphere has a period in u only, and ends at its poles in v.
+        let sphere = Sphere::new(frame, 2.0);
+        let r = sphere.region_about(about(-0.25, 0.5, -9.0, 9.0));
+        assert!(
+            (r.min.x - (TAU - 0.25)).abs() < 1e-12 && (r.max.x - (TAU + 0.5)).abs() < 1e-12,
+            "{r:?}"
+        );
+        assert!(
+            (r.min.y + FRAC_PI_2).abs() < 1e-12 && (r.max.y - FRAC_PI_2).abs() < 1e-12,
+            "{r:?}"
+        );
+        // A plane has none: the box itself.
+        let plane = Plane::new(frame);
+        assert_eq!(
+            plane.region_about(about(-3.0, 2.0, -1.0, 7.0)),
+            about(-3.0, 2.0, -1.0, 7.0)
+        );
     }
 
     #[test]
