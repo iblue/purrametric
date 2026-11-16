@@ -1,6 +1,6 @@
 ssi.no-closed-form | nurbs surface degree (2, 1) with 3 × 2 points, rational x nurbs surface degree (2, 1) with 3 × 2 points, rational: no closed form applies to this position
 ssi.region | a = nurbs surface degree (2, 1) with 3 × 2 points, rational, b = nurbs surface degree (2, 1) with 3 × 2 points, rational, way: general, both sides are subdivided into pairs, range of the subdivided side Box2 { min: Vec2 { x: 0.0, y: 0.0 }, max: Vec2 { x: 1.0, y: 1.0 } }
-ssi.crest | a crest over [0, 1] across U: [Along { s0: 0.0, s1: 1.0, gap: Range { lo: -2.134238603724594e-10, hi: 2.134238599791673e-10 } }]
+ssi.crest | a crest over [0, 1] across U: [Along { s0: 0.0, s1: 1.0, gap: Range { lo: -2.134238603724989e-10, hi: 2.1342385997920678e-10 } }]
 ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | nurbs degree 2 with 3 points, rational intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 1 points, 0 sections
 ssi.rim-general | nurbs degree 1 with 2 points, rational intersected with nurbs surface degree (2, 1) with 3 × 2 points, rational as a curve against a surface: 0 points, 0 sections
