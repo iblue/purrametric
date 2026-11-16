@@ -213,19 +213,19 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=71.7979174964218 r=3 x plane: a closed form applies, 1 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | torus R=71.7979174964218 r=3 x plane: a closed form applies, 1 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=71.7979174964218 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=55.63268601928905 half angle=0.6399677252663631: a closed form applies, 0 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=55.63268601928905 half angle=0.6399677252663631: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=90.39229704714376 half angle=0.9308286015285332: a closed form applies, 0 branches
+ssi.closed-form | torus R=71.7979174964218 r=3 x cone r=90.39229704714376 half angle=0.9308286015285332: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along line x torus R=71.7979174964218 r=3: no closed form applies to this position
 ssi.region | a = blend along line, b = torus R=71.7979174964218 r=3, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -6.272708781493357, y: -1.6138963479424753 }, max: Vec2 { x: 19.35431237750373, y: 1.6431531090141727 } }
@@ -792,21 +792,21 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x plane: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x plane: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=77.4574767857439 half angle=1.0977301634703325: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=77.4574767857439 half angle=1.0977301634703325: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=90.39229704714376 half angle=0.9308286015285332: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=90.39229704714376 half angle=0.9308286015285332: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=118.28491818583663 half angle=1.0977301634703325: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x cone r=118.28491818583663 half angle=1.0977301634703325: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x plane: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x plane: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=52.046662332364804 r=3 x blend along line: no closed form applies to this position
 ssi.region | a = torus R=52.046662332364804 r=3, b = blend along line, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -0.002605962765505853, y: -0.7991332958740561 }, max: Vec2 { x: 13.095818797315594, y: 0.8259647577770306 } }
@@ -891,7 +891,7 @@ ssi.roots | 8 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=71.7979174964218 r=3: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=71.7979174964218 r=3: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 105 points x cone r=118.2849181858366 half angle=0.47306616332456397: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 105 points, b = cone r=118.2849181858366 half angle=0.47306616332456397, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -3.0666805269282618, y: -1.5708510496550039 }, max: Vec2 { x: -3.002543113639201, y: 1.5709604963897896 } }
@@ -1674,23 +1674,23 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x plane: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x plane: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=118.2849181858366 half angle=0.47306616332456397: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x torus R=62.79020747232717 r=36.61771631453519: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=53.09253207933743 half angle=0.47306616332456414: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=77.4574767857439 half angle=1.0977301634703325: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=77.4574767857439 half angle=1.0977301634703325: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=118.28491818583663 half angle=1.0977301634703325: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=118.28491818583663 half angle=1.0977301634703325: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x plane: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x plane: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=77.45747678574389 half angle=0.9308286015285332: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x cone r=77.45747678574389 half angle=0.9308286015285332: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=56.247522453786786 r=3 x torus R=71.7979174964218 r=3: a closed form applies, 0 branches
+ssi.closed-form | torus R=56.247522453786786 r=3 x torus R=71.7979174964218 r=3: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | blend along nurbs degree 5 with 105 points x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 5 with 105 points, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 4.807947878756115, y: -1.5708510496613899 }, max: Vec2 { x: 4.8720852943276505, y: 1.5709604964093007 } }
@@ -2285,7 +2285,7 @@ ssi.roots | 0 rims of leaves, 0 zeros of the distance along them
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=56.247522453786786 r=3: a closed form applies, 0 branches
+ssi.closed-form | torus R=52.046662332364804 r=3 x torus R=56.247522453786786 r=3: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points []
 ssi.no-closed-form | torus R=52.046662332364804 r=3 x blend along nurbs degree 5 with 105 points: no closed form applies to this position
 ssi.region | a = torus R=52.046662332364804 r=3, b = blend along nurbs degree 5 with 105 points, way: along the cross sections of the blend surface b, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 1.803924625180318, y: -1.6582388611917378 }, max: Vec2 { x: 5.911809478497194, y: 1.8714554521460125 } }

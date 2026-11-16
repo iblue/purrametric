@@ -1134,6 +1134,7 @@ fn run_intersection_model(model: &str, p: f64) -> Stopped {
                         .iter()
                         .filter(|p| !format!("{:?}", p.kind).starts_with("Boundary"))
                         .map(|p| format!("{:?}", p.kind))
+                        .chain((!r.regions.is_empty()).then(|| format!("{} regions", r.regions.len())))
                         .chain((!r.uncertain.is_empty()).then(|| format!("{} undecided", r.uncertain.len())))
                         .collect();
                     (r.branches.len(), points)

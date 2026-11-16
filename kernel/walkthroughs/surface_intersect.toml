@@ -79,9 +79,9 @@ test = "ssi/two-blend-bands-in-a-mitre"
 id = "identical-patches"
 title = "Two identical patches"
 group = "ladder"
-why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision reaches SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: the pairs still open are undecided regions (PairLimit), merged where they meet (two here: the pairs along the rims both ranges share fall away with the touches along those rims), which the caller, who knows its faces, drops beside them or fails at. Before the regions the whole intersection failed as NotConverged."
+why = "The surfaces are one map: both are polynomial NURBS surfaces of the same degrees over the same range, and over every cell of the knots of both their pieces in Bernstein form have the same control points within the tolerance. The definitions tell that, as they tell two planes or two coaxial cylinders, so the result is the region over the overlap of the ranges, without a subdivision. Before, the normal cones of the pieces never separated, the subdivision ran to SUBDIVISION_MAX_PAIRS, and the pairs still open were undecided regions."
 model = "identical-patches"
-stops = [[0.0, "0 branches, 2 undecided"]]
+stops = [[0.0, "0 branches, 1 regions"]]
 
 [[case]]
 id = "parabola-touch"
@@ -125,4 +125,4 @@ reason = "Raised by a curve against an extrusion, one level below; line_starts t
 
 [[uncovered]]
 error = "NotConverged"
-reason = "Every limit of the subdivision and every corrector that gives up while tracing is an undecided region of the result, no failure (identical-patches, parabola-touch); NotConverged leaves intersect only where a closed form fails, which no model here reaches."
+reason = "Every limit of the subdivision and every corrector that gives up while tracing is an undecided region of the result, no failure; NotConverged leaves intersect only where a closed form fails, which no model here reaches."

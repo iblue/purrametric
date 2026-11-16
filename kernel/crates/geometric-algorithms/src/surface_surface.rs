@@ -115,7 +115,11 @@ fn intersect_within(
         Ok(geometry) => {
             pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.closed-form", || {
                 (
-                    format!("{a} x {b}: a closed form applies, {} branches", geometry.branches.len()),
+                    format!(
+                        "{a} x {b}: a closed form applies, {} branches, {} regions",
+                        geometry.branches.len(),
+                        geometry.regions.len()
+                    ),
                     Vec::new(),
                 )
             });

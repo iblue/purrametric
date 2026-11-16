@@ -36,7 +36,7 @@ ssi.subdivide | level 12: 2 away, 0 split, 0 leaf, 0 suspicious
 ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 0 branches, points []
-ssi.closed-form | cylinder r=1 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=1 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | blend along nurbs degree 3 with 6 points, rational x plane: no closed form applies to this position
 ssi.region | a = blend along nurbs degree 3 with 6 points, rational, b = plane, way: along the cross sections of the blend surface a, b enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: 0.02443575196804711, y: -1.5200925297190304 }, max: Vec2 { x: 3.0467129705823788, y: 1.523285693298516 } }

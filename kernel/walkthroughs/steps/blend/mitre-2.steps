@@ -23,61 +23,61 @@ blend.B4 | edge over [0.000, 20.000], piece over [-8.000, 28.000]; edge over [0.
 blend.B2 | piece 0 side 0 on FaceId(3): [Entering, Leaving]; piece 0 side 1 on FaceId(2): [Entering, Leaving]; piece 1 side 0 on FaceId(4): [Entering, Leaving]; piece 1 side 1 on FaceId(2): [Entering, Leaving]; piece 2 side 0 on FaceId(5): [Entering, Leaving]; piece 2 side 1 on FaceId(2): [Entering, Leaving]; piece 3 side 0 on FaceId(6): [Entering, Leaving]; piece 3 side 1 on FaceId(2): [Entering, Leaving]
 blend.B6 | 4 pieces, 40 curves, 32 corners, supports [FaceId(2), FaceId(3), FaceId(4), FaceId(5), FaceId(6)]
 blend.C1 | 32 corners became vertices, 12 edges of the body split at them, 40 curves became edges
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=4 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches
+ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches
+ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches
+ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches
+ssi.closed-form | cylinder r=4 x cylinder r=4: a closed form applies, 4 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 blend.C2 | 12 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 72 points
 blend.C3 | 72 points in 32 groups

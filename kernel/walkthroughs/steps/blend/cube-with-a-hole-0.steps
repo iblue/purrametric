@@ -8,9 +8,9 @@ blend.B4 | edge over [0.000, 112.098], piece over [-6.000, 118.098]
 blend.B2 | piece 0 side 0 on FaceId(2): [Entering, Leaving]; piece 0 side 1 on FaceId(3): [Entering, Leaving]
 blend.B6 | 1 pieces, 8 curves, 8 corners, supports [FaceId(2), FaceId(3)]
 blend.C1 | 8 corners became vertices, 4 edges of the body split at them, 8 curves became edges
-ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches
+ssi.closed-form | cylinder r=3 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.no-closed-form | cylinder r=3 x cylinder r=10.395323306109827: no closed form applies to this position
 ssi.region | a = cylinder r=3, b = cylinder r=10.395323306109827, way: implicit, a enters by its signed distance, range of the subdivided side Box2 { min: Vec2 { x: -6.283185307179586, y: -0.002 }, max: Vec2 { x: 0.0, y: 100.002 } }
