@@ -1104,7 +1104,7 @@ mod tests {
         // About the point at t = 0: the circle lies in the box for |t| below asin(1 / 5), on both sides of the start
         // of its turn, so a part at each end of the range, each with that end exactly.
         let parts = parts_near(&circle, (0.0, TAU), &cube(Vec3::new(5.0, 0.0, 0.0), 1.0));
-        let reach = (1.0f64 / 5.0).asin();
+        let reach = pm_numerics::asin(1.0 / 5.0);
         let [first, last] = parts[..] else {
             panic!("a part at each end of the turn, got {parts:?}");
         };
