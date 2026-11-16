@@ -729,11 +729,25 @@ fn pipe_bends() -> Pair {
     (a, b, region, hints, 1.0000000289845704e-5)
 }
 
+/// Over a whole turn of both tori the search ends, and gives the branch between the two vertices among the others.
+/// A branch that passes a crossing is replaced by its parts, traced anew; one of them began where its pieces end,
+/// 12.6 from the crossing its old start lay at, and kept the junction of that start, so that a later crossing ended
+/// it at a zone it did not lie in, which aborted. A part that does not end where the part it replaces ended leaves
+/// its crossing unresolved: two of the crossings are undecided regions here.
 #[test]
-#[ignore = "open: over a whole turn of both tori the search aborts in the bookkeeping of a crossing, where a branch \
-            that was replaced by its parts is ended at a junction; the import no longer asks over a whole turn"]
 fn two_pipe_bends_are_answered_over_a_whole_turn_of_both() {
+    let (a, b, region, hints, tol) = pipe_bends();
     asked(pipe_bends(), "00032662");
+    let x = a.intersect(&b, &region, &hints, tol).expect("answered");
+    let between = x.branches.iter().any(|branch| {
+        let crate::BranchEnds::Open(s, e) = branch.ends else {
+            return false;
+        };
+        let mut hinted = [x.points[s].hint, x.points[e].hint];
+        hinted.sort_unstable();
+        hinted == [Some(0), Some(1)]
+    });
+    assert!(between, "a branch from one vertex to the other");
 }
 
 /// The pair of a part that was read until the box of its edge stayed within the knots of its round: the touch then

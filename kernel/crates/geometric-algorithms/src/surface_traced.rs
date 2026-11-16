@@ -5421,13 +5421,13 @@ impl<'s> Search<'s> {
     /// pieces are built, because the corrector fails within it. The branch is closed if its walk comes back to the seed
     /// either way: ahead first, and behind only if ahead it ends.
     ///
-    /// Decision: a zone only for an end of the walk that is the end of its guide ([`TracedBranch::in_touch_zone`]). The
-    /// walk also ends as at a singular point where the pieces of the curve cannot be built further, before the guide
-    /// ends ([`Search::cut`]); the zone of the guide then lies at its own end, away from the end of the branch, which
-    /// has no zone to end in. Before, such an end got a zone all the same, and ending the branch at a junction asked
-    /// for an end in its zone and aborted: a branch that began at its seed, behind which no exact point was found,
-    /// with the zone of its guide 1.8 further back (the side of a round read from a file against the cylinder it
-    /// touches).
+    /// Decision: a zone only for an end of the walk that is the end of its guide ([`zones_at_ends`]), a preset one
+    /// too. The walk also ends as at a singular point where the pieces of the curve cannot be built further, before
+    /// the guide ends ([`Search::cut`]); the zone of the guide then lies at its own end, away from the end of the
+    /// branch, which has no zone to end in. Before, such an end got a zone all the same, and ending the branch at a
+    /// junction asked for an end in its zone and aborted: a branch that began at its seed, behind which no exact point
+    /// was found, with the zone of its guide 1.8 further back (the side of a round read from a file against the
+    /// cylinder it touches).
     ///
     /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
     /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a walk
@@ -5551,16 +5551,7 @@ impl<'s> Search<'s> {
                 zones[index] = Some(TouchZone { length, end: None });
             }
         }
-        // The zone of touch of a guide lies at its end. A singular end of the walk is that end, or the place before it
-        // at which the pieces of the curve end ([`Search::cut`]): such an end has no zone, the curve has no parameter
-        // beyond it, and the branch ends there as it was walked.
-        let with_zones = open.with_touch_zones(zones);
-        for &(index, _) in &singular {
-            let (direction, t) = [(Direction::Behind, t0), (Direction::Ahead, t1)][index];
-            if preset[index].is_none() && zones[index].is_some() && !with_zones.in_touch_zone(direction, t) {
-                zones[index] = None;
-            }
-        }
+        let zones = zones_at_ends(&open, zones, (t0, t1));
         if zones == preset {
             return Ok((Some(walked_data(&mut walked)?), singular));
         }
@@ -5613,7 +5604,14 @@ impl<'s> Search<'s> {
             // that takes no step, and the seed lies at the singular point.
             return Ok((None, singular));
         }
-        Ok((Some(raw(open, start.t, end.t, false, [None, None])?), singular))
+        // The loop ends where its pieces do, not where a zone preset for its guide lies ([`zones_at_ends`]).
+        let zones = zones_at_ends(open, open.touch_zones(), (start.t, end.t));
+        let curve = if zones == open.touch_zones() {
+            Arc::clone(open)
+        } else {
+            Arc::new(open.with_touch_zones(zones))
+        };
+        Ok((Some(raw(&curve, start.t, end.t, false, [None, None])?), singular))
     }
 
     /// Reads the guide of `curve` in `direction` until it leaves the parameter ranges of the region or ends. The
@@ -6898,9 +6896,18 @@ impl<'s> Search<'s> {
     /// The result holds where no part has an end at another junction from a split ([`split_at`]): such a part is
     /// traced anew from its seed past that end to the end of its guide, and keeps the junction of the end it had.
     ///
+    /// Decision: a part traced anew that takes over a junction of the part it replaces ends at that junction, where
+    /// the part ended; else the crossing is not resolved. The junction holds only of the stretch of the intersection
+    /// that ends there. An end that no junction holds yet may move: its point is a candidate still to come, found
+    /// again from the piece. Two pipe bends of one tube radius whose
+    /// centre circles cross have a branch that leaves a crossing along the plane both tubes touch, where its pieces end
+    /// 12.6 from the crossing; traced anew from a seed beyond another crossing it began there instead of at the
+    /// crossing, kept the junction of the old start all the same, and a later crossing ended it at a zone it did not
+    /// lie in, which aborted.
+    ///
     /// # Errors
-    /// [`IntersectionError::NotConverged`] if a seed is not found or a part traced from it does not end at the
-    /// crossing; the errors of tracing.
+    /// [`IntersectionError::NotConverged`] if a seed is not found, a part traced from it does not end at the
+    /// crossing, or it does not end at the junction it takes over from the part it replaces; the errors of tracing.
     fn replace_meeting(
         &self,
         branches: &mut Vec<Raw>,
@@ -6988,6 +6995,15 @@ impl<'s> Search<'s> {
             } else {
                 (singular, at_crossing)
             };
+            // At an end away from the crossing the piece takes the place of the part, and with it the junction that end
+            // lies at: it ends where the part did. A piece that ends elsewhere is another stretch of the intersection
+            // than the one that ends at that junction, and the crossing is not resolved this way.
+            for e in (0..2).filter(|&e| !fixed_at[e] && r.ends[e].is_some()) {
+                let (was, is) = (end_point(&part, e).position, end_point(&piece, e).position);
+                if !is.coincides(was, self.tol + part.deviation + piece.deviation) {
+                    return Err(IntersectionError::NotConverged(p.position));
+                }
+            }
             let (near, far): (Vec<_>, Vec<_>) = singular
                 .into_iter()
                 .partition(|&(e, q)| fixed_at[e] && q.coincides(p.position, self.tol));
@@ -7341,6 +7357,22 @@ fn beyond_upper(c: f64, (lo, hi): (f64, f64), period: Option<f64>) -> bool {
             ) != Ordering::Greater
         }
     }
+}
+
+/// Of the zones of touch `zones` (behind, ahead) of `curve` those in which the ends of a branch on it lie, at `t0`
+/// and at `t1` ([`TracedBranch::in_touch_zone`] of the curve with these zones); the others empty.
+///
+/// The zone of touch of a guide lies at its end, and a branch on the curve ends there or before it: where its walk
+/// left the ranges, or where the pieces of the curve cannot be built further ([`Search::cut`]). An end short of the
+/// zone has none. A curve that keeps a zone for such an end says of the branch what holds only of its guide, and
+/// whoever ends the branch at a junction would fix a zone the branch does not reach ([`end_at_junction`]).
+///
+/// # Cost
+/// The guide to its end in each direction with a zone, which the range of the zone needs.
+fn zones_at_ends(curve: &TracedBranch, zones: [Option<TouchZone>; 2], (t0, t1): (f64, f64)) -> [Option<TouchZone>; 2] {
+    let zoned = curve.with_touch_zones(zones);
+    [(zones[0], Direction::Behind, t0), (zones[1], Direction::Ahead, t1)]
+        .map(|(zone, direction, t)| zone.filter(|_| zoned.in_touch_zone(direction, t)))
 }
 
 /// The parameter of the foot of `p` on the branch `r` if `p` lies on it within the tolerance `tol` and the deviation
@@ -9710,18 +9742,35 @@ mod tests {
                 }
             }
         }
-        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions, and no
-        // others. Its loops run through the points where the tubes touch (z = ±r), where n_a × n_b reverses; the
-        // pieces end within the shortest step before such a point, and the crossings resolve there: the arcs between
-        // them, from one such point to the next or once around to the same, end at their crossings.
+        // The implicit way gives up at the limit of its pieces: the pieces still open are undecided regions. Its loops
+        // run through the points where the tubes touch (z = ±r), where n_a × n_b reverses; the pieces end within the
+        // shortest step before such a point, and the crossings resolve there: the arcs between them, from one such
+        // point to the next or once around to the same, end at their crossings.
+        // But for the crossings of one middle circle: the two on top lie 0.55 apart, and the branch between them runs
+        // along the top, where the tubes stay close. A part of it traced anew from its seed is the arc around the tube
+        // through the next crossing instead, which does not end where the part ended; such a crossing is not resolved,
+        // and is an undecided region of its own (before, the arc took the junction of the part it did not end at).
         search.way = Way::Implicit(Side::A);
         let gave_up = search.traced(&hints).expect("undecided regions, no failure");
         assert!(!gave_up.uncertain.is_empty());
         assert!(
-            gave_up.uncertain.iter().all(|r| r.reason == UncertainReason::PairLimit),
+            gave_up
+                .uncertain
+                .iter()
+                .all(|r| matches!(r.reason, UncertainReason::PairLimit | UncertainReason::Tracing)),
             "{:?}",
             gave_up.uncertain
         );
+        assert!(gave_up.uncertain.iter().any(|r| r.reason == UncertainReason::PairLimit));
+        // What is given holds: every end of a branch at a junction lies at it.
+        for (i, r) in gave_up.branches.iter().enumerate() {
+            for e in 0..2 {
+                if let Some(junction) = r.ends[e] {
+                    let gap = end_point(r, e).position.dist(gave_up.points[junction].position);
+                    assert!(gap <= TOL, "end {e} of branch {i} lies {gap} from junction {junction}");
+                }
+            }
+        }
         // Against the special case: every crossing of the way of the tubes is a junction of the implicit way, or lies
         // in a region where it gave up.
         for x in found.points.iter().filter(|p| p.kind == PointKind::Junction) {
