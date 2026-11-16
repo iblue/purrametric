@@ -161,20 +161,16 @@ fn shift_name(k: f64) -> String {
 /// - **A plane touching a cone along a generator, displaced within the tolerance**: nothing apart, crossings and
 ///   undecided regions into it; exact, the closed form through the apex decides.
 /// - **NURBS without a construction** touching a plane along a line, lying on it over a part, and a NURBS against its
-///   refinement: undecided, failures `Tangential` or `Coincident`, or crossings where the surfaces lie on each other.
+///   refinement moved beyond the tolerance: undecided, failures `Tangential` or `Coincident`, or crossings where the
+///   surfaces lie on each other. Within the tolerance the refinement is the same map, which the definitions tell.
 /// - **A circle swept along its axis against its cylinder**: two tangential branches instead of a region, undecided
 ///   displaced; lying on a plane: undecided.
 fn today(name: &str) -> Option<&'static str> {
     match name {
-        "nurbs / its refinement / +0.3" => Some("1U"),
-        "nurbs / its refinement / +0.9" => Some("1U"),
         "nurbs / its refinement / +1.5" => Some("1U"),
         "nurbs / its refinement / +3" => Some("1U"),
-        "nurbs / its refinement / -0.3" => Some("1U"),
-        "nurbs / its refinement / -0.9" => Some("1U"),
         "nurbs / its refinement / -1.5" => Some("1U"),
         "nurbs / its refinement / -3" => Some("1U"),
-        "nurbs / its refinement / exact" => Some("1U"),
         "nurbs lying on a plane over a part / plane / +0.3" => Some("fails Coincident"),
         "nurbs lying on a plane over a part / plane / +0.9" => Some("fails Coincident"),
         "nurbs lying on a plane over a part / plane / -0.3" => Some("1T 1X 2U"),

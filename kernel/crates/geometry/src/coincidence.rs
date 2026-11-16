@@ -9,13 +9,16 @@
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
 
-use pm_numerics::{Comparison, Vec3, classify, compare_exact};
+use pm_numerics::{Box2, Comparison, Vec2, Vec3, classify, compare_exact, is_sliver, same_parameter};
 
 use crate::cone::Cone;
 use crate::curve::Curve;
 use crate::cylinder::Cylinder;
+use crate::eval::SurfaceEval;
 use crate::extrusion::ExtrusionSurface;
+use crate::knots::KnotVector;
 use crate::line::Line;
+use crate::nurbs_surface::NurbsSurface;
 use crate::plane::Plane;
 use crate::sphere::Sphere;
 use crate::surface::Surface;
@@ -68,8 +71,11 @@ impl Surface {
     /// - every other pair of analytic kinds: never; `Apart`.
     /// - two extrusions: directions parallel (either sense), profiles one set ([`Curve::coincidence`]); `Undecided`.
     /// - two sweeps: equal motions, profiles one set; `Undecided`.
-    /// - NURBS, blends, lofts, guided lofts, an analytic against a procedural kind, two different procedural kinds:
-    ///   never; `Undecided`.
+    /// - two NURBS surfaces: the same map within the tolerance: polynomial, of equal degrees over the same range of
+    ///   their knots, the control points of their polynomial pieces over every cell of the knots of both within the
+    ///   tolerance of each other (a surface with knots inserted, or fitted again over finer breaks); `Undecided`.
+    /// - blends, lofts, guided lofts, a NURBS against another kind, an analytic against a procedural kind, two
+    ///   different procedural kinds: never; `Undecided`.
     ///
     /// Decision: from the definitions, per pair of kinds, not by sampling one surface against the other: samples
     /// decide nothing between them and need a region, which unbounded surfaces have not. A surface of one of the
@@ -93,8 +99,15 @@ impl Surface {
     /// its side faces differ only where the profile was cut into pieces (three collinear lines of one side of a
     /// twisted sweep, whose origins lie at the ends of their pieces). Different profiles, or different motions, may
     /// still sweep one surface (two profiles moved along the straight spine of an untwisted sweep): undecided, not
-    /// apart. Rejected: comparing NURBS, blends and lofts by their data, which say nothing about the set of points of
-    /// two different data, while equal data are equal values.
+    /// apart. Rejected: comparing blends and lofts by their data, which say nothing about the set of points of two
+    /// different data, while equal data are equal values.
+    ///
+    /// Decision: two NURBS surfaces are compared as maps, piece by piece in Bernstein form over the cells of the
+    /// knots of both, not by their knots and control points as given: the Bernstein form of a polynomial over a cell
+    /// is unique, whatever knots the surface was built on, and the difference of two pieces lies in the convex hull
+    /// of the differences of their control points. Two different maps onto one set of points (another
+    /// parametrization) stay undecided, and so do two maps farther apart than the tolerance, which may still lie on
+    /// each other along their tangents.
     ///
     /// # Parameters
     /// - `other`: the surface to compare with; the question is symmetric.
@@ -113,7 +126,9 @@ impl Surface {
     ///
     /// # Cost
     /// O(1) for analytic surfaces and for two sweeps or extrusions with analytic profiles; the comparison of the
-    /// motions of two sweeps, O(data) for a spine with data. No allocation.
+    /// motions of two sweeps, O(data) for a spine with data. No allocation. Two NURBS surfaces: five evaluations of
+    /// each, which tell most different surfaces apart, then per cell of the knots of both the Bernstein form of both
+    /// pieces; two lists of knots.
     ///
     /// # Examples
     /// ```
@@ -161,6 +176,7 @@ impl Surface {
             }
             (Surface::Extrusion(a), Surface::Extrusion(b)) => extrusions(a, b, tol, size),
             (Surface::Sweep(a), Surface::Sweep(b)) => sweeps(a, b, tol, size),
+            (Surface::Nurbs(a), Surface::Nurbs(b)) => nurbs_surfaces(a, b, tol),
             _ if self.is_analytic() && other.is_analytic() => Coincidence::Apart,
             _ => Coincidence::Undecided,
         }
@@ -310,6 +326,73 @@ fn cone_against(angle: f64, tol: f64, size: impl FnOnce() -> f64) -> Coincidence
         // The angle is not negative: no generator lies beyond the axis.
         Comparison::Less | Comparison::Greater => Coincidence::Apart,
     }
+}
+
+/// Two NURBS surfaces: the same set of points where they are the same map within the tolerance. Both polynomial (not
+/// rational) and not periodic, of the same degrees, over the same range of their knots to the parameter resolution;
+/// and over every cell of the grid of the knots of both, the control points of their polynomial pieces in Bernstein
+/// form ([`NurbsSurface::exact_patch`]) lie within `tol` of each other. The difference of the two maps over a cell
+/// has the differences of those points as its Bernstein coefficients and lies in their convex hull, so the points at
+/// equal parameters lie within `tol` of each other everywhere. Undecided otherwise, see [`Surface::coincidence`].
+///
+/// # Cost
+/// Five evaluations of each surface first; then per cell of the knots of both the Bernstein form of both pieces and
+/// the distances of their control points. Two lists of knots.
+fn nurbs_surfaces(a: &NurbsSurface, b: &NurbsSurface, tol: f64) -> Coincidence {
+    let degrees = |s: &NurbsSurface| (s.u_knots().degree(), s.v_knots().degree());
+    let periodic = |s: &NurbsSurface| s.u_knots().is_periodic() || s.v_knots().is_periodic();
+    if a.is_rational() || b.is_rational() || periodic(a) || periodic(b) || degrees(a) != degrees(b) {
+        return Coincidence::Undecided;
+    }
+    let (range, other) = (a.knot_range(), b.knot_range());
+    let same_range = same_parameter(range.min.x, other.min.x)
+        && same_parameter(range.max.x, other.max.x)
+        && same_parameter(range.min.y, other.min.y)
+        && same_parameter(range.max.y, other.max.y);
+    if !same_range {
+        return Coincidence::Undecided;
+    }
+    // The middle and the corners: most surfaces that are not the same map differ there.
+    let places = [
+        range.center(),
+        range.min,
+        range.max,
+        Vec2::new(range.min.x, range.max.y),
+        Vec2::new(range.max.x, range.min.y),
+    ];
+    if places
+        .iter()
+        .any(|uv| !a.eval(uv.x, uv.y).coincides(b.eval(uv.x, uv.y), tol))
+    {
+        return Coincidence::Undecided;
+    }
+    // The ends of the cells of both along one direction, ascending, each once.
+    let ends = |x: &KnotVector, y: &KnotVector| {
+        let mut ends: Vec<f64> = x
+            .intervals()
+            .chain(y.intervals())
+            .flat_map(|(_, from, to)| [from, to])
+            .collect();
+        ends.sort_by(|p, q| compare_exact(*p, *q, "knots of two surfaces, in their order"));
+        ends.dedup_by(|p, q| same_parameter(*p, *q));
+        ends
+    };
+    let (along_u, along_v) = (ends(a.u_knots(), b.u_knots()), ends(a.v_knots(), b.v_knots()));
+    let (degree_u, degree_v) = degrees(a);
+    for u in along_u.windows(2).filter(|u| !is_sliver(u[0], u[1])) {
+        for v in along_v.windows(2).filter(|v| !is_sliver(v[0], v[1])) {
+            let cell = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
+            let (Some(piece), Some(twin)) = (a.exact_patch(cell), b.exact_patch(cell)) else {
+                return Coincidence::Undecided;
+            };
+            let same =
+                (0..=degree_u).all(|i| (0..=degree_v).all(|j| piece.point(i, j).coincides(twin.point(i, j), tol)));
+            if !same {
+                return Coincidence::Undecided;
+            }
+        }
+    }
+    Coincidence::Same
 }
 
 /// Two extrusions: profiles that are one set of points and directions parallel over the extent (either sense, as the
@@ -550,6 +633,59 @@ mod tests {
         assert_eq!(both(&patch(0.0), &patch(1.0)), Coincidence::Undecided);
         let plane = Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z, Vec3::X)));
         assert_eq!(both(&patch(0.0), &plane), Coincidence::Undecided);
+    }
+
+    #[test]
+    fn two_nurbs_surfaces_are_one_where_they_are_the_same_map_within_the_tolerance() {
+        // The graph of a cubic over [−5, 5]², lifted, as a bicubic surface over the given breaks: exact for every
+        // choice of them, so two choices give one map on different knots.
+        let cubic = |x: f64, y: f64| 0.004 * (x * x * x - 3.0 * x * y * y) + 0.008 * y * y;
+        let graph = |f: &dyn Fn(f64, f64) -> f64, breaks: Vec<f64>| {
+            let (s, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| Ok(Vec3::new(x, y, f(x, y))))
+                .expect("a smooth graph");
+            Surface::Nurbs(Arc::new(s))
+        };
+        let coarse = graph(&cubic, vec![-5.0, 0.0, 5.0]);
+        let fine = |lift: f64| graph(&|x, y| cubic(x, y) + lift, vec![-5.0, -2.5, 0.0, 1.0, 5.0]);
+        assert_eq!(both(&coarse, &fine(0.0)), Coincidence::Same);
+        assert_eq!(both(&coarse, &fine(0.9 * TOL)), Coincidence::Same);
+        assert_eq!(both(&coarse, &fine(-0.9 * TOL)), Coincidence::Same);
+        // Farther apart than the tolerance at equal parameters: not the same map, and whether the sets lie on each
+        // other along their tangents the definitions do not tell.
+        assert_eq!(both(&coarse, &fine(1.5 * TOL)), Coincidence::Undecided);
+        // Another map that agrees with the first at the corners and the middle of the range, where the surfaces are
+        // compared first: the pieces differ.
+        let bulged = graph(
+            &|x, y| cubic(x, y) + 1e-6 * x * (x * x - 25.0) * (y * y - 25.0),
+            vec![-5.0, -2.5, 0.0, 1.0, 5.0],
+        );
+        assert_eq!(both(&coarse, &bulged), Coincidence::Undecided);
+        // Another range of the knots, other degrees, or weights: no comparison of the maps.
+        let longer = graph(&cubic, vec![-5.0, 0.0, 6.0]);
+        assert_eq!(both(&coarse, &longer), Coincidence::Undecided);
+        let knots = || Arc::new(KnotVector::new(1, vec![-5.0, -5.0, 5.0, 5.0], false).expect("clamped"));
+        let corners = vec![
+            Vec3::new(-5.0, -5.0, 0.0),
+            Vec3::new(-5.0, 5.0, 0.0),
+            Vec3::new(5.0, -5.0, 0.0),
+            Vec3::new(5.0, 5.0, 0.0),
+        ];
+        let flat = |weights: Vec<f64>| {
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(knots(), knots(), corners.clone(), weights).expect("a flat patch"),
+            ))
+        };
+        assert_eq!(
+            both(&graph(&|_, _| 0.0, vec![-5.0, 5.0]), &flat(Vec::new())),
+            Coincidence::Undecided
+        );
+        assert_eq!(
+            both(&flat(vec![1.0, 2.0, 2.0, 1.0]), &flat(vec![1.0, 3.0, 3.0, 1.0])),
+            Coincidence::Undecided
+        );
+        // The same bilinear patch built twice with other values of its knots is one map on other parameters: equal
+        // ranges are asked first.
+        assert_eq!(both(&flat(Vec::new()), &flat(Vec::new())), Coincidence::Same);
     }
 
     #[test]

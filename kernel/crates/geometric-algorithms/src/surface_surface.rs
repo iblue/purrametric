@@ -31,10 +31,12 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval, representative_from,
+    Coincidence, Curve, CurveEval, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+    representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, first_order_reach, larger_exact,
+    Box2, Box3, Comparison, Range, Vec3, classify, compare_exact, compare_parameters, first_order_reach, is_sliver,
+    larger_exact,
 };
 
 use crate::curve_distance::{is_longer_than, project};
@@ -346,8 +348,40 @@ impl Geometry {
     }
 }
 
+/// Two NURBS surfaces that are the same map within the tolerance ([`pm_geometry::Surface::coincidence`]): they lie
+/// on each other where the parameter ranges of the region overlap in a rectangle, a region with the normals the same
+/// way, and have nothing in common where the ranges are apart: points at different parameters are different points
+/// of a surface that does not meet itself. Empty where the surfaces are no such pair, or the ranges only touch along
+/// a line or in a point, which is traced as every touch along a rim is.
+///
+/// # Cost
+/// That of the comparison of the maps: some evaluations for a pair that is none, else the pieces of both.
+fn same_map(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Option<Geometry> {
+    let (Surface::Nurbs(_), Surface::Nurbs(_)) = (a, b) else {
+        return None;
+    };
+    if a.coincidence(b, tol, || region.space.diagonal()) != Coincidence::Same {
+        return None;
+    }
+    let common = region.uv_a.intersection(&region.uv_b);
+    let mut geometry = Geometry::default();
+    if common.is_empty() {
+        return Some(geometry);
+    }
+    if is_sliver(common.min.x, common.max.x) || is_sliver(common.min.y, common.max.y) {
+        return None;
+    }
+    geometry.regions.push(CoincidentRegion {
+        orientation: Orientation::Same,
+    });
+    Some(geometry)
+}
+
 /// The closed form of the pair, see the module: the families and the special cases in their order.
 fn closed_form(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Result<Geometry, Unclosed> {
+    if let Some(g) = same_map(a, b, region, tol) {
+        return Ok(g);
+    }
     if matches!(a, Surface::Nurbs(_)) || matches!(b, Surface::Nurbs(_)) {
         return Err(Unclosed::Traced);
     }
@@ -883,6 +917,50 @@ mod tests {
     use crate::{DistanceCheck, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, GeometricAlgorithmsSurface};
 
     const TOL: f64 = LINEAR_RESOLUTION;
+
+    /// Two NURBS surfaces that are one map on different knots lie on each other where their ranges overlap in a
+    /// rectangle, have nothing in common where the ranges are apart, and are left to the tracing where the ranges
+    /// only touch or the maps differ by more than the tolerance.
+    #[test]
+    fn nurbs_surfaces_that_are_one_map_lie_on_each_other_where_their_ranges_overlap() {
+        let cubic = |x: f64, y: f64| 0.004 * (x * x * x - 3.0 * x * y * y) + 0.008 * y * y;
+        let graph = |lift: f64, breaks: Vec<f64>| {
+            let (s, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+                Ok(Vec3::new(x, y, cubic(x, y) + lift))
+            })
+            .expect("a smooth graph");
+            Surface::Nurbs(Arc::new(s))
+        };
+        let coarse = graph(0.0, vec![-5.0, 0.0, 5.0]);
+        let fine = graph(0.5 * TOL, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        let over = |u: (f64, f64)| Box2::new(Vec2::new(u.0, -5.0), Vec2::new(u.1, 5.0));
+        let space = Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0));
+        let within = |uv_a: Box2, uv_b: Box2| SearchRegion { uv_a, uv_b, space };
+        // Overlapping from x = 0 to 1: a region with the normals the same way, and nothing else.
+        let region = within(over((-5.0, 1.0)), over((0.0, 5.0)));
+        let g = same_map(&coarse, &fine, &region, TOL).expect("one map");
+        assert_eq!(
+            g.regions,
+            vec![CoincidentRegion {
+                orientation: Orientation::Same
+            }]
+        );
+        assert!(g.branches.is_empty() && g.points.is_empty() && g.uncertain.is_empty());
+        let x = coarse
+            .intersect(&fine, &region, &Hints::default(), TOL)
+            .expect("the closed form of one map");
+        assert_eq!(x.regions.len(), 1);
+        assert!(x.branches.is_empty() && x.points.is_empty() && x.uncertain.is_empty());
+        // Apart in the parameters: nothing.
+        let g = same_map(&coarse, &fine, &within(over((-5.0, -1.0)), over((1.0, 5.0))), TOL).expect("one map");
+        assert!(g.regions.is_empty() && g.branches.is_empty() && g.points.is_empty() && g.uncertain.is_empty());
+        // Touching along the line x = 0, and a map farther off than the tolerance: not decided here.
+        assert!(same_map(&coarse, &fine, &within(over((-5.0, 0.0)), over((0.0, 5.0))), TOL).is_none());
+        let lifted = graph(1.5 * TOL, vec![-5.0, -2.5, 0.0, 2.5, 5.0]);
+        assert!(same_map(&coarse, &lifted, &region, TOL).is_none());
+        // Another kind of surface is no such pair.
+        assert!(same_map(&coarse, &plane(Vec3::ZERO, Vec3::Z), &region, TOL).is_none());
+    }
 
     fn cylinder(origin: Vec3, radius: f64) -> Surface {
         Surface::Cylinder(Cylinder::new(frame(origin, Vec3::Z), radius))
