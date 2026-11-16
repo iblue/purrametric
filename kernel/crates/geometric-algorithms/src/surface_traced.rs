@@ -273,7 +273,7 @@ use crate::march::{
     Condition, Direction, GuideNode, GuidePoint, Side, SurfacePair, TouchZone, TracedBranch, implicit_side,
 };
 use crate::patch_tree::{LEAF_RIM_PLACE_SHARE, NodeBounds, RIM_BAND_FACTOR, Tree};
-use crate::surface_crest::{Banded, Crest, CrestPart, Gap, Lies, Other};
+use crate::surface_crest::{Banded, Crest, CrestCurve, CrestPart, Gap, Lies, Other};
 use crate::surface_distance::{self, OntoSurface};
 use crate::surface_lift::{Lift, Lifted, Pair, emit, shallow, within};
 use crate::surface_surface::{Geometry, Raw, Unclosed};
@@ -373,6 +373,21 @@ struct RimLine {
 }
 
 impl RimLine {
+    /// The point of the parameter plane of the surface of the line at the parameter `t` along it.
+    fn uv_at(&self, t: f64) -> Vec2 {
+        Vec2::ZERO
+            .with_component(self.axis.index(), t)
+            .with_component(self.axis.other().index(), self.at)
+    }
+
+    /// The line as a curve in the parameter plane of its surface, with the parameter along it as its parameter.
+    fn pcurve(&self) -> PCurve {
+        PCurve::Line2(Line2::new(
+            self.uv_at(0.0),
+            Vec2::ZERO.with_component(self.axis.index(), 1.0),
+        ))
+    }
+
     /// A total order of the lines, equal for the same line.
     fn key(&self) -> (u8, usize, u64) {
         let side = match self.side {
@@ -2631,29 +2646,45 @@ impl<'s> Search<'s> {
                         }
                         let closed =
                             found.crest.is_closed() && same_parameter(s0, whole.0) && same_parameter(s1, whole.1);
-                        let touch = found.crest.pcurve().and_then(|on_surface| {
-                            let curve =
-                                Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
-                            let (on_other, fitted) = curve.pcurve_on(other, s0, s1, false).ok()?;
-                            let (pcurve_a, pcurve_b) = match found.side {
-                                Side::A => (on_surface, on_other),
-                                Side::B => (on_other, on_surface),
-                            };
-                            Some(Raw {
-                                deviation: larger_exact(
-                                    gap.largest_magnitude(),
-                                    fitted,
-                                    "deviations of a touch, the largest of which bounds all; a tie changes nothing",
-                                ),
-                                ..Raw::exact(curve, pcurve_a, pcurve_b, (s0, s1), closed, Contact::Tangential)
-                            })
-                        });
-                        match touch {
-                            Some(touch) => touches.push(touch),
-                            None => {
-                                let ends = [guide(found.crest.at(s0)), guide(found.crest.at(s1))];
-                                self.undecided_over(&ends, UncertainReason::Tracing);
+                        let touched = match found.crest.curve_over(s0, s1) {
+                            // Along a rim of the range: what that rim has in common with the other surface, as for
+                            // every rim.
+                            Some(CrestCurve::Rim(at)) => {
+                                let line = RimLine {
+                                    side: found.side,
+                                    axis: found.crest.across().other(),
+                                    at,
+                                };
+                                self.rim_touch(line, (s0, s1), touches)
                             }
+                            Some(CrestCurve::Spline(on_surface)) => {
+                                let curve =
+                                    Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
+                                let fit = curve.pcurve_on(other, s0, s1, false).ok();
+                                if let Some((on_other, fitted)) = fit {
+                                    let (pcurve_a, pcurve_b) = match found.side {
+                                        Side::A => (on_surface, on_other),
+                                        Side::B => (on_other, on_surface),
+                                    };
+                                    touches.push(Raw {
+                                        deviation: larger_exact(
+                                            gap.largest_magnitude(),
+                                            fitted,
+                                            "deviations of a touch, the largest of which bounds all; a tie changes \
+                                             nothing",
+                                        ),
+                                        ..Raw::exact(curve, pcurve_a, pcurve_b, (s0, s1), closed, Contact::Tangential)
+                                    });
+                                    true
+                                } else {
+                                    false
+                                }
+                            }
+                            None => false,
+                        };
+                        if !touched {
+                            let ends = [guide(found.crest.at(s0)), guide(found.crest.at(s1))];
+                            self.undecided_over(&ends, UncertainReason::Tracing);
                         }
                     }
                     CrestPart::Touch { s, .. } => {
@@ -5093,13 +5124,12 @@ impl<'s> Search<'s> {
         touches: &mut Vec<Raw>,
     ) -> Result<(), IntersectionError> {
         let Rim {
-            line: RimLine { side, axis: line, at },
+            line: RimLine { side, .. },
             t0,
             t1,
             other: other_range,
         } = rim;
         let (surface, other) = (self.pair.surface(side), self.pair.surface(side.other()));
-        let (axis, across) = (line.index(), line.other().index());
         let x = match onto.map_or_else(
             || curve.intersect_surface(other, t0, t1, other_range, self.tol),
             |onto| crate::curve_surface::intersect_prepared(curve, onto, t0, t1, other_range, self.tol),
@@ -5117,7 +5147,7 @@ impl<'s> Search<'s> {
             }
             x => x?,
         };
-        let uv_at = |t: f64| Vec2::ZERO.with_component(axis, t).with_component(across, at);
+        let uv_at = |t: f64| rim.line.uv_at(t);
         pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.rim-general", || {
             (
                 format!(
@@ -5151,7 +5181,7 @@ impl<'s> Search<'s> {
         for point in &x.points {
             push(point.t, point.position, point.uv);
         }
-        let own_line = PCurve::Line2(Line2::new(uv_at(0.0), Vec2::ZERO.with_component(axis, 1.0)));
+        let own_line = rim.line.pcurve();
         for s in &x.sections {
             let t = (s.t0 + s.t1) / 2.0;
             let (own_uv, other_uv) = (uv_at(t), s.pcurve.eval(t));
@@ -5169,6 +5199,34 @@ impl<'s> Search<'s> {
             }
         }
         Ok(())
+    }
+
+    /// Adds the touches along the stretch [t0, t1] of the parameter line `line`, a rim of the range of its surface
+    /// along which a crest says the surfaces touch, to `touches`: every section of the line on the other surface over
+    /// its range ([`Search::add_touch`]). Where the other surface ends before the stretch does, so does the touch.
+    /// False where the intersection of the line with the other surface gives up, or the surface has no such line.
+    ///
+    /// Decision: the sections of the rim, not a fit of the stretch onto the other surface. A crest of a signed
+    /// distance speaks of the whole other surface, and a stretch of it may run on where the range of that surface
+    /// has ended (the cross circle of a round along a corner sphere, which the crest follows around the sphere beyond
+    /// the octant, through its pole); the intersection of a curve and a surface is asked over that range, and gives
+    /// the part of the stretch within it.
+    ///
+    /// # Cost
+    /// One intersection of a parameter line with a surface.
+    fn rim_touch(&self, line: RimLine, (t0, t1): (f64, f64), touches: &mut Vec<Raw>) -> bool {
+        let Some(curve) = self.pair.surface(line.side).parameter_line(line.axis, line.at) else {
+            return false;
+        };
+        let other = self.pair.surface(line.side.other());
+        let Ok(x) = curve.intersect_surface(other, t0, t1, self.uv(line.side.other()), self.tol) else {
+            return false;
+        };
+        let own = line.pcurve();
+        for s in &x.sections {
+            self.add_touch(line.side, &curve, &own, s, touches);
+        }
+        true
     }
 
     /// Adds the section `s` of the curve `curve` on the surface of `side`, whose curve in the parameter plane of that

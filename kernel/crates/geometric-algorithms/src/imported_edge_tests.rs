@@ -1,15 +1,19 @@
 //! The pairs an import asks: two surfaces without faces, over the region about an edge of the file, with the vertices
 //! of the edge as the points the intersection runs through and their distance from the surfaces as the tolerance
-//! (ten times the linear resolution here, the accuracy of the file). Each is a pair of a part of the library of real
+//! (the linear resolution here: the vertices lie on both surfaces). Each is a pair of a part of the library of real
 //! parts whose reference could not be read: the edge is a side of a round, a rational surface of degree (3, 2), along
-//! which the round touches the cylinder or torus beside it. In three of the four the round runs out in a pole of its
+//! which the round meets the cylinder or torus beside it. In three of the four the round runs out in a pole of its
 //! patch, one of the two vertices.
 //!
-//! What the tolerance model wants of each is one tangential branch between the two vertices. What the search gives
-//! today is less: pieces of crossings within the tolerance of the touch with undecided regions between them, or a
-//! failure. The import takes a branch between the vertices where there is one and keeps the curve of the file where
-//! there is none, so both serve it; an abort does not. The tests hold what must hold either way: the search ends, and
-//! what it gives lies on both surfaces.
+//! The round of the file is a fit: along the edge its side lies on the surface beside it at a few places only, and
+//! between them up to 2 · 10⁻³ beside it, 20 to 220 of the tolerances asked, now on one side and now on the other (2
+//! to 14 crossings per edge, the normals 10⁻³ of a radian apart). At the tolerance asked the surfaces do not touch
+//! along the edge: they cross in short shallow arcs between those places and are apart between the arcs, and there
+//! is no branch between the two vertices. One tangential branch is the answer only at a tolerance of the distance of
+//! the fit. The import takes a branch between the vertices where there is one and keeps the curve of the file where
+//! there is none, so the answer serves it; an abort does not. What the search gives today is pieces of those arcs
+//! with undecided regions at the places where the rim crosses and at the pole, or a failure, after a second or
+//! more. The tests hold what must hold of any answer: the search ends, and what it gives lies on both surfaces.
 //!
 //! The regions of the fixtures are those the import asked before the box of an edge stayed within the range the
 //! definition of a surface gives ([`crate::GeometricAlgorithmsCurve::uv_box_on`]): about the pole they reach beyond
@@ -24,7 +28,7 @@
 
 use std::sync::Arc;
 
-use pm_geometry::{CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, Surface, Torus};
+use pm_geometry::{CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, PCurveEval, Surface, SurfaceEval, Torus};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 
 use crate::{GeometricAlgorithmsSurface, Hints, SearchRegion};
@@ -650,7 +654,12 @@ fn within_the_knots((a, b, region, hints, tol): Pair) -> Pair {
 }
 
 /// Asks the pair and checks what must hold of any answer: every branch lies on both surfaces within the tolerance
-/// and its own deviation at [`SAMPLES`] places, and every point given by a hint lies at that hint.
+/// and its own deviation at [`SAMPLES`] places, at the places its curves in their parameter planes give, and every
+/// point given by a hint lies at that hint.
+///
+/// At the places of its own curves, not at the nearest point of each surface: a region may reach onto the
+/// continuation of a surface beyond its knots, where a branch lies on the surface as the search follows it, and the
+/// nearest point is sought on the surface within its knots.
 fn asked((a, b, region, hints, tol): Pair, name: &str) {
     let Ok(x) = a.intersect(&b, &region, &hints, tol) else {
         // A failure the caller meets by keeping the curve it has.
@@ -660,7 +669,10 @@ fn asked((a, b, region, hints, tol): Pair, name: &str) {
         for k in 0..SAMPLES {
             let t = branch.t0 + (branch.t1 - branch.t0) * (k as f64 / (SAMPLES - 1) as f64);
             let p = branch.curve.eval(t);
-            let off = [(&a, region.uv_a), (&b, region.uv_b)].map(|(s, range)| s.project(p, range).1);
+            let off = [(&a, &branch.pcurve_a), (&b, &branch.pcurve_b)].map(|(s, pcurve)| {
+                let uv = pcurve.eval(t);
+                s.eval(uv.x, uv.y).dist(p)
+            });
             let bound = tol + branch.deviation;
             assert!(
                 off[0] <= bound && off[1] <= bound,
@@ -757,4 +769,108 @@ fn two_pipe_bends_are_answered_over_a_whole_turn_of_both() {
 #[test]
 fn a_branch_that_stops_before_the_crossing_it_was_traced_towards_ends_where_it_stopped() {
     asked(pair_00822892(), "00822892");
+}
+
+/// A cylinder against a round that runs out in a pole of its patch, over the region the import asks about the edge
+/// along its side v = 1: the edge of the mirrored half of the part of [`pair_00806958`].
+fn pair_00806958_at_its_pole() -> Pair {
+    let a = Surface::Cylinder(Cylinder::new(
+        Frame::new(
+            Vec3::new(13.0, 14.0, 0.5),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        )
+        .expect("not parallel"),
+        1.0,
+    ));
+    let b = {
+        let u = Arc::new(
+            KnotVector::new(
+                3,
+                vec![
+                    1.5707963267949,
+                    1.5707963267949,
+                    1.5707963267949,
+                    1.5707963267949,
+                    2.35619449019234,
+                    2.74889357189107,
+                    3.14159265358979,
+                    3.14159265358979,
+                    3.14159265358979,
+                    3.14159265358979,
+                ],
+                false,
+            )
+            .expect("valid knots"),
+        );
+        let v = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let points = vec![
+            Vec3::new(13.0, 15.0, 1.5),
+            Vec3::new(13.0, 15.0, 1.5),
+            Vec3::new(13.0, 15.0, 1.5),
+            Vec3::new(12.7382005863819, 14.659660762297401, 1.5),
+            Vec3::new(12.6989306297979, 14.698930629798399, 1.49999999995781),
+            Vec3::new(12.659660762297401, 14.7382005863819, 1.5),
+            Vec3::new(12.3482863952258, 14.152772313798598, 1.33730914067913),
+            Vec3::new(12.2207361670974, 14.2207361670973, 1.2378791171137098),
+            Vec3::new(12.152772313798598, 14.3482863952258, 1.33730914067913),
+            Vec3::new(12.052135468936799, 13.7677761096091, 0.892471775761096),
+            Vec3::new(12.012195833590301, 14.012195833590301, 0.767533293377634),
+            Vec3::new(11.7677761096091, 14.0521354689368, 0.892471775761096),
+            Vec3::new(12.0, 13.7000000000193, 0.630899719718063),
+            Vec3::new(11.9999999997824, 13.9999999997827, 0.5916296566283521),
+            Vec3::new(11.700000000019301, 14.0, 0.630899719718063),
+            Vec3::new(12.0, 13.700000000000001, 0.49999999999999906),
+            Vec3::new(12.0, 14.0, 0.49999999999999906),
+            Vec3::new(11.700000000000001, 14.0, 0.49999999999999906),
+        ];
+        let weights = vec![
+            1.0,
+            1.0,
+            1.0,
+            1.0,
+            0.999999999986801,
+            1.0,
+            1.0,
+            0.911046408252726,
+            1.0,
+            1.0,
+            0.746332197603174,
+            1.0,
+            1.0,
+            0.707106781260106,
+            1.0,
+            1.0,
+            0.707106781186548,
+            1.0,
+        ];
+        Surface::Nurbs(Arc::new(NurbsSurface::new(u, v, points, weights).expect("regular")))
+    };
+    let region = SearchRegion {
+        uv_a: Box2::new(
+            Vec2::new(4.70238898038469, -0.30999999999999717),
+            Vec2::new(6.293185307179587, 1.01),
+        ),
+        uv_b: Box2::new(
+            Vec2::new(1.5707963267949, -0.0030135880183173617),
+            Vec2::new(3.14159265358979, 1.0),
+        ),
+        space: Box3::new(
+            Vec3::new(11.99, 13.690000000000001, 0.4899999999999999),
+            Vec3::new(13.01, 15.01, 1.5100000000000002),
+        ),
+    };
+    let hints = Hints {
+        through: vec![Vec3::new(12.0, 13.700000000000001, 0.5), Vec3::new(13.0, 15.0, 1.5)],
+        known: Vec::new(),
+        touching: Vec::new(),
+    };
+    (a, b, region, hints, 1.0000000002512148e-5)
+}
+
+/// The pair of a part whose reference was read until a crest ran on along the rims of its range: a start beside
+/// that crest, at the pole of the round, gave a guide whose second node lay behind its first, which aborted.
+#[test]
+fn a_round_that_runs_out_in_a_pole_is_answered_about_the_edge_along_its_other_side() {
+    asked(pair_00806958_at_its_pole(), "00806958");
 }

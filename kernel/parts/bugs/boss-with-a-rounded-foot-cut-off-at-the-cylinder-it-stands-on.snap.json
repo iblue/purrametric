@@ -192,23 +192,23 @@
     {
       "feature": "Extrude 5",
       "counters": {
-        "BandParts": 115,
+        "BandParts": 259,
         "CandidatePairs": 95,
         "Classifications": 1503,
-        "CurveEvaluations": 360316,
+        "CurveEvaluations": 363228,
         "CurveSurfaceIntersections": 75,
         "FaceIntersections": 36,
         "Fits": 3,
-        "IsolationParts": 2248,
+        "IsolationParts": 2486,
         "LeafCopies": 20,
         "MarchingSteps": 190,
-        "NewtonSolves": 28193,
-        "NewtonSteps": 8036,
-        "Projections": 89366,
+        "NewtonSolves": 28188,
+        "NewtonSteps": 8027,
+        "Projections": 89356,
         "QuadratureIntervals": 2748,
         "RootSteps": 16880,
         "SubdivisionPairs": 2616,
-        "SurfaceEvaluations": 231630,
+        "SurfaceEvaluations": 235574,
         "SurfaceIntersections": 36
       }
     }

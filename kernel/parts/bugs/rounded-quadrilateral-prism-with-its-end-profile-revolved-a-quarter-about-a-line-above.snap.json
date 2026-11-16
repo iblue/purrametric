@@ -93,20 +93,21 @@
     {
       "feature": "Revolve 2",
       "counters": {
+        "BandParts": 32,
         "CandidatePairs": 343,
         "Classifications": 179,
-        "CurveEvaluations": 7006,
-        "CurveSurfaceIntersections": 131,
+        "CurveEvaluations": 7068,
+        "CurveSurfaceIntersections": 142,
         "FaceIntersections": 45,
         "IsolationParts": 6958,
         "LeafCopies": 17,
         "NewtonSolves": 84,
         "NewtonSteps": 24,
-        "Projections": 4129,
+        "Projections": 4093,
         "QuadratureIntervals": 352,
-        "RootSteps": 395,
-        "SubdivisionPairs": 286,
-        "SurfaceEvaluations": 4506,
+        "RootSteps": 519,
+        "SubdivisionPairs": 242,
+        "SurfaceEvaluations": 4670,
         "SurfaceIntersections": 45
       }
     }

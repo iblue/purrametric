@@ -1629,10 +1629,20 @@ impl SurfacePair {
         {
             if let Some((q, side, axis)) = self.pole_ahead(node, direction, h) {
                 // The step reaches a pole that lies on the other surface: the last node of the branch is the pole.
-                // Where the parameters there have no rates (no normal from the first derivatives), with the curvature
-                // of the node before it, and the tangent and the arc length to the pole along the circle of that
-                // curvature.
-                let n = match self.node(q, node.t) {
+                // Where the parameters there have no rates (no normal from the first derivatives), or the tangent
+                // there turns from the node before by more than a step may, with the curvature of the node before it,
+                // and the tangent and the arc length to the pole along the circle of that curvature. At a pole where
+                // the surfaces touch, n_a × n_b says nothing of the branch that arrives: a node with it turned by 134°
+                // from one 1.3 · 10⁻⁴ before it (a round that runs out in a pole on the cylinder beside it), and the
+                // piece between them was a hook.
+                let continues = |n: &GuideNode| {
+                    compare_exact(
+                        n.direction().angle(node.direction()),
+                        MARCH_MAX_ANGLE,
+                        "a turn against the bound of the march, with its margin",
+                    ) != Ordering::Greater
+                };
+                let n = match self.node(q, node.t).filter(continues) {
                     Some(n) => GuideNode {
                         t: node.t + sign * step_length(node, n.position, n.direction()),
                         ..n
