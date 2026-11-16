@@ -299,8 +299,9 @@ pub(crate) enum ArrangementError {
     /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
     /// cannot run.
     SeamedRing(EdgeId),
-    /// The edges stamped into the piece of this face form a net that closes no ring ([`crate::imprint::NoRing`]): they
-    /// end inside it apart from each other and from its loops.
+    /// The edges stamped into the piece of this face bound nothing that can be inserted
+    /// ([`crate::imprint::NoRing`]): the piece has no area, so that nothing is inside or outside it. Edges that end
+    /// inside a piece apart from each other and from its loops are no such failure, they are slits.
     NoRing(FaceId),
     /// A face rerouted along a path passes a vertex twice in a loop ([`stamp::Stamped::reroute`]).
     #[cfg_attr(

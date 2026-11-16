@@ -1,0 +1,23 @@
+description = "Bug report 2026-11-16-140411: a plate with a slanted bar on it (a round r = 4 at the foot of the bar, Fillet 1) and a tube standing on the plane through the upper edge of the end of the bar (Extrude 3), united (Boolean 1). The bar ends in the wall of the tube, and the upper edge of its end lies in the end face of the tube, which the two faces of the bar at that edge only touch from inside. Reported: the boolean between the two bodies fails; it failed with Operation.Boolean.Unresolved, in every kind."
+
+# Checked against the sketch. The body before the boolean: the plate 71.892 * 8.626 * 50 = 31 006.099, the bar 10 wide
+# over its quadrilateral of 541.451 = 5 414.514, and the round 13.183 * 16 (1 - pi / 4) = 45.265 (both slanted faces of
+# the bar have one slope, so the round is as long as the foot of the bar at every height), together 36 465.879. The
+# tube: pi (16.702^2 - 10.304^2) * 17 = 9 228.949. The end of the bar lies 14.032 from the axis of the tube, in its
+# wall, so the two share the bar from the outer cylinder to its end: 12.117 times the integral of
+# 51.277 - 65.310 + sqrt(16.702^2 - x^2) over x in [-5, 5], 292.861. United 36 465.879 + 9 228.949 - 292.861 =
+# 45 401.966. The area likewise: 11 565.690 + 3 970.387 less the 356.020 of what both share (the end of the bar, its
+# four sides within the tube and the piece of the outer cylinder within the bar) = 15 180.057, and the centroid from
+# the centroids of plate, bar, round, tube and what is shared. 15 faces: the 12 of the first body without the end of
+# the bar, and the 4 of the tube, whose end face stays whole; genus 1 for the bore of the tube.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 15
+edges = 31
+vertices = 18
+genus = 1
+volume = 45401.96631440935
+area = 15180.056856105737
+centroid = [0.005875678574311563, 16.39159203599715, 11.430137738469487]

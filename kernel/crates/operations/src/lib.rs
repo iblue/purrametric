@@ -473,7 +473,10 @@ pub trait OperationsWorld {
     ///    loop with `cut_ring`. If none applies, a net of chains lies inside the piece: from a chain with an end on a
     ///    loop, the path turning most to the left at every node is inserted as one chain where it reaches a loop, and
     ///    with `insert_slit` where it ends at a node no other chain goes on from (a curve that ends inside the face);
-    ///    a net that touches no loop gets a ring of it, the chain turning most to the left at every node, cut first.
+    ///    a net that touches no loop gets a ring of it, the chain turning most to the left at every node, cut first,
+    ///    and where that path ends at a node no other chain goes on from, the path is inserted with
+    ///    `insert_free_slit` (a curve that lies inside the face with both ends), after which the rest of the net
+    ///    touches a loop.
     /// 3. **Attachment:** where a vertex occurs more than once in a loop, the chain attaches between the lane that
     ///    begins there and the reversed lane that ends there in whose angle its tangent in (u, v) lies,
     ///    counterclockwise from the beginning lane, on the side of the face.
@@ -486,12 +489,14 @@ pub trait OperationsWorld {
     ///    classifications of the next step see curves that form a chain; at the end every loop is put into [0, P).
     ///
     /// Afterwards every edge has in this face as many lanes as it has sides in the face: two where both sides belong
-    /// to the face, also in the same piece (a slit after `join_loops` or `insert_slit`).
+    /// to the face, also in the same piece (a slit after `join_loops`, `insert_slit` or `insert_free_slit`).
     ///
     /// Addition: the slit, for a chain that ends inside the face, e.g. a tangential piece of a boolean that is
     /// imprinted because a transversal one ends at one of its ends, while its other end lies inside this face (the
     /// flat end of a cylinder touching another along a line that ends at the rim of the other's end). Without it such
-    /// a chain reached no loop and was a bug; the topology keeps an edge ending inside a face as a slit.
+    /// a chain reached no loop and was a bug; the topology keeps an edge ending inside a face as a slit. The same for
+    /// a chain that lies inside the face with both ends, e.g. the edge of a body lying on a face of another that its
+    /// faces only touch there: a slit in a loop of its own.
     ///
     /// Deviation: for created faces only; the same for a planned face joins with the blend, the first operation that
     /// splits faces before it creates them.

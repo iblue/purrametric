@@ -1278,6 +1278,111 @@ fn ball(world: &mut World, n: u32, centre: Vec3, r: f64) -> BodyId {
     body
 }
 
+/// A prism along y from y = 3 to 7 whose cross section is the triangle with its base from x = 2 to 8 at the height
+/// `base` and its ridge at x = 5 at the height `ridge`.
+fn roof(world: &mut World, n: u32, base: f64, ridge: f64) -> BodyId {
+    let at = |x: f64, z: f64| Vec3::new(x, 3.0, z);
+    // Counterclockwise about the direction of the extrusion, whichever way the ridge points.
+    let corners = if ridge > base {
+        vec![at(2.0, base), at(5.0, ridge), at(8.0, base)]
+    } else {
+        vec![at(2.0, base), at(8.0, base), at(5.0, ridge)]
+    };
+    let loops = [ProfileLoop {
+        segments: (0..3)
+            .map(|i| segment(corners[i], corners[(i + 1) % 3], i as u32 + 1))
+            .collect(),
+        corners,
+    }];
+    let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), Vec3::Y, Vec3::Z).expect("not parallel");
+    extruded_from(world, n, frame, &loops, 4.0)
+}
+
+/// The whole faces of `body` in the plane z = `z`: those all of whose vertices lie in it.
+fn faces_at_height(world: &World, body: BodyId, z: f64) -> Vec<pm_topology::FaceId> {
+    world
+        .body(body)
+        .faces()
+        .filter(|f| f.lanes().all(|l| l.start_vertex().is_some_and(|v| v.point().z == z)))
+        .map(|f| f.id())
+        .collect()
+}
+
+/// The ridge of a roof lies in the top of the cube from inside: an edge of one body on a face of the other, which the
+/// two faces at the edge only touch. In the top the ridge is a line that ends inside it at both ends and bounds
+/// nothing, a contact. The roof has its base from x = 2 to 8 at z = −2, below the cube, and its ridge at x = 5,
+/// z = 10, from y = 3 to 7: its cross section is 6 · 12 / 2 = 36, of which 5 · 10 / 2 = 25 lie above z = 0, so 100 of
+/// its 144 lie in the cube.
+#[test]
+fn an_edge_lying_in_a_face_of_the_other_body_from_inside_is_a_contact() {
+    let bodies = |world: &mut World| (cube(world), roof(world, 2, -2.0, 10.0));
+    // United, whichever is the target: the cube with the foot of the roof below it. The top of the cube stays whole;
+    // its bottom gets the hole of 5 by 4 the roof leaves through, and the foot brings two sides, two ends and its
+    // base.
+    for swap in [false, true] {
+        let mut world = World::new();
+        let (cube, roof) = bodies(&mut world);
+        let (target, tool) = if swap { (roof, cube) } else { (cube, roof) };
+        let r = run(&mut world, target, &[tool], BoolOp::Unite, &[1044.0]);
+        assert_eq!(r.overlaps, vec![true]);
+        assert_eq!(counts(&world, r.bodies[0]), (11, 24, 16));
+        let top = faces_at_height(&world, r.bodies[0], 10.0);
+        assert_eq!(top.len(), 1, "one top");
+        assert_eq!(world.face(top[0]).loops().count(), 1);
+        assert_eq!(world.face(top[0]).lanes().count(), 4, "the top of the cube as it was");
+    }
+    // What both share: the roof above z = 0, with its ridge as an edge between its two sides.
+    for swap in [false, true] {
+        let mut world = World::new();
+        let (cube, roof) = bodies(&mut world);
+        let (target, tool) = if swap { (roof, cube) } else { (cube, roof) };
+        let r = run(&mut world, target, &[tool], BoolOp::Intersect, &[100.0]);
+        assert_eq!(counts(&world, r.bodies[0]), (5, 9, 6));
+    }
+    // The roof without the cube: its foot, closed by a piece of the bottom of the cube.
+    let mut world = World::new();
+    let (cube, roof) = bodies(&mut world);
+    let r = run(&mut world, roof, &[cube], BoolOp::Subtract, &[44.0]);
+    assert_eq!(counts(&world, r.bodies[0]), (6, 12, 8));
+    // The cube without the roof: the notch reaches the top along the ridge, where the cube would have no thickness.
+    let mut world = World::new();
+    let (cube, roof) = bodies(&mut world);
+    let error = world
+        .boolean(cube, &[roof], BoolOp::Subtract)
+        .expect_err("a wall of no thickness along the ridge");
+    assert!(matches!(error, crate::BooleanError::NotManifold(..)), "{error:?}");
+}
+
+/// The roof stands on its ridge on the top of the cube, base at z = 22: the bodies touch along the ridge and share no
+/// volume. The special case of bodies touching along an edge of each
+/// ([`a_union_of_two_cubes_touching_along_an_edge_gives_two_bodies_without_pairing_anew`]) with the edge of one on a
+/// face of the other: united they stay two bodies, they share nothing, and each without the other is itself.
+#[test]
+fn an_edge_standing_on_a_face_of_the_other_body_from_outside_leaves_both_as_they_are() {
+    let bodies = |world: &mut World| (cube(world), roof(world, 2, 22.0, 10.0));
+    for swap in [false, true] {
+        let mut world = World::new();
+        let (cube, roof) = bodies(&mut world);
+        let (target, tool) = if swap { (roof, cube) } else { (cube, roof) };
+        let r = run(&mut world, target, &[tool], BoolOp::Unite, &[1000.0, 144.0]);
+        assert_eq!(r.overlaps, vec![false]);
+        assert_eq!(counts(&world, cube), (6, 12, 8));
+        assert_eq!(counts(&world, roof), (5, 9, 6));
+        let mut world = World::new();
+        let (cube, roof) = bodies(&mut world);
+        let (target, tool) = if swap { (roof, cube) } else { (cube, roof) };
+        let r = run(&mut world, target, &[tool], BoolOp::Intersect, &[]);
+        assert_eq!(r.overlaps, vec![false]);
+        let mut world = World::new();
+        let (cube, roof) = bodies(&mut world);
+        let (target, tool) = if swap { (roof, cube) } else { (cube, roof) };
+        let (volume, count) = if swap { (144.0, (5, 9, 6)) } else { (1000.0, (6, 12, 8)) };
+        let r = run(&mut world, target, &[tool], BoolOp::Subtract, &[volume]);
+        assert_eq!(r.bodies, vec![target]);
+        assert_eq!(counts(&world, target), count);
+    }
+}
+
 #[test]
 fn a_cavity_touching_the_top_face_from_inside_fails() {
     // A ball of radius 2 below the top of the cube, touching it in one point: the wall would have no thickness there.

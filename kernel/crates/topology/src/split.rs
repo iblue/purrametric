@@ -349,6 +349,108 @@ impl World {
         self.loops.get_mut(k).lanes = SmallList::from_slice(&lanes);
     }
 
+    /// Inserts a chain of edges (created, without lanes) that lies inside the face and meets none of its loops, e.g.
+    /// the line along which an edge of another body lies on the face. The face gets a loop of its own that runs along
+    /// the chain and back, `path` and then `path` reversed: a slit with both lanes of every new edge in that loop,
+    /// which bounds nothing. The face stays one, and no loop moves.
+    ///
+    /// Euler–Poincaré stays satisfied: a chain of k edges brings k + 1 vertices and one loop, so
+    /// V − E + Σ_f (2 − L_f) does not change.
+    ///
+    /// Addition: [`World::insert_slit`] hangs a chain on the loop it begins at, and a chain that begins inside the
+    /// face as well has no such loop. The loop it gets is the one [`World::remove_slit`] knows as the rest of a tree
+    /// of slits, and removing its edges from either end removes it again.
+    ///
+    /// # Parameters
+    /// - `face`: the face the chain lies in.
+    /// - `path`: the chain from its first vertex to its last, each edge with its direction along the chain and its
+    ///   curve in the parameter plane of the surface of the face.
+    ///
+    /// # Preconditions
+    /// `path` is not empty, chained, its edges have no lanes, it passes no vertex twice (so it is open and none of its
+    /// edges is a ring), and none of its vertices lies on a lane of `face`. Otherwise
+    /// [`pm_errors::BugKind::LocalInvariant`].
+    ///
+    /// # Cost
+    /// O(length of `path` · (length of `path` + edges at its vertices)) for the preconditions; a loop and two lanes
+    /// per edge of `path`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Cylinder, Frame, Line, Line2, PCurve, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_topology::{BodyKind, Direction, Facing, LaneSpec, LoopSpec, World};
+    ///
+    /// // A sheet of one face: the mantle of a cylinder of radius 1 about z, between its rings at z = 0 and z = 2.
+    /// let name = |n| Name::numbered(None, Token::Extrude, n);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Sheet, name(1));
+    /// let shell = world.add_shell(body);
+    /// let ring = |world: &mut World, z: f64, direction| {
+    ///     let at = Frame::new(Vec3::Z * z, Vec3::Z, Vec3::X).expect("not parallel");
+    ///     let circle = Curve::Circle(Circle::new(at, 1.0));
+    ///     let edge = world.add_edge(circle, 0.0, std::f64::consts::TAU, None, None, None, None);
+    ///     let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, z), Vec2::new(1.0, 0.0)));
+    ///     LoopSpec { lanes: vec![LaneSpec { edge, direction, pcurve }] }
+    /// };
+    /// let loops = vec![ring(&mut world, 0.0, Direction::Along), ring(&mut world, 2.0, Direction::Against)];
+    /// let mantle = Surface::Cylinder(Cylinder::new(frame, 1.0));
+    /// let face = world.add_face(shell, mantle, Facing::Outward, name(2), None, loops);
+    ///
+    /// // A line on the mantle from z = 0.5 to 1.5, which reaches neither ring: an edge of another body lying on it.
+    /// let (low, high) = (Vec3::new(1.0, 0.0, 0.5), Vec3::new(1.0, 0.0, 1.5));
+    /// let ends = [world.add_vertex(low, None, None), world.add_vertex(high, None, None)];
+    /// let line = Curve::Line(Line::new(low, Vec3::Z));
+    /// let edge = world.add_edge(line, 0.0, 1.0, Some(ends[0]), Some(ends[1]), None, None);
+    /// let pcurve = PCurve::Line2(Line2::new(Vec2::new(0.0, 0.5), Vec2::new(0.0, 1.0)));
+    /// world.insert_free_slit(face, vec![LaneSpec { edge, direction: Direction::Along, pcurve }]);
+    ///
+    /// // The face is one, with a third loop that runs along the line and back.
+    /// assert_eq!(world.face(face).loops().count(), 3);
+    /// assert!(world.edge(edge).is_slit());
+    /// // Removed, the line leaves the face as it was.
+    /// world.remove_slit(edge);
+    /// assert_eq!(world.face(face).loops().count(), 2);
+    /// ```
+    pub fn insert_free_slit(&mut self, face: FaceId, path: Vec<LaneSpec>) {
+        let fail =
+            |world: &World, detail: &str| -> ! { local_invariant([&world.faces.get(face).name], detail.to_string()) };
+        let (first, _) = self.check_chain(face, &path);
+        let mut passed: Vec<VertexId> = Vec::with_capacity(path.len() + 1);
+        let ends = path.iter().map(|lane| lane.end_vertex(self));
+        for vertex in std::iter::once(first.start_vertex(self)).chain(ends) {
+            let Some(vertex) = vertex else {
+                fail(self, "a chain inside a face has vertices: a ring edge is cut as a ring");
+            };
+            if passed.contains(&vertex) {
+                fail(
+                    self,
+                    "a chain inside a face passes no vertex twice: what closes is cut as a ring",
+                );
+            }
+            let on_face = self.vertices.get(vertex).edges.iter().any(|edge| {
+                let lanes = self.edges.get(edge).lanes;
+                lanes
+                    .into_iter()
+                    .flatten()
+                    .any(|lane| self.loops.get(self.lanes.get(lane).r#loop).face == face)
+            });
+            if on_face {
+                fail(
+                    self,
+                    "a chain inside a face meets none of its loops: from a loop it is a slit of that loop",
+                );
+            }
+            passed.push(vertex);
+        }
+        let back: Vec<LaneSpec> = LaneSpec::backwards(&path).collect();
+        let mut lanes = path;
+        lanes.extend(back);
+        self.add_loop(face, LoopSpec { lanes });
+    }
+
     /// Replaces in the loop K of `from` the run of lanes from `from` to `to` (both included, in the direction of travel,
     /// cyclic) by `path`, in its place, which begins at the start vertex of `from` and ends at the end vertex of `to`;
     /// a run over the end of the list of K is replaced at its end, after the kept lanes. The face grows

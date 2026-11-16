@@ -1981,6 +1981,110 @@ fn a_chain_ending_inside_the_face_becomes_a_slit_in_its_loop() {
     assert_valid(&world, body, 0);
 }
 
+/// A chain of edges without lanes through `points` on the top of a cube, as the lanes of a path along it.
+fn chain_on_top(world: &mut World, points: &[Vec3]) -> (Vec<EdgeId>, Vec<LaneSpec>) {
+    let vertices: Vec<VertexId> = points.iter().map(|&p| world.add_vertex(p, None, None)).collect();
+    let edges: Vec<EdgeId> = vertices
+        .windows(2)
+        .zip(points.windows(2))
+        .map(|(v, p)| {
+            let line = Curve::Line(Line::new(p[0], (p[1] - p[0]).normalized().expect("not zero")));
+            world.add_edge(line, 0.0, p[0].dist(p[1]), Some(v[0]), Some(v[1]), None, None)
+        })
+        .collect();
+    let path = edges
+        .iter()
+        .map(|&edge| LaneSpec {
+            edge,
+            direction: Direction::Along,
+            pcurve: pcurve(),
+        })
+        .collect();
+    (edges, path)
+}
+
+#[test]
+fn a_chain_inside_the_face_that_meets_no_loop_becomes_a_slit_in_a_loop_of_its_own() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let rim = cycles(&world, top);
+    let points = [
+        Vec3::new(0.25, 0.25, 1.0),
+        Vec3::new(0.5, 0.5, 1.0),
+        Vec3::new(0.75, 0.5, 1.0),
+    ];
+    let (edges, path) = chain_on_top(&mut world, &points);
+    world.insert_free_slit(top, path);
+    assert_eq!(world.face(top).loops().count(), 2, "the rim and the slit");
+    let mut loops = cycles(&world, top);
+    // Out along both edges and back, read from where the cycles begin: the way back along the first edge.
+    let slit = vec![(edges[0], false), (edges[0], true), (edges[1], true), (edges[1], false)];
+    assert!(loops.contains(&slit), "the chain out and back: {loops:?}");
+    loops.retain(|l| *l != slit);
+    assert_eq!(loops, rim, "the rim stays as it was");
+    for &edge in &edges {
+        let faces: Vec<FaceId> = world.edge(edge).faces().map(|f| f.id()).collect();
+        assert_eq!(faces, vec![top, top]);
+        assert!(world.edge(edge).is_slit());
+    }
+    assert_valid(&world, body, 0);
+    // Removing its edges from either end removes the loop again, and the vertices with it.
+    world.remove_slit(edges[0]);
+    assert_eq!(
+        world.face(top).loops().count(),
+        2,
+        "the rest of the slit keeps its loop"
+    );
+    assert_valid(&world, body, 0);
+    world.remove_slit(edges[1]);
+    assert_eq!(cycles(&world, top), rim);
+    assert_eq!(world.body(body).vertices().count(), 8);
+    assert_valid(&world, body, 0);
+}
+
+#[test]
+fn a_free_slit_that_meets_a_loop_or_closes_is_a_bug() {
+    let inside = [Vec3::new(0.25, 0.25, 1.0), Vec3::new(0.5, 0.5, 1.0)];
+    // From a corner of the top: a slit of the rim, not a loop of its own.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let end = world.add_vertex(inside[1], None, None);
+    let (top, edge) = chain_into_top(&mut world, body, end);
+    let path = vec![LaneSpec {
+        edge,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    }];
+    let payload = Bug::guard(move || world.insert_free_slit(top, path)).expect_err("it begins on the rim");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    // Out and back to its start over three edges: a ring.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let third = Vec3::new(0.75, 0.25, 1.0);
+    let (edges, mut path) = chain_on_top(&mut world, &[inside[0], inside[1], third]);
+    let (from, to) = (
+        world.edge(edges[1]).end().expect("an end").id(),
+        world.edge(edges[0]).start().expect("a start").id(),
+    );
+    let line = Curve::Line(Line::new(third, (inside[0] - third).normalized().expect("not zero")));
+    let closing = world.add_edge(line, 0.0, third.dist(inside[0]), Some(from), Some(to), None, None);
+    path.push(LaneSpec {
+        edge: closing,
+        direction: Direction::Along,
+        pcurve: pcurve(),
+    });
+    let payload = Bug::guard(move || world.insert_free_slit(top, path)).expect_err("it closes");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+    // No edge at all.
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let top = face_at_height(&world, body, 1.0);
+    let payload = Bug::guard(move || world.insert_free_slit(top, Vec::new())).expect_err("no chain");
+    assert_eq!(payload.kind, BugKind::LocalInvariant);
+}
+
 #[test]
 fn a_slit_that_ends_on_its_loop_is_a_bug() {
     let mut world = World::new();

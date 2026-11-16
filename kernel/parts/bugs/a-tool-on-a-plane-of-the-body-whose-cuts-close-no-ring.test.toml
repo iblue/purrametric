@@ -1,5 +1,23 @@
-description = "A tool whose edges on a plane of the body give a cut with loose ends: the boolean fails instead of raising a bug."
+description = "A tool whose edges on a plane of the body give a cut with loose ends: two wedges added to a slab (Extrude 4), the first standing with a side on its front face, the second reaching 0.08 to 0.13 into its back, with its lower edge in the bottom of the slab. That edge lies in the bottom from inside, a line that ends inside the face at both ends and bounds nothing: a contact. The boolean took it for a cut that closes no ring and failed (Operation.Boolean.Unresolved), where it raised a bug before."
 
-[fails]
-feature = "Extrude 4"
-error = "Operation.Boolean.Unresolved"
+# Checked against the sketches. The slab before the wedges has 74 608.897. The wedges are 25.4 long over triangles of
+# 94.256 and 86.583: 2 394.111 and 2 199.216. The first shares no volume with the slab. The second shares its sliver
+# behind the back face, 49.757, less what the chamfer between the back and the top of the slab leaves of it: the
+# chamfer reaches down to z = 16.368 at x = 0 and rises by 0.1218 per unit, the wedge up to 18.205, so the sliver lies
+# within the slab with 48.049 (the sliver clipped by the plane of the chamfer, integrated along x). United
+# 74 608.897 + 2 394.111 + 2 199.216 - 48.049 = 79 154.175. The area by the same parts: 20 567.429 + 1 455.495 +
+# 1 398.269, less twice the 451.744 where the first wedge lies on the front face below its chamfer, less the back
+# face (444.567) and the chamfer (2.733) within the second wedge, and less the steep side (450.483), the top (1.462),
+# the slanted side (4.487) and the two ends (3.684) of the second wedge within the slab = 21 610.289. The centroid from
+# the centroids of the slab, the wedges and what is shared.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 27
+edges = 71
+vertices = 42
+genus = 4
+volume = 79154.17536256007
+area = 21610.288810111913
+centroid = [3.6521300536019936, -12.643537187159197, 12.171014758403185]

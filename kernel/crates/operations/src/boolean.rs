@@ -120,10 +120,11 @@ pub enum BooleanError {
     /// cannot run. A topology without seams needs a ring edge on a curve that runs on; the creator of the edge broke
     /// that. Addition to the documentation, which assumes it.
     SeamedRing(EdgeId),
-    /// The cuts do not decide the piece of this face: they end inside it without closing a ring, a region of it lies
-    /// inside the other operand at one seam and outside at another, or the result leaves the shell open there. Addition
-    /// to the documentation: what the intersections give for operands that touch within their tolerances need not be
-    /// consistent.
+    /// The cuts do not decide the piece of this face: they bound a piece of it without area, a region of it lies
+    /// inside the other operand at one seam and outside at another (also at the two sides of a cut that ends inside
+    /// the face, which is a contact only if both sides say the same), or the result leaves the shell open there.
+    /// Addition to the documentation: what the intersections give for operands that touch within their tolerances
+    /// need not be consistent.
     Unresolved(FaceId),
 }
 

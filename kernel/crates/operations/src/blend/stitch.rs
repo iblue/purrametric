@@ -90,7 +90,8 @@ use crate::OperationsWorld;
 use crate::arrangement::join::join;
 use crate::arrangement::{inconsistent, names_at};
 use crate::imprint::{
-    EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, NoRing, PointGroups, split_edges, try_imprint_face,
+    EdgePieces, EdgeSplit, FreeNet, GroupError, GroupMember, ImprintEdge, NoRing, PointGroups, split_edges,
+    try_imprint_face,
 };
 
 /// A point of the table of sewing: a corner of the sheet or a point found in C2.
@@ -1733,7 +1734,8 @@ fn imprint_supports(
             Some(list) if list.iter().any(|e| beside_a_lane(world, face, e.edge)) => {
                 return Err(BlendError::Unsupported(BlendUnsupported::Strip(face)));
             }
-            Some(list) => try_imprint_face(world, face, list).map_err(|NoRing(piece)| BlendError::Unclosed(piece))?,
+            Some(list) => try_imprint_face(world, face, list, FreeNet::Refused)
+                .map_err(|NoRing(piece)| BlendError::Unclosed(piece))?,
             None => vec![face],
         };
         support_pieces.insert(face, pieces);

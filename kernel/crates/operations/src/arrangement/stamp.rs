@@ -26,7 +26,7 @@ use pm_topology::{Direction, EdgeId, FaceId, LaneId, LaneSpec, VertexId, World};
 use crate::OperationsWorld;
 use crate::arrangement::table::{Carrier, Placement, SectionPartner, Table};
 use crate::arrangement::{ArrangementError, Imprint, ParticipantId, Participants, face_names, inconsistent, names_at};
-use crate::imprint::{EdgeSplit, ImprintEdge, NoRing, try_imprint_face};
+use crate::imprint::{EdgeSplit, FreeNet, ImprintEdge, NoRing, try_imprint_face};
 
 /// An edge of one participant and its counterpart in another: the same cut piece, or an edge and the section on it.
 ///
@@ -423,8 +423,13 @@ impl Stamping {
     /// The second half of phase 5: inserts the planned edges into their faces, participant by participant and face by
     /// face in ascending order, and records the pieces of every split face under it.
     ///
+    /// Edges that lie inside a face and bound nothing of it are a contact and become slits
+    /// ([`FreeNet::Slits`]): the edge of one participant that lies on a face of another which its faces only
+    /// touch there. The selection reads from both sides of a slit what it reads at any cut edge, and joining removes
+    /// the slit where nothing joins it.
+    ///
     /// # Errors
-    /// [`ArrangementError::NoRing`] for edges in a face that close no ring; the faces split before stay split.
+    /// [`ArrangementError::NoRing`] for edges in a piece of a face without area; the faces split before stay split.
     ///
     /// # Cost
     /// An imprint per face with planned edges, O(lanes of the face + edges).
@@ -432,8 +437,8 @@ impl Stamping {
         let Stamping { mut stamped, imprints } = self;
         for faces in imprints {
             for (face, edges) in faces {
-                let pieces =
-                    try_imprint_face(world, face, &edges).map_err(|NoRing(piece)| ArrangementError::NoRing(piece))?;
+                let pieces = try_imprint_face(world, face, &edges, FreeNet::Slits)
+                    .map_err(|NoRing(piece)| ArrangementError::NoRing(piece))?;
                 for piece in pieces {
                     stamped.root.insert(piece, face);
                 }

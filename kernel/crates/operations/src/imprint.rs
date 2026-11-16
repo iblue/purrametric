@@ -1033,7 +1033,7 @@ fn loops_inside_band(
     }
 }
 
-/// What to insert of a net of chains that touches a loop of the piece but has no chain from a loop to a loop.
+/// What to insert of a net of chains that has no chain from a loop to a loop.
 enum NetPart {
     /// A path from a loop to a loop through nodes of the net, inserted as one chain.
     Path(Vec<LaneSpec>, Vec<usize>),
@@ -1041,6 +1041,22 @@ enum NetPart {
     Ring(Vec<LaneSpec>, Vec<usize>),
     /// A path from a loop to a node where no other chain goes on, inserted as a slit.
     Slit(Vec<LaneSpec>, Vec<usize>),
+    /// A path of a net that touches no loop, from a node of it to a node where no other chain goes on: inserted as a
+    /// slit in a loop of its own ([`FreeNet::Slits`]).
+    Free(Vec<LaneSpec>, Vec<usize>),
+}
+
+/// What a net of chains is to the caller that touches no loop of its piece and has a chain ending where no other
+/// goes on: edges that lie inside the piece and bound nothing of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FreeNet {
+    /// A contact, as a chain from a loop that ends inside the piece is: the path to that end becomes a slit in a
+    /// loop of its own ([`World::insert_free_slit`]), and what branches off it slits of that loop. E.g. the line along
+    /// which an edge of one body lies on a face of another.
+    Slits,
+    /// Edges that had to bound something: [`NoRing`]. E.g. the contact curves of a blend, which close around what
+    /// the blend covers.
+    Refused,
 }
 
 /// The next part of a net of chains that touches a loop of `piece`, where no chain alone runs from a loop to a loop:
@@ -1050,7 +1066,7 @@ enum NetPart {
 /// loop (e.g. a loop hanging from a chain from the boundary). Reaching a node where no other chain goes on, the path
 /// ends inside the piece and becomes a slit; the chains that branch off it reach a loop at its nodes then (e.g. an
 /// intersection that touches the face along a curve ending inside it, see [`World::insert_slit`]). Empty if no chain
-/// touches a loop (the net closes rings of its own, see [`leftmost_ring`]). The lanes and the indices of the chains.
+/// touches a loop (the net lies inside the piece, see [`leftmost_free`]). The lanes and the indices of the chains.
 fn leftmost_path(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> Option<NetPart> {
     let on_loop = |v: Option<VertexId>| v.is_some_and(|v| !loops_at(world, piece, v).is_empty());
     let (first, start) = pending.iter().find_map(|&c| {
@@ -1119,19 +1135,19 @@ fn leftmost_next(
     best.map(|(_, c, chain)| (c, chain))
 }
 
-/// The ring of a net of chains that touches no loop: from the start of the first chain, at every node the chain that
-/// turns most to the left, until the path comes back to a node it passed, the start or one after it. Returns the ring
-/// and the indices of the chains in it. Coming back to a later node, the chains before it are no part of the ring and
-/// stay pending: e.g. a line that touches two circles of the net at their tangent points, as the line along which a
-/// cylinder touches a plane runs between the circles where the cylinder meets two other planes. From the line the path
-/// runs around the second circle back to its tangent point; that circle is the ring, and the line joins the loops the
-/// circles become.
-fn leftmost_ring(
-    world: &World,
-    piece: FaceId,
-    chains: &[Chain],
-    pending: &[usize],
-) -> Option<(Vec<LaneSpec>, Vec<usize>)> {
+/// The next part of a net of chains that touches no loop: from the start of the first chain, at every node the chain
+/// that turns most to the left, until the path comes back to a node it passed, the start or one after it; that is a
+/// ring ([`NetPart::Ring`]), with the indices of the chains in it. Coming back to a later node, the chains before it
+/// are no part of the ring and stay pending: e.g. a line that touches two circles of the net at their tangent points,
+/// as the line along which a cylinder touches a plane runs between the circles where the cylinder meets two other
+/// planes. From the line the path runs around the second circle back to its tangent point; that circle is the ring,
+/// and the line joins the loops the circles become.
+///
+/// Reaching a node where no other chain goes on, the path lies inside the piece with both ends and bounds nothing
+/// ([`NetPart::Free`]): it passed no node twice. The chains that branch off it reach a loop at its nodes once it is
+/// inserted, also a ring of the net the path did not turn into, which then splits the piece from that loop back to
+/// it.
+fn leftmost_free(world: &World, piece: FaceId, chains: &[Chain], pending: &[usize]) -> NetPart {
     let face = world.face(piece);
     let first = &chains[pending[0]];
     let start = first.lanes[0].start_vertex(world).expect("a chain of a net has ends");
@@ -1144,35 +1160,44 @@ fn leftmost_ring(
         let last = &current.lanes[current.lanes.len() - 1];
         let v = last.end_vertex(world).expect("a chain of a net has ends");
         if let Some(&(_, lanes, count)) = passed.iter().find(|(x, _, _)| *x == v) {
-            return Some((ring[lanes..].to_vec(), used[count..].to_vec()));
+            return NetPart::Ring(ring[lanes..].to_vec(), used[count..].to_vec());
         }
         passed.push((v, ring.len(), used.len()));
         let Some((c, chain)) = leftmost_next(world, face, chains, pending, &used, last) else {
-            break;
+            return NetPart::Free(ring, used);
         };
         ring.extend(chain.lanes.iter().cloned());
         used.push(c);
         current = chain;
     }
-    None
+    inconsistent(world, piece, "a path of chains inside a piece neither closes nor ends")
 }
 
 /// See [`crate::OperationsWorld::imprint_face`].
 pub(crate) fn imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge]) -> Vec<FaceId> {
-    try_imprint_face(world, face, edges)
-        .unwrap_or_else(|NoRing(piece)| inconsistent(world, piece, "a net of chains in a face closes no ring"))
+    try_imprint_face(world, face, edges, FreeNet::Slits)
+        .unwrap_or_else(|NoRing(piece)| inconsistent(world, piece, "a net of chains in a face bounds no area"))
 }
 
-/// A net of chains in the piece of a face closes no ring: chains whose ends lie apart from each other and from the
-/// loops of the piece.
+/// A net of chains in the piece of a face bounds nothing the imprint can insert: chains inside the piece whose ends
+/// lie apart from each other and from its loops, for a caller that refuses them ([`FreeNet::Refused`]), or a piece
+/// without area.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct NoRing(pub(crate) FaceId);
 
-/// [`imprint_face`] for edges that need not bound anything: a blend whose contact curves do not close around a face.
+/// [`imprint_face`] for edges that need not bound anything, with what a net is that lies inside a piece and bounds
+/// nothing of it (`free`): the contact of two bodies along an edge of one, or contact curves of a blend that do not
+/// close around a face.
 ///
 /// # Errors
-/// [`NoRing`] for a net of chains that closes no ring; the pieces inserted before it stay.
-pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[ImprintEdge]) -> Result<Vec<FaceId>, NoRing> {
+/// [`NoRing`] for a net of chains inside a piece that has a chain ending where no other goes on, if `free` refuses
+/// it; for a piece without area, against which nothing is inside or outside. The pieces inserted before it stay.
+pub(crate) fn try_imprint_face(
+    world: &mut World,
+    face: FaceId,
+    edges: &[ImprintEdge],
+    free: FreeNet,
+) -> Result<Vec<FaceId>, NoRing> {
     let chains = chains(world, face, edges);
     let mut pieces = vec![face];
     let mut piece_of = vec![face; chains.len()];
@@ -1212,26 +1237,37 @@ pub(crate) fn try_imprint_face(world: &mut World, face: FaceId, edges: &[Imprint
                             edges_of(&chain.lanes),
                         )
                     }
-                    part => {
-                        let (ring, used) = match part {
-                            Some(NetPart::Ring(ring, used)) => (ring, used),
-                            _ => leftmost_ring(world, piece, &chains, &in_piece).ok_or(NoRing(piece))?,
-                        };
-                        pending.retain(|c| !used.contains(c));
-                        let ring = attached(
-                            world,
-                            piece,
-                            &Chain {
-                                lanes: ring,
-                                closed: true,
-                            },
-                            None,
-                        )
-                        .lanes;
-                        let loops = loops_inside(world, piece, &ring, None)?;
-                        let edges = edges_of(&ring);
-                        (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops), edges)
-                    }
+                    part => match part.unwrap_or_else(|| leftmost_free(world, piece, &chains, &in_piece)) {
+                        NetPart::Free(lanes, used) => {
+                            if free == FreeNet::Refused {
+                                return Err(NoRing(piece));
+                            }
+                            pending.retain(|c| !used.contains(c));
+                            let lanes = attached(world, piece, &Chain { lanes, closed: false }, None).lanes;
+                            let edges = edges_of(&lanes);
+                            world.insert_free_slit(piece, lanes);
+                            (piece, None, edges)
+                        }
+                        NetPart::Ring(ring, used) => {
+                            pending.retain(|c| !used.contains(c));
+                            let ring = attached(
+                                world,
+                                piece,
+                                &Chain {
+                                    lanes: ring,
+                                    closed: true,
+                                },
+                                None,
+                            )
+                            .lanes;
+                            let loops = loops_inside(world, piece, &ring, None)?;
+                            let edges = edges_of(&ring);
+                            (piece, world.cut_ring(piece, LoopSpec { lanes: ring }, &loops), edges)
+                        }
+                        NetPart::Path(..) | NetPart::Slit(..) => {
+                            unreachable!("a path from a loop and a slit are inserted above")
+                        }
+                    },
                 }
             }
         };
@@ -1726,6 +1762,184 @@ mod tests {
         // All its probes on the chain tell nothing.
         assert_eq!(moved(disc, outer, [on_ring; 3]), Vec::<usize>::new(), "stays");
         assert_eq!(moved(outer, disc, [on_ring; 3]), Vec::<usize>::new(), "stays");
+    }
+
+    /// Straight edges between the points `points` of the top of the plate, one vertex per point and one edge per pair
+    /// of `ends` in that order, as edges to imprint into `face`.
+    fn lines_on_top(
+        world: &mut World,
+        face: FaceId,
+        points: &[(f64, f64)],
+        ends: &[(usize, usize)],
+    ) -> Vec<ImprintEdge> {
+        let Surface::Plane(plane) = world.face(face).surface().clone() else {
+            panic!("a planar top");
+        };
+        let vertices: Vec<VertexId> = points
+            .iter()
+            .map(|&(x, y)| world.add_vertex(Vec3::new(x, y, 3.0), None, None))
+            .collect();
+        ends.iter()
+            .map(|&(a, b)| {
+                let (p, q) = (world.vertex(vertices[a]).point(), world.vertex(vertices[b]).point());
+                let line = Curve::Line(Line::new(p, (q - p).normalized().expect("apart")));
+                let edge = world.add_edge(
+                    line.clone(),
+                    0.0,
+                    p.dist(q),
+                    Some(vertices[a]),
+                    Some(vertices[b]),
+                    None,
+                    None,
+                );
+                ImprintEdge {
+                    edge,
+                    pcurve: line.on_plane(&plane, 0.0, p.dist(q)).0,
+                }
+            })
+            .collect()
+    }
+
+    /// The loop of the face in which both lanes of the edge lie; a bug of the test if it is no slit.
+    fn slit_loop(world: &World, edge: EdgeId) -> LoopId {
+        assert!(world.edge(edge).is_slit(), "{edge:?} is a slit");
+        world.edge(edge).lanes().next().expect("a lane").r#loop().id()
+    }
+
+    #[test]
+    fn chains_that_lie_inside_a_face_are_imprinted_as_slits_in_a_loop_of_their_own() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let face = top(&world, body);
+        // A line with both ends inside the top, and beside it a tree: a path of two edges with a branch at its middle.
+        let points = [(0.5, 0.5), (0.5, 1.5), (1.5, 1.0), (2.5, 1.0), (3.5, 1.0), (2.5, 1.5)];
+        let edges = lines_on_top(&mut world, face, &points, &[(0, 1), (2, 3), (3, 4), (3, 5)]);
+        let pieces = world.imprint_face(face, &edges);
+        assert_eq!(pieces, vec![face], "slits split nothing");
+        assert_eq!(world.face(face).loops().count(), 3, "the rim, the line and the tree");
+        for e in &edges {
+            let faces: Vec<FaceId> = world.edge(e.edge).faces().map(|f| f.id()).collect();
+            assert_eq!(faces, vec![face, face], "both sides of every edge in the face");
+        }
+        let line = slit_loop(&world, edges[0].edge);
+        let tree = slit_loop(&world, edges[1].edge);
+        assert_ne!(line, tree, "two nets, two loops");
+        assert_eq!(world.r#loop(line).lanes().count(), 2, "out and back");
+        assert_eq!(slit_loop(&world, edges[2].edge), tree);
+        assert_eq!(
+            slit_loop(&world, edges[3].edge),
+            tree,
+            "the branch hangs on the loop of its path"
+        );
+        assert_eq!(
+            world.r#loop(tree).lanes().count(),
+            6,
+            "each of its three edges out and back"
+        );
+        let rim: Vec<LoopId> = world
+            .face(face)
+            .loops()
+            .map(|l| l.id())
+            .filter(|&l| l != line && l != tree)
+            .collect();
+        assert_eq!(rim.len(), 1);
+        assert_eq!(world.r#loop(rim[0]).lanes().count(), 4, "the rim stays as it was");
+        assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+        assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+        // A point beside the slits is inside the face, whichever side of them it lies on.
+        let f = world.face(face);
+        for (x, y) in [(0.4, 1.0), (0.6, 1.0), (2.0, 0.9), (2.0, 1.1), (2.6, 1.2)] {
+            let uv = f.surface().project(Vec3::new(x, y, 3.0), f.uv_box()).0;
+            assert_eq!(f.classify(uv), Containment::Inside, "({x}, {y})");
+        }
+    }
+
+    /// A ring with a tail, inside the top of the plate and touching none of its sides, whichever of them comes first:
+    /// the ring is cut out as a piece of its own, and the tail is a slit of the hole it leaves.
+    #[test]
+    fn a_ring_with_a_tail_inside_a_face_is_cut_out_whichever_of_them_comes_first() {
+        // The triangle (1.5, 1), (2.5, 0.5), (2.5, 1.5) and a tail from its corner at (1.5, 1) to (0.5, 1).
+        let points = [(1.5, 1.0), (0.5, 1.0), (2.5, 0.5), (2.5, 1.5)];
+        let tail = (0, 1);
+        let ring = [(0, 2), (2, 3), (3, 0)];
+        for tail_first in [true, false] {
+            let mut world = World::new();
+            let body = plate(&mut world);
+            let face = top(&world, body);
+            let ends: Vec<(usize, usize)> = if tail_first {
+                std::iter::once(tail).chain(ring).collect()
+            } else {
+                ring.into_iter().chain(std::iter::once(tail)).collect()
+            };
+            let edges = lines_on_top(&mut world, face, &points, &ends);
+            let (tail_edge, ring_edges): (EdgeId, Vec<EdgeId>) = if tail_first {
+                (edges[0].edge, edges[1..].iter().map(|e| e.edge).collect())
+            } else {
+                (edges[3].edge, edges[..3].iter().map(|e| e.edge).collect())
+            };
+            let pieces = world.imprint_face(face, &edges);
+            assert_eq!(
+                pieces.len(),
+                2,
+                "the triangle and the top around it, tail first: {tail_first}"
+            );
+            let triangle = *pieces
+                .iter()
+                .find(|&&f| world.face(f).lanes().count() == 3)
+                .expect("the triangle");
+            let around = *pieces.iter().find(|&&f| f != triangle).expect("the top around it");
+            assert_eq!(world.face(triangle).loops().count(), 1);
+            assert_eq!(
+                world.face(around).loops().count(),
+                2,
+                "the rim and the hole with its tail"
+            );
+            let hole = slit_loop(&world, tail_edge);
+            assert_eq!(world.r#loop(hole).face().id(), around);
+            assert_eq!(
+                world.r#loop(hole).lanes().count(),
+                5,
+                "the three sides of the triangle and the tail out and back"
+            );
+            for &e in &ring_edges {
+                let mut faces: Vec<FaceId> = world.edge(e).faces().map(|f| f.id()).collect();
+                faces.sort_unstable();
+                let mut both = vec![triangle, around];
+                both.sort_unstable();
+                assert_eq!(faces, both, "a side of the triangle between the two pieces");
+            }
+            assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+            assert_eq!(world.body(body).outer_shell().expect("a shell").genus(), Ok(0));
+            let inside = |f: FaceId, x: f64, y: f64| {
+                let f = world.face(f);
+                f.classify(f.surface().project(Vec3::new(x, y, 3.0), f.uv_box()).0) == Containment::Inside
+            };
+            assert!(inside(triangle, 2.2, 1.0) && !inside(around, 2.2, 1.0));
+            assert!(inside(around, 1.0, 1.1) && inside(around, 1.0, 0.9) && !inside(triangle, 1.0, 1.1));
+        }
+    }
+
+    /// A caller whose edges had to bound something gets a net inside a face back as one that closes no ring; with a
+    /// ring in the net the ring is cut, and only the chain that hangs on nothing is refused.
+    #[test]
+    fn a_net_inside_a_face_that_bounds_nothing_is_refused_where_the_caller_says_so() {
+        let mut world = World::new();
+        let body = plate(&mut world);
+        let face = top(&world, body);
+        let edges = lines_on_top(&mut world, face, &[(1.0, 1.0), (3.0, 1.0)], &[(0, 1)]);
+        let before = world.face(face).lanes().count();
+        assert_eq!(
+            try_imprint_face(&mut world, face, &edges, FreeNet::Refused),
+            Err(NoRing(face))
+        );
+        assert_eq!(world.face(face).lanes().count(), before, "nothing was inserted");
+        assert_eq!(world.edge(edges[0].edge).lanes().count(), 0);
+        assert_eq!(
+            try_imprint_face(&mut world, face, &edges, FreeNet::Slits),
+            Ok(vec![face]),
+            "the same edges as a contact"
+        );
+        assert!(world.edge(edges[0].edge).is_slit());
     }
 
     #[test]
