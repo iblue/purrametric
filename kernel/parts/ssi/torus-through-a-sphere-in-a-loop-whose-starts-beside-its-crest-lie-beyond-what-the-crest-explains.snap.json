@@ -1,0 +1,88 @@
+{
+  "test": "ssi/torus-through-a-sphere-in-a-loop-whose-starts-beside-its-crest-lie-beyond-what-the-crest-explains",
+  "outcome": {
+    "type": "intersected",
+    "pieces": [
+      {
+        "contact": "transversal",
+        "t0": 0.0,
+        "t1": 0.6218337501351314,
+        "ends": {
+          "type": "closed"
+        },
+        "deviation": 0.00001,
+        "samples": [
+          [
+            -0.19803922743391228,
+            -0.6416043914417101,
+            0.8772327098560683
+          ],
+          [
+            -0.20912022040551123,
+            -0.5736377747463077,
+            0.9106637659086254
+          ],
+          [
+            -0.18015828645435272,
+            -0.5365536186668705,
+            0.9687308219690342
+          ],
+          [
+            -0.12611994327191842,
+            -0.5671714015666997,
+            1.0102984885195276
+          ],
+          [
+            -0.08697401581493908,
+            -0.6329551808191187,
+            1.0105548965829727
+          ],
+          [
+            -0.07551181327291331,
+            -0.7006995597186566,
+            0.976801501774936
+          ],
+          [
+            -0.10399919571277087,
+            -0.7374972691056884,
+            0.9183219330964238
+          ],
+          [
+            -0.15851404032708186,
+            -0.707160786317884,
+            0.8771680697447798
+          ],
+          [
+            -0.19803922743391228,
+            -0.6416043914417101,
+            0.8772327098560683
+          ]
+        ]
+      }
+    ],
+    "points": []
+  },
+  "hash": "0b2117adb2a16e12",
+  "counters": [
+    {
+      "feature": "Intersect",
+      "counters": {
+        "BandParts": 15,
+        "Classifications": 2,
+        "CurveEvaluations": 3012,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 1,
+        "IsolationParts": 2822,
+        "MarchingSteps": 124,
+        "NewtonSolves": 189,
+        "NewtonSteps": 125,
+        "Projections": 86,
+        "QuadratureIntervals": 16,
+        "RootSteps": 286,
+        "SubdivisionPairs": 73,
+        "SurfaceEvaluations": 1496,
+        "SurfaceIntersections": 1
+      }
+    }
+  ]
+}

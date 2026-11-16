@@ -2447,11 +2447,19 @@ impl<'s> Search<'s> {
                     let ends: Vec<f64> = [a].into_iter().chain(cuts).chain([b]).collect();
                     for piece in ends.windows(2).filter(|piece| !same_parameter(piece[0], piece[1])) {
                         let at = piece[0] + (piece[1] - piece[0]) / 2.0;
-                        let on_side = found
-                            .crest
-                            .crossings(at)
-                            .into_iter()
-                            .find(|&uv| found.crest.locate(uv).is_some_and(|(_, side)| side == above));
+                        // The side of a crossing by where it lies on its line across against the crest there: it
+                        // may lie beyond the part the crest explains, where the crest does not place a point
+                        // ([`Crest::locate`]).
+                        let across = found.crest.across().index();
+                        let on_crest = found.crest.at(at).component(across);
+                        let on_side = found.crest.crossings(at).into_iter().find(|uv| {
+                            let beyond = compare_exact(
+                                uv.component(across),
+                                on_crest,
+                                "a crossing beside a crest against the crest on the same line across, for its side",
+                            ) == Ordering::Greater;
+                            beyond == above
+                        });
                         let Some(uv) = on_side else {
                             continue;
                         };

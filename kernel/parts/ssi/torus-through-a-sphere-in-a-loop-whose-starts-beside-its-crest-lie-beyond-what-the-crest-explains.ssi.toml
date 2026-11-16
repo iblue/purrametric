@@ -1,0 +1,49 @@
+description = """
+A torus that passes through a sphere in one closed loop inside both faces: 1 closed piece. The gap of the two has a
+crest through the loop, and the two places at which the loop crosses the line across the middle of the crest lie in
+its ribbon beyond the part the crest explains. Pair 2753 of the robust run with the seed 1: the side of such a place
+was asked of the crest, which places only points of the part it explains, so neither side had its start and the
+loop was lost.
+"""
+through = []
+touching = []
+known = []
+
+[a]
+facing = "inward"
+polygon = [[5.8799688742386635, 4.659228016086284], [9.835602125662128, 4.659228016086284], [9.835602125662128, 7.406752449475567], [5.8799688742386635, 7.406752449475567]]
+holes = []
+
+[a.surface]
+type = "torus"
+origin = [-4.763298279281577, -3.4446089053501763, 5.153462129389622]
+axis = [0.6605373359053337, 0.0626606154679159, 0.7481738268238647]
+x = [0.4187318075561684, -0.8578797667142763, -0.29783549016697575]
+major = 4.349889004451258
+minor = 2.5046481328829504
+
+[b]
+facing = "outward"
+polygon = [[4.133044556595347, -1.2229358057328956], [8.020160280999352, -1.2229358057328956], [8.020160280999352, 0.981543322089832], [4.133044556595347, 0.981543322089832]]
+holes = []
+
+[b.surface]
+type = "sphere"
+origin = [2.431259380107355, 0.9011026657903218, -1.3000062265531207]
+axis = [0.5055190362614196, -0.736348935802624, 0.4497118507663197]
+x = [-0.8460589576523038, -0.3208222418897544, 0.42574326686998726]
+radius = 3.7461347568930825
+
+[expect]
+pieces = 1
+closed = 1
+points = 0
+uncertain = 0
+
+# Measured (release): 2.4 ms; 73 pairs, 189 Newton solves.
+[budget]
+surface_evaluations = 1650
+subdivision_pairs = 80
+newton_solves = 210
+marching_steps = 136
+time_ms = 10.0
