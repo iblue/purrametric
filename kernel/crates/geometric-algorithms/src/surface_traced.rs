@@ -257,10 +257,10 @@ use pm_geometry::{
     SurfaceSide, TUBE_PROOF_HALVINGS, WaveZeros, covers_period, representative_from, unroll,
 };
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range,
-    Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact, compare_parameters,
-    compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact, largest_exact,
-    same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
+    ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
+    Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact,
+    compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_sliver, larger_exact,
+    largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt, touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -4735,9 +4735,20 @@ impl<'s> Search<'s> {
     /// section on the other surface, unless a touch found before holds its ends and its middle (the same curve seen
     /// from both surfaces).
     ///
+    /// A section whose curve on the other surface lies farther from `curve` than any object may carry as its tolerance
+    /// ([`MAX_LOCAL_TOL`]) is no touch and is not added: the intersection of a curve and a surface gives such a
+    /// section where the curve lies on the surface but the fit of its curve in the parameter plane follows other
+    /// feet, as over a line along which the surface meets itself (the contact curve of a round over the edge of a
+    /// ring swept with a twist: off by the radius of the round). As a touch it was a branch beside the curve, and the
+    /// round of that edge did not close.
+    ///
     /// # Preconditions
     /// `curve` is the image of `own` on the surface of `side` over the section, and the surfaces touch along it.
     fn add_touch(&self, side: Side, curve: &Curve, own: &PCurve, s: &CurveSurfaceSection, touches: &mut Vec<Raw>) {
+        match classify(s.deviation, MAX_LOCAL_TOL) {
+            Comparison::Less | Comparison::Within => {}
+            Comparison::Greater => return,
+        }
         let t = (s.t0 + s.t1) / 2.0;
         let held = |r: &Raw| {
             [s.t0, t, s.t1]
@@ -10004,6 +10015,38 @@ mod tests {
                 "moved by {k}: {pairs} pairs"
             );
         }
+    }
+
+    #[test]
+    fn a_section_whose_curve_on_the_other_surface_lies_beside_the_curve_is_no_touch() {
+        // Two planes on each other: the line x = 0 of a as a section on b with its curve in the parameter plane of b,
+        // once as measured within the tolerance and once off by a millimetre, as a fit that followed other feet
+        // gives it. Only the first is a touch along the line.
+        let (a, b) = (
+            Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z))),
+            Surface::Plane(Plane::new(frame(Vec3::ZERO, Vec3::Z))),
+        );
+        let range = Box2::new(Vec2::new(-5.0, -5.0), Vec2::new(5.0, 5.0));
+        let region = SearchRegion {
+            uv_a: range,
+            uv_b: range,
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        };
+        let search = Search::new(&a, &b, &region, &Hints::default(), TOL).expect("the ranges overlap");
+        let own = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+        let curve = Curve::Surface(Arc::new(SurfaceCurve::new(a.clone(), own.clone())));
+        let section = |deviation: f64| crate::CurveSurfaceSection {
+            t0: -1.0,
+            t1: 1.0,
+            pcurve: own.clone(),
+            deviation,
+            origin: crate::Origin::Within(Range::new(0.0, deviation)),
+        };
+        let mut touches = Vec::new();
+        search.add_touch(Side::A, &curve, &own, &section(1.0), &mut touches);
+        assert!(touches.is_empty());
+        search.add_touch(Side::A, &curve, &own, &section(TOL / 2.0), &mut touches);
+        assert_eq!(touches.len(), 1);
     }
 
     #[test]

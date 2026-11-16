@@ -79,9 +79,9 @@ test = "ssi/two-blend-bands-in-a-mitre"
 id = "identical-patches"
 title = "Two identical patches"
 group = "ladder"
-why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision reaches SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: the pairs still open are undecided regions (PairLimit), merged into one, which the caller, who knows its faces, drops beside them or fails at. Before the regions the whole intersection failed as NotConverged."
+why = "The surfaces lie on each other everywhere. The normal cones never separate, so the subdivision reaches SUBDIVISION_MAX_PAIRS before a piece gets small enough to become a candidate: the pairs still open are undecided regions (PairLimit), merged where they meet (two here: the pairs along the rims both ranges share fall away with the touches along those rims), which the caller, who knows its faces, drops beside them or fails at. Before the regions the whole intersection failed as NotConverged."
 model = "identical-patches"
-stops = [[0.0, "0 branches, 1 undecided"]]
+stops = [[0.0, "0 branches, 2 undecided"]]
 
 [[case]]
 id = "parabola-touch"
