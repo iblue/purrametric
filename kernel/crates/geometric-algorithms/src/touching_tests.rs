@@ -568,7 +568,11 @@ fn nurbs_cells() -> Vec<Cell> {
             cells.push(ask(name, kind.wanted(k), surface, &ground(k * TOL), &region));
         }
     }
-    let cubic = |x: f64, y: f64| 0.01 * (x * x * x - 3.0 * x * y * y) + 0.02 * y * y;
+    // The slope of the graph stays below 0.7 over the region (0.68 at (−5, 5)): moved along z by k tolerances, the
+    // refinement lies at least 0.82 · k tolerances from the graph along its normal, so 1.5 is beyond the tolerance
+    // everywhere. With the slopes of 1.7 of a steeper cubic the two came within 0.76 tolerances at a corner, and the
+    // cell asked for nothing where the surfaces lay on each other.
+    let cubic = |x: f64, y: f64| 0.004 * (x * x * x - 3.0 * x * y * y) + 0.008 * y * y;
     let coarse = graph(cubic, vec![-5.0, 0.0, 5.0]);
     for k in SHIFTS {
         let fine = graph(move |x, y| cubic(x, y) + k * TOL, graph_breaks());
