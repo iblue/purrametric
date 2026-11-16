@@ -10129,6 +10129,129 @@ mod tests {
         assert!(low.dist(Vec3::new(0.0, -10.0, 0.0)) < 1e-6 && high.dist(Vec3::new(0.0, 10.0, 0.0)) < 1e-6);
     }
 
+    /// The touch of [`two_patches_that_touch_along_a_line_from_rim_to_rim_of_both_touch_along_it`], along x = 0 from
+    /// y = −10 to 10, with the ranges cut so that the touch meets a rim: it ends where either patch ends, also where
+    /// the rim of a patch turned about z crosses it at an angle; it runs along a rim of one patch inside the other, on
+    /// the same side of both, or 10⁻³ inside the rim; and a rim beside the line changes nothing. Neither patch has a
+    /// signed distance: the crest of the gap lies on one, the gap is measured at the feet on the other, and the crest
+    /// ends where the feet leave that one. An end at the rim of the patch the feet lie on is found to the accuracy of
+    /// a projection.
+    #[test]
+    fn a_touch_along_a_line_ends_where_either_patch_ends_and_runs_along_a_rim_of_one() {
+        let patch = |k: f64| {
+            let knots_u = Arc::new(KnotVector::new(2, vec![0., 0., 0., 1., 1., 1.], false).expect("clamped"));
+            let knots_v = Arc::new(KnotVector::new(1, vec![0., 0., 1., 1.], false).expect("clamped"));
+            let mut points = Vec::new();
+            for (x, z) in [(-10.0, k), (0.0, -k), (10.0, k)] {
+                for y in [-10.0, 10.0] {
+                    points.push(Vec3::new(x, y, z));
+                }
+            }
+            Surface::Nurbs(Arc::new(
+                NurbsSurface::new(knots_u, knots_v, points, vec![1.0; 6]).expect("a valid patch"),
+            ))
+        };
+        let (a, b) = (patch(4.0), patch(-1.0));
+        // A flat patch turned by 0.5 about z: its rims cross the line of the touch at an angle.
+        let turn = pm_numerics::Transform::from_rotation(Vec3::Z, 0.5);
+        let flat = patch(0.0).transformed(&turn);
+        let unit = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0));
+        // Ranges in (u, v): x = 20 u − 10, y = 20 v − 10.
+        let over = |u: (f64, f64), v: (f64, f64)| Box2::new(Vec2::new(u.0, v.0), Vec2::new(u.1, v.1));
+        let whole = (0.0, 1.0);
+        // Where the rims y′ = ±4 of the turned patch cross x = 0.
+        let oblique = 4.0 / pm_numerics::cos(0.5);
+        let cases = [
+            ("b ends at y = 2", &b, unit, over(whole, (0.0, 0.6)), (-10.0, 2.0)),
+            ("a ends at y = 2", &b, over(whole, (0.0, 0.6)), unit, (-10.0, 2.0)),
+            ("b from y = −4 to 2", &b, unit, over(whole, (0.3, 0.6)), (-4.0, 2.0)),
+            (
+                "a to y = 2, b from y = −4",
+                &b,
+                over(whole, (0.0, 0.6)),
+                over(whole, (0.3, 1.0)),
+                (-4.0, 2.0),
+            ),
+            (
+                "b ends at x = 3, beside the line",
+                &b,
+                unit,
+                over((0.0, 0.65), whole),
+                (-10.0, 10.0),
+            ),
+            (
+                "a from its rim x = 0, b whole",
+                &b,
+                over((0.5, 1.0), whole),
+                unit,
+                (-10.0, 10.0),
+            ),
+            (
+                "a whole, b from its rim x = 0",
+                &b,
+                unit,
+                over((0.5, 1.0), whole),
+                (-10.0, 10.0),
+            ),
+            (
+                "both from their rims x = 0",
+                &b,
+                over((0.5, 1.0), whole),
+                over((0.5, 1.0), whole),
+                (-10.0, 10.0),
+            ),
+            (
+                "a from x = −0.001, b whole",
+                &b,
+                over((0.49995, 1.0), whole),
+                unit,
+                (-10.0, 10.0),
+            ),
+            ("a flat patch turned about z", &flat, unit, unit, (-10.0, 10.0)),
+            (
+                "a part of the turned patch",
+                &flat,
+                unit,
+                over((0.3, 0.8), (0.3, 0.7)),
+                (-oblique, oblique),
+            ),
+        ];
+        let space = Box3::new(Vec3::new(-60.0, -60.0, -60.0), Vec3::new(60.0, 60.0, 60.0));
+        for (name, other, uv_a, uv_b, (y0, y1)) in cases {
+            let region = SearchRegion { uv_a, uv_b, space };
+            let x = traced(&a, other, &region, &Hints::default(), TOL).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+            assert!(x.uncertain.is_empty(), "{name}: {:?}", x.uncertain);
+            let [touch] = &x.branches[..] else {
+                panic!("{name}: one touch along the line, got {} branches", x.branches.len());
+            };
+            assert_eq!(touch.contact, Contact::Tangential, "{name}");
+            let ends = [touch.curve.eval(touch.t0), touch.curve.eval(touch.t1)];
+            let (low, high) = if ends[0].y < ends[1].y {
+                (ends[0], ends[1])
+            } else {
+                (ends[1], ends[0])
+            };
+            assert!(
+                low.dist(Vec3::new(0.0, y0, 0.0)) < 1e-6 && high.dist(Vec3::new(0.0, y1, 0.0)) < 1e-6,
+                "{name}: from {low:?} to {high:?}"
+            );
+        }
+        // The curved patch turned about z meets the first one in the point both are level at: a touch in a point.
+        let turned = b.transformed(&turn);
+        let region = SearchRegion {
+            uv_a: unit,
+            uv_b: unit,
+            space,
+        };
+        let x = traced(&a, &turned, &region, &Hints::default(), TOL).expect("decided");
+        assert!(x.uncertain.is_empty() && x.branches.is_empty(), "{:?}", x.uncertain);
+        let [point] = &x.points[..] else {
+            panic!("one point, got {:?}", x.points);
+        };
+        assert_eq!(point.kind, PointKind::Touching);
+        assert!(point.position.length() < 1e-6, "{:?}", point.position);
+    }
+
     #[test]
     fn two_patches_that_share_a_rim_touch_along_it_and_nowhere_beside_it() {
         // Two patches side by side along the line x = 0, the second one bent down from it like the first bent up
