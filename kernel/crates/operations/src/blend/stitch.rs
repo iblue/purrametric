@@ -2559,10 +2559,7 @@ fn cut_pieces(
                 continue;
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
-            if joined_closely(world, traced, i, j)
-                || touch_only_at_a_corner(traced, i, j, &ci, &cj)
-                || touch_only_at_a_run_out(traced, (i, j), (&ci, &cj), events, points)
-            {
+            if joined_closely(world, traced, i, j) {
                 continue;
             }
             let mut through: Vec<(Vec3, usize)> = Vec::new();
@@ -3224,82 +3221,6 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
     false
 }
 
-/// Whether the blends `i` and `j` (their curves `ci` and `cj`) meet only at the sphere of a corner face where both end:
-/// each ends at its cross section through the centre of the sphere, its band lies on the side of that cross section
-/// away from the sphere, and the two bands touch there only where the sphere touches their common face, a corner of
-/// both already. Not where they meet again: in a mitre at another vertex where both end, or where their contact
-/// curves cross elsewhere (a corner of both that is no touch point of the sphere). Their surfaces touch tangentially at
-/// the touch point, where an intersection would only fail to converge.
-fn touch_only_at_a_corner(traced: &Traced, i: usize, j: usize, ci: &BTreeSet<usize>, cj: &BTreeSet<usize>) -> bool {
-    let corner_of = |p: usize| -> Vec<usize> {
-        traced.ends[p]
-            .iter()
-            .filter_map(|e| match *e {
-                PieceEnd::Corner(c) => Some(c),
-                PieceEnd::Joint(..)
-                | PieceEnd::Open(_)
-                | PieceEnd::Section
-                | PieceEnd::RunOut(_)
-                | PieceEnd::Around => None,
-            })
-            .collect()
-    };
-    let shared: Vec<usize> = corner_of(i).into_iter().filter(|c| corner_of(j).contains(c)).collect();
-    if shared.is_empty() || mitre_ends(&traced.ends[i], &traced.ends[j]).next().is_some() {
-        return false;
-    }
-    let sheet = &traced.sheet;
-    let touches: Vec<Vec3> = shared
-        .iter()
-        .flat_map(|&c| traced.corners[c].touches.iter().map(|&(_, p)| p))
-        .collect();
-    shared_corners(sheet, ci, cj).into_iter().all(|k| {
-        let corner = &sheet.corners[k];
-        touches.iter().any(|t| t.coincides(corner.position, corner.tol))
-    })
-}
-
-/// Whether the pieces `i` and `j` only touch where both run out at one vertex: their bands close in that point, and no
-/// rim of one meets the other anywhere else ([`rim_events`]). A cut of the two would be a branch with an end on a rim,
-/// so where no rim is met there is no cut, and both surfaces are tangent to the one plane of the supports in that
-/// point, where an intersection would only fail to converge.
-///
-/// # Cost
-/// O(rims of both, events on them).
-fn touch_only_at_a_run_out(
-    traced: &Traced,
-    (i, j): (usize, usize),
-    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
-    events: &BTreeMap<(usize, usize), Vec<usize>>,
-    points: &[SewPoint],
-) -> bool {
-    let vertices = |p: usize| -> Vec<VertexId> {
-        traced.ends[p]
-            .iter()
-            .filter_map(|e| match *e {
-                PieceEnd::RunOut(v) => Some(v),
-                PieceEnd::Joint(..)
-                | PieceEnd::Open(_)
-                | PieceEnd::Section
-                | PieceEnd::Corner(_)
-                | PieceEnd::Around => None,
-            })
-            .collect()
-    };
-    let (mine, theirs) = (vertices(i), vertices(j));
-    if !mine.iter().any(|v| theirs.contains(v)) {
-        return false;
-    }
-    let met = |rims: &BTreeSet<usize>, other: usize| {
-        rims.iter().any(|&rim| {
-            events
-                .get(&(other, rim))
-                .is_some_and(|found| found.iter().any(|&q| points[q].hint))
-        })
-    };
-    !met(ci, j) && !met(cj, i)
-}
-
 /// The cross sections in which the blends `i` and `j` touch: where both end at a joint of their chains, on one circle.
 /// The rounds of the upper and the lower rim of a wall of twice their radius end there where the wall turns from a
 /// plane into a cylinder, a cylinder and a torus of one tube, and the surfaces touch along the whole of that circle, of
@@ -3326,7 +3247,7 @@ fn touch_only_at_a_run_out(
 ///   support, the crossing of their contact curves at the vertex, a corner of the sheet and a point that touches
 ///   already, and wherever else those contact curves cross ([`contact_crossings`]).
 /// - `Corner`: both end at great circles of the sphere of the corner face, which cross where it touches their common
-///   faces, their only touch there, which [`touch_only_at_a_corner`] leaves to the corners.
+///   faces, their only touch there: a corner of both, which the cut of the two takes as a point where they touch.
 /// - `Section`: the end face; no other blend there.
 /// - A piece through the `Joint` of another: a ring, or a piece that runs on past that joint, has no joint of its own
 ///   there, but where its contact curve lies on that of a piece up to the joint of that piece (the rim of a bore in an

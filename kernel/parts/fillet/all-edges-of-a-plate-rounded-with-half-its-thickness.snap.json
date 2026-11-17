@@ -62,15 +62,17 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 50,
-        "CurveEvaluations": 21138,
+        "CurveEvaluations": 21478,
         "CurveSurfaceIntersections": 76,
         "Fits": 24,
+        "IsolationParts": 17996,
         "LeafCopies": 16,
         "NewtonSolves": 8,
         "NewtonSteps": 8,
-        "Projections": 376,
-        "RootSteps": 960,
-        "SurfaceEvaluations": 24920
+        "Projections": 572,
+        "RootSteps": 1077,
+        "SurfaceEvaluations": 25124,
+        "SurfaceIntersections": 20
       }
     }
   ]

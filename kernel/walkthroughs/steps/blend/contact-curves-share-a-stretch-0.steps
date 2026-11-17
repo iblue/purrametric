@@ -135,8 +135,20 @@ ssi.closed-form | cylinder r=2.5 x plane: a closed form applies, 1 branches, 0 r
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 2 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Junction, Junction]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 2 branches, 0 regions
@@ -145,14 +157,32 @@ ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 4 bran
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 1 regions
 ssi.assemble | 0 branches, points [Touching, Touching]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 2 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points [Junction, Junction]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Junction, Junction]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 2 branches, 0 regions
 ssi.assemble | 2 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 4 branches, 0 regions
 ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 1 regions
+ssi.assemble | 0 branches, points [Touching, Touching]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
+ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Boundary(None)]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
 ssi.assemble | 0 branches, points [Junction, Junction]
 ssi.closed-form | cylinder r=2.5 x cylinder r=2.5: a closed form applies, 0 branches, 0 regions
