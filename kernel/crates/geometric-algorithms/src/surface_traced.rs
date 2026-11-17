@@ -3448,6 +3448,14 @@ impl<'s> Search<'s> {
                     self.step_skipped("lies in the part a crest explains", &start);
                     continue;
                 }
+                // Where the surfaces lie on each other they have nothing else in common, and the region is the
+                // result: a point of the hints in it or at its rim is no singular point either. The start points of
+                // the search fall away there before they come here; a round that lay on the cylinder it was to be
+                // cut by, asked through the corners of its face, failed as surfaces lying on each other.
+                if self.at_region(&start) {
+                    self.step_skipped("lies where the surfaces lie on each other", &start);
+                    continue;
+                }
                 candidates.push(Candidate {
                     point: start,
                     ends: Vec::new(),
@@ -10184,6 +10192,50 @@ mod tests {
             "the curve passes the tip, split there: {:?}",
             round.branches.len()
         );
+    }
+
+    /// The round of radius 2 of the edge of a box lies on the cylinder of that radius about its axis: over the range
+    /// they share, the surfaces lie on each other, a region of the result. Points of the hints in the region change
+    /// nothing of that: they are points of both surfaces, and no singular points of their own. A fillet of library
+    /// part 00838448, whose round lay on a cylinder face of the part and was asked through the corners of its face,
+    /// failed there as surfaces lying on each other.
+    #[test]
+    fn surfaces_that_lie_on_each_other_are_a_region_also_through_points_of_the_hints() {
+        use pm_geometry::Cylinder;
+        let round = crate::surface_test_support::box_blend();
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::new(Vec3::new(0.0, 2.0, 8.0), Vec3::X, Vec3::Z).expect("not parallel"),
+            2.0,
+        ));
+        // On the front y = 0 and on the top z = 10, where the round begins and ends across.
+        let on = [Vec3::new(3.0, 0.0, 8.0), Vec3::new(7.0, 2.0, 10.0)];
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -FRAC_PI_2 / 2.0), Vec2::new(10.0, FRAC_PI_2 / 2.0)),
+            uv_b: Box2::new(Vec2::new(-TAU - 0.2, 2.0), Vec2::new(-3.0 * FRAC_PI_2 + 0.2, 8.0)),
+            space: Box3::new(Vec3::new(-1.0, -1.0, 7.0), Vec3::new(11.0, 3.0, 11.0)),
+        };
+        // The general case: nothing known.
+        let alone = round
+            .intersect(&cylinder, &region, &Hints::default(), TOL)
+            .expect("a region");
+        assert_eq!(
+            (alone.regions.len(), alone.branches.len(), alone.points.len()),
+            (1, 0, 0)
+        );
+        assert!(alone.uncertain.is_empty(), "{:?}", alone.uncertain);
+        let hints = Hints {
+            through: on.to_vec(),
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let through = round
+            .intersect(&cylinder, &region, &hints, TOL)
+            .expect("the same region");
+        assert_eq!((through.regions.len(), through.branches.len()), (1, 0));
+        assert!(through.uncertain.is_empty(), "{:?}", through.uncertain);
+        assert_eq!(through.regions[0].orientation, alone.regions[0].orientation);
+        let at_hints: Vec<Option<usize>> = through.points.iter().map(|p| p.hint).collect();
+        assert_eq!(at_hints, vec![Some(0), Some(1)], "{:?}", through.points);
     }
 
     #[test]
