@@ -1,0 +1,121 @@
+{
+  "test": "bugs/report-164654-plate-and-cylinder-united",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "675c27c332aa8079",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 14,
+      "edges": 28,
+      "vertices": 16,
+      "genus": 1,
+      "volume": 45356.70142271906,
+      "area": 15192.541342488392,
+      "centroid": [
+        -3.1794615873017767e-16,
+        16.400402277927256,
+        11.436348955025126
+      ],
+      "min": [
+        -25.0,
+        -35.94617177209397,
+        -4.312851360221386
+      ],
+      "max": [
+        25.0,
+        82.01211606388094,
+        51.44380125813891
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 7)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 3 Left, Sketch 1 / Line 7 Right, Sketch 1 / Line 8 Right, Sketch 1 / Line 9 Right, Sketch 1 / Line 10 Right)›)",
+        "Extrude 2 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 2 · Side(Sketch 1 / Line 1)",
+        "Extrude 2 · Side(Sketch 1 / Line 2)",
+        "Extrude 2 · Side(Sketch 1 / Line 3)",
+        "Extrude 2 · Side(Sketch 1 / Line 4)",
+        "Extrude 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Right, Sketch 1 / Line 2 Right, Sketch 1 / Line 3 Right, Sketch 1 / Line 4 Right)›)",
+        "Extrude 3 · End(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Right, Sketch 2 / Circle 2 Left)›)",
+        "Extrude 3 · Side(Sketch 2 / Circle 1)",
+        "Extrude 3 · Side(Sketch 2 / Circle 2)",
+        "Extrude 3 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Right, Sketch 2 / Circle 2 Left)›)",
+        "Merged(Extrude 1 · Side(Sketch 1 / Line 9), Extrude 1 · Side(Sketch 1 / Line 10))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 93,
+        "Projections": 8
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 404,
+        "CurveSurfaceIntersections": 7,
+        "Projections": 28,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Extrude 2",
+      "counters": {
+        "CandidatePairs": 33,
+        "Classifications": 151,
+        "CurveEvaluations": 1536,
+        "CurveSurfaceIntersections": 16,
+        "FaceIntersections": 8,
+        "LeafCopies": 11,
+        "Projections": 471,
+        "SurfaceEvaluations": 790,
+        "SurfaceIntersections": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 18,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CurveEvaluations": 312,
+        "Projections": 6,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "CandidatePairs": 55,
+        "Classifications": 40,
+        "CurveEvaluations": 1648,
+        "CurveSurfaceIntersections": 25,
+        "FaceIntersections": 13,
+        "IsolationParts": 648,
+        "LeafCopies": 18,
+        "NewtonSolves": 23,
+        "NewtonSteps": 4,
+        "Projections": 247,
+        "QuadratureIntervals": 4,
+        "RootSteps": 13,
+        "SurfaceEvaluations": 925,
+        "SurfaceIntersections": 13
+      }
+    }
+  ]
+}

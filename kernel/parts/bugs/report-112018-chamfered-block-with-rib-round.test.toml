@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-07-112018: a chamfered block with an extruded rib and further chamfers, and a round of radius 30 on one edge. The report said this round ended in a kernel panic."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 17
+edges = 40
+vertices = 25
+genus = 0
+volume = 861894.4767816567
+area = 56936.320367889166
+centroid = [2.2132704465983157, 1.3050468974894398, 35.02477110038134]

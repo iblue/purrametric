@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-14-212632: a loft from a circle to a rectangle with a round, mirrored and united with its image. The report said the mirror failed."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 12
+edges = 23
+vertices = 13
+genus = 0
+volume = 658217.8471143654
+area = 46387.09116330063
+centroid = [-0.06937497029451183, -0.06937497030370454, 61.0]

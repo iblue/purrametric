@@ -1,0 +1,122 @@
+{
+  "test": "bugs/report-212632-rounded-loft-mirrored-and-united",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "df4ef69cc4663cdc",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 12,
+      "edges": 23,
+      "vertices": 13,
+      "genus": 0,
+      "volume": 658217.8471143654,
+      "area": 46387.09116330063,
+      "centroid": [
+        -0.06937497029451183,
+        -0.06937497030370454,
+        61.0
+      ],
+      "min": [
+        -64.96331567474361,
+        -64.9633156746967,
+        -6.284039955062326e-11
+      ],
+      "max": [
+        64.96331567780983,
+        64.96331567776488,
+        122.00000000006284
+      ],
+      "faceNames": [
+        "Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)))",
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4)",
+        "Mirror 1 · Copy(Fillet 2 · Blend(Edge(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3), Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))))",
+        "Mirror 1 · Copy(Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 2))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 3))",
+        "Mirror 1 · Copy(Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 38,
+        "LeafCopies": 2,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 693,
+        "Projections": 3,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 330
+      }
+    },
+    {
+      "feature": "Fillet 2",
+      "counters": {
+        "BlendSections": 121,
+        "Classifications": 19,
+        "CurveEvaluations": 24457,
+        "CurveSurfaceIntersections": 12,
+        "Fits": 6,
+        "IsolationParts": 329,
+        "LeafCopies": 13,
+        "MarchingSteps": 103,
+        "NewtonSolves": 799,
+        "NewtonSteps": 648,
+        "Projections": 752,
+        "QuadratureIntervals": 174,
+        "RootSteps": 148,
+        "SubdivisionPairs": 344,
+        "SurfaceEvaluations": 17904,
+        "SurfaceIntersections": 2
+      }
+    },
+    {
+      "feature": "Mirror 1",
+      "counters": {
+        "CandidatePairs": 209,
+        "Classifications": 178,
+        "CurveEvaluations": 354504,
+        "CurveSurfaceIntersections": 102,
+        "FaceIntersections": 27,
+        "Fits": 22,
+        "IsolationParts": 4831,
+        "LeafCopies": 12,
+        "MarchingSteps": 285,
+        "NewtonSolves": 18355,
+        "NewtonSteps": 22256,
+        "NotConverged": 233,
+        "Projections": 8352,
+        "QuadratureIntervals": 3104,
+        "RootSteps": 2975,
+        "SubdivisionPairs": 722,
+        "SurfaceEvaluations": 159707,
+        "SurfaceIntersections": 27
+      }
+    }
+  ]
+}

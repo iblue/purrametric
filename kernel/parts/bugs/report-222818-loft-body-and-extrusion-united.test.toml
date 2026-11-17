@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-222818: a body cut from a rounded loft and an extruded body, united by a boolean. The report said the boolean failed with a kernel error."
+
+[[bodies]]
+name = "Extrude 5 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 323011.47549675254
+area = 33291.75236728396
+centroid = [0.000000000001010688294097303, -33.8261331035546, 30.109840224503717]

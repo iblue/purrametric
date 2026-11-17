@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-14-164654: an extruded profile and a cylinder extruded as a body of its own, united by a boolean. The report said the boolean failed."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 14
+edges = 28
+vertices = 16
+genus = 1
+volume = 45356.70142271906
+area = 15192.541342488392
+centroid = [-0.00000000000000031794615873017767, 16.400402277927256, 11.436348955025126]

@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-140620: a twisted sweep with an extruded tab, rounded with radius 3 on two edges and then with radius 1 on two edges. The report said both rounds work as expected and asked for a test."
+
+[[bodies]]
+name = "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›)›"
+shells = 1
+faces = 27
+edges = 65
+vertices = 40
+genus = 0
+volume = 6294.822139545853
+area = 2930.778682134976
+centroid = [0.000000000007402598607843416, -0.000000000001145441843400542, 23.105138828026384]

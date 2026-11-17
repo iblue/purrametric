@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-15-224312: an extruded block with a round, a revolved cut and an extrusion, and a round of radius 8 over five edges. The report said that round did not build."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 20
+edges = 50
+vertices = 32
+genus = 1
+volume = 552623.6116376355
+area = 57686.10855630568
+centroid = [-0.42642775677064465, -19.959336432616702, 20.69561909830648]

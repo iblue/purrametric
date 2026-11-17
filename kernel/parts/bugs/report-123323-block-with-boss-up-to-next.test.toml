@@ -1,0 +1,23 @@
+description = "Bug report 2026-11-14-123323: an extruded block shaped by intersections, extrusions and rounds, with a circular boss extruded up to the next face as a new body. The report said that extrusion failed."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 54
+edges = 124
+vertices = 72
+genus = 0
+volume = 434265.0643464975
+area = 38640.95726716845
+centroid = [0.24482179437372859, 8.555686600222934, 28.977886238506517]
+
+[[bodies]]
+name = "Extrude 8 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 30329.036521196394
+area = 7116.435678643498
+centroid = [1.2345105116075779, 87.2539702364703, 37.30758524269433]

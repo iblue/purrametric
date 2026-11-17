@@ -1,0 +1,12 @@
+description = "Bug report 2026-11-14-125209: an extruded body mirrored twice with rounds, and a last round of radius 3 over four edges. The report said the round failed with a kernel error."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 33
+edges = 71
+vertices = 40
+genus = 0
+volume = 124293.17521013763
+area = 16905.28532142613
+centroid = [1.881820078985168, 0.00000000000006291193013619884, 0.000000000000008252572784504552]
