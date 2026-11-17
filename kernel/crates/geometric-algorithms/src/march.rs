@@ -1993,6 +1993,20 @@ impl TouchZone {
             Comparison::Within | Comparison::Greater => false,
         }
     }
+
+    /// True if a step of a guide that passes the end fixed for the zone at the distance `distance` comes within the
+    /// zone or to its border, which a step passing the end reaches as well: no further from the end than the length
+    /// of the zone, a distance within the linear resolution of it included (the border, unlike in
+    /// [`TouchZone::holds`]).
+    ///
+    /// # Cost
+    /// O(1).
+    fn comes_near(&self, distance: f64) -> bool {
+        match compare_with_tolerance(distance, self.length, LINEAR_RESOLUTION) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
+    }
 }
 
 /// The sheets of a and b a corrector is held on: the orientation S_u × S_v of each (a unit vector), empty for a surface
@@ -2275,6 +2289,35 @@ impl TracedBranch {
         true
     }
 
+    /// True if the guide whose last chunk stopped with the nodes `nodes` at a singular place came to the end fixed
+    /// for `zone` there: a step of the chunk comes within the length of the zone of that end
+    /// ([`TouchZone::comes_near`]), or its only node lies that near. Then the nodes give way to the end
+    /// ([`TracedBranch::end_at`]).
+    ///
+    /// Decision: an end the guide does not come near in the chunk it stops in is not the place it stopped at. The
+    /// length of the zone is how far from the end the guide counts as running into it or passing it; whoever fixed
+    /// the end where the guide does not come gave it to the wrong guide, and the guide ends where it stopped, as
+    /// without the end. Before, such an end became the last node wherever it lay ahead of a node of the chunk,
+    /// whatever lay between: a guide that ran 250 mm away from the end fixed for it and stopped where two lofts
+    /// touch was ended in that end 77 mm across from its last node but one, and the piece between, 20 mm of it off
+    /// one loft by 0.37 mm, came back as a part of the branch. Rejected: asking only whether the end lies ahead of
+    /// the node the guide stopped at, which an end across from it does not, as one the guide ran past does not.
+    ///
+    /// # Preconditions
+    /// The end of `zone` is fixed; `nodes` are those of a chunk, at least one.
+    fn came_to_end(nodes: &[GuideNode], zone: TouchZone) -> bool {
+        let end = zone
+            .end
+            .expect("a guide ends at the end of a zone only where it is fixed")
+            .position;
+        match nodes {
+            [only] => zone.comes_near(end.dist(only.position)),
+            _ => nodes
+                .windows(2)
+                .any(|step| zone.comes_near(end.dist_to_segment(step[0].position, step[1].position))),
+        }
+    }
+
     /// True if the step of tracing in `direction` (`sign`) from `node` to `next` passed the end fixed for its zone of
     /// touch: the end lies ahead of `node` but no longer ahead of `next`, and the step comes within the length of the
     /// zone of it (see [`TouchZone::end`]). The step, not only its nodes: along an arm that is nearly straight (a
@@ -2283,15 +2326,7 @@ impl TracedBranch {
         self.zones[direction.index()].is_some_and(|zone| {
             zone.end.is_some_and(|end| {
                 let ahead = |n: &GuideNode| lies_ahead(n.position, end.position, n.direction() * sign);
-                // The step comes within the zone, or to its border, which a step passing the end reaches as well.
-                let comes_near = match compare_with_tolerance(
-                    end.position.dist_to_segment(node.position, next.position),
-                    zone.length,
-                    LINEAR_RESOLUTION,
-                ) {
-                    Comparison::Less | Comparison::Within => true,
-                    Comparison::Greater => false,
-                };
+                let comes_near = zone.comes_near(end.position.dist_to_segment(node.position, next.position));
                 ahead(node) && !ahead(next) && comes_near
             })
         })
@@ -2362,7 +2397,9 @@ impl TracedBranch {
                 Step::Singular(next) => {
                     nodes.extend(next);
                     // Where the guide did not run into the end fixed for its zone, it ends where it stopped.
-                    if let Some(zone) = self.zones[direction.index()].filter(|z| z.end.is_some()) {
+                    if let Some(zone) = self.zones[direction.index()].filter(|z| z.end.is_some())
+                        && Self::came_to_end(&nodes, zone)
+                    {
                         self.end_at(&mut nodes, zone, sign);
                     }
                     limit = Some(DomainLimit::Singular);

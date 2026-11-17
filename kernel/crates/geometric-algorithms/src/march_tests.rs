@@ -470,6 +470,48 @@ fn lobe_with_zone(gap: f64, length: f64) -> (TracedBranch, CurveDomain) {
     (curve, d)
 }
 
+/// The lobe of [`lobe_to_the_crossing`] with the end fixed for its guide ahead not at the crossing, where the guide
+/// stops, but half a unit beyond it: no place the guide comes near. The guide did not run into that end, and ends
+/// where it stopped, as without it; before, the end was hung on to it as its last node, whatever lay between (between
+/// two lofts a piece of 77 across from the point where the guide stopped, 0.37 off one of them).
+#[test]
+fn a_guide_that_stops_short_of_the_zone_of_the_end_fixed_for_it_ends_where_it_stopped() {
+    let (at_crossing, d) = lobe_to_the_crossing(0.0);
+    let crossing = Vec3::new(4.0, 0.0, 0.0);
+    let hi = d.range.expect("a branch").hi();
+    // Beyond the crossing along the way the lobe arrives there, ten times the length of the zone on.
+    let arriving = (crossing - at_crossing.eval(hi - 0.1))
+        .normalized()
+        .expect("a direction");
+    let zones = at_crossing.touch_zones();
+    let zone = zones[1].expect("a zone ahead");
+    let fixed = zone.end.expect("a fixed end");
+    let beyond = TouchZone {
+        end: Some(GuidePoint {
+            position: crossing + arriving * 0.5,
+            ..fixed
+        }),
+        ..zone
+    };
+    let curve = TracedBranch::new(at_crossing.pair.clone(), at_crossing.seed.point(), false)
+        .with_touch_zones([zones[0], Some(beyond)]);
+    // The last node of the guide lies at the crossing, within the shortest step of it, not at the point fixed.
+    let last = (0..)
+        .map(|k| {
+            curve
+                .guide_chunk(Direction::Ahead, k)
+                .expect("a chunk before the guide ends")
+        })
+        .find(|chunk| chunk.limit().is_some())
+        .and_then(|chunk| chunk.nodes().last().copied())
+        .expect("the guide ends at the crossing");
+    assert!(
+        last.position.dist(crossing) < 10.0 * MARCH_MIN_STEP,
+        "the guide ends at {:?}",
+        last.position
+    );
+}
+
 #[test]
 fn a_zone_of_touch_holds_the_parameters_next_to_its_end_and_no_others() {
     let length = 0.5;

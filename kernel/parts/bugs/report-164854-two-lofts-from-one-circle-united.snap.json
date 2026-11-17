@@ -1,0 +1,102 @@
+{
+  "test": "bugs/report-164854-two-lofts-from-one-circle-united",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "41f35ec6321010c7",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 7,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 335659.33577281627,
+      "area": 28660.53370161426,
+      "centroid": [
+        -1.2762441109943358e-8,
+        -0.29620816744088346,
+        54.6993663693119
+      ],
+      "min": [
+        -59.30387352029122,
+        -59.303873520228436,
+        0.0
+      ],
+      "max": [
+        59.30387352029122,
+        76.45999080346606,
+        96.00000000030046
+      ],
+      "faceNames": [
+        "Loft 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left)›)",
+        "Loft 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Circle 1)",
+        "Loft 1 · Start(Sketch 2 · Region() ‹Sketch 2: Twin, Bounded(Sketch 2 / Circle 1 Left)›)",
+        "Loft 2 · Side(Sketch 1 / Circle 2, Sketch 2 / Circle 1)",
+        "Loft 2 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 2 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 8
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 1,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Loft 2",
+      "counters": {
+        "CurveEvaluations": 226,
+        "Projections": 1,
+        "QuadratureIntervals": 24,
+        "SurfaceEvaluations": 134
+      }
+    },
+    {
+      "feature": "Boolean 1",
+      "counters": {
+        "BandParts": 28,
+        "CandidatePairs": 13,
+        "Classifications": 150,
+        "CurveEvaluations": 156095,
+        "CurveSurfaceIntersections": 22,
+        "FaceIntersections": 5,
+        "Fits": 14,
+        "IsolationParts": 118,
+        "LeafCopies": 13,
+        "MarchingSteps": 97,
+        "NewtonSolves": 5051,
+        "NewtonSteps": 10694,
+        "NotConverged": 79,
+        "Projections": 2442,
+        "QuadratureIntervals": 101,
+        "RootSteps": 71,
+        "SubdivisionPairs": 1771,
+        "SurfaceEvaluations": 77000,
+        "SurfaceIntersections": 5
+      }
+    }
+  ]
+}

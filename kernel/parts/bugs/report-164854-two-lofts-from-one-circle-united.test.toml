@@ -1,0 +1,18 @@
+# Checked against the closed form: with both sections circles mapped at the same rate, every cross section of a loft
+# is a circle (radius |(1 - m) R + m r e^(i d)| about m c at the share m of the height from the common circle, d the
+# turn between the sections), so the union is the integral of the union of two discs over the height. Volume
+# 335659.3356 (the lofts alone 246837.6389 and 252074.2429, as their bodies had before the union), area 28660.45 by a
+# grid of 1500 x 1500 per side, the second branch lowest at 5.90 above the ground. One body of five faces: the common
+# top, the two ends on the ground and one piece of each side.
+description = "Bug report 2026-11-17-164854: two lofts from one circle of radius 40 at a height of 96 to two circles of radius 16.5 and 19.4 on the ground, 20 to either side, united. The side faces cross along the common circle and in a second branch between two points of it where they touch. The intersection gave the end fixed where that branch meets the touch beside one of those points to the direction that runs away from it, and returned the branch twice, once with a piece 0.37 off one loft; the boolean failed with a tolerance of 0.4 exceeded."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 5
+edges = 7
+vertices = 4
+genus = 0
+volume = 335659.33577281627
+area = 28660.53370161426
+centroid = [-0.000000012762441109943358, -0.29620816744088346, 54.6993663693119]

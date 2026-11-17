@@ -202,7 +202,11 @@
 //!   the ribbon about it by enclosures: a stretch within the tolerance is a branch `Tangential` along the crest, a
 //!   minimum within it a point `Touching`, a maximum within it a candidate of a crossing, resolved as in step 5, and
 //!   where the least gap lies below the band the surfaces cross on both sides of the crest, from where two starts
-//!   are traced as any. The part of the ribbon that the certificates cover, and the strips beside it over which the
+//!   are traced as any. Where such a stretch borders a touch along the crest, its branches end in the point of the
+//!   crest at the border, joined there with the touch: the branch from a start beside the crest by the zone preset
+//!   for it ([`Search::zones_beside_crest`]), a branch from any other start that runs into the touch by being
+//!   traced again with that end ([`Search::zones_at_touches`]). The part of the ribbon that the certificates cover,
+//!   and the strips beside it over which the
 //!   gap is proven above the band or rising, hold nothing else: the subdivision drops the pieces in it, and the
 //!   starts, candidates and touches along rims found in it are the same touch seen again. A pair of the general way
 //!   is dropped where its piece of the other surface lies under that part, about the feet of the crest
@@ -1312,6 +1316,9 @@ struct Search<'s> {
     /// The starts of the branches beside the crests where the least gap lies below the band, with where each branch
     /// ends ([`Search::crest_results`]): read when such a start is traced.
     beside_crests: RefCell<Vec<BesideCrest>>,
+    /// The borders of the touches along the crests towards the stretches below the band ([`Search::crest_results`]):
+    /// read when a branch from any start runs into such a touch ([`Search::zones_at_touches`]).
+    touch_borders: RefCell<Vec<TouchBorder>>,
     /// A point at which the surfaces lie on each other by the definition of a region ([`Gap::lies_at`]), where the
     /// search found one ([`Search::seek_flat`]): the result then has a region, with the orientation there.
     lying: RefCell<Option<Vec3>>,
@@ -1384,6 +1391,17 @@ impl CrestStop {
     }
 }
 
+/// A border of a touch along a crest towards a stretch of it below the band: where the branches beside the crest end
+/// in a point of the crest ([`CrestStop`]), whichever start they are traced from.
+#[derive(Clone, Copy, Debug)]
+struct TouchBorder {
+    /// The crest, by its index among those found, and the stretch along it over which the surfaces touch.
+    crest: usize,
+    touch: (f64, f64),
+    /// The point of the crest at the border, in which the branches end and are joined with the touch.
+    stop: CrestStop,
+}
+
 /// At how many places between two sections of a rim along which a crest says the surfaces touch the rim is asked
 /// whether it lies on the other surface ([`Search::rim_touch`]): 3, the quarters of the stretch between them. A
 /// stretch that touches within the band between two sections crosses it there, and lies within it at more than a
@@ -1403,8 +1421,6 @@ struct BesideCrest {
     above: bool,
     /// Whether a branch was traced from the start and kept.
     traced: bool,
-    /// The direction in space in which the parameter along the crest grows at the start.
-    along: Vec3,
     /// Towards the start and towards the end of the stretch: the point of the crest the branch ends in there; empty
     /// where it ends in none.
     stops: [Option<CrestStop>; 2],
@@ -2012,6 +2028,7 @@ impl<'s> Search<'s> {
             uncertain: RefCell::new(Vec::new()),
             crests: RefCell::new(Vec::new()),
             beside_crests: RefCell::new(Vec::new()),
+            touch_borders: RefCell::new(Vec::new()),
             lying: RefCell::new(None),
         };
         search.through = through.iter().map(|&p| search.through(p)).collect();
@@ -2069,9 +2086,11 @@ impl<'s> Search<'s> {
             let from = (starts.clone(), candidates.clone(), touches.clone());
             match self.traced_from_found(hints, &zones, from, &about, found.searched) {
                 Err(IntersectionError::Tangential(at)) if self.seek_crest_at(at) => {
-                    // What the attempt left: its undecided regions and the starts beside the crests it knew.
+                    // What the attempt left: its undecided regions, and the starts beside the crests it knew with the
+                    // borders of their touches.
                     self.uncertain.borrow_mut().truncate(undecided);
                     self.beside_crests.borrow_mut().clear();
+                    self.touch_borders.borrow_mut().clear();
                 }
                 done => break done?,
             }
@@ -2281,15 +2300,93 @@ impl<'s> Search<'s> {
     }
 
     /// The start beside a crest that `start` is ([`BesideCrest`]), with whether the guide from `seed`, the corrected
-    /// start, runs behind towards the end of its stretch: the guide runs ahead along its tangent, towards the end of
-    /// the stretch where that points the way the parameter along the crest grows. None for any other start.
+    /// start, runs behind towards the end of its stretch: the guide runs ahead towards the end of the stretch where the
+    /// parameter along the crest grows along it, which its rate in the parameter plane of the crest says
+    /// ([`GuideNode::rate_a`]). None for any other start.
+    ///
+    /// Decision: the rate of the parameter along the guide, not the tangent of the guide against the direction in
+    /// space of the parameter line. The two agree in sign only where the parameter lines are perpendicular or the
+    /// branch runs along the line of the parameter. Two lofts whose sections are mapped onto each other with a turn
+    /// have skew rulings, and the crest beside a point where they touch on a common section runs almost along a
+    /// ruling: the branch beside it moved the parameter along the crest by −4 · 10⁻⁴ per millimetre while its tangent
+    /// had a component of +4 along the parameter line, from the part of the ruling along that line. The end fixed
+    /// for the border of the touch went to the direction that runs away from it, and the guide that way, stopped at
+    /// the other touch 250 mm on, was ended in the point fixed 77 mm across the tube.
     ///
     /// # Cost
     /// O(starts beside crests); a node of the guide where the start is one.
     fn beside_crest(&self, start: &GuidePoint, seed: &GuidePoint) -> Option<(BesideCrest, bool)> {
         let found = *self.beside_crests.borrow().iter().find(|b| b.start == *start)?;
         let node = self.pair.node(*seed, 0.0)?;
-        Some((found, side_of(node.tangent.dot(found.along)) == Ordering::Less))
+        let crests = self.crests.borrow();
+        let crest = &crests[found.crest];
+        let rate = match crest.side {
+            Side::A => node.rate_a,
+            Side::B => node.rate_b,
+        };
+        let along = crest.crest.across().other();
+        Some((found, side_of(rate.component(along.index())) == Ordering::Less))
+    }
+
+    /// The zones at the ends of the branch `raw` traced with `zones`, where it has to be traced again because it ran
+    /// into a touch along a crest: at an end without a zone that came to a singular point (`singular`) within such a
+    /// touch, having passed the border of the touch within the reach of its stop ([`TouchBorder`]), the zone of that
+    /// stop. None where no end changes.
+    ///
+    /// The branch beside a crest ends at the border of a touch along it by the zone preset for its start
+    /// ([`Search::zones_beside_crest`]). A branch between two points where the surfaces touch runs beside the crest
+    /// of each over its last stretch, and has its start beside one of them: at the other it came from afar, ran on
+    /// through the border over the stretch the touch along that crest holds already, and stopped in the point where
+    /// the surfaces touch. The stretch below the band there has no start of its own where the branch lies beyond the
+    /// part its crest explains at the middle of the stretch, or the start it has lies on the branch already traced.
+    ///
+    /// # Cost
+    /// Per singular end without a zone and border of a touch a place against the crest; a projection onto the
+    /// branch where the end lies in the touch.
+    fn zones_at_touches(
+        &self,
+        raw: &Raw,
+        zones: [Option<TouchZone>; 2],
+        singular: &[(usize, Vec3)],
+    ) -> Option<[Option<TouchZone>; 2]> {
+        let borders = self.touch_borders.borrow();
+        // No touch along a crest borders a stretch below the band: no branch runs into one.
+        if borders.is_empty() {
+            return None;
+        }
+        let crests = self.crests.borrow();
+        let mut again = zones;
+        for &(end, _) in singular {
+            if again[end].is_some() {
+                continue;
+            }
+            let at = end_point(raw, end);
+            let stop = borders.iter().find_map(|border| {
+                let found = &crests[border.crest];
+                let uv = match found.side {
+                    Side::A => at.uv_a,
+                    Side::B => at.uv_b,
+                };
+                let period = found.crest.periods()[found.crest.across().other().index()];
+                let in_touch = found
+                    .crest
+                    .locate(uv)
+                    .is_some_and(|(s, _)| crest_holds(period, s, border.touch));
+                // The branch passed the border where the crest places its branches: within the reach of the stop.
+                let passed = || {
+                    let (_, distance) = project(&raw.curve, border.stop.point.position, raw.t0, raw.t1);
+                    match compare_with_tolerance(distance, border.stop.reach, self.tol + raw.deviation) {
+                        Comparison::Less | Comparison::Within => true,
+                        Comparison::Greater => false,
+                    }
+                };
+                (in_touch && passed()).then_some(border.stop)
+            });
+            if let Some(stop) = stop {
+                again[end] = Some(stop.zone());
+            }
+        }
+        (again != zones).then_some(again)
     }
 
     /// The zones at the ends of the branch traced from `seed`, the corrected `start`, with `zones` and the singular
@@ -2449,14 +2546,18 @@ impl<'s> Search<'s> {
     /// O(borders · branches).
     fn join_at_crests(&self, geometry: &mut Geometry) {
         let mut joined: Vec<GuidePoint> = Vec::new();
-        for beside in self.beside_crests.borrow().iter() {
-            for point in beside
-                .stops
-                .into_iter()
-                .flatten()
-                .filter(|stop| stop.joined)
-                .map(|stop| stop.point)
-            {
+        // The stops of the starts beside the crests, and those at the borders of the touches along them, which a
+        // branch from another start ends in too.
+        let stops: Vec<CrestStop> = self
+            .beside_crests
+            .borrow()
+            .iter()
+            .flat_map(|beside| beside.stops.into_iter().flatten())
+            .chain(self.touch_borders.borrow().iter().map(|border| border.stop))
+            .filter(|stop| stop.joined)
+            .collect();
+        {
+            for point in stops.into_iter().map(|stop| stop.point) {
                 if joined.iter().any(|j| j.position.coincides(point.position, self.tol)) {
                     continue;
                 }
@@ -3190,12 +3291,17 @@ impl<'s> Search<'s> {
                     continue;
                 }
                 // Where the stretch borders a touch along the crest, the branches end in the point of the crest there.
+                let touch_at = |border: f64| {
+                    parts.iter().find_map(|part| match *part {
+                        CrestPart::Along { s0, s1, .. } if same_parameter(s0, border) || same_parameter(s1, border) => {
+                            Some((s0, s1))
+                        }
+                        _ => None,
+                    })
+                };
                 let stop = |border: f64| {
-                    let touch_begins = parts.iter().any(|part| {
-                        matches!(*part, CrestPart::Along { s0, s1, .. } if same_parameter(s0, border) || same_parameter(s1, border))
-                    });
-                    touch_begins
-                        .then(|| {
+                    touch_at(border)
+                        .map(|_| {
                             let point = guide(found.crest.at(border));
                             let reach = largest_exact(
                                 found
@@ -3231,6 +3337,15 @@ impl<'s> Search<'s> {
                 };
                 let crossings = [crossing_at(a), crossing_at(b)];
                 let stops = [stop(a), stop(b)];
+                for (border, stop) in [a, b].into_iter().zip(stops) {
+                    if let (Some(touch), Some(stop)) = (touch_at(border), stop) {
+                        self.touch_borders.borrow_mut().push(TouchBorder {
+                            crest: number,
+                            touch,
+                            stop,
+                        });
+                    }
+                }
                 let along = found.crest.across().other();
                 let period = found.crest.periods()[along.index()];
                 let before = starts.len();
@@ -3281,17 +3396,12 @@ impl<'s> Search<'s> {
                         if !self.within_ranges(&start) {
                             continue;
                         }
-                        let d = surface.derivatives(uv.x, uv.y, 1);
                         self.beside_crests.borrow_mut().push(BesideCrest {
                             start,
                             crest: number,
                             stretch: (a, b),
                             above,
                             traced: false,
-                            along: match along {
-                                ParameterAxis::U => d.at(1, 0),
-                                ParameterAxis::V => d.at(0, 1),
-                            },
                             stops,
                             turns: [turn_within(a, &turns), turn_within(b, &turns)],
                         });
@@ -3342,17 +3452,12 @@ impl<'s> Search<'s> {
                     if !self.within_ranges(&start) {
                         continue;
                     }
-                    let d = surface.derivatives(uv.x, uv.y, 1);
                     self.beside_crests.borrow_mut().push(BesideCrest {
                         start,
                         crest: number,
                         stretch,
                         above,
                         traced: false,
-                        along: match along {
-                            ParameterAxis::U => d.at(1, 0),
-                            ParameterAxis::V => d.at(0, 1),
-                        },
                         stops,
                         turns: [None, None],
                     });
@@ -3585,9 +3690,18 @@ impl<'s> Search<'s> {
                 zones = at_turns;
                 (walked, singular) = self.branch_with(seed, zones)?;
             }
+            // An end that ran into a touch along a crest ends at the border of that touch, as the branch from a start
+            // beside the crest does: traced again with that end.
+            if let Some(raw) = &walked
+                && let Some(at_touches) = self.zones_at_touches(raw, zones, &singular)
+            {
+                zones = at_touches;
+                (walked, singular) = self.branch_with(seed, zones)?;
+            }
             // An end in the zone of a border of a touch along a crest ends in the point of the crest there: no
-            // singular point to classify.
-            singular.retain(|&(end, _)| zones[end].is_none());
+            // singular point to classify. An end whose guide did not run into the point fixed for it stopped at a
+            // singular point like any other.
+            singular.retain(|&(end, p)| !ended_in(zones[end], p, self.tol));
             // The seed lies at the parameter 0 of its guide: an end there with a singular point is a walk that took no
             // step from it.
             let stuck = |end: usize, t: f64| {
@@ -8030,13 +8144,21 @@ impl<'s> Search<'s> {
     }
 }
 
-/// The sign of a scalar product of two directions measured, for a choice between two ways that both hold: `Equal`
-/// only for zero itself.
-fn side_of(dot: f64) -> Ordering {
+/// True if an end of a branch traced with the zone `zone` for it, which came to the singular point `p`, ended in the
+/// point fixed for that zone: `p` is that point within the tolerance `tol`. False without a zone or a fixed end, and
+/// where the guide stopped elsewhere, not having run into the point ([`TouchZone::end`]).
+fn ended_in(zone: Option<TouchZone>, p: Vec3, tol: f64) -> bool {
+    zone.and_then(|zone| zone.end)
+        .is_some_and(|fixed| p.coincides(fixed.position, tol))
+}
+
+/// The sign of a rate measured along a guide, for a choice between two ways that both hold: `Equal` only for zero
+/// itself.
+fn side_of(rate: f64) -> Ordering {
     compare_exact(
-        dot,
+        rate,
         0.0,
-        "the sign of a scalar product that chooses which end of a guide is which; a zero takes the first",
+        "the sign of a rate that chooses which end of a guide is which; a zero takes the first",
     )
 }
 
@@ -10446,6 +10568,196 @@ mod tests {
             (lowest - 33.4).abs() < 0.5,
             "the second branch reaches down to {lowest}"
         );
+    }
+
+    /// Two lofts from one circle of radius 40 at a height of 96 to two circles of radius 16.5 and 19.4 on the ground,
+    /// 20 to either side of the axis of the first (the numbers of a part whose two lofts could not be united), with
+    /// the common circle as the branch the caller knows. The sections of each loft are mapped onto each other with a
+    /// turn, 27° and 46°, so that its rulings are skew and its parameter lines not perpendicular.
+    fn twisted_lofts_from_one_circle() -> (Surface, Surface, SearchRegion, Hints) {
+        use pm_geometry::{Circle, LoftBlend, LoftSection, LoftSurface, SectionMap};
+        let circle = |c: Vec3, r: f64| Curve::Circle(Circle::new(frame(c, Vec3::Z), r));
+        let top = circle(Vec3::new(0.0, 0.0, 96.0), 39.94962458024798);
+        let section = |curve: &Curve, t_start: f64, t_end: f64| {
+            LoftSection::new(curve.clone(), SectionMap::Affine { t_start, t_end })
+        };
+        let (length_a, length_b) = (98.06948463190498, 98.0732563492699);
+        let a = Surface::Loft(Arc::new(LoftSurface::new(
+            vec![
+                section(&top, TAU, 0.0),
+                section(
+                    &circle(Vec3::new(0.0, 20.04055428293954, 0.0), 16.46981194027853),
+                    5.818222067116484,
+                    -0.46496324006310186,
+                ),
+            ],
+            LoftBlend::new(&[0.0, length_a]),
+        )));
+        let b = Surface::Loft(Arc::new(LoftSurface::new(
+            vec![
+                section(
+                    &circle(Vec3::new(0.0, -20.059003239184353, 0.0), 19.3542489399182),
+                    0.0,
+                    TAU,
+                ),
+                section(&top, 5.4799078985271965, 11.763093205706783),
+            ],
+            LoftBlend::new(&[0.0, length_b]),
+        )));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.0740011980120665, 0.0), Vec2::new(1.0, length_a)),
+            uv_b: Box2::new(
+                Vec2::new(-0.8721544297389238, 0.0),
+                Vec2::new(1.0000000000000002, length_b),
+            ),
+            space: Box3::new(
+                Vec3::new(-56.41945652052651, -39.94964458024798, -2e-5),
+                Vec3::new(56.41945652052651, 59.303893520166184, 96.00002),
+            ),
+        };
+        // The circle runs against u of the first loft and with u of the second, once around over its period.
+        let hints = Hints {
+            through: Vec::new(),
+            known: vec![crate::IntersectionBranch {
+                curve: top,
+                pcurve_a: PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(-1.0 / TAU, 0.0))),
+                pcurve_b: PCurve::Line2(Line2::new(
+                    Vec2::new(0.12784557026107624, length_b),
+                    Vec2::new(1.0 / TAU, 0.0),
+                )),
+                t0: 0.0,
+                t1: TAU,
+                ends: BranchEnds::Closed,
+                contact: Contact::Transversal,
+                deviation: LINEAR_RESOLUTION,
+            }],
+            touching: Vec::new(),
+        };
+        (a, b, region, hints)
+    }
+
+    /// The lofts of [`twisted_lofts_from_one_circle`] cross along the common circle and touch on it at two points,
+    /// one on either side; a second branch runs from one of them down around the lower end of what the tubes share
+    /// and up to the other. Towards each of the two points they cross ever more flatly, and over the last tenth of a
+    /// millimetre before it they lie within the tolerance of each other: a touch along the crest there, from the
+    /// circle to the border of its band, where the branch ends in a junction with it.
+    ///
+    /// The branch is one, at both ends: it was traced from the start beside one of the two crests, with the end
+    /// fixed for the border of the touch there given to the direction that runs away from it (the tangent of the
+    /// branch against the parameter line along the crest, which on these skew rulings has the other sign than the rate
+    /// of the parameter), and came back with a piece of 20 mm off the second loft by 0.37 mm and a second copy of
+    /// itself from another start; at the other crest, which has no start of its own, it ran on through the touch.
+    #[test]
+    fn two_twisted_lofts_from_one_circle_cross_in_one_branch_that_ends_at_the_touches_beside_the_points_they_share() {
+        let (a, b, region, hints) = twisted_lofts_from_one_circle();
+        let x = a
+            .intersect(&b, &region, &hints, 2.0 * TOL)
+            .expect("the circle, a branch and two touches");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        on_both(&a, &b, &x);
+        // No branch deviates by more than the band of a touch: the piece off the second loft deviated by 0.37.
+        for br in &x.branches {
+            assert!(br.deviation < 2.0 * 2.0 * TOL, "a branch deviates by {}", br.deviation);
+        }
+        let kinds = |contact: Contact, closed: bool| {
+            x.branches
+                .iter()
+                .filter(|br| br.contact == contact && (br.ends == BranchEnds::Closed) == closed)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(x.branches.len(), 4, "{:?}", x.points);
+        assert_eq!(kinds(Contact::Transversal, true).len(), 1, "the circle");
+        let (second, touches) = (kinds(Contact::Transversal, false), kinds(Contact::Tangential, false));
+        assert_eq!((second.len(), touches.len()), (1, 2), "one branch between two touches");
+        let ends = |br: &crate::IntersectionBranch| match br.ends {
+            BranchEnds::Open(start, end) => [start, end],
+            BranchEnds::Closed => unreachable!("an open branch"),
+        };
+        // The branch ends in two junctions, one on either side, and in each a touch ends with it.
+        let junctions = ends(second[0]);
+        assert!(
+            junctions.iter().all(|&j| x.points[j].kind == PointKind::Junction),
+            "{:?}",
+            x.points
+        );
+        assert!(x.points[junctions[0]].position.x * x.points[junctions[1]].position.x < 0.0);
+        let top = &hints.known[0].curve;
+        for &j in &junctions {
+            let touch: Vec<_> = touches.iter().filter(|br| ends(br).contains(&j)).collect();
+            assert_eq!(touch.len(), 1, "one touch ends in junction {j}");
+            // Its other end lies on the circle, in the point the lofts share, a tenth of a millimetre on.
+            let [other] = ends(touch[0])
+                .map(|e| x.points[e])
+                .iter()
+                .filter(|p| p.kind != PointKind::Junction)
+                .copied()
+                .collect::<Vec<_>>()[..]
+            else {
+                panic!("a touch from the circle to the junction: {:?}", x.points);
+            };
+            assert!(matches!(other.kind, PointKind::Boundary(_)), "{other:?}");
+            assert!(
+                project(top, other.position, 0.0, TAU).1 < 1e-6,
+                "{other:?} off the circle"
+            );
+            let length = other.position.dist(x.points[j].position);
+            assert!(length > 0.05 && length < 0.2, "a touch {length} long");
+        }
+        // Between them it runs down to where the tubes part, 6 above the ground.
+        let lowest = (0..=64)
+            .map(|k| {
+                let br = second[0];
+                br.curve.eval(br.t0 + (br.t1 - br.t0) * f64::from(k) / 64.0).z
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!((lowest - 5.9).abs() < 0.1, "the second branch reaches down to {lowest}");
+    }
+
+    /// The second branch of [`twisted_lofts_from_one_circle`] traced from beside the point on the right where the
+    /// lofts touch, with the border of the touch there fixed as the end of the direction that runs away from it, as a
+    /// wrong reading of the directions once gave it: the guide that way runs down, around and up to the point on the
+    /// left, 250 mm on, and ends there, where it stopped. That end is a singular point to classify, not the point
+    /// fixed; the other direction, without a zone, runs through the touch into the point on the right.
+    #[test]
+    fn a_branch_with_an_end_fixed_where_its_guide_does_not_come_ends_where_the_guide_stops() {
+        let (a, b, region, hints) = twisted_lofts_from_one_circle();
+        let tol = 2.0 * TOL;
+        let search = Search::new(&a, &b, &region, &hints, tol).expect("a region to search");
+        let start = GuidePoint {
+            position: Vec3::new(39.63395522354847, -1.2486749216862207, 94.90323396526372),
+            uv_a: Vec2::new(0.005592297524922152, 1.120409164462123),
+            uv_b: Vec2::new(0.12311374921067236, 96.9528040942908),
+        };
+        let seed = search.seed(&start).expect("the lofts cut across beside the touch");
+        // The border of the touch along the crest there, 0.14 below the circle, and the points the lofts share.
+        let border = GuidePoint {
+            position: Vec3::new(39.89322744609389, -1.2893795743552834, 95.86807990301634),
+            uv_a: Vec2::new(0.005211505911006875, 0.13476391587268177),
+            uv_b: Vec2::new(0.12273689004021616, 97.93848193369874),
+        };
+        let shared = [-1.0, 1.0].map(|side| Vec3::new(side * 39.92918110558, -1.27788901394, 96.0));
+        let zone = Some(TouchZone {
+            length: 0.05,
+            end: Some(border),
+        });
+        // The parameter along the first loft falls ahead, towards the border: the direction behind runs away from it.
+        let node = search.pair.node(seed, 0.0).expect("a node at the seed");
+        assert!(node.rate_a.x < 0.0, "{:?}", node.rate_a);
+        let (walked, singular) = search.branch_with(seed, [zone, None]).expect("a branch");
+        let raw = walked.expect("the guide takes steps both ways");
+        assert!(raw.deviation < 2.0 * tol, "the branch deviates by {}", raw.deviation);
+        for (end, point) in [(0, shared[0]), (1, shared[1])] {
+            let at = end_point(&raw, end).position;
+            assert!(at.dist(point) < 1e-3, "end {end} at {at:?}");
+            let stopped = singular
+                .iter()
+                .find(|&&(e, _)| e == end)
+                .map(|&(_, p)| p)
+                .expect("a singular point at the end");
+            assert!(stopped.dist(point) < 1e-3, "end {end} stopped at {stopped:?}");
+            assert!(!ended_in([zone, None][end], stopped, tol), "end {end}");
+        }
+        assert!(ended_in(zone, border.position, tol) && !ended_in(None, border.position, tol));
     }
 
     #[test]
