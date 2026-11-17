@@ -7313,6 +7313,8 @@ impl<'s> Search<'s> {
                 if let Some(hint) = self.touching_hint(hints, p.position, |x| within_bound(x.dist(p.position), radius))
                 {
                     c.point = hint;
+                } else if let Some(known) = self.on_known_branch(hints, &c.point, radius) {
+                    c.point = known;
                 }
                 let p = c.point;
                 self.step_classify(&p, "Junction", "Q indefinite: two branches cross, four half directions");
@@ -7531,6 +7533,42 @@ impl<'s> Search<'s> {
                     y.position.dist(p),
                     "distances of hints to the point, the nearest of which is taken; on a tie the first",
                 )
+            })
+    }
+
+    /// The point of a branch the caller knows (the hints `known`) that passes within `radius` of the candidate `p` of
+    /// a crossing, at its foot nearest to `p`, with its parameters on both surfaces unrolled next to those of `p`:
+    /// the point of the crossing where one of the branches that cross is known. The nearest where several pass;
+    /// empty where none does, and for a known branch along which the surfaces touch, which no branch crosses.
+    ///
+    /// Decision: a crossing through which a known branch passes lies on that branch. The search places a crossing at
+    /// the critical point of the distance of the surfaces, which a flat crossing determines only within its zone;
+    /// the known branch is the curve of the caller's edges, exact for the caller. The branches that end at the
+    /// crossing then end on it, a traced one with its end fixed there. Before, the junction of a branch with the
+    /// common rim of two lofts lay 4 · 10⁻⁵ beside the rim, at a tolerance of 2 · 10⁻⁵: the rim edge was not split
+    /// there, the cut stayed a slit in its face, and the union failed on a region inside at one seam and outside at
+    /// another. The junction at the other end of the same branch, 2 · 10⁻⁵ beside the rim, split it.
+    ///
+    /// # Cost
+    /// Per known branch one projection onto its curve, and three evaluations for the nearest.
+    fn on_known_branch(&self, hints: &Hints, p: &GuidePoint, radius: f64) -> Option<GuidePoint> {
+        hints
+            .known
+            .iter()
+            .filter(|k| k.contact == Contact::Transversal)
+            .map(|k| (k, project(&k.curve, p.position, k.t0, k.t1)))
+            .filter(|&(_, (_, distance))| within_bound(distance, radius))
+            .min_by(|x, y| {
+                compare_exact(
+                    x.1.1,
+                    y.1.1,
+                    "distances of known branches from the point, the nearest of which is taken; on a tie the first",
+                )
+            })
+            .map(|(k, (t, _))| GuidePoint {
+                position: k.curve.eval(t),
+                uv_a: self.a.unrolled(k.pcurve_a.eval(t), p.uv_a),
+                uv_b: self.b.unrolled(k.pcurve_b.eval(t), p.uv_b),
             })
     }
 
@@ -10559,11 +10597,11 @@ mod tests {
             "{:?}",
             x.points
         );
-        // The junctions lie on the circle, one on either side, as near to it as the zone of a crossing this flat
-        // places them.
+        // The junctions lie on the circle the caller knows, one on either side: the critical points the search finds
+        // for them lie up to 4 · 10⁻⁵ beside it, as near as the zone of a crossing this flat places them.
         let top = &hints.known[0].curve;
         for p in &junctions {
-            assert!(project(top, *p, 0.0, TAU).1 < 1e-4, "a junction off the circle: {p:?}");
+            assert!(project(top, *p, 0.0, TAU).1 < 1e-9, "a junction off the circle: {p:?}");
         }
         assert!(junctions[0].y * junctions[1].y < 0.0, "{junctions:?}");
         // The circle as known, and the second branch from junction to junction through the lowest point it reaches.
