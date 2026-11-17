@@ -423,8 +423,15 @@ impl GuideNode {
 
     /// The node at a pole of the surface of `side`, where its parameter `axis` is at its bound, reached by a step from
     /// `previous`: the other parameter does not determine the point there, and its rate is the quotient of two
-    /// vanishing quantities. Both and the curvature are the limits along the branch, here continued from `previous`
-    /// (its parameter moved by its rate over the step); the corrector had chosen any value.
+    /// vanishing quantities. Both and the second order of the branch are the limits along it, here continued from
+    /// `previous` (its parameter moved by its rate over the step); the corrector had chosen any value.
+    ///
+    /// The second order is that of both surfaces: the curvature of the branch and the accelerations of its
+    /// parameters on either. The curvature of an intersection curve comes from the second fundamental forms of both
+    /// surfaces, and that of the surface of the pole has no value there; the accelerations on the other surface are
+    /// solved from that curvature, and are as undetermined as it is. A cylinder through the apex of a cone had its
+    /// parameters accelerate by 10¹¹ at the apex, the piece that ends there was no regular curve in its parameter
+    /// plane, and the branch ended a shortest step before the apex in a point nothing explained.
     fn at_pole(self, previous: &GuideNode, side: Side, axis: ParameterAxis) -> GuideNode {
         let free = axis.other().index();
         let rate = previous.rate(side).component(free);
@@ -435,17 +442,13 @@ impl GuideNode {
             Side::A => (uv, self.uv_b, rate, self.rate_b),
             Side::B => (self.uv_a, uv, self.rate_a, rate),
         };
-        let (accel_a, accel_b) = match side {
-            Side::A => (previous.accel_a, self.accel_b),
-            Side::B => (self.accel_a, previous.accel_b),
-        };
         GuideNode {
             uv_a,
             uv_b,
             rate_a,
             rate_b,
-            accel_a,
-            accel_b,
+            accel_a: previous.accel_a,
+            accel_b: previous.accel_b,
             curvature: previous.curvature,
             ..self
         }
