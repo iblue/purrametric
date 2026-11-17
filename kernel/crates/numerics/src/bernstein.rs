@@ -344,6 +344,69 @@ pub fn bernstein_product_of<S: JetScalar>(f: &[S], g: &[S], out: &mut [S]) {
     });
 }
 
+/// [`bernstein_product_of`] in two variables: the Bernstein coefficients of the product of two polynomials in
+/// Bernstein form over the same rectangle, each with its coefficients row by row, `fv` and `gv` of them in a row
+/// (`f[i · fv + j]` belongs to Bᵢ(u) · Bⱼ(v)), written to `out` row by row with fv + gv − 1 in a row. With the degrees
+/// (m, n) of f and (m′, n′) of g,
+/// (f · g)ₖₗ = Σ_{i+i′=k} binom(m, i) · binom(m′, i′) / binom(m + m′, k) · (fᵢ · gᵢ′)ₗ, the product of the rows i of f
+/// and i′ of g by [`bernstein_product_of`]. Over ranges each coefficient holds that of the exact product.
+///
+/// A polynomial of one variable is one of one row, or of one coefficient in every row.
+///
+/// # Preconditions
+/// `fv` and `gv` are positive and divide the lengths of `f` and `g`, which are not empty; `out` has at least
+/// (rows of f + rows of g − 1) · (fv + gv − 1) places, and a row of it at most [`BERNSTEIN_CAPACITY`].
+///
+/// # Cost
+/// O(len(f) · len(g)) operations of the arithmetic, no allocation.
+///
+/// # Examples
+/// ```
+/// use pm_numerics::bernstein_product_over;
+///
+/// // u · v over the unit square, each factor bilinear: u = (0, 0; 1, 1) row by row, v = (0, 1; 0, 1).
+/// let (u, v) = ([0.0, 0.0, 1.0, 1.0], [0.0, 1.0, 0.0, 1.0]);
+/// let mut out = [0.0; 9];
+/// bernstein_product_over(&u, 2, &v, 2, &mut out);
+/// // Biquadratic, with the value at the corner (1, 1) in its last coefficient and at the others zero.
+/// assert_eq!((out[0], out[2], out[6], out[8]), (0.0, 0.0, 0.0, 1.0));
+/// // The middle coefficient of u · v: a quarter, the value of the bilinear u · v there.
+/// assert!((out[4] - 0.25).abs() < 1e-15);
+/// ```
+pub fn bernstein_product_over<S: JetScalar>(f: &[S], fv: usize, g: &[S], gv: usize, out: &mut [S]) {
+    assert!(
+        fv > 0 && gv > 0 && !f.is_empty() && !g.is_empty() && f.len().is_multiple_of(fv) && g.len().is_multiple_of(gv),
+        "a product of polynomials in two variables has factors of whole rows, got {} in rows of {fv} and {} in rows \
+         of {gv}",
+        f.len(),
+        g.len()
+    );
+    let (fu, gu) = (f.len() / fv, g.len() / gv);
+    let width = fv + gv - 1;
+    assert!(
+        width <= BERNSTEIN_CAPACITY && out.len() >= (fu + gu - 1) * width,
+        "the product needs {} rows of {width} places, a row at most {BERNSTEIN_CAPACITY}, got {} places",
+        fu + gu - 1,
+        out.len()
+    );
+    let zero = S::constant(0.0);
+    for slot in out.iter_mut().take((fu + gu - 1) * width) {
+        *slot = zero;
+    }
+    let (m, n) = (fu - 1, gu - 1);
+    let mut row = [zero; BERNSTEIN_CAPACITY];
+    for (i, of_f) in f.chunks_exact(fv).enumerate() {
+        for (k, of_g) in g.chunks_exact(gv).enumerate() {
+            bernstein_product_of(of_f, of_g, &mut row[..width]);
+            let weight = S::constant(binomial(m, i) * binomial(n, k)).over(S::constant(binomial(m + n, i + k)));
+            let at = (i + k) * width;
+            for (slot, &term) in out[at..at + width].iter_mut().zip(&row[..width]) {
+                *slot = slot.plus(term.times(weight));
+            }
+        }
+    }
+}
+
 /// The value at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to xⁱ) and
 /// its derivatives in x up to `order`: place k of the result is the k-th derivative; those above `order`, or above the
 /// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative.
@@ -668,6 +731,64 @@ mod tests {
         bernstein_product_of(&f.map(Range::point), &g.map(Range::point), &mut ranges);
         for (r, x) in ranges.iter().zip(numbers) {
             assert!(r.lo() <= x && x <= r.hi() && r.hi() - r.lo() <= 1e-15, "{r:?} {x}");
+        }
+    }
+
+    /// The value at (u, v) of a polynomial in Bernstein form in two variables with `per_row` coefficients in a row:
+    /// each row at v, then the values of the rows at u.
+    fn value_over(coefficients: &[f64], per_row: usize, u: f64, v: f64) -> f64 {
+        let rows: Vec<f64> = coefficients
+            .chunks_exact(per_row)
+            .map(|row| bernstein_value_and_slope(row, v).0)
+            .collect();
+        bernstein_value_and_slope(&rows, u).0
+    }
+
+    #[test]
+    fn a_product_in_two_variables_is_the_product_of_the_values() {
+        // Degrees (2, 1) and (1, 3): the product has the degrees (3, 4), twenty coefficients.
+        let f = [1.0, 3.0, -2.0, 0.5, 4.0, 1.5];
+        let g = [0.25, -1.0, 2.0, 1.0, 3.0, 0.0, -0.5, 1.0];
+        let mut out = [0.0; 20];
+        bernstein_product_over(&f, 2, &g, 4, &mut out);
+        for i in 0..=4 {
+            for j in 0..=4 {
+                let (u, v) = (f64::from(i) / 4.0, f64::from(j) / 4.0);
+                let product = value_over(&f, 2, u, v) * value_over(&g, 4, u, v);
+                assert!((value_over(&out, 5, u, v) - product).abs() < 1e-13, "at ({u}, {v})");
+            }
+        }
+    }
+
+    #[test]
+    fn a_product_in_two_variables_of_polynomials_of_one_is_the_product_in_one() {
+        // One coefficient in every row (polynomials of u) and one row (polynomials of v): the special cases against
+        // the product in one variable.
+        let (f, g) = ([1.0, 3.0, 2.0], [0.1, -1.0 / 3.0]);
+        let mut one = [0.0; 4];
+        bernstein_product_of(&f, &g, &mut one);
+        let (mut along_u, mut along_v) = ([0.0; 4], [0.0; 4]);
+        bernstein_product_over(&f, 1, &g, 1, &mut along_u);
+        bernstein_product_over(&f, 3, &g, 2, &mut along_v);
+        for k in 0..4 {
+            assert!(
+                (along_u[k] - one[k]).abs() < 1e-15 && along_v[k] == one[k],
+                "coefficient {k}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_product_in_two_variables_over_ranges_holds_the_product_over_numbers() {
+        use crate::range::Range;
+        let f = [1.0, 1.0 / 3.0, -2.0, 0.5];
+        let g = [0.1, -1.0 / 7.0, 2.0, 1.0, 3.0, 0.3];
+        let mut numbers = [0.0; 12];
+        bernstein_product_over(&f, 2, &g, 3, &mut numbers);
+        let mut ranges = [Range::point(0.0); 12];
+        bernstein_product_over(&f.map(Range::point), 2, &g.map(Range::point), 3, &mut ranges);
+        for (r, x) in ranges.iter().zip(numbers) {
+            assert!(r.lo() <= x && x <= r.hi() && r.hi() - r.lo() <= 1e-14, "{r:?} {x}");
         }
     }
 

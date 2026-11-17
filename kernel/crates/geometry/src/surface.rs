@@ -8,8 +8,8 @@ use std::sync::Arc;
 
 use pm_numerics::{
     BitHash, Bounded, Box2, Box3, Comparison, Lipschitz, LowerBound, Mat3, Newton, Range, SolveError, Transform,
-    UpperBound, Vec2, Vec3, bernstein_product_of, classify, compare_exact, compare_parameters, larger_exact,
-    parameter_step, same_parameter, sin_cos, smaller_exact,
+    UpperBound, Vec2, Vec3, bernstein_product_of, bernstein_product_over, classify, compare_exact, compare_parameters,
+    larger_exact, parameter_step, same_parameter, sin_cos, smaller_exact,
 };
 use pm_trace::{Counter, Trace};
 
@@ -31,7 +31,7 @@ use crate::nurbs::Nurbs;
 use crate::nurbs_surface::NurbsSurface;
 use crate::pcurve::PCurve;
 use crate::periodic::{covers_period, periods_between, representative_from};
-use crate::pieces::{PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
+use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, SQUARED_DEGREE, SQUARED_POINTS};
 use crate::plane::Plane;
 use crate::singularity::Singularity;
 use crate::sphere::Sphere;
@@ -1118,6 +1118,18 @@ pub const DISTANCE_LIPSCHITZ: f64 = 1.0;
 /// ([`Implicit::level_along`]): a quartic of a quintic, degree twenty.
 const QUARTIC_POINTS: usize = 2 * SQUARED_DEGREE + 1;
 
+/// The number of places of the coefficients of a level over a patch ([`Implicit::level_over`]): those of
+/// [`LEVEL_POINTS`] in each direction, the most a level of a patch of the degree of a quintic both ways needs (a
+/// torus).
+pub const LEVEL_PATCH_POINTS: usize = LEVEL_POINTS * LEVEL_POINTS;
+
+/// The number of coefficients of a patch of the degree of a quintic both ways, the largest [`Implicit::level_over`]
+/// takes.
+const PATCH_PIECE_POINTS: usize = PIECE_POINTS * PIECE_POINTS;
+
+/// The number of coefficients of the square of such a patch.
+const PATCH_SQUARED_POINTS: usize = SQUARED_POINTS * SQUARED_POINTS;
+
 /// An analytic surface with a signed distance, borrowed from a [`Surface`]: what tracing an intersection uses to let
 /// a surface enter by its distance instead of its parametrization.
 ///
@@ -1215,7 +1227,8 @@ impl Implicit<'_> {
     /// of the radius of the offset half cone must be positive at their least ([`Bounded::least`]).
     ///
     /// # Parameters
-    /// - `points`: the Bernstein points of the piece, homogeneous (times their weights) for a rational one.
+    /// - `points`: the Bernstein points of the piece, as points of space (not times their weights) also for a
+    ///   rational one.
     /// - `weights`: the weights of the points, all one for a polynomial piece.
     /// - `offset`: c, the value of the signed distance whose level is asked, in mm; 0 for the surface itself.
     /// - `out`: where the coefficients go, the first of them as many as the result says.
@@ -1265,12 +1278,120 @@ impl Implicit<'_> {
             weights.len()
         );
         let n = points.len() - 1;
+        self.level_of::<S, PIECE_POINTS, SQUARED_POINTS, LEVEL_POINTS>(
+            (points, weights),
+            offset,
+            [n + 1, 2 * n + 1, 4 * n + 1],
+            |_, f, g, out| bernstein_product_of(f, g, out),
+            out,
+        )
+    }
+
+    /// [`Implicit::level_along`] over a patch: the Bernstein coefficients over the rectangle of `patch`, row by row as
+    /// its own, of a polynomial in (u, v) that has the zeros and the signs of d − c over it, d the signed distance
+    /// and c the `offset`, times a positive factor. The same formulas on the homogeneous coefficients of the patch,
+    /// with the products of polynomials in two variables ([`bernstein_product_over`]): of the degrees of the patch
+    /// for a plane, of twice them for a sphere, a cylinder and a cone, of four times them for a torus.
+    ///
+    /// For the question whether a piece of a NURBS surface lies within a tolerance of an analytic surface, beyond it,
+    /// or neither, over a whole span at once: where every coefficient of the level offset by τ is negative and every
+    /// one offset by −τ positive, |d| < τ over the patch, whatever its size. A certificate from the derivatives of
+    /// the distance holds a piece only as far as its remainder allows, on a cylinder of radius 8 a quarter of a
+    /// millimetre.
+    ///
+    /// # Parameters
+    /// - `patch`: the piece of the surface, of degrees up to that of a quintic.
+    /// - `offset`: c, the value of the signed distance whose level is asked, in mm; 0 for the surface itself.
+    /// - `out`: where the coefficients go, the first of them as many as the result says.
+    ///
+    /// # Returns
+    /// The number of the coefficients in `out`, with the sign of d − c over the patch wherever it does not vanish;
+    /// empty where the type has no level there ([`Implicit::level_along`]), and for a patch of a degree above
+    /// [`PIECE_DEGREE`], whose level has no room in `out`.
+    ///
+    /// # Preconditions
+    /// `offset` is finite.
+    ///
+    /// # Cost
+    /// With n = (p + 1)(q + 1) coefficients of the patch: n local coordinates; no product for a plane, up to four
+    /// products of n by n terms for a sphere, a cylinder and a cone, and two more of (2p + 1)(2q + 1) squared for a
+    /// torus, in the arithmetic of `S`. No allocation; about 7 KB on the stack per buffer over ranges.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{Frame, KnotVector, LEVEL_PATCH_POINTS, NurbsSurface, Plane, Surface};
+    /// use pm_numerics::{Box2, Range, Vec2, Vec3};
+    ///
+    /// // A bilinear patch from height 1 to height 2 over the plane z = 0.
+    /// let knots = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("valid knots"));
+    /// let at = |u: f64, v: f64| Vec3::new(u, v, 1.0 + u);
+    /// let points = vec![at(0.0, 0.0), at(0.0, 1.0), at(1.0, 0.0), at(1.0, 1.0)];
+    /// let s = NurbsSurface::new(knots.clone(), knots, points, Vec::new()).expect("a bilinear patch");
+    /// let patch = s.exact_patch(Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0))).expect("one piece");
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let plane = Surface::Plane(Plane::new(frame));
+    /// let implicit = plane.implicit().expect("a plane has a signed distance");
+    /// // Offset by 0.5 the level is positive over the whole patch: it lies more than 0.5 above the plane.
+    /// let mut level = [Range::point(0.0); LEVEL_PATCH_POINTS];
+    /// let n = implicit.level_over(&patch, 0.5, &mut level).expect("a level");
+    /// assert!(n == 4 && level[..n].iter().all(|q| q.lo() > 0.0));
+    /// // Offset by 1.5 it is not: the patch passes that height.
+    /// let n = implicit.level_over(&patch, 1.5, &mut level).expect("a level");
+    /// assert!(level[..n].iter().any(|q| q.lo() < 0.0) && level[..n].iter().any(|q| q.hi() > 0.0));
+    /// ```
+    pub fn level_over<S: Bounded>(
+        &self,
+        patch: &Patch,
+        offset: f64,
+        out: &mut [S; LEVEL_PATCH_POINTS],
+    ) -> Option<usize> {
+        let (p, q) = patch.degrees();
+        if p > PIECE_DEGREE || q > PIECE_DEGREE {
+            return None;
+        }
+        let count = (p + 1) * (q + 1);
+        // The coefficients of the patch as points of space with their weights, row by row as it holds them.
+        let points: [Vec3; PATCH_PIECE_POINTS] = std::array::from_fn(|k| {
+            if k < count {
+                patch.point(k / (q + 1), k % (q + 1))
+            } else {
+                Vec3::ZERO
+            }
+        });
+        self.level_of::<S, PATCH_PIECE_POINTS, PATCH_SQUARED_POINTS, LEVEL_PATCH_POINTS>(
+            (&points[..count], &patch.weights[..count]),
+            offset,
+            [count, (2 * p + 1) * (2 * q + 1), (4 * p + 1) * (4 * q + 1)],
+            // The factors of a product of the fold k have k · q + 1 coefficients in a row.
+            |fold, f, g, out| bernstein_product_over(f, fold * q + 1, g, fold * q + 1, out),
+            out,
+        )
+    }
+
+    /// The level of [`Implicit::level_along`] and [`Implicit::level_over`], the one place of its formulas: over the
+    /// coefficients `points` with their weights, in one variable or row by row in two, with `product(k, f, g, out)`
+    /// the product of two polynomials whose degrees are k times those of the piece, and `lengths` the numbers of
+    /// coefficients of the piece, of its square and of the square of that.
+    ///
+    /// # Preconditions
+    /// The points and the weights have `lengths[0]` entries, at most `P`; `lengths[1]` ≤ `Q`, `lengths[2]` ≤ `R`.
+    fn level_of<S: Bounded, const P: usize, const Q: usize, const R: usize>(
+        &self,
+        (points, weights): (&[Vec3], &[f64]),
+        offset: f64,
+        [base, squared, quartic]: [usize; 3],
+        product: impl Fn(usize, &[S], &[S], &mut [S]),
+        out: &mut [S; R],
+    ) -> Option<usize> {
+        let n = base - 1;
         let zero = S::constant(0.0);
         let number = S::constant;
         // The homogeneous local coordinates w · ((p − o) · e) and the weights as polynomials of degree n, and products
         // of degree 2n, in the arithmetic of S: the same operations as `Frame::local`.
         let local = |frame: &Frame| {
-            let mut out = [[zero; PIECE_POINTS]; 3];
+            let mut out = [[zero; P]; 3];
             for (k, (&p, &w)) in points.iter().zip(weights).enumerate() {
                 let local = frame.local_of([p.x, p.y, p.z].map(number));
                 for (slot, coordinate) in out.iter_mut().zip(local) {
@@ -1279,10 +1400,10 @@ impl Implicit<'_> {
             }
             out
         };
-        let w: [S; PIECE_POINTS] = std::array::from_fn(|k| if k <= n { number(weights[k]) } else { zero });
+        let w: [S; P] = std::array::from_fn(|k| if k <= n { number(weights[k]) } else { zero });
         let square = |x: &[S]| {
-            let mut out = [zero; SQUARED_POINTS];
-            bernstein_product_of(x, x, &mut out[..2 * x.len() - 1]);
+            let mut out = [zero; Q];
+            product(1, x, x, &mut out[..squared]);
             out
         };
         let quadric = |frame: &Frame, coordinates: usize, r2: S| {
@@ -1295,8 +1416,8 @@ impl Implicit<'_> {
             }
             sum
         };
-        let degree_two = 2 * n + 1;
-        let write = |out: &mut [S; LEVEL_POINTS], sigma: f64, values: &[S]| {
+        let degree_two = squared;
+        let write = |out: &mut [S; R], sigma: f64, values: &[S]| {
             for (slot, &v) in out.iter_mut().zip(values) {
                 *slot = v.scaled(sigma);
             }
@@ -1363,10 +1484,10 @@ impl Implicit<'_> {
                 let s = quadric(f, 3, minor.times(minor).minus(big));
                 let across = quadric(f, 2, zero);
                 let w2 = square(&w[..=n]);
-                let (mut ss, mut aw) = ([zero; QUARTIC_POINTS], [zero; QUARTIC_POINTS]);
-                let degree_four = 4 * n + 1;
-                bernstein_product_of(&s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
-                bernstein_product_of(&w2[..degree_two], &across[..degree_two], &mut aw[..degree_four]);
+                let (mut ss, mut aw) = ([zero; R], [zero; R]);
+                let degree_four = quartic;
+                product(2, &s[..degree_two], &s[..degree_two], &mut ss[..degree_four]);
+                product(2, &w2[..degree_two], &across[..degree_two], &mut aw[..degree_four]);
                 let factor = big.scaled(4.0);
                 for k in 0..degree_four {
                     out[k] = ss[k].minus(factor.times(aw[k])).scaled(f.sigma());
@@ -1381,7 +1502,7 @@ impl Implicit<'_> {
                 let l = local(f);
                 // cos α · R′ · w + sin α · h: the radius of the offset half cone at the height of each point of the
                 // hull, times cos α · w; positive at every point, the hull lies on its own half.
-                let mut along = [zero; PIECE_POINTS];
+                let mut along = [zero; P];
                 for k in 0..=n {
                     along[k] = cosine.times(r).times(w[k]).plus(l[2][k].times(sine));
                     if compare_exact(
@@ -2131,6 +2252,98 @@ mod tests {
         assert_eq!(at_apex, Box2::new(Vec2::new(0.0, apex), Vec2::new(TAU, apex + TAU)));
         assert!(s.domain(at_apex).is_whole(at_apex), "{at_apex:?}");
         assert_eq!(s.region_about_line(u_line(apex - 1.0)), Err(NoRegion::BeyondDomain));
+    }
+
+    #[test]
+    fn the_level_over_a_patch_has_the_sign_of_the_signed_distance_and_along_a_rim_is_the_level_along_it() {
+        use crate::knots::KnotVector;
+        // A bicubic patch that waves through all five surfaces, and the same with weights.
+        let tilted = Frame::new(Vec3::new(0.5, -1.0, 0.3), Vec3::new(0.2, 0.3, 1.0), Vec3::X).expect("a frame");
+        let surfaces = [
+            Surface::Plane(Plane::new(tilted)),
+            Surface::Sphere(Sphere::new(tilted, 2.0)),
+            Surface::Cylinder(Cylinder::new(tilted, 1.5)),
+            Surface::Torus(Torus::new(tilted, 3.0, 1.0)),
+            Surface::Cone(Cone::new(tilted, 3.0, 0.3)),
+        ];
+        let knots =
+            || Arc::new(KnotVector::new(3, vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0], false).expect("knots"));
+        let points: Vec<Vec3> = (0..16)
+            .map(|k| {
+                let (i, j) = (f64::from(k / 4), f64::from(k % 4));
+                Vec3::new(
+                    -4.0 + 2.5 * i,
+                    -2.0 + 1.5 * j,
+                    0.6 * (i - 1.0) * (j - 2.0) - 0.4 * i + 0.3,
+                )
+            })
+            .collect();
+        let weights: Vec<f64> = (0..16).map(|k| 1.0 + 0.1 * f64::from(k % 3)).collect();
+        let whole = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        for rational in [false, true] {
+            let weights = if rational { weights.clone() } else { Vec::new() };
+            let surface = NurbsSurface::new(knots(), knots(), points.clone(), weights).expect("a patch");
+            let patch = surface.exact_patch(whole).expect("one piece");
+            for s in &surfaces {
+                let implicit = s.implicit().expect("implicit");
+                for offset in [0.0, -0.3, 0.2] {
+                    let mut level = [0.0; LEVEL_PATCH_POINTS];
+                    let Some(count) = implicit.level_over(&patch, offset, &mut level) else {
+                        // Only a cone, whose offset may have its apex amid the patch.
+                        assert!(matches!(s, Surface::Cone(_)), "{s} offset by {offset}");
+                        continue;
+                    };
+                    // Over ranges the same coefficients, each held by a narrow range.
+                    let mut ranges = [Range::point(0.0); LEVEL_PATCH_POINTS];
+                    assert_eq!(implicit.level_over(&patch, offset, &mut ranges), Some(count));
+                    for (r, &x) in ranges[..count].iter().zip(&level[..count]) {
+                        assert!(r.lo() <= x && x <= r.hi(), "{s}: {x} outside {r:?}");
+                        assert!(r.hi() - r.lo() <= 1e-8 * (1.0 + x.abs()), "{s}: {r:?} too wide");
+                    }
+                    // The general case: the signed distance at samples of the patch, less the offset.
+                    let per_row = match count {
+                        16 => 4,
+                        49 => 7,
+                        _ => 13,
+                    };
+                    let mut signs = [false; 2];
+                    for i in 0..=20 {
+                        for j in 0..=20 {
+                            let (u, v) = (f64::from(i) / 20.0, f64::from(j) / 20.0);
+                            let rows: Vec<f64> = level[..count]
+                                .chunks_exact(per_row)
+                                .map(|row| pm_numerics::bernstein_value_and_slope(row, v).0)
+                                .collect();
+                            let value = pm_numerics::bernstein_value_and_slope(&rows, u).0;
+                            let d = implicit.signed_distance(surface.eval(u, v)).0 - offset;
+                            if d.abs() > 1e-6 {
+                                assert_eq!(
+                                    value > 0.0,
+                                    d > 0.0,
+                                    "{s} offset by {offset} at ({u}, {v}): {value}, {d}"
+                                );
+                                signs[usize::from(d > 0.0)] = true;
+                            }
+                        }
+                    }
+                    assert!(
+                        signs[0] && signs[1],
+                        "{s}: the patch crosses the surface offset by {offset}"
+                    );
+                    // The special case: along the rim u = 0 the level is that along the rim as a piece, its first row.
+                    let rim: Vec<Vec3> = (0..4).map(|j| patch.point(0, j)).collect();
+                    let rim_weights: Vec<f64> = (0..4).map(|j| patch.weight(0, j)).collect();
+                    let mut along = [0.0; LEVEL_POINTS];
+                    let n = implicit
+                        .level_along(&rim, &rim_weights, offset, &mut along)
+                        .expect("a level along the rim");
+                    assert_eq!(n, per_row, "{s}");
+                    for (a, b) in along[..n].iter().zip(&level[..n]) {
+                        assert!((a - b).abs() <= 1e-10 * (1.0 + a.abs()), "{s}: {a} against {b}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
