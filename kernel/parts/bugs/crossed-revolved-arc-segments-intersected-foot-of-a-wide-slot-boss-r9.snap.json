@@ -128,7 +128,7 @@
     {
       "feature": "Fillet 17",
       "counters": {
-        "BandParts": 11,
+        "BandParts": 10,
         "BlendSections": 14011,
         "Classifications": 56,
         "CurveEvaluations": 236815,
@@ -144,7 +144,7 @@
         "QuadratureIntervals": 52,
         "RootSteps": 1970,
         "SubdivisionPairs": 3050,
-        "SurfaceEvaluations": 132913,
+        "SurfaceEvaluations": 133152,
         "SurfaceIntersections": 9
       }
     }

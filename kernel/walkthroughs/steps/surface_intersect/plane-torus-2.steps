@@ -102,6 +102,10 @@ ssi.rim | circle r=6 along v over [4.1724, 4.1847] at u = 6.2770, f = d ∘ C by
 ssi.rim | circle r=6 along v over [3.1416, 4.1847] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.rim | circle r=6 along v over [4.2215, 6.2832] at u = 6.2832, f = d ∘ C by closed form, zeros at t = []
 ssi.roots | 224 rims of leaves, 60 zeros of the distance along them
+ssi.rim-general | line intersected with torus R=20 r=6 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with torus R=20 r=6 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with torus R=20 r=6 as a curve against a surface: 0 points, 0 sections
+ssi.rim-general | line intersected with torus R=20 r=6 as a curve against a surface: 0 points, 0 sections
 ssi.clean | 54 start points, 52 after merging those within the tolerance
 num.newton | 2 unknowns, target 5.00e-9
 0: |r| = 0.000e0

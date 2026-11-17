@@ -1337,6 +1337,12 @@ struct CrestStop {
     touch: bool,
 }
 
+/// At how many places between two sections of a rim along which a crest says the surfaces touch the rim is asked
+/// whether it lies on the other surface ([`Search::rim_touch`]): 3, the quarters of the stretch between them. A
+/// stretch that touches within the band between two sections crosses it there, and lies within it at more than a
+/// point. A choice.
+const RIM_TOUCH_PROBES: usize = 3;
+
 /// A start of a branch beside a crest, on a stretch of it over which the least gap lies below the band: the branch
 /// runs along the crest on its side of it, and ends where the stretch borders a touch along the crest, or where the
 /// least gap crosses zero on a rim of the range of the crest.
@@ -2023,6 +2029,7 @@ impl<'s> Search<'s> {
         let mut geometry = self.trace(starts, candidates, touches, hints, &zones, found.searched)?;
         geometry.points.extend(crest_points);
         self.join_at_crests(&mut geometry);
+        self.undecided_crossings(&mut geometry);
         // The region, without its boundary, as the closed forms give one.
         if let Some(x) = *self.lying.borrow() {
             let orientation = crate::surface_surface::orientation(self.a, self.b, x, &self.region);
@@ -2093,6 +2100,73 @@ impl<'s> Search<'s> {
             Ordering::Less => [zone(found.stops[1]), zone(found.stops[0])],
             Ordering::Equal | Ordering::Greater => [zone(found.stops[0]), zone(found.stops[1])],
         }
+    }
+
+    /// Marks a crossing of two branches that the band of a crest found ([`CrestPart::Saddle`]) and that came out as a
+    /// junction in which no branch ends as undecided: an undecided region over the zone of the crossing along the
+    /// crest ([`UncertainReason::Tracing`]), with the point as its mark ([`PointKind::Uncertain`]).
+    ///
+    /// The stretches below the band beside such a crossing take their branches from its resolution, which traces
+    /// each half branch from the crossing. Where the least gap stays above zero at the crossing (a maximum within
+    /// the band: the surfaces come within the tolerance and do not meet), no half branch starts there, and the
+    /// branches beside, which end at the rims of the ranges before they reach the crossing, are not found: a
+    /// junction without them would say that nothing is there.
+    ///
+    /// # Cost
+    /// O(crossings · points · branches); per crossing left without branches two points of the crest.
+    fn undecided_crossings(&self, geometry: &mut Geometry) {
+        let crests = self.crests.borrow();
+        for found in crests.iter() {
+            let Some(parts) = &found.parts else {
+                continue;
+            };
+            let (surface, other) = (self.surface_of(found.side), self.surface_of(found.side.other()));
+            let along = found.crest.across().other().index();
+            let period = found.crest.periods()[along];
+            let on_crest = |s: f64| {
+                let uv = found.crest.at(s);
+                let position = surface.eval(uv.x, uv.y);
+                let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
+                let p = GuidePoint {
+                    position,
+                    uv_a: uv,
+                    uv_b: foot,
+                };
+                if found.side == Side::A { p } else { swapped(p) }
+            };
+            for part in parts {
+                let CrestPart::Saddle { zone, .. } = *part else {
+                    continue;
+                };
+                for index in 0..geometry.points.len() {
+                    let point = geometry.points[index];
+                    if point.kind != PointKind::Junction {
+                        continue;
+                    }
+                    let uv = if found.side == Side::A { point.uv_a } else { point.uv_b };
+                    let at_crossing = found
+                        .crest
+                        .locate(uv)
+                        .is_some_and(|(s, _)| crest_holds(period, s, zone));
+                    let ends = geometry
+                        .branches
+                        .iter()
+                        .any(|branch| branch.ends.contains(&Some(index)));
+                    if !at_crossing || ends {
+                        continue;
+                    }
+                    let mark = GuidePoint {
+                        position: point.position,
+                        uv_a: point.uv_a,
+                        uv_b: point.uv_b,
+                    };
+                    let region =
+                        self.undecided_over(&[on_crest(zone.0), mark, on_crest(zone.1)], UncertainReason::Tracing);
+                    geometry.points[index].kind = PointKind::Uncertain(region);
+                }
+            }
+        }
+        geometry.uncertain = self.uncertain.borrow().clone();
     }
 
     /// Joins the branches that end where a touch along a crest borders a stretch below the band: the touch and the
@@ -2810,13 +2884,15 @@ impl<'s> Search<'s> {
                         })
                 };
                 // Beside a crossing of two branches the stretch has its branches from the resolution of the crossing,
-                // which traces each half branch from the crossing itself.
-                let at_crossing = parts.iter().any(|part| {
-                    matches!(*part, CrestPart::Saddle { zone, .. } if same_parameter(zone.0, b) || same_parameter(zone.1, a))
-                });
-                if at_crossing {
-                    continue;
-                }
+                // which traces each half branch from the crossing itself: no start in the piece of the stretch that
+                // borders the crossing. Where a branch leaves the ranges on its way along the stretch, what lies
+                // beyond that is another branch, which the crossing does not reach, and has its start here.
+                let crossing_at = |border: f64| {
+                    parts.iter().any(|part| {
+                        matches!(*part, CrestPart::Saddle { zone, .. } if same_parameter(zone.0, border) || same_parameter(zone.1, border))
+                    })
+                };
+                let crossings = [crossing_at(a), crossing_at(b)];
                 let stops = [stop(a), stop(b)];
                 let along = found.crest.across().other();
                 let period = found.crest.periods()[along.index()];
@@ -2841,6 +2917,11 @@ impl<'s> Search<'s> {
                     cuts.sort_by(|x, y| compare_exact(*x, *y, "parameters along a crest, in their order"));
                     let ends: Vec<f64> = [a].into_iter().chain(cuts).chain([b]).collect();
                     for piece in ends.windows(2).filter(|piece| !same_parameter(piece[0], piece[1])) {
+                        if (crossings[0] && same_parameter(piece[0], a))
+                            || (crossings[1] && same_parameter(piece[1], b))
+                        {
+                            continue;
+                        }
                         let at = piece[0] + (piece[1] - piece[0]) / 2.0;
                         // The side of a crossing by where it lies on its line across against the crest there: it
                         // may lie beyond the part the crest explains, where the crest does not place a point
@@ -5333,8 +5414,11 @@ impl<'s> Search<'s> {
 
     /// Adds the touches along the stretch [t0, t1] of the parameter line `line`, a rim of the range of its surface
     /// along which a crest says the surfaces touch, to `touches`: every section of the line on the other surface over
-    /// its range ([`Search::add_touch`]). Where the other surface ends before the stretch does, so does the touch.
-    /// False where the intersection of the line with the other surface gives up, or the surface has no such line.
+    /// its range ([`Search::add_touch`]), joined with the next across a stretch between them on which the line lies
+    /// on that surface too, with its curve on it fitted over the whole run. Where the other surface ends before the
+    /// stretch does, so does the touch. False, with no touch added, where the intersection of the line with the
+    /// other surface gives up, the surface has no such line, a stretch between two sections lies on the other
+    /// surface at some of its places and off it at others, or the curve of a run cannot be fitted.
     ///
     /// Decision: the sections of the rim, not a fit of the stretch onto the other surface. A crest of a signed
     /// distance speaks of the whole other surface, and a stretch of it may run on where the range of that surface
@@ -5352,10 +5436,85 @@ impl<'s> Search<'s> {
         let Ok(x) = curve.intersect_surface(other, t0, t1, self.uv(line.side.other()), self.tol) else {
             return false;
         };
-        let own = line.pcurve();
-        for s in &x.sections {
-            self.add_touch(line.side, &curve, &own, s, touches);
+        // Between two sections the line lies off the other surface (beyond its range, or farther from it than the
+        // tolerance), or on it: where it crosses the surface within the band, the intersection of a curve and a
+        // surface gives the crossing as a point and the sections end there. The stretches between the sections are
+        // asked at [`RIM_TOUCH_PROBES`] places each: one that lies on the surface at all of them joins the sections
+        // beside it into one touch, one that lies off it at all of them parts them, and one that does both says
+        // nothing.
+        let mut sections: Vec<&CurveSurfaceSection> = x.sections.iter().collect();
+        sections.sort_by(|p, q| compare_exact(p.t0, q.t0, "starts of sections along a line, in their order"));
+        let range = self.uv(line.side.other());
+        let lies_on = |g0: f64, g1: f64| {
+            let on = (1..=RIM_TOUCH_PROBES)
+                .filter(|&k| {
+                    let t = g0 + (g1 - g0) * (k as f64 / (RIM_TOUCH_PROBES + 1) as f64);
+                    match classify(surface_distance::project(other, curve.eval(t), range).1, self.tol) {
+                        Comparison::Within | Comparison::Less => true,
+                        Comparison::Greater => false,
+                    }
+                })
+                .count();
+            match on {
+                0 => Some(false),
+                RIM_TOUCH_PROBES => Some(true),
+                _ => None,
+            }
+        };
+        // The runs of the stretch that lie on the other surface: from, to, and the section where a run is one.
+        let mut runs: Vec<(f64, f64, Option<&CurveSurfaceSection>)> = Vec::new();
+        let mut open: Option<(f64, f64, Option<&CurveSurfaceSection>)> = None;
+        let mut from = t0;
+        let ends = sections.iter().map(|s| Some(*s)).chain([None]);
+        for section in ends {
+            let (g0, g1) = (from, section.map_or(t1, |s| s.t0));
+            let gap = compare_parameters(g0, g1) == Comparison::Less;
+            let joined = if gap {
+                match lies_on(g0, g1) {
+                    Some(joined) => joined,
+                    None => return false,
+                }
+            } else {
+                // Nothing between: the sections meet, or the stretch begins or ends with one. Two sections that meet
+                // stay two: each has its curve on the other surface, and where they meet that surface may have a
+                // pole or a rim of its range, through which no curve is fitted.
+                false
+            };
+            match (open, joined) {
+                (Some((r0, _, _)), true) => open = Some((r0, section.map_or(t1, |s| s.t1), None)),
+                (Some(run), false) => {
+                    runs.push(run);
+                    open = section.map(|s| (s.t0, s.t1, Some(s)));
+                }
+                (None, true) => open = Some((g0, section.map_or(t1, |s| s.t1), None)),
+                (None, false) => open = section.map(|s| (s.t0, s.t1, Some(s))),
+            }
+            if let Some(s) = section {
+                from = s.t1;
+            }
         }
+        runs.extend(open);
+        let own = line.pcurve();
+        let mut found = Vec::with_capacity(runs.len());
+        for (r0, r1, section) in runs {
+            match section {
+                Some(s) => self.add_touch(line.side, &curve, &own, s, &mut found),
+                None => {
+                    let Ok((on_other, fitted)) = curve.pcurve_on(other, r0, r1, false) else {
+                        return false;
+                    };
+                    let (pcurve_a, pcurve_b) = match line.side {
+                        Side::A => (own.clone(), on_other),
+                        Side::B => (on_other, own.clone()),
+                    };
+                    found.push(Raw {
+                        deviation: fitted,
+                        ..Raw::exact(curve.clone(), pcurve_a, pcurve_b, (r0, r1), false, Contact::Tangential)
+                    });
+                }
+            }
+        }
+        touches.extend(found);
         true
     }
 

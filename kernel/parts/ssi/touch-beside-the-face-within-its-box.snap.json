@@ -102,12 +102,12 @@
         "Fits": 1,
         "IsolationParts": 402,
         "MarchingSteps": 8,
-        "NewtonSolves": 834,
-        "NewtonSteps": 1511,
+        "NewtonSolves": 854,
+        "NewtonSteps": 1529,
         "Projections": 66,
         "RootSteps": 12,
         "SubdivisionPairs": 2387,
-        "SurfaceEvaluations": 8784,
+        "SurfaceEvaluations": 8882,
         "SurfaceIntersections": 1
       }
     }
