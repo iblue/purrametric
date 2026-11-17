@@ -1255,6 +1255,157 @@ mod tests {
         assert!((volume(&world, bodies[0]) - 1.0).abs() < 1e-9);
     }
 
+    /// The unit box with its edge between the side y = 0 and the top z = 1 rounded by a patch, quadratic both ways,
+    /// that ends touching both planes: (u, v² R(u), 1 − (1 − v)² R(u)) with the width R(u) = 0.5 + 0.4 u (1 − u) of
+    /// the round, so that its rim v = 1 is a parabola in the top and its rim v = 0 one in the side. The curve of the
+    /// edge along the rim in the top is bent out of both faces: its middle lies `bulge` above them. Returns the
+    /// description and the index of that edge.
+    fn rounded(bulge: f64) -> (BoundarySpec, usize) {
+        use std::sync::Arc;
+
+        use Direction::{Against, Along};
+        use pm_geometry::{KnotVector, NurbsCurve, NurbsSurface};
+
+        // The widths of the round at the control points along the edge: R(u) in the Bernstein basis.
+        let widths = [0.5, 0.7, 0.5];
+        let ends = [0.0, 1.0];
+        let quadratic = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        // Per end x of the box: the corners of its profile A, B, C, then D in the top and E in the side, where the
+        // round begins.
+        let vertices: Vec<Vec3> = ends
+            .iter()
+            .flat_map(|&x| {
+                [
+                    Vec3::new(x, 0.0, 0.0),
+                    Vec3::new(x, 1.0, 0.0),
+                    Vec3::new(x, 1.0, 1.0),
+                    Vec3::new(x, widths[0], 1.0),
+                    Vec3::new(x, 0.0, 1.0 - widths[0]),
+                ]
+            })
+            .collect();
+        let line = |start: usize, end: usize| {
+            let direction = vertices[end] - vertices[start];
+            BoundaryEdge {
+                curve: Curve::Line(Line::new(vertices[start], direction * (1.0 / direction.length()))),
+                start,
+                end,
+            }
+        };
+        let parabola = |start: usize, end: usize, middle: Vec3| {
+            let points = vec![vertices[start], middle, vertices[end]];
+            let curve = NurbsCurve::new(quadratic.clone(), points, Vec::new()).expect("regular");
+            BoundaryEdge {
+                curve: Curve::Nurbs(Arc::new(curve)),
+                start,
+                end,
+            }
+        };
+        // Per end: A → B, B → C, C → D, the profile of the round E → D, A → E; then the five edges along x, of which
+        // those through D and E are the rims of the round.
+        let mut edges = Vec::new();
+        for (end, &x) in ends.iter().enumerate() {
+            let at = |corner: usize| 5 * end + corner;
+            edges.extend([
+                line(at(0), at(1)),
+                line(at(1), at(2)),
+                line(at(2), at(3)),
+                parabola(at(4), at(3), Vec3::new(x, 0.0, 1.0)),
+                line(at(0), at(4)),
+            ]);
+        }
+        edges.extend([line(0, 5), line(1, 6), line(2, 7)]);
+        // The middle of a quadratic Bézier curve is half way from the chord to its middle control point.
+        let bent = edges.len();
+        edges.push(parabola(3, 8, Vec3::new(0.5, widths[1], 1.0 + 2.0 * bulge)));
+        edges.push(parabola(4, 9, Vec3::new(0.5, 0.0, 1.0 - widths[1])));
+        let points = widths
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &r)| {
+                let x = i as f64 / 2.0;
+                [Vec3::new(x, 0.0, 1.0 - r), Vec3::new(x, 0.0, 1.0), Vec3::new(x, r, 1.0)]
+            })
+            .collect();
+        let patch = NurbsSurface::new(quadratic.clone(), quadratic.clone(), points, Vec::new()).expect("regular");
+        let plane = |origin: Vec3, normal: Vec3, x: Vec3| {
+            Surface::Plane(Plane::new(Frame::new(origin, normal, x).expect("not parallel")))
+        };
+        let face = |surface: Surface, lanes: Vec<(usize, Direction)>| BoundaryFace {
+            surface,
+            facing: Facing::Outward,
+            loops: vec![lanes],
+            points: Vec::new(),
+        };
+        // Every loop counterclockwise seen from outside.
+        let faces = vec![
+            face(
+                plane(Vec3::ZERO, -Vec3::Z, Vec3::X),
+                vec![(0, Along), (11, Along), (5, Against), (10, Against)],
+            ),
+            face(
+                plane(Vec3::new(0.0, 1.0, 0.0), Vec3::Y, Vec3::X),
+                vec![(1, Along), (12, Along), (6, Against), (11, Against)],
+            ),
+            face(
+                plane(Vec3::new(0.0, 0.0, 1.0), Vec3::Z, Vec3::X),
+                vec![(bent, Along), (7, Against), (12, Against), (2, Along)],
+            ),
+            face(
+                plane(Vec3::ZERO, -Vec3::Y, Vec3::X),
+                vec![(10, Along), (9, Along), (14, Against), (4, Against)],
+            ),
+            face(
+                plane(Vec3::ZERO, -Vec3::X, Vec3::Y),
+                vec![(4, Along), (3, Along), (2, Against), (1, Against), (0, Against)],
+            ),
+            face(
+                plane(Vec3::new(1.0, 0.0, 0.0), Vec3::X, Vec3::Y),
+                vec![(5, Along), (6, Along), (7, Along), (8, Against), (9, Against)],
+            ),
+            face(
+                Surface::Nurbs(Arc::new(patch)),
+                vec![(14, Along), (8, Along), (bent, Against), (3, Against)],
+            ),
+        ];
+        let spec = BoundarySpec {
+            vertices,
+            edges,
+            solids: vec![BoundarySolid { shells: vec![faces] }],
+        };
+        (spec, bent)
+    }
+
+    #[test]
+    fn an_edge_beside_its_faces_along_the_rim_at_which_one_touches_the_other_takes_the_rim() {
+        // The patch ends touching the top along its rim v = 1, so the intersection of the two faces is a branch along
+        // that rim: a parameter line of the patch, a curve that runs on beyond the edge without an end. The curve of
+        // the file is measured against the branch between the vertices.
+        let (spec, e) = rounded(2.0 * MAX_LOCAL_TOL);
+        let mut world = World::new();
+        let bodies = world.import_solids(&spec, named).expect("imports");
+        assert_eq!(world.deep_check(None), vec![]);
+        // The round takes R² / 6 off the profile, R the width of the round there: the corner between the tangents of
+        // a parabola and the parabola. Over the edge, the integral of (0.5 + 0.4 u (1 − u))² is 0.322.
+        let expected = 1.0 - 0.322 / 6.0;
+        assert!((volume(&world, bodies[0]) - expected).abs() < 1e-8);
+        let edge = world
+            .body(bodies[0])
+            .edges()
+            .find(|x| x.name() == named(ImportCell::Edge(e)).as_ref())
+            .expect("the edge");
+        assert!(edge.tolerance() <= LINEAR_RESOLUTION, "{}", edge.tolerance());
+        // The rim at its middle: the width of the round there is 0.6.
+        let middle = edge.curve().eval((edge.t0() + edge.t1()) / 2.0);
+        assert!(middle.dist(Vec3::new(0.5, 0.6, 1.0)) < 1e-9, "{middle:?}");
+        // The same solid with the edge as the file should give it: the general case of the rebuilt one.
+        let (spec, _) = rounded(0.0);
+        let mut exact = World::new();
+        let bodies = exact.import_solids(&spec, named).expect("imports");
+        assert_eq!(exact.deep_check(None), vec![]);
+        assert!((volume(&exact, bodies[0]) - expected).abs() < 1e-8);
+    }
+
     /// The tetrahedron over (0, 0, 0), (1, −1, 0), (1, 1, 0) up to (0, 0, 1), with its bottom a bilinear NURBS patch
     /// whose side u = 0 is a pole at the origin. The continuation of the patch across the pole is regular without end,
     /// so its domain is unbounded in v, in which it has no period.
