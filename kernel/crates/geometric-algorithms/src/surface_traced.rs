@@ -1358,12 +1358,26 @@ const REGION_REACH: f64 = 2.0;
 struct CrestStop {
     /// The point of the crest the branch ends in.
     point: GuidePoint,
-    /// The distance of the branch from that point at the border of the band.
+    /// How far from that point the branch counts as running into it: its distance from the point at the border of the
+    /// band; at a turn no guide passes, the width of the touch across the crest there ([`Search::reaches`]), within
+    /// which both sides of the branch come together.
     reach: f64,
-    /// Whether a touch along the crest begins there, which ends in that point too: they are joined in a junction.
-    /// Otherwise the crest lies on a rim of its range where the least gap crosses zero, and the branch leaves the
-    /// range in that point.
-    touch: bool,
+    /// Whether the branches that end there are joined in a junction: where a touch along the crest begins there,
+    /// which ends in that point too, and where one branch turns round there in a zone no guide passes, whose two
+    /// sides end in it. Otherwise the crest lies on a rim of its range where the least gap crosses zero, and the
+    /// branch leaves the range in that point.
+    joined: bool,
+}
+
+impl CrestStop {
+    /// The zone of the end of a branch that ends in the point: fixed there, and [`CREST_STOP_FACTOR`] times as long
+    /// as its reach.
+    fn zone(self) -> TouchZone {
+        TouchZone {
+            length: CREST_STOP_FACTOR * self.reach,
+            end: Some(self.point),
+        }
+    }
 }
 
 /// At how many places between two sections of a rim along which a crest says the surfaces touch the rim is asked
@@ -1390,6 +1404,12 @@ struct BesideCrest {
     /// Towards the start and towards the end of the stretch: the point of the crest the branch ends in there; empty
     /// where it ends in none.
     stops: [Option<CrestStop>; 2],
+    /// Towards the start and towards the end of the stretch: where the least gap crosses zero there within the range
+    /// of the crest (a turn, where the branch of this side runs round onto the other), the place of the zero along
+    /// the crest and that of the border of its zone to the stretch. The branch ends in the point of the crest at the
+    /// zero only where its guide did not pass the turn ([`Search::zones_at_turns`]), and nothing of it is computed
+    /// before; empty where no such turn borders the stretch.
+    turns: [Option<(f64, f64)>; 2],
 }
 
 /// At how many places along a branch, besides its start, it is asked whether it runs beside a crest
@@ -2171,25 +2191,115 @@ impl<'s> Search<'s> {
     /// # Cost
     /// O(starts beside crests); a node of the guide where the start is one.
     fn zones_beside_crest(&self, start: &GuidePoint, seed: &GuidePoint) -> [Option<TouchZone>; 2] {
-        let beside = self.beside_crests.borrow();
-        let Some(found) = beside.iter().find(|b| b.start == *start) else {
+        let Some((found, reversed)) = self.beside_crest(start, seed) else {
             return [None, None];
         };
-        let Some(node) = self.pair.node(*seed, 0.0) else {
-            return [None, None];
-        };
-        let zone = |stop: Option<CrestStop>| {
-            stop.map(|stop| TouchZone {
-                length: CREST_STOP_FACTOR * stop.reach,
-                end: Some(stop.point),
-            })
-        };
-        // The guide runs ahead along its tangent: towards the end of the stretch where that points the way the
-        // parameter along the crest grows.
-        match side_of(node.tangent.dot(found.along)) {
-            Ordering::Less => [zone(found.stops[1]), zone(found.stops[0])],
-            Ordering::Equal | Ordering::Greater => [zone(found.stops[0]), zone(found.stops[1])],
+        let zones = found.stops.map(|stop| stop.map(CrestStop::zone));
+        if reversed { [zones[1], zones[0]] } else { zones }
+    }
+
+    /// The start beside a crest that `start` is ([`BesideCrest`]), with whether the guide from `seed`, the corrected
+    /// start, runs behind towards the end of its stretch: the guide runs ahead along its tangent, towards the end of
+    /// the stretch where that points the way the parameter along the crest grows. None for any other start.
+    ///
+    /// # Cost
+    /// O(starts beside crests); a node of the guide where the start is one.
+    fn beside_crest(&self, start: &GuidePoint, seed: &GuidePoint) -> Option<(BesideCrest, bool)> {
+        let found = *self.beside_crests.borrow().iter().find(|b| b.start == *start)?;
+        let node = self.pair.node(*seed, 0.0)?;
+        Some((found, side_of(node.tangent.dot(found.along)) == Ordering::Less))
+    }
+
+    /// The zones at the ends of the branch traced from `seed`, the corrected `start`, with `zones` and the singular
+    /// ends `singular` it came to, where it has to be traced again: at an end without a zone that stopped within the
+    /// zone of a turn of its crest ([`BesideCrest::turns`]), the zone with the point of the turn as its fixed end.
+    /// None where no end stopped so.
+    ///
+    /// Decision: the turn ends a branch only after its guide failed to pass it. The two sides of a crest over a
+    /// stretch below the band are one branch where the least gap crosses zero, turning round there; a guide passes
+    /// that turn where the surfaces cross steeply enough at it, and the branch of one side runs on along the other.
+    /// Where they cross too flatly, it stops a shortest step before the zero at a point nothing explains, on either
+    /// side: a cylinder beside the axis of a torus by 5 · 10⁻⁴, whose inner equator it would touch, crosses it in a
+    /// lens whose tips the gap passes at a slope of 2 · 10⁻⁴; both sides of the lens ended 3 · 10⁻⁴ before a tip,
+    /// and the search failed there as a touch along a curve nobody knew. Each side then ends in the point of the
+    /// turn, where the two are joined. Rejected: the stop from the start wherever the point of the turn has no seed
+    /// ([`Search::seed`]), which is the rule of a start, not of a guide that arrives: a plane 1.5 tolerances within
+    /// the outer equator of a torus cuts a loop out of it whose tips have no seed, and the guide runs round them; the
+    /// loop came back as two branches. Rejected as well: a zone as long as that of the turn along the crest, which
+    /// took the sides off their arcs 0.04 before the tip; the piece from there into the point passed the crest by
+    /// 2 · 10⁻⁶ on its way and ended where it did. The width of the touch across the crest is what both sides come
+    /// together within.
+    ///
+    /// # Cost
+    /// O(starts beside crests); a node of the guide where the start is one.
+    fn zones_at_turns(
+        &self,
+        start: &GuidePoint,
+        seed: &GuidePoint,
+        zones: [Option<TouchZone>; 2],
+        singular: &[(usize, Vec3)],
+    ) -> Option<[Option<TouchZone>; 2]> {
+        let (found, reversed) = self.beside_crest(start, seed)?;
+        let mut again = zones;
+        for end in 0..2 {
+            // The border of the stretch the guide runs towards at this end.
+            let border = if reversed { 1 - end } else { end };
+            let Some((zero, at_border)) = found.turns[border] else {
+                continue;
+            };
+            if zones[end].is_some() || !singular.iter().any(|&(e, _)| e == end) {
+                continue;
+            }
+            let stop = {
+                let crests = self.crests.borrow();
+                let crest = &crests[found.crest];
+                let point = self.beside(crest, crest.crest.at(zero));
+                let within = self
+                    .beside(crest, crest.crest.at(at_border))
+                    .position
+                    .dist(point.position);
+                singular
+                    .iter()
+                    .any(|&(e, p)| e == end && within_bound(p.dist(point.position), within))
+                    .then(|| CrestStop {
+                        point,
+                        reach: self.reaches(&point).1,
+                        joined: true,
+                    })
+            };
+            let Some(stop) = stop else {
+                continue;
+            };
+            again[end] = Some(stop.zone());
+            // The stop of that border from now on: the branches that end in it are joined there.
+            for beside in self.beside_crests.borrow_mut().iter_mut().filter(|b| b.start == *start) {
+                beside.stops[border] = Some(stop);
+            }
         }
+        (again != zones).then_some(again)
+    }
+
+    /// The point `uv` of the parameter plane of the surface of a crest as a point of both surfaces: there on its
+    /// surface (in a periodic direction the crest was followed across the seam, at the turn of the window of the
+    /// search), and at its foot on the other one.
+    ///
+    /// # Cost
+    /// An evaluation and a projection.
+    fn beside(&self, found: &FoundCrest<'_>, uv: Vec2) -> GuidePoint {
+        let (surface, other) = (self.surface_of(found.side), self.surface_of(found.side.other()));
+        let (window, periods) = (self.uv(found.side), found.crest.periods());
+        let uv = Vec2::new(
+            periods[0].map_or(uv.x, |p| representative_from(uv.x, window.min.x, p)),
+            periods[1].map_or(uv.y, |p| representative_from(uv.y, window.min.y, p)),
+        );
+        let position = surface.eval(uv.x, uv.y);
+        let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
+        let p = GuidePoint {
+            position,
+            uv_a: uv,
+            uv_b: foot,
+        };
+        if found.side == Side::A { p } else { swapped(p) }
     }
 
     /// Marks a crossing of two branches that the band of a crest found ([`CrestPart::Saddle`]) and that came out as a
@@ -2210,20 +2320,9 @@ impl<'s> Search<'s> {
             let Some(parts) = &found.parts else {
                 continue;
             };
-            let (surface, other) = (self.surface_of(found.side), self.surface_of(found.side.other()));
             let along = found.crest.across().other().index();
             let period = found.crest.periods()[along];
-            let on_crest = |s: f64| {
-                let uv = found.crest.at(s);
-                let position = surface.eval(uv.x, uv.y);
-                let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
-                let p = GuidePoint {
-                    position,
-                    uv_a: uv,
-                    uv_b: foot,
-                };
-                if found.side == Side::A { p } else { swapped(p) }
-            };
+            let on_crest = |s: f64| self.beside(found, found.crest.at(s));
             for part in parts {
                 let CrestPart::Saddle { zone, .. } = *part else {
                     continue;
@@ -2259,8 +2358,10 @@ impl<'s> Search<'s> {
         geometry.uncertain = self.uncertain.borrow().clone();
     }
 
-    /// Joins the branches that end where a touch along a crest borders a stretch below the band: the touch and the
-    /// two branches beside the crest end in one point `Junction` there, the point of the crest at the border.
+    /// Joins the branches that end in a point of a crest ([`CrestStop::joined`]): where a touch along the crest borders
+    /// a stretch below the band, the touch and the two branches beside the crest end in one point `Junction`, the
+    /// point of the crest at the border; where a branch turns round on the crest in a zone no guide passes, its two
+    /// sides end in one, the point of the crest at the zero of the least gap.
     ///
     /// # Cost
     /// O(borders · branches).
@@ -2271,7 +2372,7 @@ impl<'s> Search<'s> {
                 .stops
                 .into_iter()
                 .flatten()
-                .filter(|stop| stop.touch)
+                .filter(|stop| stop.joined)
                 .map(|stop| stop.point)
             {
                 if joined.iter().any(|j| j.position.coincides(point.position, self.tol)) {
@@ -2844,7 +2945,6 @@ impl<'s> Search<'s> {
                 continue;
             };
             let (surface, other) = (self.surface_of(found.side), self.surface_of(found.side.other()));
-            let window = self.uv(found.side);
             // What lies in the ribbon of a crest found before is decided by that one: the same touch from another
             // start, or a second crest across it through the same point.
             let earlier = |uv: Vec2| {
@@ -2852,22 +2952,7 @@ impl<'s> Search<'s> {
                     .iter()
                     .any(|c| c.side == found.side && c.parts.is_some() && c.crest.explains_point(uv))
             };
-            let guide = |uv: Vec2| {
-                // In a periodic direction followed across the seam, the turn of the window of the search.
-                let periods = found.crest.periods();
-                let uv = Vec2::new(
-                    periods[0].map_or(uv.x, |p| representative_from(uv.x, window.min.x, p)),
-                    periods[1].map_or(uv.y, |p| representative_from(uv.y, window.min.y, p)),
-                );
-                let position = surface.eval(uv.x, uv.y);
-                let foot = surface_distance::project(other, position, self.uv(found.side.other())).0;
-                let p = GuidePoint {
-                    position,
-                    uv_a: uv,
-                    uv_b: foot,
-                };
-                if found.side == Side::A { p } else { swapped(p) }
-            };
+            let guide = |uv: Vec2| self.beside(found, uv);
             // The turns of this crest, each with the place of its zero and its zone, and the stretches below the band
             // that have no start within the ranges: each asked for its branches, and neither side of the crest gave
             // one.
@@ -2893,9 +2978,18 @@ impl<'s> Search<'s> {
                     CrestStop {
                         point,
                         reach,
-                        touch: false,
+                        joined: false,
                     }
                 })
+            };
+            // The turn within the range whose zone borders a stretch at `border`, for a branch whose guide does not
+            // pass it ([`BesideCrest::turns`]): the place of its zero along the crest, and the border.
+            let turn_within = |border: f64, turns: &[(f64, (f64, f64))]| {
+                turns
+                    .iter()
+                    .find(|(_, zone)| same_parameter(zone.0, border) || same_parameter(zone.1, border))
+                    .filter(|&&(s, _)| !found.crest.on_rim_at(s))
+                    .map(|&(s, _)| (s, border))
             };
             for part in parts {
                 let (from, to) = part.extent();
@@ -3016,7 +3110,7 @@ impl<'s> Search<'s> {
                             CrestStop {
                                 point,
                                 reach,
-                                touch: true,
+                                joined: true,
                             }
                         })
                         .or_else(|| {
@@ -3099,6 +3193,7 @@ impl<'s> Search<'s> {
                                 ParameterAxis::V => d.at(0, 1),
                             },
                             stops,
+                            turns: [turn_within(a, &turns), turn_within(b, &turns)],
                         });
                         starts.push(start);
                     }
@@ -3159,6 +3254,7 @@ impl<'s> Search<'s> {
                             ParameterAxis::V => d.at(0, 1),
                         },
                         stops,
+                        turns: [None, None],
                     });
                     starts.push(start);
                 }
@@ -3344,6 +3440,14 @@ impl<'s> Search<'s> {
             };
             self.step_seed(&start, seed.as_ref());
             let Some(seed) = seed else {
+                // In the part a crest explains the surfaces meet as its band says (along it, in a point, crossing or
+                // turning round), each with its own result. A start there without a seed lies in the zone of one of
+                // those and is no singular point of its own: a point of the hints or a rim of a range that crosses
+                // the other surface within the zone of a turn, whose branch lies beyond the range.
+                if self.in_crest_at(&start) {
+                    self.step_skipped("lies in the part a crest explains", &start);
+                    continue;
+                }
                 candidates.push(Candidate {
                     point: start,
                     ends: Vec::new(),
@@ -3366,8 +3470,13 @@ impl<'s> Search<'s> {
                 self.step_skipped("lies on a fold of a surface", &start);
                 continue;
             }
-            let zones = self.zones_beside_crest(&start, &seed);
-            let (walked, mut singular) = self.branch_with(seed, zones)?;
+            let mut zones = self.zones_beside_crest(&start, &seed);
+            let (mut walked, mut singular) = self.branch_with(seed, zones)?;
+            // A turn of the crest the guide did not pass ends the branch in its point: traced again with that end.
+            if let Some(at_turns) = self.zones_at_turns(&start, &seed, zones, &singular) {
+                zones = at_turns;
+                (walked, singular) = self.branch_with(seed, zones)?;
+            }
             // An end in the zone of a border of a touch along a crest ends in the point of the crest there: no
             // singular point to classify.
             singular.retain(|&(end, _)| zones[end].is_none());
@@ -9902,6 +10011,179 @@ mod tests {
         );
         let patch = pm_geometry::NurbsSurface::new(quadratic.clone(), quadratic, points, Vec::new()).expect("regular");
         Surface::Nurbs(std::sync::Arc::new(patch))
+    }
+
+    /// A cylinder of radius 2 whose top line is the axis of a cone (half angle 55.8°, its apex 4.75 above its base of
+    /// radius 7) passes through the apex: it cuts the nappe below the apex in one loop that leaves the apex along one
+    /// line of the cone and comes back to it along another. The apex is a pole of the cone, and the branch ends on it
+    /// at both ends: nothing is left to explain a shortest step before it. A hole of library part 00039440, whose
+    /// search failed there as a touch along a curve nobody knew.
+    #[test]
+    fn a_branch_through_the_apex_of_a_cone_ends_on_the_apex_at_both_ends() {
+        use pm_geometry::{Cone, Cylinder};
+        let cylinder = Surface::Cylinder(Cylinder::new(
+            Frame::from_axes(Vec3::new(0.0, 100.0, -2.0), Vec3::X, Vec3::Z, -Vec3::Y),
+            2.0,
+        ));
+        let half_angle = 0.9742953442750695;
+        let cone = Surface::Cone(Cone::new(
+            Frame::from_axes(Vec3::new(0.0, 85.0, 0.0), Vec3::Z, Vec3::X, -Vec3::Y),
+            7.0,
+            half_angle,
+        ));
+        // The apex: where the radius 7 has run out along the axis, at the slant length 7 / sin of the half angle.
+        let (sin, cos) = sin_cos(half_angle);
+        let apex = Vec3::new(0.0, 85.0 + 7.0 * cos / sin, 0.0);
+        let slant = 7.0 / sin;
+        let tol = 2.0 * TOL;
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-TAU, 0.0), Vec2::new(TAU, 100.01)),
+            uv_b: Box2::new(Vec2::new(-FRAC_PI_2, -slant), Vec2::new(3.0 * FRAC_PI_2, 0.0)),
+            space: Box3::new(
+                Vec3::new(-2.0 - tol, 85.0 - tol, -4.0 - tol),
+                Vec3::new(2.0 + tol, apex.y + tol, tol),
+            ),
+        };
+        let x = cylinder
+            .intersect(&cone, &region, &Hints::default(), tol)
+            .expect("the loop through the apex");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        on_both(&cylinder, &cone, &x);
+        assert_eq!(x.branches.len(), 1, "{:?}", x.points);
+        let BranchEnds::Open(start, end) = x.branches[0].ends else {
+            panic!("a branch from the apex to the apex, got {:?}", x.branches[0].ends);
+        };
+        for point in [start, end].map(|i| &x.points[i]) {
+            assert_eq!(point.kind, PointKind::Boundary(Some(DomainLimit::Pole)));
+            assert!(point.position.dist(apex) <= tol, "{:?}", point.position);
+        }
+        // The loop reaches the bottom of the cylinder, 4 below the axis of the cone.
+        let lowest = (0..=64)
+            .map(|k| {
+                let branch = &x.branches[0];
+                branch
+                    .curve
+                    .eval(branch.t0 + (branch.t1 - branch.t0) * f64::from(k) / 64.0)
+                    .z
+            })
+            .fold(0.0, f64::min);
+        assert!((lowest + 4.0).abs() < 1e-2, "{lowest}");
+    }
+
+    /// A cylinder of radius 2.5 beside the axis of a torus (R = 3.5, r = 1) by `offset` along y, and the tip of their
+    /// lens near x: on the axis it would touch the inner equator of the torus all round; beside it, it enters the tube
+    /// on the side of y by up to the offset and stays clear of it on the other. The surfaces cross in a lens about the
+    /// half of the equator on the side of y, as high as √(2 · offset) at its middle, with its tips at the two points
+    /// of the equator the cylinder still passes through, near ±x. The gap along the equator is −offset · sin of the
+    /// angle from x: it crosses zero at a tip, a turn of the band of the crest along the equator, at a slope of
+    /// offset / 2.5 along the equator, and stays within the tolerance for tol / offset of a radian about it.
+    fn cylinder_off_the_axis_of_a_torus(offset: f64) -> (Surface, Surface, Vec3) {
+        use pm_geometry::Cylinder;
+        let torus = Surface::Torus(Torus::new(frame(Vec3::ZERO, Vec3::Z), 3.5, 1.0));
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(0.0, offset, 0.0), Vec3::Z), 2.5));
+        // The tip near x: the point of the equator (radius 2.5) at the distance 2.5 from the axis of the cylinder,
+        // where 2.5 · sin of its angle is half the offset.
+        let y = offset / 2.0;
+        let tip = Vec3::new(sqrt(2.5 * 2.5 - y * y), y, 0.0);
+        (torus, cylinder, tip)
+    }
+
+    #[test]
+    fn a_lens_too_flat_at_its_tip_for_a_guide_ends_both_its_sides_in_the_turn_of_its_crest() {
+        const OFFSET: f64 = 5e-4;
+        let (torus, cylinder, tip) = cylinder_off_the_axis_of_a_torus(OFFSET);
+        let hints = Hints {
+            through: vec![tip],
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        // The cylinder from an angle of −1.3 about its axis, the torus about its inner equator at v = π. The tip lies
+        // at the angle −OFFSET / 5 of the cylinder.
+        let region = |to: f64| SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.8, PI - 1.0), Vec2::new(3.6, PI + 1.0)),
+            uv_b: Box2::new(Vec2::new(-1.3, -1.0), Vec2::new(to, 1.0)),
+            space: Box3::new(Vec3::new(-4.0, -4.0, -2.0), Vec3::new(4.0, 4.0, 2.0)),
+        };
+        // The range of the cylinder cut off 5 · 10⁻⁴ of a radian beyond the tip, within the zone of the turn: what
+        // the range holds of the lens lies within the tolerance of both surfaces, and the surfaces touch there in
+        // the tip. A fillet of library part 00772675, whose search failed there.
+        let cut = torus
+            .intersect(&cylinder, &region(-OFFSET / 5.0 + 5e-4), &hints, TOL)
+            .expect("the touch in the tip");
+        assert!(
+            cut.branches.is_empty() && cut.uncertain.is_empty(),
+            "{:?}",
+            cut.branches.len()
+        );
+        assert_eq!(cut.points.len(), 1);
+        assert_eq!((cut.points[0].kind, cut.points[0].hint), (PointKind::Touching, Some(0)));
+        // Over a range that holds a part of the lens: its two sides, each from the rim of the range into the tip,
+        // joined there.
+        let wide = torus
+            .intersect(&cylinder, &region(1.3), &hints, TOL)
+            .expect("both sides of the lens");
+        assert!(wide.uncertain.is_empty(), "{:?}", wide.uncertain);
+        on_both(&torus, &cylinder, &wide);
+        assert_eq!(wide.branches.len(), 2);
+        let at_tip: Vec<usize> = (0..wide.points.len())
+            .filter(|&i| wide.points[i].position.dist(tip) <= TOL)
+            .collect();
+        assert_eq!(at_tip.len(), 1, "{:?}", wide.points);
+        let junction = &wide.points[at_tip[0]];
+        assert_eq!((junction.kind, junction.hint), (PointKind::Junction, Some(0)));
+        let mut sides = Vec::new();
+        for branch in &wide.branches {
+            let BranchEnds::Open(start, end) = branch.ends else {
+                panic!("a side of the lens is open");
+            };
+            assert!(
+                (start == at_tip[0]) != (end == at_tip[0]),
+                "one end in the tip: {start}, {end}"
+            );
+            let middle = branch.curve.eval((branch.t0 + branch.t1) / 2.0);
+            sides.push(middle.z);
+        }
+        assert!(
+            sides[0] * sides[1] < 0.0,
+            "one side above the equator and one below: {sides:?}"
+        );
+        // The general case: an offset a hundred times as large, whose lens a guide passes at its tip (the gap passes
+        // the tip at a slope of 0.02, above √(tol · curvature across)). The branch runs round the tip, and is the
+        // same curve there: through the tip, from below the equator to above it.
+        let (torus, cylinder, tip) = cylinder_off_the_axis_of_a_torus(100.0 * OFFSET);
+        let round = torus
+            .intersect(
+                &cylinder,
+                &region(1.3),
+                &Hints {
+                    through: vec![tip],
+                    ..hints
+                },
+                TOL,
+            )
+            .expect("the lens round its tip");
+        assert!(round.uncertain.is_empty(), "{:?}", round.uncertain);
+        on_both(&torus, &cylinder, &round);
+        let through_tip = round
+            .points
+            .iter()
+            .filter(|p| p.hint == Some(0) && p.position.dist(tip) <= TOL)
+            .count();
+        assert_eq!(through_tip, 1, "{:?}", round.points);
+        let ends_at_tip: usize = round
+            .branches
+            .iter()
+            .map(|b| match b.ends {
+                BranchEnds::Open(s, e) => [s, e].iter().filter(|&&i| round.points[i].hint == Some(0)).count(),
+                BranchEnds::Closed => 0,
+            })
+            .sum();
+        assert_eq!(
+            ends_at_tip,
+            2,
+            "the curve passes the tip, split there: {:?}",
+            round.branches.len()
+        );
     }
 
     #[test]
