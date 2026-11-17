@@ -585,9 +585,11 @@ fn intersected(
             "distances of the candidates from the curve, the nearest of which wins; a tie keeps the first",
         )
     })?;
+    // From the branch over its own range: its curve may run on beyond it (a touch along a parameter line of a
+    // surface, whose line has no ends).
     if !matches!(
         edge.curve
-            .max_distance_to_curve(&branch.curve, t0, t1, MAX_CURVE_APPROXIMATION),
+            .max_distance_to_piece(&branch.curve, t0, t1, branch.t0, branch.t1, MAX_CURVE_APPROXIMATION),
         DistanceCheck::Within(_)
     ) {
         return None;

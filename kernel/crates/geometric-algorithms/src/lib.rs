@@ -441,7 +441,10 @@ pub trait GeometricAlgorithmsCurve {
     /// meets none stays undetected; but deterministic.
     ///
     /// # Preconditions
-    /// t0 ≤ t1, finite; `tol` > 0.
+    /// t0 ≤ t1, finite; `tol` > 0; `other` is a line or a circle, or it has ends: a curve without a closed form is
+    /// measured against over its principal range, and one that runs on without an end (a parameter line of a surface
+    /// continued beyond its rims) has no finite one. A piece of such a curve is asked with
+    /// [`GeometricAlgorithmsCurve::max_distance_to_piece`].
     fn max_distance_to_curve(&self, other: &Curve, t0: f64, t1: f64, tol: f64) -> DistanceCheck;
 
     /// The largest distance of the curve over [t0, t1] from `other` over [s0, s1], measured as by
