@@ -76,6 +76,10 @@
 //!   crossing to touching). The rims of the region itself carry the common touch (the edge where two faces touch),
 //!   but the subdivision never makes them rims of a leaf there; they are intersected only when a singular point needs
 //!   a touch to explain it.
+//! - A singular point that step 5 would fail at as `Tangential` first asks for the crest of the gap through it
+//!   ([`Search::seek_crest_at`]): where its band explains the point (a touch along the crest, or the place where the
+//!   gap crosses zero on it and a branch turns round or ends), what the search found is sorted by the crests and
+//!   traced again, as if a piece of the subdivision had found that crest.
 //! - A seed whose band across the branch, tol / sin θ, is wider than half the space of the region lies in a zone of
 //!   touch too: beside a touch the direction n_a × n_b runs along it, where θ does not grow.
 //! - The subdivision drops a pair whose pieces both lie in the strip about a tangential branch of `known` in which the
@@ -2015,7 +2019,22 @@ impl<'s> Search<'s> {
     }
 
     /// The intersection, see [`traced`]: the zones of the touches known from the hints (see [`KnownTouch`]), the start
-    /// points by the way of the search, then tracing.
+    /// points by the way of the search, then what the crests give and tracing ([`Search::traced_from_found`]).
+    ///
+    /// Where the classification of the singular points fails at a touch along a curve that nothing explains
+    /// ([`IntersectionError::Tangential`]), the crest of the gap through that point is asked for
+    /// ([`Search::seek_crest_at`]); where it explains the point, what was found is sorted by the crests and traced
+    /// again, with that crest among them. A crest is found by a piece that is nearly flat against the other surface;
+    /// a piece whose normal cone is separated from the other by any angle is a leaf at once and asks for none, though
+    /// a branch may turn round within the zone of a touch on it: a trough over the ground tilted by 10⁻⁴ along its
+    /// lowest line, over the half on one side of that line, has its one branch come to the rim along the line where
+    /// the trough passes through the ground, a crossing of the rim too flat for a seed, and that start was a touch
+    /// along a curve nobody knew.
+    ///
+    /// Decision: asked where the classification needs it, not at every start. Whether a start has a seed is known
+    /// when it is traced, after the starts were sorted by the crests; asking every start before costs the second
+    /// order of both surfaces at each (0.2 % more evaluations over the part tests, and a crest followed from every
+    /// start at an apex). The second attempt costs the tracing again, in the one case that failed before.
     ///
     /// # Errors
     /// As for [`traced`].
@@ -2033,7 +2052,93 @@ impl<'s> Search<'s> {
         }
         let mut touches = Vec::new();
         let mut found = FoundTouches::default();
-        let (starts, mut candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        let (starts, candidates) = self.start_points(&zones, hints, &mut touches, &mut found)?;
+        // The balls the subdivision found are zones and candidates as those about the points of the hints.
+        let zones: Vec<KnownTouch> = zones
+            .into_iter()
+            .chain(found.balls.iter().map(|&(_, ball)| KnownTouch::Ball(ball)))
+            .collect();
+        let about: Vec<GuidePoint> = found
+            .balls
+            .iter()
+            .map(|&(point, _)| point)
+            .chain(about_points.into_iter().map(|(point, _)| point))
+            .collect();
+        let undecided = self.uncertain.borrow().len();
+        let mut geometry = loop {
+            let from = (starts.clone(), candidates.clone(), touches.clone());
+            match self.traced_from_found(hints, &zones, from, &about, found.searched) {
+                Err(IntersectionError::Tangential(at)) if self.seek_crest_at(at) => {
+                    // What the attempt left: its undecided regions and the starts beside the crests it knew.
+                    self.uncertain.borrow_mut().truncate(undecided);
+                    self.beside_crests.borrow_mut().clear();
+                }
+                done => break done?,
+            }
+        };
+        // The region, without its boundary, as the closed forms give one.
+        if let Some(x) = *self.lying.borrow() {
+            let orientation = crate::surface_surface::orientation(self.a, self.b, x, &self.region);
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.lying", || {
+                (
+                    format!("the surfaces lie on each other, {orientation:?}: a region of the result"),
+                    vec![pm_trace::Tagged::value(
+                        "region",
+                        pm_numerics::TracedPoints::new(vec![x]),
+                    )],
+                )
+            });
+            geometry.regions.push(crate::CoincidentRegion { orientation });
+        }
+        Ok(geometry)
+    }
+
+    /// Looks for the crest of the gap through the point `at`, at which the classification of the singular points
+    /// failed for a touch along a curve that nothing explains: through the critical point of the distance near it
+    /// ([`Search::critical_near`], [`Search::seek_crest_through`]). True if a crest was found that was not known and
+    /// whose decided band explains that point ([`Search::in_crest_at`]): the search then knows what it failed by.
+    ///
+    /// # Cost
+    /// Two projections and a critical point; the following of the crest and its band where the surfaces meet there.
+    fn seek_crest_at(&self, at: Vec3) -> bool {
+        let p = self.critical_near(at);
+        let explained = self.meets(&p) && self.seek_crest_through(&p) && self.in_crest_at(&p);
+        if explained {
+            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.crest-at", || {
+                (
+                    format!(
+                        "a crest through {:?} explains the touch there: what was found is sorted and traced again",
+                        <[f64; 3]>::from(p.position)
+                    ),
+                    vec![pm_trace::Tagged::value(
+                        "singular",
+                        pm_numerics::TracedPoints::new(vec![p.position]),
+                    )],
+                )
+            });
+        }
+        explained
+    }
+
+    /// What the search found, sorted by the crests known and traced: the start points `starts`, the candidates of
+    /// singular points `candidates` and the touches `touches` of [`Search::start_points`], with the zones `zones`; the
+    /// points `about`, whose zones are among them, are candidates too, whatever the crests say. With `rims_searched`
+    /// the touches along the rims of the region are among `touches` already.
+    ///
+    /// # Errors
+    /// Those of [`Search::crest_results`] and [`Search::trace`].
+    ///
+    /// # Cost
+    /// What the crests give and the tracing; the undecided regions and the starts beside the crests it adds to the
+    /// search stay, and whoever asks again takes them back.
+    fn traced_from_found(
+        &self,
+        hints: &Hints,
+        zones: &[KnownTouch],
+        (starts, mut candidates, mut touches): (Vec<GuidePoint>, Vec<Candidate>, Vec<Raw>),
+        about: &[GuidePoint],
+        rims_searched: bool,
+    ) -> Result<Geometry, IntersectionError> {
         // In the part of a ribbon a crest explains, the surfaces meet only as the band of the crest says: what the
         // search found there besides is the same touch seen again, and goes; the crest gives its touches, its points
         // and the starts of the branches beside it. Of the starts that go, those on a rim of a range tell the crest
@@ -2062,37 +2167,14 @@ impl<'s> Search<'s> {
             })
         });
         let crest_points = self.crest_results(hints, &explained, &mut touches, &mut starts, &mut candidates)?;
-        // The balls the subdivision found are zones and candidates as those about the points of the hints.
-        let mut zones = zones;
-        for (point, ball) in found.balls.drain(..) {
-            zones.push(KnownTouch::Ball(ball));
-            candidates.push(Candidate {
-                point,
-                ends: Vec::new(),
-            });
-        }
-        candidates.extend(about_points.into_iter().map(|(point, _)| Candidate {
+        candidates.extend(about.iter().map(|&point| Candidate {
             point,
             ends: Vec::new(),
         }));
-        let mut geometry = self.trace(starts, candidates, touches, hints, &zones, found.searched)?;
+        let mut geometry = self.trace(starts, candidates, touches, hints, zones, rims_searched)?;
         geometry.points.extend(crest_points);
         self.join_at_crests(&mut geometry);
         self.undecided_crossings(&mut geometry);
-        // The region, without its boundary, as the closed forms give one.
-        if let Some(x) = *self.lying.borrow() {
-            let orientation = crate::surface_surface::orientation(self.a, self.b, x, &self.region);
-            pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.lying", || {
-                (
-                    format!("the surfaces lie on each other, {orientation:?}: a region of the result"),
-                    vec![pm_trace::Tagged::value(
-                        "region",
-                        pm_numerics::TracedPoints::new(vec![x]),
-                    )],
-                )
-            });
-            geometry.regions.push(crate::CoincidentRegion { orientation });
-        }
         Ok(geometry)
     }
 
@@ -11500,6 +11582,95 @@ mod tests {
             assert!(p.dist(Vec3::new(p.x, 2.0, 10.0)) < 1e-9, "{p:?} on the contact curve");
         }
         assert!(cells < (SUBDIVISION_MAX_PAIRS / 16) as u64, "{cells} cells");
+    }
+
+    /// A trough z = x² / 50 + tilt · y over the ground z = 0, and the region over x in [x0, 5] of the square of ±5.
+    /// They meet in the parabola y = −x² / (50 · tilt) with its apex at the origin, on the lowest line x = 0 of the
+    /// trough, along which the trough passes through the ground at the angle `tilt`.
+    fn tilted_trough(tilt: f64, x0: f64) -> (Surface, Surface, SearchRegion) {
+        let breaks = vec![-5.0, -2.5, 0.0, 2.5, 5.0];
+        let (graph, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, x * x / 50.0 + tilt * y))
+        })
+        .expect("smooth");
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(x0, -5.0), Vec2::new(5.0, 5.0)),
+            uv_b: Box2::new(Vec2::new(-6.0, -6.0), Vec2::new(6.0, 6.0)),
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        };
+        let ground = Surface::Plane(pm_geometry::Plane::new(frame(Vec3::ZERO, Vec3::Z)));
+        (Surface::Nurbs(Arc::new(graph)), ground, region)
+    }
+
+    #[test]
+    fn a_branch_that_comes_to_a_rim_where_the_surfaces_cross_too_flatly_for_a_seed_ends_there() {
+        // Over the half x ≥ 0 the one arm of the parabola runs from the rim y = −5 to its apex on the rim x = 0, which
+        // it meets at a right angle, where trough and ground cross at 10⁻⁵ to 3 · 10⁻⁴ rad: the whole range is a leaf
+        // at once (its normals miss that of the ground by the tilt), the crossing of the rim at the apex is a start
+        // without a seed, in the zone of a touch, and its second order is flat along the rim. It failed as a touch
+        // along a curve nobody knows; the crest along the rim explains it: the gap crosses zero there, and the branch
+        // beside it ends in that point.
+        for tilt in [3e-4, 1e-4, 1e-5] {
+            let (trough, ground, half) = tilted_trough(tilt, 0.0);
+            let x = trough
+                .intersect(&ground, &half, &Hints::default(), TOL)
+                .unwrap_or_else(|e| panic!("tilt {tilt}: {e:?}"));
+            assert!(x.uncertain.is_empty(), "tilt {tilt}: {:?}", x.uncertain);
+            let [arm] = x.branches.as_slice() else {
+                panic!("tilt {tilt}: one branch, got {}", x.branches.len());
+            };
+            assert_eq!(arm.contact, Contact::Transversal);
+            let ends = [arm.curve.eval(arm.t0), arm.curve.eval(arm.t1)];
+            let (apex, foot) = (Vec3::ZERO, Vec3::new(sqrt(250.0 * tilt), -5.0, 0.0));
+            assert!(
+                ends.iter().any(|e| e.dist(apex) < TOL) && ends.iter().any(|e| e.dist(foot) < TOL),
+                "tilt {tilt}: {ends:?}"
+            );
+            // The general case: over the whole square the parabola runs through its apex, as one branch or as its
+            // two arms joined there, and the arm over the half lies on it. But for the zone of the turn, where the
+            // lowest line of the trough lies within the tolerance of the ground (|tilt · y| ≤ τ) and a branch is
+            // determined only to the surfaces: there the arm lies on both.
+            let (_, _, whole) = tilted_trough(tilt, -5.0);
+            let general = trough
+                .intersect(&ground, &whole, &Hints::default(), TOL)
+                .expect("the parabola");
+            assert!(general.uncertain.is_empty(), "tilt {tilt}: {:?}", general.uncertain);
+            for k in 0..=16 {
+                let p = arm.curve.eval(arm.t0 + (arm.t1 - arm.t0) * f64::from(k) / 16.0);
+                let lift = p.x * p.x / 50.0 + tilt * p.y;
+                assert!(
+                    p.z.abs() < TOL && (p.z - lift).abs() < TOL,
+                    "tilt {tilt}: off a surface at {p:?}"
+                );
+                if (tilt * p.y).abs() > TOL {
+                    let off = general
+                        .branches
+                        .iter()
+                        .map(|br| project(&br.curve, p, br.t0, br.t1).1)
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(off < 2.0 * TOL, "tilt {tilt}: the arm {off} off the parabola at {p:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_trough_that_stays_within_the_tolerance_along_the_rim_it_is_lowest_on_touches_along_that_rim() {
+        // Tilted by 10⁻⁶ the lowest line rises by half the tolerance over the range: a touch along the whole rim.
+        let (trough, ground, half) = tilted_trough(1e-6, 0.0);
+        let x = trough
+            .intersect(&ground, &half, &Hints::default(), TOL)
+            .expect("a touch along the rim");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        let [touch] = x.branches.as_slice() else {
+            panic!("one branch, got {}", x.branches.len());
+        };
+        assert_eq!(touch.contact, Contact::Tangential);
+        let ends = [touch.curve.eval(touch.t0), touch.curve.eval(touch.t1)];
+        for y in [-5.0, 5.0] {
+            let end = Vec3::new(0.0, y, 1e-6 * y);
+            assert!(ends.iter().any(|e| e.dist(end) < TOL), "{ends:?}");
+        }
     }
 
     #[test]
