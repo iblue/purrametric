@@ -3617,6 +3617,64 @@ mod tests {
     }
 
     #[test]
+    fn the_section_of_a_loft_under_a_cubic_map_lies_on_the_loft_as_a_section() {
+        use pm_geometry::{Circle, Frame, LoftBlend, LoftSection, LoftSurface, SectionMap};
+        // The loft of library part 00897109, from a segment of 17.78 to a quarter of a circle beside it, the segment
+        // under a cubic map that runs at 0.37 of its mean rate at both ends: u = φ⁻¹(t) along it, far from linear.
+        // The segment is the rim v = 0 of the loft, where an edge of another body lies that the loft begins at. From
+        // its start a step of a quarter of the segment leaves the squared distance of the next point concave in u,
+        // and Newton ran from there to a stationary point 4.8 off the segment beside an end of the domain: the foot
+        // is followed in shorter steps there. The numbers are those of the part; a segment of 18 at a third of its
+        // mean rate under an arc above it does not run there.
+        let segment = line(Vec3::new(-31.75, 24.13, 40.85431272285151), -Vec3::Y);
+        let (length, slope) = (17.78, 6.517191081323351);
+        let first = LoftSection::new(
+            segment.clone(),
+            SectionMap::Hermite {
+                t_start: 0.0,
+                t_end: length,
+                slope_start: slope,
+                slope_end: slope,
+            },
+        );
+        let arc = Curve::Circle(Circle::new(
+            Frame::from_axes(
+                Vec3::new(-44.79679610644459, 18.2245, 42.124312722851506),
+                -Vec3::Y,
+                Vec3::Z,
+                -Vec3::X,
+            ),
+            5.55625,
+        ));
+        let second = LoftSection::new(
+            arc,
+            SectionMap::Hermite {
+                t_start: 3.248139504488907,
+                t_end: 4.818935831283804,
+                slope_start: FRAC_PI_2,
+                slope_end: FRAC_PI_2,
+            },
+        );
+        let loft = LoftSurface::new(vec![first, second], LoftBlend::new(&[0.0, 13.383800988252089]));
+        let face = loft.defined_range();
+        let surface = Surface::Loft(Arc::new(loft));
+        let x = intersect_surface(&segment, &surface, 0.0, length, face, TOL).expect("a section");
+        assert_eq!(x.sections.len(), 1, "{x:?}");
+        assert!(x.points.is_empty(), "{x:?}");
+        fitted_on_both(&segment, &surface, &x.sections[0]);
+        // Its curve in the parameter plane: along v = 0, at the u the map takes to t.
+        let map = |u: f64| {
+            let (u2, u3) = (u * u, u * u * u);
+            length * (3.0 * u2 - 2.0 * u3) + slope * (u3 - 2.0 * u2 + u) + slope * (u3 - u2)
+        };
+        for k in 0..=16 {
+            let t = length * f64::from(k) / 16.0;
+            let uv = x.sections[0].pcurve.eval(t);
+            assert!((map(uv.x) - t).abs() < 1e-5 && uv.y.abs() < 1e-6, "at {t}: {uv:?}");
+        }
+    }
+
+    #[test]
     fn the_way_on_patches_finds_the_points_of_the_probes_with_fewer_projections() {
         // Lines and a circle through points of the loft at several angles, a line that passes it, and one that
         // crosses it twice: the way on patches gives the points of the probes, which it runs on the spans about the

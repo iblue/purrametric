@@ -1523,8 +1523,24 @@ pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: 
     }
 }
 
+/// True if [`inverse_at`] seeks the place of a point on `surface` by Newton from the place of the point before it: a
+/// surface without an inverse in closed form, on which Newton can run to another stationary point of the distance.
+/// The analytic surfaces invert in closed form.
+fn follows_feet(surface: &Surface) -> bool {
+    matches!(
+        surface,
+        Surface::Nurbs(_)
+            | Surface::Loft(_)
+            | Surface::GuidedLoft(_)
+            | Surface::Blend(_)
+            | Surface::Extrusion(_)
+            | Surface::Sweep(_)
+    )
+}
+
 /// The curve unrolled into the parameter plane of `surface` at ascending parameters, refined until no step changes a
-/// coordinate by more than [`UNROLL_MAX_STEP`]: the reference for unrolling every point the fit asks for.
+/// coordinate by more than [`UNROLL_MAX_STEP`] and every sample can be the nearest point of the surface
+/// ([`step_to`]): the reference for unrolling every point the fit asks for.
 fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f64, Vec2)>, IntersectionError> {
     let spans = curve.spans(t0, t1);
     let start = inverse_at(curve, surface, t0, t0, t1, None);
@@ -1538,7 +1554,24 @@ fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f
     Ok(table)
 }
 
-/// Appends the sample at t to the table, halving the step from the last sample while it turns too fast.
+/// Appends the sample at t to the table, halving the step from the last sample while it turns too fast, or while the
+/// foot found at t cannot be the nearest point of the surface.
+///
+/// The nearest point of the surface to the curve at t lies no farther from it than the foot of the last sample lay
+/// from its point, plus the way the curve went between the two: a foot farther away than that is another stationary
+/// point of the distance. Newton runs to one where it starts too far from the foot it is to follow: on the first
+/// section of a loft under a cubic map (a line of 17.8 whose map runs at a third of its mean rate at both ends), the
+/// step of a quarter of the line from its start left the Hessian of the squared distance negative there, the foot
+/// came back beside an end of the domain, 4.8 off the curve, and every sample after it followed that one; the fit
+/// through them did not converge, and an edge lying along that section had no curve on the loft.
+///
+/// Asked only on a surface whose feet are sought by Newton ([`follows_feet`]): there the foot costs far more than the
+/// three evaluations of the bound; on a plane, whose inverse costs none, they doubled the evaluations of a round.
+///
+/// Decision: this bound, which needs no tolerance and holds for every curve, also one beside the surface. Rejected:
+/// the distance of the foot against a tolerance, which the table does not know (a curve of a file lies beside its
+/// surface by what the file has), and the nearest point over the whole range at every sample, which is what following
+/// the foot spares.
 fn step_to(
     curve: &Curve,
     surface: &Surface,
@@ -1551,15 +1584,26 @@ fn step_to(
     let (last_t, last) = *table.last().expect("the table starts with the start");
     let uv = inverse_at(curve, surface, t, t0, t1, Some(last));
     let step = uv - last;
-    let fine = compare_exact(
-        larger_exact(
-            step.x.abs(),
-            step.y.abs(),
-            "changes of the coordinates of one step; a tie changes nothing",
-        ),
-        UNROLL_MAX_STEP,
-        "a step of the table against its bound, which is the decision of the refinement",
-    ) != Ordering::Greater;
+    // Asked only where the foot is sought from the last one: an inverse in closed form is the nearest point.
+    let nearest = !follows_feet(surface) || {
+        let (from, to) = (curve.eval(last_t), curve.eval(t));
+        let allowed = surface.eval(last.x, last.y).dist(from) + to.dist(from);
+        // Feet are found within the target of a projection: a distance within it of the bound is at the bound.
+        match compare_with_tolerance(surface.eval(uv.x, uv.y).dist(to), allowed, PROJECTION_TARGET) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        }
+    };
+    let fine = nearest
+        && compare_exact(
+            larger_exact(
+                step.x.abs(),
+                step.y.abs(),
+                "changes of the coordinates of one step; a tie changes nothing",
+            ),
+            UNROLL_MAX_STEP,
+            "a step of the table against its bound, which is the decision of the refinement",
+        ) != Ordering::Greater;
     if fine {
         table.push((t, uv));
         return Ok(());

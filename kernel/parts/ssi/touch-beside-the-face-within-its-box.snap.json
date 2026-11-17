@@ -96,7 +96,7 @@
       "counters": {
         "BandParts": 1,
         "Classifications": 4,
-        "CurveEvaluations": 1077,
+        "CurveEvaluations": 1213,
         "CurveSurfaceIntersections": 8,
         "FaceIntersections": 1,
         "Fits": 1,
@@ -107,7 +107,7 @@
         "Projections": 66,
         "RootSteps": 12,
         "SubdivisionPairs": 2387,
-        "SurfaceEvaluations": 8882,
+        "SurfaceEvaluations": 9154,
         "SurfaceIntersections": 1
       }
     }
