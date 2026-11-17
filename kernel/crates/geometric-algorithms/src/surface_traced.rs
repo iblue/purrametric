@@ -294,20 +294,34 @@ use crate::{
 };
 use implicit::merged;
 
-/// The most pairs of pieces the search for start points lays out for a pair of surfaces. Guards against endless
-/// subdivision where the normal cones overlap down to the minimum size, e.g. along a touch nobody knows. Sized by
-/// singular points: around an isolated one the pieces are halved until both are below the minimum size, per piece and
-/// direction log₂(D / minimum size) times, at D at the edge of the model space (10⁶ mm) and the smallest minimum size
-/// (10⁻⁴ mm) about 33, for two pieces in two directions about 133 levels. Per level about 8 pairs hold the point (it
-/// can lie on the rims of the halves), about 1,000 pairs per singular point; the limit allows 16 singular points in a
-/// pair of faces, more than a realistic pair has. The implicit way (see the module) subdivides one surface only, and
-/// the limit bounds its pieces the same way: half as many levels per singular point, and pieces instead of pairs.
-pub const SUBDIVISION_MAX_PAIRS: usize = 16_384;
+/// The most pairs of pieces the search for start points lays out for a pair of surfaces: its budget of time. A pair
+/// costs about 8 µs (its two boxes, its cones and what decides it; two ruled lofts took 0.15 s for 17,879 pairs), so
+/// that the limit is about half a second, the longest a search works on one pair of surfaces before it leaves the rest
+/// undecided: 2¹⁶ pairs. It guards against endless subdivision where the normal cones overlap down to the minimum
+/// size, e.g. along a touch nobody knows, and must hold what honest pairs take:
+///
+/// - **Singular points.** Around an isolated one the pieces are halved until both are below the minimum size, per
+///   piece and direction log₂(D / minimum size) times, at D at the edge of the model space (10⁶ mm) and the smallest
+///   minimum size (10⁻⁴ mm) about 33, for two pieces in two directions about 133 levels. Per level about 8 pairs hold
+///   the point (it can lie on the rims of the halves), about 1,000 pairs per singular point: the limit allows 64 of
+///   them in a pair of faces, more than a realistic pair has.
+/// - **Surfaces that lie close over their whole area.** No box separates two pieces curved alike while their sagitta
+///   exceeds the gap between them, so the pieces are halved down to the size of the gap all over, not only about the
+///   branches: the two ruled lofts above, tubes from one circle that lie a few millimetres apart over 100 mm and cross
+///   at up to 20°, take those 17,879 pairs. No rule for the direction of the split and no strip about the known
+///   branch changed that by more than a factor of two.
+///
+/// The implicit way (see the module) subdivides one surface only, and the limit bounds its pieces the same way: half
+/// as many levels per singular point, and pieces instead of pairs.
+pub const SUBDIVISION_MAX_PAIRS: usize = 65_536;
 
-/// How many pieces the implicit way makes in all once it knows a touch: four times [`SUBDIVISION_MAX_PAIRS`]. A piece
-/// falls away when its box fits a strip about the touch, some 0.05 mm wide at a radius of round of 25 mm, so that a
-/// touch of 1 m takes some 20,000 pieces along it; what a realistic face holds, with the pieces away from the touch.
-pub const SUBDIVISION_MAX_WITH_TOUCHES: usize = 4 * SUBDIVISION_MAX_PAIRS;
+/// How many pieces the implicit way makes before it looks for the touches the geometry knows: a quarter of
+/// [`SUBDIVISION_MAX_PAIRS`]. A search that goes this far subdivides along something the pieces do not separate from,
+/// most often a touch: a piece falls away when its box fits a strip about the touch, some 0.05 mm wide at a radius of
+/// round of 25 mm, so that a touch of 1 m takes some 20,000 pieces along it, and the three quarters left hold that
+/// with the pieces away from the touch. A pair without a touch reaches this number rarely and pays for the search of
+/// the rims once.
+pub const SUBDIVISION_ASK_TOUCHES: usize = SUBDIVISION_MAX_PAIRS / 4;
 
 /// True if the extent `extent` (a distance from the centre or the axis of a zone, with the margin of a box about it)
 /// stays within the bound `bound` of a zone about a touch, a value at the bound included: compared exactly. The bounds
@@ -10521,8 +10535,11 @@ mod tests {
     /// The lofts of [`lofts_from_one_circle`] cross along the common circle at 2.7° at most and touch on it at two
     /// points, on either side of the plane through the axes of both; from one of those points a second branch runs
     /// down to where the tubes part, two thirds of the way down, and up again to the other.
+    ///
+    /// The general way lays out 17,879 pairs for it: the pieces of two surfaces that lie this close over their whole
+    /// range part only once they are as small as the gap between them, and along the 140 of a crossing at 20° and less
+    /// every leaf is half a millimetre long. The search ends within its limit, with no region left undecided.
     #[test]
-    #[ignore = "the general way lays out 17,879 pairs, above its limit, and leaves six regions undecided: the pieces of                 two surfaces that lie this close over their whole range part only once they are as small as the gap                 between them, and along the 140 of a crossing at 20° and less every leaf is half a millimetre long"]
     fn two_lofts_from_one_circle_cross_along_it_and_in_a_branch_between_the_points_where_they_touch_on_it() {
         let (a, b, region, hints) = lofts_from_one_circle();
         let x = a
@@ -11893,7 +11910,7 @@ mod tests {
             let p = touch.curve.eval(t);
             assert!(p.dist(Vec3::new(p.x, 2.0, 10.0)) < 1e-9, "{p:?} on the contact curve");
         }
-        assert!(cells < (SUBDIVISION_MAX_PAIRS / 16) as u64, "{cells} cells");
+        assert!(cells < (SUBDIVISION_MAX_PAIRS / 64) as u64, "{cells} cells");
     }
 
     /// A trough z = x² / 50 + tilt · y over the ground z = 0, and the region over x in [x0, 5] of the square of ±5.
@@ -12518,7 +12535,7 @@ mod tests {
                 assert!((ends[0].y - ends[1].y).abs() > 10.0 - 1e-6, "moved by {k}: {ends:?}");
             }
             assert!(
-                pairs < (SUBDIVISION_MAX_PAIRS / 8) as u64,
+                pairs < (SUBDIVISION_MAX_PAIRS / 32) as u64,
                 "moved by {k}: {pairs} pairs"
             );
         }
@@ -12601,7 +12618,7 @@ mod tests {
         // The crest explains a ribbon of 8 zones to each side (against a curved surface the ribbon is not widened: the
         // enclosure of the curvature of the gap across loses the cancellation of its terms); beside it the cells are
         // halved until their boxes are thinner than the gap there, about 1,500 cells along this touch of 10 mm.
-        assert!(cells < (SUBDIVISION_MAX_PAIRS / 8) as u64, "{cells} cells");
+        assert!(cells < (SUBDIVISION_MAX_PAIRS / 32) as u64, "{cells} cells");
     }
 
     #[test]

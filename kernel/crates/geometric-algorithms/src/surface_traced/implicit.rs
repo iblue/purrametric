@@ -31,9 +31,9 @@ use pm_numerics::{
 };
 
 use super::{
-    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_MAX_PAIRS,
-    SUBDIVISION_MAX_WITH_TOUCHES, Search, TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size,
-    patch_rims_on, rims_on, swapped,
+    Candidate, FoundTouches, KnownTouch, PieceOutcome, Rim, RimLine, RimPiece, RimWay, SUBDIVISION_ASK_TOUCHES,
+    SUBDIVISION_MAX_PAIRS, Search, TANGENCY_ASK_SHRINK, TANGENCY_CANDIDATE_ANGLE, below_minimum_size, patch_rims_on,
+    rims_on, swapped,
 };
 use crate::curve_surface::closed_form;
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, NodeBounds, Tree};
@@ -145,9 +145,10 @@ impl Search<'_> {
     /// - It is a suspicious leaf where its box is below the minimum size: its candidate as in the general way
     ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side, and classified
     ///   at once where it is a touch along a curve ([`Search::bottom_touch`]).
-    /// - Otherwise it is split ([`Tree::children`]), its children at the end of the list. At [`SUBDIVISION_MAX_PAIRS`]
-    ///   nodes the touches the geometry knows are looked for ([`Search::search_known_touches`]); with one, the strips
-    ///   about them take away what lies along them, and the search goes on up to [`SUBDIVISION_MAX_WITH_TOUCHES`]. A
+    /// - Otherwise it is split ([`Tree::children`]), its children at the end of the list. At
+    ///   [`SUBDIVISION_ASK_TOUCHES`] nodes the touches the geometry knows are looked for
+    ///   ([`Search::search_known_touches`]); with one, the strips about them take away what lies along them. At
+    ///   [`SUBDIVISION_MAX_PAIRS`] nodes the search ends, and the nodes still open are undecided regions. A
     ///   long touch spends the breadth long before a node reaches the minimum size, and a fitted blend, whose curvature
     ///   along its contact curve is noise of 10⁻⁸, does not show its touch flat across the region at the bottom
     ///   either: a round against a plane that lies on its support, along a circle of 840 mm. Rejected: looking for
@@ -327,19 +328,20 @@ impl Search<'_> {
                 continue;
             }
             let children = tree.children(i);
-            if nodes.len() + children.len() > SUBDIVISION_MAX_PAIRS {
+            let made = nodes.len() + children.len();
+            if made > SUBDIVISION_ASK_TOUCHES {
                 self.search_known_touches(touches, found)?;
-                if found.strips.is_empty() || nodes.len() + children.len() > SUBDIVISION_MAX_WITH_TOUCHES {
-                    // The pieces still open, this one and those after it in the list, are undecided regions, each with
-                    // the whole range of the implicit side.
-                    let whole = self.uv(implicit);
-                    let open = std::iter::once(i).chain(nodes[next..].iter().copied());
-                    self.undecided_pieces(open.map(|k| match side {
-                        Side::A => [tree.piece(k), whole],
-                        Side::B => [whole, tree.piece(k)],
-                    }));
-                    break;
-                }
+            }
+            if made > SUBDIVISION_MAX_PAIRS {
+                // The pieces still open, this one and those after it in the list, are undecided regions, each with the
+                // whole range of the implicit side.
+                let whole = self.uv(implicit);
+                let open = std::iter::once(i).chain(nodes[next..].iter().copied());
+                self.undecided_pieces(open.map(|k| match side {
+                    Side::A => [tree.piece(k), whole],
+                    Side::B => [whole, tree.piece(k)],
+                }));
+                break;
             }
             note(PieceOutcome::Split);
             asked.resize(asked.len().max(children.end), None);
