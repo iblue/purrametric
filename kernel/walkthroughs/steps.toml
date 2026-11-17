@@ -156,7 +156,7 @@ key = "ssi.clean"
 title = "Clean the start points"
 text = "Start points on a known branch fall away, those within the tolerance of an earlier one merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does not depend on the subdivision."
 file = "geometric-algorithms/src/surface_traced.rs"
-anchor = "let mut starts = self.cleaned(self.through.iter().copied().chain(starts).collect(), &touches, hints);"
+anchor = "let mut starts = self.cleaned(starts, &touches, hints);"
 before = 2
 after = 2
 

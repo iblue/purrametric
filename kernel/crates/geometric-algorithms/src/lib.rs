@@ -841,6 +841,85 @@ pub trait GeometricAlgorithmsSurface {
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError>;
 
+    /// What of the intersection of the unbounded surfaces self (a) and `other` (b) within `region` runs through the
+    /// points `hints.through`: every branch through one of them, as far as it reaches within the region, and the touch
+    /// along a curve through one of them. The rest of the region is not searched: a branch that passes none of the
+    /// points is not in the result, and the result says nothing of it. For whoever knows points of the branch it
+    /// needs, e.g. the vertices of an edge whose curve is to be the intersection of its two faces: the search of the
+    /// region is most of the cost of an intersection where the surfaces nearly touch, and proves nothing about that
+    /// branch.
+    ///
+    /// Where the surfaces know their intersection or a closed form applies, the result is that of
+    /// [`GeometricAlgorithmsSurface::intersect`], all the region holds: nothing is searched there. A traced pair is
+    /// traced from the points alone; a point that does not lie on both surfaces within `tol` starts nothing, and where
+    /// the surfaces touch at a point, the touch through it is followed as the line of their least gap.
+    ///
+    /// # Parameters
+    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    ///
+    /// # Returns
+    /// The branches through the points, split at them, with the points and what tracing met on them; the regions in
+    /// which tracing decided nothing ([`SurfaceIntersection::uncertain`]). It may hold more of the intersection than
+    /// was asked (what a closed form gives, or the branches beside a touch through a point), never less of what runs
+    /// through the points outside the undecided regions.
+    ///
+    /// # Preconditions
+    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    ///
+    /// # Errors
+    /// As for [`GeometricAlgorithmsSurface::intersect`].
+    ///
+    /// # Cost
+    /// O(1) for the closed form; traced, per point its critical point, where the surfaces touch there the line of
+    /// their least gap through it with its band, and per branch its tracing. No subdivision of the region.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::TAU;
+    ///
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometric_algorithms::{BranchEnds, Hints, SearchRegion};
+    /// use pm_geometry::{Frame, Sphere, Surface, Torus};
+    /// use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
+    ///
+    /// // A sphere of radius 5 about (20, 0, 5) cuts the tube of a torus (R = 20, r = 6) in a closed curve: traced,
+    /// // since the centre of the sphere lies off the axis of the torus.
+    /// let at = |p: Vec3| Frame::new(p, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let torus = Surface::Torus(Torus::new(at(Vec3::ZERO), 20.0, 6.0));
+    /// let sphere = Surface::Sphere(Sphere::new(at(Vec3::new(20.0, 0.0, 5.0)), 5.0));
+    /// let region = SearchRegion {
+    ///     uv_a: Box2::new(Vec2::new(-1.0, 0.0), Vec2::new(1.0, TAU)),
+    ///     uv_b: Box2::new(Vec2::new(0.0, -1.6), Vec2::new(TAU, 1.6)),
+    ///     space: Box3::new(Vec3::new(5.0, -15.0, -10.0), Vec3::new(35.0, 15.0, 15.0)),
+    /// };
+    /// // A point of the curve is known. On the tube at the angle v about its centre circle, in the plane y = 0:
+    /// // (20 + 6 cos v, 0, 6 sin v), at the distance 5 from the centre of the sphere where 36 − 60 sin v + 25 = 25:
+    /// // sin v = 3/5, and on the outer side of the tube cos v = 4/5.
+    /// let known = Vec3::new(24.8, 0.0, 3.6);
+    /// let hints = Hints {
+    ///     through: vec![known],
+    ///     known: Vec::new(),
+    ///     touching: Vec::new(),
+    /// };
+    ///
+    /// let result = torus
+    ///     .intersect_through(&sphere, &region, &hints, LINEAR_RESOLUTION)
+    ///     .expect("a transversal cut");
+    /// let through: Vec<_> = result
+    ///     .branches
+    ///     .iter()
+    ///     .filter(|b| matches!(b.ends, BranchEnds::Open(s, e) if result.points[s].hint == Some(0) && s == e))
+    ///     .collect();
+    /// assert_eq!(through.len(), 1, "the closed curve, from the known point round to it");
+    /// ```
+    fn intersect_through(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError>;
+
     /// The largest distance of the surface over the points (u, v) of `uv` for which `inside` holds from `other` over
     /// `other_uv`, measured by projection, at [`DISTANCE_SAMPLES`]² start values per span area. Stops at the first point
     /// farther than `tol`. Not a proof, but deterministic. `inside` comes from the caller, e.g. whether the point lies
@@ -1388,6 +1467,16 @@ impl GeometricAlgorithmsSurface for Surface {
         tol: f64,
     ) -> Result<SurfaceIntersection, IntersectionError> {
         surface_surface::intersect(self, other, region, hints, tol)
+    }
+
+    fn intersect_through(
+        &self,
+        other: &Surface,
+        region: &SearchRegion,
+        hints: &Hints,
+        tol: f64,
+    ) -> Result<SurfaceIntersection, IntersectionError> {
+        surface_surface::intersect_through(self, other, region, hints, tol)
     }
 
     fn max_distance(

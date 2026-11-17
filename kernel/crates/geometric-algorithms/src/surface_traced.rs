@@ -28,6 +28,9 @@
 //!    Start points within the tolerance of a known branch fall away, those within the tolerance of an earlier one (the
 //!    points of the hints first) merge into it, and the rest are sorted by (u_a, v_a, u_b, v_b), so that the order does
 //!    not depend on the subdivision.
+//!    A search asked only for what runs through the points of the hints ([`traced_through`]) leaves this step out: its
+//!    start points are those points alone, where they lie on both surfaces, and a touch along a curve through one of
+//!    them is the crest of the gap through it. It says nothing of a branch that passes none of them.
 //! 4. **Tracing** from every start point that lies on no branch yet: the corrector pulls it onto both surfaces (the
 //!    seed); the guide of the intersection curve is read in both directions until it leaves a parameter range (the
 //!    first place along the curve where a coordinate of its curves in the parameter planes reaches a bound, or a point
@@ -1167,6 +1170,32 @@ pub(crate) fn traced(
     search.on_its_way(|| search.traced(hints))
 }
 
+/// What of the intersection of two surfaces without a closed form runs through the points of the hints `through`:
+/// see [`crate::GeometricAlgorithmsSurface::intersect_through`]. The region is not searched for start points; every
+/// branch is traced from a point of the hints, and a touch through such a point is the crest of the gap through it.
+///
+/// # Preconditions
+/// As for [`traced`].
+///
+/// # Errors
+/// As for [`traced`].
+///
+/// # Cost
+/// Per point of the hints its critical point and, where the surfaces touch there, the crest through it with its band;
+/// per branch the guide and its pieces as far as it reaches within the region. No subdivision.
+pub(crate) fn traced_through(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    hints: &Hints,
+    tol: f64,
+) -> Result<Geometry, IntersectionError> {
+    let Some(search) = Search::new(a, b, region, hints, tol) else {
+        return Ok(Geometry::default());
+    };
+    search.on_its_way(|| search.traced_through(hints))
+}
+
 /// The same from the given start points and those on the rims of the parameter ranges instead of the search for
 /// them: for a pair whose closed form knows a point on its branches (the vertex of a parabola or a hyperbola of a
 /// plane and a cone) and whose parameter lines meet the other surface in closed form. The start points are pulled
@@ -2047,6 +2076,67 @@ impl<'s> Search<'s> {
         Ok(geometry)
     }
 
+    /// What runs through the points of the hints, see [`traced_through`]: the zones of the touches known from the hints
+    /// as for [`Search::traced`]; the starts are the points of the hints that lie on both surfaces within the
+    /// tolerance; per start at which the surfaces may touch, and about which no ball is verified, the crest of the gap
+    /// through it ([`Search::seek_crest_through`]); what the crests give, then tracing from the starts. A pair on the
+    /// way of the tubes takes that way: it finds its start points in closed form.
+    ///
+    /// Decision: the points of the hints are the only starts, and the crest is sought only where the surfaces may
+    /// touch at such a point. Whoever asks knows points of the branch it needs; the search of the region for other
+    /// branches is the cost of an intersection where two surfaces nearly touch along a curve (the side of a fitted
+    /// round against the face it runs out on: seconds, to the limit of the pairs), and proves nothing about the branch
+    /// through the point. At a point where the surfaces cross cleanly the gap has a line of least distance somewhere
+    /// too, far from the band, whose crest says nothing of the point.
+    ///
+    /// # Errors
+    /// As for [`traced`].
+    fn traced_through(&self, hints: &Hints) -> Result<Geometry, IntersectionError> {
+        self.step_region();
+        let about_points = self.point_zones(hints);
+        let zones: Vec<KnownTouch> = self
+            .strips(hints)
+            .into_iter()
+            .map(KnownTouch::Strip)
+            .chain(about_points.iter().map(|(_, zone)| zone.clone()))
+            .collect();
+        if let Way::Tubes(tubes) = &self.way {
+            return self.traced_as_tubes(tubes, hints, &zones);
+        }
+        // The points of the hints that lie on both surfaces: the starts. One that lies off a surface starts nothing;
+        // pulled onto the surfaces it would start whatever branch lies nearest, which nobody asked for.
+        let on = |surface: &Surface, p: Vec3, uv: Vec2| {
+            classify(p.dist(surface.eval(uv.x, uv.y)), self.tol) == Comparison::Within
+        };
+        let mut from: Vec<GuidePoint> = self
+            .through
+            .iter()
+            .copied()
+            .filter(|p| on(self.a, p.position, p.uv_a) && on(self.b, p.position, p.uv_b))
+            .collect();
+        for p in &from {
+            let c = self.critical_near(p.position);
+            let in_zone = about_points
+                .iter()
+                .any(|(q, _)| q.position.coincides(c.position, self.tol));
+            if self.meets(&c) && self.may_be_singular(&c) && !in_zone {
+                self.seek_crest_through(&c);
+            }
+        }
+        let (mut touches, mut starts, mut candidates) = (Vec::new(), Vec::new(), Vec::new());
+        let crest_points = self.crest_results(hints, &[], &mut touches, &mut starts, &mut candidates)?;
+        candidates.extend(about_points.into_iter().map(|(point, _)| Candidate {
+            point,
+            ends: Vec::new(),
+        }));
+        from.extend(starts);
+        let mut geometry = self.trace_from(from, candidates, touches, hints, &zones, false)?;
+        geometry.points.extend(crest_points);
+        self.join_at_crests(&mut geometry);
+        self.undecided_crossings(&mut geometry);
+        Ok(geometry)
+    }
+
     /// True if the branch `raw` runs, at one of [`CREST_BRANCH_SAMPLES`] places along it (its ends among them), in the
     /// part of a ribbon a crest explains, over a stretch below the band and on a side of the crest where the branch
     /// beside the crest was traced ([`BesideCrest`]): it is that branch.
@@ -2312,8 +2402,7 @@ impl<'s> Search<'s> {
         let Some((gap, across)) = Gap::across(self.surface_of(side), other, at, beside.map(|b| b.center())) else {
             return false;
         };
-        // In a periodic direction the search does not bound, the crest runs on across the seam.
-        let (range, periods) = self.unrolled(side);
+        let (range, _) = self.unrolled(side);
         // A zone of the touch wider than the piece is no crest for it: across the piece the gap changes by less than
         // the tolerance. And its crest passes through it or beside it, within its own size. But for a piece that
         // spans the range across from rim to rim: nothing wider can ask, and the crest of the range, held at its
@@ -2354,7 +2443,59 @@ impl<'s> Search<'s> {
         else {
             return false;
         };
-        // The same touch again: the point lies on a crest of this side found before, decided or not.
+        self.follow_crest(side, gap, across, on)
+    }
+
+    /// Looks for the crest of the gap through the point `p` at which the surfaces meet and may touch: on the side the
+    /// way of the search follows crests on (the subdivided one along the cross sections and on the implicit way,
+    /// [`Search::crest_side`] on the general way), across the place of `p` there, the gap measured as for
+    /// [`Search::seek_crest`], the feet on the other surface sought from the place of `p` on it. Follows it over the
+    /// range of that surface and decides its band. True if a crest with a decided band was found that was not known
+    /// before.
+    ///
+    /// Decision: no bound of the zone and no neighbourhood across, as a piece of the subdivision has them. A piece
+    /// asks whether a crest runs through it; the point is known to lie on both surfaces, and the line of least gap
+    /// across it lies within the zone of the touch of it.
+    ///
+    /// # Cost
+    /// A jet of the gap where it is not convex there or `p` lies at a pole; otherwise the following of the crest and
+    /// its band.
+    fn seek_crest_through(&self, p: &GuidePoint) -> bool {
+        let side = match self.way {
+            Way::Sections(side, _) => side,
+            Way::Implicit(implicit) => implicit.other(),
+            Way::General | Way::Tubes(_) => self.crest_side(),
+        };
+        let (at, foot) = match side {
+            Side::A => (p.uv_a, p.uv_b),
+            Side::B => (p.uv_b, p.uv_a),
+        };
+        let other = match self.surface_of(side.other()).implicit() {
+            Some(level) => Other::Distance(level),
+            None => Other::Foot(self.surface_of(side.other()), self.unrolled(side.other()).0),
+        };
+        // As for a piece: at a pole a crest in the parameters says nothing.
+        if self
+            .surface_of(side)
+            .singularities(Box2::new(at, at))
+            .iter()
+            .any(|line| line.kind == SingularityKind::Pole)
+        {
+            return false;
+        }
+        let Some((gap, across)) = Gap::across(self.surface_of(side), other, at, Some(foot)) else {
+            return false;
+        };
+        self.follow_crest(side, gap, across, at)
+    }
+
+    /// Follows the crest of `gap` across `across` through the point of it nearest across to `on`, over the range of
+    /// the surface of `side`, decides its band and keeps it; nothing where `on` lies on a crest of this side found
+    /// before, decided or not (the same touch again). True if its band is decided.
+    ///
+    /// # Cost
+    /// The following of the crest and its band.
+    fn follow_crest(&self, side: Side, gap: Gap<'s>, across: ParameterAxis, on: Vec2) -> bool {
         if self
             .crests
             .borrow()
@@ -2363,6 +2504,8 @@ impl<'s> Search<'s> {
         {
             return false;
         }
+        // In a periodic direction the search does not bound, the crest runs on across the seam.
+        let (range, periods) = self.unrolled(side);
         let anywhere = (f64::INFINITY, (f64::NEG_INFINITY, f64::INFINITY));
         let Some(mut crest) = Crest::follow(gap, across, on, range, periods, anywhere, self.tol) else {
             return false;
@@ -3127,16 +3270,35 @@ impl<'s> Search<'s> {
     fn trace(
         &self,
         starts: Vec<GuidePoint>,
-        mut candidates: Vec<Candidate>,
-        mut touches: Vec<Raw>,
+        candidates: Vec<Candidate>,
+        touches: Vec<Raw>,
         hints: &Hints,
         zones: &[KnownTouch],
         rims_searched: bool,
     ) -> Result<Geometry, IntersectionError> {
         // The points of the hints first: of two starts within the tolerance the earlier one is kept, and a point of
         // the hints is the exact event where a rim of a face crosses the other surface.
-        let before = self.through.len() + starts.len();
-        let mut starts = self.cleaned(self.through.iter().copied().chain(starts).collect(), &touches, hints);
+        let starts = self.through.iter().copied().chain(starts).collect();
+        self.trace_from(starts, candidates, touches, hints, zones, rims_searched)
+    }
+
+    /// [`Search::trace`] from the start points `starts` alone, in the order of their rank (of two within the
+    /// tolerance the earlier one is kept): for a search in which not every point of the hints is a start
+    /// ([`Search::traced_through`]).
+    ///
+    /// # Errors
+    /// As for [`Search::trace`].
+    fn trace_from(
+        &self,
+        starts: Vec<GuidePoint>,
+        mut candidates: Vec<Candidate>,
+        mut touches: Vec<Raw>,
+        hints: &Hints,
+        zones: &[KnownTouch],
+        rims_searched: bool,
+    ) -> Result<Geometry, IntersectionError> {
+        let before = starts.len();
+        let mut starts = self.cleaned(starts, &touches, hints);
         // The starts beside a crest before every other: their branches end where a touch along the crest begins, and a
         // start elsewhere on such a branch, traced first, would run on past that point.
         starts.sort_by_key(|start| !self.beside_crests.borrow().iter().any(|b| b.start == *start));
@@ -9721,13 +9883,11 @@ mod tests {
         assert!(search.point_zones(&touching).is_empty());
     }
 
-    #[test]
-    fn there_is_no_ball_about_a_touch_along_a_curve_whose_second_order_is_singular_but_for_rounding() {
-        // A patch, quadratic both ways, that ends touching the plane z = 1 along its rim v = 1:
-        // (u, v² R(u), 1 − (1 − v)² R(u)) with the width R(u) = 0.5 + 0.4 u (1 − u). At every point of the rim the
-        // gradient of the gap vanishes and Q is singular along the rim, with an eigenvalue there that the evaluation
-        // gives at some points as zero and at others as a last bit: −Q⁻¹ · g₀ has no value. No ball at any of them,
-        // as for the eigenvalue zero itself (the torus on a plane), and the search goes on without one.
+    /// The round of the edge of a unit box between its side y = 0 and its top z = 1 as a patch, quadratic both ways,
+    /// that ends touching both planes: (u, v² R(u), 1 − (1 − v)² R(u)) over [0, 1]², with the width
+    /// R(u) = 0.5 + 0.4 u (1 − u) of the round. Its rim v = 1 lies in the top, its rim v = 0 in the side.
+    fn round_patch() -> Surface {
+        // The widths at the control points along the edge: R(u) in the Bernstein basis.
         let widths = [0.5, 0.7, 0.5];
         let points = widths
             .iter()
@@ -9741,7 +9901,123 @@ mod tests {
             pm_geometry::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"),
         );
         let patch = pm_geometry::NurbsSurface::new(quadratic.clone(), quadratic, points, Vec::new()).expect("regular");
-        let patch = Surface::Nurbs(std::sync::Arc::new(patch));
+        Surface::Nurbs(std::sync::Arc::new(patch))
+    }
+
+    #[test]
+    fn what_runs_through_a_point_is_the_branch_of_the_whole_search_through_it_and_nothing_else() {
+        use crate::lying_tests::costed;
+        // The plane z − y = 0.65 cuts the round patch where (1 − v)² + v² = 0.35 / R(u): in two branches along the
+        // edge, one on each side of v = 1/2. At u = 0 the upper one passes v = (2 + √1.6) / 4.
+        let patch = round_patch();
+        let normal = Vec3::new(0.0, -1.0, 1.0).normalized().expect("not zero");
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 0.65), normal)));
+        let v = (2.0 + sqrt(1.6)) / 4.0;
+        let known = patch.eval(0.0, v);
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-2.0, -2.0), Vec2::new(2.0, 2.0)),
+            uv_b: Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 1.0)),
+            space: Box3::new(Vec3::new(-0.1, -0.1, 0.4), Vec3::new(1.1, 0.8, 1.1)),
+        };
+        let hints = Hints {
+            through: vec![known],
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        // The general case: the whole search, both branches, the upper one from the known point.
+        let (whole, searched) = costed(|| plane.intersect(&patch, &region, &hints, TOL).expect("two crossings"));
+        assert!(whole.uncertain.is_empty(), "{:?}", whole.uncertain);
+        assert_eq!(whole.branches.len(), 2);
+        assert!(searched.subdivision_pairs > 0, "the region is searched");
+        let upper = |x: &SurfaceIntersection| -> Vec<crate::IntersectionBranch> {
+            x.branches
+                .iter()
+                .filter(|b| b.pcurve_b.eval((b.t0 + b.t1) / 2.0).y > 0.5)
+                .cloned()
+                .collect()
+        };
+        let general = upper(&whole);
+        assert_eq!(general.len(), 1);
+        // Through the point: that branch alone, the same curve, and no piece of the region searched.
+        let (through, traced) = costed(|| {
+            plane
+                .intersect_through(&patch, &region, &hints, TOL)
+                .expect("the crossing through the point")
+        });
+        assert!(through.uncertain.is_empty(), "{:?}", through.uncertain);
+        assert_eq!(through.branches.len(), 1, "the branch through the point alone");
+        assert_eq!(upper(&through).len(), 1);
+        assert_eq!(traced.subdivision_pairs, 0, "nothing of the region is searched");
+        let (special, general) = (&through.branches[0], &general[0]);
+        assert_eq!(special.contact, Contact::Transversal);
+        let start = special.curve.eval(special.t0).dist(known);
+        let end = special.curve.eval(special.t1).dist(known);
+        assert!(start.min(end) <= TOL, "it begins at the known point: {start}, {end}");
+        const SAMPLES: usize = 16;
+        for k in 0..=SAMPLES {
+            let p = special
+                .curve
+                .eval(special.t0 + (special.t1 - special.t0) * k as f64 / SAMPLES as f64);
+            let (_, off) = project(&general.curve, p, general.t0, general.t1);
+            assert!(
+                off <= 2.0 * TOL + special.deviation + general.deviation,
+                "{off} at {p:?}"
+            );
+        }
+        // A point at which the surfaces do not meet starts nothing.
+        let beside = Hints {
+            through: vec![Vec3::new(0.5, 0.5, 0.5)],
+            ..hints.clone()
+        };
+        let nothing = plane
+            .intersect_through(&patch, &region, &beside, TOL)
+            .expect("answered");
+        assert!(nothing.branches.is_empty() && nothing.uncertain.is_empty());
+        // A touch along a curve through the points: the top z = 1 touches the patch along its rim v = 1, and the
+        // touch through the two corners of that rim is the line of the least gap through them, one branch, as the
+        // whole search gives it.
+        let top = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z)));
+        let about_rim = SearchRegion {
+            uv_b: Box2::new(Vec2::new(0.0, 0.9), Vec2::new(1.0, 1.0)),
+            space: Box3::new(Vec3::new(-0.1, 0.3, 0.9), Vec3::new(1.1, 0.8, 1.1)),
+            ..region
+        };
+        let corners = Hints {
+            through: vec![Vec3::new(0.0, 0.5, 1.0), Vec3::new(1.0, 0.5, 1.0)],
+            ..hints
+        };
+        let (touch, traced) = costed(|| {
+            top.intersect_through(&patch, &about_rim, &corners, TOL)
+                .expect("the touch through the corners")
+        });
+        assert!(touch.uncertain.is_empty(), "{:?}", touch.uncertain);
+        assert_eq!(traced.subdivision_pairs, 0, "nothing of the region is searched");
+        let between: Vec<_> = touch
+            .branches
+            .iter()
+            .filter(
+                |b| matches!(b.ends, BranchEnds::Open(s, e) if touch.points[s].hint.is_some() && touch.points[e].hint.is_some()),
+            )
+            .collect();
+        assert_eq!(
+            between.len(),
+            1,
+            "one branch between the corners: {:?}",
+            touch.branches.len()
+        );
+        assert_eq!(between[0].contact, Contact::Tangential);
+        let middle = between[0].curve.eval((between[0].t0 + between[0].t1) / 2.0);
+        assert!(middle.dist(Vec3::new(0.5, 0.6, 1.0)) < TOL, "{middle:?}");
+    }
+
+    #[test]
+    fn there_is_no_ball_about_a_touch_along_a_curve_whose_second_order_is_singular_but_for_rounding() {
+        // A patch, quadratic both ways, that ends touching the plane z = 1 along its rim v = 1:
+        // (u, v² R(u), 1 − (1 − v)² R(u)) with the width R(u) = 0.5 + 0.4 u (1 − u). At every point of the rim the
+        // gradient of the gap vanishes and Q is singular along the rim, with an eigenvalue there that the evaluation
+        // gives at some points as zero and at others as a last bit: −Q⁻¹ · g₀ has no value. No ball at any of them,
+        // as for the eigenvalue zero itself (the torus on a plane), and the search goes on without one.
+        let patch = round_patch();
         let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z)));
         let region = SearchRegion {
             uv_a: Box2::new(Vec2::new(-1.5, -1.5), Vec2::new(1.5, 1.5)),

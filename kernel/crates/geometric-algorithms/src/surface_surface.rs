@@ -47,11 +47,20 @@ use crate::surface_relation::{related, released};
 use crate::surface_special::special;
 use crate::surface_straight::{line_range, parallel};
 use crate::surface_sweep::common_motion;
-use crate::surface_traced::traced;
+use crate::surface_traced::{traced, traced_through};
 use crate::{
     BranchEnds, CoincidentRegion, Contact, Hints, IntersectionBranch, IntersectionError, IntersectionPoint,
     Orientation, PointKind, SearchRegion, SurfaceIntersection, UncertainRegion,
 };
+
+/// What an intersection of two surfaces is asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Scope {
+    /// All the region holds ([`crate::GeometricAlgorithmsSurface::intersect`]).
+    Region,
+    /// What runs through the points of the hints ([`crate::GeometricAlgorithmsSurface::intersect_through`]).
+    Through,
+}
 
 /// See [`crate::GeometricAlgorithmsSurface::intersect`]. Every unordered pair once, the earlier variant first.
 pub(crate) fn intersect(
@@ -60,6 +69,29 @@ pub(crate) fn intersect(
     region: &SearchRegion,
     hints: &Hints,
     tol: f64,
+) -> Result<SurfaceIntersection, IntersectionError> {
+    intersect_as(a, b, region, hints, tol, Scope::Region)
+}
+
+/// See [`crate::GeometricAlgorithmsSurface::intersect_through`].
+pub(crate) fn intersect_through(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    hints: &Hints,
+    tol: f64,
+) -> Result<SurfaceIntersection, IntersectionError> {
+    intersect_as(a, b, region, hints, tol, Scope::Through)
+}
+
+/// The intersection of a and b within `region` as `scope` asks for it, after the preconditions both share.
+fn intersect_as(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    hints: &Hints,
+    tol: f64,
+    scope: Scope,
 ) -> Result<SurfaceIntersection, IntersectionError> {
     assert!(
         compare_exact(tol, 0.0, "a tolerance as given, checked as the precondition") == Ordering::Greater,
@@ -73,17 +105,20 @@ pub(crate) fn intersect(
     pm_trace::Trace::span(
         pm_trace::Span::SurfaceIntersection(a.variant_name(), b.variant_name()),
         pm_trace::Module::GeometricAlgorithms,
-        || intersect_within(a, b, region, hints, tol),
+        || intersect_within(a, b, region, hints, tol, scope),
     )
 }
 
-/// [`intersect`] after its preconditions, inside the span of the call.
+/// [`intersect_as`] after its preconditions, inside the span of the call. What the surfaces know of each other and
+/// the closed forms give all the region holds at no cost of a search, whatever `scope` asks; only the search of a
+/// traced pair is spared where it asks for what runs through the points of the hints.
 fn intersect_within(
     a: &Surface,
     b: &Surface,
     region: &SearchRegion,
     hints: &Hints,
     tol: f64,
+    scope: Scope,
 ) -> Result<SurfaceIntersection, IntersectionError> {
     // What the surfaces know of each other: all the region holds where a rule proves it, otherwise known branches for
     // the closed forms and the search.
@@ -132,6 +167,10 @@ fn intersect_within(
                     Vec::new(),
                 )
             });
+            let search = match scope {
+                Scope::Region => traced,
+                Scope::Through => traced_through,
+            };
             if related.blend_first() {
                 // The search samples the strips about the known branches on its first surface and projects onto
                 // the second: onto a blend, by the plane of the cross section through the point, far cheaper than onto
@@ -140,11 +179,11 @@ fn intersect_within(
                     known: hints_used.known.iter().map(IntersectionBranch::swapped).collect(),
                     ..hints_used.clone()
                 };
-                traced(b, a, &region.swapped(), &swapped, tol)
+                search(b, a, &region.swapped(), &swapped, tol)
                     .inspect_err(step_failed)?
                     .swapped()
             } else {
-                traced(a, b, region, hints_used, tol).inspect_err(step_failed)?
+                search(a, b, region, hints_used, tol).inspect_err(step_failed)?
             }
         }
         Err(Unclosed::Failed(e)) => {

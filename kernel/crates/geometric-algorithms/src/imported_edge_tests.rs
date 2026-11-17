@@ -31,7 +31,7 @@ use std::sync::Arc;
 use pm_geometry::{CurveEval, Cylinder, Frame, KnotVector, NurbsSurface, PCurveEval, Surface, SurfaceEval, Torus};
 use pm_numerics::{Box2, Box3, Vec2, Vec3};
 
-use crate::{GeometricAlgorithmsSurface, Hints, SearchRegion};
+use crate::{GeometricAlgorithmsSurface, Hints, SearchRegion, SurfaceIntersection};
 
 /// A pair as an import asks it: both surfaces, the region, the points through and the tolerance.
 type Pair = (Surface, Surface, SearchRegion, Hints, f64);
@@ -665,11 +665,16 @@ fn asked((a, b, region, hints, tol): Pair, name: &str) {
         // A failure the caller meets by keeping the curve it has.
         return;
     };
+    sound(&x, (&a, &b), &hints, tol, name);
+}
+
+/// What must hold of any answer `x` to a pair, see [`asked`].
+fn sound(x: &SurfaceIntersection, (a, b): (&Surface, &Surface), hints: &Hints, tol: f64, name: &str) {
     for branch in &x.branches {
         for k in 0..SAMPLES {
             let t = branch.t0 + (branch.t1 - branch.t0) * (k as f64 / (SAMPLES - 1) as f64);
             let p = branch.curve.eval(t);
-            let off = [(&a, &branch.pcurve_a), (&b, &branch.pcurve_b)].map(|(s, pcurve)| {
+            let off = [(a, &branch.pcurve_a), (b, &branch.pcurve_b)].map(|(s, pcurve)| {
                 let uv = pcurve.eval(t);
                 s.eval(uv.x, uv.y).dist(p)
             });
@@ -685,6 +690,36 @@ fn asked((a, b, region, hints, tol): Pair, name: &str) {
             let off = point.position.dist(hints.through[hint]);
             assert!(off <= tol, "{name}: the point of hint {hint} lies {off} off it");
         }
+    }
+}
+
+/// What the import asks of these pairs: what runs through the two vertices of the edge
+/// ([`GeometricAlgorithmsSurface::intersect_through`]). No piece of the region is searched, what comes back lies on
+/// both surfaces, and no branch runs from one vertex to the other: the edge keeps the curve of its file, as after
+/// the search of the whole region, which took a second and more per pair to say so.
+#[test]
+fn what_runs_through_the_vertices_of_the_side_of_a_fitted_round_is_answered_without_a_search_of_the_region() {
+    use crate::BranchEnds;
+    use crate::lying_tests::costed;
+    for (name, pair) in PAIRS {
+        let (a, b, region, hints, tol) = within_the_knots(pair());
+        let (answer, cost) = costed(|| a.intersect_through(&b, &region, &hints, tol));
+        assert_eq!(cost.subdivision_pairs, 0, "{name}: nothing of the region is searched");
+        let x = match answer {
+            Ok(x) => x,
+            Err(e) => {
+                // A failure the caller meets by keeping the curve it has.
+                println!("{name}: {:.1} ms, {e:?}", cost.ms);
+                continue;
+            }
+        };
+        sound(&x, (&a, &b), &hints, tol, name);
+        let hint = |p: usize| x.points[p].hint;
+        let joined = x
+            .branches
+            .iter()
+            .any(|branch| matches!(branch.ends, BranchEnds::Open(s, e) if hint(s).is_some() && hint(e).is_some() && hint(s) != hint(e)));
+        assert!(!joined, "{name}: no branch from one vertex to the other");
     }
 }
 
