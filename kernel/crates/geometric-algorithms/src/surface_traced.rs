@@ -10256,6 +10256,116 @@ mod tests {
         assert_eq!(at_hints, vec![Some(0), Some(1)], "{:?}", through.points);
     }
 
+    /// Two lofts from one circle of radius 3 to two circles of radius 1 a hundred below it and 5 apart (the numbers of
+    /// library part 00184895, whose second loft could not be united with its first), with the common circle as the
+    /// branch the caller knows: two tubes that lie within a few millimetres of each other over their whole length.
+    fn lofts_from_one_circle() -> (Surface, Surface, SearchRegion, Hints) {
+        use pm_geometry::{Circle, LoftBlend, LoftSection, LoftSurface, SectionMap};
+        let circle = |c: Vec3, r: f64| Curve::Circle(Circle::new(frame(c, Vec3::Z), r));
+        let top = circle(Vec3::new(-40.0, 0.0, 100.0), 3.0);
+        let loft = |c: Vec3, (t_start, t_end): (f64, f64), length: f64| {
+            let sections = vec![
+                LoftSection::new(
+                    top.clone(),
+                    SectionMap::Affine {
+                        t_start: TAU,
+                        t_end: 0.0,
+                    },
+                ),
+                LoftSection::new(circle(c, 1.0), SectionMap::Affine { t_start, t_end }),
+            ];
+            Surface::Loft(Arc::new(LoftSurface::new(sections, LoftBlend::new(&[0.0, length]))))
+        };
+        let (length_a, length_b) = (105.1655038655226, 103.72820028370725);
+        let a = loft(
+            Vec3::new(-72.45583495888444, 2.5302135109312918, 0.0),
+            (6.211943677275375, -0.07124162990421112),
+            length_a,
+        );
+        let b = loft(
+            Vec3::new(-67.45888082378897, 2.355716027418789, 0.0),
+            (6.20599810400334, -0.07718720317624594),
+            length_b,
+        );
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.01133845755317886, 0.0), Vec2::new(1.0, length_a)),
+            uv_b: Box2::new(Vec2::new(-0.012284724928938173, 0.0), Vec2::new(1.0, length_b)),
+            space: Box3::new(
+                Vec3::new(-71.45890082378898, -3.00002, -2e-5),
+                Vec3::new(-36.99998, 6.355736027418789, 100.00002),
+            ),
+        };
+        // The circle runs against u of both lofts, once around over its period.
+        let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 0.0), Vec2::new(-1.0 / TAU, 0.0)));
+        let hints = Hints {
+            through: Vec::new(),
+            known: vec![crate::IntersectionBranch {
+                curve: top,
+                pcurve_a: line.clone(),
+                pcurve_b: line,
+                t0: 0.0,
+                t1: TAU,
+                ends: BranchEnds::Closed,
+                contact: Contact::Transversal,
+                deviation: LINEAR_RESOLUTION,
+            }],
+            touching: Vec::new(),
+        };
+        (a, b, region, hints)
+    }
+
+    /// The lofts of [`lofts_from_one_circle`] cross along the common circle at 2.7° at most and touch on it at two
+    /// points, on either side of the plane through the axes of both; from one of those points a second branch runs
+    /// down to where the tubes part, two thirds of the way down, and up again to the other.
+    #[test]
+    #[ignore = "the general way lays out 17,879 pairs, above its limit, and leaves six regions undecided: the pieces of                 two surfaces that lie this close over their whole range part only once they are as small as the gap                 between them, and along the 140 of a crossing at 20° and less every leaf is half a millimetre long"]
+    fn two_lofts_from_one_circle_cross_along_it_and_in_a_branch_between_the_points_where_they_touch_on_it() {
+        let (a, b, region, hints) = lofts_from_one_circle();
+        let x = a
+            .intersect(&b, &region, &hints, 2.0 * TOL)
+            .expect("two branches and two junctions");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        on_both(&a, &b, &x);
+        let junctions: Vec<Vec3> = x
+            .points
+            .iter()
+            .filter(|p| p.kind == PointKind::Junction)
+            .map(|p| p.position)
+            .collect();
+        assert_eq!(
+            (x.branches.len(), x.points.len(), junctions.len()),
+            (2, 2, 2),
+            "{:?}",
+            x.points
+        );
+        // The junctions lie on the circle, one on either side, as near to it as the zone of a crossing this flat
+        // places them.
+        let top = &hints.known[0].curve;
+        for p in &junctions {
+            assert!(project(top, *p, 0.0, TAU).1 < 1e-4, "a junction off the circle: {p:?}");
+        }
+        assert!(junctions[0].y * junctions[1].y < 0.0, "{junctions:?}");
+        // The circle as known, and the second branch from junction to junction through the lowest point it reaches.
+        assert!(x.branches.iter().any(|br| br.ends == BranchEnds::Closed));
+        let second = x
+            .branches
+            .iter()
+            .find(|br| matches!(br.ends, BranchEnds::Open(_, _)))
+            .expect("an open branch");
+        let lowest = (0..=64)
+            .map(|k| {
+                second
+                    .curve
+                    .eval(second.t0 + (second.t1 - second.t0) * f64::from(k) / 64.0)
+                    .z
+            })
+            .fold(f64::INFINITY, f64::min);
+        assert!(
+            (lowest - 33.4).abs() < 0.5,
+            "the second branch reaches down to {lowest}"
+        );
+    }
+
     #[test]
     fn what_runs_through_a_point_is_the_branch_of_the_whole_search_through_it_and_nothing_else() {
         use crate::lying_tests::costed;
