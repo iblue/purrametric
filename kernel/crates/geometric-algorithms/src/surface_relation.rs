@@ -34,7 +34,9 @@
 //!   joint whose points lie within its reach of the circle (its length times the bound of the derivative along u).
 //!   Two points within the tolerance of each other then both lie within the tolerance of the plane, so in the slivers,
 //!   within their reaches of the circle: the touch along it ([`on_its_side`]). The reaches are together at most
-//!   [`MAX_LOCAL_TOL`], what the model carries as the tolerance of an edge.
+//!   [`MAX_LOCAL_TOL`], what the model carries as the tolerance of an edge. A region that runs on past the plane far
+//!   from the joint (a rim rounded over more than a half turn) is asked over its stretch next to the joint alone
+//!   ([`near_its_side`]), and what lies beyond is parted from the whole other region by boxes ([`apart_beyond`]).
 //!
 //! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
 //! projections of the strips about the known branches ([`Related::blend_first`]).
@@ -101,6 +103,18 @@ const MAX_RIM_PIECES: usize = 1024;
 /// How many times a piece of a region is halved towards the joint by [`on_its_side`] before it gives up: from a region
 /// of a metre to the linear resolution, 2⁴⁰.
 const MAX_SIDE_HALVINGS: usize = 40;
+
+/// How many times [`near_its_side`] halves the stretch of a region next to a joint until that stretch lies on its side
+/// of the plane of the joint: 6, down to a sixty-fourth of the region. A round runs on its side of a cross section
+/// until its edge has turned by a quarter, a sixty-fourth of a region of sixteen turns; a region that needs more is
+/// left to the search.
+const MAX_NEAR_HALVINGS: usize = 6;
+
+/// Into how many pieces along its cross sections the part of a region beyond the stretch next to a joint is cut for
+/// the boxes that part it from the other region ([`apart_beyond`]): 8. The box of a round over an eighth of its way
+/// follows it within the sagitta of that eighth; a part that needs finer boxes to clear the other region runs so
+/// close to it that the search has to decide.
+const FAR_PIECES: usize = 8;
 
 /// The branches two surfaces share by their construction within a search region, and whether they are all the region
 /// holds.
@@ -729,9 +743,10 @@ impl<'s> Canal<'s> {
 /// joint, with whether it is all the region holds: where the region of each ends at a cross section and both cross
 /// sections are one circle within the linear resolution ([`GeometricAlgorithmsCurve::parameter_map`]), the arc both
 /// ranges around hold as a tangential branch, its curve that circle with the place of `first` around it as its
-/// parameter. Tangential, because the normal of each is radial in the plane of its cross section. All, where both
-/// regions lie on opposite sides of the plane of the circle beyond their slivers at the joint ([`on_its_side`]).
-/// Empty where no end of either region is such a joint.
+/// parameter. Tangential, because the normal of each is radial in the plane of its cross section. All, where the
+/// stretches of both regions next to the joint lie on opposite sides of the plane of the circle beyond their slivers
+/// ([`near_its_side`]) and what lies beyond such a stretch is parted from the whole other region by boxes
+/// ([`apart_beyond`]). Empty where no end of either region is such a joint.
 ///
 /// # Cost
 /// Per pair of ends, the circles of both and a map of their parameters; for a joint, per region at most
@@ -768,7 +783,7 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
             };
             let inverse = circle.frame().to_world().inverse();
             let side = |canal: Canal<'_>, uv: Box2, at: f64| {
-                on_its_side(
+                near_its_side(
                     canal.surface,
                     uv,
                     (canal.around.other(), at),
@@ -777,13 +792,15 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
                 )
             };
             let sides = side(first, region.uv_a, ua).zip(side(second, region.uv_b, ub));
-            let alone = sides.is_some_and(|((sa, ra), (sb, rb))| {
+            let alone = sides.is_some_and(|((sa, ra, far_a), (sb, rb, far_b))| {
                 sa != sb
                     && compare_exact(
                         ra + rb,
                         MAX_LOCAL_TOL,
                         "the reaches of the slivers against the bound of the tolerance of an edge: at it it is kept",
                     ) != Ordering::Greater
+                    && apart_beyond(first, far_a, (second.surface, region.uv_b), tol)
+                    && apart_beyond(second, far_b, (first.surface, region.uv_a), tol)
             });
             return Some((branch, alone));
         }
@@ -811,6 +828,67 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(
         "the ends of two ranges, the earlier of which bounds both",
     );
     (compare_exact(t0, t1, "the ends of the common arc") == Ordering::Less).then_some((t0, t1))
+}
+
+/// The stretch of the region `uv` of `surface` next to its end at the cross section `joint` of the parameter `along`
+/// that lies on one side of the plane of the joint ([`on_its_side`], with its side and the reach of its sliver), and
+/// the part of the region beyond that stretch, empty where the whole region lies on its side. The whole region first,
+/// then its half next to the joint, and so on [`MAX_NEAR_HALVINGS`] times. None where no such stretch does.
+///
+/// Why a stretch suffices: a round runs on beyond the plane of a cross section where its edge has turned by more than
+/// a quarter (the round of a rim over more than a half turn, of a loft whose side bends back), far from the joint.
+/// What lies there meets the other region or not whatever the plane says; the boxes of [`apart_beyond`] decide it.
+///
+/// # Cost
+/// At most [`MAX_NEAR_HALVINGS`] + 1 times that of [`on_its_side`].
+fn near_its_side(
+    surface: &Surface,
+    uv: Box2,
+    (along, joint): (ParameterAxis, f64),
+    inverse: &Transform,
+    tolerances: (f64, f64),
+) -> Option<(bool, f64, Option<Box2>)> {
+    let axis = along.index();
+    let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
+    let at_min = compare_exact(joint, lo, "an end of a range as given, the start or not") == Ordering::Equal;
+    let over = |(from, to): (f64, f64)| Box2::new(uv.min.with_component(axis, from), uv.max.with_component(axis, to));
+    let mut length = hi - lo;
+    for halvings in 0..=MAX_NEAR_HALVINGS {
+        // The stretch next to the joint, and what lies beyond it.
+        let (near, far) = if at_min {
+            ((lo, lo + length), (lo + length, hi))
+        } else {
+            ((hi - length, hi), (lo, hi - length))
+        };
+        if let Some((above, reach)) = on_its_side(surface, over(near), (along, joint), inverse, tolerances) {
+            return Some((above, reach, (halvings > 0).then(|| over(far))));
+        }
+        length /= 2.0;
+    }
+    None
+}
+
+/// True if the part `far` of the region of the surface of circles `of`, beyond its stretch next to a joint, lies
+/// farther than `tol` from the region `other` of the other surface: the box of each of [`FAR_PIECES`] pieces of it
+/// along its cross sections, grown by `tol`, does not meet the box of that region. True without such a part.
+///
+/// # Cost
+/// [`FAR_PIECES`] + 1 boxes.
+fn apart_beyond(of: Canal<'_>, far: Option<Box2>, (other, other_uv): (&Surface, Box2), tol: f64) -> bool {
+    let Some(far) = far else {
+        return true;
+    };
+    let axis = of.around.other().index();
+    let (lo, hi) = (far.min.component(axis), far.max.component(axis));
+    let other_box = other.bounding_box(other_uv);
+    (0..FAR_PIECES).all(|k| {
+        let at = |i: usize| lo + (hi - lo) * (i as f64 / FAR_PIECES as f64);
+        let piece = Box2::new(
+            far.min.with_component(axis, at(k)),
+            far.max.with_component(axis, at(k + 1)),
+        );
+        !of.surface.bounding_box(piece).expanded(tol).intersects(&other_box)
+    })
 }
 
 /// Whether the region `uv` of the surface of circles `surface`, which ends at the cross section at the place `joint`
@@ -1223,6 +1301,50 @@ mod tests {
         // The same circle as between the two fitted rounds, the general case of the joint.
         let fitted = related(&straight, &rim, &joint_region((0.0, 5.0), (0.0, FRAC_PI_2)), TOL);
         is_the_shared_circle(&fitted.branches[0]);
+    }
+
+    /// The round of the rim of [`joint_pair`] over more than a half turn: from u = π on it lies on the other side of
+    /// the plane y = 0 of the joint again, across the cylinder from it. The whole region does not lie on its side, its
+    /// stretch next to the joint does, and what lies beyond is parted from the straight round by boxes: the circle
+    /// is still all the regions hold, as the search finds it.
+    #[test]
+    fn a_round_that_runs_on_past_the_plane_of_its_joint_far_from_it_touches_along_the_circle_alone() {
+        let (straight, rim) = joint_pair();
+        let region = joint_region((0.0, 5.0), (0.0, 3.5));
+        let plane_of_the_joint = frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y).to_world().inverse();
+        let whole = super::on_its_side(
+            &rim,
+            region.uv_b,
+            (pm_geometry::ParameterAxis::U, 0.0),
+            &plane_of_the_joint,
+            (TOL, LINEAR_RESOLUTION),
+        );
+        assert!(whole.is_none(), "the rim round crosses the plane beyond a half turn");
+        let r = related(&straight, &rim, &region, TOL);
+        assert!(
+            r.complete,
+            "the stretch next to the joint lies on its side, the rest far away"
+        );
+        assert_eq!(r.branches.len(), 1);
+        is_the_shared_circle(&r.branches[0]);
+        same_as_the_search(&straight, &rim, &region, &r.branches);
+        // The boxes part what lies beyond a stretch from the other region only where it is away from it: the rim
+        // round across the cylinder is, its first half radian at the joint is not.
+        let canal = super::Canal::of(&rim).expect("a round");
+        let part = |u: (f64, f64)| Some(Box2::new(Vec2::new(u.0, -1.6), Vec2::new(u.1, 1.6)));
+        assert!(super::apart_beyond(
+            canal,
+            part((2.0, 3.5)),
+            (&straight, region.uv_a),
+            TOL
+        ));
+        assert!(!super::apart_beyond(
+            canal,
+            part((0.0, 0.5)),
+            (&straight, region.uv_a),
+            TOL
+        ));
+        assert!(super::apart_beyond(canal, None, (&straight, region.uv_a), TOL));
     }
 
     /// A cylinder that runs on past the joint ends at no cross section the round shares, and two analytic rounds have
