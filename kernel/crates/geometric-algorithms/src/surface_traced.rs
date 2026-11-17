@@ -11928,6 +11928,47 @@ mod tests {
         );
     }
 
+    /// A patch of 12 by 12 fitted to the cylinder of radius 8 about the line z = −8 along y, as a face read from a
+    /// file lies on the cylinder of another body: on its cylinder the search finds the region at once, the whole
+    /// range one piece decided by the levels of its spans, where the certificate of the derivatives of the distance
+    /// took 7,055 pieces of a quarter of a millimetre and 0.76 s; likewise nothing beside the cylinder 1.5 tolerances
+    /// smaller (10,495 pieces before). Against the cylinder moved by 0.05 across it is the one line it crosses in.
+    #[test]
+    fn a_patch_fitted_to_a_cylinder_over_a_wide_area_is_decided_against_it_as_one_piece() {
+        use crate::lying_tests::costed;
+        let radius = 8.0;
+        let breaks = vec![-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0];
+        let (graph, _) = NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+            Ok(Vec3::new(x, y, sqrt(radius * radius - x * x) - radius))
+        })
+        .expect("a smooth graph");
+        let arc = Surface::Nurbs(Arc::new(graph));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-6.0, -6.0), Vec2::new(6.0, 6.0)),
+            uv_b: Box2::new(Vec2::new(-PI, -10.0), Vec2::new(PI, 10.0)),
+            space: Box3::new(Vec3::new(-10.0, -10.0, -10.0), Vec3::new(10.0, 10.0, 10.0)),
+        };
+        let asked = |r: f64, shift: f64| {
+            let frame = Frame::new(Vec3::new(shift, 0.0, -radius), Vec3::Y, Vec3::Z).expect("not parallel");
+            let cylinder = Surface::Cylinder(Cylinder::new(frame, r));
+            let (x, cost) = costed(|| traced(&arc, &cylinder, &region, &Hints::default(), TOL));
+            let x = x.expect("decided");
+            assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+            (
+                (x.regions.len(), x.branches.len(), x.points.len()),
+                cost.subdivision_pairs,
+            )
+        };
+        assert_eq!(asked(radius, 0.0), ((1, 0, 0), 1), "on its cylinder");
+        assert_eq!(
+            asked(radius - 1.5 * TOL, 0.0),
+            ((0, 0, 0), 1),
+            "beyond the tolerance of the cylinder"
+        );
+        let (found, _) = asked(radius, 0.05);
+        assert_eq!((found.0, found.1), (0, 1), "through the cylinder moved across");
+    }
+
     /// What a piece of a patch is against a plane ([`Search::seek_flat`]), and where a region is sought beside a point
     /// of the band at which the curvatures differ ([`Search::beside_region`]). A patch that is flat for x ≤ 0 and
     /// lifts off as x³ beyond lies on the plane over its flat part, lies at the rim of that region where it has

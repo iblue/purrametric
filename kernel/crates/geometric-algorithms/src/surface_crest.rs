@@ -92,7 +92,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    Implicit, NurbsCurve2, PCurve, ParameterAxis, Pieces, Ribbon, SingularityKind, SplineEnds, Surface, SurfaceEval,
+    Implicit, LEVEL_PATCH_POINTS, NurbsCurve2, PCurve, ParameterAxis, Pieces, Ribbon, SingularityKind, SplineEnds,
+    Surface, SurfaceEval,
 };
 use pm_numerics::{
     Band, BandBounds, BandError, BandPart, Box2, DISPLACEMENT_FACTOR, Jet, Jet3, MIN_FEATURE_FACTOR, Mat3, Range,
@@ -598,18 +599,101 @@ impl<'s> Gap<'s> {
         None
     }
 
-    /// What one certificate over the rectangle `piece` of the parameter plane of P says of the gap against the band
-    /// of the tolerance `tol`: within it over the whole rectangle, beyond it over the whole rectangle (above or
-    /// below), or neither proven, then with the enclosure of the gap. The certificate holds the function between its
-    /// least and its most over the rectangle ([`Proof::least`], [`Proof::most`]), widened by what it misses of the
-    /// gap. With a signed distance only: where the gap is measured at feet, nothing is proven here.
+    /// What is proven of the gap over the rectangle `piece` of the parameter plane of P against the band of the
+    /// tolerance `tol`: within it over the whole rectangle, beyond it over the whole rectangle (above or below), or
+    /// neither, then with an enclosure of the gap. With a signed distance only: where the gap is measured at feet,
+    /// nothing is proven here.
+    ///
+    /// For a NURBS surface P first by the levels of the other surface over its spans
+    /// ([`Gap::banded_by_levels`]), which hold however large the rectangle is; where they decide nothing, and for
+    /// every other surface, by one certificate of the derivatives of the gap ([`Gap::banded_by_derivatives`]). The
+    /// levels are the special case: where both decide, they say the same.
     ///
     /// # Cost
-    /// A ribbon of P over the rectangle and its certificate ([`Gap::enclosure`]).
+    /// That of the two, the second only where the first decides nothing.
     pub(crate) fn banded(&self, piece: Box2, tol: f64) -> Banded {
         if matches!(self.other, Other::Foot(..)) {
             return Banded::Unknown;
         }
+        if let Some(decided) = self.banded_by_levels(piece, tol) {
+            return decided;
+        }
+        self.banded_by_derivatives(piece, tol)
+    }
+
+    /// [`Gap::banded`] where P is a NURBS surface and the gap a signed distance, by the levels of the other surface
+    /// over the spans of P in `piece` ([`Implicit::level_over`]): within the band where over every span each
+    /// coefficient of the level offset by `tol` is negative and each offset by −`tol` positive; beyond it where over
+    /// every span each coefficient of the one is positive, or over every span each of the other negative. Empty where
+    /// the spans say neither, P is no NURBS surface, a span has no level (a degree above that of a quintic, a cone
+    /// about its apex, a torus about its axis), or the gap is measured at feet.
+    ///
+    /// A polynomial lies in the hull of its Bernstein coefficients whatever the size of its piece: a patch fitted to
+    /// a cylinder of radius 8 lies within the band by the levels of its spans as a whole, where the certificate of
+    /// the derivatives ([`Gap::banded_by_derivatives`]), whose remainder grows with the fourth power of the piece,
+    /// holds a quarter of a millimetre (12 by 12: 7,055 pieces and 0.76 s, against one piece and its 258 spans).
+    ///
+    /// # Cost
+    /// Per span in the piece, up to the first that decides otherwise than those before it, its patch and two levels
+    /// over ranges.
+    fn banded_by_levels(&self, piece: Box2, tol: f64) -> Option<Banded> {
+        let (Surface::Nurbs(nurbs), Other::Distance(level)) = (self.surface, self.other) else {
+            return None;
+        };
+        let (us, vs) = nurbs.spans(piece);
+        let mut coefficients = [Range::point(0.0); LEVEL_PATCH_POINTS];
+        let mut decided: Option<Banded> = None;
+        for u in us.windows(2) {
+            for v in vs.windows(2) {
+                let span = Box2::new(Vec2::new(u[0], v[0]), Vec2::new(u[1], v[1]));
+                let patch = nurbs.exact_patch(span)?;
+                // The signs of the level offset by `offset` over the span: all negative, all positive.
+                let mut signs = |offset: f64| {
+                    let n = level.level_over(&patch, offset, &mut coefficients)?;
+                    let all = |keep: fn(&Range) -> bool| coefficients[..n].iter().all(keep);
+                    Some((
+                        all(|c| sign(c.hi()) == Ordering::Less),
+                        all(|c| sign(c.lo()) == Ordering::Greater),
+                    ))
+                };
+                let (below_upper, above_upper) = signs(tol)?;
+                let here = if above_upper {
+                    Banded::Beyond
+                } else {
+                    let (below_lower, above_lower) = signs(-tol)?;
+                    if below_lower {
+                        Banded::Beyond
+                    } else if below_upper && above_lower {
+                        Banded::Within
+                    } else {
+                        return None;
+                    }
+                };
+                // Beyond the band on one side over one span and on the other over another, the surface passes the
+                // band between them, and the spans between say so; the verdicts of all agree.
+                match (&decided, &here) {
+                    (None, _) | (Some(Banded::Within), Banded::Within) | (Some(Banded::Beyond), Banded::Beyond) => {
+                        decided = Some(here);
+                    }
+                    _ => return None,
+                }
+            }
+        }
+        decided
+    }
+
+    /// [`Gap::banded`] by one certificate of the derivatives of a signed distance over the rectangle, for any surface
+    /// P: the certificate holds the function between its least and its most over the rectangle ([`Proof::least`],
+    /// [`Proof::most`]), widened by what it misses of the gap. Its remainder, a bound of the fourth derivatives of the
+    /// gap by intervals, grows with the fourth power of the rectangle and does not see that the gap is flat where the
+    /// surfaces lie on each other: on a cylinder of radius 8 it holds a rectangle of a quarter of a millimetre.
+    ///
+    /// # Preconditions
+    /// The gap is a signed distance.
+    ///
+    /// # Cost
+    /// A ribbon of P over the rectangle and its certificate ([`Gap::enclosure`]).
+    fn banded_by_derivatives(&self, piece: Box2, tol: f64) -> Banded {
         let half = (piece.max - piece.min) * 0.5;
         let Some(ribbon) = Ribbon::of(
             self.surface,
@@ -3808,6 +3892,68 @@ mod tests {
         let other = flat(0.0);
         let at_feet = Gap::new(&other, Other::Foot(&level, square()), 1.0);
         assert!(matches!(at_feet.banded(piece, TOL), Banded::Unknown));
+    }
+
+    /// The band of a patch fitted to a cylinder by the levels of its spans ([`Gap::banded_by_levels`]) against the
+    /// certificate of its derivatives ([`Gap::banded_by_derivatives`]), the general case: over small pieces both say
+    /// the same, and the levels decide a patch of 12 by 12 as a whole, where the certificate holds a quarter of a
+    /// millimetre.
+    #[test]
+    fn the_levels_of_its_spans_decide_the_band_of_a_fitted_patch_as_a_whole_and_as_its_derivatives_do_in_small() {
+        use pm_geometry::Cylinder;
+        let radius = 8.0;
+        let on_top = |x: f64, _: f64| sqrt(radius * radius - x * x) - radius;
+        let arc = graph(on_top, vec![-6.0, -4.0, -2.0, 0.0, 2.0, 4.0, 6.0]);
+        let whole = Box2::new(Vec2::new(-6.0, -6.0), Vec2::new(6.0, 6.0));
+        // The cylinder of the radius `r` about the line through (`shift`, 0, −8) along y.
+        let cylinder = |r: f64, shift: f64| {
+            let frame = Frame::new(Vec3::new(shift, 0.0, -radius), Vec3::Y, Vec3::Z).expect("not parallel");
+            Surface::Cylinder(Cylinder::new(frame, r))
+        };
+        let (on, inside, across) = (
+            cylinder(radius, 0.0),
+            cylinder(radius - 1.5 * TOL, 0.0),
+            cylinder(radius, 0.05),
+        );
+        let verdicts = |other: &Surface, piece: Box2| {
+            let level = other.implicit().expect("a signed distance");
+            let gap = Gap::new(&arc, Other::Distance(level), 1.0);
+            let name = |b: &Banded| match b {
+                Banded::Within => "within",
+                Banded::Beyond => "beyond",
+                Banded::Open(_) => "open",
+                Banded::Unknown => "unknown",
+            };
+            (
+                gap.banded_by_levels(piece, TOL).as_ref().map(name),
+                name(&gap.banded_by_derivatives(piece, TOL)),
+                name(&gap.banded(piece, TOL)),
+            )
+        };
+        // As a whole: the levels decide, the derivatives do not.
+        assert_eq!(verdicts(&on, whole), (Some("within"), "open", "within"));
+        assert_eq!(verdicts(&inside, whole), (Some("beyond"), "open", "beyond"));
+        // Through its cylinder moved by 0.05 across, which the patch passes along x = 0.025: the levels decide
+        // nothing, and the answer is that of the derivatives.
+        assert_eq!(verdicts(&across, whole), (None, "open", "open"));
+        // In small, at places from the top of the cylinder to the rim of the patch: the same from both.
+        for x in [0.05, 1.3, 3.1, 5.8] {
+            for y in [-5.0, 0.4] {
+                let small = Box2::new(Vec2::new(x - 0.05, y - 0.05), Vec2::new(x + 0.05, y + 0.05));
+                for other in [&on, &inside] {
+                    let (levels, derivatives, both) = verdicts(other, small);
+                    assert_eq!(levels, Some(derivatives), "about ({x}, {y})");
+                    assert_eq!(both, derivatives, "about ({x}, {y})");
+                }
+            }
+        }
+        // No NURBS surface, no levels: a plane over the ground.
+        let level = ground(0.0);
+        let level = level.implicit().expect("a signed distance");
+        let flat = ground(0.5 * TOL);
+        let gap = Gap::new(&flat, Other::Distance(level), 1.0);
+        assert!(gap.banded_by_levels(square(), TOL).is_none());
+        assert!(matches!(gap.banded(square(), TOL), Banded::Within));
     }
 
     /// The definition of a region at a point. Flat at the scale of the extent, where the orders are taken at the
