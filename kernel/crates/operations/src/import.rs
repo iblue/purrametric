@@ -507,14 +507,22 @@ fn region_about(curve: &Curve, (t0, t1): (f64, f64), [a, b]: [&Surface; 2], thro
 
 /// The geometry of edge `i` as the intersection of the surfaces of the two faces that run through it, which its curve
 /// over `range` approximates: the branch between its vertices, the intersection split at them, that lies nearest to
-/// the curve, with its curves on both surfaces. Searched near the curve (its box grown by
+/// the curve, with its curves on both surfaces. Traced from the vertices
+/// ([`GeometricAlgorithmsSurface::intersect_through`]) near the curve (its box grown by
 /// [`MAX_CURVE_APPROXIMATION`]) with the vertices' distance from the surfaces as the tolerance. Empty where it cannot
 /// replace the curve: an edge not between two faces, vertices farther than the largest local tolerance from a
 /// surface, no branch between them, or one farther than [`MAX_CURVE_APPROXIMATION`] from the curve.
 ///
+/// Decision: the intersection is traced from the vertices, the region is not searched. Over the 5000 parts of the
+/// library 1420 edges asked; the 1204 that were replaced took 4 s together, the 216 that were not took 133 s, 66 of
+/// them nearly all of it: sides of fitted rounds against the faces they run out on, which weave about each other
+/// by more than the tolerance and have no branch between the vertices. Their search ended at its limits, undecided,
+/// and the edge kept the curve of the file as it does now. From the vertices the same edges are replaced, but for
+/// three (two more, one less), the parts compare as before, and those not replaced take 0.6 s together.
+///
 /// # Cost
-/// The tables of the curve on both surfaces, the intersection in the region (traced where it has no closed form) and
-/// the largest distance of the curve from the branch.
+/// The tables of the curve on both surfaces, the intersection through the vertices (traced from them where it has no
+/// closed form) and the largest distance of the curve from the branch.
 fn intersected(
     spec: &BoundarySpec,
     i: usize,
@@ -552,7 +560,11 @@ fn intersected(
         known: Vec::new(),
         touching: Vec::new(),
     };
-    let x = a.intersect(b, &region, &hints, reach + LINEAR_RESOLUTION).ok()?;
+    // Only what runs through the vertices is asked: the branch between them is all the edge can be, and a search of
+    // the region for other branches is most of the cost where the faces nearly touch along the edge.
+    let x = a
+        .intersect_through(b, &region, &hints, reach + LINEAR_RESOLUTION)
+        .ok()?;
     // Two surfaces without faces yet: every undecided region fails the rebuilt curve, as before the regions existed.
     settle_uncertain(&x, [None, None], reach + LINEAR_RESOLUTION, |_| true).ok()?;
     let hint = |p: usize| x.points[p].hint;
