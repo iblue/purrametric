@@ -260,8 +260,8 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box2, Box3, BoxTree, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR,
     Placement, Range, Roots, SolveError, SymmetricEigen2, Vec2, Vec3, acos, clamp_exact, classify, compare_exact,
     compare_parameters, compare_with_tolerance, consecutive_stops, floored_tolerance, is_regular_within, is_sliver,
-    larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact, sqrt,
-    touch_zone,
+    larger_exact, largest_exact, same_parameter, second_order_reach, sin_cos, smaller_exact, smallest_exact,
+    solve_small, sqrt, touch_zone,
 };
 
 pub(crate) mod implicit;
@@ -4971,8 +4971,8 @@ impl<'s> Search<'s> {
     /// radius at which every sample deviates from Q · y (y the offset from the centre) by at most
     /// [`BALL_MODEL_FRACTION`] · |λ₁| · |y|. The surfaces are evaluated over their whole domains, not the ranges of the
     /// region: the ball concerns their shape about the point, and a point of touch on the rim of a range (the contact
-    /// curve of a blend that bounds its band) has its ball on both sides. None where Q has an eigenvalue zero (a touch
-    /// along a curve, see [`Strip`]), a foot is not found, a normal turns away from that at p by a right angle or more,
+    /// curve of a blend that bounds its band) has its ball on both sides. None where Q has an eigenvalue zero, itself or
+    /// to the solver of the centre ([`solve_small`]; a touch along a curve, see [`Strip`]), a foot is not found, a normal turns away from that at p by a right angle or more,
     /// the centre lies beyond the first circle about p, or the first circle fails already.
     ///
     /// Decision: the centre where the second order vanishes, not p itself. The critical point p of a crossing is known
@@ -5002,9 +5002,10 @@ impl<'s> Search<'s> {
         let heights = self.heights(p);
         let mut at_p = (p.uv_a, p.uv_b);
         let g0 = self.height_gradient(heights, [e1, e2], p.position, &mut at_p)?;
-        // x₀ = −Q⁻¹ · g₀; det Q = λ₁ · λ₂ is not zero, as λ₁ is not and |λ₂| ≥ |λ₁|.
-        let det = q11 * q22 - q12 * q12;
-        let x0 = Vec2::new(-(q22 * g0.x - q12 * g0.y) / det, -(q11 * g0.y - q12 * g0.x) / det);
+        // x₀ = −Q⁻¹ · g₀. An eigenvalue that is zero but for rounding (a touch along a curve whose λ₁ the second
+        // order gives as a last bit) leaves Q singular to the solver: no centre, as for one that is zero itself.
+        let [x, y] = solve_small([[q11, q12], [q12, q22]], [-g0.x, -g0.y])?;
+        let x0 = Vec2::new(x, y);
         let first = larger_exact(
             self.reaches(p).1,
             self.zone_radius(p),
@@ -9718,6 +9719,77 @@ mod tests {
             ..hints
         };
         assert!(search.point_zones(&touching).is_empty());
+    }
+
+    #[test]
+    fn there_is_no_ball_about_a_touch_along_a_curve_whose_second_order_is_singular_but_for_rounding() {
+        // A patch, quadratic both ways, that ends touching the plane z = 1 along its rim v = 1:
+        // (u, v² R(u), 1 − (1 − v)² R(u)) with the width R(u) = 0.5 + 0.4 u (1 − u). At every point of the rim the
+        // gradient of the gap vanishes and Q is singular along the rim, with an eigenvalue there that the evaluation
+        // gives at some points as zero and at others as a last bit: −Q⁻¹ · g₀ has no value. No ball at any of them,
+        // as for the eigenvalue zero itself (the torus on a plane), and the search goes on without one.
+        let widths = [0.5, 0.7, 0.5];
+        let points = widths
+            .iter()
+            .enumerate()
+            .flat_map(|(i, &r)| {
+                let x = i as f64 / 2.0;
+                [Vec3::new(x, 0.0, 1.0 - r), Vec3::new(x, 0.0, 1.0), Vec3::new(x, r, 1.0)]
+            })
+            .collect();
+        let quadratic = std::sync::Arc::new(
+            pm_geometry::KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"),
+        );
+        let patch = pm_geometry::NurbsSurface::new(quadratic.clone(), quadratic, points, Vec::new()).expect("regular");
+        let patch = Surface::Nurbs(std::sync::Arc::new(patch));
+        let plane = Surface::Plane(Plane::new(frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z)));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-1.5, -1.5), Vec2::new(1.5, 1.5)),
+            uv_b: Box2::new(Vec2::new(0.0, 0.9), Vec2::new(1.0, 1.0)),
+            space: Box3::new(Vec3::new(-0.1, 0.3, 0.9), Vec3::new(1.1, 0.8, 1.1)),
+        };
+        let corners = [Vec3::new(0.0, 0.5, 1.0), Vec3::new(1.0, 0.5, 1.0)];
+        let hints = Hints {
+            through: corners.to_vec(),
+            known: Vec::new(),
+            touching: Vec::new(),
+        };
+        let search = Search::new(&plane, &patch, &region, &hints, TOL).expect("the ranges overlap");
+        // Points of the rim at parameters that are no binary fractions, so that the second order carries rounding.
+        const SAMPLES: usize = 31;
+        let mut rounded = 0;
+        for k in 0..=SAMPLES {
+            let uv = Vec2::new(k as f64 / SAMPLES as f64, 1.0);
+            let position = patch.eval(uv.x, uv.y);
+            let on_rim = GuidePoint {
+                position,
+                uv_a: surface_distance::project(&plane, position, region.uv_a).0,
+                uv_b: uv,
+            };
+            let (l1, l2) = search.separation(&on_rim);
+            assert!(l1.abs() < 1e-12 * l2.abs(), "singular along the rim: {l1} against {l2}");
+            rounded += usize::from(l1 != 0.0);
+            assert!(search.verified_ball(&on_rim, 1.0).is_none(), "no ball at u = {}", uv.x);
+        }
+        assert!(rounded > 0, "some eigenvalue is zero only but for rounding");
+        assert!(search.point_zones(&hints).is_empty());
+        // The whole search: the touch along the rim between the two corners, one branch.
+        let x = plane.intersect(&patch, &region, &hints, TOL).expect("decided");
+        assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+        let between: Vec<_> = x
+            .branches
+            .iter()
+            .filter(|b| matches!(b.ends, BranchEnds::Open(s, e) if x.points[s].hint.is_some() && x.points[e].hint.is_some()))
+            .collect();
+        assert_eq!(
+            between.len(),
+            1,
+            "one branch between the corners: {:?}",
+            x.branches.len()
+        );
+        assert_eq!(between[0].contact, Contact::Tangential);
+        let middle = between[0].curve.eval((between[0].t0 + between[0].t1) / 2.0);
+        assert!(middle.dist(Vec3::new(0.5, 0.6, 1.0)) < TOL, "{middle:?}");
     }
 
     #[test]
