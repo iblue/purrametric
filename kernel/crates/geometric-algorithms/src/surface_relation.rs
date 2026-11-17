@@ -10,9 +10,11 @@
 //!   same set of points under another value as far as the definitions tell ([`Surface::coincidence`], `Same`): the
 //!   twin faces of a surface that comes back at another place with another value. On a twin the curve in the
 //!   parameter plane of the other surface is fitted to the contact curve.
-//! - **Two blend surfaces at a joint.** Two rounds whose regions both end at a cross section, where both cross sections
-//!   are one circle within the linear resolution (the pieces of a chain on both sides of a joint), touch along the arc
-//!   of that circle that both regions hold.
+//! - **Two rounds at a joint.** Two rounds whose regions both end at a cross section, where both cross sections are
+//!   one circle within the linear resolution (the pieces of a chain on both sides of a joint), touch along the arc of
+//!   that circle that both regions hold. A round is the fitted blend surface, or the cylinder or the torus that the
+//!   round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two analytic ones have
+//!   their closed form.
 //!
 //! **When the relation is all.** The search ends with the relation where a rule proves that the surfaces meet nowhere
 //! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
@@ -54,8 +56,8 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSupport, BlendSurface, Coincidence, Curve, CurveEval, Implicit, Line2, PCurve, PCurveEval, SupportSide,
-    Surface, SurfaceCurve, SurfaceEval, representative_from,
+    BlendSupport, BlendSurface, Circle, Coincidence, Curve, CurveEval, Implicit, Line2, PCurve, PCurveEval,
+    ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
@@ -212,9 +214,9 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 /// Per support of a blend that is the other surface: the fits of its contact curve over the region
 /// ([`GeometricAlgorithmsBlendSurface::contact_pcurves`]), on a twin a fit of its curve on the other surface, the
 /// crossings of both curves in the parameter planes with the rims of the region ([`pieces_in`]), and on a support
-/// with a signed distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two blends:
-/// four circles of their fits, a map of their parameters per pair, and per region at most [`MAX_SIDE_HALVINGS`] boxes
-/// and bounds of the derivative. Nothing for a pair without a blend.
+/// with a signed distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two rounds, one
+/// of them a blend: four circles of their cross sections, a map of their parameters per pair, and per region at most
+/// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative. Nothing for a pair without a blend.
 pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Related {
     let mut related = Related::default();
     let mut all = true;
@@ -251,8 +253,10 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64)
                 .extend(contact.branches.into_iter().map(|r| oriented(r, blend_is_a)));
         }
     }
-    if let (Surface::Blend(first), Surface::Blend(second)) = (a, b)
-        && let Some((branch, alone)) = joint((a, first), (b, second), region, tol)
+    // A joint of two surfaces of circles, one of them a blend: two analytic ones have their closed form.
+    if (matches!(a, Surface::Blend(_)) || matches!(b, Surface::Blend(_)))
+        && let (Some(first), Some(second)) = (Canal::of(a), Canal::of(b))
+        && let Some((branch, alone)) = joint(first, second, region, tol)
     {
         all &= alone;
         related.branches.push(branch);
@@ -648,43 +652,99 @@ fn contact_strip(
     Some(width)
 }
 
-/// The arc of the circle that the rounds `first` (the surface a) and `second` (the surface b) share at a joint, with
-/// whether it is all the region holds: where the region of each ends at a cross section in u and both cross sections
-/// are one circle within the linear resolution ([`GeometricAlgorithmsCurve::parameter_map`]), the arc both ranges of
-/// v hold as a tangential branch, its curve that circle with the place v of `first` as its parameter. All, where both
+/// A surface swept by a circle, seen by its cross sections: the fitted blend of a round, or the cylinder or the torus
+/// that the round of a straight or a circular edge is. Its cross sections are the parameter lines along `around`,
+/// circles along which its normal is radial in the plane of the circle; they follow each other along the other
+/// parameter.
+#[derive(Clone, Copy)]
+struct Canal<'s> {
+    surface: &'s Surface,
+    /// The parameter that runs around a cross section.
+    around: ParameterAxis,
+}
+
+impl<'s> Canal<'s> {
+    /// The surface as a surface of circles: a round (a blend that is no chamfer) by its cross sections, a cylinder by
+    /// its circles, a torus by the circles of its tube. None for every other surface.
+    fn of(surface: &'s Surface) -> Option<Canal<'s>> {
+        let around = match surface {
+            Surface::Blend(blend) if !blend.is_chord() => ParameterAxis::V,
+            Surface::Cylinder(_) => ParameterAxis::U,
+            Surface::Torus(_) => ParameterAxis::V,
+            _ => return None,
+        };
+        Some(Canal { surface, around })
+    }
+
+    /// The range of `uv` around the cross sections.
+    fn around(&self, uv: Box2) -> (f64, f64) {
+        let axis = self.around.index();
+        (uv.min.component(axis), uv.max.component(axis))
+    }
+
+    /// The ends of `uv` along the cross sections at which the surface has one: both, for a blend those within its
+    /// data.
+    fn ends(&self, uv: Box2) -> Vec<f64> {
+        let axis = self.around.other().index();
+        let ends = [uv.min.component(axis), uv.max.component(axis)];
+        match self.surface {
+            Surface::Blend(blend) => {
+                let (d0, d1) = blend.data_range();
+                ends.into_iter()
+                    .filter(|&u| {
+                        compare_exact(u, d0, "a place against the data, which holds it or not") != Ordering::Less
+                            && compare_exact(u, d1, "a place against the data, which holds it or not")
+                                != Ordering::Greater
+                    })
+                    .collect()
+            }
+            _ => ends.to_vec(),
+        }
+    }
+
+    /// The cross section at the place `at` along them, as a circle whose parameter is the parameter of the surface
+    /// around it: of a blend the circle of its fit there ([`BlendSurface::circle`]), otherwise the parameter line.
+    /// None where it is no circle (a radius within the linear resolution).
+    fn circle(&self, at: f64) -> Option<Circle> {
+        match self.surface {
+            Surface::Blend(blend) => blend.circle(at).to_circle(),
+            other => match other.parameter_line(self.around, at) {
+                Some(Curve::Circle(circle)) => Some(circle),
+                _ => None,
+            },
+        }
+    }
+
+    /// The line of the parameter plane along the cross section at `at`, the parameter around it `origin` + `rate` · t
+    /// at the parameter t of the line.
+    fn line(&self, at: f64, origin: f64, rate: f64) -> PCurve {
+        PCurve::Line2(match self.around {
+            ParameterAxis::U => Line2::new(Vec2::new(origin, at), Vec2::new(rate, 0.0)),
+            ParameterAxis::V => Line2::new(Vec2::new(at, origin), Vec2::new(0.0, rate)),
+        })
+    }
+}
+
+/// The arc of the circle that the surfaces of circles `first` (the surface a) and `second` (the surface b) share at a
+/// joint, with whether it is all the region holds: where the region of each ends at a cross section and both cross
+/// sections are one circle within the linear resolution ([`GeometricAlgorithmsCurve::parameter_map`]), the arc both
+/// ranges around hold as a tangential branch, its curve that circle with the place of `first` around it as its
+/// parameter. Tangential, because the normal of each is radial in the plane of its cross section. All, where both
 /// regions lie on opposite sides of the plane of the circle beyond their slivers at the joint ([`on_its_side`]).
 /// Empty where no end of either region is such a joint.
 ///
 /// # Cost
-/// Per pair of ends, the circles of both fits and a map of their parameters; for a joint, per region at most
+/// Per pair of ends, the circles of both and a map of their parameters; for a joint, per region at most
 /// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative.
-fn joint(
-    (a, first): (&Surface, &BlendSurface),
-    (b, second): (&Surface, &BlendSurface),
-    region: &SearchRegion,
-    tol: f64,
-) -> Option<(Raw, bool)> {
-    if first.is_chord() || second.is_chord() {
-        return None;
-    }
-    let ends = |uv: Box2, blend: &BlendSurface| {
-        let (d0, d1) = blend.data_range();
-        [uv.min.x, uv.max.x].into_iter().filter(move |&u| {
-            compare_exact(u, d0, "a place against the data, which holds it or not") != Ordering::Less
-                && compare_exact(u, d1, "a place against the data, which holds it or not") != Ordering::Greater
-        })
-    };
-    let (va, vb) = (
-        (region.uv_a.min.y, region.uv_a.max.y),
-        (region.uv_b.min.y, region.uv_b.max.y),
-    );
-    for ua in ends(region.uv_a, first) {
-        let Some(circle) = first.circle(ua).to_circle() else {
+fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -> Option<(Raw, bool)> {
+    let (va, vb) = (first.around(region.uv_a), second.around(region.uv_b));
+    for ua in first.ends(region.uv_a) {
+        let Some(circle) = first.circle(ua) else {
             continue;
         };
         let on_first = Curve::Circle(circle);
-        for ub in ends(region.uv_b, second) {
-            let Some(other) = second.circle(ub).to_circle() else {
+        for ub in second.ends(region.uv_b) {
+            let Some(other) = second.circle(ub) else {
                 continue;
             };
             let Some((alpha, beta)) =
@@ -699,21 +759,24 @@ fn joint(
                 deviation: LINEAR_RESOLUTION,
                 ..Raw::exact(
                     on_first.clone(),
-                    PCurve::Line2(Line2::new(Vec2::new(ua, 0.0), Vec2::Y)),
-                    PCurve::Line2(Line2::new(Vec2::new(ub, -beta / alpha), Vec2::new(0.0, 1.0 / alpha))),
+                    first.line(ua, 0.0, 1.0),
+                    second.line(ub, -beta / alpha, 1.0 / alpha),
                     (t0, t1),
                     false,
                     Contact::Tangential,
                 )
             };
             let inverse = circle.frame().to_world().inverse();
-            let sides = on_its_side(a, region.uv_a, ua, &inverse, (tol, LINEAR_RESOLUTION)).zip(on_its_side(
-                b,
-                region.uv_b,
-                ub,
-                &inverse,
-                (tol, LINEAR_RESOLUTION),
-            ));
+            let side = |canal: Canal<'_>, uv: Box2, at: f64| {
+                on_its_side(
+                    canal.surface,
+                    uv,
+                    (canal.around.other(), at),
+                    &inverse,
+                    (tol, LINEAR_RESOLUTION),
+                )
+            };
+            let sides = side(first, region.uv_a, ua).zip(side(second, region.uv_b, ub));
             let alone = sides.is_some_and(|((sa, ra), (sb, rb))| {
                 sa != sb
                     && compare_exact(
@@ -750,18 +813,19 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(
     (compare_exact(t0, t1, "the ends of the common arc") == Ordering::Less).then_some((t0, t1))
 }
 
-/// Whether the region `uv` of the round `surface`, which ends at the cross section u = `joint`, lies on one side of the
-/// plane z = 0 of the frame that `inverse` maps onto the world frame, whether that side is above it (z > 0), and the
-/// reach of its sliver at the joint. Halving the stretch towards the joint, every piece lies on the side of the first,
-/// or on the plane within `slack` (the circle of the other round lies on this one within it); the pieces farther than
-/// `tol` + `slack` from the plane are beyond the slab in which the other round can come within the tolerance, and the
-/// stretch from the first piece that is not (or after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver,
-/// whose points lie within its length times the bound of the derivative along u of the cross section at the joint.
-/// Empty where a piece lies on the other side, or the bound is missing.
+/// Whether the region `uv` of the surface of circles `surface`, which ends at the cross section at the place `joint`
+/// of the parameter `along`, lies on one side of the plane z = 0 of the frame that `inverse` maps onto the world
+/// frame, whether that side is above it (z > 0), and the reach of its sliver at the joint. Halving the stretch towards
+/// the joint, every piece lies on the side of the first, or on the plane within `slack` (the circle of the other
+/// surface lies on this one within it); the pieces farther than `tol` + `slack` from the plane are beyond the slab in
+/// which the other surface can come within the tolerance, and the stretch from the first piece that is not (or after
+/// [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its length times the bound of
+/// the derivative along the cross sections at the joint. Empty where a piece lies on the other side, or the bound
+/// is missing.
 ///
-/// Why this suffices for [`joint`]: two points of the rounds within the tolerance of each other have heights over the
-/// plane that differ by at most it, and with each round on its closed side both lie within `tol` + `slack` of the
-/// plane, so in the slivers: within their reaches of the circle.
+/// Why this suffices for [`joint`]: two points of the surfaces within the tolerance of each other have heights over
+/// the plane that differ by at most it, and with each surface on its closed side both lie within `tol` + `slack` of
+/// the plane, so in the slivers: within their reaches of the circle.
 ///
 /// # Cost
 /// The surface placed in the frame of the plane; per halving a box of it over a piece, and a bound of the derivative
@@ -769,22 +833,28 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(
 fn on_its_side(
     surface: &Surface,
     uv: Box2,
-    joint: f64,
+    (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
     (tol, slack): (f64, f64),
 ) -> Option<(bool, f64)> {
     let local = surface.transformed(inverse);
-    let at_min = compare_exact(joint, uv.min.x, "an end of a range as given, the start or not") == Ordering::Equal;
+    let axis = along.index();
+    let at_min = compare_exact(
+        joint,
+        uv.min.component(axis),
+        "an end of a range as given, the start or not",
+    ) == Ordering::Equal;
     let piece = |near: f64, far: f64| {
-        if at_min {
-            Box2::new(Vec2::new(joint + near, uv.min.y), Vec2::new(joint + far, uv.max.y))
+        let (lo, hi) = if at_min {
+            (joint + near, joint + far)
         } else {
-            Box2::new(Vec2::new(joint - far, uv.min.y), Vec2::new(joint - near, uv.max.y))
-        }
+            (joint - far, joint - near)
+        };
+        Box2::new(uv.min.with_component(axis, lo), uv.max.with_component(axis, hi))
     };
     // The height over the plane on the side of the region, its least over a box: −min z or min z.
     let least = |b: Box3, above: bool| if above { b.min.z } else { -b.max.z };
-    let mut stretch = uv.max.x - uv.min.x;
+    let mut stretch = uv.max.component(axis) - uv.min.component(axis);
     let first = local.bounding_box(piece(stretch / 2.0, stretch));
     let above = compare_exact(
         first.center().z,
@@ -816,7 +886,7 @@ fn on_its_side(
     {
         return None;
     }
-    let speed = local.derivative_bounds(sliver)?.x;
+    let speed = local.derivative_bounds(sliver)?.component(axis);
     Some((above, stretch * speed))
 }
 
@@ -827,7 +897,7 @@ mod tests {
 
     use pm_geometry::{
         BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Frame, Law, Line,
-        NormalSide, PCurve, PCurveEval, Plane, Surface, SurfaceEval,
+        NormalSide, PCurve, PCurveEval, Plane, Surface, SurfaceEval, Torus,
     };
     use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 
@@ -854,6 +924,18 @@ mod tests {
     /// general case: the search keeps them and finds nothing else (no other branch, point `Touching` or undecided
     /// region), and every point of a branch of the relation lies within the tolerance on both surfaces.
     fn same_as_the_search(a: &Surface, b: &Surface, region: &SearchRegion, branches: &[crate::surface_surface::Raw]) {
+        let undecided = searched(a, b, region, branches);
+        assert!(undecided.is_empty(), "the search decides everything: {undecided:?}");
+    }
+
+    /// [`same_as_the_search`] but for the undecided regions of the search, which it returns: the search finds no other
+    /// branch and no point `Touching`.
+    fn searched(
+        a: &Surface,
+        b: &Surface,
+        region: &SearchRegion,
+        branches: &[crate::surface_surface::Raw],
+    ) -> Vec<crate::UncertainRegion> {
         let mut through = Vec::new();
         let known: Vec<IntersectionBranch> = branches
             .iter()
@@ -878,8 +960,8 @@ mod tests {
         };
         let general = traced(a, b, region, &hints, TOL).expect("the search with the known branches");
         assert!(
-            general.uncertain.is_empty() && general.points.iter().all(|p| p.kind != crate::PointKind::Touching),
-            "the search decides everything and finds no isolated touch: {general:?}"
+            general.points.iter().all(|p| p.kind != crate::PointKind::Touching),
+            "the search finds no isolated touch: {general:?}"
         );
         // What the search traces lies on the branches of the relation (the touch along a rim it finds once more).
         for g in &general.branches {
@@ -899,6 +981,7 @@ mod tests {
                 assert!(a.eval(ua.x, ua.y).dist(p) <= TOL && b.eval(ub.x, ub.y).dist(p) <= TOL);
             }
         }
+        general.uncertain
     }
 
     #[test]
@@ -1065,6 +1148,104 @@ mod tests {
         // The straight band reaches a tenth beyond the joint: its end there is another cross section.
         let region = joint_region((-0.1, 5.0), (0.0, FRAC_PI_2));
         let r = related(&straight, &rim, &region, TOL);
+        assert!(r.branches.is_empty() && !r.complete);
+    }
+
+    /// A round as the analytic surface it is, with the range around its cross sections that holds its band.
+    type AnalyticRound = (Surface, (f64, f64));
+
+    /// The straight round of [`joint_pair`] as the cylinder it is, of radius 1 about the line through (4, 0, 2) along
+    /// −y, and the round of the rim as the torus it is, of radii 4 and 1 about (0, 0, 2); with the range around the
+    /// cross sections of each that holds its band, 1.6 to either side of its middle.
+    fn joint_pair_as_cylinder_and_torus() -> (AnalyticRound, AnalyticRound) {
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(Vec3::new(4.0, 0.0, 2.0), -Vec3::Y), 1.0));
+        let torus = Surface::Torus(Torus::new(frame(Vec3::new(0.0, 0.0, 2.0), Vec3::Z), 4.0, 1.0));
+        // The middle of both bands at the joint: halfway between the top and the wall.
+        let middle = Vec3::new(4.0, 0.0, 2.0) + (Vec3::X + Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let around = |s: &Surface, axis: usize| {
+            let at = s
+                .uv_of(middle, Vec2::ZERO)
+                .expect("an analytic surface")
+                .component(axis);
+            (at - 1.6, at + 1.6)
+        };
+        let (u, v) = (around(&cylinder, 0), around(&torus, 1));
+        ((cylinder, u), (torus, v))
+    }
+
+    /// The circle of radius 1 about (4, 0, 2) that the rounds of [`joint_pair`] share.
+    fn is_the_shared_circle(branch: &crate::surface_surface::Raw) {
+        let Curve::Circle(c) = &branch.curve else {
+            panic!("the cross circle")
+        };
+        assert!(c.frame().origin().dist(Vec3::new(4.0, 0.0, 2.0)) < 1e-5 && (c.radius() - 1.0).abs() < 1e-5);
+        assert_eq!(branch.contact, Contact::Tangential);
+        assert!(branch.t1 - branch.t0 > 3.0, "the arc of both bands");
+    }
+
+    /// A round of a straight edge is a cylinder, and one of a circular edge between a plane and a cylinder a torus:
+    /// each touches the fitted round next to it in the chain along the circle they share at the joint, as two fitted
+    /// rounds do, and that circle is all their regions hold. In both orders of the surfaces, and as the search
+    /// finds it with the circle as a known branch.
+    #[test]
+    fn a_round_that_is_a_cylinder_or_a_torus_touches_the_round_next_to_it_along_the_circle_they_share_alone() {
+        let (straight, rim) = joint_pair();
+        let ((cylinder, u), (torus, v)) = joint_pair_as_cylinder_and_torus();
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        // The cylinder over its 5 along −y from the joint against the fitted round of the rim.
+        let on_cylinder = Box2::new(Vec2::new(u.0, 0.0), Vec2::new(u.1, 5.0));
+        let on_rim = Box2::new(Vec2::new(0.0, -1.6), Vec2::new(FRAC_PI_2, 1.6));
+        // The fitted straight round against the torus over its quarter from the joint.
+        let on_straight = Box2::new(Vec2::new(0.0, -1.6), Vec2::new(5.0, 1.6));
+        let on_torus = Box2::new(Vec2::new(0.0, v.0), Vec2::new(FRAC_PI_2, v.1));
+        for (a, b, uv_a, uv_b) in [
+            (&cylinder, &rim, on_cylinder, on_rim),
+            (&rim, &cylinder, on_rim, on_cylinder),
+            (&straight, &torus, on_straight, on_torus),
+            (&torus, &straight, on_torus, on_straight),
+        ] {
+            let region = SearchRegion { uv_a, uv_b, space };
+            let r = related(a, b, &region, TOL);
+            assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
+            assert_eq!(r.branches.len(), 1, "{a} against {b}");
+            is_the_shared_circle(&r.branches[0]);
+            // The search with the circle as a known branch, the general case, finds nothing else. With the cylinder
+            // first it does not decide the sliver of the round at the joint, the reason the relation answers there:
+            // what it leaves undecided lies in the plane of the circle.
+            let undecided = searched(a, b, &region, &r.branches);
+            for u in &undecided {
+                assert!(
+                    matches!(a, Surface::Cylinder(_)) && u.space.min.y.abs() < 1e-3 && u.space.max.y.abs() < 1e-3,
+                    "{a} against {b}: undecided away from the joint, {u:?}"
+                );
+            }
+        }
+        // The same circle as between the two fitted rounds, the general case of the joint.
+        let fitted = related(&straight, &rim, &joint_region((0.0, 5.0), (0.0, FRAC_PI_2)), TOL);
+        is_the_shared_circle(&fitted.branches[0]);
+    }
+
+    /// A cylinder that runs on past the joint ends at no cross section the round shares, and two analytic rounds have
+    /// no relation here: their closed form answers.
+    #[test]
+    fn a_cylinder_past_the_joint_and_two_analytic_rounds_have_no_joint() {
+        let (_, rim) = joint_pair();
+        let ((cylinder, u), (torus, v)) = joint_pair_as_cylinder_and_torus();
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        let on_rim = Box2::new(Vec2::new(0.0, -1.6), Vec2::new(FRAC_PI_2, 1.6));
+        let past = SearchRegion {
+            uv_a: Box2::new(Vec2::new(u.0, -0.1), Vec2::new(u.1, 5.0)),
+            uv_b: on_rim,
+            space,
+        };
+        let r = related(&cylinder, &rim, &past, TOL);
+        assert!(r.branches.is_empty() && !r.complete);
+        let analytic = SearchRegion {
+            uv_a: Box2::new(Vec2::new(u.0, 0.0), Vec2::new(u.1, 5.0)),
+            uv_b: Box2::new(Vec2::new(0.0, v.0), Vec2::new(FRAC_PI_2, v.1)),
+            space,
+        };
+        let r = related(&cylinder, &torus, &analytic, TOL);
         assert!(r.branches.is_empty() && !r.complete);
     }
 

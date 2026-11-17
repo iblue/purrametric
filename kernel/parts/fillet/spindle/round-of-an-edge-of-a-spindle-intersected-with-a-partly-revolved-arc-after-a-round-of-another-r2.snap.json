@@ -126,7 +126,7 @@
       "feature": "Fillet 8",
       "counters": {
         "Classifications": 22,
-        "CurveEvaluations": 14934,
+        "CurveEvaluations": 14938,
         "CurveSurfaceIntersections": 22,
         "Fits": 2,
         "IsolationParts": 635,
@@ -134,7 +134,7 @@
         "MarchingSteps": 64,
         "NewtonSolves": 535,
         "NewtonSteps": 367,
-        "Projections": 1154,
+        "Projections": 1158,
         "QuadratureIntervals": 1934,
         "RootSteps": 479,
         "SubdivisionPairs": 193,
