@@ -2585,9 +2585,24 @@ impl<'s> Crest<'s> {
     /// # Cost
     /// O(nodes): a tridiagonal system per coordinate; a few allocations.
     fn spline(&self) -> Option<PCurve> {
-        let stops: Vec<f64> = self.nodes.iter().map(|n| n.s).collect();
-        let values: Vec<Vec2> = self.nodes.iter().map(|n| self.uv(n.s, n.t)).collect();
-        let rates: Vec<Vec2> = self.nodes.iter().map(|n| self.uv(1.0, n.turn)).collect();
+        self.spline_through(&self.nodes)
+    }
+
+    /// The spline of [`Crest::spline`] through the points `nodes` of the crest, over the range from the first to the
+    /// last of them; empty for fewer than two, or where they lie too close for a spline.
+    ///
+    /// # Preconditions
+    /// The points ascend in their parameter along the crest.
+    ///
+    /// # Cost
+    /// O(points): a tridiagonal system per coordinate; a few allocations.
+    fn spline_through(&self, nodes: &[Node]) -> Option<PCurve> {
+        if nodes.len() < 2 {
+            return None;
+        }
+        let stops: Vec<f64> = nodes.iter().map(|n| n.s).collect();
+        let values: Vec<Vec2> = nodes.iter().map(|n| self.uv(n.s, n.t)).collect();
+        let rates: Vec<Vec2> = nodes.iter().map(|n| self.uv(1.0, n.turn)).collect();
         let (pieces, _) = Pieces::interpolating(&stops, &values, &rates, SplineEnds::Open([None, None])).ok()?;
         let points: Vec<_> = (0..stops.len() - 1).map(|i| pieces.bezier(i)).collect();
         let curve = NurbsCurve2::from_c2_quintics(&stops, &points, None).ok()?;
@@ -2664,6 +2679,148 @@ impl<'s> Crest<'s> {
             .then(|| self.spline())
             .flatten()
             .map(CrestCurve::Spline)
+    }
+
+    /// The curves of the crest along the stretch [s0, s1] of it, piece by piece in the order of the parameter along
+    /// it, each with its range: the one curve of [`Crest::curve_over`] where the stretch has one. Else the crest runs
+    /// along a rim of the range over a part of the stretch and inside the range over the rest: the stretch is cut
+    /// where the crest comes to the rim or leaves it, and a piece along which it is held is that rim, a piece along
+    /// which it is free the spline through the points of that piece alone, from one cut to the next
+    /// ([`Crest::spline_through`]). Empty where a piece has no curve.
+    ///
+    /// A cut lies between two points of the stretch next to each other of which one is held and the other free: the
+    /// place up to which the crest is free, by halving down to the resolution of the parameter. There the free crest
+    /// lies on the rim within what it moves by over that resolution. Of the points of a free piece between its ends,
+    /// those within [`CREST_ACCURACY`] of the zone of the touch of the rim of a cut are left out: the crest does not
+    /// tell them from that rim.
+    ///
+    /// Decision: a spline per free piece, not the spline of the whole crest cut to the piece. The spline through all
+    /// nodes rounds the corner at which the crest meets the rim and passes the rim there
+    /// ([`Crest::spline`]); through the points of a free piece alone, which ends on the rim at the slope the crest
+    /// arrives with, it stays on the side of the rim the crest is on. A loft that begins at the end circle of a
+    /// cylinder touched it along a crest that came to the rim of the loft after a fifth of its stretch and ran on
+    /// along it; the stretch had no curve, and the touch was an undecided region at which a union failed.
+    ///
+    /// # Preconditions
+    /// s0 < s1, both in the range of the crest.
+    ///
+    /// # Cost
+    /// That of [`Crest::curve_over`]; where the stretch has no one curve, per cut about fifty points of the crest and
+    /// per free piece a spline.
+    pub(crate) fn curves_over(&self, s0: f64, s1: f64) -> Vec<(f64, f64, CrestCurve)> {
+        if let Some(curve) = self.curve_over(s0, s1) {
+            return vec![(s0, s1, curve)];
+        }
+        let at = |s: f64| {
+            self.valley(s).map(|v| Node {
+                s,
+                t: v.t,
+                turn: v.turn,
+                across: v.across,
+                gap: v.gap,
+                foot: v.foot,
+                held: v.held,
+            })
+        };
+        let (Some(first), Some(last)) = (at(s0), at(s1)) else {
+            return Vec::new();
+        };
+        let mut inner: Vec<Node> = self
+            .nodes
+            .iter()
+            .chain(&self.between)
+            .filter(|n| {
+                compare_exact(n.s, s0, "a point of a crest against the start of a stretch") == Ordering::Greater
+                    && compare_exact(n.s, s1, "a point of a crest against the end of a stretch") == Ordering::Less
+            })
+            .copied()
+            .collect();
+        inner.sort_by(|a, b| compare_exact(a.s, b.s, "parameters along a crest, in their order"));
+        let mut points = vec![first];
+        points.extend(inner);
+        points.push(last);
+        let limit = |held: Held| match held {
+            Held::Lower => Some(self.limits.0),
+            Held::Upper => Some(self.limits.1),
+            Held::Free => None,
+        };
+        // The pieces: runs of points held alike, each from the cut before it to the cut after it, with the rims its
+        // cuts lie on.
+        let mut pieces: Vec<(Vec<Node>, [Option<f64>; 2])> = Vec::new();
+        let (mut run, mut from) = (vec![points[0]], None);
+        for pair in points.windows(2) {
+            let (before, after) = (pair[0], pair[1]);
+            if before.held == after.held {
+                run.push(after);
+                continue;
+            }
+            // The cut: the crest is held as `before` up to `lo` and as `after` from `hi` on.
+            let (mut lo, mut hi) = (before, after);
+            while !same_parameter(lo.s, hi.s) {
+                let Some(middle) = at(lo.s + (hi.s - lo.s) / 2.0) else {
+                    return Vec::new();
+                };
+                if middle.held == before.held {
+                    lo = middle;
+                } else if middle.held == after.held {
+                    hi = middle;
+                } else {
+                    // From one rim to the other between two points next to each other: no crest of a range.
+                    return Vec::new();
+                }
+            }
+            // One place for both pieces: that of the free side, which is the point of the rim within the resolution.
+            let cut = if before.held == Held::Free { lo.s } else { hi.s };
+            let rim = limit(before.held).or(limit(after.held));
+            run.push(Node { s: cut, ..lo });
+            pieces.push((
+                std::mem::replace(&mut run, vec![Node { s: cut, ..hi }, after]),
+                [from, rim],
+            ));
+            from = rim;
+        }
+        pieces.push((run, [from, None]));
+        let zone = |across: f64| sqrt(2.0 * self.tol / across);
+        let mut curves = Vec::with_capacity(pieces.len());
+        for (piece, cuts) in pieces {
+            let (first, last) = (piece[0], piece[piece.len() - 1]);
+            // Between the ends of a free piece its points, but those the crest does not tell from the rim of a cut:
+            // within its accuracy of that rim they say nothing the cut does not, and a point a rounding beside a cut
+            // leaves a piece of the spline too short to be a curve. A point within the resolution of an end is that
+            // end.
+            let at_cut = |n: &Node| {
+                cuts.iter().flatten().any(|&rim| {
+                    compare_exact(
+                        (n.t - rim).abs(),
+                        CREST_ACCURACY * zone(n.across),
+                        "the distance of a point of a crest from a rim against the accuracy of the crest, within \
+                         which the crest runs along the rim",
+                    ) != Ordering::Greater
+                })
+            };
+            let mut nodes = vec![first];
+            nodes.extend(
+                piece[1..piece.len() - 1]
+                    .iter()
+                    .filter(|n| !(first.held == Held::Free && at_cut(n)))
+                    .filter(|n| !same_parameter(n.s, first.s) && !same_parameter(n.s, last.s))
+                    .copied(),
+            );
+            if same_parameter(first.s, last.s) {
+                // A piece without a length: the crest touches the rim in a point of the stretch.
+                continue;
+            }
+            nodes.push(last);
+            let curve = match limit(first.held) {
+                Some(rim) => CrestCurve::Rim(rim),
+                None => match self.spline_through(&nodes) {
+                    Some(spline) => CrestCurve::Spline(spline),
+                    None => return Vec::new(),
+                },
+            };
+            curves.push((first.s, last.s, curve));
+        }
+        curves
     }
 
     /// The stretches of the range of the crest between the parts `parts` of its band over which the least gap lies
@@ -4409,11 +4566,34 @@ mod tests {
             panic!("one touch along the crest, got {general:?}");
         };
         assert!((g0 + 5.0).abs() < 1e-9 && (g1 - 5.0).abs() < 1e-9, "{general:?}");
-        // The curve of a stretch: the rim where the crest runs along it, the spline where it is free, and none over
-        // a stretch that is partly the one and partly the other.
+        // The curve of a stretch: the rim where the crest runs along it, the spline where it is free, and no one
+        // curve over a stretch that is partly the one and partly the other.
         assert!(matches!(crest.curve_over(border, -0.5), Some(CrestCurve::Rim(at)) if at == 0.0));
         assert!(matches!(crest.curve_over(1.0, 5.0), Some(CrestCurve::Spline(_))));
         assert!(crest.curve_over(border, 5.0).is_none());
+        // Piece by piece: the rim up to where the lowest line enters the half, at y = 0, and that line from there, on
+        // its side of the rim all the way.
+        use pm_geometry::PCurveEval;
+        let pieces = crest.curves_over(border, 5.0);
+        let [(r0, r1, CrestCurve::Rim(at)), (l0, l1, CrestCurve::Spline(line))] = &pieces[..] else {
+            panic!("the rim, then the line: {pieces:?}");
+        };
+        assert!(
+            *at == 0.0 && (r0 - border).abs() < 1e-12 && r1.abs() < 1e-6,
+            "{r0} to {r1}"
+        );
+        assert!((l0 - r1).abs() < 1e-12 && (l1 - 5.0).abs() < 1e-12, "{l0} to {l1}");
+        for k in 0..=50 {
+            let y = l0 + (l1 - l0) * f64::from(k) / 50.0;
+            let uv = line.eval(y);
+            assert!(
+                (uv.x - 0.02 * y).abs() < 1e-7 && (uv.y - y).abs() < 1e-12,
+                "{uv:?} at {y}"
+            );
+            assert!(uv.x >= -1e-9, "beyond the rim at {y}: {}", uv.x);
+        }
+        // A stretch with one curve is that curve.
+        assert!(matches!(&crest.curves_over(1.0, 5.0)[..], [(a, b, CrestCurve::Spline(_))] if *a == 1.0 && *b == 5.0));
     }
 
     /// Two surfaces that touch along a rim of the range, the lowest line of the one now inside the rim, now beyond
@@ -4462,6 +4642,70 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Two surfaces that touch along a line which enters the range across a rim: within the range the touch runs
+    /// along the rim for as long as the gap there stays within the tolerance, and along the line from where it
+    /// enters. The search gives both pieces, the rim from y = −1.58 to 0 and the line x = 0.02 y from there to 5, and
+    /// leaves nothing undecided; over a range that holds the whole line, the one branch along it.
+    #[test]
+    fn a_touch_along_a_line_that_enters_the_range_across_a_rim_is_the_rim_and_then_the_line() {
+        use pm_geometry::CurveEval;
+
+        use crate::{Contact, GeometricAlgorithmsSurface, Hints, SearchRegion};
+        let surface = slanted_trough(0.02);
+        let other = ground(0.0);
+        let space = pm_numerics::Box3::new(Vec3::new(-6.0, -6.0, -1.0), Vec3::new(6.0, 6.0, 1.0));
+        let plane_range = Box2::new(Vec2::new(-6.0, -6.0), Vec2::new(6.0, 6.0));
+        let asked = |range: Box2| {
+            let region = SearchRegion {
+                uv_a: range,
+                uv_b: plane_range,
+                space,
+            };
+            let x = surface
+                .intersect(&other, &region, &Hints::default(), TOL)
+                .expect("answered");
+            assert!(x.uncertain.is_empty(), "{:?}", x.uncertain);
+            assert!(x.branches.iter().all(|b| b.contact == Contact::Tangential));
+            // Per branch its ends, the lower y first.
+            let mut ends: Vec<(Vec3, Vec3)> = x
+                .branches
+                .iter()
+                .map(|b| {
+                    let (from, to) = (b.curve.eval(b.t0), b.curve.eval(b.t1));
+                    if from.y < to.y { (from, to) } else { (to, from) }
+                })
+                .collect();
+            ends.sort_by(|p, q| p.0.y.total_cmp(&q.0.y));
+            for b in &x.branches {
+                for k in 0..=16 {
+                    let p = b.curve.eval(b.t0 + (b.t1 - b.t0) * f64::from(k) / 16.0);
+                    assert!(p.z.abs() <= TOL + b.deviation, "{p:?}");
+                    assert!(range.min.x - 1e-9 <= p.x, "beyond the rim: {p:?}");
+                }
+            }
+            ends
+        };
+        // The general case: the whole line.
+        let whole = asked(square());
+        assert_eq!(whole.len(), 1);
+        assert!(
+            (whole[0].0.y + 5.0).abs() < 1e-6 && (whole[0].1.y - 5.0).abs() < 1e-6,
+            "{whole:?}"
+        );
+        // Over the half: the rim, then the line.
+        let border = -sqrt(50.0 * TOL) / 0.02;
+        let pieces = asked(half());
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        let (rim, line) = (pieces[0], pieces[1]);
+        assert!((rim.0.y - border).abs() < 1e-4 && rim.0.x.abs() < 1e-9, "{rim:?}");
+        assert!(rim.1.y.abs() < 1e-4 && rim.1.x.abs() < 1e-9, "{rim:?}");
+        assert!(line.0.dist(rim.1) < TOL, "the line begins where the rim ends: {line:?}");
+        assert!(
+            (line.1.y - 5.0).abs() < 1e-6 && (line.1.x - 0.1).abs() < 1e-6,
+            "{line:?}"
+        );
     }
 
     /// A trough z = x² (1 + 0.18 y) / 50 on the ground: it touches along x = 0, and its curvature across grows with

@@ -3014,42 +3014,60 @@ impl<'s> Search<'s> {
                         }
                         let closed =
                             found.crest.is_closed() && same_parameter(s0, whole.0) && same_parameter(s1, whole.1);
-                        let touched = match found.crest.curve_over(s0, s1) {
-                            // Along a rim of the range: what that rim has in common with the other surface, as for
-                            // every rim.
-                            Some(CrestCurve::Rim(at)) => {
-                                let line = RimLine {
-                                    side: found.side,
-                                    axis: found.crest.across().other(),
-                                    at,
-                                };
-                                self.rim_touch(line, (s0, s1), touches)
-                            }
-                            Some(CrestCurve::Spline(on_surface)) => {
-                                let curve =
-                                    Curve::Surface(Arc::new(SurfaceCurve::new(surface.clone(), on_surface.clone())));
-                                let fit = curve.pcurve_on(other, s0, s1, false).ok();
-                                if let Some((on_other, fitted)) = fit {
-                                    let (pcurve_a, pcurve_b) = match found.side {
-                                        Side::A => (on_surface, on_other),
-                                        Side::B => (on_other, on_surface),
+                        // Piece by piece, where the crest runs along a rim over a part of the stretch only; a piece
+                        // without a curve leaves the whole stretch undecided.
+                        let pieces = found.crest.curves_over(s0, s1);
+                        let (before, one) = (touches.len(), pieces.len() == 1);
+                        let mut touched = !pieces.is_empty();
+                        for (a, b, curve) in pieces {
+                            touched &= match curve {
+                                // Along a rim of the range: what that rim has in common with the other surface, as
+                                // for every rim.
+                                CrestCurve::Rim(at) => {
+                                    let line = RimLine {
+                                        side: found.side,
+                                        axis: found.crest.across().other(),
+                                        at,
                                     };
-                                    touches.push(Raw {
-                                        deviation: larger_exact(
-                                            gap.largest_magnitude(),
-                                            fitted,
-                                            "deviations of a touch, the largest of which bounds all; a tie changes \
-                                             nothing",
-                                        ),
-                                        ..Raw::exact(curve, pcurve_a, pcurve_b, (s0, s1), closed, Contact::Tangential)
-                                    });
-                                    true
-                                } else {
-                                    false
+                                    self.rim_touch(line, (a, b), touches)
                                 }
-                            }
-                            None => false,
-                        };
+                                CrestCurve::Spline(on_surface) => {
+                                    let curve = Curve::Surface(Arc::new(SurfaceCurve::new(
+                                        surface.clone(),
+                                        on_surface.clone(),
+                                    )));
+                                    match curve.pcurve_on(other, a, b, false) {
+                                        Ok((on_other, fitted)) => {
+                                            let (pcurve_a, pcurve_b) = match found.side {
+                                                Side::A => (on_surface, on_other),
+                                                Side::B => (on_other, on_surface),
+                                            };
+                                            touches.push(Raw {
+                                                deviation: larger_exact(
+                                                    gap.largest_magnitude(),
+                                                    fitted,
+                                                    "deviations of a touch, the largest of which bounds all; a tie \
+                                                     changes nothing",
+                                                ),
+                                                ..Raw::exact(
+                                                    curve,
+                                                    pcurve_a,
+                                                    pcurve_b,
+                                                    (a, b),
+                                                    closed && one,
+                                                    Contact::Tangential,
+                                                )
+                                            });
+                                            true
+                                        }
+                                        Err(_) => false,
+                                    }
+                                }
+                            };
+                        }
+                        if !touched {
+                            touches.truncate(before);
+                        }
                         if !touched {
                             let ends = [guide(found.crest.at(s0)), guide(found.crest.at(s1))];
                             self.undecided_over(&ends, UncertainReason::Tracing);
