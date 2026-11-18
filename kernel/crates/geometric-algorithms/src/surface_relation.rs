@@ -16,8 +16,9 @@
 //!   of a tangential branch along both cross sections that the caller knows ([`joint_tolerance`]): whoever built the
 //!   joint measured how far its cross sections lie apart. A round is the fitted blend surface, or the cylinder or the torus that the
 //!   round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two analytic ones have
-//!   their closed form. Two chamfers do the same along the segment they share, the fitted blend of a chamfer or the
-//!   plane or the cone that the chamfer of a straight or a circular edge is, where their normals are parallel there.
+//!   their closed form. Two chamfers share the segment at their joint likewise, the fitted blend of a chamfer or the
+//!   plane or the cone that the chamfer of a straight or a circular edge is: they touch along it where their normals
+//!   are parallel there, and cut across each other along it otherwise, a crease.
 //!
 //! **When the relation is all.** The search ends with the relation where a rule proves that the surfaces meet nowhere
 //! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
@@ -806,8 +807,8 @@ impl<'s> Canal<'s> {
 /// Invariant: `at` are ends of the two regions along their cross sections, the place on the first and on the second
 /// surface; `branch` runs along both cross sections there. Established by [`joints`].
 struct Joint {
-    /// The piece of the cross section that both regions hold, as a tangential branch with the tolerance of the joint
-    /// as its deviation, its curve that of the first surface.
+    /// The piece of the cross section that both regions hold, as a branch with the tolerance of the joint as its
+    /// deviation, its curve that of the first surface.
     branch: Raw,
     /// The places of the cross section on the first and on the second surface.
     at: [f64; 2],
@@ -821,11 +822,19 @@ struct Joint {
 /// region of the first and end of the region of the second whose cross sections are one curve within the tolerance of
 /// the joint ([`joint_tolerance`], the linear resolution unless the caller knows the joint with a larger one;
 /// [`GeometricAlgorithmsCurve::parameter_map`]), the arc of the circle or the piece of the segment that both ranges
-/// hold, as a tangential branch with that tolerance as its deviation, its curve that of `first`. Two circles touch
-/// along it, because the normal of each surface is radial in the plane of its cross section; along a segment the
-/// surfaces touch where their normals are parallel at its middle by the rule for directions, and a segment along which
-/// they cut across is none of the relation. An end of a region lies at one joint: two pieces that close a chain have
-/// two, one at each end of both. Empty where no end of either region is such a joint.
+/// hold, as a branch with that tolerance as its deviation, its curve that of `first`. Two circles touch along it,
+/// because the normal of each surface is radial in the plane of its cross section; along a segment the surfaces touch
+/// where their normals are parallel at its middle by the rule for directions, and cut across each other along it
+/// otherwise. An end of a region lies at one joint: two pieces that close a chain have two, one at each end of both.
+/// Empty where no end of either region is such a joint.
+///
+/// Decision: a segment both regions end at is their joint whether they touch along it or cut across. Two chamfers of
+/// one chain share the chord at their joint, and their normals there differ by what the tangents of their contact
+/// curves do: by 2.2·10⁻⁵ rad at the foot of a loft wall, by 1.4° between the chamfer of a circle and the cone that the
+/// chamfer of the next circle is on a twisted sweep. That is a crease along the chord, not another place where they
+/// meet, and that the regions meet nowhere else is shown by the sides of the plane of the cross section as for a
+/// touch. Before, such a segment was none of the relation, and the search of the wedge beside the crease ran into its
+/// limit of pairs or gave up tracing.
 ///
 /// # Cost
 /// Per pair of ends, the cross sections of both and a map of their parameters.
@@ -878,8 +887,8 @@ fn joints(
                 first.line(ua, 0.0, 1.0 / on_first.scale),
                 second.line(ub, -beta / (alpha * on_second.scale), 1.0 / (alpha * on_second.scale)),
             ];
-            let touches = match (&on_first.curve, &on_second.curve) {
-                (Curve::Circle(_), Curve::Circle(_)) => true,
+            let contact = match (&on_first.curve, &on_second.curve) {
+                (Curve::Circle(_), Curve::Circle(_)) => Contact::Tangential,
                 _ => {
                     let middle = (t0 + t1) / 2.0;
                     let (at_a, at_b) = (pcurves[0].eval(middle), pcurves[1].eval(middle));
@@ -887,23 +896,20 @@ fn joints(
                         first.surface.normal(at_a.x, at_a.y),
                         second.surface.normal(at_b.x, at_b.y),
                     );
-                    na.is_parallel_within(nb, region.space.diagonal(), tol)
+                    if na.is_parallel_within(nb, region.space.diagonal(), tol) {
+                        Contact::Tangential
+                    } else {
+                        Contact::Transversal
+                    }
                 }
             };
-            let Some(plane) = on_first.plane.or(on_second.plane).filter(|_| touches) else {
+            let Some(plane) = on_first.plane.or(on_second.plane) else {
                 continue;
             };
             let [pcurve_a, pcurve_b] = pcurves;
             let branch = Raw {
                 deviation: within,
-                ..Raw::exact(
-                    on_first.curve.clone(),
-                    pcurve_a,
-                    pcurve_b,
-                    (t0, t1),
-                    false,
-                    Contact::Tangential,
-                )
+                ..Raw::exact(on_first.curve.clone(), pcurve_a, pcurve_b, (t0, t1), false, contact)
             };
             found.push(Joint {
                 branch,
@@ -1827,7 +1833,6 @@ mod tests {
     /// than its length (the regions hold a margin beyond the contact curves).
     fn is_the_shared_chord(branch: &crate::surface_surface::Raw) {
         assert!(matches!(branch.curve, Curve::Line(_)), "the chord: {:?}", branch.curve);
-        assert_eq!(branch.contact, Contact::Tangential);
         let (start, end) = (branch.curve.eval(branch.t0), branch.curve.eval(branch.t1));
         assert!(start.dist(end) > std::f64::consts::SQRT_2, "from {start:?} to {end:?}");
         for p in [start, end] {
@@ -1865,6 +1870,7 @@ mod tests {
             let r = related(a, b, &region, &[], TOL);
             assert_eq!(r.branches.len(), 1, "{a} against {b}");
             is_the_shared_chord(&r.branches[0]);
+            assert_eq!(r.branches[0].contact, Contact::Tangential, "{a} against {b}");
             assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
             // The search with the chord as a known branch, the general case, finds nothing else; it does not decide
             // the slivers of the chamfers at the joint, the reason the relation answers there: what it leaves
@@ -1878,9 +1884,62 @@ mod tests {
         }
     }
 
-    /// A plane through the chord of a chamfer that crosses the chamfer there, and a round against a chamfer: no joint.
+    /// The crease of the joint of the test below: a fiftieth of a radian, far above what the rule for directions takes
+    /// for parallel and far below a corner.
+    const CREASE: f64 = 0.02;
+
+    /// Two chamfers whose normals differ along the chord they share: the chamfer of the rim of [`chamfer_joint_pair`]
+    /// against the plane of the straight chamfer turned about the chord by [`CREASE`], as the chamfer of the next edge
+    /// of a chain lies where the tangents of its contact curves differ from those before the joint. They cut across
+    /// each other along the chord, which is all their regions hold as for two that touch there, in both orders and as
+    /// the search finds it with the chord as a known branch. Without the turn the same chord is a touch (the special
+    /// case).
     #[test]
-    fn a_plane_that_cuts_across_a_chamfer_along_its_chord_and_a_round_beside_a_chamfer_have_no_joint() {
+    fn two_chamfers_with_a_crease_along_the_chord_they_share_cut_across_each_other_there_alone() {
+        let (_, rim) = chamfer_joint_pair();
+        let (flat, _) = chamfer_joint_pair_as_plane_and_cone();
+        let along = (Vec3::X - Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let normal = (Vec3::X + Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let turned = normal * pm_numerics::cos(CREASE) + along.cross(normal) * pm_numerics::sin(CREASE);
+        let creased = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(4.5, 0.0, 2.5), turned, along).expect("not parallel"),
+        ));
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        let on_rim = Box2::new(Vec2::new(0.0, -1.2), Vec2::new(FRAC_PI_2, 1.2));
+        let half = 1.2 * std::f64::consts::FRAC_1_SQRT_2;
+        let on_plane = Box2::new(Vec2::new(-half, -5.0), Vec2::new(half, 0.0));
+        for (a, b, uv_a, uv_b) in [(&creased, &rim, on_plane, on_rim), (&rim, &creased, on_rim, on_plane)] {
+            let region = SearchRegion { uv_a, uv_b, space };
+            let r = related(a, b, &region, &[], TOL);
+            assert_eq!(r.branches.len(), 1, "{a} against {b}");
+            is_the_shared_chord(&r.branches[0]);
+            assert_eq!(r.branches[0].contact, Contact::Transversal, "{a} against {b}");
+            assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
+            for u in searched(a, b, &region, &r.branches) {
+                assert!(
+                    u.space.min.y.abs() < 1e-3 && u.space.max.y.abs() < 1e-3,
+                    "{a} against {b}: undecided away from the joint, {u:?}"
+                );
+            }
+        }
+        let region = SearchRegion {
+            uv_a: on_plane,
+            uv_b: on_rim,
+            space,
+        };
+        let touch = related(&flat, &rim, &region, &[], TOL);
+        let crease = related(&creased, &rim, &region, &[], TOL);
+        assert_eq!(touch.branches[0].contact, Contact::Tangential);
+        assert_eq!(
+            (touch.branches[0].t0, touch.branches[0].t1),
+            (crease.branches[0].t0, crease.branches[0].t1)
+        );
+    }
+
+    /// A plane that ends at the chord of a chamfer and crosses the chamfer there meets it along the chord, a crease
+    /// and not a touch; a round against a chamfer has no joint.
+    #[test]
+    fn a_plane_that_ends_at_the_chord_of_a_chamfer_cuts_across_it_there_and_a_round_beside_a_chamfer_has_no_joint() {
         let (_, rim) = chamfer_joint_pair();
         let (straight_round, _) = joint_pair();
         let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
@@ -1896,7 +1955,13 @@ mod tests {
             space,
         };
         let r = related(&across, &rim, &region, &[], TOL);
-        assert!(r.branches.is_empty() && !r.complete, "{:?}", r.branches);
+        assert_eq!(r.branches.len(), 1, "{:?}", r.branches);
+        assert_eq!(r.branches[0].contact, Contact::Transversal);
+        is_the_shared_chord(&r.branches[0]);
+        // The plane lies in the plane of the cross section itself, on neither side of it: the chord is known, and
+        // whether it is all is left to the search, which finds nothing else (the general case).
+        assert!(!r.complete);
+        same_as_the_search(&across, &rim, &region, &r.branches);
         // The round of the straight edge ends at the same place as the chamfer of the rim begins: a circle and a chord.
         let region = SearchRegion {
             uv_a: Box2::new(Vec2::new(0.0, -1.6), Vec2::new(5.0, 1.6)),
