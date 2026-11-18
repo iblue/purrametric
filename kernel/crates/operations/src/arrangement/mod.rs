@@ -223,7 +223,8 @@ impl std::ops::Index<ParticipantId> for Participants {
 /// The range of the surface of a continued face (the rule for every caller): its range in the parameter plane grown
 /// on every side by the parameter length that covers, in space, the farthest corner of `others` (the box of the faces
 /// of the other participants) from the box of the face ([`Surface::grown_range`]): so far that the surface over it
-/// reaches whatever of the other participants it can meet. Nothing is grown for an empty `others`.
+/// reaches whatever of the other participants it can meet. Nothing is grown for an empty `others`. One range per face,
+/// from the other participants as a whole, so that every partner sees the surface over the same range.
 ///
 /// # Cost
 /// Eight distances of a point from a box, and [`Surface::grown_range`].

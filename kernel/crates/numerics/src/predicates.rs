@@ -16,6 +16,8 @@
 //! and multiplied by scaling one by each component of the other. They lie in buffers sized by the most components the
 //! formula can produce: a triangulation evaluates exactly whenever four points lie on a circle up to rounding (every
 //! sampled circle, the corners of every rectangle), so often that allocations and a quadratic sum would dominate it.
+//! The large buffers of the in-circle determinant (about 33 KB) are allocated once per thread and reused, the small
+//! ones lie on the stack.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;

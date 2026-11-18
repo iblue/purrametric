@@ -63,6 +63,9 @@ impl MeshQuality {
 /// the points on the line where the mesh closes in the parameter plane occur twice, once on each side, at the same
 /// place in space; the topology is spared the seam.
 ///
+/// The mesh names its face, edges and vertices by ID in the world it was made for, not by name, so it can be drawn
+/// for a world in the middle of a feature; whoever holds the world resolves the names.
+///
 /// Invariants: `points`, `normals` and `uvs` have one entry per point; `side_normals` three per triangle; every index
 /// is below the number of points. Established by the tessellation.
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +158,9 @@ impl Tessellation {
     /// The tessellation of `new` from this one, which belongs to `old`: only faces whose mesh can have changed are
     /// tessellated, removed faces drop out, every other face shares its mesh with this one. At another quality every
     /// face is tessellated anew. The result is the one of [`Tessellation::new`] for `new`.
+    ///
+    /// A face counts as changed if its own arena entry changed, if a loop, lane, edge or vertex of it changed (also
+    /// only by its name), or if a neighbour asks for other samples at an edge they share.
     ///
     /// # Preconditions
     /// `old` and `new` belong to the same family; this tessellation was made for `old`.

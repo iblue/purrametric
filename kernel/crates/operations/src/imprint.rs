@@ -360,7 +360,9 @@ fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
 
 /// Aligns the loops that run along the edges just inserted into `pieces` (the piece split or joined and the new one,
 /// if any) in place and checks that every loop of these pieces is aligned ([`World::check_aligned`]), so that every
-/// decision of the next step reads windings and tests points against aligned loops.
+/// decision of the next step reads windings and tests points against aligned loops. Called right after each
+/// insertion: one chain cannot be aligned in both loops it enters once the split changes a winding. Only the loops
+/// along the inserted edges change their lanes; a moved loop keeps its own.
 ///
 /// # Cost
 /// O(1) on a surface without periods (a plate with thousands of holes imprinted at once costs nothing here); else
@@ -554,11 +556,15 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// How a curve leaves a vertex in the parameter plane: its unit tangent there, its signed curvature in that direction
 /// (positive bending left), and the tolerance of its edge across it, in the parameter plane. Seen so that the face
 /// lies left of its loops: on a face whose (u, v) are mirrored ([`OrientedFaceRef::is_uv_mirrored`]), mirrored
-/// across the u axis, so that every order counterclockwise from a lane runs into the face as on any other face.
+/// across the u axis, so that every order counterclockwise from a lane runs into the face as on any other face. The
+/// tangent is mirrored, not taken as the tangent with the face on the left ([`OrientedLaneRef::uv_tangent`]), which
+/// on a mirrored face points back along the curve.
 ///
 /// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
-/// counterclockwise of the other.
+/// counterclockwise of the other. Two departures count as tangent when their angle Δθ is within what the tolerance
+/// leaves open at the distance at which their curvatures part them by the tolerance ([`is_tangent_within`],
+/// |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution).
 #[derive(Clone, Copy, Debug)]
 struct Departure {
     /// Where the curve leaves the vertex in the parameter plane: on a face whose two loops run along one edge (the side
@@ -645,10 +651,9 @@ impl Departure {
     /// it is if the lane stays within `across` of its tangent (a straight lane).
     ///
     /// Where a curve touches its neighbour to a higher order than the second, its curvature at the vertex is 0 up to
-    /// rounding, and the side it bends to at the vertex was decided by the sign of that rounding: a hole whose rim
-    /// touches the tangent line of a fillet on the face it is drilled into has its intersection with the fillet leave
-    /// the rim with a contact of the fourth order, and the chain of that intersection was inserted the wrong way round,
-    /// so that the mantle of the hole kept the piece outside the material. Measured at the distance at which the curve
+    /// rounding, and the sign of that rounding tells nothing (a hole whose rim touches the tangent line of a fillet on
+    /// the face it is drilled into has its intersection with the fillet leave the rim with a contact of the fourth
+    /// order). Measured at the distance at which the curve
     /// leaves its tangent by the tolerance, the curvature tells the side the curve lies on where the tolerance can tell
     /// it, and for a curve of nonzero curvature it is that curvature within the change of the curvature over that
     /// distance. The distance is the one the tolerance fixes, unlike a fixed chord, which no length of the model fixes.
@@ -773,7 +778,8 @@ impl Departure {
 /// The lane of `piece` that begins at `v` where a chain leaving `v` as `leaving` (in the parameter plane, the face on
 /// its left) attaches: among the lanes that begin there at the place the chain leaves from, the only one, or the one
 /// between whose beginning lane and the reversed ending lane before it the chain lies, counterclockwise from the
-/// beginning lane, on the side of the face.
+/// beginning lane, on the side of the face. The place is compared first, within the minimum size of the tolerance of
+/// `v` ([`SurfaceEval::is_same_place`]), then the angles.
 fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> LaneId {
     let face = world.face(piece);
     let reach = MIN_FEATURE_FACTOR * world.vertex(v).tolerance();

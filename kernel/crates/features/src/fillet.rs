@@ -43,7 +43,9 @@ pub enum Overflow {
     ByConvexity,
     /// The ball rolls along every overflowed boundary edge, which stays (a cliff edge), whatever its convexity or
     /// earlier G1 status: also along the rim of a hole, from where its contact curve leaves the support to where it
-    /// comes back. A smooth rim of an earlier blend remains a constraint and may become a crease.
+    /// comes back. A smooth rim of an earlier blend remains a constraint and may become a crease. Where no such cliff
+    /// edge can be built the fillet fails with [`pm_operations::BlendError::Overflow`] naming the edge; it never
+    /// notches over it.
     KeepEdge,
     /// [`Overflow::KeepEdge`] as far as it can be built, and the notch or the defaults of the blend where not: what a
     /// program from another system means that asks to keep the edges, whose references hold the notch where the edge
@@ -195,10 +197,7 @@ impl FilletFeature {
     ///      onto an older round of the opposite convexity, that smooth edge kept as well;
     ///    - for [`Overflow::KeepEdgeOrFallback`], whose kept edges are a wish, the blend by convexity, and where the
     ///      sewing of the first blend and of that one found no closed faces, the notch ([`Overflow::KeepSurface`]);
-    ///      [`Overflow::KeepEdge`] does not fall back. Measured on the library, whose programs ask to keep the edges:
-    ///      5 of 10,000 parts build what their references hold only so (the ball cannot roll along an edge of the
-    ///      same convexity there, or the sheet with it cannot be sewn), and keeping the edges costs nothing where it
-    ///      builds;
+    ///      [`Overflow::KeepEdge`] does not fall back;
     ///    - last, where the failure may come from an older round in the way, the blend with that round rebuilt
     ///      around the new one ([`OlderRounds::Rebuild`]).
     ///
@@ -263,6 +262,12 @@ impl FilletFeature {
             // the round of a block past the foot of a round boss on its side, which grows down to the round. The copy
             // of the world costs nothing, its arenas are shared until written. A failure of all of them is reported as
             // that by convexity, the defaults. `KeepEdge` falls back to none of them.
+            //
+            // The face grows only where the sewing of the first try and of the try by convexity found no closed
+            // faces; any other failure ends the tries. An older round is rebuilt around the new one (the option
+            // `older_rounds`) only after all of this failed. Each later try runs only where the failure before says it
+            // can change the outcome (`BlendFailure`): the rim of an older round is kept only where phase B met one,
+            // the rebuild only where an older round is in the way of a chain.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = world.clone();
                 let plain = BlendOptions {

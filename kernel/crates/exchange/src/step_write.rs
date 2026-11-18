@@ -23,6 +23,22 @@
 //!   the range of its layout, the copy of the parameter plane in which its loops bound it together; every lane lies
 //!   inside the patch written; the gap between every written edge and the written surfaces of its faces is measured,
 //!   and the uncertainty the file states covers it. A face that fails is refused, never written wrong.
+//! - **Exact:** planes, cylinders, cones, spheres, tori (an apple or a lemon as `DEGENERATE_TOROIDAL_SURFACE`), lines,
+//!   circles and ellipses as their entities; the kernel's NURBS curves and surfaces as B-splines with their knots,
+//!   control points and weights (periodic ones in the closed, unclamped form), where the edge or the face lies within
+//!   the range of their knots; an extrusion of a NURBS profile as the B-spline surface it is
+//!   ([`ExtrusionSurface::nurbs_between`]). No `SURFACE_OF_LINEAR_EXTRUSION` and no surface of revolution is written.
+//! - **Approximated:** every other surface (blend, sweep, loft, guided loft, the extrusion of a conic or of a curve on
+//!   a surface, a NURBS surface used beyond its knots) by the bicubic fit of the geometric algorithms over the region
+//!   of its face ([`GeometricAlgorithmsSurface::fitted`]), and every other curve (a curve on a surface, a NURBS curve
+//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]), each within
+//!   [`pm_numerics::FIT_ACCURACY`] at its places of measurement and [`FIT_TRUE_ACCURACY`] between them, a tenth of the
+//!   linear resolution and below.
+//! - **Units and accuracy:** millimetres, radians and steradians; the uncertainty of the context is the largest gap the
+//!   file can have between an edge and its faces ([`WrittenStep::uncertainty`]).
+//! - **Header:** the file name and the time stamp of the caller (the kernel has no clock), the schema of AP214
+//!   (`AUTOMOTIVE_DESIGN`). Colours and other presentation, product manufacturing information and tessellated
+//!   geometry are not written.
 //!
 //! Determinism: the instances are numbered in the order of the bodies as given, their shells, faces, loops and lanes,
 //! each edge and vertex at its first use (maps by ID, ordered); reals are written with the shortest digits that read
@@ -1055,7 +1071,8 @@ fn winds_not(nurbs: &NurbsCurve) -> bool {
 
 /// The region over which the surface of a face is fitted: `region`, the range of the face in its layout
 /// ([`OrientedFaceRef::uv_layout`]), cut to the domain of the surface; one whole period from its start in a periodic
-/// direction where the region reaches a period, within the parameter resolution.
+/// direction where the region reaches a period, within the parameter resolution. There is no margin around the
+/// region: the edges of the face lie on the border of the fitted surface.
 pub(crate) fn fit_region(surface: &Surface, region: Box2) -> Box2 {
     let (pu, pv) = surface.periods();
     let widen = |lo: f64, hi: f64, period: Option<f64>| -> (f64, f64) {

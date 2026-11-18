@@ -143,8 +143,8 @@ impl SurfaceEval for Surface {
     }
 
     /// The guided loft shares the work of its four enclosures; every other type takes the four methods through the
-    /// enum ([`each_enclosure`]), as a caller asking for them one by one did, so that the evaluations of its oriented
-    /// box are counted as before.
+    /// enum ([`each_enclosure`]), as a caller asking for them one by one does, so that the evaluations of its oriented
+    /// box are counted alike.
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
         match self {
             Surface::GuidedLoft(s) => {
@@ -223,7 +223,8 @@ impl Surface {
     /// ([`Surface::defined_widths`]) or, on a surface narrower than `reach`, the change that covers `reach` at the
     /// fastest speed of the surface ([`Surface::defined_speeds`]); so unbounded only in a direction without a width
     /// where the step has length zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at
-    /// a pole. Conservative only at the points: the length of a step may be smaller elsewhere.
+    /// a pole. Conservative only at the points: the length of a step may be smaller elsewhere. The width bounds the
+    /// change at a pole and near it alike, so the change is continuous in the speed, with no jump at zero.
     ///
     /// # Preconditions
     /// At least one point; `reach` ≥ 0.
@@ -471,14 +472,13 @@ impl Surface {
     /// the plane, the cylinder, the cone and the sphere, and a surface built on curves as its curves over the region
     /// take Taylor pieces: an extrusion as its profile over the range of u, a guided loft as each of its guides over
     /// the range of the guide that the range of v runs through ([`crate::CurveChain::has_taylor_pieces`]). A loft and
-    /// a sweep take them always: their sections, profile and spine are no curves on surfaces. The four had no bounds of
-    /// their higher derivatives until the proof of the deviation of a curve on them needed them
-    /// ([`crate::PieceOnSurface`]), and the searches take them by their exact surfaces; having bounds does not make a
-    /// surface take patches, and the bounds and the enclosures of every surface are there for the proofs whether it
-    /// takes patches or not. The set states the way of the searches as it is, not a rule: the ring torus has a signed
-    /// distance like the four and takes patches all the same, and which types should take them, and why, is not
-    /// decided here. Why the way is a property apart from the bounds: the decision at
-    /// [`crate::Curve::has_taylor_pieces`].
+    /// a sweep take them always: their sections, profile and spine are no curves on surfaces. The four have bounds of
+    /// their higher derivatives for the proof of the deviation of a curve on them ([`crate::PieceOnSurface`]), and the
+    /// searches take them by their exact surfaces; having bounds does not make a surface take patches, and the bounds
+    /// and the enclosures of every surface are there for the proofs whether it takes patches or not. The set states the
+    /// way of the searches as it is, not a rule: the ring torus has a signed distance like the four and takes patches
+    /// all the same. The way is a property of its own apart from the bounds, as for curves
+    /// ([`crate::Curve::has_taylor_pieces`]).
     ///
     /// # Preconditions
     /// `region` is bounded.
@@ -854,6 +854,10 @@ impl Surface {
     /// in both directions. Newton finds a foot of the nearest kind, not surely the nearest point: a projection seeks it
     /// from several starts.
     ///
+    /// The closed form is the special case of Newton: from a `start` near a foot both agree within `accuracy`; from a
+    /// far one Newton may end at a farther stationary point (on another sheet of a torus, at the far side of a
+    /// cylinder) or fail, where the closed form gives the nearest point.
+    ///
     /// # Parameters
     /// - `p`: the point in space.
     /// - `start`: the (u, v) near which periodic directions are unrolled, and Newton starts; a start far off finds
@@ -980,8 +984,8 @@ impl Surface {
 }
 
 /// The smallest speed along one direction, as a part of the larger speed, by which [`foot`] divides the component of
-/// the gradient of that direction: where a direction degenerates (next to a pole) the target stays above the rounding
-/// of the gradient, 10⁻¹⁶ of its size, down to accuracies of 10⁻¹⁰ mm.
+/// the gradient of that direction, the target being per direction: where a direction degenerates (next to a pole) the
+/// target stays above the rounding of the gradient, 10⁻¹⁶ of its size, down to accuracies of 10⁻¹⁰ mm.
 const FOOT_SPEED_RATIO: f64 = 1e-3;
 
 /// Asserts the preconditions of a foot.

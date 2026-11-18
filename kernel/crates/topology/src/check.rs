@@ -15,6 +15,13 @@ use crate::objects::BodyKind;
 use crate::world::World;
 
 /// A violated invariant of the topology. Every one is a bug of the operation that left it.
+///
+/// The variants carry IDs, not names: an object may lack a name exactly when the check reports that, and the feature
+/// layer translates the IDs into names when it reports the bug. Besides the violations of a valid boundary
+/// representation (an edge without two lanes in opposite directions, a vertex without edges, an open shell of a solid,
+/// a shell against the formula of Euler and Poincaré, an unreachable or unnamed object) there are variants for the
+/// invariants of the stored relations: a relation stored in one direction only, a loop that is not chained, a shell
+/// without faces, a body with a wrong number of shells and an edge between two shells.
 #[derive(Clone, Debug, PartialEq)]
 pub enum CheckError {
     /// An edge has no lane (the check finds edges with more than two only through the arena, which cannot hold

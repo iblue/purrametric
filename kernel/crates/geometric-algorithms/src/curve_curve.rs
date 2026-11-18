@@ -24,11 +24,16 @@
 //! the curves bend apart over the whole run (their curvatures differ along the side they part to), they pass each other
 //! in a shallow cut, however many start values it holds: a touch where they come closest, as the closed forms decide
 //! a circle tangent to a line; where they do not, they lie on each other over the run and leave each other at its ends,
-//! an overlap from border to border (an edge lying on an edge of another face over a part of it). How many start values such a run holds depends on the spans, not on the geometry: an
-//! intersection curve that ends tangentially on a line (the end of the curve of two cylinders on a line of the tangent
-//! plane of one of them) has dense spans there, and its run was an overlap of a few thousandths of a millimetre that
-//! the curve against the surfaces at the line did not confirm. The same rule decides the sections of a curve on a
-//! surface (see [`crate::GeometricAlgorithmsCurve::intersect_surface`]).
+//! an overlap from border to border (an edge lying on an edge of another face over a part of it). How many start
+//! values such a run holds depends on the spans, not on the geometry: an intersection curve that ends tangentially on
+//! a line (the end of the curve of two cylinders on a line of the tangent plane of one of them) has dense spans there.
+//! The same rule decides the sections of a curve on a surface (see
+//! [`crate::GeometricAlgorithmsCurve::intersect_surface`]).
+//!
+//! Ends of the requested ranges and their projections also supply overlap candidates, confirmed by the same distance
+//! checks: a short overlap bounded by an end of each long arc can lie between the start values of both scans. The
+//! start values come from both curves, so that the search does not depend on which curve comes first or how their
+//! sizes compare.
 //!
 //! A line and a curve known to lie in a common plane (curves of the parameter plane, see
 //! [`intersect_pcurve`]) take, in place of the start values of the line, the roots and the extrema of the
@@ -115,7 +120,8 @@ pub(crate) fn intersect_curve(
 /// intersected there as curves in a common plane (a line against a curve without a closed form by the signed
 /// distance, see the module); a pair without a closed form over the hulls of the spans of each curve that come within
 /// the tolerance of the other ([`near_hull`], [`reach_of`]), first the range of `b` against `a`, then that of `a`
-/// against what remains of `b`.
+/// against what remains of `b`. The ranges are cut to what comes near the other curve before the curves are carried
+/// onto the plane; over the cut ranges the general way finds the same within the tolerance.
 ///
 /// # Cost
 /// Per curve without a closed form against the other its spans and the box of each in the parameter plane; then the
@@ -171,7 +177,7 @@ fn reach_of(curve: &PCurve, (t0, t1): (f64, f64), tol: f64) -> impl Fn(Box2) -> 
 /// (`reaches`, see [`reach_of`]), grown by one span at each end where the range goes on; empty where it reaches none.
 /// With a single span the whole range where it reaches its box.
 ///
-/// Why the general way over the hull finds the same within the tolerance as over the whole range: every point of
+/// The general way over the hull finds the same within the tolerance as over the whole range: every point of
 /// `curve` within the tolerance of the other curve lies in a span whose box that curve reaches, so in the hull;
 /// projected onto the hull, a point of the other curve within the tolerance of `curve` finds the same nearest point.
 /// The span added at each end keeps the new ends of the range out of reach: the other curve does not reach its box,
@@ -196,7 +202,9 @@ fn near_hull(curve: &PCurve, (lo, hi): (f64, f64), reaches: impl Fn(Box2) -> boo
     Some((spans[first.saturating_sub(1)], spans[(last + 2).min(count)]))
 }
 
-/// See [`crate::GeometricAlgorithmsCurve::closest_approach`].
+/// See [`crate::GeometricAlgorithmsCurve::closest_approach`]: the smallest of the candidates of the scan of the general
+/// way ([`scan`]) with `within` as its tolerance, in both directions; none if the scan finds none within `within`.
+/// The second scan runs only where the first left windows, as in the general way ([`Pair::general_near`]).
 pub(crate) fn closest_approach(
     a: &Curve,
     (t0, t1): (f64, f64),
@@ -319,7 +327,8 @@ struct Pair<'c> {
 
 /// The range within `reach` of t that the probe of the contact may follow: on a closed or a wound curve less than half
 /// a repeat to each side, otherwise the domain of the curve over [t − reach, t + reach]; the ends where it stops: an
-/// end at half a repeat or at an end of the domain is excluded, an end at the reach is not.
+/// end at half a repeat or at an end of the domain is excluded, an end at the reach is not. The domain is taken only
+/// within the reach, never over the whole parameter line.
 ///
 /// # Preconditions
 /// `reach` is finite and positive; t lies in the domain of the curve.
@@ -435,7 +444,8 @@ impl Pair<'_> {
     /// crossing; also crossing if one side never separates within the model space. Each probe of a is projected onto b
     /// within a window around s (see [`PROBE_WINDOW`]), continued from the foot of the probe before it moved on as the
     /// step grows ([`PROBE_GROWTH`]: to first order the foot moves from s as the probe from t), by
-    /// [`Onto::project_near`]; by the general projection where Newton from there does not converge.
+    /// [`Onto::project_near`]; by the general projection where Newton from there does not converge. The foot is the
+    /// nearest point of b in the window, not only a local one.
     fn classify(&self, t: f64, s: f64) -> Contact {
         self.probe(t, s).contact
     }
@@ -522,7 +532,8 @@ impl Pair<'_> {
     /// distance from `b` along the side both separations of the probe point to, between the first steps of the probe
     /// beyond the tolerance on either side, cut to the range of `a` (on a range of a whole period of a closed `a` the
     /// steps are not cut, and the result is taken into the range). Found by the golden section, [`TOUCH_SECTIONS`]
-    /// times; the parameter of `b` at it by projection.
+    /// times; the parameter of `b` at it by projection. The touch lies where the curves come closest, as the closed
+    /// forms place it, not where a start value happened to meet the curves.
     ///
     /// # Cost
     /// [`TOUCH_SECTIONS`] + 2 projections onto `b` within a window, mostly by Newton from the foot before, and one onto the
@@ -635,10 +646,11 @@ impl Pair<'_> {
     }
 
     /// As [`Pair::overlap`] with the parameters `sa` and `sb` of `b` at the ends known, which the overlap keeps. The
-    /// section on `b` that the checks measure runs from `sa` in its direction (along `b` where the tangents agree at the
-    /// middle of the section, otherwise against it): on a closed `b` to the representative of `sb` it reaches first, a
-    /// whole turn where that is `sa` itself ([`CurveOverlap::second_range`], which reads the overlap so); otherwise
-    /// between `sa` and `sb`.
+    /// section on `b` that the checks measure runs from `sa` in its direction (along `b` where the tangents agree at
+    /// the middle of the section, otherwise against it): on a closed `b` to the representative of `sb` it reaches
+    /// first, a whole turn where that is `sa` itself ([`CurveOverlap::second_range`], which reads the overlap so);
+    /// otherwise between `sa` and `sb`. The end on a closed `b` is the one reached in the direction of the section, not
+    /// the larger of the two projections.
     fn overlap_with(&self, ta: f64, tb: f64, sa: f64, sb: f64) -> Option<CurveOverlap> {
         // The ends as the run or the closed form gives them; their distance in space decides the length.
         let reversed = compare_exact(
@@ -1040,7 +1052,8 @@ impl Pair<'_> {
     /// φ(s) = φ0 ± s of the first (+ if both run the same way), so its range is an interval of angles of the first,
     /// repeated every period. Each piece where it meets the range of the first is an overlap; where its length on the
     /// circle, signed so that the ranges past each other have a negative one, lies within the tolerance, the ranges
-    /// touch in a tangential point, as the general way finds it.
+    /// touch in a tangential point, as the general way finds it. The periods are counted over the range of the second
+    /// circle grown by the angle of the tolerance, the reach of the decision on each of them.
     fn concentric(
         &self,
         c1: &Circle,
@@ -1103,7 +1116,9 @@ impl Pair<'_> {
     /// visit only the spans of one curve that meet the reach of the other, the way `way` chooses. The second scan, of
     /// `b`, visits only what the first left in its windows: against `a` the spans of `a` that hold a window of the
     /// scan of `a` ([`Reach::within`]); where the first is the scan of `b` against the line `a` in a common plane, only
-    /// the spans of `b` that hold one of its windows.
+    /// the spans of `b` that hold one of its windows. That loses nothing: the windows of a scan hold every point of its
+    /// curve within the tolerance of the other, and a point of `b` within the tolerance of `a` has its partner on `a`
+    /// in a window of the scan of `a`.
     fn general_near(
         &self,
         (onto_a, spans_a): (&Onto<'_>, &SpanBoxes<'_>),
@@ -1439,7 +1454,8 @@ impl Pair<'_> {
     /// the accuracy of the distance, [`PROJECTION_TARGET`], at every place, with one sign. Such a run is the band of
     /// curves lying on each other: an overlap, which [`Pair::overlap`] confirms by the largest distance in both
     /// directions. A touch bends apart over its whole run; two curves that pass each other at a flat angle part by
-    /// their slope everywhere, level nowhere, also where their curvatures hardly differ.
+    /// their slope everywhere, level nowhere, also where their curvatures hardly differ. The curvatures are measured at
+    /// the places of the run, not proven over it.
     ///
     /// # Cost
     /// Two projections at the ends and per place a projection and the second derivatives of both curves.
@@ -1554,7 +1570,9 @@ impl Pair<'_> {
     }
 }
 
-/// How the general way chooses the stretches of a group of spans it scans at the start values of the sampled scan.
+/// How the general way chooses the stretches of a group of spans it scans at the start values of the sampled scan. The
+/// sampled scan is the covered one with the whole group as its one window, so the tests compare both through the same
+/// code.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Scan {
     /// Only the windows where the Lipschitz constant of the distance cannot exclude the tolerance ([`windows`]).
@@ -1577,7 +1595,7 @@ enum Scan {
 /// few spans so costs the start values of those, and an end of the range outside every group, farther than the
 /// tolerance from `b`, would only be a candidate that the general way drops.
 ///
-/// Why the windows lose no point and no run of the sampled scan (all start values of the group): D is 1-Lipschitz in
+/// The windows lose no point and no run of the sampled scan (all start values of the group): D is 1-Lipschitz in
 /// a(t), so over a span the bound of the speed of `a` is a Lipschitz constant of D − tol, and a part of a span left
 /// out of the windows has D > tol throughout ([`Lipschitz::cover`]). Every candidate the general way keeps lies within
 /// the tolerance ([`Pair::general_near`] drops the others), so a minimum of D in such a part, which the sampled scan

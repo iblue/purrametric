@@ -37,7 +37,8 @@ use crate::regeneration::Regeneration;
 /// along one support is the offset from the other.
 ///
 /// `flip` swaps the two sides. Left and right are seen along the chain from outside the material: the chain that grows
-/// from the first edge of a set, in the direction of that edge. On a concave edge as on a convex one.
+/// from the first edge of a set, in the direction of that edge. On a concave edge as on a convex one. `flip` holds for
+/// the whole set; chains that want different sides are different sets.
 ///
 /// Invariant: none beyond its fields; [`ChamferMeasure::check`] says whether they are valid, and the feature asks when
 /// it regenerates.
@@ -140,7 +141,8 @@ impl ChamferMeasure {
     /// on the right support at the distance `first` from the edge, on the left at `second`.
     /// [`ChamferMeasure::OffsetAngle`]: the contact on the right support at `width`, and the chord makes the angle α with
     /// the right support, so that in the triangle over the edge the contact on the left lies at
-    /// `width` · sin α / sin(a − α). At a right-angled edge the distances are the offsets.
+    /// `width` · sin α / sin(a − α). At a right-angled edge the distances are the offsets. Two equal lengths are
+    /// lengths along the supports as well; only [`ChamferMeasure::Equal`] gives offsets ([`BlendSection::Chamfer`]).
     ///
     /// # Parameters
     /// - `opening`: the angle between the normals of the supports in radians, in (0, π); not used by an equal measure.
@@ -419,6 +421,9 @@ impl ChamferFeature {
     ///    the first edge of a set comes first in its chain and gives the chain its direction, which the sides of the
     ///    cross section refer to. Faces are named as for a fillet.
     /// 5. **Effect:** no face from all blends together is an error.
+    ///
+    /// A chamfer overflows only by a notch ([`Overflow::KeepSurface`]). Older rounds in the way are left to the
+    /// defaults of the blend, which rebuilds them where it fails on the body as it is.
     ///
     /// Limit: the opening of an edge that the blend adds by propagation is known only after the blend, which reports it
     /// through the names of its faces. A change of the opening along such an edge fails the feature afterwards, and in

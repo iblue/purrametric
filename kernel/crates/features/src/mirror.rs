@@ -130,6 +130,10 @@ impl MirrorFeature {
     /// ([`Name::is_implicit`]) and gets it from the names of the images of those faces at the end of the feature,
     /// like the edges of every new body.
     ///
+    /// Two chosen bodies whose images reach into each other stay two bodies; nothing is united but a body with its own
+    /// image. An image carries no cosmetic thread: a thread is found by the names of the faces of the feature that made
+    /// it ([`crate::ThreadEntry`]), which the faces of an image do not have.
+    ///
     /// # Errors
     /// [`FeatureError::Reference`] for the plane or a body; [`ParameterError::NotPlanarFace`] for a face on a curved
     /// surface; [`ParameterError::TooFewBodies`] without a body; with `merge`, [`ParameterError::NotSolid`] for a

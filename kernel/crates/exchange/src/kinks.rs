@@ -2,6 +2,9 @@
 //! and shows a tangent transition with a jump of curvature as an edge. A face on such a surface becomes one face per
 //! strip between two kinks, with edges along the kinks, and the edges of its bounds get vertices where they cross a
 //! kink. A file may write a chamfer so, a ruled surface linear across and cubic along.
+//!
+//! The division happens on the description of the solids, before the import. The strips keep the parameters of the
+//! surface of the file, so that a point on two strips has the same (u, v) on both.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -43,7 +46,9 @@ pub(crate) struct KinkedSurface {
     kink_edges: Vec<Curve>,
     /// Whether the surface is closed along v.
     closed: bool,
-    /// How far an edge may pass beside each kink and still cross it: the narrower extent of the strips beside it.
+    /// How far an edge may pass beside each kink and still cross it: the narrower extent of the strips beside it. A
+    /// bound, not a tolerance: the bounds of a face in a file may lie beside its surface by more than any tolerance,
+    /// and the bound stays below the distance to the far side of a closed surface.
     reach: Vec<f64>,
 }
 

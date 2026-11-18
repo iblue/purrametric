@@ -61,19 +61,19 @@ impl BlendSurface {
     /// and that distance, exact on the fit (see the module).
     ///
     /// The spans of the fit over the range are taken from the tree of the boxes of their centres, the nearer first,
-    /// while their box lies within the best candidate plus `accuracy` ([`pm_numerics::BoxTree::visit_near`]). A span (cut to the range where the range ends inside it) is searched on the Bernstein coefficients
-    /// of the squared distance over it ([`squared_distance`]): left out where their least lies beyond the best plus
-    /// `accuracy` (and the bound of their distance from those of the datum: of the Bézier points of the centres from
-    /// those of the fit, [`SpanIndex::centre_rounding`], of the formula, [`SQUARED_ROUNDINGS`], and of each halving,
-    /// [`HALVING_ROUNDINGS`]); its ends are candidates; where the
-    /// coefficients of s′ change their sign once from below zero to above, the root of s′ found by Newton, safeguarded
-    /// by bisection ([`Roots::find_in`]), to `accuracy` times the speed of M along the part, is a candidate; where they
-    /// change it more often, the part is halved by de Casteljau and both halves searched alike, until the end nearer to
-    /// the point lies within `accuracy` of the least coefficient or the part is no wider than the parameter resolution,
-    /// where its middle is a candidate. The smallest distance wins, on equal distances the smallest u, so that the
-    /// order of the spans does not matter. A range without width has its one centre. Where the range meets no span (it
-    /// lies beyond the fit, whose evaluation clamps to the cross section at its end), the ends of the range are the
-    /// candidates.
+    /// while their box lies within the best candidate plus `accuracy` ([`pm_numerics::BoxTree::visit_near`]). A span
+    /// (cut to the range where the range ends inside it) is searched on the Bernstein coefficients of the squared
+    /// distance over it ([`squared_distance`]): left out where their least lies beyond the best plus `accuracy` (and
+    /// the bound of their distance from those of the datum: of the Bézier points of the centres from those of the fit,
+    /// [`SpanIndex::centre_rounding`], of the formula, [`SQUARED_ROUNDINGS`], and of each halving,
+    /// [`HALVING_ROUNDINGS`]); its ends are candidates; where the coefficients of s′ change their sign once from below
+    /// zero to above, the root of s′ found by Newton, safeguarded by bisection ([`Roots::find_in`]), to `accuracy`
+    /// times the speed of M along the part, is a candidate; where they change it more often, the part is halved by de
+    /// Casteljau and both halves searched alike, until the end nearer to the point lies within `accuracy` of the least
+    /// coefficient or the part is no wider than the parameter resolution, where its middle is a candidate. The smallest
+    /// distance wins, on equal distances the smallest u, so that the order of the spans does not matter. A range
+    /// without width has its one centre. Where the range meets no span (it lies beyond the fit, whose evaluation clamps
+    /// to the cross section at its end), the ends of the range are the candidates.
     ///
     /// # Preconditions
     /// `us` is finite; `accuracy` > 0.

@@ -94,6 +94,14 @@ impl CurveContinuation {
     /// curves in each parameter plane on each other at the joint and the same 2-jet in space. The one place that
     /// decides it: [`CurveContinuation::joined`] takes it as its precondition, and whoever merges two edges asks it.
     ///
+    /// The same 2-jet means within the linear resolution in the place it makes over the joint: the positions within
+    /// it, and the first and second derivatives so close that their difference moves a point over the shorter of the
+    /// two knot intervals at the joint, h, by at most it (|Δd₁| · h and |Δd₂| · h² / 2). The curves in a parameter
+    /// plane lie on each other at the joint within the parameter resolution there, per coordinate: a curve shifted by a
+    /// period of its surface is not the same continuation, and this method moves neither curve. A caller that knows
+    /// where the curves of an object lie on the surfaces lays `next` there by whole periods before it asks
+    /// ([`CurveContinuation::laid_after`]).
+    ///
     /// # Preconditions
     /// `end` < 2.
     ///

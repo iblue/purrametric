@@ -166,6 +166,12 @@ impl Build<'_> {
     /// With the fit, the largest distance of the contact points it carries from the exact ones
     /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
     ///
+    /// The derivatives by u come in closed form from the second order of the system for the motion of the frame
+    /// ([`Self::accelerations`]), not from differences. The radius of a linear course has a kink at each inner sample,
+    /// where the cross section itself jumps: a range with such a sample does not converge and ends before it. Within a
+    /// piece of the course r″ follows from the speed of the edge alone ([`Self::radius`]), and the samples at the ends
+    /// of [t0, t1] are ends of the chunks.
+    ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
@@ -361,14 +367,11 @@ impl Build<'_> {
     /// window of a search from the exact one ([`pm_geometry::CurveSupport::window`]).
     ///
     /// Addition: a place outside the window. A fit not yet refined can carry a place on a support by a curve far off
-    /// the exact one, beyond where the curve ends: on the round of bug report 2026-11-09-211754 the spline of a span
-    /// over [4.29, 4.64] between the rates 22.5 and 213 of s at its ends carried s = −218.7 at its middle, where the
-    /// exact s was −85.5 and the continuation of the curve ended with a loop at −109.5. The curve has no point there,
-    /// and its evaluation aborted. The support is evaluated within the window of a search from the exact place, which
-    /// reaches a stride (the length of the range of the blend along the curve) beyond it or to where the curve ends; a
-    /// place outside lies farther than that from the exact one along the curve or beyond its end, and its deviation is
-    /// ∞, which no accuracy meets: the span is halved like every span that misses it (the circle of that span deviated
-    /// by 176 as well). A converged fit that carries such a place at a known cross section has the contact error ∞
+    /// the exact one, beyond where the curve ends, where the curve has no point. The support is evaluated within the
+    /// window of a search from the exact place, which reaches a stride (the length of the range of the blend along the
+    /// curve) beyond it or to where the curve ends; a place outside lies farther than that from the exact one along the
+    /// curve or beyond its end, and its deviation is ∞, which no accuracy meets: the span is halved like every span
+    /// that misses it. A converged fit that carries such a place at a known cross section has the contact error ∞
     /// ([`Self::contact_error`]), so that its contact curves are not taken from the places it carries.
     ///
     /// # Cost

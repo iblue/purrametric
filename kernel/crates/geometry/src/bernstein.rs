@@ -76,6 +76,10 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
 /// coefficient, so its direction turns by at most noise / (cos(half) · shortest) to first order, which grows the half
 /// angle. Empty as well if the half angle so grown reaches π/2.
 ///
+/// The half angle is the largest angle among the coefficients whose cosine to the axis lies within
+/// [`COSINE_ROUNDING`] of the least cosine. The noise is a bound of its own beside the angular resolution: a sum of
+/// products of nearly parallel factors loses digits without limit as they turn parallel.
+///
 /// # Parameters
 /// - `coefficients`: the coefficients; a sum of them with non-negative weights is what the cone is to hold.
 /// - `noise`: a bound of the rounding of a coefficient, in the unit of the coefficients.
@@ -227,6 +231,8 @@ pub fn cross_product_cone<const N: usize>(
 /// seminorm is convex, which is all the convex combinations ask. For a polynomial piece the weights do not change,
 /// and the bound is degree / (t1 − t0) · max |ΔPₖ|, the hull of the hodograph.
 ///
+/// The callers take the centroid of the projected points as c, so that the bound does not depend on where the piece
+/// lies.
 /// A piece without width (t1 within the parameter resolution of t0) carries no derivative in its coefficients: ∞.
 /// A piece of degree 0 is constant: 0.
 fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64, radius: f64, lightest: f64) -> f64 {

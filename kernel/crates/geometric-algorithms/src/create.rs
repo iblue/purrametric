@@ -1398,6 +1398,10 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// over the whole domain from its cross sections ([`surface_distance::project_sweep`], which needs no finite range
 /// where the spine is a line); it has no pole.
 ///
+/// Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole plane), not by
+/// those of a search window about `near`: a foot beside a side the surface does not continue stops at that end or
+/// fails there for the fallback.
+///
 /// # Preconditions
 /// None beyond the finite parameters of the curve: every type of surface inverts.
 pub(crate) fn inverse_at(curve: &Curve, surface: &Surface, t: f64, t0: f64, t1: f64, near: Option<Vec2>) -> Vec2 {
@@ -1521,14 +1525,12 @@ fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f
 ///
 /// The nearest point of the surface to the curve at t lies no farther from it than the foot of the last sample lay
 /// from its point, plus the way the curve went between the two: a foot farther away than that is another stationary
-/// point of the distance. Newton runs to one where it starts too far from the foot it is to follow: on the first
-/// section of a loft under a cubic map (a line of 17.8 whose map runs at a third of its mean rate at both ends), the
-/// step of a quarter of the line from its start left the Hessian of the squared distance negative there, the foot
-/// came back beside an end of the domain, 4.8 off the curve, and every sample after it followed that one; the fit
-/// through them did not converge, and an edge lying along that section had no curve on the loft.
+/// point of the distance. Newton runs to one where it starts too far from the foot it is to follow, e.g. where the
+/// step leaves the Hessian of the squared distance negative. The bound needs no tolerance and holds for every curve,
+/// also one beside the surface.
 ///
 /// Asked only on a surface whose feet are sought by Newton ([`follows_feet`]): there the foot costs far more than the
-/// three evaluations of the bound; on a plane, whose inverse costs none, they doubled the evaluations of a round.
+/// three evaluations of the bound.
 fn step_to(
     curve: &Curve,
     surface: &Surface,
@@ -3754,9 +3756,7 @@ mod tests {
         // A circle of radius 0.5 tangent to the side u = 0 at the apex runs from the pole into the triangle; v = y is
         // no polynomial in its parameter, and the cubic through its inverse reaches beyond v = 1 by its error. The
         // curve on the surface is the fit of the surface over the inverse ([`Surface::fit_pcurve`]): its control points
-        // held at the pole and its error measured on the curve it returns. Before, a fit of its own held the places it
-        // measured and the control points only after, and reported the error of a curve it did not return (2.3·10⁻⁷ for
-        // 2.8·10⁻⁷).
+        // held at the pole and its error measured on the curve it returns.
         let triangle = triangle_with_a_pole();
         let radius = 0.5;
         let frame = Frame::new(Vec3::new(radius, 1.0, 0.0), Vec3::Z, -Vec3::X).expect("not parallel");

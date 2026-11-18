@@ -4,6 +4,7 @@ import type { PartTestResult } from "./PartTestResult";
 
 /**
  * The report of one run of the part tests, each kind in the order of the names.
+ */
 export type PartTestReport = { 
 /**
  * The results of the part tests.

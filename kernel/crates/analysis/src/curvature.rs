@@ -15,6 +15,9 @@
 //! derivatives, κ₁² + κ₂² = (2·H)² − 2·K; the edges along their curves, the angle from the normals of the faces of
 //! their lanes at each parameter.
 //!
+//! The density √(2·(κ₁² + κ₂²)) is smooth wherever the surface is not flat in both directions at once, also along
+//! lines where H changes its sign. Its integral is ∫ |2·H| dA for a sphere and √2 times that for a cylinder.
+//!
 //! **Cost:** as the area, with second derivatives instead of first, plus per edge with two lanes an adaptive
 //! quadrature of 15 evaluations of the curve and of both surfaces per subinterval.
 
