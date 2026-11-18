@@ -1,7 +1,7 @@
 //! Tests of the tessellation on planes, cylinders, spheres, tori and the round of an edge built by hand, of the
 //! incremental update, the boxes, the polylines and the full check.
 
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4, PI, TAU};
+use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, FRAC_PI_4, PI, SQRT_2, TAU};
 use std::sync::Arc;
 
 use pm_arena::Id;
@@ -1503,6 +1503,180 @@ fn an_update_meshes_as_a_tessellation_from_scratch() {
     for (e, _) in next.edges().iter() {
         assert_eq!(updated.samples(e), fresh.samples(e), "{e:?}");
     }
+}
+
+/// The radius and the height of [`quarter_mantle`].
+const QUARTER_RADIUS: f64 = 2.0;
+const QUARTER_HEIGHT: f64 = 3.0;
+
+/// A quarter of the mantle of a cylinder of [`QUARTER_RADIUS`] about z from z = 0 to [`QUARTER_HEIGHT`] as a sheet,
+/// between the angles 0 and π/2: two arcs and two lines between four vertices. Returns the face and its arc at z = 0,
+/// which runs over [0, π/2] of its circle.
+fn quarter_mantle(world: &mut World) -> (FaceId, pm_topology::EdgeId) {
+    let shell = sheet(world, 6);
+    let (r, h) = (QUARTER_RADIUS, QUARTER_HEIGHT);
+    let at = |angle: f64, z: f64| Vec3::new(r * pm_numerics::cos(angle), r * pm_numerics::sin(angle), z);
+    let v = [at(0.0, 0.0), at(FRAC_PI_2, 0.0), at(FRAC_PI_2, h), at(0.0, h)].map(|p| world.add_vertex(p, None, None));
+    let arc = |world: &mut World, z: f64, from, to| {
+        world.add_edge(
+            Curve::Circle(Circle::new(frame(z), r)),
+            0.0,
+            FRAC_PI_2,
+            Some(from),
+            Some(to),
+            None,
+            None,
+        )
+    };
+    let line = |world: &mut World, angle: f64, from, to| {
+        world.add_edge(
+            Curve::Line(Line::new(at(angle, 0.0), Vec3::Z)),
+            0.0,
+            h,
+            Some(from),
+            Some(to),
+            None,
+            None,
+        )
+    };
+    let (low, high) = (arc(world, 0.0, v[0], v[1]), arc(world, h, v[3], v[2]));
+    let (right, left) = (line(world, FRAC_PI_2, v[1], v[2]), line(world, 0.0, v[0], v[3]));
+    let along_u = |v: f64| PCurve::Line2(Line2::new(Vec2::new(0.0, v), Vec2::new(1.0, 0.0)));
+    let along_v = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+    let lane = |edge, direction, pcurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    let lanes = vec![
+        lane(low, Direction::Along, along_u(0.0)),
+        lane(right, Direction::Along, along_v(FRAC_PI_2)),
+        lane(high, Direction::Against, along_u(h)),
+        lane(left, Direction::Against, along_v(0.0)),
+    ];
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), r));
+    let face = world.add_face(
+        shell,
+        cylinder,
+        Facing::Outward,
+        name(42),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    (face, low)
+}
+
+/// A second edge on the curve of `edge` over its range, between its vertices, without lanes.
+fn second_edge_on(world: &mut World, edge: pm_topology::EdgeId) -> pm_topology::EdgeId {
+    let e = world.edge(edge);
+    let (curve, t0, t1) = (e.curve().clone(), e.t0(), e.t1());
+    let (start, end) = (e.start().map(|v| v.id()), e.end().map(|v| v.id()));
+    world.add_edge(curve, t0, t1, start, end, None, None)
+}
+
+#[test]
+fn an_edge_keeps_its_samples_beside_a_second_edge_on_its_curve_that_bounds_no_face_with_it() {
+    // The arc at the foot of a quarter of a mantle, and a second edge on its circle between its vertices that bounds
+    // no face, as a step of an operation leaves one before its faces are built. The second edge lies under every
+    // sample of the arc but is a side of no polygon the arc is a side of: the arc keeps the samples it has without
+    // it, and the face meshes as without it. Before, the arc was left with its two ends, a side over a quarter turn,
+    // on which the refinement of the face ran to the limit of its points.
+    let mut world = World::new();
+    let (face, low) = quarter_mantle(&mut world);
+    let samples = |world: &World| {
+        crate::tessellate::edge_samples(
+            world.edge(low),
+            quality().chord(),
+            quality().angle(),
+            crate::tessellate::SpanSamples::Every,
+        )
+    };
+    let alone = samples(&world);
+    assert!(alone.len() > 2, "the arc needs points inside it: {alone:?}");
+    let mesh = world.face(face).mesh(quality());
+    let second = second_edge_on(&mut world, low);
+    assert_eq!(samples(&world), alone);
+    assert_eq!(world.face(face).mesh(quality()), mesh);
+    // The second edge in a face of its own, which the arc does not bound: still no polygon of both.
+    let shell = sheet(&mut world, 7);
+    let (start, end) = (
+        world.edge(second).start().expect("a vertex").id(),
+        world.edge(second).end().expect("a vertex").id(),
+    );
+    let chord = world.add_edge(
+        Curve::Line(Line::new(
+            Vec3::new(QUARTER_RADIUS, 0.0, 0.0),
+            Vec3::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2, 0.0),
+        )),
+        0.0,
+        QUARTER_RADIUS * SQRT_2,
+        Some(start),
+        Some(end),
+        None,
+        None,
+    );
+    let circle = PCurve::Circle2(pm_geometry::Circle2::new(
+        pm_geometry::Frame2::new(Vec2::ZERO, Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0)),
+        QUARTER_RADIUS,
+    ));
+    let across = PCurve::Line2(Line2::new(
+        Vec2::new(QUARTER_RADIUS, 0.0),
+        Vec2::new(-FRAC_1_SQRT_2, FRAC_1_SQRT_2),
+    ));
+    let lanes = vec![
+        LaneSpec {
+            edge: second,
+            direction: Direction::Along,
+            pcurve: circle,
+        },
+        LaneSpec {
+            edge: chord,
+            direction: Direction::Against,
+            pcurve: across,
+        },
+    ];
+    let plane = Surface::Plane(Plane::new(frame(0.0)));
+    world.add_face(shell, plane, Facing::Outward, name(43), None, vec![LoopSpec { lanes }]);
+    assert_eq!(samples(&world), alone);
+}
+
+#[test]
+fn an_edge_loses_the_samples_that_lie_on_an_edge_it_bounds_a_face_with() {
+    // The same arc and second edge, now the two sides of one face between them, which has no width: every inner
+    // sample of the arc lies on the other side of that polygon, and the arc keeps its ends alone.
+    let mut world = World::new();
+    let (_, low) = quarter_mantle(&mut world);
+    let second = second_edge_on(&mut world, low);
+    let shell = sheet(&mut world, 7);
+    let along_u = || PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    let lanes = vec![
+        LaneSpec {
+            edge: low,
+            direction: Direction::Against,
+            pcurve: along_u(),
+        },
+        LaneSpec {
+            edge: second,
+            direction: Direction::Along,
+            pcurve: along_u(),
+        },
+    ];
+    let cylinder = Surface::Cylinder(Cylinder::new(frame(0.0), QUARTER_RADIUS));
+    world.add_face(
+        shell,
+        cylinder,
+        Facing::Outward,
+        name(43),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    let left = crate::tessellate::edge_samples(
+        world.edge(low),
+        quality().chord(),
+        quality().angle(),
+        crate::tessellate::SpanSamples::Every,
+    );
+    assert_eq!(left, vec![0.0, FRAC_PI_2]);
 }
 
 #[test]

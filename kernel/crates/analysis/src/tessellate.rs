@@ -518,15 +518,25 @@ fn with_lane_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, ts: &[f64]) -> V
     out
 }
 
-/// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex, within the sum
-/// of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two edges touch at a vertex, the
-/// face between them has no width there, and a sample a hair from the vertex (e.g. where the sampling breaks a circle
-/// at a quadrant point) can lie across the other edge, so that the polygon of the face would cross itself. Decided per
-/// edge against all edges at its vertices, not per face against the neighbouring lane, so that every face of the edge
-/// keeps the same samples and the meshes meet at it. `ts` ascends along the curve.
+/// Leaves out the inner samples of the edge next to a vertex that lie on another edge at that vertex with which it
+/// bounds a face, within the sum of the tolerances of both edges ([`GeometricAlgorithmsCurve::leading_on`]): where two
+/// edges of a face touch at a vertex, the face between them has no width there, and a sample a hair from the vertex
+/// (e.g. where the sampling breaks a circle at a quadrant point) can lie across the other edge, so that the polygon of
+/// the face would cross itself. Decided per edge against all edges at its vertices that bound a face with it, not per
+/// face against the neighbouring lane, so that every face of the edge keeps the same samples and the meshes meet at
+/// it. `ts` ascends along the curve.
+///
+/// Decision: only against an edge of a common face. The polygon of a face holds the lanes of that face alone, so a
+/// sample can lie across another edge only where both are sides of one polygon. Before, every edge at the vertex took
+/// samples away. In the world traced at a step of a blend that fails, a second edge on the ellipse of a mitre, which
+/// bounded no face yet, lay under every inner sample of the edge between the two rounds: that edge kept its two ends,
+/// its side spanned a quarter turn of the cylinder, no triangle on it could meet the quality
+/// ([`with_lane_samples`] had made it fine, and this took it back), and the refinement ran to the limit of the
+/// points, 16 000 of them after 39 s and 32 000 after 160 s, the walk to the centre of each circle growing with the
+/// mesh.
 ///
 /// # Cost
-/// Per vertex and other edge a projection per sample up to the first one off it, usually one.
+/// Per vertex and other edge of a common face a projection per sample up to the first one off it, usually one.
 fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
     let n = ts.len();
     if n <= 2 {
@@ -538,7 +548,7 @@ fn without_corner_samples(edge: EdgeRef<'_>, ts: &mut Vec<f64>) {
         };
         vertex
             .edges()
-            .filter(|other| other.id() != edge.id())
+            .filter(|other| other.id() != edge.id() && other.faces().any(|f| edge.lane_in(f.id()).is_some()))
             .map(|other| {
                 let tol = edge.tolerance() + other.tolerance();
                 let (curve, s0, s1) = (other.curve(), other.t0(), other.t1());
