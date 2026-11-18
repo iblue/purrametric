@@ -14,7 +14,8 @@
 //!   one circle within the linear resolution (the pieces of a chain on both sides of a joint), touch along the arc of
 //!   that circle that both regions hold. A round is the fitted blend surface, or the cylinder or the torus that the
 //!   round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two analytic ones have
-//!   their closed form.
+//!   their closed form. Two chamfers do the same along the segment they share, the fitted blend of a chamfer or the
+//!   plane or the cone that the chamfer of a straight or a circular edge is, where their normals are parallel there.
 //!
 //! **When the relation is all.** The search ends with the relation where a rule proves that the surfaces meet nowhere
 //! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
@@ -58,7 +59,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometry::{
-    BlendSupport, BlendSurface, Circle, Coincidence, Curve, CurveEval, Implicit, Line2, PCurve, PCurveEval,
+    BlendSupport, BlendSurface, Coincidence, Curve, CurveEval, Frame, Implicit, Line, Line2, PCurve, PCurveEval,
     ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
@@ -267,13 +268,16 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64)
                 .extend(contact.branches.into_iter().map(|r| oriented(r, blend_is_a)));
         }
     }
-    // A joint of two surfaces of circles, one of them a blend: two analytic ones have their closed form.
-    if (matches!(a, Surface::Blend(_)) || matches!(b, Surface::Blend(_)))
-        && let (Some(first), Some(second)) = (Canal::of(a), Canal::of(b))
-        && let Some((branch, alone)) = joint(first, second, region, tol)
-    {
-        all &= alone;
-        related.branches.push(branch);
+    // A joint of two surfaces of cross sections, one of them a blend: two analytic ones have their closed form.
+    if matches!(a, Surface::Blend(_)) || matches!(b, Surface::Blend(_)) {
+        let found = Canal::views(a)
+            .into_iter()
+            .flat_map(|first| Canal::views(b).into_iter().map(move |second| (first, second)))
+            .find_map(|(first, second)| joint(first, second, region, tol));
+        if let Some((branch, alone)) = found {
+            all &= alone;
+            related.branches.push(branch);
+        }
     }
     related.complete = all && !related.branches.is_empty();
     related
@@ -666,28 +670,41 @@ fn contact_strip(
     Some(width)
 }
 
-/// A surface swept by a circle, seen by its cross sections: the fitted blend of a round, or the cylinder or the torus
-/// that the round of a straight or a circular edge is. Its cross sections are the parameter lines along `around`,
-/// circles along which its normal is radial in the plane of the circle; they follow each other along the other
-/// parameter.
+/// A surface swept by a cross section, seen by its cross sections: the fitted blend of a round or of a chamfer, or
+/// the analytic surface that the blend of a straight or a circular edge is: a cylinder or a torus for a round, a plane
+/// or a cone for a chamfer. Its cross sections are the parameter lines along `around`, circles along which its normal
+/// is radial in the plane of the circle, or segments; they follow each other along the other parameter.
 #[derive(Clone, Copy)]
 struct Canal<'s> {
     surface: &'s Surface,
-    /// The parameter that runs around a cross section.
+    /// The parameter that runs around or along a cross section.
     around: ParameterAxis,
 }
 
+/// A cross section of a [`Canal`] as a curve.
+struct Section {
+    /// The circle or the line of the segment.
+    curve: Curve,
+    /// The parameter of the curve per parameter of the surface along the cross section: 1 but on the chord of a
+    /// fitted chamfer, whose parameter runs over the chord and not over its length.
+    scale: f64,
+    /// The plane of the cross section, where the surface has one: of a circle its plane, of the chord of a fitted
+    /// chamfer the plane through its centre and both contact points. None for a line of a plane or a cone.
+    plane: Option<Frame>,
+}
+
 impl<'s> Canal<'s> {
-    /// The surface as a surface of circles: a round (a blend that is no chamfer) by its cross sections, a cylinder by
-    /// its circles, a torus by the circles of its tube. None for every other surface.
-    fn of(surface: &'s Surface) -> Option<Canal<'s>> {
-        let around = match surface {
-            Surface::Blend(blend) if !blend.is_chord() => ParameterAxis::V,
-            Surface::Cylinder(_) => ParameterAxis::U,
-            Surface::Torus(_) => ParameterAxis::V,
-            _ => return None,
+    /// The surface as a surface of cross sections, in every way it is one: a blend by its cross sections, a cylinder
+    /// by its circles, a torus by the circles of its tube, a cone by its rulings, a plane by the lines of either
+    /// parameter. None for every other surface.
+    fn views(surface: &'s Surface) -> Vec<Canal<'s>> {
+        let around: &[ParameterAxis] = match surface {
+            Surface::Blend(_) | Surface::Torus(_) | Surface::Cone(_) => &[ParameterAxis::V],
+            Surface::Cylinder(_) => &[ParameterAxis::U],
+            Surface::Plane(_) => &ParameterAxis::ALL,
+            _ => &[],
         };
-        Some(Canal { surface, around })
+        around.iter().map(|&around| Canal { surface, around }).collect()
     }
 
     /// The range of `uv` around the cross sections.
@@ -696,8 +713,8 @@ impl<'s> Canal<'s> {
         (uv.min.component(axis), uv.max.component(axis))
     }
 
-    /// The ends of `uv` along the cross sections at which the surface has one: both, for a blend those within its
-    /// data.
+    /// The ends of `uv` along the cross sections at which the surface has one: the finite ones, for a blend those
+    /// within its data.
     fn ends(&self, uv: Box2) -> Vec<f64> {
         let axis = self.around.other().index();
         let ends = [uv.min.component(axis), uv.max.component(axis)];
@@ -712,18 +729,44 @@ impl<'s> Canal<'s> {
                     })
                     .collect()
             }
-            _ => ends.to_vec(),
+            _ => ends.into_iter().filter(|u| u.is_finite()).collect(),
         }
     }
 
-    /// The cross section at the place `at` along them, as a circle whose parameter is the parameter of the surface
-    /// around it: of a blend the circle of its fit there ([`BlendSurface::circle`]), otherwise the parameter line.
-    /// None where it is no circle (a radius within the linear resolution).
-    fn circle(&self, at: f64) -> Option<Circle> {
+    /// The cross section at the place `at` along them: of a blend the circle of its fit there or its chord
+    /// ([`BlendSurface::circle`]), otherwise the parameter line where it is a circle or a line. None where it is
+    /// neither (a circle of a radius within the linear resolution).
+    fn section(&self, at: f64) -> Option<Section> {
         match self.surface {
-            Surface::Blend(blend) => blend.circle(at).to_circle(),
-            other => match other.parameter_line(self.around, at) {
-                Some(Curve::Circle(circle)) => Some(circle),
+            Surface::Blend(blend) => {
+                let fitted = blend.circle(at);
+                if fitted.chord {
+                    let along = fitted.x.normalized()?;
+                    Some(Section {
+                        curve: Curve::Line(Line::new(fitted.centre, along)),
+                        scale: fitted.x.length(),
+                        plane: Frame::new(fitted.centre, along.cross(fitted.y), along),
+                    })
+                } else {
+                    let circle = fitted.to_circle()?;
+                    Some(Section {
+                        plane: Some(*circle.frame()),
+                        curve: Curve::Circle(circle),
+                        scale: 1.0,
+                    })
+                }
+            }
+            other => match other.parameter_line(self.around, at)? {
+                Curve::Circle(circle) => Some(Section {
+                    plane: Some(*circle.frame()),
+                    curve: Curve::Circle(circle),
+                    scale: 1.0,
+                }),
+                line @ Curve::Line(_) => Some(Section {
+                    curve: line,
+                    scale: 1.0,
+                    plane: None,
+                }),
                 _ => None,
             },
         }
@@ -739,49 +782,84 @@ impl<'s> Canal<'s> {
     }
 }
 
-/// The arc of the circle that the surfaces of circles `first` (the surface a) and `second` (the surface b) share at a
-/// joint, with whether it is all the region holds: where the region of each ends at a cross section and both cross
-/// sections are one circle within the linear resolution ([`GeometricAlgorithmsCurve::parameter_map`]), the arc both
-/// ranges around hold as a tangential branch, its curve that circle with the place of `first` around it as its
-/// parameter. Tangential, because the normal of each is radial in the plane of its cross section. All, where the
-/// stretches of both regions next to the joint lie on opposite sides of the plane of the circle beyond their slivers
-/// ([`near_its_side`]) and what lies beyond such a stretch is parted from the whole other region by boxes
-/// ([`apart_beyond`]). Empty where no end of either region is such a joint.
+/// The piece of the cross section that the surfaces of cross sections `first` (the surface a) and `second` (the
+/// surface b) share at a joint, with whether it is all the region holds: where the region of each ends at a cross
+/// section and both cross sections are one curve within the linear resolution
+/// ([`GeometricAlgorithmsCurve::parameter_map`]), the arc of the circle or the piece of the segment that both ranges
+/// hold, as a tangential branch, its curve that of `first`. Two circles touch along it, because the normal of each
+/// surface is radial in the plane of its cross section; along a segment the surfaces touch where their normals are
+/// parallel at its middle by the rule for directions, and a segment along which they cut across is none of the
+/// relation. All, where the stretches of both regions next to the joint lie on opposite sides of the plane of the
+/// cross section beyond their slivers ([`near_its_side`]) and what lies beyond such a stretch is parted from the whole
+/// other region by boxes ([`apart_beyond`]). Empty where no end of either region is such a joint.
 ///
 /// # Cost
-/// Per pair of ends, the circles of both and a map of their parameters; for a joint, per region at most
-/// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative.
+/// Per pair of ends, the cross sections of both and a map of their parameters; for a joint, per region at most
+/// [`MAX_NEAR_HALVINGS`] + 1 times [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative.
 fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -> Option<(Raw, bool)> {
     let (va, vb) = (first.around(region.uv_a), second.around(region.uv_b));
     for ua in first.ends(region.uv_a) {
-        let Some(circle) = first.circle(ua) else {
+        let Some(on_first) = first.section(ua) else {
             continue;
         };
-        let on_first = Curve::Circle(circle);
         for ub in second.ends(region.uv_b) {
-            let Some(other) = second.circle(ub) else {
+            let Some(on_second) = second.section(ub) else {
                 continue;
             };
+            // A circle and a segment are no one curve: asked before the map of their parameters, which projects.
+            if !matches!(
+                (&on_first.curve, &on_second.curve),
+                (Curve::Circle(_), Curve::Circle(_)) | (Curve::Line(_), Curve::Line(_))
+            ) {
+                continue;
+            }
+            // The ranges around the cross sections in the parameters of their curves.
+            let (ta, tb) = (
+                (va.0 * on_first.scale, va.1 * on_first.scale),
+                (vb.0 * on_second.scale, vb.1 * on_second.scale),
+            );
             let Some((alpha, beta)) =
-                on_first.parameter_map(va.0, va.1, &Curve::Circle(other), vb.0, vb.1, LINEAR_RESOLUTION)
+                on_first
+                    .curve
+                    .parameter_map(ta.0, ta.1, &on_second.curve, tb.0, tb.1, LINEAR_RESOLUTION)
             else {
                 continue;
             };
-            let Some((t0, t1)) = common_arc(va, vb, alpha, beta) else {
+            let Some((t0, t1)) = common_arc(ta, tb, alpha, beta, on_first.curve.period()) else {
                 continue;
             };
+            let pcurves = [
+                first.line(ua, 0.0, 1.0 / on_first.scale),
+                second.line(ub, -beta / (alpha * on_second.scale), 1.0 / (alpha * on_second.scale)),
+            ];
+            let touches = match (&on_first.curve, &on_second.curve) {
+                (Curve::Circle(_), Curve::Circle(_)) => true,
+                _ => {
+                    let middle = (t0 + t1) / 2.0;
+                    let (at_a, at_b) = (pcurves[0].eval(middle), pcurves[1].eval(middle));
+                    let (na, nb) = (
+                        first.surface.normal(at_a.x, at_a.y),
+                        second.surface.normal(at_b.x, at_b.y),
+                    );
+                    na.is_parallel_within(nb, region.space.diagonal(), tol)
+                }
+            };
+            let Some(plane) = on_first.plane.or(on_second.plane).filter(|_| touches) else {
+                continue;
+            };
+            let [pcurve_a, pcurve_b] = pcurves;
             let branch = Raw {
                 deviation: LINEAR_RESOLUTION,
                 ..Raw::exact(
-                    on_first.clone(),
-                    first.line(ua, 0.0, 1.0),
-                    second.line(ub, -beta / alpha, 1.0 / alpha),
+                    on_first.curve.clone(),
+                    pcurve_a,
+                    pcurve_b,
                     (t0, t1),
                     false,
                     Contact::Tangential,
                 )
             };
-            let inverse = circle.frame().to_world().inverse();
+            let inverse = plane.to_world().inverse();
             let side = |canal: Canal<'_>, uv: Box2, at: f64| {
                 near_its_side(
                     canal.surface,
@@ -808,9 +886,10 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
     None
 }
 
-/// The arc in the place v of the first circle that both ranges of v hold, `vb` mapped to the first by v ↦ α·v + β
-/// (α = ±1), shifted by the period where that overlaps more; empty where they overlap by no length.
-fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(f64, f64)> {
+/// The piece in the parameter of the first cross section that both ranges hold, `vb` mapped to the first by
+/// v ↦ α·v + β, on a curve with a period shifted by it where that overlaps more; empty where they overlap by no
+/// length.
+fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64, period: Option<f64>) -> Option<(f64, f64)> {
     let (m0, m1) = {
         let (p, q) = (alpha * vb.0 + beta, alpha * vb.1 + beta);
         if compare_exact(p, q, "the mapped ends of a range, ordered") == Ordering::Greater {
@@ -819,7 +898,7 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64) -> Option<(
             (p, q)
         }
     };
-    let start = representative_from(m0, va.0 - (m1 - m0), std::f64::consts::TAU);
+    let start = period.map_or(m0, |period| representative_from(m0, va.0 - (m1 - m0), period));
     let shift = start - m0;
     let t0 = larger_exact(va.0, start, "the starts of two ranges, the later of which bounds both");
     let t1 = smaller_exact(
@@ -1330,7 +1409,7 @@ mod tests {
         same_as_the_search(&straight, &rim, &region, &r.branches);
         // The boxes part what lies beyond a stretch from the other region only where it is away from it: the rim
         // round across the cylinder is, its first half radian at the joint is not.
-        let canal = super::Canal::of(&rim).expect("a round");
+        let canal = super::Canal::views(&rim)[0];
         let part = |u: (f64, f64)| Some(Box2::new(Vec2::new(u.0, -1.6), Vec2::new(u.1, 1.6)));
         assert!(super::apart_beyond(
             canal,
@@ -1345,6 +1424,133 @@ mod tests {
             TOL
         ));
         assert!(super::apart_beyond(canal, None, (&straight, region.uv_a), TOL));
+    }
+
+    /// [`joint_pair`] with chamfers of the offset 1 in place of the rounds: the chamfer of the straight edge lies in
+    /// the plane x + z = 7, that of the rim on the cone about z through the circles of radius 4 at z = 3 and of radius
+    /// 5 at z = 2; both cross sections at the joint are the chord from (4, 0, 3) to (5, 0, 2).
+    fn chamfer_joint_pair() -> (Surface, Surface) {
+        let chamfer = |left: &Surface, right: &Surface, edge: Curve, (t0, t1): (f64, f64)| {
+            let seed = edge.eval(t0);
+            let at = |s: &Surface| s.uv_of(seed, Vec2::ZERO).expect("an analytic support");
+            let b = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
+                BlendSupport::Surface(left.clone(), NormalSide::Negative),
+                BlendSupport::Surface(right.clone(), NormalSide::Negative),
+                Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(1.0))),
+                edge,
+                t0,
+                t1,
+                BlendStart::Edge([at(left), at(right)]),
+            )
+            .expect("a cross section everywhere");
+            Surface::Blend(Arc::new(b.extended(t0 - 3.0, t1 + 3.0)))
+        };
+        let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
+        let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
+        let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
+        let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
+        let edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), -Vec3::Y));
+        (
+            chamfer(&top, &wall, edge, (0.0, 5.0)),
+            chamfer(&mantle, &top, rim, (0.0, FRAC_PI_2)),
+        )
+    }
+
+    /// The straight chamfer of [`chamfer_joint_pair`] as the plane it lies in, with u along the chord and v along y,
+    /// and the chamfer of the rim as the cone it lies on, its rulings the chords, the rim running against its u.
+    fn chamfer_joint_pair_as_plane_and_cone() -> (Surface, Surface) {
+        let along = (Vec3::X - Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let normal = (Vec3::X + Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let in_plane = Frame::new(Vec3::new(4.5, 0.0, 2.5), normal, along).expect("not parallel");
+        let on_cone = Frame::new(Vec3::new(0.0, 0.0, 3.0), -Vec3::Z, Vec3::X).expect("not parallel");
+        (
+            Surface::Plane(Plane::new(in_plane)),
+            Surface::Cone(pm_geometry::Cone::new(on_cone, 4.0, std::f64::consts::FRAC_PI_4)),
+        )
+    }
+
+    /// The chord from (4, 0, 3) to (5, 0, 2) that the chamfers of [`chamfer_joint_pair`] share, as a branch over more
+    /// than its length (the regions hold a margin beyond the contact curves).
+    fn is_the_shared_chord(branch: &crate::surface_surface::Raw) {
+        assert!(matches!(branch.curve, Curve::Line(_)), "the chord: {:?}", branch.curve);
+        assert_eq!(branch.contact, Contact::Tangential);
+        let (start, end) = (branch.curve.eval(branch.t0), branch.curve.eval(branch.t1));
+        assert!(start.dist(end) > std::f64::consts::SQRT_2, "from {start:?} to {end:?}");
+        for p in [start, end] {
+            // On the line of the chord: in the plane y = 0 and in the plane x + z = 7.
+            assert!(p.y.abs() < 1e-9 && (p.x + p.z - 7.0).abs() < 1e-9, "{p:?}");
+        }
+    }
+
+    /// Two chamfers that end at one cross section touch along the chord they share, as two rounds do along their
+    /// circle, and the chord is all their regions hold: two fitted chamfers, and a fitted one against the plane or
+    /// the cone that the chamfer of a straight or a circular edge is, in both orders.
+    #[test]
+    fn two_chamfers_touch_along_the_chord_they_share_at_their_joint_alone() {
+        let (straight, rim) = chamfer_joint_pair();
+        let (plane_of_straight, cone_of_rim) = chamfer_joint_pair_as_plane_and_cone();
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        // Each band with a fifth of its width beyond both contact curves.
+        let on_straight = Box2::new(Vec2::new(0.0, -1.2), Vec2::new(5.0, 1.2));
+        let on_rim = Box2::new(Vec2::new(0.0, -1.2), Vec2::new(FRAC_PI_2, 1.2));
+        let half = 1.2 * std::f64::consts::FRAC_1_SQRT_2;
+        let on_plane = Box2::new(Vec2::new(-half, -5.0), Vec2::new(half, 0.0));
+        let on_cone = Box2::new(
+            Vec2::new(-FRAC_PI_2, -0.2),
+            Vec2::new(0.0, std::f64::consts::SQRT_2 + 0.2),
+        );
+        for (a, b, uv_a, uv_b) in [
+            (&straight, &rim, on_straight, on_rim),
+            (&rim, &straight, on_rim, on_straight),
+            (&plane_of_straight, &rim, on_plane, on_rim),
+            (&rim, &plane_of_straight, on_rim, on_plane),
+            (&straight, &cone_of_rim, on_straight, on_cone),
+            (&cone_of_rim, &straight, on_cone, on_straight),
+        ] {
+            let region = SearchRegion { uv_a, uv_b, space };
+            let r = related(a, b, &region, TOL);
+            assert_eq!(r.branches.len(), 1, "{a} against {b}");
+            is_the_shared_chord(&r.branches[0]);
+            assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
+            // The search with the chord as a known branch, the general case, finds nothing else; it does not decide
+            // the slivers of the chamfers at the joint, the reason the relation answers there: what it leaves
+            // undecided lies in the plane of the cross section.
+            for u in searched(a, b, &region, &r.branches) {
+                assert!(
+                    u.space.min.y.abs() < 1e-3 && u.space.max.y.abs() < 1e-3,
+                    "{a} against {b}: undecided away from the joint, {u:?}"
+                );
+            }
+        }
+    }
+
+    /// A plane through the chord of a chamfer that crosses the chamfer there, and a round against a chamfer: no joint.
+    #[test]
+    fn a_plane_that_cuts_across_a_chamfer_along_its_chord_and_a_round_beside_a_chamfer_have_no_joint() {
+        let (_, rim) = chamfer_joint_pair();
+        let (straight_round, _) = joint_pair();
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        let on_rim = Box2::new(Vec2::new(0.0, -1.2), Vec2::new(FRAC_PI_2, 1.2));
+        // The plane y = 0, with u along the chord: it holds the chord, and its normal is that of no chamfer there.
+        let along = (Vec3::X - Vec3::Z) * std::f64::consts::FRAC_1_SQRT_2;
+        let across = Surface::Plane(Plane::new(
+            Frame::new(Vec3::new(4.5, 0.0, 2.5), Vec3::Y, along).expect("not parallel"),
+        ));
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(-0.85, 0.0), Vec2::new(0.85, 2.0)),
+            uv_b: on_rim,
+            space,
+        };
+        let r = related(&across, &rim, &region, TOL);
+        assert!(r.branches.is_empty() && !r.complete, "{:?}", r.branches);
+        // The round of the straight edge ends at the same place as the chamfer of the rim begins: a circle and a chord.
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -1.6), Vec2::new(5.0, 1.6)),
+            uv_b: on_rim,
+            space,
+        };
+        let r = related(&straight_round, &rim, &region, TOL);
+        assert!(r.branches.is_empty() && !r.complete, "{:?}", r.branches);
     }
 
     /// A cylinder that runs on past the joint ends at no cross section the round shares, and two analytic rounds have
