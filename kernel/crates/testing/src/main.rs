@@ -46,6 +46,12 @@
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
 //!
+//! Built with the feature `verify-special-cases`, `run` is the comparison run of the special cases: where an
+//! operation takes a special case that has a check, it also computes the general case, and a contradiction of the
+//! two fails the feature as a bug (`Internal.Inconsistent`). The models are those of the plain run and the checks
+//! count into no counter of a feature, so that every test is expected unchanged; a counter can come out lower where
+//! a check filled a cache the feature reads afterwards. The run is slower than the plain one and no part of the gate.
+//!
 //! `calls` regenerates the part of every part test once with the trace at `Calls` (see [`IntersectionCall`]) and
 //! writes, per kind (two surfaces, a curve and a surface), the number of calls, their total, median, 95th percentile
 //! and longest time, the calls above the target of one call of the kind ([`SURFACE_SURFACE_TARGET`],

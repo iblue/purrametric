@@ -814,10 +814,17 @@ fn a_round_keeping_the_rim_of_a_hole_goes_on_up_to_near_its_axis() {
     // The contact curve y = -20 + r reaches the axis of the hole at r = 6. Near it the ball pivots about one point of
     // the rim, and swings to the other within a short stretch of u, its foot turning hundreds of times as fast as it
     // moves. The volume goes on smoothly: by about the same over two equal steps of the radius.
+    //
+    // Without the check of the pieces of the round against their cut ([`crate::blend::unverified`]): a fold of the
+    // blend runs just outside the face along the contact curve next to the axis, which is the known limit of the
+    // proof that a joint is all two pieces share; the search then takes 15 s per radius and leaves the pair
+    // undecided.
     let volume_at = |radius: f64| {
         let mut world = World::new();
         let (body, edge) = block_with_a_hole_near_its_side(&mut world);
-        let result = fillet_with(&mut world, body, &[(vec![edge], radius)], keeping_every_edge()).expect("the round");
+        let result = crate::blend::unverified(|| {
+            fillet_with(&mut world, body, &[(vec![edge], radius)], keeping_every_edge()).expect("the round")
+        });
         assert_eq!(result.faces.len(), 3, "r = {radius}");
         world.body(body).mass_properties(1e-3).expect("measures").volume
     };

@@ -414,6 +414,18 @@ impl Trace {
         (result, record)
     }
 
+    /// Runs `body` with no recording on this thread: nothing inside it is recorded or counted, as at `Off`, and the
+    /// recording that was installed before is restored afterwards, also if `body` unwinds. For work that is no part
+    /// of what the feature does, e.g. a check of a result against a second way to compute it, which leaves the
+    /// record and the counters of the feature as they are without the check.
+    ///
+    /// # Cost
+    /// Two swaps of the recording of the thread.
+    pub fn unrecorded<T>(body: impl FnOnce() -> T) -> T {
+        let _scope = Scope::enter(None);
+        body()
+    }
+
     /// Prepares a parallel phase with `slots` slots inside the innermost open span. `module` is the layer that runs
     /// the phase; the slot spans are recorded under it.
     ///
@@ -565,6 +577,39 @@ mod tests {
         });
         assert_eq!(value, 42);
         assert!(record.is_none());
+    }
+
+    #[test]
+    fn what_runs_unrecorded_leaves_the_record_and_its_counters_as_they_are() {
+        let (value, first) = record(TraceLevel::Full, || {
+            Trace::span(Span::SketchSolve, Module::Sketch, || {
+                Trace::count(Counter::NewtonSteps, 1);
+                let inside = Trace::unrecorded(|| {
+                    assert_eq!(Trace::level(), TraceLevel::Off);
+                    Trace::count(Counter::NewtonSteps, 5);
+                    Trace::event(Module::Numerics, || panic!("build must not run unrecorded"));
+                    Trace::span(Span::SketchSolve, Module::Sketch, || 7)
+                });
+                assert_eq!(Trace::level(), TraceLevel::Full, "the recording is back");
+                Trace::count(Counter::NewtonSteps, 2);
+                inside
+            })
+        });
+        assert_eq!(value, 7);
+        let first = first.expect("recorded at Full");
+        assert_eq!(items(&first), vec!["+SketchSolve", "-SketchSolve:3"]);
+        assert_eq!(first.counters.get(Counter::NewtonSteps), 3);
+        assert!(!first.aborted);
+        // The recording comes back when the body unwinds too.
+        let (_, second) = record(TraceLevel::Full, || {
+            let unwound = catch_unwind(AssertUnwindSafe(|| Trace::unrecorded(|| panic!("inside"))));
+            assert!(unwound.is_err());
+            Trace::count(Counter::NewtonSteps, 4);
+        });
+        assert_eq!(second.expect("recorded at Full").counters.get(Counter::NewtonSteps), 4);
+        // Without a recording it runs the body and installs none.
+        assert_eq!(Trace::unrecorded(|| 3), 3);
+        assert_eq!(Trace::level(), TraceLevel::Off);
     }
 
     /// The keys of the steps of a recording with their texts.

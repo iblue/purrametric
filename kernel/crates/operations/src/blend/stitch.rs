@@ -2561,28 +2561,13 @@ fn cut_pieces(
             }
             let (ci, cj) = (curves_of(i), curves_of(j));
             if joined_closely(world, traced, i, j) {
+                #[cfg(any(test, feature = "verify-special-cases"))]
+                if verifies_special_cases() {
+                    joined_pieces_share_no_cut(world, traced, events, points, (i, j), (&ci, &cj));
+                }
                 continue;
             }
-            let mut through: Vec<(Vec3, usize)> = Vec::new();
-            for &c in ci.intersection(&cj) {
-                for k in [sheet.curves[c].start, sheet.curves[c].end].into_iter().flatten() {
-                    through.push((sheet.corners[k].position, k));
-                }
-            }
-            for k in shared_corners(sheet, &ci, &cj) {
-                if !through.iter().any(|&(_, x)| x == k) {
-                    through.push((sheet.corners[k].position, k));
-                }
-            }
-            for (rims, other) in [(&ci, j), (&cj, i)] {
-                for &rim in rims {
-                    for &q in events.get(&(other, rim)).into_iter().flatten() {
-                        if points[q].hint {
-                            through.push((points[q].position, q));
-                        }
-                    }
-                }
-            }
+            let mut through = shared_points(sheet, events, points, (i, j), (&ci, &cj));
             // The crossings of stage 2: where a cut of one piece with a face of the body meets the other piece, the
             // cut of both pieces meets that face; both cuts are split there. Every crossing on the other piece or on
             // its rim is a point of the table and a place of the cut, also one at an end of the cut: C3 groups it with
@@ -2655,103 +2640,14 @@ fn cut_pieces(
                     });
                 }
             }
-            // Decision: the cut over the tight bands of both ([`TracedPiece::tight_band`]), after the crossings of
-            // stage 2 above, which ask the cuts of each piece with the faces, not the cut of both; and no cut where
-            // the boxes of the tight bands miss each other by more than twice the largest local tolerance. A cut stays
-            // only if the middle of its branch lies inside both pieces, so inside both tight bands, and its points
-            // there on the two surfaces lie within its deviation of its curve, at most the largest local tolerance for
-            // every cut that becomes an edge ([`cut_edge`] fails beyond it). A branch that reaches a rim ends at the
-            // bound of the region, at the point of the table there where the table holds one. In the suite the boxes
-            // of the bands meet for 3 978 pairs per run, those of the tight bands miss for 453 of them.
-            //
-            // Rejected: the bands with their margin beyond the contact curves ([`TracedPiece::band`]), which let the
-            // half branches of a crossing on the rims leave the region a quarter of a band away from the crossing. No
-            // cut can stay in the margin, and the search followed every branch into it: there two blends of one chain
-            // fold over the plane of their joint and two blends on a common support touch again, questions of second
-            // order asked for nothing. Over the 580 parts of the suite the margin cost 1 066 627 evaluations of
-            // surfaces, 69 573 pairs of the subdivision and 26 005 steps of the march more, and left 550 starts more
-            // without convergence. The tight bands cost more where a touch of both surfaces comes to lie on the bound
-            // of the region: at the chamfers of a grid of holes that reach each other exactly, whose contact circles
-            // touch on the top face without a corner, the chamfer takes 47 163 evaluations of curves in place of
-            // 9 663, in 9 ms.
-            let (ti, tj) = (a.tight_band(), b.tight_band());
-            let (bi, bj) = (a.blended.surface.bounding_box(ti), b.blended.surface.bounding_box(tj));
-            if !bi.expanded(2.0 * MAX_LOCAL_TOL).intersects(&bj) {
+            let Some(x) = cut_of_two_pieces(traced, (i, j), (&ci, &cj), &through, points)? else {
                 continue;
-            }
-            let search = SearchRegion {
-                uv_a: ti,
-                uv_b: tj,
-                space: bi.union(&bj),
             };
-            // The corners at which both pieces touch the surface of one face, where contact curves of both end (the
-            // meeting of two contact curves on a common support, B6, and the corner of a mitre on it): the pieces touch
-            // each other there, and that corner is the singular point of their cut.
-            //
-            // Decision: the zone about such a corner, where the gap of the fits (10⁻⁷ to 10⁻⁶ mm) leaves both surfaces
-            // within the tolerance of each other, governs only the tracer: the corner is the point there, and the
-            // vertex keeps the tolerance of the corner, not the zone; the curves that end there carry their measured
-            // deviation. The zone is no uncertainty of the place, which the construction knows. In the suite 47 hints
-            // of this stage lie in such a zone, up to 2.2·10⁻³ mm wide by the measured gap of the fits (2 beyond
-            // MAX_LOCAL_TOL); in the sweeps 620, 274 of them beyond. Rejected: the zone as the tolerance of the vertex,
-            // which would need a bound of its own beyond MAX_LOCAL_TOL; and the exact blend surfaces in the zone,
-            // which narrow it (at most 8.5·10⁻⁴ mm in the suite, 59 beyond 10⁻³ in the sweeps) but leave the question.
-            let touched_at = |set: &BTreeSet<usize>, k: usize| -> BTreeSet<FaceId> {
-                set.iter()
-                    .filter(|&&c| sheet.curves[c].start == Some(k) || sheet.curves[c].end == Some(k))
-                    .filter_map(|&c| sheet.curves[c].kind.touched())
-                    .collect()
-            };
-            let mut touching: Vec<usize> = through
-                .iter()
-                .enumerate()
-                .filter(|&(_, &(_, k))| k < sheet.corners.len() && !touched_at(&ci, k).is_disjoint(&touched_at(&cj, k)))
-                .map(|(h, _)| h)
-                .collect();
-            // The crossings of their contact curves that are no hint yet, beyond the faces of their common supports,
-            // where both touch the surface of such a face at one point: the pieces touch each other there as at a
-            // corner of both. After the points of `through`; a branch that ends at one gets a point of its own.
-            let beyond: Vec<Vec3> = contact_crossings(traced, i, j, &ci, &cj)?
-                .into_iter()
-                .filter(|&(p, tol)| {
-                    !through
-                        .iter()
-                        .any(|&(q, k)| q.coincides(p, floored_tolerance(points[k].tol) + tol))
-                })
-                .map(|(p, _)| p)
-                .collect();
-            touching.extend(through.len()..through.len() + beyond.len());
-            let hints = Hints {
-                through: through.iter().map(|&(p, _)| p).chain(beyond.iter().copied()).collect(),
-                known: common_cross_sections(traced, i, j),
-                touching,
-                // The bands in parts along each piece: the search region is the box of each tight band, which holds
-                // stretches of the blend beside the band where the band swings across it, and only a cut inside both
-                // pieces stays (below).
-                asked: [a.tight_band_parts(), b.tight_band_parts()],
-            };
-            // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
-            // counts with the linear resolution, and a fit keeps FIT_ACCURACY, a tenth of it: two fitted blends lie
-            // within a fifth of the resolution of their exact surfaces, so that the resolution decides above the noise
-            // of the fits already. Rejected: the sum (1.2·10⁻⁵ for two blend surfaces), which changed no result of the
-            // suite and cost 40 to 50 % more tracing in the cuts of two blends of the crossed segments at r = 13 and of
-            // the mitre in the ring cut by another, where the zones about the crossings grow with the tolerance.
-            let x = a
-                .blended
-                .surface
-                .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
-                .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
-            // Two pieces of blends, no face: every undecided region fails the cut, as before the regions existed.
-            settle_uncertain(&x, [None, None], LINEAR_RESOLUTION, |_| true)
-                .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
             for branch in x.branches {
-                let m = (branch.t0 + branch.t1) / 2.0;
-                let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
-                if a.locate(branch.pcurve_a.eval(m), middle, tol) != PiecePlace::Inside
-                    || b.locate(branch.pcurve_b.eval(m), middle, tol) != PiecePlace::Inside
-                {
+                if !lies_inside_both(&branch, a, b) {
                     continue;
                 }
+                let tol = branch.tolerance();
                 let ends = match branch.ends {
                     BranchEnds::Closed => None,
                     BranchEnds::Open(p, q) => Some([p, q].map(|k| {
@@ -2792,6 +2688,265 @@ fn cut_pieces(
     }
     triple_points(traced, &cuts[face_cuts..], face_cuts, points, &mut places)?;
     Ok(places)
+}
+
+/// The points the pieces `i` and `j` are known to share before they are cut against each other, each with its index
+/// in the table: the ends of the curves of the sheet that bound both (`ci`, `cj` the curves of each), the corners
+/// both share ([`shared_corners`]), and the places where a rim of one meets the other inside it (`events`, see
+/// [`rim_events`]; of `points` those that are hints).
+///
+/// # Cost
+/// O(curves of both · their events).
+fn shared_points(
+    sheet: &Sheet,
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+    points: &[SewPoint],
+    (i, j): (usize, usize),
+    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
+) -> Vec<(Vec3, usize)> {
+    let mut through: Vec<(Vec3, usize)> = Vec::new();
+    for &c in ci.intersection(cj) {
+        for k in [sheet.curves[c].start, sheet.curves[c].end].into_iter().flatten() {
+            through.push((sheet.corners[k].position, k));
+        }
+    }
+    for k in shared_corners(sheet, ci, cj) {
+        if !through.iter().any(|&(_, x)| x == k) {
+            through.push((sheet.corners[k].position, k));
+        }
+    }
+    for (rims, other) in [(ci, j), (cj, i)] {
+        for &rim in rims {
+            for &q in events.get(&(other, rim)).into_iter().flatten() {
+                if points[q].hint {
+                    through.push((points[q].position, q));
+                }
+            }
+        }
+    }
+    through
+}
+
+/// The cut of the pieces `i` and `j` of different edges: the intersection of their surfaces over their tight bands
+/// as it comes, with every branch, whether inside the pieces or not ([`lies_inside_both`]). The points both are known
+/// to share (`through`, each with its index in the table `points`) are its first hints, at which the branches are
+/// split; after them come the crossings of their contact curves beyond the faces ([`contact_crossings`]), which have
+/// no point of the table. The corners and those crossings at which both touch one face are points that touch, the
+/// circles in which both end known branches ([`common_cross_sections`]), and their bands in parts along their edges
+/// what is asked about. Empty where the boxes of the tight bands miss each other by more than twice the largest local
+/// tolerance.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the intersection fails or leaves a region undecided.
+///
+/// # Cost
+/// One intersection of two blend surfaces, and the crossings of their contact curves.
+fn cut_of_two_pieces(
+    traced: &Traced,
+    (i, j): (usize, usize),
+    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
+    through: &[(Vec3, usize)],
+    points: &[SewPoint],
+) -> Result<Option<SurfaceIntersection>, BlendError> {
+    let sheet = &traced.sheet;
+    let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+    // Decision: the cut over the tight bands of both ([`TracedPiece::tight_band`]), after the crossings of
+    // stage 2 above, which ask the cuts of each piece with the faces, not the cut of both; and no cut where
+    // the boxes of the tight bands miss each other by more than twice the largest local tolerance. A cut stays
+    // only if the middle of its branch lies inside both pieces, so inside both tight bands, and its points
+    // there on the two surfaces lie within its deviation of its curve, at most the largest local tolerance for
+    // every cut that becomes an edge ([`cut_edge`] fails beyond it). A branch that reaches a rim ends at the
+    // bound of the region, at the point of the table there where the table holds one. In the suite the boxes
+    // of the bands meet for 3 978 pairs per run, those of the tight bands miss for 453 of them.
+    //
+    // Rejected: the bands with their margin beyond the contact curves ([`TracedPiece::band`]), which let the
+    // half branches of a crossing on the rims leave the region a quarter of a band away from the crossing. No
+    // cut can stay in the margin, and the search followed every branch into it: there two blends of one chain
+    // fold over the plane of their joint and two blends on a common support touch again, questions of second
+    // order asked for nothing. Over the 580 parts of the suite the margin cost 1 066 627 evaluations of
+    // surfaces, 69 573 pairs of the subdivision and 26 005 steps of the march more, and left 550 starts more
+    // without convergence. The tight bands cost more where a touch of both surfaces comes to lie on the bound
+    // of the region: at the chamfers of a grid of holes that reach each other exactly, whose contact circles
+    // touch on the top face without a corner, the chamfer takes 47 163 evaluations of curves in place of
+    // 9 663, in 9 ms.
+    let (ti, tj) = (a.tight_band(), b.tight_band());
+    let (bi, bj) = (a.blended.surface.bounding_box(ti), b.blended.surface.bounding_box(tj));
+    if !bi.expanded(2.0 * MAX_LOCAL_TOL).intersects(&bj) {
+        return Ok(None);
+    }
+    let search = SearchRegion {
+        uv_a: ti,
+        uv_b: tj,
+        space: bi.union(&bj),
+    };
+    // The corners at which both pieces touch the surface of one face, where contact curves of both end (the
+    // meeting of two contact curves on a common support, B6, and the corner of a mitre on it): the pieces touch
+    // each other there, and that corner is the singular point of their cut.
+    //
+    // Decision: the zone about such a corner, where the gap of the fits (10⁻⁷ to 10⁻⁶ mm) leaves both surfaces
+    // within the tolerance of each other, governs only the tracer: the corner is the point there, and the
+    // vertex keeps the tolerance of the corner, not the zone; the curves that end there carry their measured
+    // deviation. The zone is no uncertainty of the place, which the construction knows. In the suite 47 hints
+    // of this stage lie in such a zone, up to 2.2·10⁻³ mm wide by the measured gap of the fits (2 beyond
+    // MAX_LOCAL_TOL); in the sweeps 620, 274 of them beyond. Rejected: the zone as the tolerance of the vertex,
+    // which would need a bound of its own beyond MAX_LOCAL_TOL; and the exact blend surfaces in the zone,
+    // which narrow it (at most 8.5·10⁻⁴ mm in the suite, 59 beyond 10⁻³ in the sweeps) but leave the question.
+    let touched_at = |set: &BTreeSet<usize>, k: usize| -> BTreeSet<FaceId> {
+        set.iter()
+            .filter(|&&c| sheet.curves[c].start == Some(k) || sheet.curves[c].end == Some(k))
+            .filter_map(|&c| sheet.curves[c].kind.touched())
+            .collect()
+    };
+    let mut touching: Vec<usize> = through
+        .iter()
+        .enumerate()
+        .filter(|&(_, &(_, k))| k < sheet.corners.len() && !touched_at(ci, k).is_disjoint(&touched_at(cj, k)))
+        .map(|(h, _)| h)
+        .collect();
+    // The crossings of their contact curves that are no hint yet, beyond the faces of their common supports,
+    // where both touch the surface of such a face at one point: the pieces touch each other there as at a
+    // corner of both. After the points of `through`; a branch that ends at one gets a point of its own.
+    let beyond: Vec<Vec3> = contact_crossings(traced, i, j, ci, cj)?
+        .into_iter()
+        .filter(|&(p, tol)| {
+            !through
+                .iter()
+                .any(|&(q, k)| q.coincides(p, floored_tolerance(points[k].tol) + tol))
+        })
+        .map(|(p, _)| p)
+        .collect();
+    touching.extend(through.len()..through.len() + beyond.len());
+    let hints = Hints {
+        through: through.iter().map(|&(p, _)| p).chain(beyond.iter().copied()).collect(),
+        known: common_cross_sections(traced, i, j),
+        touching,
+        // The bands in parts along each piece: the search region is the box of each tight band, which holds
+        // stretches of the blend beside the band where the band swings across it, and only a cut inside both
+        // pieces stays (below).
+        asked: [a.tight_band_parts(), b.tight_band_parts()],
+    };
+    // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
+    // counts with the linear resolution, and a fit keeps FIT_ACCURACY, a tenth of it: two fitted blends lie
+    // within a fifth of the resolution of their exact surfaces, so that the resolution decides above the noise
+    // of the fits already. Rejected: the sum (1.2·10⁻⁵ for two blend surfaces), which changed no result of the
+    // suite and cost 40 to 50 % more tracing in the cuts of two blends of the crossed segments at r = 13 and of
+    // the mitre in the ring cut by another, where the zones about the crossings grow with the tolerance.
+    let x = a
+        .blended
+        .surface
+        .intersect(&b.blended.surface, &search, &hints, LINEAR_RESOLUTION)
+        .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+    // Two pieces of blends, no face: every undecided region fails the cut, as before the regions existed.
+    settle_uncertain(&x, [None, None], LINEAR_RESOLUTION, |_| true)
+        .map_err(|why| failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why))?;
+    Ok(Some(x))
+}
+
+/// Whether the branch `branch` of a cut of the pieces `a` and `b` ([`cut_of_two_pieces`], a on the first surface)
+/// lies inside both: its middle, within its tolerance ([`TracedPiece::locate`]).
+///
+/// # Cost
+/// One evaluation of the branch and of its curves on both surfaces; two places on a piece.
+fn lies_inside_both(branch: &IntersectionBranch, a: &TracedPiece, b: &TracedPiece) -> bool {
+    let m = (branch.t0 + branch.t1) / 2.0;
+    let (middle, tol) = (branch.curve.eval(m), branch.tolerance());
+    a.locate(branch.pcurve_a.eval(m), middle, tol) == PiecePlace::Inside
+        && b.locate(branch.pcurve_b.eval(m), middle, tol) == PiecePlace::Inside
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Whether the test on this thread leaves the special cases of the sewing unchecked ([`unverified`]).
+    static UNVERIFIED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `body`, the blend of a test, without the checks of the special cases of the sewing against their general
+/// cases ([`joined_pieces_share_no_cut`]), which every other test of the crate makes: for a part at a known limit of
+/// the general case, where the check takes its time and finds no answer. The checks are back afterwards, also if
+/// `body` unwinds.
+///
+/// # Preconditions
+/// Not inside another call of itself.
+#[cfg(test)]
+pub(crate) fn unverified<T>(body: impl FnOnce() -> T) -> T {
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) {
+            UNVERIFIED.set(false);
+        }
+    }
+    assert!(
+        !UNVERIFIED.replace(true),
+        "the checks are left out once, not inside one another"
+    );
+    let _back = Back;
+    body()
+}
+
+/// Whether the special cases of the sewing are checked against their general cases here: in a build with the feature
+/// always, in the tests of the crate unless the test leaves them out ([`unverified`]).
+#[cfg(any(test, feature = "verify-special-cases"))]
+fn verifies_special_cases() -> bool {
+    #[cfg(test)]
+    let checked = !UNVERIFIED.get();
+    #[cfg(not(test))]
+    let checked = true;
+    checked
+}
+
+/// The special case of [`joined_closely`] against the general case: the cut of the closely joined pieces `i` and `j`
+/// computed all the same ([`cut_of_two_pieces`], with the points both share as its hints), which holds no branch
+/// inside both. Unrecorded ([`pm_trace::Trace::unrecorded`]): the check is no work of the feature, whose record and
+/// counters stay those of the special case, but for what the check leaves in a cache that the feature reads
+/// afterwards (three of the 580 part tests then count fewer marching steps and solves).
+///
+/// Raises [`BugKind::Inconsistent`], with the edges of both pieces, where the cut holds a branch inside both pieces or
+/// fails: the two ways to answer contradict each other.
+///
+/// # Cost
+/// That of the cut of two pieces, for every closely joined pair: over the part tests 46 s in place of 28.5 s, 16 s of
+/// them for the two joints of the one round whose joints are not proven alone (see [`joined_closely`]).
+#[cfg(any(test, feature = "verify-special-cases"))]
+fn joined_pieces_share_no_cut(
+    world: &World,
+    traced: &Traced,
+    events: &BTreeMap<(usize, usize), Vec<usize>>,
+    points: &[SewPoint],
+    (i, j): (usize, usize),
+    (ci, cj): (&BTreeSet<usize>, &BTreeSet<usize>),
+) {
+    let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+    let through = shared_points(&traced.sheet, events, points, (i, j), (ci, cj));
+    // Per cut how many of its branches lie inside both pieces, and how many it has; all of it unrecorded.
+    let cut = pm_trace::Trace::unrecorded(|| {
+        cut_of_two_pieces(traced, (i, j), (ci, cj), &through, points).map(|cut| {
+            cut.map(|x| {
+                let inside = x
+                    .branches
+                    .iter()
+                    .filter(|branch| lies_inside_both(branch, a, b))
+                    .count();
+                (inside, x.branches.len())
+            })
+        })
+    });
+    let contradiction = match cut {
+        Ok(None | Some((0, _))) => return,
+        Ok(Some((inside, all))) => format!("holds {inside} of its {all} branches inside both"),
+        Err(why) => format!("fails: {why:?}"),
+    };
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::Operations,
+        [a.edge, b.edge]
+            .into_iter()
+            .filter_map(|e| world.edge(e).name().cloned())
+            .collect(),
+        format!(
+            "the pieces {i} and {j} of a sheet are joined closely and not cut against each other, but their cut \
+             {contradiction}"
+        ),
+    );
 }
 
 /// The places where a cut of two pieces meets a third piece, inside it: where three blends meet above a face that
@@ -6314,6 +6469,152 @@ mod tests {
     };
     use crate::imprint::{GroupMember, ImprintEdge, PointGroups};
     use crate::prelude::*;
+
+    /// The sheet of the rounds of radius `radius` along `edges` of `body`, traced, with the points the table of the
+    /// sewing starts with, its corners.
+    fn traced_with_its_corners(
+        world: &World,
+        body: BodyId,
+        edges: Vec<pm_topology::EdgeId>,
+        radius: f64,
+    ) -> (super::Traced, Vec<super::SewPoint>) {
+        use crate::blend::BlendOptions;
+        use crate::blend::definition::chains;
+        use crate::blend::trace::{Continuations, Tracing, trace};
+        let spec = crate::BlendChainSpec {
+            edges,
+            section: Arc::new(pm_geometry::BlendSection::Circular(pm_geometry::Law::Constant(radius))),
+            skip_unblendable: false,
+        };
+        let options = BlendOptions::default();
+        let found = chains(world, body, &[spec], |_| options.propagate).expect("the edges can be rounded");
+        let traced = match trace(world, &found, &options, &Continuations::new()).expect("phase B succeeds") {
+            Tracing::Traced(traced) => *traced,
+            Tracing::Overlap(..) => panic!("rounds of one convexity overlap nothing"),
+        };
+        let points = traced
+            .sheet
+            .corners
+            .iter()
+            .map(|c| super::SewPoint {
+                position: c.position,
+                tol: c.tol,
+                vertex: None,
+                on_edge: None,
+                hint: false,
+            })
+            .collect();
+        (traced, points)
+    }
+
+    /// The curves of the sheet that bound its piece `i`.
+    fn curves_of(traced: &super::Traced, i: usize) -> std::collections::BTreeSet<usize> {
+        traced.sheet.pieces[i].loops.iter().flatten().map(|u| u.curve).collect()
+    }
+
+    /// The edge of `body` between the points `a` and `b`.
+    fn edge_from(world: &World, body: BodyId, a: Vec3, b: Vec3) -> pm_topology::EdgeId {
+        let at = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < 1e-9);
+        world
+            .body(body)
+            .edges()
+            .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
+            .map(|e| e.id())
+            .expect("an edge between the two points")
+    }
+
+    #[test]
+    fn the_cut_of_two_closely_joined_pieces_holds_nothing_inside_both() {
+        // The top of a block with rounded corners, its rim one chain of straight edges and quarter circles: every
+        // piece is joined closely to the next, and the cut of each such pair, computed all the same, finds their
+        // cross circle and nothing inside both. The check agrees and says nothing.
+        let mut world = World::new();
+        let body = crate::blend_tests::rounded_block(&mut world);
+        let rim = edge_from(&world, body, Vec3::new(3.0, 0.0, 10.0), Vec3::new(17.0, 0.0, 10.0));
+        let (traced, points) = traced_with_its_corners(&world, body, vec![rim], 1.0);
+        let events = std::collections::BTreeMap::new();
+        let mut joined = 0;
+        for i in 0..traced.pieces.len() {
+            for j in i + 1..traced.pieces.len() {
+                if !super::joined_closely(&world, &traced, i, j) {
+                    continue;
+                }
+                joined += 1;
+                let (ci, cj) = (curves_of(&traced, i), curves_of(&traced, j));
+                let through = super::shared_points(&traced.sheet, &events, &points, (i, j), (&ci, &cj));
+                let cut = super::cut_of_two_pieces(&traced, (i, j), (&ci, &cj), &through, &points)
+                    .expect("the cut of two pieces that continue each other")
+                    .expect("their tight bands meet at the joint");
+                let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+                assert!(
+                    cut.branches.iter().all(|branch| !super::lies_inside_both(branch, a, b)),
+                    "pieces {i} and {j}: {:?}",
+                    cut.branches
+                );
+                assert!(!cut.branches.is_empty(), "pieces {i} and {j} share their cross circle");
+                super::joined_pieces_share_no_cut(&world, &traced, &events, &points, (i, j), (&ci, &cj));
+            }
+        }
+        assert!(
+            joined >= 8,
+            "each of the eight pieces is joined closely to its two neighbours: {joined}"
+        );
+    }
+
+    #[test]
+    fn a_cut_inside_both_pieces_contradicts_that_they_are_not_cut() {
+        // Two top edges of a cube that meet at a corner, rounded with r = 2: their rounds cut each other in the mitre
+        // from the corner to the crossing (2, 2, 10) of their contact curves on the top. They are not joined closely;
+        // asked as if they were, the check finds the mitre inside both and raises the contradiction.
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        crate::boolean_tests::name_all(&mut world);
+        let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+        let edges = vec![
+            edge_from(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
+            edge_from(&world, body, p(0.0, 0.0), p(0.0, 10.0)),
+        ];
+        let (traced, points) = traced_with_its_corners(&world, body, edges, 2.0);
+        assert_eq!(traced.pieces.len(), 2);
+        assert!(!super::joined_closely(&world, &traced, 0, 1));
+        let events = std::collections::BTreeMap::new();
+        let (ci, cj) = (curves_of(&traced, 0), curves_of(&traced, 1));
+        // The crossing of their contact curves on the top is a point both share.
+        let through = super::shared_points(&traced.sheet, &events, &points, (0, 1), (&ci, &cj));
+        assert!(
+            through.iter().any(|&(at, _)| at.dist(p(2.0, 2.0)) < 1e-6),
+            "{through:?}"
+        );
+        let cut = super::cut_of_two_pieces(&traced, (0, 1), (&ci, &cj), &through, &points)
+            .expect("the cut of the two rounds")
+            .expect("their tight bands meet");
+        let (a, b) = (&traced.pieces[0], &traced.pieces[1]);
+        let inside: Vec<_> = cut
+            .branches
+            .iter()
+            .filter(|branch| super::lies_inside_both(branch, a, b))
+            .collect();
+        assert_eq!(inside.len(), 1, "the mitre: {:?}", cut.branches);
+        let payload = pm_errors::Bug::guard(|| {
+            super::joined_pieces_share_no_cut(&world, &traced, &events, &points, (0, 1), (&ci, &cj));
+        })
+        .expect_err("the cut contradicts the exclusion");
+        assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+        assert_eq!(payload.objects.len(), 2, "the two edges: {:?}", payload.objects);
+        assert!(payload.detail.contains("holds 1 of its"), "{}", payload.detail);
+    }
+
+    #[test]
+    fn a_test_leaves_the_checks_of_the_special_cases_out_for_its_body_alone() {
+        assert!(super::verifies_special_cases(), "every test checks");
+        let inside = super::unverified(super::verifies_special_cases);
+        assert!(!inside);
+        assert!(super::verifies_special_cases(), "and again after");
+        // Also where the body unwinds.
+        let unwound = std::panic::catch_unwind(|| super::unverified(|| panic!("inside")));
+        assert!(unwound.is_err());
+        assert!(super::verifies_special_cases());
+    }
 
     #[test]
     fn the_paths_between_two_vertices_are_every_way_along_the_cuts_once_each() {

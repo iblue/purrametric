@@ -105,6 +105,8 @@ use crate::EdgePieces;
 use definition::Chain;
 use pm_trace::{Module, Span, Trace};
 use stitch::Sewn;
+#[cfg(test)]
+pub(super) use stitch::unverified;
 use trace::{Traced, Tracing};
 
 /// The least reach of a sheet beyond the end of its chain and the reach of the search beyond the vertex of an edge
