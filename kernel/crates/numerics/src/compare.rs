@@ -14,6 +14,9 @@
 //! built on it), and the call says why. An ε there makes the comparison intransitive (a ≈ b, b ≈ c, but a ≉ c), breaks
 //! sorting and hides that one question is asked twice.
 //!
+//! There is one function for each kind of comparison, with the tolerance as an argument named at the call and derived
+//! from the tolerance model (linear, angle times lever, parameter resolution, second order).
+//!
 //! The functions for the kinds of quantities live beside the types they compare: [`crate::Vec3::coincides`] and
 //! [`crate::Vec3::side_within`] for points and directions (and those of [`crate::Vec2`]),
 //! [`crate::compare_parameters`] and [`crate::Range`] for parameters, [`crate::touch_zone`] for touches.
@@ -109,7 +112,8 @@ pub fn classify(value: f64, tol: f64) -> Comparison {
 /// −0 and +0 are `Equal`.
 ///
 /// `reason` says at the call why the quantities are exactly comparable, as a non-empty string literal (a lint of the
-/// kernel checks that). It is not evaluated; it appears only in the message of a violated precondition.
+/// kernel checks that). It is not evaluated; it appears only in the message of a violated precondition, which aborts
+/// out of line, in a cold function, so the reason costs nothing at run time.
 ///
 /// # Preconditions
 /// `a` and `b` are not NaN: NaN is a bug, not `Equal`.

@@ -11,6 +11,10 @@
 //!
 //! The phases of the blend do the work of both rounds; this module only adds the step before them. A blend stays a
 //! sheet sewn into the body: the older round is one more round of the same operation, after the new one.
+//!
+//! The re-blend is asked only after the plain blend failed with an error that may come from an older round
+//! (`BlendError::may_reach_an_older_round`) and [`older_rounds`] finds one in the way of a chain, and by the fillet
+//! feature only after every overflow failed, so that a body the plain blend closes keeps exactly that result.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -125,7 +129,7 @@ fn is_cross_curve(world: &World, f: FaceId, edge: EdgeId, radius: f64) -> bool {
 /// The older rounds in the way of a new round of `chains`: at a vertex of a chain the faces of a constant circular
 /// section whose radius is at most that of the chain, which its ball cannot roll onto, or, where they meet in a mitre
 /// at that vertex, whose convexity is the opposite, as the chain ends on that mitre (a vertical concave edge below the
-/// mitre of two rim rounds, in the reference of library part 00794911 the rim rolled around the new round); and
+/// mitre of two rim rounds, where the rim rolls around the new round); and
 /// the rounds that end on those at a mitre or continue them at a cross curve, since each stands only with the other.
 /// Sorted by ID.
 ///

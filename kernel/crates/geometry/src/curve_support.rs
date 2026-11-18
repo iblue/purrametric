@@ -216,7 +216,8 @@ impl CurveSupport {
     /// [`CurveSupport::new`] for an edge whose curve `continuation` continues beyond the ends of its data (the data of
     /// an intersection), with `pcurve` its curve number `lane` on the surfaces of the continuation: beyond its data the
     /// support goes on along pieces of the continuation, each as long as `range` in the parameter of the curve, built
-    /// as a search for a contact point reaches them ([`CurveSupport::window`]).
+    /// as a search for a contact point reaches them ([`CurveSupport::window`]). The pieces follow from the definition
+    /// alone, each from the end of the one before, so they do not depend on which searches asked first.
     ///
     /// # Preconditions
     /// As for [`CurveSupport::new`]; `continuation` continues `curve`, `lane` < 2, `range` is longer than the parameter
@@ -294,10 +295,8 @@ impl CurveSupport {
     /// ([`CurveEval::domain`]), with an infinite end where the curve runs on without end. It ends where the curve
     /// ends: the bounds of a search for a contact point on it, which the curve can only be evaluated within.
     ///
-    /// Why bounded: the Newton of a cross section moves s freely, and on a curve that ends (a branch of an
-    /// intersection) it left the curve far behind its end: the round of bug report 2026-11-01-233018 (and four more of
-    /// that night) asked for s = −8423, far beyond the end of the branch, and the evaluation aborted. Bounded by the
-    /// reach, Newton stops at the end, and a ball that would roll beyond it has no cross section there.
+    /// The Newton of a cross section moves s freely; bounded by the reach, it stops at the end of a curve that ends (a
+    /// branch of an intersection), and a ball that would roll beyond it has no cross section there.
     ///
     /// # Cost
     /// O(1), taken by [`Self::new`].

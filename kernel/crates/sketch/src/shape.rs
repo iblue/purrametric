@@ -6,6 +6,9 @@
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
 //! computation. What a click snapped to stays with the tool: it gives existing or new points as references and adds the
 //! relations a snap implied as constraints of the same batch.
+//!
+//! New points are created at constructed positions, which decide the direction of a shape (e.g. the side of an arc);
+//! the solve only keeps them.
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};

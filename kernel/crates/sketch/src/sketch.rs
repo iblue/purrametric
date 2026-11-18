@@ -24,6 +24,8 @@ use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointI
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
 /// [`Sketch::new`] and kept by the editing methods, which solve after every change and, except `drag`, analyse.
 ///
+/// Every sketch is planar.
+///
 /// # Cost
 /// About 340 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
 /// derivation and an entry of the index per object, in nodes shared between versions.

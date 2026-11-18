@@ -11,6 +11,9 @@
 //! points of the sewing): made at its point with its tolerance, merged where the groups merge the vertices of the
 //! body, split into edges where the groups split them. So an edge of the sheet and its counterpart run between twins,
 //! and joining them meets the vertices exactly.
+//!
+//! The faces of the pieces exist from C1 on, and the sheet is a valid sheet body from then: every loop chained, every
+//! edge with one or two lanes, two of them in opposite directions ([`SheetBody::new`] checks it).
 
 use std::collections::{BTreeMap, BTreeSet};
 

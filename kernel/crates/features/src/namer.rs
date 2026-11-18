@@ -34,9 +34,9 @@
 //! of a box counting as the same place, see [`SplitGroup::ranked`]). Members whose boxes agree within the linear
 //! resolution are marked ambiguous: nothing tells them apart reliably, so references to them are not allowed.
 //!
-//! Why neighbourhood before location: it belongs to what the feature creates and does not depend on dimensions; a
-//! piece keeps its key as long as it borders the same objects, wherever it moves. Why bounding boxes and not the
-//! parameter space: there pieces on periodic surfaces and opposite pieces fall together.
+//! A piece keeps its key as long as it borders the same objects, wherever it moves: the neighbourhood does not depend
+//! on dimensions. The location is ranked by bounding boxes in space, where pieces on periodic surfaces and opposite
+//! pieces stay apart.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;

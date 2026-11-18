@@ -17,7 +17,7 @@
 //! | `Inward` | `Along` | +curve′ | −normal of the surface | −pcurve′ | −κ_n of the surface |
 //! | `Inward` | `Against` | −curve′ | −normal of the surface | +pcurve′ | −κ_n of the surface |
 //!
-//! Why `uv_tangent` is negated once more for `Inward`: the normal of the surface is ∂u × ∂v. Seen from its side the
+//! `uv_tangent` is negated once more for `Inward`: the normal of the surface is ∂u × ∂v. Seen from its side the
 //! (u, v) plane appears in its usual orientation, and left on the surface is left in (u, v). For `Inward` the normal of
 //! the face is the opposite, the view comes from the other side, and left and right swap; so that "the face lies left
 //! of the lane" holds in (u, v) too, the direction of travel is reversed there. The point-in-face test relies on that

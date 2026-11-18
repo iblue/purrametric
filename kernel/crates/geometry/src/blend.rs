@@ -1,6 +1,9 @@
 //! The surface of a blend between two supports: the cross section of a rolling ball or the chord of a chamfer along an
 //! edge, folded to an analytic type where the edge and both supports keep the same shape under a motion along the edge,
 //! otherwise the procedural [`BlendSurface`], with its contact curves and cross curves.
+//!
+//! Not covered: the cross sections `Conic` and `Curvature` and the smooth course of a parameter; a chamfer with
+//! offsets that vary fails with [`BlendSurfaceError::Unsupported`].
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -70,6 +73,9 @@ pub struct Sample {
 ///
 /// Invariant: the samples of `Linear` ascend strictly in `at`, at least two; `Part` has f0 < f1. Established by
 /// [`Law::linear`] and [`Law::restricted`].
+///
+/// Not covered: the smooth course (a C² cubic spline through the samples). The piecewise linear course has a kink in
+/// its derivative at every inner sample, so its blend surface is only G1 across the cross sections there.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
@@ -238,6 +244,11 @@ pub enum BlendSection {
     /// Chamfer: a straight chord across the edge. Its centre C lies at the distance `left` from the left support and
     /// `right` from the right one, each on the side of its normal the support names; the contact points are the feet of
     /// C on the supports, and the cross section is the line through both, crossing its supports at an angle.
+    ///
+    /// `left` and `right` are offsets of the supports, not lengths along them: with `left` = `right` = w the contact
+    /// curves are those of the ball of radius w, which on two planes with normals at the angle a lie w · tan(a/2) from
+    /// the edge. An offset may be below 0, a centre beyond its support, so that every chord between two contact points
+    /// has a section; the contacts are still the feet of C.
     ///
     /// Invariant: both courses are positive along the edge, or one is below 0 and both feet lie on their supports. The
     /// caller establishes it (two positive lengths along the supports always give that; a feature checks its measures,
@@ -591,12 +602,13 @@ impl BlendSupport {
 ///
 /// Invariant: `centre` stays the same along the whole blend. Established by the operation, which splits an edge where
 /// its opening changes sign.
-///
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendSupport {
     /// The cross section touches the surface tangentially, the centre on the side `centre` of its normal.
     Surface(Surface, NormalSide),
-    /// The cross section touches the curve: a cliff edge, along which the ball rolls.
+    /// The cross section touches the curve: a cliff edge, along which the ball rolls. It has no sense of turning of
+    /// the centre about the curve: the parameters of a blend on this support start at a cross section
+    /// ([`BlendStart::Section`]), whose angle about the curve fixes the side, and the march keeps it.
     Curve(Arc<CurveSupport>),
 }
 
@@ -1426,6 +1438,13 @@ impl Surface {
     ///
     /// with ε the sign of X_ρ, η that of ε·X_h and α = atan2(\|X_ρ\|, \|X_h\|).
     ///
+    /// v = 0 lies in the middle of the contact points, not at the point nearest to the edge, so that the place of the
+    /// contact points is symmetric and independent of how the supports open. Whether X_ρ or X_h is zero is decided by
+    /// the rule for directions: over the band of length ℓ it departs from the axis or the radial direction by at most
+    /// the linear resolution; the contact points then lie within half the linear resolution of the surface. A contact
+    /// point within [`ON_AXIS`] of the axis lies on it: the cone has its apex there, the pole of the contact curve, and
+    /// a contact point beyond the axis has no section, since a chord does not fold over the axis as a lemon does.
+    ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at t0 where the centre is not decided: moving a direction of a support by the
     /// angular resolution would move the centre by more than the linear resolution (a blade of material, where the
@@ -1605,6 +1624,8 @@ impl Surface {
     /// a sphere under a rotation about the axis of a circle on them (a circle on a plane lies perpendicular to its
     /// normal, on the others it is a circle of latitude); a torus if the centre of the circle lies nearer to the axis
     /// of the torus than min(r, |R|), so that it is a circle of latitude and not a meridian or a circle of Villarceau.
+    /// Not covered: an extrusion along a generator, which keeps its shape too but counts as not keeping it, since the
+    /// cross section on it needs the Newton of the procedural blend surface.
     ///
     /// # Preconditions
     /// The edge the symmetry comes from lies on the surface.
@@ -2760,10 +2781,13 @@ impl Blended {
     /// ([`BlendSurface::edge_domain`]), as far as it goes. In closed form for a folded blend, where that plane is the
     /// plane or half plane of the symmetry, which is the plane of the cross section as well.
     ///
+    /// The continuation is asked only on a side across whose end of the data the distance of the point from the edge
+    /// still falls, where the foot may lie beyond the data; one Newton searches the data and the course on those sides.
+    /// A surface whose grown range the data of its edge do not reach is searched over the course alone.
+    ///
     /// Where the distance is stationary at an end of the data within the linear resolution, the foot lies up to the
     /// resolution beyond it and the end is that foot, if the distance has a minimum there. Newton, bounded at the end,
-    /// cannot converge to it: where it fails, the end is the answer. Before, such a foot 2.25·10⁻⁸ beyond the data of
-    /// an edge failed where a curve that went on found it.
+    /// cannot converge to it: where it fails, the end is the answer.
     ///
     /// # Errors
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent

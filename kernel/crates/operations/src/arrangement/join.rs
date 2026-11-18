@@ -11,7 +11,9 @@
 //! subtraction leaves two pieces touching along an edge of the tool, each participant's edge holds a face of either
 //! piece, and joined by participant the pieces would hang together. Such a pair is paired anew by the wedges of
 //! material around the line ([`paired_by_participant`]): each lane of the first participant with the lane of the
-//! second that bounds the same wedge, on two edges side by side ([`pair_anew`]). Then every vertex where the
+//! second that bounds the same wedge, on two edges side by side ([`pair_anew`]): every lane of the first participant
+//! stays on its curve, detached onto a copy of its own edge ([`World::detach_lane`]), and the lanes of the second get
+//! the curves that joining gives them. Then every vertex where the
 //! participants were joined that has more than one fan of faces around it gets a vertex per fan
 //! ([`separate_fans`]), so that regrouping the shells parts the pieces.
 //!
@@ -355,7 +357,8 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
 ///
 /// Only edges with a local tolerance are measured along: it was set to a measured value and has no margin against a
 /// rounding, while an edge at the floor of the tolerances has it. The vertices of curves that are not analytic are
-/// measured at the ends of the curves there.
+/// measured at the ends of the curves there. The measure is that of the full check, so a result the check would refuse
+/// by a rounding or by the end of a curve carries its real tolerance.
 ///
 /// # Errors
 /// [`ArrangementError::ToleranceExceeded`] where a deviation lies above [`pm_numerics::MAX_LOCAL_TOL`].

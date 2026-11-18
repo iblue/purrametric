@@ -152,7 +152,8 @@ pub struct SheetConnection {
 /// a sketch drawn tangent to each other, or edges of a body. It meets the outer loop of every section once, in the order
 /// of the sections; the matching runs a side edge through those points as through the points of a connection, and the
 /// side faces beside it follow the chain between the sections ([`pm_geometry::GuidedLoftSurface`]), by its parameter,
-/// which is C1 where its pieces join tangentially ([`CurveChain`]).
+/// which is C1 where its pieces join tangentially ([`CurveChain`]). The pieces must join tangentially
+/// ([`LoftError::GuideCorner`]).
 ///
 /// Invariant: the pieces of the chain meet within `tol`, each within the domain of its curve. Established by the caller
 /// (a precondition of the loft).
@@ -352,6 +353,9 @@ fn index(k: usize) -> u32 {
 
 /// Matches the sections `bodies` of a loft and splits their sheets, so that each matched chain of loops has the same
 /// number of pieces in every section, in the same order (see the module).
+///
+/// `start` begins the outer chain only; every chain of holes begins at the first section with vertices on its loop,
+/// at the start of that loop. Connections and guides act on the outer chain only.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets, which are split.
@@ -989,7 +993,8 @@ fn from_reference(
 /// points of the connections, from the point of the first one ([`cut_at`]); then the arcs between the points of two
 /// connections that follow each other around the loops, of all sections from section 0 on, matched as open chains
 /// from their starts ([`in_order`]): in order where two have as many pieces, else by the fractions of their arc length,
-/// as a poorer loop is matched against a richer one.
+/// as a poorer loop is matched against a richer one. The points of the connections take the place of the start and
+/// of the rules that place it, so a connection changes the loft only on the arcs on both sides of it.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -1272,16 +1277,10 @@ struct Neighbour {
 ///   parts as the richer one has pieces between the points matched to its ends. Where the poorer one is `known`, every
 ///   matched section is split alike, so that all keep the same pieces.
 ///
-/// Deviation from the rules of seam on seam for two rings and of the start for the first split point, measured on the
-/// references of the library:
-/// - Two rings: the second begins at its point nearest to the start of the first, not at its seam (28 of 28 lofts of
-///   two rings with centres apart, among them circles in planes that are not parallel and ellipses whose major axes
-///   point opposite ways, e.g. library part 00883094, where seam on seam twists the loft by half a turn). Where the
-///   rings share an axis and their seams lie in one direction, as in most sketches, both rules agree.
-/// - A ring against points: the split point nearest to the start is matched to the point of `known` nearest to it in
-///   space (57 of 58 lofts of a circle against a polygon; the start itself in 51), not always to the start, e.g.
-///   library part 00297350, whose start pairs the crescent the wrong way round. Distances in space, not across the
-///   course relative to the centroids (50 of 58).
+/// Two rings are not matched seam on seam: the second begins at its point nearest to the start of the first, so that
+/// circles in planes that are not parallel and ellipses whose major axes point opposite ways do not twist. Where the
+/// rings share an axis and their seams lie in one direction both agree. Against points, the split point nearest to the
+/// start is matched to the point of `known` nearest to it, by distances in space, not always to the start.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.
@@ -1466,15 +1465,9 @@ fn fractions(world: &World, pieces: &[Piece]) -> (Vec<f64>, f64) {
 /// both loops matched: every other point of the poorer one is matched to a point of the richer one, in the order of
 /// both loops, two of them never to the same one nor to the start, so that the sum of the differences of their
 /// fractions of the arc length from the start is least ([`least_ordered_assignment`]). Where every point of the poorer
-/// loop has a nearest fraction of its own in that order, this is that nearest point, the rule as measured; where two
-/// would fall to the same point, the least sum decides between them.
-///
-/// Deviation from the rule as measured, which matched each point to the nearest fraction and failed where two points
-/// fell to one: the second loft of library part 00776983 matches a quadrilateral against a hexagon with two edges of
-/// 0.003 mm, whose fractions lie within 0.0002 of their neighbours, and its reference matches the two points of the
-/// quadrilateral that fall to one by the nearest fraction to the two neighbours of the hexagon, as the least sum does.
-/// The least sum keeps the measured rule wherever that rule decides, because each of its terms is then least on its
-/// own.
+/// loop has a nearest fraction of its own in that order, this is that nearest point; where two would fall to the same
+/// point, the least sum decides between them. The least sum gives the nearest fraction wherever that decides, because
+/// each of its terms is then least on its own.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets.

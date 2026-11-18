@@ -44,7 +44,8 @@ pub enum EndCondition {
     /// first point beyond the sketch where it crosses the surface, entering or leaving, so that a cut from the plane
     /// through the axis of a cylinder ends where it leaves the cylinder. A plane parallel to the sketch ends the side at
     /// its distance, as a vertex does; a tilted plane or a curved surface ends it in a cap on the surface. A plane must
-    /// lie ahead of the whole profile on the side.
+    /// lie ahead of the whole profile on the side. The face need not be planar here; [`PlaneChoice`] asks for a planar
+    /// face only where a plane is needed ([`PlaneChoice::chosen`]).
     UpToFace(PlaneChoice),
     /// At the faces of the solids of the part the profile meets next: along each line from the profile in the
     /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
@@ -61,6 +62,9 @@ pub enum EndCondition {
     /// of the box of every body of the state before the feature and the regions of the feature, plus
     /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the
     /// part.
+    ///
+    /// A side that finds nothing to go through (the bodies lie behind the sketch or in its plane) has no length: alone
+    /// the extrusion fails, beside another side the side ends at the sketch.
     ///
     /// Through all on both sides stands for a symmetric extrusion through all as well: the end of a side through all
     /// is no dimension of the design, so making the shorter side as long as the longer one would change no cut or
@@ -1008,6 +1012,10 @@ impl Side {
 /// or at bodies (step 6 of [`ExtrudeFeature::regenerate`]): every side a prism of its own from the sketch ([`prism`]
 /// over [`Side::range`]), cut where it ends ([`side_pieces`]); the pieces of both sides united into one tool, or
 /// several where they lie apart. A side that finds nothing to go through has no prism.
+///
+/// A side up to a surface beside a side at a length (or none) is one prism from the far end of the other side, cut by
+/// the sheet alone, which lies ahead of the sketch and so cuts only its own side. A side up to bodies stays a tool of
+/// its own, since bodies may lie on both sides of the sketch.
 ///
 /// # Errors
 /// Those of [`side_pieces`] and of the union.

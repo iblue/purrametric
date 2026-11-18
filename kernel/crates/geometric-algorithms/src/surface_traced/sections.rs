@@ -70,10 +70,7 @@ pub(super) type SectionsWay = Result<Option<Sections>, IntersectionError>;
 /// smooth about it.
 ///
 /// Addition: the implicit way keeps to [`Surface::implicit`], whose signed distance is a distance near the whole
-/// surface; a spindle torus enters it by its parametrization in the general way, whose subdivision and intersections
-/// of rims against a blend surface cost a hundred times this way on the rounds of a revolved part. Two blend surfaces
-/// took the general way, both subdivided into pairs, which cost up to a second per pair on the rounds of crossed
-/// revolved arc segments and of a boss with a rounded foot.
+/// surface; a spindle torus enters it by its parametrization in the general way.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Distance<'s> {
     Implicit(Implicit<'s>),
@@ -86,7 +83,9 @@ impl<'s> Distance<'s> {
     /// The signed distance of `surface` over its range `range` for the way along the cross sections, which searches
     /// within the space `space`; empty where it has none. A blend surface has one where its radius is constant and it
     /// lies on its tube over the range within the space, proven with at most `halvings` quarterings of the cells of
-    /// the proof ([`BlendSurface::on_its_tube`]).
+    /// the proof ([`BlendSurface::on_its_tube`]). A blend surface whose tube the proof does not show (a fold of its
+    /// band, two parts of its curve of centres within twice the radius of each other within the space, chunks beyond
+    /// its edge that wind around the curve again, a radius that varies) has none, decided before the search.
     ///
     /// # Cost
     /// For a blend surface of constant radius the proof of its tube; O(1) otherwise.
@@ -554,11 +553,13 @@ impl Search<'_> {
 
     /// True if every point within `reach` of `at` lies farther than the tolerance from the side `x_side`, X, over its
     /// range ([`Lipschitz::excludes`] with [`DISTANCE_LIPSCHITZ`]), with the signed distance d (`distance`) at `at`,
-    /// which it returns as well: first by |d|, since d vanishes on X over its range and changes no faster than the point moves, so |d|
-    /// bounds the distance from X from below; then, where that does not decide, by the distance from X over its range
-    /// (its projection), which also leaves out the zeros of d away from that range. For a blend surface as X that
-    /// distance is |d| itself where the nearest point of its tube lies on X over its range
-    /// ([`BlendSurface::tube_place`]), and the projection would decide as |d| did.
+    /// which it returns as well: first by |d|, since d vanishes on X over its range and changes no faster than the
+    /// point moves, so |d| bounds the distance from X from below; then, where that does not decide, by the distance
+    /// from X over its range, decided against the reach ([`surface_distance::within`]), which also leaves out the zeros
+    /// of d away from that range. For a blend surface as X its distance and its place on the tube come from one foot on
+    /// the curve of its centres ([`BlendSurface::tube_distance_and_place`]); the distance from X is |d| itself where
+    /// the nearest point of its tube lies on X over its range ([`BlendSurface::tube_place`]), and the decision by the
+    /// distance from X would decide as |d| did.
     ///
     /// # Cost
     /// The signed distance; for a cell that |d| does not decide the decision of the distance from X, for a blend
@@ -754,16 +755,21 @@ fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
 }
 
 /// The axis along which the open cell `cell` of the blend surface `surface` is halved, which comes nearer to a sweep
-/// than to being away, against the signed distance `distance` of the other side, with `spread` the spread γ + β of its test of a sweep ([`keeps_sign`]): γ the half angle of the cone of the gradients of
-/// d over its box, β that of the change of S_v over it (see [`Search::section_start_points`]); `room` the angle of
-/// the axis of that cone from the right angle with S_v. The axis of the larger share of the reach ([`reach_axis`]),
-/// unless its halves leave the spread where it is within the angular resolution while the halves along the other axis
-/// reduce it and keep at least half the room each (with the cone over the box of the half and S_v at its centre), and
-/// the share of the reach of the other side, L · h_u or R · h_v, is at least `min_size`; then the other axis.
+/// than to being away, against the signed distance `distance` of the other side, with `spread` the spread γ + β of its
+/// test of a sweep ([`keeps_sign`]): γ the half angle of the cone of the gradients of d over its box, β that of the
+/// change of S_v over it (see [`Search::section_start_points`]); `room` the angle of the axis of that cone from the
+/// right angle with S_v. The axis of the larger share of the reach ([`reach_axis`]), unless its halves leave the spread
+/// where it is within the angular resolution while the halves along the other axis reduce it and keep at least half the
+/// room each (with the cone over the box of the half and S_v at its centre), and the share of the reach of the other
+/// side, L · h_u or R · h_v, is at least `min_size`; then the other axis.
+///
+/// The room tells a crossing from a touch: across a crossing the angle of the gradients to the right angle with S_v
+/// stays about that of the crossing in both halves, while along a touch it closes in proportion to the distance from
+/// it, and the half towards it loses at least half of it; such a cell is halved by its reach.
 ///
 /// Termination: the other axis is taken only while its side's share of the reach is at least the minimum size, so at
-/// most log₂ of its first share over the minimum size times; every other halving is that of the reach, as before,
-/// which ends at the minimum size or at [`SUBDIVISION_MAX_PAIRS`].
+/// most log₂ of its first share over the minimum size times; every other halving is that of the reach, which ends at
+/// the minimum size or at [`SUBDIVISION_MAX_PAIRS`].
 ///
 /// # Cost
 /// The box of the patches, the cone of the gradients and S_v of both halves along the reach, and where they gain

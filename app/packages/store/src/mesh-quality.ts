@@ -27,11 +27,9 @@ export const DRAG_PIXELS = 4;
 export const MESH_ANGLE = 0.2;
 
 /**
- * The angle of a preview while the user drags a value, in rad: twice `MESH_ANGLE`, at least 16 segments to a circle.
- * At the coarse chord the angle decides the mesh of a round of a small radius (measured on a round of radius 1 along
- * an edge of 171 mm: 4277 triangles at `MESH_ANGLE`, 2067 at this angle, a third of the time of the tessellation);
- * sixteen segments still read as a circle while the shape moves, and the fine preview after the drag restores the
- * finer angle.
+ * The angle of a preview while the user drags a value, in rad: twice `MESH_ANGLE`, at least 16 segments to a circle. At
+ * the coarse chord the angle decides the mesh of a round of a small radius, which it about halves; sixteen segments
+ * still read as a circle while the shape moves, and the fine preview after the drag restores the finer angle.
  */
 export const DRAG_MESH_ANGLE = 2 * MESH_ANGLE;
 

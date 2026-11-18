@@ -22,7 +22,8 @@
 //! test has a time budget. It fails the test if it lies more than [`PERF_TOLERANCE`] above its budget; a time below
 //! [`PERF_MIN_TIME`] is not checked, because there the scatter of the system is as large as the time. Without the
 //! request ([`Timing::Reported`]) each time is measured once and judged the same way, but a time above its budget is
-//! only reported as such ([`TimeCheck::Over`]) and fails nothing.
+//! only reported as such ([`TimeCheck::Over`]) and fails nothing. The reference of a time is the budget of the test,
+//! written for the machine the tests are developed on; no time is kept in a snapshot.
 
 use std::cmp::Ordering;
 

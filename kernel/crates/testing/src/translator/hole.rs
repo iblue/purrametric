@@ -246,6 +246,10 @@ impl Builder<'_> {
     /// the bore and `core_line_3` the cap at its start. 00477336 tells the pieces of a split cap by the bores of the
     /// two instances of a hole and builds right so.
     ///
+    /// The instance `hole-N` is the point number N in the order of the locations, as CADFS makes one
+    /// instance per location and the kernel names an instance by its points. The other lines of the profile
+    /// (`core_line_1`, `cbore_start_line_N`, `csink_start_line_N`) are unsupported.
+    ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for another query or line; [`TranslationError::Query`] for a hole or an
     /// instance the program does not have.
@@ -335,7 +339,8 @@ fn union_items(union: &Expr) -> Option<&[Expr]> {
 }
 
 /// True if `error` refuses the head of a hole for being as wide as the bore, without depth, or as deep as the hole or
-/// deeper: a head without a shoulder or without a bore below it.
+/// deeper: a head without a shoulder or without a bore below it. Such a hole is unsupported, not failed: the kernel
+/// refuses these heads on purpose ([`HoleFeature::check`]), while CADFS builds them.
 fn degenerate_head(error: &ParameterError) -> bool {
     matches!(
         error,
@@ -355,7 +360,8 @@ fn degenerate_head(error: &ParameterError) -> bool {
 /// `ANSI`), the `size` and the `engagement` (`75%`) of the table.
 ///
 /// The thread is no geometry: the references have only the bore of the tap drill (e.g. library part 00749228, M4 with
-/// a bore of 3.3 mm).
+/// a bore of 3.3 mm). A tapped hole whose program lacks `majorDiameter`, or `tappedDepth` where the thread does not
+/// run through, is unsupported, not translated without its thread.
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for another table, type, standard or pitch, and for a tapped hole without the

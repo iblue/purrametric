@@ -633,8 +633,9 @@ fn assemble(
 }
 
 /// The pieces of a branch not covered by a known branch. On a closed branch a known branch covers the range between
-/// the feet of its ends on the branch if its ends and its middle lie within the tolerance and that of the known branch. On an open branch it covers the range the two share: from the foot of each of its ends that lies on
-/// the branch, or else from the end of the branch that lies on it, if the middle of that range lies on it as well. A
+/// the feet of its ends on the branch if its ends and its middle lie within the tolerance and that of the known branch.
+/// On an open branch it covers the range the two share: from the foot of each of its ends that lies on the branch, or
+/// else from the end of the branch that lies on it, if the middle of that range lies on it as well. A
 /// closed branch stays closed if nothing covers it; otherwise its uncovered arcs are open.
 ///
 /// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
@@ -757,10 +758,8 @@ fn uncovered(
 /// both: for a transversal crossing the zone of its angle α at the middle of `k`, tol / sin α
 /// ([`first_order_reach`]), within which the surfaces stay within the tolerance of each other; for a tangential one
 /// the tolerance. The known branch is an edge of one face lying on the other surface within the tolerance, and where
-/// the surfaces cross at a small angle their line runs anywhere in that zone: the slanted side of a prism crossing a
-/// wall at 1.3° next to its apex edge, which lies 3.7·10⁻⁶ beyond the wall, crossed it 1.6·10⁻⁴ below the edge, and
-/// the strip of the wall between the two lines lay on the side within the tolerance, inside one seam and outside the
-/// other.
+/// the surfaces cross at a small angle their line runs anywhere in that zone (the slanted side of a prism crossing a
+/// wall at a small angle next to its apex edge). Within the zone the line of the surfaces and the edge are one curve.
 ///
 /// # Cost
 /// Two evaluations of curves in (u, v) and two normals for a transversal `k`.

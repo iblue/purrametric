@@ -357,6 +357,7 @@ class GlassTargets {
  * behind), and shades the nearest glass over the result. The back faces of glass bodies and the glass and opaque faces
  * behind them show through, also glass behind glass. Glass writes no depth into the frame, so that the edges behind it
  * stay visible. Invariant: the targets are those of the size prepared last.
+ */
 export class GlassPass {
   private targets: GlassTargets | null = null;
 

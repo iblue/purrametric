@@ -970,13 +970,14 @@ impl<'w> EdgeRef<'w> {
     /// ([`World::insert_slit`]) or that joins two loops ([`World::join_loops`]). The face lies on both sides, so the
     /// edge bounds nothing; an operation removes it with [`World::remove_slit`] before it returns.
     ///
-    /// Not a slit is an edge whose two lanes lie in two different loops of the same face: a winding ring that does
-    /// not separate a face on a surface periodic in both directions ([`World::cut_ring`]), e.g. a meridian of a
-    /// torus. Its face meets it from two different copies of the parameter plane, and it bounds two boundaries of
-    /// the face, like the seam that kernels with seam edges keep. Nor is an edge whose two lanes lie in one loop at
-    /// two places ([`EdgeRef::lies_at_two_places`]): a cut that takes a corner out of a ring whose side face has both
-    /// rims on one side edge joins the two loops of that face into one that runs along a piece of the edge on both
-    /// rims. The face lies on one side of it at each place, and it bounds the face twice.
+    /// Not a slit is an edge whose two lanes lie in two different loops of the same face: a winding ring that does not
+    /// separate a face on a surface periodic in both directions ([`World::cut_ring`]), e.g. a meridian of a torus. Its
+    /// face meets it from two different copies of the parameter plane, and it bounds two boundaries of the face, like
+    /// the seam that kernels with seam edges keep. Nor is an edge whose two lanes lie in one loop at two places
+    /// ([`EdgeRef::lies_at_two_places`]): a cut that takes a corner out of a ring whose side face has both rims on one
+    /// side edge joins the two loops of that face into one that runs along a piece of the edge on both rims. The face
+    /// lies on one side of it at each place, and it bounds the face twice. Decided combinatorially first, by the loops
+    /// of the lanes, then by their places.
     ///
     /// # Cost
     /// O(1); where both lanes lie in one loop, those of [`EdgeRef::lies_at_two_places`].
@@ -1177,7 +1178,7 @@ impl<'w> BodyMut<'w> {
         BodyRef::new(self.world, self.id)
     }
 
-    /// Replaces the name.
+    /// Replaces the name. The topology never derives names from the surroundings; the feature layer sets them.
     pub fn set_name(&mut self, name: Name) {
         self.world.bodies.get_mut(self.id).name = name;
     }

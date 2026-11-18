@@ -19,11 +19,9 @@
 //! Sides that are not on lanes (seams, poles, the rectangle of a face without a bounding loop) are straight in the
 //! parameter plane and need no correction. The faces are integrated in parallel and summed in the order of their IDs.
 //!
-//! Deviation from the documented algorithm (the triangles alone, subdivided until each meets its share of the
-//! target): the polygons of the loops differ from the region by the sagitta of every chord, and subdividing the
-//! triangles does not change their union. A circle sampled in n chords lacks about (2π / n)² / 6 of its area; a
-//! relative target of 10⁻⁹ would need some 80,000 chords. With the correction of the sides the result is exact up to
-//! the quadrature at any sampling, so the boundary is sampled coarsely ([`MASS_BOUNDARY_ANGLE`]).
+//! The polygons of the loops differ from the region by the sagitta of every chord, which subdividing the triangles
+//! does not change. With the correction of the sides the result is exact up to the quadrature at any sampling, so the
+//! boundary is sampled coarsely ([`MASS_BOUNDARY_ANGLE`]).
 //!
 //! The integrals of the mass properties are taken relative to the centre of the box of the body and in units of its
 //! diagonal: all ten of them are then of the size of the volume, so one target bounds them all, and the second
@@ -54,6 +52,9 @@ use crate::tessellate::PlaneRegion;
 const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 
 /// How often the turn of the tangent between sampled points is halved for a face whose integral does not converge.
+/// The triangles of a face reach out to their chords, and beyond the region the surface need not be regular (a blend
+/// surface folds just beyond its contact curve); about such a fold the density and the curve of a side change fast,
+/// which a long side takes many cells to resolve. Three halvings reach 64 chords a circle.
 const MASS_BOUNDARY_REFINEMENTS: usize = 3;
 
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.

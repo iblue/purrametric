@@ -77,6 +77,10 @@ impl Surface {
     /// - blends, lofts, guided lofts, a NURBS against another kind, an analytic against a procedural kind, two
     ///   different procedural kinds: never; `Undecided`.
     ///
+    /// The pairs of analytic kinds answer as `GeometricAlgorithmsSurface::lies_on` of the geometric algorithms does
+    /// over a region whose diagonal is the extent. The motions of two sweeps are compared as defined, bit for bit. Two
+    /// NURBS surfaces that are different maps onto one set of points stay undecided.
+    ///
     /// # Parameters
     /// - `other`: the surface to compare with; the question is symmetric.
     /// - `tol`: the distance within which positions and lengths count as one, in model units, e.g. the tolerance
@@ -544,8 +548,8 @@ mod tests {
 
     #[test]
     fn two_sweeps_with_one_motion_are_one_where_their_profiles_are_one_line() {
-        // The faces of one side of a twisted sweep along x whose profile line was cut into pieces (bug report
-        // 2026-11-14-125806): each piece starts at its own end, and one direction is rounded in its last bit.
+        // The faces of one side of a twisted sweep along x whose profile line was cut into pieces: each piece starts at
+        // its own end, and one direction is rounded in its last bit.
         let spine = Curve::Line(Line::new(Vec3::new(-20.0, 0.0, 0.0), -Vec3::X));
         let sweep = |origin: Vec3, direction: Vec3, rate: f64| {
             let profile = Curve::Line(Line::new(origin, direction));

@@ -99,14 +99,15 @@
 //! line with the other surface within its range is such a point (see the function `rims`).
 //!
 //! **Budgets.** The budgets of the tests of the repository are the measurements of their first version: a counter
-//! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`]. The
-//! work on the performance of the intersection lowers them step by step, down to the 30 ms a whole round may take.
+//! rounded up to a round number at most 10 % above it, a time rounded up and at least [`crate::PERF_MIN_TIME`].
 //!
-//! **Why sheets.** The kernel never intersects unbounded surfaces: a boolean or a blend intersects faces, whose loops
-//! bound the search in the parameter planes and in space ([`FaceAlgorithmsFaceRef::intersect`]). A test of the
-//! unbounded surfaces would measure a search the kernel never makes, over regions far larger than any face. A sheet of
-//! one face on the surface, bounded by a polygon in its parameter plane, is the smallest model the kernel itself
-//! intersects ([`pm_operations::OperationsWorld::surface_sheet`]).
+//! **Sheets.** Each surface is tested as a sheet of one face on it, bounded by a polygon in its parameter plane, the
+//! smallest model the kernel itself intersects ([`pm_operations::OperationsWorld::surface_sheet`]): the kernel never
+//! intersects unbounded surfaces; a boolean or a blend intersects faces, whose loops bound the search in the parameter
+//! planes and in space ([`FaceAlgorithmsFaceRef::intersect`]).
+//!
+//! The test is the boundary of its intersection, as the part is of its features: it catches a bug of the kernel
+//! ([`Bug::guard`]) and reports it as the outcome `bug` with its kind.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -860,7 +861,9 @@ fn cells_apart(run: Option<[(usize, usize); 2]>) -> usize {
 /// U4: an intersection of the faces of `test` without a piece, a point and an undecided region says that the faces have
 /// no common point: the grid of the signs of the distance ([`SignGrid`], [`SIGN_GRID`] points per direction) changes
 /// its sign nowhere inside both faces; a change is a branch the intersection missed. A pair without a signed distance
-/// on either side is not checked, nor a result with anything.
+/// on either side is not checked, nor a result with anything. A change of sign counts only where the surfaces cross
+/// inside the implicit face as well (the feet of both neighbours on the implicit surface lie in its face): the signed
+/// distance is that of the whole surface, which may cross the other face beside the implicit one.
 ///
 /// # Cost
 /// Only for an empty result with a signed distance: [`SIGN_GRID`]² evaluations and classifications.
@@ -1029,7 +1032,8 @@ fn data_violation(piece: &FacePiece) -> Option<String> {
 
 /// The check of symmetry: b with a gives the topology of a with b (`main`, the result read back with the roles
 /// swapped), its points within the tolerance of the intersection ([`Topology`]). Nothing to check where a with b fails,
-/// which the test reports already; b with a must not fail where it does not.
+/// which the test reports already; b with a must not fail where it does not. The bits may differ: the search makes
+/// choices on ties by the order of the pair.
 pub(crate) fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
     let Ok(Ok(given)) = &main.result else {
         return Vec::new();
@@ -1073,7 +1077,8 @@ pub(crate) fn mirror() -> Transform {
 /// - the topology of the images, read back through the reflection, is that of a with b, its points within the
 ///   tolerance of the intersection ([`Topology`]); the parameters of a point are the same on a surface and its image.
 ///
-/// Nothing to check where a with b aborts with a bug, which the test reports already.
+/// Nothing to check where a with b aborts with a bug, which the test reports already. The reflection is in a plane of
+/// the axes ([`mirror`]), so that the placement rounds as the original does.
 pub(crate) fn reflection(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
     let mirror = mirror();
     let mirrored = || -> Result<(World, [FaceId; 2], Intersected), String> {
@@ -1192,7 +1197,9 @@ impl<'s> Places<'s> {
 /// divided at the middle of the longer side of the range of a ([`Split::of`]); the pieces of both halves joined where
 /// they end at the same point of the line of the split form the topology of the whole, its points within the tolerance
 /// of the intersection ([`Topology`]). Nothing to check where the faces have no region; a failure of the whole or of a
-/// half is one.
+/// half is one. The halves are regions of the surfaces, not halves of the face a, so that a branch on the line of the
+/// split is a branch as any other. Not covered: the points `Touching`, whose place is determined only to the zone of
+/// their touch, which the result does not carry.
 pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
@@ -1224,13 +1231,16 @@ pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
     checked().err().map(failure).into_iter().collect()
 }
 
-/// The rims of the search region against the intersection of the surfaces over it (the test C6 of the plan of the
-/// intersections): each of the four rim lines of the range of a surface, as a curve ([`SurfaceEval::parameter_line`]),
-/// intersected with the other surface over its range ([`GeometricAlgorithmsCurve::intersect_surface`]). Every point of
-/// the intersection of the surfaces at which a piece leaves the region (`Boundary`) on that line is a point of the
-/// curve against the surface, within its zone along the line or within the tolerance in space, or lies on a section of
-/// it; and every crossing (`Transversal`) of the line is such a point. The intersection of a curve and a surface is the
-/// special case, and the leaving of a piece the general one: both find the same crossings of the rim.
+/// The rims of the search region against the intersection of the surfaces over it: each of the four rim lines of the
+/// range of a surface, as a curve ([`SurfaceEval::parameter_line`]), intersected with the other surface over its range
+/// ([`GeometricAlgorithmsCurve::intersect_surface`]). Every point of the intersection of the surfaces at which a piece
+/// leaves the region (`Boundary`) on that line is a point of the curve against the surface, within its zone along the
+/// line or within the tolerance in space, or lies on a section of it; and every crossing (`Transversal`) of the line is
+/// such a point. The intersection of a curve and a surface is the special case, and the leaving of a piece the general
+/// one: both find the same crossings of the rim. A touch of a rim line is no point where a piece leaves and is left out
+/// of the second direction, which asks for a point of the intersection of the surfaces of any kind within the tolerance
+/// of the crossing, not for a `Boundary` point on that rim. A rim line that is unbounded or contracts to a point has no
+/// curve to intersect.
 fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
@@ -2278,7 +2288,9 @@ fn knots(degree: usize, k: &[f64], periodic: bool) -> Result<Arc<KnotVector>, St
 }
 
 impl SurfaceFile {
-    /// The surface; a blend surface is the procedural one, fitted over the range of its edge.
+    /// The surface; a blend surface is the procedural one, fitted over the range of its edge, also where
+    /// [`Surface::blend`] would fold it to a cylinder or a torus. Likewise an extrusion, a sweep, a loft and a guided
+    /// loft are built as what they are, also where a closed form describes the same surface.
     ///
     /// # Errors
     /// A text for the developer if the data do not make a surface: an axis parallel to its hint, knots or points of a

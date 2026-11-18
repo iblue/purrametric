@@ -154,6 +154,7 @@ export class ProgramRequest<U extends string> implements Resolvable {
  * that are still being compiled whether they are done (see [`ProgramRequest.resolve`]). A frame draws with the
  * programs that are linked and falls back to plainer ones for the others; while any is being compiled, the viewer asks
  * for another frame.
+ */
 export class ProgramCache {
   private readonly parallel: KHR_parallel_shader_compile | null;
   private readonly requests: Resolvable[] = [];

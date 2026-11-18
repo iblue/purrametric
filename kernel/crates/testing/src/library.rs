@@ -595,7 +595,9 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// no defect of the data as long as its geometry is right.
 const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
-/// The world of the STEP file with its solids, and the solids measured.
+/// The world of the STEP file with its solids, and the solids measured. The file is read with its tolerances up to
+/// [`REFERENCE_TOLERANCE_BOUND`]. A solid whose mean thickness 2·V / A lies within the linear resolution of 0 is a
+/// sliver, the remains of a broken export, and the reference fails.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
@@ -638,9 +640,8 @@ pub(crate) struct Measured {
 
 /// The accuracy of the area sensitivity of a body, relative to the diagonal of its box: a hundredth. It only scales a
 /// tolerance, which needs no more than two digits; a solid has a sensitivity of a few times its size (a cube of
-/// diagonal L about 5·L, a ball of diagonal L about 7·L), so the error stays near a thousandth of it. Measured: at a
-/// thousandth the rounds a reference exported as B-splines did not converge (3 faces of library part 00888582), at a
-/// hundredth they do, within 0.1 % of the sensitivity of the exact shape.
+/// diagonal L about 5·L, a ball of diagonal L about 7·L), so the error stays near a thousandth of it. A finer accuracy
+/// lets the rounds a reference exports as B-splines fail to converge.
 const SENSITIVITY_ACCURACY: f64 = 1e-2;
 
 /// The figures ([`figures`]) and the area sensitivity of `body`.
@@ -764,7 +765,8 @@ pub(crate) fn area_tolerance(area: f64, sensitivity: f64) -> f64 {
 /// The indices of the solids of a reference with a repetition of all of them undone: if the reference has k times as
 /// many solids as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as
 /// often; otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`])
-/// and the same box.
+/// and the same box. A solid the program builds twice in the same place is in our part twice too, which the k-th
+/// keeps.
 ///
 /// # Cost
 /// O(n²) comparisons of figures for n solids of the reference; references have at most a few hundred.

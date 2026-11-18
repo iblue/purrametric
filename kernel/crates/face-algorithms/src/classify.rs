@@ -74,7 +74,8 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
 /// See [`crate::FaceAlgorithmsFaceRef::try_lies_within`]: the side of the place beyond the box `reach`, as far beyond
 /// its upper corner as the box is wide and high, by the crossings of its paths alone ([`side_by_crossings`]). On a
 /// surface without periods the lanes all lie in the box and the plane beyond it is connected, so that every place
-/// beyond the box lies on the side of this one.
+/// beyond the box lies on the side of this one. The place is a place of the parameter plane and is not evaluated on
+/// the surface: it need not lie in the domain of the surface.
 pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Option<bool> {
     if source.loop_count() == 0 || source.surface().is_periodic() || !reach.is_finite() {
         return Some(false);
@@ -107,6 +108,9 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
     uv: Vec2,
     index: Option<&LaneIndex>,
 ) -> Result<Option<Containment>, i32> {
+    // When every move on the first lane is degenerate, the next lanes serve as references in turn: the left of every
+    // lane is inside, and a point on the extension of a straight lane cannot be classified from that lane. With an
+    // index the lanes nearest to the point come first, so that the path crosses few lanes.
     let from = |reference: LanePos, tol: f64| -> Option<Result<Containment, i32>> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
@@ -501,6 +505,8 @@ pub(crate) fn first_crossing<'c>(
 /// its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same side of
 /// the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
 ///
+/// A side along a lane or an intersection that fails counts as a meeting: what cannot be told outside is not outside.
+///
 /// # Cost
 /// The growing of the rectangle; per side an intersection per lane and shift whose box meets it; per loop and shift a
 /// containment; one classification.
@@ -647,7 +653,8 @@ fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axi
 
 /// The levels of coordinate `axis` that [`inner_point`] tries after the middle of the range and the middles of the
 /// lanes: the middles between consecutive ones of those middles and the ends of the range, ascending, where they lie
-/// farther apart than [`UV_CROSSING_TOL`].
+/// farther apart than [`UV_CROSSING_TOL`]. Between two consecutive levels no lane of constant v lies (each one's
+/// middle is a level), so a line there runs along no lane, and the middles cover the range of the face.
 ///
 /// # Cost
 /// O(n log n) for n lanes, one allocation for the sorted levels and one for the result; computed only when the levels

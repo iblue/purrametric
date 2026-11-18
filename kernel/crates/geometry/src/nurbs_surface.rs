@@ -23,6 +23,11 @@
 //! normal of a ray is linear in its parameter σ, A + σ · C; with the coefficients of A and C, m · (A + σ · C) > 0 for
 //! every σ ≥ 0 if m · A > 0 and m · C ≥ 0, and otherwise up to σ = min(m · A) / max(−m · C). First the sides in u
 //! along the range of the knots in v, then the sides in v along the range in u already continued, corners included.
+//!
+//! At a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other direction
+//! reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too: its base
+//! must be positive and its slope not negative against m; otherwise the side in v is not continued at all. The ray
+//! itself is checked by the same linear test. Both are conservative and need no halving to infinity.
 
 use std::cmp::Ordering;
 use std::fmt;

@@ -163,7 +163,9 @@ pub(crate) fn merges_faces(world: &World, a: FaceId, b: FaceId) -> bool {
 
 /// The groups of faces across `edges` that lie on one surface, each sorted, ordered by their first face: every pair
 /// of faces across one of the edges is asked once whether it shares its surface, and the pairs that do are joined
-/// into groups together, so that the result does not depend on the order of the edges.
+/// into groups together, so that the result does not depend on the order of the edges. A pair whose question fails
+/// ([`pm_geometric_algorithms::IntersectionError`] from the closed form) stays apart, as faces side by side on one
+/// surface are allowed. A pair without a closed form of the question is skipped before the extents of its faces.
 ///
 /// # Cost
 /// O(edges · log) for the pairs, the extent of every face of a pair with a closed form once

@@ -484,6 +484,9 @@ pub struct BugFile {
 /// Writes the reproduction file of a bug and returns its number. Set by the application when it creates the part:
 /// the kernel is a library and does not know whether it runs on a desktop, a server or in a browser; where the file
 /// goes is decided by the application, that it is written by the kernel.
+///
+/// Every clone of a part (the history of a session holds many) shares one sink; an implementation that counts or
+/// collects uses interior mutability.
 pub trait BugSink: Send + Sync {
     /// Stores the file and returns its number.
     fn write(&self, file: BugFile) -> BugId;

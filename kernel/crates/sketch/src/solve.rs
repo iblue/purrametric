@@ -5,7 +5,9 @@
 //! it is drawn, and this moves the geometry least, so nothing jumps. The solve starts from the stored state. Without
 //! a drag the anchor is the stored state itself; in a drag it is the stored state with what is dragged (a point, the
 //! points of an entity, the radius of a circle) at its target with the weight [`DRAG_WEIGHT`], and the rest follows
-//! it.
+//! it. The dragged unknowns are not put at their targets as the start: from the stored state the solver slides along
+//! the solutions towards the targets (see [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and
+//! a drag that repeats many solves does not accumulate their errors.
 
 use std::cmp::Ordering;
 

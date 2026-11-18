@@ -99,7 +99,7 @@ pub trait GeometricAlgorithmsBlended {
     /// The contact point with the support `side` at u: of the exact cross section of a blend surface, or the contact
     /// point of the reference moved by the symmetry.
     ///
-    /// Addition: the width of the strip at a place, without fitting a contact curve over a range.
+    /// It gives the width of the strip at a place without fitting a contact curve over a range.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] where a blend surface has no cross section at u.
@@ -112,6 +112,8 @@ pub trait GeometricAlgorithmsBlended {
     /// plane the line or circle in the coordinates of its frame. Exact and defined beyond [u0, u1]. On a sphere whose
     /// axis is not that of the symmetry, the fit through the parameters of the points of the circle over the turn from
     /// u0 ([`Surface::fit_pcurve`]), periodic and so defined beyond [u0, u1] as well, its deviation that of the fit.
+    /// Whether the axis of the sphere is that of the symmetry is decided by the rule for directions: the angle times
+    /// the radius of the sphere within the linear resolution.
     ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
     /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1],

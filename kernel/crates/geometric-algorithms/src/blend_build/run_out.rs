@@ -116,6 +116,10 @@ impl Build<'_> {
     /// first break is not. The anchor of the model of the motion of the ball beside the end lies from there on, next to
     /// where the cross sections are no longer conditioned ([`Self::run_out_anchor`]).
     ///
+    /// The rates at the run-out come from these differences alone, not from closed forms. They decide no accuracy:
+    /// every span of the fit is measured at its middle against an exact cross section, and a worse rate at the end
+    /// only halves the last span further.
+    ///
     /// # Errors
     /// [`SolveError`] where a cross section beside the end has no solution, or a support has a pole at `seeds`.
     ///

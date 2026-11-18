@@ -8,7 +8,8 @@
 //! ([`crate::NurbsSurface`]); an extrusion of a NURBS curve within one piece of it likewise. Every other surface with
 //! bounds of its higher derivatives ([`SurfaceEval::higher_derivative_bounds`]) gets the Taylor polynomial of degree
 //! n − 1 about the middle of the region, n = 4 where its third derivatives are continuous over the region and n = 3
-//! otherwise, as a bicubic patch ([`taylor_patch`]).
+//! otherwise, as a bicubic patch ([`taylor_patch`]). The patches of neighbouring regions do not join; the subdivision
+//! uses each one alone.
 //!
 //! **Certificate.** Along the segment from the middle c to a point p of the region, g(τ) = S(c + τ(p − c)) has the
 //! derivatives of the Taylor polynomial T at τ = 0 up to the order n − 1, so by the remainder of Lagrange (in its
@@ -138,7 +139,8 @@ impl Approximation {
     /// patch cut to `part` ([`Patch::subdivided`]), with the same bounds of the deviation, of the second derivatives
     /// and of the least normal, which hold over every part of the region they were proven for; and as the cone of the
     /// normals the narrower of this cone and that of the coefficients of the normal of the cut patch widened by the
-    /// angle of the deviation of the normals, both of which hold every normal of the surface over `part`.
+    /// angle of the deviation of the normals, both of which hold every normal of the surface over `part`. The deviation
+    /// does not fall with the part; whoever needs that asks [`crate::Surface::approximate`] over it.
     ///
     /// # Preconditions
     /// `part` lies in the region of the patch and has a width in both directions.
@@ -210,7 +212,8 @@ pub(crate) fn widened_angle(half: f64, angle: UpperBound) -> f64 {
 /// sum of the magnitudes of its terms (Higham's γₙ), which the same passes on magnitudes give. The patch lies within the
 /// largest such error of the polynomial everywhere (the Bernstein basis is a partition of unity), and its derivatives
 /// along u within 2 · 3 / β of that (the coefficients of the derivative are 3 / β times the differences of neighbours),
-/// along v alike.
+/// along v alike. The offsets α are taken from the middle as given, the point the coefficients belong to, not as the
+/// half width about the centre of the region.
 ///
 /// # Returns
 /// The patch and the bounds of its distance from the polynomial in position, along u and along v.

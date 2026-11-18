@@ -338,6 +338,9 @@ impl Surface {
     /// is not evaluated ([`Surface::held_at_ends`]: a pole of a NURBS surface, an end of the data of a blend surface or
     /// of a curve a surface is built on); unbounded elsewhere.
     ///
+    /// The ends beyond which the surface is not evaluated bind wherever they lie, so that a search that wanders off its
+    /// window never evaluates the surface beyond them; knowing them takes no fit, unlike the whole domain.
+    ///
     /// # Cost
     /// [`Surface::search_window`], the domain over it and O(1).
     pub fn search_bounds(&self, uv: Vec2) -> Box2 {
@@ -346,7 +349,7 @@ impl Surface {
 
     /// The bounds of a search that starts in `window` and converges in it: where the surface ends within the window
     /// ([`Surface::domain_around`], [`Domain::bounds`]) and at the ends beyond which it is not evaluated wherever they
-    /// lie ([`Surface::held_at_ends`]); unbounded elsewhere. See [`Surface::search_bounds`] for the decision.
+    /// lie ([`Surface::held_at_ends`]); unbounded elsewhere, as for [`Surface::search_bounds`].
     ///
     /// # Preconditions
     /// `window` is not empty.

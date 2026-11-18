@@ -13,6 +13,10 @@
 //! edge or a face) deliver only what lies in the interior of both objects: a hit at the end of an edge or on the
 //! boundary of a face belongs to the question of lower dimension, which asks with at least the same tolerance and
 //! therefore finds it.
+//!
+//! The algorithms read a face through an interface ([`FaceSource`] inside the crate), so that each serves created
+//! faces, loops planned on an existing face ([`FaceAlgorithmsFaceRef::classify_against`]) and a borrowed
+//! [`PlannedFace`] before it is inserted ([`FaceAlgorithmsPlannedFace`]).
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
@@ -475,7 +479,8 @@ pub trait FaceAlgorithmsFaceRef {
     /// hits along the boundary across a vertex joined; the sides decided by `classify` at the middles between the
     /// places (the missing side at an end of the range counting as the other one). Where a middle lies on the
     /// boundary, the curve lies on it from place to place (or to the end of the range), and the places beside the
-    /// middle are one place along the boundary.
+    /// middle are one place along the boundary. The curve in space is taken beside `pcurve`, since the intersection
+    /// is computed in space.
     ///
     /// # Preconditions
     /// `pcurve` describes `curve` on the surface over [t0, t1]; t0 ≤ t1; `tol` > 0.
@@ -616,6 +621,10 @@ pub trait FaceAlgorithmsFaceRef {
     /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`] over the region of both faces, with the tolerance with which the
     /// faces are intersected, and the normals of the faces point the same way there (the orientation of the surfaces
     /// combined with the facings).
+    ///
+    /// Two planes, or two surfaces of revolution about a common axis whose profiles lie on each other, lie on each
+    /// other everywhere, so the answer holds for the whole of both faces; other surfaces count as one only if they are
+    /// equal. A pair missed so stays two faces where one would do, which is allowed.
     ///
     /// # Errors
     /// The errors of [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`].

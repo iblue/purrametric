@@ -146,9 +146,11 @@ fn end_in_touch_zone(
 /// edge, over the reach tol / sin β at which a curve crossing a surface at the angle β leaves its tolerance
 /// ([`first_order_reach`]), a point of the edge lies on the boundary of the face or outside it. Within the tolerance
 /// the crossing lies anywhere in that stretch, and where the stretch meets the boundary the crossing is a place of
-/// the boundary, which the question of the edge against the edges of the face answers. The edge of a wall crossing the
-/// slanted side of a prism at 1.2° came 1.8·10⁻⁴ before the apex edge of the side, which lies on the wall within its
-/// tolerance; both places were events, and the cuts of the wall and of its neighbour ended at different ones.
+/// the boundary, which the question of the edge against the edges of the face answers.
+///
+/// Only a zone longer than the minimum size of an edge with that tolerance ([`MIN_FEATURE_FACTOR`] times it) is
+/// asked, which holds at angles below about 5.7°; then the two ends of the stretch are classified in the face. A
+/// shorter zone is false.
 ///
 /// # Cost
 /// A derivative and a normal per transversal point; at a flat angle two evaluations, two projections and two

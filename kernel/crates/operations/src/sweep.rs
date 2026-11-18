@@ -538,8 +538,10 @@ fn lies_in_path_plane(s: &ChainPiece, normal: Vec3) -> bool {
 
 impl Motion {
     /// The motion of the segment `s` (number `k`) of a path in the plane with the unit normal `normal`, twisted by
-    /// `twist`: a translation along a line and a turn about the axis of a circle without twist, exactly as before the
-    /// twist existed; [`Motion::Along`] for every other segment that lies in the plane.
+    /// `twist`: a translation along a line and a turn about the axis of a circle without twist, exactly the motions of
+    /// a sweep without a twist; [`Motion::Along`] for every other segment that lies in the plane. A jump of the
+    /// curvature at an inner knot of a NURBS segment is not checked: the knots of a NURBS curve have a multiplicity of
+    /// at most degree − 2, so the curve is C2 and its curvature continuous.
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a curve out of the plane, of an intersection or on a surface, a rational
@@ -730,7 +732,9 @@ fn extent_across(world: &World, p: &Profile, place: &Transform, frame: &Frame) -
 /// True if a turn of the profile `p` about `axis` by `angle` leaves a gap between its ends below the minimum size:
 /// the arc of the point of the profile farthest from the axis over the rest of the full turn does not surely reach
 /// it (within the tolerance of the profile it fails as below it, as [`SweepError::TooShort`] does). Such a turn is a
-/// full turn.
+/// full turn. The gap is measured at the farthest point of the profile, the reverse of [`SweepError::TooShort`]: the
+/// end faces then move by at most the minimum size anywhere, while a turn with a wider gap keeps its two end faces even
+/// where they come closer than the minimum size near the axis.
 fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool {
     let Some(frame) = Frame::new(axis.origin(), axis.direction(), axis.direction().cross(p.normal)) else {
         return false;
@@ -1039,6 +1043,9 @@ pub(crate) fn sweep(
 ///   the angle is k whole turns ([`profile_orbits`]): the side face of an edge goes on as the side faces of the edges
 ///   it is turned onto, a rectangle by half a turn a band of Möbius with two side faces and two side edges, a square by
 ///   a quarter turn one side face on both rims of one side edge.
+///
+/// A closed path of one segment is swept whole, as a full turn is, with side faces between ring edges and no copy of
+/// the profile.
 ///
 /// # Errors
 /// [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no whole number of turns and does not map the

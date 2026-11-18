@@ -48,6 +48,10 @@
 //!
 //! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
 //! projections of the strips about the known branches ([`Related::blend_first`]).
+//!
+//! Not covered: a rule for the supports without a signed distance (NURBS, extrusion, loft, guided loft, sweep,
+//! blend); there the search decides with the branches of the relation as known branches. The branches carry no
+//! origin, as [`crate::IntersectionBranch`] has no such field.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -83,12 +87,11 @@ const STRIP_DOUBLINGS: usize = 16;
 const STRIP_SAMPLES: usize = 9;
 
 /// The most cells the rule for a round on a support with a signed distance encloses before it gives up and leaves the
-/// region to the search. A round along a straight edge on a plane needs a few dozen (33 for the round of 8 mm of the
-/// matrix), its boxes lying along the plane. The box of a cell is that of the spans of the fit over it
-/// (`BlendSurface::bounding_box`), which does not shrink with the cell along u: where the blend curves along u (a round
-/// on a cylinder, a cone or a torus), the cells next to the strip find no enclosure beyond the tolerance at any size,
-/// and the rule gives up after these cells, about two milliseconds, against the tens of the search it leaves the
-/// region to.
+/// region to the search. A round along a straight edge on a plane needs a few dozen, its boxes lying along the plane.
+/// The box of a cell is that of the spans of the fit over it (`BlendSurface::bounding_box`), which does not shrink
+/// with the cell along u: where the blend curves along u (a round on a cylinder, a cone or a torus), the cells next to
+/// the strip find no enclosure beyond the tolerance at any size, and the rule gives up after these cells, a small
+/// fraction of the cost of the search it leaves the region to.
 const MAX_CELLS: usize = 512;
 
 /// The most boxes [`rim_cuts`] takes of a curve against one rim: a crossing needs about fifty halvings down to the
@@ -142,11 +145,7 @@ impl Related {
     /// of onto the loft (by start values per span and Newton through its sections). The result is that of the search
     /// either way, within the tolerance; only the cost differs.
     ///
-    /// Decision by measurement on the rounds of the matrix of the tests (the search with the contact curve as a known
-    /// branch, the test build with optimizations): a round at the foot of a loft 5.9 s with the blend as a against
-    /// 0.39 s with the loft as a, of a guided loft 0.50 s against 0.047 s. Not for the other supports, where the order
-    /// cost more swapped: a sweep 0.10 against 0.16 s, an extrusion 0.09 against 0.12 s, and on supports with a signed
-    /// distance, whose implicit way is taken whatever the roles, a cylinder 11 against 63 ms.
+    /// Only a loft and a guided loft as the support swap the roles; on every other support they stay as given.
     pub(crate) fn blend_first(&self) -> bool {
         self.blend_first
     }
@@ -522,7 +521,8 @@ fn rim_cuts(pcurve: &PCurve, (t0, t1): (f64, f64), axis: usize, value: f64, cuts
 /// normal of a twin has), and every cell of the region outside the strip along the contact curve ([`contact_strip`])
 /// lies farther than `tol` on that side by the enclosure of the distance over its box. False where the centre does not
 /// lie at its radius from the support (the support is not the one the blend rolls on), where the strip finds no width,
-/// or beyond [`MAX_CELLS`] cells.
+/// or beyond [`MAX_CELLS`] cells. A cell is halved along its longer side in space (its extent in the parameter times
+/// the bound of the derivative across it), so that the boxes stay round.
 ///
 /// # Cost
 /// The strip ([`contact_strip`]); then per cell a box of the blend over it and an enclosure of the distance, O(1),
@@ -954,17 +954,17 @@ fn joints(
 /// parts is parted by boxes ([`apart`]). Every pair of a point of the first and one of the second lies in such a
 /// pair of parts.
 ///
+/// Every joint of the pair counts, each with its own stretches and plane: two pieces that close a chain meet at both
+/// their ends, and the stretch of a piece next to one joint is then its half there at most ([`near_its_side`]). Every
+/// box the proof forms is cut to what the caller asks about ([`asked_in`]): beside the band of a piece of a round its
+/// blend may fold and run back onto the other side of the plane of the joint.
+///
 /// Known limit, slow where it is met: a band along whose rim the fold runs just outside it, the rim at a slant to the
-/// cross sections (the round of r = 13.8 over a hole whose contact curve passes 0.05 from the axis of the hole: the
-/// rim of its band moves across the blend by 0.007 rad per unit along it, and the cross sections run back at once
-/// beyond it). A box that holds a stretch of that rim holds the surface beside the band at one of its ends, beyond
-/// the fold and so beyond the plane of the joint: by 1.3·10⁻⁵ at 0.2 from the joint with the band in 64 parts along
-/// its piece, more farther from it, and in proportion to the length of the box, so that no number of boxes within
-/// reason lets every one lie on its side. The joint is then not proven alone, and the search decides the pair in 7
-/// to 9 s by halving its way along the touch. What would prove it: the band as the surface between its two rims
-/// given as curves, its least height over the plane taken along the rims and, across each cross section, over the
-/// arc between them (at an end of the arc or at the lowest point of its circle), with no box that reaches beside the
-/// band.
+/// cross sections (a round over a hole whose contact curve passes close to the axis of the hole). A box that holds a
+/// stretch of that rim holds the surface beside the band at one of its ends, beyond the fold and so beyond the plane
+/// of the joint, in proportion to the length of the box, so that no number of boxes within reason lets every one lie
+/// on its side. The joint is then not proven alone, and the search decides the pair by halving its way along the
+/// touch.
 ///
 /// # Cost
 /// Per joint and region that of [`near_its_side`]; per pair of parts no joint decides that of [`apart`], at most nine
@@ -1082,6 +1082,11 @@ fn joints_are_all(
 /// branch, within the parameter resolution), the second that and the linear resolution; both the linear resolution
 /// without such a branch.
 ///
+/// The tolerance of a joint comes from whoever built it, as the deviation of the branch it knows there, and the
+/// relation proves with it; it has no bound of its own within which two cross sections are one curve. The map measures
+/// that tolerance once more by the points it pairs, and two measurements of one distance agree up to the linear
+/// resolution, not to the bit.
+///
 /// # Cost
 /// Per known branch four evaluations of a curve in a parameter plane.
 fn joint_tolerance(
@@ -1183,9 +1188,11 @@ struct Sides {
 /// of an edge ([`on_its_side`], [`MAX_LOCAL_TOL`]): its side, the reach of its sliver, and where it ends inside the
 /// region, the stretch running from the joint to there. The whole region first (it ends at the other end of the
 /// region, that very value), then its half next to the joint, and so on [`MAX_NEAR_HALVINGS`] times. None where no
-/// such stretch does.
+/// such stretch does. A stretch whose sliver reaches further than [`MAX_LOCAL_TOL`] is halved as one that crosses the
+/// plane is: a region that comes back to the plane at its other end lies on its side as a whole, but its sliver would
+/// be the region itself.
 ///
-/// Why a stretch suffices: a round runs on beyond the plane of a cross section where its edge has turned by more than
+/// A stretch suffices: a round runs on beyond the plane of a cross section where its edge has turned by more than
 /// a quarter (the round of a rim over more than a half turn, of a loft whose side bends back), far from the joint.
 /// What lies there meets the other region or not whatever the plane says; the boxes of [`apart`] decide it.
 ///
@@ -1257,9 +1264,10 @@ fn apart(part: (Canal<'_>, Box2, &[Box2]), other: (Canal<'_>, Box2, &[Box2]), to
 /// at the joint: of each of [`SIDE_STRIPS`] strips along its cross sections by itself ([`strip_on_its_side`]), across
 /// the part of the range the boxes asked about reach over, all on one side, the reach the largest of theirs. Empty
 /// where a strip does not lie on its side, the strips lie on different sides, a bound of the derivative is missing, or
-/// nothing is asked about in the region.
+/// nothing is asked about in the region. The slack of the region on its side is what its own cross section reaches
+/// beyond that side of the plane at the joint ([`Sides`]).
 ///
-/// Why this suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have
+/// This suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have
 /// heights over the plane that differ by at most it, and with each surface on its side up to its slack, a point of
 /// one lies within the tolerance and the slack of the other of the plane, so in its sliver: within its reach of the
 /// circle.

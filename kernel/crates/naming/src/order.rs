@@ -6,9 +6,8 @@
 //! found equal; without that memory every path would be compared anew and the cost would grow exponentially with the
 //! depth of the history. Pairs that differ end the comparison, so only equal pairs need remembering.
 //!
-//! Why the structure and not the hash: two different names may have the same hash. If the hash ordered, such names
-//! would have no fixed order, the same set could be built differently, and every result that depends on order would
-//! depend on the hash procedure.
+//! The order follows the structure, not the hash: two different names may have the same hash, and the order of names
+//! does not depend on the hash procedure.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;

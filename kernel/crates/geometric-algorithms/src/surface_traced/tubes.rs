@@ -1,5 +1,5 @@
 //! The start points of two tubes of one radius about middle curves in one plane, in closed form, the way of the tubes
-//! (see the deviations of the module above): two tori about parallel axes in one middle plane, or a torus and a
+//! (see the module above): two tori about parallel axes in one middle plane, or a torus and a
 //! cylinder whose axis lies in that plane. The rounds of two edges of a planar profile that meet at a kink are such a
 //! pair, their mitre a branch of it.
 //!
@@ -14,7 +14,8 @@
 //! height changes sign (|δ| = r) and, for an ellipse that stays within |δ| < r and so forms two closed branches, on the
 //! line of the centres. Every branch within the ranges holds one of them: it ends on a rim of a range, or it closes;
 //! a branch that closes either changes the sign of its height, or runs around a whole ellipse. The special case of the
-//! implicit way, tested against the general way.
+//! implicit way, tested against the general way. The branches are traced from these start points; the curves on the
+//! tubes have no closed form of their own.
 //!
 //! Where the middle curves touch (a line that runs tangentially into an arc, two arcs in an S) the two conics fall
 //! together but for one that degenerates to the line across both curves at the touch: there the tubes share a whole

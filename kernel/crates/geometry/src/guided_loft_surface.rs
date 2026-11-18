@@ -30,15 +30,13 @@
 //! P is the point of the guide before the move and M the similarity that turns and scales the chord D = c − P from it
 //! to the centre c(v) = Σⱼ Lⱼ(v) · cⱼ into E = D − δ + n (δ · n) / |n|².
 //!
-//! Why these maps: they are what the loft of CADFS gives, measured on its exports and on the references
-//! of the library; one guide moves a ring along unscaled, but makes the belt of a torus of two coaxial circles with a
-//! meridian; two guides opposite each other make an ellipse as wide as the circles across them, four guides around
-//! them a circle again, and a guide at a corner of a polygon tilts the two sides at the corner only. Other systems
-//! differ: one moves a section with one guide without scaling it in every case and lets a guide act up to the next
-//! guide. Straight guides between the points of two sections move nothing, and
-//! the loft keeps the ruled surface it has without them.
+//! These maps give what the loft of CADFS gives: one guide moves a ring along unscaled, but makes the
+//! belt of a torus of two coaxial circles with a meridian; two guides opposite each other make an ellipse as wide as
+//! the circles across them, four guides around them a circle again, and a guide at a corner of a polygon tilts the two
+//! sides at the corner only. Straight guides between the points of two sections move nothing, and the loft keeps the
+//! ruled surface it has without them.
 //!
-//! Why a type of its own: the loft and the guides stay exact, as the loft surface keeps its sections exact. The map is
+//! The loft and the guides stay exact in this type, as the loft surface keeps its sections exact. The map is
 //! written once on jets ([`Jet`]): over `f64` they give the derivatives up to [`MAX_DERIVATIVE_ORDER`] by the rules of
 //! differentiation, over [`Range`] the enclosures of the value and of S_v over a region, from which the box, the normal
 //! cone and the bounds of the derivatives follow by interval arithmetic and shrink with the region, and to the fourth
@@ -821,7 +819,7 @@ impl Deviation {
     }
 
     /// The v in (lo, hi) at which the run reaches the bound `t` of a span of the guide ([`parameter_of`]); empty where
-    /// `t` is infinite or the run over [lo, hi] does not pass it.
+    /// `t` is infinite or the run over [lo, hi] does not pass it. Kept per bound and span of the weights.
     ///
     /// # Cost
     /// A lookup; on the first ask for a key two points of the run and [`INVERSE_HALVINGS`] more.
@@ -1112,7 +1110,8 @@ enum HigherOrders {
     /// The orders 2 and 3 in the centred form ([`Range::centred_coordinates`]), their values at the middle m of the
     /// range within the bound of the next order times the reach from m (the mean value theorem), met with the
     /// symmetric range; the fourth symmetric, for want of a bound of the fifth. As in the Taylor patches, the error of
-    /// the evaluation at the middle is not added.
+    /// the evaluation at the middle is not added. Taken for the enclosures of the derivatives of the surface
+    /// ([`GuidedLoftSurface::derivative_enclosures`]); its cheap bounds, which the search uses, are symmetric.
     Centred,
 }
 
@@ -2120,7 +2119,8 @@ impl SurfaceEval for GuidedLoftSurface {
     /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of
     /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
     /// alone are those of the section, bit for bit. One evaluation of the loft, of each weight and of each guide, on
-    /// jets as long as the order asks ([`GuidedLoftSurface::derivatives_to`]), no allocation.
+    /// jets as long as the order asks ([`GuidedLoftSurface::derivatives_to`]), no allocation. The places up to the
+    /// order are the same bits whatever the length of the jets.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         match order {
             0 => self.derivatives_to::<1>(u, v),
@@ -2311,7 +2311,7 @@ impl SurfaceEval for GuidedLoftSurface {
     }
 
     /// The curve of the line on this surface, each with the parameter of the surface: the moved curves have no type of
-    /// their own.
+    /// their own. Never empty, as for the loft: a guided loft has no pole.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         Some(match axis {
             ParameterAxis::V => self.curve_on(Line2::new(Vec2::new(at, 0.0), Vec2::Y), None),

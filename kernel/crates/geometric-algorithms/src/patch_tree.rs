@@ -31,10 +31,8 @@ const SPLIT_ASPECT: f64 = 2.0;
 /// with the fourth power of the size of the node, its ratio to the size with the third, so one split more lowers the
 /// ratio about eightfold, and the share is reached within a level or two of where it was missed.
 ///
-/// The value 1/64, the order the plan of the search names, measured against 1/16 and 1/256 on the fillets of the bug
-/// reports 2026-11-08-223803, -224052 and -224626 and all part tests: the same branches everywhere; 1/16 and 1/64 the
-/// same counters within 1 %; 1/256 12 % more Newton solves and 7 % more evaluations of the surfaces on the fillet of
-/// 223803, for leaves whose patches were already fine enough. Within this range the share is no lever of the cost.
+/// The value 1/64 is the order the plan of the search names; between 1/16 and 1/256 the share finds the same branches
+/// and is no lever of the cost.
 pub(crate) const NODE_APPROXIMATION_SHARE: f64 = 1.0 / 64.0;
 
 /// The factor by which the deviation of a Taylor patch is expected to fall from a node to its children: sixteen. The
@@ -51,10 +49,8 @@ const DEVIATION_FALL_PER_SPLIT: f64 = 16.0;
 /// does not converge: a piece that runs within the reach of the patch for a long way, whose places along the piece and
 /// across the patch number about the square of the inverse share. Two crossings closer than this lie in one run only
 /// where the piece stays within the reach between them, and the band about the point of the first then explains the
-/// second as well (see the search of the points of a curve and a surface). Measured: 1/64 made some 500 places per rim
-/// of the leaves at the bottom of a mitre of two rounds (library part 00537991), about a thousand pairs of pieces each;
-/// 1/8 makes at most about 64 and found the same points. For the rims of the leaves of two surfaces see
-/// [`LEAF_RIM_PLACE_SHARE`].
+/// second as well (see the search of the points of a curve and a surface). For the rims of the leaves of two surfaces
+/// see [`LEAF_RIM_PLACE_SHARE`].
 pub(crate) const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
 
 /// [`RIM_PLACE_SHARE`] for the rims of the leaves of two surfaces, each searched against the patch of the other node of
@@ -99,7 +95,8 @@ pub(crate) struct NodeBounds {
     pub(crate) core_cone: NormalCone,
     /// Bounds of |S_u| and |S_v|: those of the patch plus the deviations of its derivatives, or
     /// [`SurfaceEval::derivative_bounds`] without a patch; empty where the surface proves none. Their length is the
-    /// Lipschitz constant of the piece. They choose how the node is split ([`Tree::children`]).
+    /// Lipschitz constant of the piece. They choose how the node is split ([`Tree::children`]). Both come from one
+    /// source, never the smaller of the two per direction.
     pub(crate) derivatives: Option<Vec2>,
     /// The deviation δ of the patch from the surface in position; 0 without a patch.
     pub(crate) deviation: f64,
@@ -443,8 +440,7 @@ impl<'s> Tree<'s> {
 
     /// [`Tree::patched`] with its nodes quartered (or halved where long and narrow) as those of [`Tree::new`]: for the
     /// pairs of two trees, which split one node at a time, where a half of a node splits the other node of its pair as
-    /// often as a quarter would. Measured with blends enclosed by their patches: the halves made about a third more
-    /// pairs on the blend bands of the intersection tests.
+    /// often as a quarter would.
     ///
     /// # Preconditions
     /// As for [`Tree::new`].

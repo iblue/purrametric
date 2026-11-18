@@ -27,7 +27,9 @@ use crate::wave::Wave;
 
 /// The torus about the axis through the origin of `frame` along z with the major radius R (`major`, from the axis to
 /// the centre of the tube) and the minor radius r (`minor`, of the tube). For R > r both directions are periodic; for
-/// |R| ≤ r only u is, and v is the arc with R + r·cos v ≥ 0 between the two points on the axis (poles).
+/// |R| ≤ r only u is, and v is the arc with R + r·cos v ≥ 0 between the two points on the axis (poles). The horn torus
+/// (R = r) counts as a spindle: v runs over [−π, π] with a pole at each end, the one point where the tube touches the
+/// axis.
 ///
 /// The normal σ·(cos v·r(u) + sin v·z) points out of the tube for a right-handed frame.
 ///
@@ -91,7 +93,8 @@ impl Torus {
     }
 
     /// True for the spindle torus (apple or lemon) and the horn torus, |R| ≤ r: v is bounded by the poles on the axis
-    /// (see [`Torus`]).
+    /// (see [`Torus`]). Exact on the stored radii: the kind is a property of the type, from which periods, domain and
+    /// signed distance follow.
     pub fn is_spindle(&self) -> bool {
         compare_exact(
             self.major,

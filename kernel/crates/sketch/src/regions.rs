@@ -30,12 +30,16 @@
 //! a profile and lies an order of magnitude above the sketch resolution a solved sketch satisfies: a point with
 //! `PointOnCurve` lies surely on its curve.
 //!
+//! Regions come from the tracing, not from closed chains of shared points: a line through a circle divides it into
+//! two halves. Entities lying on each other are one edge, and a bridge between two cycles is not kept as a slit of a
+//! region.
+//!
 //! **Cost** for n entities, k intersection points and e edges: O(n log n) for the candidates, one intersection per
 //! candidate pair (closed forms for lines and circles, about 1 µs), O(e log e) for the order at the nodes, O(e) for
 //! the tracing, per negative cycle a query of a tree over the boxes of the positive cycles and a ray per candidate
 //! whose box meets its own (a candidate that contains it has its points in its box). A sketch of 50 entities takes
-//! well under 1 ms. The lists of
-//! curves, points, edges and cycles are allocated per call; regions are computed after a solve, not while dragging.
+//! well under 1 ms. The lists of curves, points, edges and cycles are allocated per call; regions are computed after a
+//! solve, not while dragging.
 
 use std::cmp::Ordering;
 use std::sync::Arc;

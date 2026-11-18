@@ -166,7 +166,7 @@ pub trait OperationsWorld {
     /// curve(t); both lie within the tolerance of the vertex, so the side edge takes it over. A planar profile swept
     /// along a vector out of its plane does not intersect itself; the result is valid if the profile is.
     ///
-    /// Deviations: the callback gets the world to read besides the cell, because the operation holds the world for
+    /// The callback gets the world to read besides the cell, because the operation holds the world for
     /// writing while it asks, and the feature needs the names of the objects of the profile (e.g. the name of the edge
     /// of a side face). The names of all faces are asked before anything is created, so that a missing one fails
     /// without leaving a half-built body; the callback is asked once per cell, for vertices and edges in the order of
@@ -195,17 +195,17 @@ pub trait OperationsWorld {
     /// one face on a plane through the axis, on one side of it, and stays unchanged; `name` as for
     /// [`OperationsWorld::extrude`].
     ///
-    /// The same product as the extrusion, with a turn as the path: the side edges are circles about the axis, the
-    /// side faces surfaces of revolution (planes, cylinders, cones, spheres and tori), the cap at the end lies in the
-    /// plane of the profile turned. Orientation and smooth side edges follow the same rules, with the velocity of the
-    /// turn, axis × x for the direction x from the axis to the profile, in place of the vector. An object of the
-    /// profile on the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at
-    /// both ends, a line there gives no side face and is one edge between the caps. A full turn has no caps and no
-    /// copies; its side edges are ring edges. Without caps, every inner loop of the profile and every piece of a loop
-    /// between two of its edges on the axis sweeps a shell of its own: the one that points outwards is the outer
-    /// shell, the others are cavities. A turn that leaves its ends closer than the minimum size at the point of the
-    /// profile farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full turn
-    /// does not intersect itself; the result is valid if the profile is.
+    /// The same product as the extrusion, with a turn as the path: the side edges are circles about the axis, the side
+    /// faces surfaces of revolution (planes, cylinders, cones, spheres and tori), the cap at the end lies in the plane
+    /// of the profile turned. Orientation and smooth side edges follow the same rules, with the velocity of the turn,
+    /// axis × x for the direction x from the axis to the profile, in place of the vector. An object of the profile on
+    /// the axis does not move (see [`SweepCell`]): a vertex there gives no side edge and is one vertex at both ends, a
+    /// line there gives no side face and is one edge between the caps. A full turn has no caps and no copies; its side
+    /// edges are ring edges. Without caps, every inner loop of the profile and every piece of a loop between two of its
+    /// edges on the axis sweeps a shell of its own: the one that points outwards is the outer shell, the others are
+    /// cavities. A turn that leaves its ends closer than the minimum size at the point of the profile farthest from the
+    /// axis is a full turn. A profile on one side of the axis turned by at most a full turn does not intersect itself;
+    /// the result is valid if the profile is. The cells carry the segment of the path, always 0 here.
     ///
     /// # Preconditions
     /// The profile is a sheet of one face on a plane; 0 < `angle` ≤ 2π; the callback names every face.
@@ -296,10 +296,9 @@ pub trait OperationsWorld {
     ///    with S_v in place of the vector; a ring gives a side face of two loops.
     /// 5. **Penetration:** a result whose faces cut each other is removed and fails.
     ///
-    /// Deviations: the callback gets the world to read besides the cell, as for [`OperationsWorld::extrude`]; the names
-    /// of all faces are asked before anything of the result is created, after the sheets are split; a failure of the
-    /// fit of the curve of a section in the parameter plane of a side face fails as [`LoftError::NotConverged`], a
-    /// variant the plan did not have.
+    /// The callback gets the world to read besides the cell, as for [`OperationsWorld::extrude`]; the names of all
+    /// faces are asked before anything of the result is created, after the sheets are split; a failure of the fit of
+    /// the curve of a section in the parameter plane of a side face fails as [`LoftError::NotConverged`].
     ///
     /// # Parameters
     /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
@@ -490,10 +489,11 @@ pub trait OperationsWorld {
     ///
     /// Addition: the slit, for a chain that ends inside the face, e.g. a tangential piece of a boolean that is
     /// imprinted because a transversal one ends at one of its ends, while its other end lies inside this face (the
-    /// flat end of a cylinder touching another along a line that ends at the rim of the other's end). Without it such
-    /// a chain reached no loop and was a bug; the topology keeps an edge ending inside a face as a slit. The same for
-    /// a chain that lies inside the face with both ends, e.g. the edge of a body lying on a face of another that its
-    /// faces only touch there: a slit in a loop of its own.
+    /// flat end of a cylinder touching another along a line that ends at the rim of the other's end); the topology
+    /// keeps an edge ending inside a face as a slit. The same for a chain that lies inside the face with both ends,
+    /// e.g. the edge of a body lying on a face of another that its faces only touch there: a slit in a loop of its own.
+    ///
+    /// For created faces only, not for a planned face.
     ///
     /// # Preconditions
     /// The edges meet each other and the lanes of the face only in vertices, lie in the face, and their curves in the
@@ -578,7 +578,8 @@ pub trait OperationsWorld {
     /// other within their tolerances. The two edges become one, between the faces beyond them, and that edge is
     /// returned, for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of
     /// the same radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and
-    /// the rim of the round, and the walls of peg and round, one cylinder, would stay apart across it.
+    /// the rim of the round, and the walls of peg and round, one cylinder, would stay apart across it. Asked after a
+    /// blend, whose rounds alone leave such faces.
     ///
     /// # Cost
     /// O(edges · log) for the faces, and for a face of two lanes `EMPTY_FACE_PROBES` projections and one closed form of

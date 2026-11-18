@@ -445,6 +445,10 @@ fn index(i: usize) -> u32 {
 /// equal to one within [`NAME_RANK_BOX_SLACK`] of the size of all the boxes, and exactly equal places in the order of
 /// exact numbers ([`Box3::total_cmp`]) and then of the list.
 ///
+/// The places come from chains of neighbours per number, so that the relation is transitive and the sort has a total
+/// order. A chain of neighbours can link numbers further apart than the slack; they then count as one place and the
+/// next number decides, which is the same for every member.
+///
 /// # Cost
 /// O(n · log n) comparisons per number of the box, and a list per number.
 fn location_order(boxes: &[Box3]) -> Vec<usize> {

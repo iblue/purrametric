@@ -17,6 +17,9 @@
 //!
 //! The pieces in a zone of touch are checked like every other: the bound of a piece must hold wherever it lies, also
 //! where its deviation is not yet held to the tolerance.
+//!
+//! The check takes the knot intervals of the data an edge holds, whoever built it, through the one conversion of an
+//! interval into a piece; the pieces of tracing are those intervals.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

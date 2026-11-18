@@ -114,7 +114,8 @@ impl CurveOverlap {
     /// second curve if both run the same way, otherwise against it) to s1. On a closed second curve with the period
     /// `period`, s1 is moved by periods to the representative that the section reaches from s0 in that direction,
     /// within one turn, so that a section across the seam of the range of the second curve is one range; otherwise
-    /// it is [s0, s1] or [s1, s0].
+    /// it is [s0, s1] or [s1, s0]. The direction decides, not the length of the section on the first curve: the
+    /// parameters of two curves that lie on each other need not run at the same speed.
     ///
     /// # Preconditions
     /// `period`, if given, is positive and finite.
@@ -468,6 +469,10 @@ impl UncertainRegion {
     /// comes first in [`UncertainReason`], until no two are left to merge; sorted by the lower corner of `uv_a`, then
     /// of `uv_b` (u before v). Returns them with, per region given, the index of the merged region that holds it.
     ///
+    /// The merge repeats because the hull of two regions can reach a third that neither met. The order of the result
+    /// depends only on the rectangles, not on the order of the regions given; on equal corners it is the order of the
+    /// input.
+    ///
     /// # Cost
     /// O(n² · m) for n regions and m rounds of merging, in practice one or two; an allocation per list.
     pub fn merged(regions: &[UncertainRegion]) -> (Vec<UncertainRegion>, Vec<usize>) {
@@ -617,7 +622,10 @@ pub enum Orientation {
     Opposite,
 }
 
-/// A region where the two surfaces lie on each other.
+/// A region where the two surfaces lie on each other, without its boundary: the closed forms recognize where the
+/// surfaces lie on each other (the same plane, coaxial cylinders of equal radius, a common piece of the profiles of
+/// straight surfaces) but not where the faces end. The caller bounds the region with its edges, which it knows from the
+/// questions of lower dimension.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoincidentRegion {
     /// Whether the normals of a and b point the same way there.

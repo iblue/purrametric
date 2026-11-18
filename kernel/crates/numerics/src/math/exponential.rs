@@ -5,8 +5,8 @@
 //! of degree 6. ln x = e · ln 2 + ln cᵢ + ln(1 + z) for x = 2^e · m, m in [1, 2), cᵢ the middle of the 128th of [1, 2)
 //! that holds m, and z = (m − cᵢ) · (1/cᵢ) with the difference exact (|z| ≤ 2⁻⁸); ln(1 + z) from its Taylor series of
 //! degree 7. Near 1, where the rounding of z would reach a small result, the Taylor series of ln(1 + f) at f = x − 1
-//! directly, up to degree 13. `pow` multiplies the logarithm as a double-double by the exponent and takes e^ of the product; an integer
-//! exponent up to [`INTEGER_POWER_LIMIT`] multiplies out exactly instead.
+//! directly, up to degree 13. `pow` multiplies the logarithm as a double-double by the exponent and takes e^ of the
+//! product; an integer exponent up to [`INTEGER_POWER_LIMIT`] multiplies out exactly instead.
 
 use super::constants::{
     BINARY, DECIMAL, EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, LN_2_DOUBLE, LN_2_PIECES, LOG_MIDDLES,

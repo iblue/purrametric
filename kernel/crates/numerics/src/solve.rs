@@ -111,8 +111,10 @@ impl Newton {
     ///
     /// A step that leaves the box [`lower`, `upper`] is shortened to its boundary, keeping its direction (e.g. the
     /// parameter range of a surface); an unknown that lies on a bound already and would leave the box across it stays
-    /// there, and the step goes on in the others. A step that does not make the largest |fᵢ| smaller is shrunk by
-    /// [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Done as soon as the largest |fᵢ| is below `target`.
+    /// there, and the step goes on in the others. Where every unknown is held (the root lies beyond the box across
+    /// each bound the iterate is on), the step is zero and the solve stops at once. A step that does not make the
+    /// largest |fᵢ| smaller is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Done as soon as the largest
+    /// |fᵢ| is below `target`.
     ///
     /// # Parameters
     /// - `f`: the system; returns the values and the Jacobian at an iterate, with `jacobian[i][j]` = ∂fᵢ/∂xⱼ.
@@ -652,17 +654,17 @@ impl GaussNewton {
     ///    solutions; otherwise it is shrunk by [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Stops when the largest
     ///    entry of t is below `target`, after [`GN_MAX_STEPS`] slides, or when no slide is kept.
     ///
-    /// Why sliding: the minimal norm of every single step does not make the solution the closest one. The first
-    /// steps linearize the equations far from the solution, and the part of their move that the equations leave free
-    /// stays. A solve that starts from a distorted state, such as a sketch with a dragged point already at its
-    /// target, ends with an arbitrary move of the light unknowns, and a drag that repeats such solves accumulates
-    /// it. The slides undo that part, and a separate `anchor` lets them start from a solution instead of a distorted
-    /// state: a drag starts from the sketch as it was and anchors the dragged point at its target. Each slide is the
-    /// projection of a Gauss-Newton step for the least distance under the equations (their curvature neglected), so
-    /// the slides converge linearly, the faster the closer `anchor` lies to the solutions. They find the closest
-    /// solution up to about √(`target` · distance to `anchor`): solved points scatter across the solutions by up to
-    /// `target`, which changes the distance to `anchor` by more than a shorter slide gains. For a start that is solved
-    /// and equal to `anchor`, nothing moves.
+    /// The minimal norm of every single step does not make the solution the closest one, which the slides add. The
+    /// first steps linearize the equations far from the solution, and the part of their move that the equations leave
+    /// free stays. A solve that starts from a distorted state, such as a sketch with a dragged point already at its
+    /// target, ends with an arbitrary move of the light unknowns, and a drag that repeats such solves accumulates it.
+    /// The slides undo that part, and a separate `anchor` lets them start from a solution instead of a distorted state:
+    /// a drag starts from the sketch as it was and anchors the dragged point at its target. Each slide is the
+    /// projection of a Gauss-Newton step for the least distance under the equations (their curvature neglected), so the
+    /// slides converge linearly, the faster the closer `anchor` lies to the solutions. They find the closest solution
+    /// up to about √(`target` · distance to `anchor`): solved points scatter across the solutions by up to `target`,
+    /// which changes the distance to `anchor` by more than a shorter slide gains. For a start that is solved and equal
+    /// to `anchor`, nothing moves.
     ///
     /// # Preconditions
     /// `anchor` and `weights` have the length of `start`, and `weights` only positive entries; `residuals` returns as

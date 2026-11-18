@@ -129,7 +129,22 @@ impl Search<'_> {
     ///   This is the guarantee of Sederberg and Meyers with the gradients of d over the box as the normal cone of the
     ///   other side. Likewise where f is monotone along u or along v over the node: one component of ∇f keeps its sign
     ///   ([`keeps_sign`] over the coefficients of the derivative of the patch, widened by the deviation of the
-    ///   derivative).
+    ///   derivative): it holds over nodes whose normals turn too far for separated cones while the branch runs across
+    ///   one direction.
+    /// - Where none of these holds with the enclosures widened by the deviations of an inherited patch but one holds
+    ///   without the widening, the node takes an approximation of its own ([`Tree::refresh`]) and is judged again: the
+    ///   test is undecided only because of the deviations, which its own patch lowers by about the factor of the
+    ///   levels it lies below the one it inherited.
+    /// - It is a suspicious leaf where its box is below the minimum size: its candidate as in the general way
+    ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side, and classified
+    ///   at once where it is a touch along a curve ([`Search::bottom_touch`]).
+    /// - Otherwise it is split ([`Tree::children`]), its children at the end of the list. At
+    ///   [`SUBDIVISION_ASK_TOUCHES`] nodes the touches the geometry knows are looked for
+    ///   ([`Search::search_known_touches`]); with one, the strips about them take away what lies along them. At
+    ///   [`SUBDIVISION_MAX_PAIRS`] nodes the search ends, and the nodes still open are undecided regions.
+    ///
+    /// The nodes of P are enclosed by their patches, cut from the patch of the parent, and the rims are searched on
+    /// the boundaries of the patches; the exact surface is evaluated only in the zones the patches leave.
     ///
     /// Then the rims of the leaves are searched per line ([`Search::rim_starts`]): on the patch of the leaf where it
     /// has one, otherwise along the exact line; and the bounds of the range of the implicit side where leaves reach
@@ -571,14 +586,17 @@ impl Search<'_> {
     /// gives those of [`touch_crossings`].
     ///
     /// The leaves of the isolation are at most the minimum size long in space: their width in t is the minimum size
-    /// over the bound of the speed.
+    /// over the bound of the speed. Two zeros closer than that within one leaf are a cut below the minimum size, which
+    /// [`touch_crossings`] still finds where f changes its sign twice.
     ///
     /// An interval of `exact` over which the speed of C has no finite bound, or over which the leaves would fall below
     /// the parameter resolution, is an undecided region with the reason [`UncertainReason::NoBound`]: the leaf has
     /// neither a patch nor a proof along its exact line. The general way of the line also for an interval over which
     /// the isolation gives up ([`pm_numerics::ISOLATION_MAX_PARTS`] parts: C runs along the implicit surface within the
     /// tolerance over a stretch of millions of leaves, which only the general way decides as a whole) or a refinement
-    /// fails, and for a zone of a patch that stays long below the minimum size ([`Search::patch_rim_roots`]).
+    /// fails, and for a zone of a patch that stays long below the minimum size ([`Search::patch_rim_roots`]). Only
+    /// there: such a run of a rim belongs to the band, whose result is a section of the line, and everywhere else the
+    /// exact surface is evaluated only along the line, by the isolation and the refinements of its roots.
     ///
     /// # Preconditions
     /// The rims lie on one line of P, at least one of them, each list sorted by its start.
@@ -1251,8 +1269,7 @@ const ZONE_REFINEMENTS: usize = 4;
 /// √(8 · m / κ) long (m the minimum size, κ the curvature of f), some 1,300 leaves at a curvature of 0.5 / mm, which
 /// the isolation resolves in a few hundred evaluations, the leaves about a double zero shrinking like the square root
 /// of their width; the value takes curvatures down to 0.05 / mm. A longer zone runs along the implicit surface within
-/// the deviations of the patches, or crosses it too flatly for the leaves (the isolation of such a zone on a round of
-/// radius 49 on a guided loft took 1.3 s).
+/// the deviations of the patches, or crosses it too flatly for the leaves.
 const ZONE_ISOLATION_LEAVES: f64 = 4096.0;
 
 /// The zones of [lo, hi] (within the range of the boundary at `at` of the patch of `approximation`) where the boundary
@@ -1551,7 +1568,9 @@ fn isolated_roots(
 /// The zeros of f = d ∘ C over [lo, hi] as [`isolated_roots`] gives them, from the closed form of the line `curve`
 /// against the implicit surface over its range (`implicit`, see [`closed_form`]): its points, all crossings, joined as
 /// the isolated roots are ([`joined`]). Empty where the pair has no closed form in its position, and where the closed
-/// form reports a touch (a point `Tangential`) or a section: the special case of [`isolated_roots`].
+/// form reports a touch (a point `Tangential`) or a section: the special case of [`isolated_roots`]. The isolation
+/// decides a touch and a section. Asked per interval of the rims, not over the whole line, so that its roots are those
+/// of the isolation over the same interval and its points pass the same tests ([`Search::push_start`]).
 ///
 /// # Errors
 /// Those of the closed form; [`IntersectionError::NotConverged`] where the refinement of an extremum between two
@@ -1656,6 +1675,10 @@ fn joined(
 /// half a leaf (an end of e within the target on the side of m is that root itself); and an end of e where f vanishes
 /// within [`PROJECTION_TARGET`] (a root on the end, which the isolation counts as a touch where f lies within its
 /// target there and on one side beside it). Otherwise none.
+///
+/// No start point where f only comes near zero: a branch that touches a rim of a leaf without crossing it lies on one
+/// side of it there, in a leaf over which every branch crosses the rim (see [`Search::implicit_start_points`]), and is
+/// found where it crosses.
 ///
 /// # Preconditions
 /// e.t0 < e.t1; f is finite on e.

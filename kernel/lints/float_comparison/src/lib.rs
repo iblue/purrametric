@@ -1,7 +1,8 @@
 //! The lint `float_comparison` of the kernel: outside `pm-numerics`, floating-point numbers are not compared with
 //! operators or comparing methods, but with the functions of `pm-numerics` for the kind of quantity, and those are
 //! called as their contracts require (an exact comparison with its reason, a comparison with a tolerance with a named
-//! one).
+//! one). It is a lint on the typed HIR of the compiler (Dylint), so that a comparison is found by the types of its
+//! operands.
 
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
@@ -285,7 +286,8 @@ fn is_float(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
 
 /// True if `ty` is a value of floating-point numbers: an `f64` or an `f32`, a value type of `pm-numerics` (`Vec3`,
 /// `Range`, ...) with them, or a tuple, array, slice or container of the standard library (`Option`, `Vec`) of such, behind
-/// any number of references.
+/// any number of references. The types of the higher crates stay out, whatever they hold: their `==` asks for the
+/// identity of a definition or a variant, never for a measured quantity.
 fn holds_float<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
     let ty = ty.peel_refs();
     if ty.is_floating_point() {

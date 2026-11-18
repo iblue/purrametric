@@ -591,6 +591,11 @@ impl CurveEval for SurfaceCurve {
     /// bounds over the box. A curve on a plane, a cylinder, a cone or a sphere has these bounds too; that the searches
     /// take it by no Taylor pieces is the property of the curve ([`crate::Curve::has_taylor_pieces`]), which those who
     /// build pieces from the bounds ask.
+    ///
+    /// A box without width in one direction (a line along u or v) is widened in it to the width it has in the other,
+    /// to one side only, into the domain and not across a joint ([`Surface::region_about_line`]): the bounds of the
+    /// higher derivatives of a surface are asked over a region with a width in both directions, and the bounds over
+    /// the wider region hold over the line.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = match self.bounds_region(t0, t1) {
@@ -622,7 +627,8 @@ impl CurveEval for SurfaceCurve {
     /// blend surface ends with the chunks of its fit, the curve on a sphere at its pole); an end of that interval inside
     /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
     /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
-    /// wholly beyond that interval has an empty range, with that limit at both ends.
+    /// wholly beyond that interval has an empty range, with that limit at both ends. The surface is asked only over
+    /// the box of the curve in the parameter plane over the request, never over an unbounded region.
     ///
     /// # Preconditions
     /// The request is finite where the curve in the parameter plane is unbounded; the curve in the parameter plane lies
@@ -738,7 +744,8 @@ impl CurveEval for SurfaceCurve {
 
     /// The spans of the curve in the parameter plane, each divided into as many equal parts as its box there meets
     /// spans of the surface (the larger number of u and v), so that a curve that crosses many spans of a surface does
-    /// not lie in one span: the natural spans (see [`SurfaceCurve`]), cut by the range at its ends.
+    /// not lie in one span: the natural spans (see [`SurfaceCurve`]), cut by the range at its ends. A span cut by the
+    /// range is divided as the whole span is, as [`CurveEval::span_at`] divides it.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let pieces = self.pieces(t0, t1);
         let mut spans = Vec::with_capacity(pieces.len() + 1);

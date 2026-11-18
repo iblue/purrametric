@@ -252,9 +252,7 @@ impl Build<'_> {
         // Only over the range of the surface, where its ends are known: a continuation beyond the far end of a surface
         // that runs out at its other end, where the supports become tangent once more, has no section there, like any
         // other surface. No limit section holds the fit at such a place, and the plane of the circle turns freely there
-        // as the band closes (see [`Self::section_deviation`]): the round of r = 1 of a plate whose rims and slots were
-        // rounded, on a face along the mitre of two rims, searched fit patches 16 mm wide over a nanometre of u up to
-        // the limit of its pieces, 5 s per try, and failed.
+        // as the band closes (see [`Self::section_deviation`]).
         let runs_out = matches!(self.definition.start(), BlendStart::RunOuts(_)) && !self.beyond_the_range(s.u);
         match (left, right) {
             (Comparison::Less, Comparison::Greater) => {}
@@ -315,6 +313,11 @@ impl Build<'_> {
     /// The deviation of the fitted point `f` from the exact solution `s`: [`Self::deviation`], and on a surface that
     /// runs out how far the fitted circle lies from the ball of `s`, at both contact points and between them.
     ///
+    /// Beside a run-out the band between the contact points decides, not the whole circle: the motion of the ball is
+    /// conditioned like the inverse of the opening, so the plane of the circle turns freely about the common normal of
+    /// the supports as the band closes, and the narrow band lies at the shoulder, where the axis of that turn pierces
+    /// the circle. The contact points are measured as anywhere ([`Self::contact_deviation`]).
+    ///
     /// # Errors
     /// Those of the point of the fit of `s` ([`Self::fit_point`]).
     ///
@@ -346,12 +349,10 @@ impl Build<'_> {
     /// where the centre of the ball lies outside the model space, [`DomainLimit::NoSection`] where the solution has
     /// no cross section.
     ///
-    /// Addition: the end at the model space. Beyond the end of its edge the ball can run off to infinity (the round
-    /// of the arc foot of a D-shaped boss: its parameters grow from 5 · 10³ to 7 · 10⁶ mm within 0.017 of u, like
-    /// 1 / (u* − u)²), and the chunks used to march and fit it until Newton or the fit gave up, with the end called
-    /// [`DomainLimit::NoSection`] although there were cross sections. Every body lies in the model space, so nothing
-    /// beyond it is asked of a blend: the range ends there, as a branch of an intersection curve does. Measured in the
-    /// space of the definition, because the fits are shared with the moved copies (see the module).
+    /// Beyond the end of its edge the ball can run off to infinity (like 1 / (u* − u)²), where it still has cross
+    /// sections. Every body lies in the model space, so nothing beyond it is asked of a blend: the range ends there, as
+    /// a branch of an intersection curve does. Measured in the space of the definition, because the fits are shared
+    /// with the moved copies (see the module).
     pub(super) fn section_end(&self, s: &SectionSolution) -> Option<DomainLimit> {
         if compare_exact(
             s.ball.max_norm(),

@@ -1,6 +1,10 @@
 //! The corner face of chamfers: three chamfers of one convexity at a vertex whose sharp edges they all are do not end
 //! in the point of their mitre but in a flat triangle through the points where their contact curves meet pairwise on
 //! the faces at the vertex. Its bands keep their surfaces; each loses the triangle of its mitre.
+//!
+//! The mitre is built first and its apex cut off afterwards, as an operation on the result: every band already ends on
+//! its neighbours, the contact curves already meet at the three points, and the triangle replaces the two edges of
+//! each band at the apex by one straight edge. The same holds for different offsets, which have no common centre.
 
 use std::collections::BTreeMap;
 

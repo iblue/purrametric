@@ -357,7 +357,8 @@ fn nearest_decision(world: &World, p: Vec3, index: &FaceIndex) -> Option<Contain
 ///
 /// The hit at q itself is known: q lies inside `target` by construction, and the segment grazes there only if it runs
 /// within the angular resolution of the tangent plane (the angle itself, not its product with a length: the dot product
-/// of the unit direction and the unit normal is the sine of the angle between them).
+/// of the unit direction and the unit normal is the sine of the angle between them). A hit the intersection reports
+/// within the linear resolution of q on the target is that hit.
 fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceIndex) -> Option<Containment3> {
     let q = target.point(uv);
     let length = p.dist(q);

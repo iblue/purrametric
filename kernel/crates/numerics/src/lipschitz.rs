@@ -28,15 +28,12 @@ use crate::roots::Roots;
 use crate::solve::SolveError;
 
 /// The most parts one isolation visits ([`Lipschitz::isolate_curved`]) before it gives up: 65,536. An isolation costs
-/// about log₂((b − a) / width) parts per place times the overestimate L / s of the slope at a simple zero; the largest
-/// one the part tests need took 29,775 parts (a rim of a blend over 34 levels against a plane), and the limit leaves
-/// twice that. More parts mean that f stays near zero, beyond the target, along a stretch of millions of leaves: the
-/// parameter line of a surface along another one within the tolerance, which the leaves cannot tell from a zero and
-/// which took a fillet minutes of evaluations of a procedural surface (bug report 2026-11-09-021225 at a radius of
-/// 49). Then the isolation fails, and its caller takes the way that decides such a stretch as a whole. Depends on the
-/// cost of an evaluation of f: at some 5 µs for a procedural surface, the limit bounds an isolation by about a third
-/// of a second. Measured on that fillet: 16,384 parts took 4.0 s and failed a pocket of the part tests whose
-/// isolation needs more, 131,072 took 6.6 s.
+/// about log₂((b − a) / width) parts per place times the overestimate L / s of the slope at a simple zero; a rim of a
+/// blend over 34 levels against a plane takes about 30,000 parts, and the limit leaves twice that. More parts mean
+/// that f stays near zero, beyond the target, along a stretch of millions of leaves: the parameter line of a surface
+/// along another one within the tolerance, which the leaves cannot tell from a zero. Then the isolation fails, and its
+/// caller takes the way that decides such a stretch as a whole. Depends on the cost of an evaluation of f: at some
+/// 5 µs for a procedural surface, the limit bounds an isolation by about a third of a second.
 pub const ISOLATION_MAX_PARTS: usize = 65_536;
 
 /// An interval [t0, t1] of the parameter with the values f0 = f(t0) and f1 = f(t1) of the function there, so that the
@@ -212,6 +209,10 @@ impl Lipschitz {
     /// within the target (a sinusoid at its extremum on the level of the extremum) is a touch, not a crossing per
     /// flip of its sign. Deterministic: the parts are visited in a fixed order.
     ///
+    /// A run is judged as a whole, not each leaf: where L exceeds the slope s of f at a simple root, the leaves beside
+    /// the leaf of the root cannot be excluded either and belong to the root. So a touch beside a root within one run,
+    /// closer than the run is wide, is not reported.
+    ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t.
     /// - `a`: the lower end of the interval.
@@ -313,7 +314,8 @@ impl Lipschitz {
     /// Near a simple zero the Lipschitz rule visits about L / s parts per level down to the leaves (s the slope of f
     /// there), where a proof of monotonicity holds as soon as a part is narrow enough for its bounds of the slope to
     /// keep their sign, a width that depends on the angle of the crossing, not on the leaves: e.g. a curve that crosses
-    /// a surface at a shallow angle, where L / s is large, visits one part per level below that width.
+    /// a surface at a shallow angle, where L / s is large, visits one part per level below that width. A proven part
+    /// is still halved down to the leaves, so that its root lies where the plain isolation puts it, within a leaf.
     ///
     /// # Preconditions
     /// As for [`Lipschitz::isolate`]; `monotone` is true only where f is strictly monotone over the part.
@@ -469,9 +471,10 @@ impl Lipschitz {
     /// of [a, b]: a part [c, d] falls away where f at its middle exceeds L · (d − c) / 2 + ε, with ε the `accuracy` to
     /// which the caller knows f (f > ε throughout, the rule of [`Lipschitz::excludes`] on one side); a part that does
     /// not fall away is kept whole where f at its middle lies below −L · (d − c) / 2 − ε (f < −ε throughout) or where
-    /// it is not wider than `width`, and halved otherwise. Kept parts that share an end are joined. Every point of
-    /// [a, b] with f ≤ ε lies in an interval of the cover; a point outside every interval has f > ε. Deterministic:
-    /// the parts are visited in a fixed order.
+    /// it is not wider than `width`, and halved otherwise. Kept parts that share an end are joined. Every point of [a,
+    /// b] with f ≤ ε lies in an interval of the cover; a point outside every interval has f > ε. Deterministic: the
+    /// parts are visited in a fixed order. One side only, and no refinement of the zeros: for a caller that searches
+    /// the stretches where f ≤ 0 by other means and wants only the proof of where f > 0.
     ///
     /// # Preconditions
     /// a < b, both finite; f is finite on [a, b]; `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not

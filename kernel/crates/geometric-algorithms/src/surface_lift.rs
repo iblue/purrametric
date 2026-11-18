@@ -1,6 +1,13 @@
 //! The branches of a curve of a closed form with its curves in the parameter planes of both surfaces: exact where the
-//! curve is a parameter line, lies in a plane or is an oblique plane section of a cylinder, fitted otherwise; split at the points it shares with other branches
-//! (junctions) and at the poles it runs through; cut to the parameter ranges of the search region.
+//! curve is a parameter line, lies in a plane or is an oblique plane section of a cylinder, fitted otherwise; split at
+//! the points it shares with other branches (junctions) and at the poles it runs through; cut to the parameter ranges
+//! of the search region.
+//!
+//! The closed forms are cut at every bounded parameter range of the region, as tracing cuts its branches (a periodic
+//! range at least one period wide bounds nothing). The parameters where a curve leaves a range are the zeros of a
+//! coordinate of its curve in the parameter plane, exact or fitted, minus the bound, isolated and refined by
+//! [`Lipschitz::isolate`] for every kind of curve. Whether a curve leaves a range where it crosses a bound is decided
+//! in space with the tolerance ([`shallow`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -127,7 +134,7 @@ pub(crate) struct Lifted<'c> {
 /// the curve, of which the ranges often hold a short arc (the circle of a plane on a sphere against a face of the
 /// sphere), and nothing where the curve passes the region by. The parts are a superset of what the ranges hold, so
 /// the cut to the ranges gives the same pieces as on the whole curve; should a piece ever reach the end of such a
-/// part, the whole piece is fitted as before.
+/// part, the whole piece is fitted as without the cut.
 ///
 /// # Errors
 /// [`Unclosed::Failed`] if a fit fails.
@@ -600,6 +607,15 @@ pub(crate) fn shallow(
 /// the side changes at the touch. The parts keep t0 and t1 exactly where the curve is inside there, their other ends
 /// are the crossings, and a stretch not longer than the parameter resolution is a sliver and none. A range that is a
 /// sliver itself has no crossing to find: it is in or out by its start.
+///
+/// The leaves of the isolation are as wide as the parameter width over which c moves by at most the resolution of the
+/// level (that resolution over the bound of |c′|, plus the resolution of t, so that a leaf is wider than it): a dip
+/// across a level narrower than that moves the coordinate by less than its resolution and is no crossing. The
+/// resolution of a level is its parameter resolution, or what the coordinate moves by over `min_width` of t where that
+/// is larger: a caller whose t measures the length of the curve in space and that decides in space with a tolerance
+/// passes the tolerance, so that a curve that runs along a level within it takes leaves of that length. The crossings
+/// are then refined to the parameter resolution of their level in the bracket the isolation found, so that where they
+/// are does not depend on `min_width`.
 ///
 /// # Preconditions
 /// t0 ≤ t1, both finite; lo ≤ hi, an infinite one no bound (a range bounded on one side: no level there); a period,

@@ -1214,7 +1214,9 @@ fn run_intersection_test(test: &IntersectionTest) -> Stopped {
     }
 }
 
-/// A stop that passed: what the next run under the same key takes from it instead of running it.
+/// A stop that passed: what the next run under the same key takes from it instead of running it. A stop that ends in a
+/// bug is reused like any other, though its detail names a line of the code that a comment can move without changing
+/// the key.
 ///
 /// Invariant: its output file was written by the run that wrote this record.
 #[derive(Deserialize, Serialize)]

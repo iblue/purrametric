@@ -227,7 +227,9 @@ const TRANSPARENT = 'rgb(0 0 0 / 0)';
 
 /**
  * Clears the whole overlay by drawing transparent over it with the composite operation `copy`, which replaces every
- * pixel.
+ * pixel. A fill is drawing, so a frame that draws nothing else (e.g. the first after a sketch is closed) still clears
+ * the frame before it.
+ */
 function clearOverlay(context: CanvasRenderingContext2D): void {
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);

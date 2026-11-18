@@ -3,15 +3,15 @@
 //!
 //! A basic operation of IEEE 754 rounds to the nearest number, so the exact result lies within half a spacing of the
 //! numbers of the rounded one, and in particular between its neighbours below and above: [`f64::next_down`] of the
-//! rounded result is a lower bound of the exact one, [`f64::next_up`] an upper bound. That is all this module does:
-//! the rounded result moved one step outward where it may differ from the exact one. A sum knows whether and which
-//! way it rounded (its error from the two-sum of [`crate::exact`], six operations): an exact sum stays as it is, so
-//! that a constant 0 stays 0 through every formula that adds it and the difference of two nearby numbers, exact by
-//! the lemma of Sterbenz and frequent in geometry (a box about a point on a plane of the model), does not reach
-//! beyond the plane. A product or a quotient steps unless it is exact by a case it knows (a factor 0, a factor a power
-//! of two such as ±1 or a half with a normal product, a quotient of 0 or by an infinite divisor). Overflow is covered as well: a sum that rounds to ∞ has its lower bound at the largest finite
-//! number. The steps are the bits of the number counted up or down: deterministic like the basic operations, with no
-//! change of the rounding mode, which WebAssembly does not have.
+//! rounded result is a lower bound of the exact one, [`f64::next_up`] an upper bound. That is all this module does: the
+//! rounded result moved one step outward where it may differ from the exact one. A sum knows whether and which way it
+//! rounded (its error from the two-sum of [`crate::exact`], six operations): an exact sum stays as it is, so that a
+//! constant 0 stays 0 through every formula that adds it and the difference of two nearby numbers, exact by the lemma
+//! of Sterbenz and frequent in geometry (a box about a point on a plane of the model), does not reach beyond the plane.
+//! A product or a quotient steps unless it is exact by a case it knows (a factor 0, a factor a power of two such as ±1
+//! or a half with a normal product, a quotient of 0 or by an infinite divisor). Overflow is covered as well: a sum that
+//! rounds to ∞ has its lower bound at the largest finite number. The steps are the bits of the number counted up or
+//! down: deterministic like the basic operations, with no change of the rounding mode, which WebAssembly does not have.
 //!
 //! The functions here are the primitives of [`crate::Range`] (both ends) and of the two bound types: [`UpperBound`]
 //! for quantities bounded from above (bounds of derivatives, of deviations, Lipschitz constants), [`LowerBound`] for

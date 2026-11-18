@@ -8,6 +8,12 @@
 //! them. Below that level a call costs one comparison more, nothing in an inner loop, and the trace never decides a
 //! result, so the measured regeneration builds the same bits as every other.
 //!
+//! The time of a call is the time on the monotonic clock of the trace. A slot of a parallel phase records on the clock
+//! and from the origin of the feature that forked it, whichever thread runs it, and a call begins and ends on one
+//! thread; calls in the slots of one phase run at the same time, so their times overlap, and their sum may exceed the
+//! time of the feature. The counters are those of the same regeneration, at the cost of counting inside the time of
+//! the calls.
+//!
 //! The time of a call includes the calls inside it: a curve against a surface inside the search of two surfaces
 //! counts in both.
 
@@ -32,8 +38,8 @@ const NANOS_PER_MILLI: u64 = 1_000_000;
 /// pairs (two surfaces without a closed form, each subdivided), so that no call of a part exceeds the slowest class.
 pub const SURFACE_SURFACE_TARGET: u64 = 20 * NANOS_PER_MILLI;
 
-/// The target of one intersection of a curve and a surface, in ns: 5 ms for every kind of pair, the time
-/// all calls of the part tests stayed below once the search ran on the pieces of the surfaces.
+/// The target of one intersection of a curve and a surface, in ns: 5 ms for every kind of pair, the time every such
+/// call of the part tests stays below with the search on the pieces of the surfaces.
 pub const CURVE_SURFACE_TARGET: u64 = 5 * NANOS_PER_MILLI;
 
 /// The number of the slowest calls of each kind the text of a summary lists by default.

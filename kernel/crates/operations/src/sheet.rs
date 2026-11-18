@@ -100,7 +100,8 @@ pub(crate) fn surface_sheet(
 /// The preconditions that can be checked at the corners: every loop has at least [`MIN_CORNERS`] corners, each in
 /// the domain of the surface; a corner on a pole has a side along that pole ([`along_pole`]) to its neighbour before or
 /// after it, and no loop runs along poles only. Returns per loop and side (from the corner to the next one, the last to
-/// the first) whether the side runs along a pole.
+/// the first) whether the side runs along a pole. With the side along the pole, the face reaches the pole over the
+/// range of that side, as a face up to the apex of a cone or the pole of a sphere does.
 fn check(surface: &Surface, loops: &[Vec<Vec2>]) -> Vec<Vec<bool>> {
     assert!(!loops.is_empty(), "a sheet has an outer loop");
     loops
@@ -205,7 +206,11 @@ struct Side {
 }
 
 impl Side {
-    /// The side from `a` to `b` in (u, v).
+    /// The side from `a` to `b` in (u, v). A side of constant v or u is the parameter line of the surface through it
+    /// ([`pm_geometry::SurfaceEval::parameter_line`]), whose parameter is that of the surface, so that its curve in the
+    /// parameter plane is the line of constant v or u with the same parameter; a line or a circle on the analytic
+    /// surfaces. Every other side is the line from `a` to `b` in the parameter plane with the arc length in (u, v) as
+    /// its parameter, in space its image: on a plane a line, otherwise a curve on the surface.
     fn between(surface: &Surface, a: Vec2, b: Vec2) -> Side {
         // Coordinates of corners as given: a side of constant v or u is given with equal coordinates.
         let equal = |x: f64, y: f64| {

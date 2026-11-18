@@ -1,11 +1,12 @@
 //! The commands of the library: checking the archives, running parts in worker processes and writing the results.
 //!
-//! Every part runs in a worker process, so that a crash or a part that hangs ends only that part: the parent hands
-//! the worker one id at a time on its standard input and reads, on its standard output, a line when each stage of the
-//! part begins (every feature, then the comparison with the reference, see [`BuildStage`]) and then the result as one
-//! line of JSON. Every stage has [`FEATURE_TIMEOUT_SECONDS`]: the clock starts again at each line. A worker that does
-//! not report in time is killed and the part counts as `Timeout`; one that ends without a result as `Crash`. Either
-//! way the next part gets a new worker. A hanging part so costs at most one timeout, whatever its number of features.
+//! Every part runs in a worker process, so that a crash or a part that hangs ends only that part: the parent hands the
+//! worker one id at a time on its standard input and reads, on its standard output, a line when each stage of the part
+//! begins (every feature, then the comparison with the reference, see [`BuildStage`]) and then the result as one line
+//! of JSON. Every stage has [`FEATURE_TIMEOUT_SECONDS`]: the clock starts again at each line. A worker that does not
+//! report in time is killed and the part counts as `Timeout`; one that ends without a result as `Crash`. Either way the
+//! next part gets a new worker; otherwise a worker serves many parts in a row. A hanging part so costs at most one
+//! timeout, whatever its number of features.
 //!
 //! The same pool serves `audit`: the worker is told what to do with a part ([`Job`]), and everything around a part
 //! (its queue, its timeouts, a new worker after a timeout or a crash) is the same for both ([`PartResult`]).

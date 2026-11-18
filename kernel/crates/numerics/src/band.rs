@@ -33,7 +33,7 @@
 //!   the result exactly where it crosses ±τ.
 //!
 //! Nothing here compares a size of the band against a bound: what a part is follows from its borders and from what is
-//! proven of g over it.
+//! proven of g over it. A part is not followed beyond an end of the range, where g may not be defined.
 
 use std::cmp::Ordering;
 

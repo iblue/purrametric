@@ -3,6 +3,10 @@
 //! trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
+//! What it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face with the
+//! IDs of the face, its edges and vertices, so it also works on a world in the middle of a feature; whoever holds the
+//! index of names (the session) resolves them.
+//!
 //! Threads follow the one pattern of the kernel: per face in parallel, the results joined in a fixed order.
 //!
 //! The methods are extensions of the handles and the world ([`AnalysisFaceRef`], [`AnalysisEdgeRef`],

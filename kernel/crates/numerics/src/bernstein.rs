@@ -409,7 +409,10 @@ pub fn bernstein_product_over<S: JetScalar>(f: &[S], fv: usize, g: &[S], gv: usi
 
 /// The value at `x` of the polynomial with the coefficients `power` in the power basis (`power[i]` belongs to xⁱ) and
 /// its derivatives in x up to `order`: place k of the result is the k-th derivative; those above `order`, or above the
-/// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative.
+/// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative, one
+/// pass per order. Each coefficient of the k-th derivative is formed where Horner's scheme takes it,
+/// c_{j+k} · (j + k) · … · (j + 1) multiplied in the order of k differentiations of the coefficients, so that the
+/// result has the bits of differentiating a copy k times.
 ///
 /// # Preconditions
 /// N > 0.

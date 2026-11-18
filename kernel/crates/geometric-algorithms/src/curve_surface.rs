@@ -45,6 +45,10 @@
 //! are not clipped) at every start value of the range. A run of start values within the tolerance that does not
 //! extend to the whole range is where the curve passes the surface in a shallow cut: a touch where it comes closest,
 //! as the closed forms decide a conic that is not parallel to a plane.
+//!
+//! **Not clipped:** points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped
+//! to it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the
+//! loops of its face.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -145,6 +149,9 @@ pub(crate) fn intersect_prepared(
 /// result; empty where it would take the general way. For a caller with a general way of its own, e.g. the zeros of
 /// the signed distance of a surface along a parameter line of another isolated by a Lipschitz constant, which the
 /// closed form replaces where it exists.
+///
+/// The closed form of the general position, the monotone pieces ([`Job::monotone`]), does not count here: where only
+/// it applies, the result is empty.
 ///
 /// # Preconditions
 /// As for [`intersect_surface`].
@@ -256,7 +263,9 @@ enum Place {
 /// of the surface the offset lies along the normal, and the two are one signed distance. Where the foot is held on the
 /// rim of the range they part: the distance is that from the rim and has no side (the curve cannot cross the surface
 /// beyond its rim), while the offset along the normal changes its sign where the curve passes the tangent plane at the
-/// rim, which is no crossing.
+/// rim, which is no crossing. Every search follows a function that is continuous there: the root search of a crossing
+/// the offset along the normal, which beyond the rim goes through zero; the search of an extremum the distance counted
+/// on the side of its gap, which both its ends lie on.
 #[derive(Clone, Copy, Debug)]
 struct Probe {
     /// The distance of the point from its foot, not negative.
@@ -1049,9 +1058,14 @@ impl<'g> Job<'g> {
     /// A circle or an ellipse against a cylinder. A circle about the axis keeps its distance from the cylinder, as
     /// about the axis of a cone, a sphere or a torus ([`Job::revolution`]): the whole range a section or nothing.
     /// An ellipse that is an oblique plane section of the cylinder (within the linear resolution, see
-    /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other conic
+    /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other circle
     /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
-    /// plane, at the height v of the plane; otherwise the monotone pieces ([`Job::monotone`]).
+    /// plane, at the height v of the plane ([`Job::cross_section`]); otherwise, and for every other ellipse, the
+    /// monotone pieces ([`Job::monotone`]).
+    ///
+    /// The circle about the axis and the cross section cover a whole turn: sections concern the whole surface and are
+    /// trimmed by the loops of the caller's face, while isolated points are filtered by their feet in [`Job::lifted`].
+    /// An overlap carries the parameter of the second curve across its seam, so a section stays one piece there.
     fn conic_cylinder(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
         if let Curve::Circle(circle) = self.curve
@@ -1067,7 +1081,7 @@ impl<'g> Job<'g> {
 
     /// A circle against a cylinder by the whole circle the cylinder cuts out of the plane of the circle, if the plane
     /// is perpendicular to the axis (rule for directions); otherwise the general way. The general case of
-    /// [`Job::conic_cylinder`].
+    /// [`Job::conic_cylinder`]. Empty for an ellipse, which the monotone pieces decide in every position.
     fn cross_section(&self, cylinder: &Cylinder) -> Closed {
         if matches!(self.curve, Curve::Ellipse(_)) {
             return None;
@@ -1566,8 +1580,12 @@ impl<'g> Job<'g> {
     /// that bracket, is a touch without its borders. Otherwise the borders are sought ([`Job::part_about`]) and the
     /// curvature asked at the touch, at both borders and at the start values between, over the longer half of the
     /// part. A touch whose part reaches an end of the run of start values or lies beside the range keeps its point:
-    /// the rule of the band at an end is that of the closed forms, still open there (5d of the plan), and beside the
-    /// range the distance is that from the rim, which the question of the boundary of the face answers.
+    /// the rule of the band at an end is that of the closed forms, still open there, and beside the range the distance
+    /// is that from the rim, which the question of the boundary of the face answers.
+    ///
+    /// What the band proves by enclosures, this measures by probes, at the start values and at the borders: it serves
+    /// the curves and surfaces the enclosures of the band do not reach (a curve on a surface, and a surface without a
+    /// signed distance).
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where the root search of a border fails (only for values that are not
@@ -1761,7 +1779,7 @@ impl<'g> Job<'g> {
     /// Known limit: the start values assume one extremum per gap ([`Job::start_values`]). Where the rate at one end of
     /// a gap lies within its tolerance and the other end's beyond it, the extremum is taken at that end; a deeper one
     /// inside the gap, where the distance runs flat at the end and turns back before the other, would need a second
-    /// extremum in the gap, and is not sought. Before, the sign of the rounding of that rate decided whether it was.
+    /// extremum in the gap, and is not sought.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where a root search fails.
@@ -2271,6 +2289,11 @@ impl<'g> Job<'g> {
     /// distance of the probe from above, so where one lies nearer than `reach`, the probe at t would not reach it
     /// either.
     ///
+    /// The walks along the curve where it runs on the surface ([`Job::off_surface`], [`Job::contact`],
+    /// [`Job::stays_within`]) bound the distance with it and probe only where the bound does not decide; their
+    /// decisions are those of the probes: a step has left the surface, or a start value lies beyond the tolerance, only
+    /// where the probe says so.
+    ///
     /// # Cost
     /// One evaluation of the curve; per point of the surface tried one evaluation of the surface, and of its first
     /// derivatives where a step follows: usually the derivatives at the start and the point after one step.
@@ -2307,6 +2330,8 @@ impl<'g> Job<'g> {
 
     /// Joins points between which the curve stays within the tolerance into one touch in the middle of the chain: the
     /// curve cuts the surface less deeply than the tolerance there, the case the closed forms report as one touch.
+    /// A start value on the surface comes with its contact still open ([`Found`]); it is decided after the joining for
+    /// the points that stay, and a joined chain is a touch whatever its points were.
     fn join_shallow(&self, mut points: Vec<Found>) -> Vec<Found> {
         points.sort_by(|x, y| {
             compare_exact(
@@ -2640,6 +2665,11 @@ impl Job<'_> {
     /// the job), each gap halved as [`Job::start_values`] halves it. The root searches between them run in brackets
     /// within the range.
     ///
+    /// Outside the places the curve stays farther than the tolerance from the surface over `uv` (the reach of the
+    /// places holds the deviations of the pieces and of the patches and the tolerance), so the signed distance has no
+    /// root and no extremum within the tolerance there. The points are those of the general way on the whole spans
+    /// within the tolerance; their last bits follow the brackets.
+    ///
     /// # Cost
     /// The spans of the curve; per range a probe per start value in it and per halving; one allocation per range.
     fn start_values_about(&self, ranges: &[(f64, f64)]) -> Vec<(Vec<f64>, Vec<Probe>)> {
@@ -2728,6 +2758,11 @@ enum Leaving {
 /// (`[before, after]`): piercing where it leaves on opposite sides, touching where it leaves on the same side or beside
 /// the range on one side or both, and piercing where it does not leave to one side (the convention for a curve that
 /// ends on the surface or lies on it to the end of the model space).
+///
+/// Beside the range is no side the curve passes to: a curve that leaves beside the rim, in the tangent plane beyond
+/// it, has not gone over to the other side of the surface (the rim belongs to an edge, and the face beyond it counts a
+/// passage there). So the rule gives at the rim what it gives for the same curve inside the range, where it leaves on
+/// the side it came from.
 ///
 /// # Cost
 /// O(1).

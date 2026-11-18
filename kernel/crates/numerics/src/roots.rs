@@ -368,9 +368,9 @@ impl BracketEnd {
 /// A polynomial over [a, b] in Bernstein form, for intersections in closed form (e.g. a line and a torus give a
 /// polynomial of degree 4).
 ///
-/// Why the Bernstein basis instead of closed formulas (Cardano, Ferrari): the closed formulas cancel digits for roots
-/// close together and lose roots or invent some. Subdivision in the Bernstein basis finds every root in the interval
-/// and is numerically stable. Only degree 2 is solved directly, with the stable form of the quadratic formula.
+/// The roots are found by subdivision in the Bernstein basis, which finds every root in the interval and is
+/// numerically stable, also for roots close together. Only degree 2 is solved directly, with the stable form of the
+/// quadratic formula.
 ///
 /// Invariant: at least one coefficient; a < b, both finite. Established by [`Polynomial::new`].
 ///
@@ -868,8 +868,8 @@ mod tests {
     }
 
     /// Relative change between neighbouring members of a family of functions whose roots Newton approaches from one
-    /// side: 10⁻⁷, the difference of the values of identical calls in the part tests whose steps differed only by the
-    /// rounding of f at the root (5 against 43).
+    /// side: 10⁻⁷, the relative difference of the values of identical calls whose steps differ only by the rounding of
+    /// f at the root.
     const FAMILY_SPREAD: f64 = 1e-7;
 
     /// Members of such a family per kind of spread: enough differently rounded values at the root that some of the

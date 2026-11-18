@@ -5,6 +5,10 @@
 //! The feature that makes a thread leaves a [`ThreadEntry`] in its state, as a construction plane leaves its entry,
 //! and the states after it carry the entry on: the thread, the role of the faces it lies on and, per hole, where it
 //! starts on the axis. A suppressed feature or one behind the rollback marker leaves none.
+//!
+//! The faces of a thread follow from the names of the faces, not from an attribute of the topology, so they survive a
+//! later feature that splits or merges a face. Only the axis and the start, which no face holds, are kept with the
+//! entry.
 
 use std::cmp::Ordering;
 

@@ -11,9 +11,8 @@
 //!   the cubic interpolation with simple knots at the nodes and natural ends (Lⱼ″ = 0 at v₀ and vₙ), C2 across every
 //!   inner section. S(u, vⱼ) is the piece of section j, bit for bit.
 //!
-//! Why a type of its own: the curves of the sections stay exact. A NURBS would have to approximate every circle and
-//! ellipse of a section, its edges along the sections would lie on the surface only within the accuracy of a fit, and
-//! the knots of the pieces united would multiply its patches. Like the sweep surface the type computes from its parts:
+//! The curves of the sections stay exact, so the edges along the sections lie on the surface exactly. Like the sweep
+//! surface the type computes from its parts:
 //! derivatives in closed form by the chain rule (Faà di Bruno for Cⱼ ∘ φⱼ), boxes and cones by interval arithmetic
 //! from those of the curves, the maps and the weights, which shrink with the region; nothing is sampled, and no
 //! solver runs in an evaluation.
@@ -1134,7 +1133,8 @@ impl LoftSection {
     ///
     /// At and beyond an end of the regular range of the map ([`SectionMap::regular_range`]), where it folds and the
     /// domain of the section ends ([`DomainLimit::Folds`]), the span begins at that end (before the start it ends
-    /// there), cut by the pieces of the map.
+    /// there), cut by the pieces of the map: answered in u alone, since the map is evaluated only in its regular
+    /// range. A search may start beyond the end of a domain and ask there.
     ///
     /// # Returns
     /// The span [lo, hi) with lo ≤ u < hi.
@@ -2210,8 +2210,7 @@ impl SurfaceEval for LoftSurface {
 
     /// ∂uⁱ ∂vʲ S = Σₘ Lₘ⁽ʲ⁾ Cₘ⁽ⁱ⁾ per coordinate over ranges ([`LoftSurface::relative_derivative_ranges`] about the
     /// origin), the sum over the sections as ranges, so that sections whose terms cancel are not added by their
-    /// lengths: over the pieces of the proof of a piece on the loft of the tests, the bounds of the third and fourth
-    /// derivatives against the measured fell from 1.6 to 8.4 in the median (at most 29) to 1.0 to 1.7 (at most 3.5).
+    /// lengths.
     ///
     /// # Cost
     /// That of [`LoftSurface::relative_derivative_ranges`].
@@ -2224,7 +2223,7 @@ impl SurfaceEval for LoftSurface {
     /// over their knots, not rational, exact, with the same extension. The u line at a node vⱼ is the curve of section
     /// j with its knots mapped to u where its map is affine and increasing and it is a NURBS curve, exact. Otherwise,
     /// and where the curve of a v line cannot be proven regular, the curve of the line on this surface. Each with the
-    /// parameter of the surface.
+    /// parameter of the surface. Never empty: a loft through curves has no pole.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         match axis {
             ParameterAxis::V => {

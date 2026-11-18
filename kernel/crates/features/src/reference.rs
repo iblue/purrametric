@@ -134,10 +134,9 @@ pub trait FeaturesReference {
     /// exactly one hit with `Same`, its name has the same links as the stored one (feature and kind of every link) and
     /// is not the same node. Otherwise empty, in particular for `Inside`, `Contains` and `Overlaps`.
     ///
-    /// Why refresh: the name holds the evidence for matching (neighbourhood and location); many small changes in a
-    /// row would carry the evidence of the selection ever farther from the model, until matching becomes unclear.
-    /// Why only `Same` with equal links: a reference to a piece that hits the whole after the split disappeared
-    /// (`Contains`) would become a reference to the whole, and when the split came back it would hit every piece.
+    /// Refreshing keeps the evidence for matching (neighbourhood and location) that the name holds close to the model
+    /// over many small changes in a row. A reference to a piece that hits the whole after the split disappeared
+    /// (`Contains`) stays a reference to the piece, so that it hits that piece again when the split comes back.
     ///
     /// # Preconditions
     /// `resolution` comes from resolving this reference in `state`.

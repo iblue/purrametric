@@ -672,7 +672,9 @@ pub trait GeometricAlgorithmsCurve {
     /// the boundaries, the middles and the quarters of all of them, and with `angle` the tangents at all their
     /// boundaries within `angle` of the first. The targets alone decide the points, not the spans: the same guarantees
     /// with no point at a boundary of a span that the targets do not ask for, and the points of
-    /// [`GeometricAlgorithmsCurve::sample`] where every span asks for points of its own.
+    /// [`GeometricAlgorithmsCurve::sample`] where every span asks for points of its own. For a polygon that needs
+    /// nothing but the targets (the region of the mass properties); a mesh, whose refinement relies on boundaries no
+    /// coarser than the spans, takes [`GeometricAlgorithmsCurve::sample`].
     ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsCurve::sample`].

@@ -834,9 +834,7 @@ impl Table {
     /// piece at a flat angle α, lying on the line of the piece beyond its end within the tolerances, no farther from
     /// the end than the zone of that crossing, tol / sin α ([`first_order_reach`]). The piece leaves its face across
     /// that edge, and within the zone the edge and the piece stay within the tolerance of each other: the crossing
-    /// lies anywhere in it, and the event the edges found is the place. The bottom of a block cut by the slanted side
-    /// of a prism at 1.2° to the edge of the block's wall, next to the apex edge of the prism lying on the wall: the
-    /// piece left the bottom 1.8·10⁻⁴ before the event of the two edges, where the cut of the wall ended. `outwards`
+    /// lies anywhere in it, and the event the edges found is the place. `outwards`
     /// is the sign of the direction out of the piece at `t` along the curve. Empty if no event is such a place; the
     /// nearest otherwise, with the parameter of its foot on the line of the piece, to which the end moves.
     ///
@@ -952,6 +950,10 @@ impl Table {
     /// each other: each is hit by the face of the other, and the groups join both events. A closed piece on a curve
     /// without a period that is hit gets an event at the start of its range as well, its seam, where its last stretch
     /// ends and its first begins.
+    ///
+    /// The question is the curve of the piece against the surface, knowing the surfaces of the piece with their curves
+    /// there ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]), at the sum of the deviation of the piece and
+    /// the largest tolerance of the edges of the face, the tolerance of two objects.
     ///
     /// A face of an embedded participant of the piece is not asked: it meets the face of the piece of its participant
     /// only on the rims of both, where the piece ends at an event already. That is the optimisation the flag stands for
@@ -1247,13 +1249,10 @@ impl Table {
     /// the section: the other carrier of the event is an edge or a vertex of the face. E.g. a circle of a boolean's
     /// tool lying on a face of the target and touching an edge of that face from inside. Ascending.
     ///
-    /// Addition: such a place becomes a vertex of both edges, although no section ends there. The section is imprinted
-    /// on the face, and its loop meets the boundary of the face at the place: without a common vertex the two loops
-    /// only touch within their tolerances, and a rounding lets them cross. The tube of bug report
-    /// 2026-11-01-tube-united-with-a-bored-rib, of radius 11 and united with the side face of a rib whose end edge its
-    /// circle touches, crossed that edge by 2.4e-10: the face bounded no region, and its tessellation aborted. With
-    /// the vertex the loop of the face passes through the place twice, once along the edge and once around the
-    /// circle.
+    /// Such a place becomes a vertex of both edges, although no section ends there. The section is imprinted on the
+    /// face, and its loop meets the boundary of the face at the place: without a common vertex the two loops only touch
+    /// within their tolerances, and a rounding could let them cross, so that the face bounds no region. With the vertex
+    /// the loop of the face passes through the place twice, once along the edge and once around the circle.
     ///
     /// # Cost
     /// O(sections · log sections) for the index of the sections by edge, then per event the sections on its edges and

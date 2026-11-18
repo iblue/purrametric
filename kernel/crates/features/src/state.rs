@@ -48,11 +48,11 @@ pub struct PlaneEntry {
     pub frame: Frame,
     /// Whether the normal counts as parallel to Z, as decided when the plane was made from its source.
     ///
-    /// Why it is stored: a sketch on the plane with `flip` needs the decision again, because on a tilted plane the x
-    /// axis turns with the normal (Z × (−n)), on one parallel to Z it does not; the frame alone does not tell which
-    /// rule gave its x axis, since on a plane parallel to Z and on a tilted one whose horizontal direction is X (a
-    /// normal in the plane of Y and Z) both give X. Taking it over keeps a sketch on a plane at
-    /// offset 0 exactly where the same sketch on the source lies, flipped or not.
+    /// A sketch on the plane with `flip` needs the decision again: on a tilted plane the x axis turns with the normal
+    /// (Z × (−n)), on one parallel to Z it does not; the frame alone does not tell which rule gave its x axis, since on
+    /// a plane parallel to Z and on a tilted one whose horizontal direction is X (a normal in the plane of Y and Z)
+    /// both give X. Taking it over keeps a sketch on a plane at offset 0 exactly where the same sketch on the source
+    /// lies, flipped or not.
     pub parallel_to_z: bool,
 }
 
@@ -461,9 +461,9 @@ impl State {
     /// the smallest name among those occurring in `base`, as a transform from the world into its coordinates. The
     /// identity if no sketch occurs (e.g. imported faces) or the sketch is not in this state.
     ///
-    /// Why the sketch: if the user turns the plane of a sketch or reverses its normal, the group turns with it; in
-    /// world coordinates left and right would swap, in those of the sketch they do not. Why the smallest: which
-    /// sketches occur in a name does not change when pieces get new links.
+    /// If the user turns the plane of a sketch or reverses its normal, the group turns with it, and left and right do
+    /// not swap. The smallest name is stable: which sketches occur in a name does not change when pieces get new
+    /// links.
     ///
     /// # Cost
     /// O(nodes of the name) plus O(sketches).
