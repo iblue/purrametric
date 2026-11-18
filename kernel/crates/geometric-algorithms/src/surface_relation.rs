@@ -69,7 +69,7 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Box3, Comparison, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact, is_sliver,
-    larger_exact, largest_tolerance, same_parameter, smaller_exact, sqrt,
+    larger_exact, largest_tolerance, part_bounds, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -115,6 +115,13 @@ const MAX_SIDE_HALVINGS: usize = 40;
 /// until its edge has turned by a quarter, a sixty-fourth of a region of sixteen turns; a region that needs more is
 /// left to the search.
 const MAX_NEAR_HALVINGS: usize = 6;
+
+/// Into how many strips along its cross sections a region is cut for its side of the plane of a joint
+/// ([`on_its_side`]): 8. Across the band of a round the rate at which its cross sections part goes from 1 − r/ρ to
+/// 1 + r/ρ (ρ the radius of curvature of its edge towards the side); in an eighth of the band it changes by a quarter
+/// of r/ρ at most, so that the sliver of a strip and the bound of the derivative over it belong to the same points
+/// within that. A band that needs finer strips is left to the search.
+const SIDE_STRIPS: usize = 8;
 
 /// Into how many pieces along its cross sections the part of a region beyond the stretch next to a joint is cut for
 /// the boxes that part it from the other region ([`apart`]): 8. The box of a round over an eighth of its way
@@ -1171,29 +1178,70 @@ fn apart(part: (Canal<'_>, Box2), other: (Canal<'_>, Box2), tol: f64) -> bool {
 
 /// Whether the region `uv` of the surface of circles `surface`, which ends at the cross section at the place `joint`
 /// of the parameter `along`, lies on one side of the plane z = 0 of the frame that `inverse` maps onto the world
-/// frame, whether that side is above it (z > 0), and the reach of its sliver at the joint. Halving the stretch towards
-/// the joint, every piece lies on the side of the first, or on the plane within `slack` (the circle of the other
-/// surface lies on this one within it); the pieces farther than `tol` + `slack` from the plane are beyond the slab in
-/// which the other surface can come within the tolerance, and the stretch from the first piece that is not (or after
-/// [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its length times the bound of
-/// the derivative along the cross sections at the joint. Empty where a piece lies on the other side, or the bound
-/// is missing.
+/// frame, whether that side is above it (z > 0), and the reach of its sliver at the joint: of each of
+/// [`SIDE_STRIPS`] strips along its cross sections by itself ([`strip_on_its_side`]), all on one side, the reach the
+/// largest of theirs. Empty where a strip does not lie on its side, the strips lie on different sides, or a bound of
+/// the derivative is missing.
 ///
-/// Why this suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have heights over
-/// the plane that differ by at most it, and with each surface on its closed side both lie within `tol` + `slack` of
-/// the plane, so in the slivers: within their reaches of the circle.
+/// Why this suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have
+/// heights over the plane that differ by at most it, and with each surface on its closed side both lie within `tol` +
+/// `slack` of the plane, so in the slivers: within their reaches of the circle.
+///
+/// Decision: strip by strip across the band. How fast a round leaves the plane of a cross section differs across its
+/// band: on the side of its edge towards which the edge bends, its cross sections part slowly, and where the band
+/// reaches near the fold of the blend hardly at all. Over the whole band at once the sliver is as long as where they
+/// part slowest and the bound of the derivative as large as where they part fastest, and their product is the reach
+/// of no point. Rejected: the reach of the whole band, with which the round of r = 27 at the foot of a slot boss had no
+/// stretch next to its joint whose sliver stayed within the tolerance of an edge.
 ///
 /// # Cost
-/// The surface placed in the frame of the plane; per halving a box of it over a piece, and a bound of the derivative
-/// over the sliver.
+/// The surface placed in the frame of the plane; [`SIDE_STRIPS`] times that of [`strip_on_its_side`].
 fn on_its_side(
     surface: &Surface,
     uv: Box2,
     (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
-    (tol, slack): (f64, f64),
+    tolerances: (f64, f64),
 ) -> Option<(bool, f64)> {
     let local = surface.transformed(inverse);
+    let around = along.other().index();
+    let bounds: Vec<f64> = part_bounds(uv.min.component(around), uv.max.component(around), SIDE_STRIPS).collect();
+    let mut found: Option<(bool, f64)> = None;
+    for w in bounds.windows(2) {
+        let strip = Box2::new(uv.min.with_component(around, w[0]), uv.max.with_component(around, w[1]));
+        let (above, reach) = strip_on_its_side(&local, strip, (along, joint), tolerances)?;
+        found = match found {
+            None => Some((above, reach)),
+            Some((side, _)) if side != above => return None,
+            Some((side, widest)) => Some((
+                side,
+                larger_exact(
+                    widest,
+                    reach,
+                    "reaches of the slivers of strips, the largest of which bounds all",
+                ),
+            )),
+        };
+    }
+    found
+}
+
+/// [`on_its_side`] of one strip of a region, `local` the surface placed in the frame of the plane. Halving the stretch
+/// towards the joint, every piece lies on the side of the first, or on the plane within `slack` (the circle of the
+/// other surface lies on this one within it); the pieces farther than `tol` + `slack` from the plane are beyond the
+/// slab in which the other surface can come within the tolerance, and the stretch from the first piece that is not (or
+/// after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its length times the bound
+/// of the derivative along the cross sections at the joint. Empty where a piece lies on the other side, or the bound
+/// is missing.
+///
+/// # Cost
+/// Per halving a box of the surface over a piece, and a bound of the derivative over the sliver.
+fn strip_on_its_side(
+    local: &Surface,
+    uv: Box2,
+    (along, joint): (ParameterAxis, f64),
+    (tol, slack): (f64, f64),
+) -> Option<(bool, f64)> {
     let axis = along.index();
     let at_min = compare_exact(
         joint,
@@ -1427,13 +1475,20 @@ mod tests {
     /// straight round at u = 0 is then tilted by `tilt` against that of the rim round, and their circles of radius 1
     /// lie up to twice `tilt` apart, where they reach two radii from that line.
     fn tilted_joint_pair(tilt: f64) -> (Surface, Surface) {
+        joint_pair_of(1.0, tilt)
+    }
+
+    /// [`tilted_joint_pair`] with rounds of the radius `radius`, below the radius 5 of the cylinder: the round of the
+    /// rim is the tube of that radius about the circle of radius 5 − `radius`, and its band reaches from the mantle
+    /// to that circle, near the axis where the radius comes near 5.
+    fn joint_pair_of(radius: f64, tilt: f64) -> (Surface, Surface) {
         let round = |left: &Surface, right: &Surface, edge: Curve, (t0, t1): (f64, f64)| {
             let seed = edge.eval(t0);
             let at = |s: &Surface| s.uv_of(seed, Vec2::ZERO).expect("an analytic support");
             let b = <BlendSurface as GeometricAlgorithmsBlendSurface>::new(
                 BlendSupport::Surface(left.clone(), NormalSide::Negative),
                 BlendSupport::Surface(right.clone(), NormalSide::Negative),
-                Arc::new(BlendSection::Circular(Law::Constant(1.0))),
+                Arc::new(BlendSection::Circular(Law::Constant(radius))),
                 edge,
                 t0,
                 t1,
@@ -1774,6 +1829,60 @@ mod tests {
         assert!(!r.complete);
         assert_eq!(r.branches.len(), 1);
         is_the_shared_circle(&r.branches[0]);
+    }
+
+    /// The radius of the rounds of the test below: a fiftieth of the radius 5 of the cylinder below it, so that the
+    /// band of the round of the rim reaches to a tenth from the axis, where its cross sections part fifty times slower
+    /// than at the mantle.
+    const NEAR_THE_FOLD: f64 = 4.9;
+
+    #[test]
+    fn the_sliver_of_a_round_whose_band_reaches_near_its_fold_is_measured_strip_by_strip() {
+        // The rounds of the joint pair with a radius just below that of the cylinder: at the top face the round of
+        // the rim comes near the axis, and there its cross sections hardly part. Over the whole band the sliver is as
+        // long as there and the bound of the derivative as large as at the mantle: a reach beyond what an edge may
+        // deviate. Strip by strip each sliver is measured with the rate of its own points, and the circle is all the
+        // regions hold, as the search finds beside the slivers.
+        use std::f64::consts::FRAC_PI_4;
+        let (straight, rim) = joint_pair_of(NEAR_THE_FOLD, 0.0);
+        let centre = Vec3::new(5.0 - NEAR_THE_FOLD, 0.0, 3.0 - NEAR_THE_FOLD);
+        let plane_of_the_joint = frame(centre, Vec3::Y).to_world().inverse();
+        let band = Box2::new(Vec2::new(0.0, -FRAC_PI_4), Vec2::new(FRAC_PI_2, FRAC_PI_4));
+        let along = (pm_geometry::ParameterAxis::U, 0.0);
+        let tolerances = (TOL, LINEAR_RESOLUTION);
+        let (above, at_once) = super::strip_on_its_side(&rim.transformed(&plane_of_the_joint), band, along, tolerances)
+            .expect("the band lies on its side of the plane");
+        let (side, by_strips) =
+            super::on_its_side(&rim, band, along, &plane_of_the_joint, tolerances).expect("so does every strip");
+        assert_eq!(above, side);
+        assert!(at_once > pm_numerics::MAX_LOCAL_TOL, "{at_once}");
+        assert!(by_strips <= pm_numerics::MAX_LOCAL_TOL / 2.0, "{by_strips}");
+        let region = SearchRegion {
+            uv_a: Box2::new(Vec2::new(0.0, -FRAC_PI_4), Vec2::new(5.0, FRAC_PI_4)),
+            uv_b: band,
+            space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
+        };
+        let r = related(&straight, &rim, &region, &[], TOL);
+        assert!(r.complete);
+        assert_eq!(r.branches.len(), 1);
+        for u in searched(&straight, &rim, &region, &r.branches) {
+            assert!(
+                u.space.min.y.abs() < 1e-3 && u.space.max.y.abs() < 1e-3,
+                "undecided away from the joint, {u:?}"
+            );
+        }
+        // The special case: far from its fold the rates across the band are close, and both ways give the reach of
+        // one sliver within a fifth.
+        let (_, slim) = joint_pair();
+        let plane_of_the_joint = frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y).to_world().inverse();
+        let (_, at_once) = super::strip_on_its_side(&slim.transformed(&plane_of_the_joint), band, along, tolerances)
+            .expect("the band lies on its side of the plane");
+        let (_, by_strips) =
+            super::on_its_side(&slim, band, along, &plane_of_the_joint, tolerances).expect("so does every strip");
+        assert!(
+            by_strips <= at_once && at_once <= 1.2 * by_strips,
+            "{by_strips} against {at_once}"
+        );
     }
 
     /// The round of the rim of [`joint_pair`] over more than a half turn: from u = π on it lies on the other side of
