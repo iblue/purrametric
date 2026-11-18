@@ -61,9 +61,6 @@ pub enum SweepEnd {
 /// 0, joint k at the start of segment k (an open path of n segments has the joints 0 to n, a closed one 0 to n − 1).
 /// A closed segment that the sweep carries the profile along as its two halves ([`sweep`]) gives two cells per object
 /// of the profile with the number 0, and has a second joint 1 at its middle.
-///
-/// Deviation: the cells of edges and vertices carry the segment or the joint of the path instead of only the two ends,
-/// because a path of several segments has side faces per segment and copies at every joint between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SweepCell {
     /// Edge × segment of the path: a side face.
@@ -172,9 +169,6 @@ impl SweepPath {
     /// The open path cut in two at the middle of its middle segment, the fewest pieces in which its ends lie in
     /// different bodies. [`SweepPiece::segments`] numbers the segments of this path.
     ///
-    /// Decision: at a middle for the reason of [`SweepPath::pieces`]. Rejected: [`SweepPath::pieces`] itself for a path
-    /// that does not run through itself, a union of one more body per segment.
-    ///
     /// # Preconditions
     /// The path is open.
     ///
@@ -212,9 +206,6 @@ impl SweepPath {
     /// open path gets a half segment of its own), so that it does not run through itself unless two neighbouring
     /// segments alone do, and two pieces meet in a plane across a segment, on the same side surfaces. The pieces of a
     /// closed path wrap around its last joint.
-    ///
-    /// Decision: at the middles, not at the joints. Pieces cut at a joint meet on surfaces that are tangent along the
-    /// whole section there, an intersection without a closed form; cut at a middle they lie on one surface.
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepPath::place_at`]).
@@ -373,10 +364,6 @@ fn screw_crosses_profile(world: &World, p: &Profile, place: &Transform, travel: 
 /// the range of the twist ([`SweepSurface::turned`]) times the range of κ ([`Curve::signed_curvature_range`]); a cell
 /// is clear where the distance from the centre, (1 − sup κX) / sup |κ|, exceeds the tolerance, otherwise it is
 /// quartered, up to [`FOLD_HALVINGS`] times. A cell not clear then folds, as one within the tolerance of folding does.
-///
-/// Decision: interval arithmetic over cells, not a Lipschitz search on 1 − κ · X: X over a part of an edge has its
-/// exact range from the box of the curve, and κ over a part of the path from its own closed form, which together bound
-/// the function without a Lipschitz constant of either.
 fn bends_past_its_centre(
     world: &World,
     p: &Profile,
@@ -558,10 +545,6 @@ impl Motion {
     /// [`SweepError::UnsupportedPath`] for a curve out of the plane, of an intersection or on a surface, a rational
     /// NURBS curve, and a NURBS curve whose tangent cone is wider than a right angle: its tangent may turn by more than
     /// half a turn, and the side faces of one segment could then run through each other, which nothing checks.
-    ///
-    /// Decision: no check of a jump of the curvature at an inner knot of a NURBS segment, which with a twist would put
-    /// a kink into a side face: the knots of a NURBS curve have a multiplicity of at most degree − 2, so the curve is
-    /// C2 and its curvature continuous.
     fn of(k: usize, s: &ChainPiece, normal: Vec3, twist: Twist) -> Result<Motion, SweepError> {
         let index = u32::try_from(k).expect("a path has fewer than 2³² segments");
         let unsupported = Err(SweepError::UnsupportedPath(index));
@@ -748,15 +731,6 @@ fn extent_across(world: &World, p: &Profile, place: &Transform, frame: &Frame) -
 /// the arc of the point of the profile farthest from the axis over the rest of the full turn does not surely reach
 /// it (within the tolerance of the profile it fails as below it, as [`SweepError::TooShort`] does). Such a turn is a
 /// full turn.
-///
-/// Decision: the gap is measured at the farthest point of the profile, the reverse of [`SweepError::TooShort`]. The
-/// end faces then move by at most the minimum size, so the closed body is the same model within what the kernel can
-/// tell apart anywhere; a turn whose gap is wider stays a turn with two end faces, even if they come closer than the
-/// minimum size near the axis (with a gap of 1.75·10⁻⁴ mm at 100 mm from the axis, 8.4·10⁻⁵ mm at 48 mm), which a
-/// wedge on an axis does at every angle. Rejected: the nearest point of the profile, where the end faces come
-/// closest: it moves the geometry far from the axis by as many times the minimum size as the profile is farther out
-/// than in, with no bound for a profile near the axis, and a profile that touches the axis would close at every
-/// angle, because the gap there is 0.
 fn closes_the_turn(world: &World, p: &Profile, axis: &Line, angle: f64) -> bool {
     let Some(frame) = Frame::new(axis.origin(), axis.direction(), axis.direction().cross(p.normal)) else {
         return false;
@@ -1066,11 +1040,6 @@ pub(crate) fn sweep(
 ///   it is turned onto, a rectangle by half a turn a band of Möbius with two side faces and two side edges, a square by
 ///   a quarter turn one side face on both rims of one side edge.
 ///
-/// Decision: a closed path of one segment is swept whole, as a full turn is, with side faces between ring edges and no
-/// copy of the profile. Rejected: its two halves with two joints, whose copies of the edges lean against the cross
-/// sections of a twisted surface by the rate of the twist: a round that runs along a side edge crosses them away from
-/// its joints, and it failed on the ring and on the band.
-///
 /// # Errors
 /// [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no whole number of turns and does not map the
 /// profile onto itself.
@@ -1183,12 +1152,6 @@ impl Orbits {
 /// (u, v) of the face: the operations take the place of a point on it from the lane, and the intersection of two
 /// surfaces tells points apart by their places as well as by their positions
 /// ([`pm_geometry::SurfaceEval::is_same_place`]).
-///
-/// Decision: such a face is built as any other side face. Rejected: the ring as the union of its two halves, as for a
-/// profile the twist does not map onto itself, whose joints a round along a side edge crosses away from its vertices,
-/// where it failed (and a reference to a side edge made at another twist found the smooth edges of the joints between
-/// the same sides); splitting the side face along a smooth edge in the middle of the edge of the profile, so that each
-/// rim lies on an edge of its own, an edge that bounds nothing and a face that is two.
 ///
 /// # Cost
 /// O(edges²) comparisons of end points and middles.
@@ -1453,10 +1416,6 @@ fn product(
 /// its own (e.g. a tube around a ring-shaped cavity), and so does every piece of a loop between two contacts with the
 /// axis of a full turn (e.g. a half annulus about its diameter: an outer sphere around a spherical cavity). The
 /// profile is one face, so the swept volume is connected: exactly one of the pieces bounds it from outside.
-///
-/// Decision: the outer shell is the one that points outwards, as the geometry decides it for the shells of a
-/// boolean. Rejected: deciding from the profile which loop or piece is outermost, which needs the same geometric
-/// questions per path and would be a second implementation of them.
 ///
 /// # Cost
 /// O(faces of the world + lanes of the body) for regrouping; only with more than one piece a box tree and a decision

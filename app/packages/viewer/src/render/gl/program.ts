@@ -154,11 +154,6 @@ export class ProgramRequest<U extends string> implements Resolvable {
  * that are still being compiled whether they are done (see [`ProgramRequest.resolve`]). A frame draws with the
  * programs that are linked and falls back to plainer ones for the others; while any is being compiled, the viewer asks
  * for another frame.
- *
- * Decision: the status is asked for in the frames, never where a program is requested, because a query of a program
- * that is still being compiled waits for the compiler (some hundred milliseconds for the shading of the faces when the
- * browser translates it to another shader language), and that wait would block the main thread.
- */
 export class ProgramCache {
   private readonly parallel: KHR_parallel_shader_compile | null;
   private readonly requests: Resolvable[] = [];

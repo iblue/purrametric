@@ -33,7 +33,9 @@ Alles unten ist im Repository, mit zwei Ausnahmen:
 
 ## Der Doc-Kommentar
 
-Ein Doc-Kommentar beginnt mit dem, was die Funktion tut, und zwar so, dass man sie ohne den Code benutzen kann. Danach folgen die Abschnitte in dieser Reihenfolge. Entscheidungen (`Decision:`, `Deviation:`, `Rejected:`) stehen im Fließtext vor dem ersten Abschnitt, damit sie nicht in einen Abschnitt rutschen.
+Ein Doc-Kommentar beginnt mit dem, was die Funktion tut, und zwar so, dass man sie ohne den Code benutzen kann. Danach folgen die Abschnitte in dieser Reihenfolge.
+
+Designentscheidungen stehen nicht im Code: keine Kommentare mit `Decision:`, `Deviation:`, `Rejected:` oder `Why:`, keine verworfenen Alternativen, keine Abweichungen von einem Plan, keine Messprotokolle und keine Geschichte eines Falls (Bug-Reports, Suite-Läufe, Datumsangaben). Ein Kommentar sagt, was der Code tut, unter welchen Bedingungen und mit welchen Grenzen. Warum er es so tut und was verworfen wurde, steht in der Commit-Message, bei größeren Entwürfen in einem Markdown unter `doc/`.
 
 | Abschnitt | Inhalt | Pflicht |
 |---|---|---|

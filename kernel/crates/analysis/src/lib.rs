@@ -3,10 +3,6 @@
 //! trace ([`TracedSurface`], [`TracedWorld`]).
 //! Together with the feature layer it is the public interface of the kernel.
 //!
-//! Deviation: what it gives out names the objects by ID in the world it was given, not by name, e.g. a mesh per face
-//! with the IDs of the face, its edges and vertices. So it works on a world in the middle of a feature too, whose new
-//! edges and vertices have no names yet; whoever holds the index of names resolves them (the session).
-//!
 //! Threads follow the one pattern of the kernel: per face in parallel, the results joined in a fixed order.
 //!
 //! The methods are extensions of the handles and the world ([`AnalysisFaceRef`], [`AnalysisEdgeRef`],
@@ -154,9 +150,6 @@ pub trait AnalysisEdgeRef {
 
     /// Points on the curve of the edge from t0 to t1, so dense that every chord deviates by at most `chord`;
     /// deterministic. For applications that rather ask the kernel than refine themselves at extreme zoom.
-    ///
-    /// Deviation: a method of the edge instead of a function of the world and the name of the edge, because the
-    /// analysis has no index from names to objects; whoever holds the index (the session) resolves the name.
     ///
     /// # Preconditions
     /// `chord` > 0.

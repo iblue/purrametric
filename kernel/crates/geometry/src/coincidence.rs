@@ -77,38 +77,6 @@ impl Surface {
     /// - blends, lofts, guided lofts, a NURBS against another kind, an analytic against a procedural kind, two
     ///   different procedural kinds: never; `Undecided`.
     ///
-    /// Decision: from the definitions, per pair of kinds, not by sampling one surface against the other: samples
-    /// decide nothing between them and need a region, which unbounded surfaces have not. A surface of one of the
-    /// analytic kinds is fixed by a few positions, directions and lengths up to the freedom of its frame (the turn
-    /// about its axis, the origin along it, the sense of an axis that a symmetry maps onto itself), so comparing those
-    /// is exact up to the tolerance. Two surfaces of revolution about a common axis whose profiles lie on each other
-    /// lie on each other everywhere, so the pairs of analytic kinds answer as
-    /// `GeometricAlgorithmsSurface::lies_on` of the geometric algorithms does over a region whose diagonal is the
-    /// extent: this is that question without the region, and without its intersection of the profiles.
-    ///
-    /// Decision: kinds that differ by a curvature are apart, however large the radius (a plane and a cylinder, a
-    /// sphere and a plane): the tolerance model turns directions over an extent, it does not straighten curves, and
-    /// the profiles of such a pair cross. Kinds that differ by a direction (the generators of a cone against the axis
-    /// of a cylinder, or against a plane) are undecided where that direction is within the rule: the radius at which
-    /// they would have to agree depends on the place along the axis, which only a region names.
-    ///
-    /// Decision: a sweep or an extrusion is the same set of points as another one with the same motion (the same
-    /// direction) whose profile is the same set of points: S(u, v) = M(v) · C(u) with M(v) rigid, which keeps every
-    /// distance of the profiles, so the surfaces lie within the tolerance of each other where the profiles do. The
-    /// motions of a sweep are compared as defined, bit for bit: the faces of one sweep share it, and the profiles of
-    /// its side faces differ only where the profile was cut into pieces (three collinear lines of one side of a
-    /// twisted sweep, whose origins lie at the ends of their pieces). Different profiles, or different motions, may
-    /// still sweep one surface (two profiles moved along the straight spine of an untwisted sweep): undecided, not
-    /// apart. Rejected: comparing blends and lofts by their data, which say nothing about the set of points of two
-    /// different data, while equal data are equal values.
-    ///
-    /// Decision: two NURBS surfaces are compared as maps, piece by piece in Bernstein form over the cells of the
-    /// knots of both, not by their knots and control points as given: the Bernstein form of a polynomial over a cell
-    /// is unique, whatever knots the surface was built on, and the difference of two pieces lies in the convex hull
-    /// of the differences of their control points. Two different maps onto one set of points (another
-    /// parametrization) stay undecided, and so do two maps farther apart than the tolerance, which may still lie on
-    /// each other along their tangents.
-    ///
     /// # Parameters
     /// - `other`: the surface to compare with; the question is symmetric.
     /// - `tol`: the distance within which positions and lengths count as one, in model units, e.g. the tolerance

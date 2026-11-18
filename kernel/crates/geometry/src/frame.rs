@@ -542,12 +542,6 @@ impl Frame {
 /// spans the local heights `heights`. For the directions that a surface of revolution takes over a box, e.g. the
 /// gradient of its signed distance, which turns about the axis with the point.
 ///
-/// Decision: a disk about the projected centre, not the exact angles of the projected corners. The disk runs through
-/// the farthest projected corner, so for a small box its half angle exceeds the spread of the corners by at most the
-/// ratio of the circumradius of the projection to its inradius (√2 for a square seen along the axis), and its half
-/// angle asin(radius / distance) needs no case for the corners that bound the angle. Rejected: the convex hull of the
-/// eight projected corners and its tangents from the axis, exact but several times the code for that factor.
-///
 /// Invariant: `distance` ≥ 0, `radius` ≥ 0, `heights.0` ≤ `heights.1`. Established by [`Frame::spread_of`].
 ///
 /// # Cost

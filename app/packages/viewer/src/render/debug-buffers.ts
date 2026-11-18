@@ -18,10 +18,7 @@ export interface DebugLayerBuffers {
  * The debug values on the GPU. Invariant: the layers hold the geometry last uploaded, one per value; the state of
  * slot 0, the only slot, is no emphasis.
  *
- * A draw per value, in its colour from a uniform. Rejected: a colour per slot in the slot states, which hold an
- * emphasis code and a material index of a byte each and would need a third byte read by every program for a handful of
- * values.
- */
+ * A draw per value, in its colour from a uniform.
 export class DebugBuffers {
   private current: readonly DebugLayerBuffers[] = [];
   readonly states: SlotStateTexture;

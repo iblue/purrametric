@@ -113,15 +113,6 @@ pub trait GeometricAlgorithmsBlended {
     /// axis is not that of the symmetry, the fit through the parameters of the points of the circle over the turn from
     /// u0 ([`Surface::fit_pcurve`]), periodic and so defined beyond [u0, u1] as well, its deviation that of the fit.
     ///
-    /// Decision: the circle of latitude is the special case of the sphere about the axis of the symmetry, where the
-    /// isoline is exact; about another axis it is no line of constant parameter. A sphere keeps its shape under the
-    /// rotation about every axis through its centre, so the blend folds whatever its axis, and the circle where two
-    /// spheres of a spindle meet runs about the line through their centres, not about the axes they were revolved
-    /// about: the isoline through the contact point lay up to 148 from the contact curve. Whether the axes agree is
-    /// the rule for directions: the angle times the radius of the sphere within the linear resolution. Rejected: not
-    /// folding there, which trades the exact torus for the procedural blend surface of a closed edge; on that spindle
-    /// it built only up to r = 2.
-    ///
     /// Otherwise: the curve on the blend surface along its contact curve in its parameter plane
     /// ([`BlendSurface::contact_pcurves`]), on the support the parameters of the contact points; both over [u0, u1],
     /// their deviation that of the curves from the exact contact points.

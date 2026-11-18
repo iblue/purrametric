@@ -76,10 +76,6 @@ pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) ->
 /// See [`crate::GeometricAlgorithmsSurface::max_distance`]: at [`DISTANCE_SAMPLES`]² start values per span area of
 /// `uv` (the ends of the spans included), those for which `inside` holds, the distance of the point from `other` over
 /// `other_uv`; the largest, or the first beyond `tol`.
-///
-/// Deviation: without refining a local maximum between the start values. Every pair whose largest distance the
-/// boolean asks for (planes, coaxial cylinders, extrusions of the same profile) has a distance that is constant or
-/// varies linearly between the start values; the refinement joins with surfaces whose distance curves within a span.
 pub(crate) fn max_distance(
     surface: &Surface,
     other: &Surface,
@@ -282,12 +278,6 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// The start is exact for a point of the surface with the profile across the spine; for an oblique profile on a
 /// straight spine, or a point beside the surface, it lies near the foot, which Newton finds.
 ///
-/// Decision: from the cross sections, not from the grid of the general way. The surface has no closed form, but its
-/// cross sections reduce the search to two curves, the spine and the profile, which have closed forms where they are
-/// lines and circles, and need no finite range there: the whole surface of an unbounded spine is searched, as the
-/// inverse of a curve on the surface asks. Rejected: the general way over every range, which needs a finite one and
-/// samples the whole range at each projection.
-///
 /// # Preconditions
 /// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
 ///
@@ -379,25 +369,6 @@ fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, 
 /// Newton does not converge (also one that runs into the rim, which the sides cover) contributes only itself. The
 /// smallest distance wins, on equal distances the smallest (u, v).
 ///
-/// Decision (Newton started from every value of the grid before): a basin of the distance holds a local minimum of
-/// the grid wherever the grid is fine enough to hit the basin at all, the assumption of
-/// [`crate::DISTANCE_SAMPLES`]; Newton from its other values ends in the same minimum. A projection onto a cubic
-/// periodic NURBS surface with eight spans around took about 15 ms with 585 Newton solves, and the intersection of a
-/// line with it, which projects at every probe, seconds. An inner value is compared with its inner neighbours only:
-/// where the distance falls towards the rim, a minimum just inside it lies between the rim and the first inner values,
-/// and the rim, lower still, would hide it (a point below a torus, whose foot lies a little above the lower rim of
-/// the range).
-///
-/// Decision: the span areas are visited by the distance of their boxes from the point, nearest first, and an area
-/// whose box lies farther than the best candidate so far is left out, as the projection onto a curve leaves out its
-/// spans. Every start value belongs to one area (a value on the side between two to the one before it in u and v,
-/// those on the last side of the range to the last), lies in its box, and so does every candidate it gives that could
-/// win: a value of a left-out area is farther than the best, and a minimum Newton would reach from it is reached from
-/// the area that holds it. The grid is evaluated where an area or the neighbours of its local minima need it, so the
-/// starts are those of the whole grid on the areas visited. On a blend surface over the band of a round (32 spans
-/// along the edge, four quarters of the turn) the grid had 8481 values, and the intersection of a curve with it, which
-/// projects at every probe, took a second; near the surface only the few areas around the foot remain.
-///
 /// # Preconditions
 /// `uv` is finite.
 ///
@@ -412,19 +383,6 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 /// What the general projection onto a surface over a range needs of it besides the point: the start values per
 /// direction, the number of spans per direction, the boxes of the span areas, u outer, v inner, and the points of the
 /// surface at the start values, evaluated on first use and kept for every later projection.
-///
-/// Decision: the points at the start values do not depend on the point projected, and the many projections onto one
-/// range (the probes of the intersection of a curve with the surface) visit mostly the same areas near the curve. Kept
-/// per area, each allocated when the area is first touched, so that a single projection pays only for the areas it
-/// visits. Each is the same evaluation as before, so every distance has the same bits. Rejected: one array over the
-/// whole grid, which a single projection onto a blend surface (over a thousand by thirty start values) would allocate
-/// and fill in full.
-///
-/// Decision: the areas are ordered for each point by a walk over a tree of their boxes ([`BoxTree::nearest_first`]),
-/// which yields them in the order of a sort by (distance, index) and stops where the projection stops, instead of
-/// sorting all of them for every point: on a blend surface over a thousand areas, of which a projection visits a few.
-/// The areas the tree cannot hold (an empty box, outside the fit of a blend, or an unbounded one) are merged in at the
-/// place the sort gave them.
 struct General {
     starts: [Vec<f64>; 2],
     spans: [usize; 2],
@@ -582,11 +540,6 @@ fn owned_starts(count: usize, spans: usize, k: usize) -> std::ops::Range<usize> 
 /// does not converge or the line does not move, and where `start` is an end of the bounds from which the distance
 /// grows into the line (the slope of the squared distance points out of it beyond the target): the nearest point of
 /// the line about the start is the start itself, which the projection has as a candidate already.
-///
-/// Decision: no Newton from an end where the distance rises into the line. Newton on the slope of the distance seeks
-/// where it vanishes, also at a maximum: from the corner of a range of a guided loft beside the contact curve of a
-/// round along it the steps ran to the farther side of the line or back and forth, about 130 evaluations of the
-/// surface per foot that lost, and the projections of the contact curve took 170 µs each.
 ///
 /// # Cost
 /// A Newton solve in one unknown, no allocation.

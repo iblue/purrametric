@@ -23,13 +23,6 @@
 //! normal of a ray is linear in its parameter σ, A + σ · C; with the coefficients of A and C, m · (A + σ · C) > 0 for
 //! every σ ≥ 0 if m · A > 0 and m · C ≥ 0, and otherwise up to σ = min(m · A) / max(−m · C). First the sides in u
 //! along the range of the knots in v, then the sides in v along the range in u already continued, corners included.
-//!
-//! Decision: at a corner where both adjacent sides are unbounded, a piece unbounded along the side (a ray of the other
-//! direction reaching to infinity) is checked by the coefficients of its numerator, which is linear along the ray too:
-//! its base must be positive and its slope not negative against m; otherwise the side in v is not continued at all.
-//! This is conservative and needs no halving to infinity. The same linear test checks the ray itself, instead of
-//! halving it by the squared length |A + σ · C|² with |A|² and A · C: it needs only the coefficients of the normal,
-//! which the pieces have anyway, and is as conservative.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -1034,10 +1027,6 @@ fn transitions(knots: &KnotVector, poles: [bool; 2]) -> [Option<f64>; 2] {
 }
 
 /// True if the control points at `indices` are one point: equal coordinates as given, 0 and −0 the same.
-///
-/// Decision: equal values, not equal bits. A row of points r · (cos θ, sin θ) at r = 0 has −0 where the cosine or the
-/// sine is negative; bit for bit that row was no point, the pole went unseen, and the check of the regularity failed
-/// at the corner of the pole.
 fn one_point(points: &[Vec3], mut indices: impl Iterator<Item = usize>) -> bool {
     let first = points[indices.next().expect("a row has control points")];
     indices.all(|i| {

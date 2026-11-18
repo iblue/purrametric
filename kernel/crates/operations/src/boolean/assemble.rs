@@ -23,12 +23,6 @@
 //! Last, every slit among the cut edges is removed ([`remove_slits`]), only after the checks: a slit whose
 //! counterpart still has two lanes, so that the pair cannot be joined, marks a wall without thickness (a hole
 //! touching a wall from inside, whose touch line bridges the rims of the hole) and must fail them.
-//!
-//! Deviation from the rule that the boolean does not clean up: that rule keeps edges between two faces that could be
-//! merged, because merging joins their names; a slit has one face and nothing to merge. Rejected: removing slits at
-//! the end of the feature, which would leave them in results that later operations of the same feature take as
-//! operands; and not imprinting them, which would lose the vertices at which the cut curves of the neighbouring
-//! faces end.
 
 use std::collections::BTreeSet;
 

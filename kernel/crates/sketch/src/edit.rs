@@ -246,8 +246,7 @@ impl Sketch {
     }
 
     /// Deletes an entity, every constraint that uses it, and those of its points that afterwards no entity and no
-    /// constraint uses. Decision: the points go, because a point left over from a deleted line is a ghost the user
-    /// did not draw; a point the user created on its own, one something still uses, or one of a derivation stays.
+    /// constraint uses.
     ///
     /// # Errors
     /// [`SketchError::Unknown`] or [`SketchError::WrongEntityKind`] if the name is no entity; [`SketchError::Derived`]

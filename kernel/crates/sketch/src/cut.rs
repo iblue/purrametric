@@ -1,7 +1,5 @@
 //! Split, trim and extend: how an entity is cut into pieces and what becomes of its constraints.
 //!
-//! Decision, so that nothing flies apart after a trim and no condition is lost by a heuristic:
-//!
 //! - **The original is deleted, its pieces are new entities** named after it with a link `Piece` and a stored
 //!   number, so references to faces from the original still find the faces from its pieces.
 //! - **Every point stays.** Points of the original that no entity and no constraint uses afterwards (a trimmed end,
@@ -15,12 +13,6 @@
 //! - **A point on the curve that becomes an end of a piece** holds by construction; the constraint goes.
 //! - **Constraints on the extent of the original** (`EqualLength`, `Midpoint`, `ArcAngle`) refer to a length no
 //!   piece has; they go.
-//!
-//! Rejected: distributing constraints to the "nearest" piece (a geometric decision that can fall either way, and
-//! heuristics that grow with every kind of constraint); keeping the original as construction geometry under the
-//! visible piece (the application would have to hide it, and repeated trims stack hidden geometry); trim data inside
-//! the entity (every algorithm on curves would have to respect it); rewriting constraints on the extent into
-//! constraints on points (variants the interface does not have).
 //!
 //! A cut that falls within the linear resolution of an end point of the cutting entity uses that point instead of a
 //! new one, the same tolerance at which `regions` joins points into one node.

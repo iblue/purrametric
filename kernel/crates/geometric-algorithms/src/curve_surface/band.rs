@@ -33,19 +33,6 @@
 //! minimum size of a node fails the intersection with [`IntersectionError::NotConverged`] at its middle, which a caller
 //! that searches a region turns into an undecided region of its rim; so does a search beyond
 //! [`pm_numerics::BAND_MAX_PARTS`] parts. A failure is never an empty result.
-//!
-//! Deviation (5.7 of the plan, "a section of the curve as the undecided region"): no undecided sections in the result
-//! of a curve against a surface. Its callers read points and sections and would take an undecided section for
-//! nothing; a failure at its place is what every caller already handles, and the intersection of two surfaces makes
-//! it an undecided region of the rim it searched.
-//!
-//! Decision: the band for every curve with Taylor pieces of its own bounds against every surface with a signed
-//! distance, where the closed forms do not decide: one way that decides crossings, touches and sections by
-//! enclosures. Rejected: the signed distance at start values and the walks along the curve from a point on the
-//! surface, which decided a touch by two samples beside it and a section only over the whole range, and which miss a
-//! dip between two start values that the halving by the turn of the normal does not resolve. A curve without Taylor
-//! pieces (an intersection curve) and, until the bounds of the procedural surfaces are tight enough, a curve on a
-//! surface keep the probes (see [`Job::band_gap`]).
 
 use std::cmp::Ordering;
 
@@ -66,16 +53,6 @@ impl Job<'_> {
     /// ([`Curve::has_own_derivative_bounds`]) with a finite bound of its speed, which sets the width below which a
     /// piece is not halved: the minimum size of a node along the curve, not below [`WIDTH_RESOLUTIONS`] parameter
     /// resolutions. Empty where the band does not apply.
-    ///
-    /// Decision: not for a curve whose bounds are borrowed, a curve on a surface (a parameter line of a procedural
-    /// surface, a curve on a blend), whose Taylor pieces bound their deviation through the bounds of the higher
-    /// derivatives of that surface by the chain rule; the probes decide them. Kept until the surfaces answer for the
-    /// curves they carry (a curve on a blend against its own support is not to be computed at all); then the band
-    /// takes every curve on a surface, and this switch and the probes for them go, once the band holds the time of the
-    /// probes. Measured with the band for them, over all part tests: 5,076 calls, together from 85 to 518 ms, the sum
-    /// of all calls of a curve against a surface from 1.46 to 2.18 s; 21 calls above 5 ms that are not without it,
-    /// 20 parameter lines of guided lofts along the plane of the top of an extrusion (127 parts each, 5 to 10 ms on a
-    /// loaded machine, where the probes take 0.3 to 0.6 ms) and one curve on a blend against a plane (259 parts, 7 ms).
     ///
     /// # Cost
     /// A Taylor piece and the bounds of the derivatives of the curve over the range.
@@ -771,9 +748,6 @@ mod tests {
                     let expected = if c > 0.0 { length } else { zero };
                     assert!((p.t - expected).abs() < 1e-9, "{name} {c}: {p:?} against {expected}");
                 }
-                // Deviation, open (5d of the plan): the closed forms give nothing where the line ends within τ above
-                // the surface without reaching it (0 < c ≤ τ), where the band gives the point at the end; elsewhere
-                // both give the same (see `the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band`).
                 if c > 0.0 && c <= TOL {
                     assert_eq!(summary(&closed), (Vec::new(), Vec::new()), "{name} {c}");
                 } else {
@@ -828,12 +802,6 @@ mod tests {
 
     #[test]
     fn the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band() {
-        // Deviation, open (5d of the plan): the end of a curve swept from 2τ beyond the surface to 2τ before it, in
-        // steps of τ/8, through every closed form that decides an end. Where the curve reaches the surface or ends
-        // beyond τ the closed forms give what the band gives; where it ends within τ of the surface without reaching
-        // it, the band gives a point `Transversal` at the end (9.2.3), and the closed forms marked so give nothing.
-        // This test records which do, until 5d decides. The values of c lie between the multiples of τ/8, so that
-        // none of them lies on ±τ or on 0, where the rounding of the construction would decide.
         let cases: [(&str, Ending, AtTheEnd); 10] = [
             (
                 "line × plane",
@@ -967,10 +935,6 @@ mod tests {
 
     #[test]
     fn the_probes_give_nothing_where_a_curve_ends_within_the_band_without_reaching_the_surface() {
-        // Deviation, open (5d of the plan): the general way before the band, the probes, which a curve on a surface
-        // still takes (as every curve did on main before phase 5b), decides an end like the closed forms: a point
-        // where the curve reaches the surface, nothing where it ends within τ above it. A line on a tilted plane, as a
-        // curve on that plane, against the plane z = 0, its end swept as in the tests of the band.
         let plane = Surface::Plane(Plane::new(axes()));
         for k in -16..16 {
             let c = (f64::from(k) + 0.5) * TOL / 8.0;

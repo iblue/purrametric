@@ -48,19 +48,6 @@
 //!
 //! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
 //! projections of the strips about the known branches ([`Related::blend_first`]).
-//!
-//! Deviation from the plan (8.7): the relations live in the geometric algorithms, not as
-//! `Surface::constructed_contacts` in the geometry, because the contact curves of a blend in both parameter planes are
-//! fitted by the build of the blend there (`GeometricAlgorithmsBlendSurface::contact_pcurves`); and the support is
-//! recognised by [`Surface::coincidence`] as well as by its value, which takes in the twins of the same set of points
-//! that the definitions decide (13.11 S4, as far as `coincidence` decides it). The results carry no `origin` yet: an
-//! [`crate::IntersectionBranch`] has no such field, which the plan gives it with phase 7b.
-//!
-//! Rejected: a rule for the supports without a signed distance (NURBS, extrusion, loft, guided loft, sweep, blend). The
-//! touch is of the second order; enclosures of the first order (boxes) prove the distance beyond the tolerance only at
-//! cells of the size of the zone of the touch, √(2 τ / λ), along the whole contact curve, and without a distance of
-//! the support each cell costs a projection onto it, more than the search with the known branch costs. There the
-//! search decides with the branches of the relation as known branches.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -435,12 +422,6 @@ fn contact(
 /// cross a rim of its range ([`rim_cuts`]) split the range, and the pieces whose middles lie in both ranges are kept,
 /// neighbours joined. A cut more than needed costs only a join.
 ///
-/// Decision: the crossings of the rims isolated by the boxes of the curves over pieces of the range, not as
-/// intersections of two curves in the parameter plane. A contact curve whose range begins at the rim of the region,
-/// where the data of its blend begin, met that rim at its own start, and the probe of the intersection of two curves
-/// stepped beyond its range there, onto the continuation of the fitted curve, which has no boxes of spans (a failure of
-/// a precondition of the projection onto a curve, in four tests of the sewing with the supports asked).
-///
 /// # Cost
 /// Per curve and rim it reaches beyond, [`rim_cuts`].
 fn pieces_in(pcurves: [&PCurve; 2], boxes: [Box2; 2], (t0, t1): (f64, f64)) -> Vec<(f64, f64)> {
@@ -542,9 +523,6 @@ fn rim_cuts(pcurve: &PCurve, (t0, t1): (f64, f64), axis: usize, value: f64, cuts
 /// lies farther than `tol` on that side by the enclosure of the distance over its box. False where the centre does not
 /// lie at its radius from the support (the support is not the one the blend rolls on), where the strip finds no width,
 /// or beyond [`MAX_CELLS`] cells.
-///
-/// Decision: the cells halve along the longer side in space (its extent in the parameter times the bound of the
-/// derivative across it), so that their boxes, whose size the enclosure loses, stay round.
 ///
 /// # Cost
 /// The strip ([`contact_strip`]); then per cell a box of the blend over it and an enclosure of the distance, O(1),
@@ -865,14 +843,6 @@ struct Joint {
 /// otherwise. An end of a region lies at one joint: two pieces that close a chain have two, one at each end of both.
 /// Empty where no end of either region is such a joint.
 ///
-/// Decision: a segment both regions end at is their joint whether they touch along it or cut across. Two chamfers of
-/// one chain share the chord at their joint, and their normals there differ by what the tangents of their contact
-/// curves do: by 2.2·10⁻⁵ rad at the foot of a loft wall, by 1.4° between the chamfer of a circle and the cone that the
-/// chamfer of the next circle is on a twisted sweep. That is a crease along the chord, not another place where they
-/// meet, and that the regions meet nowhere else is shown by the sides of the plane of the cross section as for a
-/// touch. Before, such a segment was none of the relation, and the search of the wedge beside the crease ran into its
-/// limit of pairs or gave up tracing.
-///
 /// # Cost
 /// Per pair of ends, the cross sections of both and a map of their parameters.
 fn joints(
@@ -983,30 +953,6 @@ fn joints(
 /// part of the second that both lie in the stretches of one joint are decided by its plane, and every other pair of
 /// parts is parted by boxes ([`apart`]). Every pair of a point of the first and one of the second lies in such a
 /// pair of parts.
-///
-/// Decision: every joint of the pair, each with its own stretches and plane. Two pieces that close a chain (the round
-/// about the foot of a boss, cut in two) meet at both their ends; the stretch of a piece next to one joint is then its
-/// half there at most, because the whole piece comes back to the plane at the other joint ([`near_its_side`]).
-/// Rejected: one joint per pair, the first found, with the rest left to the search, which then runs into the touch
-/// along the second joint without an end (its limit of pairs, twice, at the foot of a round boss near the rim of a
-/// block).
-///
-/// Decision: by the parts the stretches cut, not the stretch at one joint against what the other region holds beyond
-/// its stretch there. A piece of less than a half turn lies on its side of the planes of both its joints as a whole,
-/// and is the stretch at each; the half of its neighbour at the other joint then lies in a stretch of that joint with
-/// it, and the plane there decides them. Asked of boxes, as before, those two were never parted, since they meet at
-/// that joint (the round of a circle and the torus that closes its chain, in a revolved part with a long cut: the
-/// search then decided the same in 1.3 s per pair).
-///
-/// Decision: over what the caller asks about, every box the proof forms cut to it ([`asked_in`]). The band of a piece
-/// of a round swings across its blend along its edge, and beside it, inside the box of the band, the blend may fold:
-/// its cross sections part ever more slowly towards the fold and run back beyond it, onto the other side of the plane
-/// of the joint. No region that holds such a stretch lies on its side, and the search, left with the pair, halves
-/// its way along the joint (9 and 12 s for the two joints of a round of r = 18 on a revolved part, and its limit of
-/// pairs at a piece of a round 0.07 long whose band crosses its blend). Asked about the band in eighths along the
-/// piece, both are proven. Rejected: a narrower search region, which has to be a box of each parameter plane; and
-/// cutting the pair into pairs of boxes at the caller, whose branches would have to be joined again where they cross
-/// from box to box.
 ///
 /// Known limit, slow where it is met: a band along whose rim the fold runs just outside it, the rim at a slant to the
 /// cross sections (the round of r = 13.8 over a hole whose contact curve passes 0.05 from the axis of the hole: the
@@ -1136,20 +1082,6 @@ fn joints_are_all(
 /// branch, within the parameter resolution), the second that and the linear resolution; both the linear resolution
 /// without such a branch.
 ///
-/// Decision: the tolerance of a joint comes from whoever built it, as the deviation of the branch it knows there, and
-/// the relation proves with it. Two pieces of a round whose supports are tangent to each other only within the
-/// angular tolerance end at cross circles tilted against each other (4.7·10⁻⁶ rad at the last corner edge of a plate
-/// beside a round rolled on, 2.4·10⁻⁵ apart, the tolerance of the cross curve both pieces share in their sheet). On
-/// one half of the circle the surfaces overlap in a wedge and on the other they gape, within that tolerance: no cut the
-/// search can decide (it ran into the limit of its pairs), but the joint its creator measured. Rejected: a bound of
-/// the relation's own within which two cross sections are one curve, e.g. the largest tolerance of an edge; the
-/// intersection would then call surfaces joined that lie a hundred tolerances of the call apart, on no one's word.
-///
-/// Decision: the map measures a tolerance its creator measured once more, by the points it pairs, and two
-/// measurements of one distance agree up to the linear resolution, not to the bit. Two cross circles of the rounds of
-/// a hollow torus, known with 4.1460779·10⁻⁵, lay 4.1460773·10⁻⁵ apart by their feet and a rounding more by the paired
-/// points, and the joint was not found. The deviation of the branch stays what the creator gave.
-///
 /// # Cost
 /// Per known branch four evaluations of a curve in a parameter plane.
 fn joint_tolerance(
@@ -1257,12 +1189,6 @@ struct Sides {
 /// a quarter (the round of a rim over more than a half turn, of a loft whose side bends back), far from the joint.
 /// What lies there meets the other region or not whatever the plane says; the boxes of [`apart`] decide it.
 ///
-/// Decision: a stretch whose sliver reaches further than an edge may deviate is halved as one that crosses the plane
-/// is. A region that comes back to the plane of the joint at its other end (a piece of a round over a half turn; one
-/// of two pieces that close a chain, at the other joint) lies on its side as a whole, but no part of it next to that
-/// other end is clear of the plane: its sliver would be the region itself. Its half next to the joint has a sliver at
-/// the joint alone. Before, the whole region was taken with that sliver, and the joint then counted as not alone.
-///
 /// # Cost
 /// At most [`MAX_NEAR_HALVINGS`] + 1 times that of [`on_its_side`].
 fn near_its_side(
@@ -1337,21 +1263,6 @@ fn apart(part: (Canal<'_>, Box2, &[Box2]), other: (Canal<'_>, Box2, &[Box2]), to
 /// heights over the plane that differ by at most it, and with each surface on its side up to its slack, a point of
 /// one lies within the tolerance and the slack of the other of the plane, so in its sliver: within its reach of the
 /// circle.
-///
-/// Decision: the slack of a region is what its own cross section reaches beyond its side of the plane at the joint
-/// ([`Sides`]), not one allowance for both. The plane is that of the cross section of the first region, which lies in
-/// it; the cross section of the second lies as far beside it as the two lie apart, nothing where they are one circle
-/// and the tolerance of the joint where its creator knows them apart. With one allowance of the linear resolution a
-/// joint known with 4.1·10⁻⁵ was found and not shown alone, the second region reaching that far beyond its side; with
-/// the tolerance of the joint as the allowance of both, the slivers of every joint known within the linear resolution
-/// grew with it, and two of them were no longer shown alone.
-///
-/// Decision: strip by strip across the band. How fast a round leaves the plane of a cross section differs across its
-/// band: on the side of its edge towards which the edge bends, its cross sections part slowly, and where the band
-/// reaches near the fold of the blend hardly at all. Over the whole band at once the sliver is as long as where they
-/// part slowest and the bound of the derivative as large as where they part fastest, and their product is the reach
-/// of no point. Rejected: the reach of the whole band, with which the round of r = 27 at the foot of a slot boss had no
-/// stretch next to its joint whose sliver stayed within the tolerance of an edge.
 ///
 /// # Cost
 /// The surface placed in the frame of the plane; [`SIDE_STRIPS`] times that of [`strip_on_its_side`].

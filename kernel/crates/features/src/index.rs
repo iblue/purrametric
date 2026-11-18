@@ -80,8 +80,6 @@ impl NameIndex {
     /// The objects of the kind `kind` that carry one of the roots of `name`: one lookup per root, sorted by
     /// [`Located`], without duplicates.
     ///
-    /// Deviation: takes no world, because the entries are the IDs themselves.
-    ///
     /// # Cost
     /// One lookup per root of the name (usually one) plus the length of the lists.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {

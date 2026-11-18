@@ -225,12 +225,6 @@ impl std::ops::Index<ParticipantId> for Participants {
 /// of the other participants) from the box of the face ([`Surface::grown_range`]): so far that the surface over it
 /// reaches whatever of the other participants it can meet. Nothing is grown for an empty `others`.
 ///
-/// Decision: one range per face, from the other participants as a whole, not one per pair. A range per pair (the
-/// face grown up to the box of each partner) asks the same surface over different ranges, so that two partners
-/// meeting at one place on its continuation see it differently; and it is the rule of the sewing of a blend that the
-/// arrangement replaces (a reach from the width of a piece, a second wider search). Rejected: a fixed reach, a number
-/// where the geometry decides.
-///
 /// # Cost
 /// Eight distances of a point from a box, and [`Surface::grown_range`].
 pub(crate) fn continued_range(face: FaceRef<'_>, others: &Box3) -> Box2 {

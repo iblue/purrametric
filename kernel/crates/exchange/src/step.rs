@@ -27,13 +27,6 @@
 //!
 //! The names come from the caller, by the index of every object in the boundary description ([`ImportCell`]): the
 //! faces counted over all solids in the order of the file. Naming them is the business of the feature that imports.
-//!
-//! Decision on placements: refused, not applied. Applying them means reading the product structure (a solid of a
-//! part used several times is placed once per use), and writers differ in which of the two placements of an
-//! `ITEM_DEFINED_TRANSFORMATION` belongs to the assembly and which to the component; read without a file of each
-//! writer to test against, a guess would put the solids of an assembly silently in the wrong place. Refused, the
-//! file fails with the number of the placement, and the import of single parts, the use the feature has, stays
-//! exact. Rejected: ignoring the placements (the solids of an assembly overlap at the origin of each part).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -760,8 +753,7 @@ impl Reader<'_> {
     ///
     /// The inner sheet of a degenerate torus is represented with a negative major radius. The change of parameters
     /// u' = u + π, v' = π − v preserves the points and reverses the orientation. Its faces therefore reverse their
-    /// facing, while their loops keep their direction in space. Rejected: changing the radius alone, which selects
-    /// the complement of the trimmed face and can put the lower boundary of a band above its upper boundary.
+    /// facing, while their loops keep their direction in space.
     fn surface(&self, number: u64) -> Result<(Surface, Facing), StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
         if instance.part("B_SPLINE_SURFACE_WITH_KNOTS").is_some() {
@@ -1226,10 +1218,6 @@ pub(crate) fn same_knot(a: f64, b: f64) -> bool {
 /// spline is smooth there: the knots go, as far as each line of `points` with its `weights` stays within
 /// [`KNOT_REMOVAL_TOLERANCE`] (see [`remove_knot`]). The data stay untouched where no knot is too high. A knot that
 /// cannot go stays, and [`KnotVector::new`] refuses it.
-///
-/// Why: exporters write a closed cubic with a knot of multiplicity p at its seam, so that the seam is an interpolated
-/// control point; in a run of 10,000 of the library 8 references did that, with first derivatives equal across the seam,
-/// and one had a double inner knot. See [`seam_as_unclamped`].
 ///
 /// # Preconditions
 /// `points` are lines of n points, `weights` empty or lines of n weights, `knots` has n + degree + 1 values or fewer

@@ -343,10 +343,7 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// The box grows only within the range the definition of the surface gives (the knots of a NURBS surface, the
     /// sections of a loft, the data of a blend surface, the profile of an extrusion): beyond it the surface has no
-    /// points of its own, only its continuation, and the curve itself stays in the box wherever it runs. Decision:
-    /// about the edge of a round that runs out in a pole of its patch, along the last knot line, the box grew by the
-    /// width of the patch to both sides of that line, and a search over it met the touch of the two surfaces along a
-    /// line across which the patch ends, inside its range instead of on its rim.
+    /// points of its own, only its continuation, and the curve itself stays in the box wherever it runs.
     ///
     /// # Preconditions
     /// As for [`Self::pcurve_on`]; `reach` ≥ 0.
@@ -677,18 +674,6 @@ pub trait GeometricAlgorithmsCurve {
     /// with no point at a boundary of a span that the targets do not ask for, and the points of
     /// [`GeometricAlgorithmsCurve::sample`] where every span asks for points of its own.
     ///
-    /// Decision: a way of its own beside [`GeometricAlgorithmsCurve::sample`], for a polygon that needs nothing but the
-    /// targets, the region of the mass properties. The spans of a fitted curve or of an intersection curve follow its
-    /// fit or its tracing, not its shape: a contact curve of a round had 535 spans, and the boundary of its face,
-    /// sampled for the mass properties with chords of the size of the body and an eighth of a turn, had a point at each
-    /// of them; the triangles between two such boundaries, offset along the knots of the round, crossed 20 knots each,
-    /// and every part of a triangle between two knots took its own rule: the mass properties of the body of bug report
-    /// 2026-11-02-021814 took 4.4 s, 0.3 s with runs. Rejected: runs for every sampling, the meshes as well, whose
-    /// refinement relies on boundaries no coarser than the spans: the mesh of a face of the round between two swept tori
-    /// (walkthrough curved-supports) refined a thin triangle 36 long in its parameter without end and grew to its
-    /// limit of points. Rejected: sampling the whole range as one piece and halving, which loses the guarantee of the
-    /// spans (a full circle is one chord whose probes lie within a coarse target).
-    ///
     /// # Preconditions
     /// As for [`GeometricAlgorithmsCurve::sample`].
     ///
@@ -925,8 +910,6 @@ pub trait GeometricAlgorithmsSurface {
     /// farther than `tol`. Not a proof, but deterministic. `inside` comes from the caller, e.g. whether the point lies
     /// in a face; the geometric algorithms know no faces.
     ///
-    /// Deviation: takes the range of `other` as well, because a projection needs one.
-    ///
     /// # Preconditions
     /// `uv` is finite and not empty; `other_uv` as for [`GeometricAlgorithmsSurface::project`]; `tol` > 0.
     ///
@@ -950,9 +933,7 @@ pub trait GeometricAlgorithmsSurface {
     /// Where two pieces meet at a pole, any copy of the next one meets the previous, and the chain runs along the pole
     /// between them: the next piece is moved so that it runs there the way that keeps the region of the loop on its
     /// side, by less than a period ([`Surface::pole_move`]), so that the chain with its moves along the poles is the
-    /// boundary of the region in the parameter plane. Decision (the nearest copy was taken there too): two meridians
-    /// of a sphere half a turn apart are as near one way as the other, and a hemisphere was read as a band around
-    /// the sphere, or as the rest of the sphere, by the rounding of half a turn.
+    /// boundary of the region in the parameter plane.
     ///
     /// # Parameters
     /// - `pieces`: the pieces in the direction of travel.
@@ -980,14 +961,6 @@ pub trait GeometricAlgorithmsSurface {
     ///
     /// Addition: [`GeometricAlgorithmsSurface::intersect`] answers the same within a boolean, together with the
     /// curves where the surfaces cross; this is the question alone, e.g. whether two faces side by side can be one.
-    ///
-    /// Decision (a [`SearchRegion`] was the argument before): the ranges come from a function, because a caller
-    /// bounds them by the domain of each surface, which costs the fits of the chunks a blend surface reaches, while no
-    /// blend surface has an axis: merging the faces next to the blends of a round of 0.8 s fitted 84 of its 207 chunks
-    /// there and spent a quarter of its time.
-    /// Rejected: taking the ranges unbounded and cutting them here, which changes the profiles of a torus (whose range
-    /// in v counts as narrow below a period); and asking the caller to test for an axis first, a second place for the
-    /// dispatch of the closed forms.
     ///
     /// # Preconditions
     /// Those of [`GeometricAlgorithmsSurface::intersect`] for the region of `space` and the ranges; the ranges cover
@@ -1218,9 +1191,6 @@ pub trait GeometricAlgorithmsPCurve {
     /// The curve in space this curve describes on `plane`, with the same parameter; the mirror of
     /// [`GeometricAlgorithmsCurve::on_plane`]. Exact, because the map of the plane is affine: a line, a circle or an
     /// ellipse folds to its analytic type, a side of an intersection curve becomes a curve on the plane.
-    ///
-    /// Deviation: takes a plane instead of any surface and no tolerance. On a plane every curve folds exactly, so no
-    /// tolerance decides; folding on curved surfaces joins with the operations that need it.
     ///
     /// # Preconditions
     /// A line has a direction of length 1 within the angular resolution, because a line in space has the arc length

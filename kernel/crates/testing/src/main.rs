@@ -529,10 +529,6 @@ const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
 
 /// The part file of the program on standard input, up to and with the feature that fails, and how that feature failed.
 ///
-/// Decision: the part of a failing program is written too. It is what reproduces the failure: `new` takes it and
-/// records the failure in a part test. Rejected: ending with the failure alone, which leaves a failure of the library
-/// without a file to work on.
-///
 /// # Errors
 /// A text for the developer if the program cannot be read or translated.
 fn translate() -> Result<(String, Option<String>), String> {

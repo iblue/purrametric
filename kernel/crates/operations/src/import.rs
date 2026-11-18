@@ -108,12 +108,6 @@ pub struct BoundaryFace {
     /// Single points a file states as bounds of the face, e.g. the apex of a cone, the poles of a sphere or a point
     /// where a tip touches a plane. A point bounds no area, so the import only checks that it lies on the surface and
     /// makes no vertex of it.
-    ///
-    /// Decision: the kernel has no vertex without an edge. Where a file's vertex loop stands for the apex of a cone or
-    /// a pole, the surface already contracts there and the region in the parameter plane reaches its end; where it
-    /// stands on a plane, the set of points of the face is the same with or without it. Rejected: an edge of no length
-    /// at the point, against the minimum size of an edge, and a loop kind of its own, which every algorithm over
-    /// loops would have to skip.
     pub points: Vec<Vec3>,
 }
 
@@ -315,9 +309,6 @@ pub(crate) fn import_solids(
 /// the parameter plane follows such an edge, as u jumps at the pole, so the sphere gets
 /// parameters with its poles off the face ([`Sphere::with_poles_off`]): the same set of points with the same normal.
 ///
-/// Rejected: splitting the edge at the pole, which would need a lane along the line of the pole in the parameter plane
-/// and give the imported body a vertex the file does not have.
-///
 /// # Cost
 /// O(edges of the face) projections onto curves on a sphere; none on other surfaces.
 fn surface_for_lanes(spec: &BoundarySpec, face: &BoundaryFace) -> Surface {
@@ -378,17 +369,6 @@ fn checked_tolerance(deviation: f64, cell: ImportCell, bound: f64) -> Result<f64
 /// The geometry of edge `i`, through which the faces `lanes` run (their index and surface): as the file gives it
 /// ([`given`]) where its curve lies on every face within the largest local tolerance; otherwise, where the edge joins
 /// two faces, the intersection of their surfaces that the curve approximates ([`intersected`]).
-///
-/// Decision: a curve beside its faces is replaced by their intersection, not kept with a larger tolerance and not
-/// defined anew as a curve on one of the two surfaces. Exporters write an intersection curve (e.g. of two cylinders,
-/// or of a plane and a B-spline surface that approximates an elliptic cylinder) as a B-spline or a conic that lies up
-/// to a few 10⁻³ mm beside the surfaces, above the largest local tolerance, while their vertices lie on all their
-/// surfaces: the solid the file describes is the one its surfaces bound, and its edges are where they meet. The
-/// intersection lies on both surfaces within its fit, so the edge needs no tolerance beyond it. Rejected: a tolerance
-/// above `MAX_LOCAL_TOL` for imported edges, against the upper bound of the tolerance model; the curve on one of the
-/// two surfaces (the foot of the curve of the file on it), which the geometry foresees for a curve that lies on one
-/// side only: it removes the distance from one surface, but the curves of two cylinders in the library lie beside
-/// both, and their feet on either still lay 1.2 · 10⁻³ to 5.9 · 10⁻³ mm from the other.
 ///
 /// A world with a coarser bound of its tolerances ([`pm_topology::World::with_tolerance_bound`], `bound`) takes the
 /// curve of the file up to that bound where the intersection does not replace it: faces that meet tangentially (2 ·
@@ -480,13 +460,6 @@ fn given(
 /// ([`GeometricAlgorithmsCurve::uv_box_on`]), as a region of that surface ([`SurfaceEval::region_about`]). Empty where
 /// the curve cannot be followed on a surface.
 ///
-/// Decision: the part of each surface about the curve, also in a periodic direction. The range in space bounds only
-/// where the search starts, and a branch is followed to a rim of the ranges on the surfaces; over a whole period
-/// that is every curve the two surfaces have in common through the start, around both of them. Two pipe bends of one
-/// radius whose centre lines cross (two tori) have five crossings of branches, of which an edge from an equator to
-/// the nearest one sees one, and every tangential edge of a round against a cylinder was followed around the
-/// cylinder. Rejected: one period per periodic direction, which did that.
-///
 /// # Cost
 /// The table of the curve on both surfaces.
 fn region_about(curve: &Curve, (t0, t1): (f64, f64), [a, b]: [&Surface; 2], through: &[Vec3]) -> Option<SearchRegion> {
@@ -512,13 +485,6 @@ fn region_about(curve: &Curve, (t0, t1): (f64, f64), [a, b]: [&Surface; 2], thro
 /// [`MAX_CURVE_APPROXIMATION`]) with the vertices' distance from the surfaces as the tolerance. Empty where it cannot
 /// replace the curve: an edge not between two faces, vertices farther than the largest local tolerance from a
 /// surface, no branch between them, or one farther than [`MAX_CURVE_APPROXIMATION`] from the curve.
-///
-/// Decision: the intersection is traced from the vertices, the region is not searched. Over the 5000 parts of the
-/// library 1420 edges asked; the 1204 that were replaced took 4 s together, the 216 that were not took 133 s, 66 of
-/// them nearly all of it: sides of fitted rounds against the faces they run out on, which weave about each other
-/// by more than the tolerance and have no branch between the vertices. Their search ended at its limits, undecided,
-/// and the edge kept the curve of the file as it does now. From the vertices the same edges are replaced, but for
-/// three (two more, one less), the parts compare as before, and those not replaced take 0.6 s together.
 ///
 /// # Cost
 /// The tables of the curve on both surfaces, the intersection through the vertices (traced from them where it has no
@@ -625,11 +591,6 @@ fn intersected(
 /// vertices project to the
 /// same parameter within the parameter resolution (on a periodic curve modulo the period), or whose end lies before
 /// its start, has no length: [`ImportError::EmptyEdge`].
-///
-/// Decision: a closed edge on a closed B-spline is the curve's whole range. Projected, its one vertex gives the same
-/// parameter at both ends and the edge no length, although the standard form of a closed edge in a file is exactly
-/// that: one vertex at both ends of a curve that closes. Rejected: requiring a writer to split such an edge in two,
-/// which gives the body a vertex it does not have.
 fn edge_range(spec: &BoundarySpec, i: usize) -> Result<((f64, f64), f64), ImportError> {
     let e = &spec.edges[i];
     let (lo, hi) = natural_range(&e.curve).ok_or(ImportError::UnsupportedCurve(i))?;

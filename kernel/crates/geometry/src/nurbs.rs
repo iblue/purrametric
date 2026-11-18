@@ -9,25 +9,9 @@
 //! straight on. The extension is C2 at the end and at the end of the transition, in the parametrization, and runs on
 //! as long as it is regular (see [`Nurbs::domain`]); at the start the same with s = t_min − t and D = −C′(t_min).
 //!
-//! Decision: whether an open curve is continued is a property of the curve, per end, established by its creator. Every
-//! curve its creator knows as a whole (a file, a fit of a profile) is continued, as above. A curve whose data end where
-//! its creator stopped computing it ([`Nurbs::bounded`]: a branch of an intersection over the region of its search)
-//! ends there with the reason ([`DomainLimit`], [`DomainLimit::EndOfData`] where the object goes on beyond the data):
-//! its domain ends there, and evaluating it beyond is a violated precondition, never a point of a ray beside the
-//! surfaces it lies on. Rejected: the end on the edge that uses the curve, since a curve is evaluated without an edge
-//! too (the result of an intersection, the support of a blend); a type of its own for such a curve, which would repeat
-//! the evaluation, the boxes and the intersections of this one.
-//!
 //! Boxes and cones come from the pieces in Bernstein form ([`Segment`]): the knot intervals extracted, the transition
 //! a cubic, the ray a line. A piece lies in the hull of its coefficients, and its derivative in the cone of the
 //! coefficients of its derivative.
-//!
-//! Decision: a periodic curve in the parameter plane may wind: control point i + N is control point i plus the
-//! winding W, so that c(t + period) = c(t) + W. That is the unrolled image of a closed curve on a periodic surface,
-//! e.g. an ellipse on a cylinder, whose u grows by 2π per turn; a curve in the plane that does not jump must be able
-//! to describe it (curves on periodic surfaces are unrolled, never split at the seam). A wound curve has no period,
-//! like a wound side of an intersection curve. Rejected: a clamped curve over one turn, which would end where its
-//! edge continues across the seam.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -262,12 +246,6 @@ pub struct Nurbs<P> {
 /// The knot intervals of a curve in Bernstein form, each extracted on its first use and kept: every box, extent and
 /// bound over a range reads them, and a curve asked over many ranges (the spans of a projection, the leaves of a
 /// search) extracted every interval again each time.
-///
-/// Decision: kept with the curve, shared by its clones, and no part of its value (== and the hash ignore it). The data
-/// of an intersection replaced curves that kept the boxes of their pieces; without this, the cliff support of a round
-/// along such data spent 55 % of a fillet extracting the same intervals (r25 of the crossed revolved arcs: 3.1 s,
-/// 0.55 s with it, 0.46 s on main). Kept compact: the p + 1 Bernstein points of an interval, its weights only for a
-/// rational curve, not the whole [`Segment`] (0.74 KB).
 ///
 /// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
 /// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
@@ -529,9 +507,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// the blossoms at (a, a, a, b, b) and (a, a, b, b, b), and a third one at (a, b, b, b, c) on the extension of
     /// the piece, which is the same point as the blossom of the next piece: with s = (c − b) / (b − a), from Bézier
     /// points 3 and 4 of the piece, Q₄ + s · (Q₄ − Q₃).
-    ///
-    /// Decision: multiplicity 3, the highest that the invariant of a [`KnotVector`] allows, and exactly what a join C2
-    /// of two quintics is: the fewest control points, 3 per piece.
     ///
     /// # Parameters
     /// - `breaks`: the joins of the pieces, ascending, one more than the pieces.
@@ -977,12 +952,6 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// they are its kept Bernstein points themselves ([`Extractions`]), read in place; a piece is built only for an
     /// interval cut by the range, for a rational one, a transition or a ray.
     ///
-    /// Decision: the boxes of a curve from the kept points of its intervals, not from a piece built per interval. A
-    /// projection onto a curve asks the boxes of all its spans ([`CurveEval::span_boxes`]), and the data of an
-    /// intersection have hundreds; building a piece of 0.7 KB twice per span (the interval copied out of the store,
-    /// then cut to the part, which a whole interval leaves as it is) made the boxes of the part tests that project most
-    /// a sixth of their time. The points are the same, so are the boxes, to the bit.
-    ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     ///
@@ -1251,13 +1220,6 @@ impl Nurbs<f64> {
     /// The B-spline function f(t) = Σ N_i(t) · c_i of one variable, not rational, continued beyond its range of knots
     /// by the rule of the extension (see the module): e.g. a cardinal function of an interpolation, which rises and
     /// falls.
-    ///
-    /// Decision: a constructor of its own, not [`Nurbs::new`] with scalar points. A curve on the line of the reals must
-    /// be regular, its derivative vanishing nowhere, so it can only be monotone; a function need not be: its graph (t,
-    /// f(t)) is regular whatever f′ does. So nothing is proven, and the extension is regular for every s
-    /// ([`Nurbs::domain`] is unlimited). Rejected: the graph as a curve in the plane, whose first coordinate would
-    /// carry t along at the cost of a second set of points; a type of its own, which would repeat the evaluation, the
-    /// pieces and the extension of [`Nurbs`].
     ///
     /// # Parameters
     /// - `knots`: the knots, open or periodic; shared.

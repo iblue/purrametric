@@ -38,8 +38,7 @@
 //! Decisions for the frame of a sketch: the coordinates of the program are those of CADFS's frame, which
 //! the translation turns into the kernel's frame on the same plane ([`reference_turn`]). Both frames have the
 //! projection of the world origin as their origin and the normal of the face; they differ in the x axis on tilted
-//! planes. Rejected: reading the stored frames, because the library stores them by the original names of the features,
-//! which the programs no longer carry, and matching sketches by coordinates is ambiguous for 8 % of them.
+//! planes.
 //!
 //! A query of an object the program does not have (yet) names nothing, as CADFS evaluates it at its
 //! feature: an entity no sketch has, a sketch the program creates later, a face of an entity on the side where it
@@ -235,11 +234,6 @@ impl FeatureScriptTranslator {
     /// one; the translation stops at the first feature that fails, which the result carries. Before the work of each
     /// feature (resolving its queries, solving its sketch, regenerating it) `started` gets the index the feature
     /// takes in the part, e.g. so that a caller can give every feature its own timeout.
-    ///
-    /// Decision: a callback, not a translation that returns after each feature. The caller only watches; the
-    /// translation stays one call that the library and the tests use alike. Circles and their query senses are those
-    /// supplied by the program, using canonical counterclockwise circles. To restore directions omitted while
-    /// flattening an original model, use [`Self::translate_with_sketches`].
     ///
     /// # Preconditions
     /// None.
@@ -594,13 +588,6 @@ impl Builder<'_> {
     /// of the feature, whose names, and so those of the faces of the features from them, change with them, which a
     /// `qSketchRegion` alone does not see in CADFS (library part 00206306: a fillet of the faces of an
     /// extrude of the regions of a sketch on a cap named other edges).
-    ///
-    /// Decision (the regions of the entities alone for both queries): measured on the library, 25 parts that built
-    /// but differed had a face query of a region the edges of the face divide, where CADFS builds the
-    /// piece next to the entity of the query, e.g. a boss without the hole of the cap it stands on, or a rectangle
-    /// overhanging the face cut back to it. Of 54 parts with such a query that built right, the piece left out lies
-    /// inside the part (a boss pushed into the face) or in the air beside it (a cut across the edge), where the whole
-    /// region builds the same. Rejected: making these queries unsupported, which lost those 54 parts.
     fn imprint(&self, face: &Reference) -> Option<(SketchEdit, FaceEdges)> {
         let frame = self.face_frame(face)?;
         let state = self.state();
@@ -753,15 +740,7 @@ impl Builder<'_> {
     /// imprint face query of such an entity refers to the direction of that edge. Measured on the library: of the 6
     /// parts that built but differed with such a query (circles drawn on the rims of a face, a line on its side), the
     /// direction of the curve of the edge builds 4 right (00409914, 00430890, 00622325, 00814838), that of the entity
-    /// none. Rejected: the direction of the loop of the face (its outer loop counterclockwise, its holes clockwise),
-    /// which builds 2 right. A cap edge inherits its swept entity's direction; a rail between two sides of the same
-    /// sweep inherits the reverse of the kernel's direction along the motion ([`Builder::swept_rail`]). Using the
-    /// native rail direction instead loses one of the two middle cut regions in 00009032 and reverses queries in
-    /// 00307156; on the circular rails of a revolve, circles drawn on them selected the disc inside the rim instead of
-    /// the ring outside it in 00379937 and 00741640 (axes along +z and -x, on either end of the part), and no part of
-    /// the 10,000 of the library got worse. Rejected: inheriting every edge's native direction, which also turns a
-    /// circle on the rim of a round left on a cap (00000716). Faces merged from caps also remain excluded:
-    /// their rim no longer identifies a single sweep (00180094).
+    /// none.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] if the source direction is unknown, coincident sweep edges disagree, or
@@ -832,8 +811,7 @@ impl Builder<'_> {
     /// Decision for the entities of the other bounds (`endBoundEntityFace` beside `UP_TO_BODY`, `endBoundEntity` beside
     /// `UP_TO_NEXT`, …): CADFS's extrude reads only the entity of the bound in effect, so the others are
     /// the hidden remains of the dialog and change nothing, as `offsetDistance` without `hasOffset`. Measured on the
-    /// library: 3 of the 8 extrudes up to a part carry a face beside the part. Rejected: refusing them, which would
-    /// leave extrudes unbuilt for parameters CADFS does not read.
+    /// library: 3 of the 8 extrudes up to a part carry a face beside the part.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
@@ -920,9 +898,6 @@ impl Builder<'_> {
         let none = |bound: Bound, depth: f64| blind(bound) && zero(depth);
         let mut flip = flag("oppositeDirection") != turns(first, depth);
         let extent = if symmetric && first == Bound::ThroughAll {
-            // Decision: CADFS's symmetric extrude through all goes through all on both sides; the kernel
-            // has no symmetric extent through all, because the end of a side through all lies beyond the part by a
-            // margin and no cut or intersection depends on it, so it is two sides through all.
             ExtrudeExtent::TwoSides {
                 first: EndCondition::ThroughAll,
                 second: EndCondition::ThroughAll,
@@ -946,9 +921,6 @@ impl Builder<'_> {
             if second_against == flip {
                 return Err(unsupported("extrude second direction on the side of the first"));
             }
-            // Decision: CADFS extrudes two directions of which one has the blind depth 0 to the other
-            // side only; the kernel's two sides each need a positive length (`LengthNotPositive`), so that extrude is
-            // one side. Rejected: two extrudes, which would split the faces the program names.
             if none(first, depth) {
                 flip = !flip;
                 ExtrudeExtent::OneSide(self.end_condition(map, "secondDirectionBound", second_bound, second)?)
@@ -1037,12 +1009,6 @@ impl Builder<'_> {
     ///   scope, all parts.
     /// - `bodyType` only `SOLID`, the default.
     ///
-    /// Decision for the parameters of a surface (`surfaceEntities`, `surfaceOperationType`): CADFS's
-    /// revolve reads them only for a body of the type `SURFACE`, which the translation does not support; for a solid
-    /// they are the hidden remains of the dialog and change nothing. Measured on the library: 326 of the 1129 revolves
-    /// of the 902 parts that stopped at the revolve carry them. Rejected: refusing them as unsupported, which would
-    /// leave more than a quarter of the revolves unbuilt for parameters CADFS does not read.
-    ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
     /// reason; [`TranslationError::Syntax`] for a missing angle or axis; those of [`Builder::revolve_axis`] and
@@ -1092,11 +1058,6 @@ impl Builder<'_> {
                 Some("SYMMETRIC") => RevolveExtent::Symmetric(angle("angle")?),
                 Some("TWO_DIRECTIONS") => {
                     let (first, second) = (angle("angle")?, angle("angleBack")?);
-                    // Decision: both directions together by more than a full turn, which the kernel's revolve refuses
-                    // (`AngleAboveFullTurn`), are unsupported, not failed: CADFS builds a shape from
-                    // them by a rule the library does not tell. Measured: 300° and 330° build 330° of the turn, not a
-                    // full one, and the caps of the only other such revolve (82° and 320°) are named by later queries,
-                    // which a full turn does not have. Rejected: a full turn, which builds the first part wrong.
                     match compare_with_tolerance(first + second, TAU, ANGULAR_RESOLUTION) {
                         Comparison::Greater => {
                             return Err(unsupported("revolve two directions by more than a full turn"));
@@ -1679,12 +1640,6 @@ impl Builder<'_> {
     /// as the program draws it, in the sketch of the first section whose profile has corners. None where no section has
     /// corners (rings against rings start at their seams) or that sketch has no such line or arc.
     ///
-    /// Decision, measured on the references of lofts (a ring against a loop with corners): where a ring is split
-    /// unevenly against the corners, the split begins in the direction of the start of the first entity of the
-    /// sketch, at the first or the last section alike (100 of 101). It is no geometric rule, so the kernel's loft takes
-    /// it as a parameter, which the program does not carry. Rejected: the default of the kernel, the smallest corner,
-    /// which builds those lofts in another shape.
-    ///
     /// # Errors
     /// [`TranslationError::Query`] if the point cannot be referred to.
     ///
@@ -2078,22 +2033,11 @@ impl Builder<'_> {
     /// edge where `flip` is false: the first offset belongs to the left support, and a contact curve lies at the offset
     /// of the other support ([`ChamferMeasure`]).
     ///
-    /// Decision: per edge, with the reference used only to find the rule. Measured by the contact curves the reference
-    /// has, at edges with a side: 162 of 166 edges of the 10,000 parts it was found on (83 of 85 features), and 393 of
-    /// 412 edges of the parts out of a further 2,000 with a chamfer, which it had not seen (95.4 %; 181 of 192
-    /// features). Built and audited: 57 of 62 parts of the first set have the shape of their reference, 110 of 126 of
-    /// the second. Rule 1 without the exception for merged faces: 389. The edge of a mirrored entity follows the same
-    /// rule (4 of 4). Rejected: the direction of our edge alone (29 parts left of it, 49 right of it), the entity's
-    /// region side, the sense of the extrude and the order of the numbers, none of which tell the features apart; a set
-    /// per chain that keeps a chain direction, which fails at two parallel edges of one cap.
-    ///
     /// A cap face named as a whole starts from the edge next to its sketch entity that comes first by
     /// [`sketch_entity_order`], as a cap edge; the other edges share the cap, so that the rule above keeps it in its
     /// role. Measured the same way: 16 of 17 features with a labelled edge (272 of 274 edges) on the parts it was
     /// looked for on. On 150 parts with such a chamfer it had not seen, 38 build through: 35 have the shape of their
-    /// reference. Rejected: the selected face as the first face, right at only 7 of those; the first entity in the
-    /// order of the sketch whatever its kind, right at 14 of 19. A side face named as a whole has too little data: 2
-    /// features, that disagree. They stay unsupported.
+    /// reference.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] with `chamfer side of a face` for `entities` that name a face that is no cap
@@ -2196,13 +2140,6 @@ impl Builder<'_> {
         if f != "qUnion" {
             return Err(syntax(&format!("the entities of a {feature}")));
         }
-        // Decision: a query that names nothing drops out of the union, as CADFS evaluates a union: the
-        // edge it named is gone by this feature, e.g. merged away by a boolean. Only a union that names nothing at all
-        // fails. Measured on the library: of the 101 parts whose translation failed at such a query and now gets
-        // further, 41 build right, 16 differed from their references and 44 stop at something else; no correct part
-        // changes. Of those differences most were a query that should have named an edge, which [`Self::walls_of`] and
-        // [`entity_origins`] now find. Rejected: failing the translation at the first such query, which refused parts
-        // that build right with the rest of their edges.
         let mut names = Vec::new();
         let mut missing = None;
         for query in queries {
@@ -2263,15 +2200,6 @@ impl Builder<'_> {
     /// a swept edge of it with an entity of an older sketch is now the edge between its wall and the wall of that
     /// entity. A merge or a split names what the edges it derives from name. Nothing for any other query; a query that
     /// fails so names nothing.
-    ///
-    /// Decision: an added tool loses a cap to the face it lies on, and the edge of that cap goes on as the rim of the
-    /// wall on that face, in the plane of the cap. A tool that removes has no cap in the body at all, and a first
-    /// feature no boolean: what such a query does not find is gone, or was never there in the reference. Measured on
-    /// the library among the parts whose union names nothing: 00690440 and 00525448 build right so, as they did when
-    /// every query was read so. Rejected: every query read so, also those of tools that remove (`COPY`), which rounded
-    /// edges their references leave sharp: 00279428 one rim of a slot too many, 295 mm³ off of 242,855; 00451798 and
-    /// 00334011 likewise. Rejected: reading so also beside a query that names something, which 17 parts refute: only
-    /// the original models of those programs round such edges (00187318).
     ///
     /// # Cost
     /// Per query a pass over the edges of the world, as [`Builder::edges_meeting`].
@@ -2459,10 +2387,6 @@ impl Builder<'_> {
                     continue;
                 }
                 let criteria = self.edge_criteria(d)?;
-                // Decision: a merge names one edge from all the edges it derives from, and an edge it derives from that
-                // is gone leaves nothing to name. Library part 00059484 merges the rim of a wall with the start edge of
-                // the pocket that took that rim's cap edge away, and the reference of its program has no such round.
-                // Rejected: the edges of any of them, which rounds that wall.
                 if kind == Some("MERGE") && self.edges_meeting(&criteria)?.is_empty() {
                     return Ok(Vec::new());
                 }
@@ -2487,11 +2411,6 @@ impl Builder<'_> {
         if is_blend(op) && kind == Some("BLEND_EDGE") {
             return self.blend_edge(id, data, query);
         }
-        // Decision: an edge of the profile of a hole is unsupported. The swept edge of `core_line_2` and `core_line_3`
-        // is the rim of the bore at the start of the hole ([`Builder::hole_face`]); in the kernel that is the edge
-        // between the face `Bore` and the face the hole starts on, which no name of the kernel tells from the rim where
-        // a hole through all leaves the part. Rejected: the rim nearest to the point along the axis, which would repeat
-        // where the kernel puts the axis and the start of a hole.
         if hole_instance(op).is_some() {
             return Err(unsupported(&format!("edge query of a hole {}", describe(query))));
         }
@@ -2512,22 +2431,12 @@ impl Builder<'_> {
                     Some(Expr::Bool(false)) => &[Token::End],
                     _ => &[Token::Start, Token::End],
                 };
-                // Decision: as for a swept edge, an entity lying on another whose piece the region names by the other
-                // names the wall of that other, and one without such a wall is left out, where a wall is left. Library
-                // part 00359372 names the bottom edge of a block by the line of that block and the shorter line of a
-                // second block lying on it, and builds right so. Rejected: a face from every entity, which names no
-                // edge there.
                 let walls = self.walls_of(&creators, &entities);
                 let named = if walls.is_empty() {
                     vec![entities]
                 } else {
                     one_of_each(&walls)
                 };
-                // Decision: a cap the boolean took away names nothing. A tool added on the face of a body loses the cap
-                // lying on that face, and the query then drops out of the union. Measured on the library, naming
-                // instead the edge of the wall on the plane of the cap: 17 parts stop building like their references
-                // from the program, among them 00187318, whose rounds only the original model has. Rejected for that
-                // reason.
                 Ok(named
                     .into_iter()
                     .map(|entities| {
@@ -2550,21 +2459,6 @@ impl Builder<'_> {
                     .collect())
             }
             Some("SWEPT_EDGE") => {
-                // Decision: CADFS names a swept edge by every entity that meets at its vertex, also by
-                // one lying on another there whose piece the region names by the other: an edge of a rectangle lying on
-                // the edge of a rectangle beside it, where the regions are united into one profile. That entity bounds
-                // no face of the feature, in the kernel as in CADFS, and is left out, as an entity the
-                // sketch does not have, where at least two walls are left ([`Self::walls_of`]); otherwise the edge lies
-                // beside a face of no entity of the feature, and the query keeps all its entities, which name no edge.
-                // Measured on the library, with the merged faces of `EdgeCriterion::Sides`: of the parts whose
-                // translation failed at an edge or a face named so, 81 without a revolve now get further, 28 of them
-                // build right and 3 wrong; of the 8 such parts with a revolve 3 build right; no other part changes.
-                // Rejected: requiring a face of every entity, which leaves these edges unnamed.
-                // Decision: an entity of an older sketch is no wall of the tool, also where the tool lies against the
-                // wall of that entity, and with fewer than two walls left the query names nothing. Measured on the
-                // library, taking the older wall as one of the two: 5 parts stop building like their references from
-                // the program (00557666, 00838639, 00004952, 00926103, 00885191), only their original models round
-                // those edges, and no part builds right that did not. Rejected for that reason.
                 let walls = self.walls_of(&creators, &entities);
                 let walls = if walls.len() >= 2 {
                     walls
@@ -2585,14 +2479,8 @@ impl Builder<'_> {
     /// `blendedInto` the edge between its faces `Blend` from the two edges `blendedFrom` names, where two bands meet at
     /// a corner. The edges a blend comes from no longer exist; their names live on as the sources of those faces.
     ///
-    /// Decision: a `SPLIT` face in `blendedInto` is the piece its `TD` names, not every piece of that face. Library
-    /// part 00096780 names the edge between a chamfer and the piece of the top beside a slot, and a later cut parted
-    /// that piece from the one the chamfer lies on: the query names no edge, and its reference does not round the four
-    /// edges where the chamfers meet the top. Rejected: every piece of the face, which rounded them, 12 mm of edge in
-    /// that part.
-    ///
     /// An `OD(i)` among the data tells the pieces of one such edge apart by an order the kernel does not reproduce: it
-    /// is unsupported with its own reason. Rejected: all pieces, which blends more than the program names.
+    /// is unsupported with its own reason.
     ///
     /// # Errors
     /// [`TranslationError::Query`] for missing or malformed data; [`TranslationError::Unsupported`] for an `OD`.
@@ -2648,19 +2536,6 @@ impl Builder<'_> {
     /// piece touches, at least at a vertex. Data of another kind (vertices with their senses) tells nothing here, and
     /// neither does a face the state does not have or one no piece lies at: as a vertex a sketch does not have, it only
     /// disambiguates and takes no piece away (measured on the library: 00521602, 00651692 build right with all pieces).
-    ///
-    /// Decision: without these the query named every piece of the derived edge. Library part 00180610 rounded the
-    /// piece that lies on the old side instead of the one on the face that was added, 30 mm³ off per side; 00565789
-    /// rounded the piece of an edge beyond a slot too, a face more than the reference. Rejected: a choice by position
-    /// along the edge, which the query does not name.
-    ///
-    /// Decision: `edge_of_tool` says that the derived edge belongs to the tool of the boolean; `of_tool` tells that of
-    /// a query. Where the face that `topologyDisambiguationEdgeConnected` names lies on a body the tool was added to, a
-    /// piece of the edge of the tool stays beside its own swept face and that face only tells which piece, the one that
-    /// touches it. What the tool lost against that face is no edge of the tool any more: library part 00490262 adds a
-    /// plate to the end face of a revolved body, and of the edge of the plate along that face its reference rounds the
-    /// piece beyond the rim of the end face, not the piece on it. Rejected: the piece on that face as for an edge of
-    /// the older body (00180610), which rounds the piece the reference leaves alone.
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] if a piece the data keeps has no name.
@@ -2726,12 +2601,6 @@ impl Builder<'_> {
     /// `creators` made a face `Side` in the current state ([`Self::side_sources`]), the entity itself, or else the
     /// entities whose names the pieces of region boundaries lying on it carry ([`Self::carriers`]). An entity with no
     /// wall is left out, a choice two entities share counts once.
-    ///
-    /// Decision: an entity lying on the wall of another still names that wall. Library part 00986368 rounds the corner
-    /// of a plate by a short line lying on the end of its long side, and the wall there carries the name of the long
-    /// line; 00980791 rounds it by a construction line under two lines of the profile, either of which carries the wall
-    /// there. Their references have those rounds. Rejected: leaving such an entity out, which leaves a swept edge one
-    /// entity and names nothing.
     ///
     /// # Cost
     /// That of [`Self::side_sources`] and per entity without a wall of its own that of [`Self::carriers`].
@@ -2858,17 +2727,6 @@ impl Builder<'_> {
     /// `NoContact` for all regions exactly if no tool touches the body. A preview that fails otherwise keeps the body
     /// in the scope, so that the feature itself reports the failure.
     ///
-    /// Decision: the kernel's `Add` unites every body of its scope with the tools and so with each other, by its
-    /// documented rule; CADFS's (`booleanBodies` with the tools grouped with the parts they touch)
-    /// leaves parts that only touch each other apart. The translation narrows the scope to what CADFS
-    /// unites. Whether a tool touches a body is the boolean's decision, within the tolerances of both; the boxes only
-    /// spare the booleans of the bodies far from the tools. Measured on the library: the 15 parts traced to the scope
-    /// of `Add` build as with a preview per body, with 12 previews with a boolean instead of 72, and of 500 parts none
-    /// changes, with 35 such previews instead of 69. Rejected: the boxes alone, which overlap for bodies that do not
-    /// touch; one preview with every body, whose union also joins the bodies that only touch each other; and a contact
-    /// test of its own, which would repeat the first phases of the boolean (its candidates, events and cut curves) in
-    /// the translator, a second implementation of what the boolean decides.
-    ///
     /// # Cost
     /// For one body none; otherwise a preview of the feature without a boolean, the box of every body, and a preview
     /// with a boolean per body whose box meets that of a tool, if there are two or more.
@@ -2939,15 +2797,6 @@ impl Builder<'_> {
     /// Inserts and regenerates a tool feature of the program `id` (its first or a further feature) named `name`, which
     /// sweeps `regions` by `sweep`, as CADFS builds it: a tool that an `Add` cannot join stays a body of
     /// its own ([`Builder::separate`]), and a feature that removes nothing does nothing.
-    ///
-    /// Decision for the regions of several sketches: CADFS extrudes or revolves them in one feature, the
-    /// kernel's features take the regions of one sketch (`RegionsFromDifferentSketches`). The translation makes one
-    /// feature per sketch, in the order of the program: new bodies from each, added to or removed from all bodies by
-    /// each. CADFS keeps the new bodies of the regions of different sketches apart even where they
-    /// overlap (a rectangle and a circle across it on one plane are two parts), so they are not united. Intersecting is
-    /// not split, because the intersection with the union of the tools is not the intersection with each tool in turn.
-    /// Rejected: one sketch holding copies of the entities of all, which renames every face the program names by its
-    /// entities and unites what CADFS keeps apart.
     fn insert_tool(
         &mut self,
         id: &str,
@@ -2972,10 +2821,6 @@ impl Builder<'_> {
                 error: FeatureError::Parameter(ParameterError::StartNotOnSection),
                 ..
             }) => {
-                // Decision: the start of the first entity of a sketch lies at no corner of the profile of its section
-                // where that entity bounds other regions or none, and the program tells nothing of how CADFS
-                // begins then. The loft begins at its own default, the smallest corner. Rejected: failing, which
-                // loses a part whose shape the start may not even change (equal numbers of corners match by distance).
                 let name = self.part.features()[at].name().clone();
                 self.part.remove(at);
                 if self.features.get(id) != Some(&name) {
@@ -2998,11 +2843,6 @@ impl Builder<'_> {
                 error: FeatureError::Parameter(ParameterError::NothingRemoved),
                 ..
             }) => {
-                // Decision: in CADFS an extrude or a revolve that removes nothing leaves the parts as
-                // they are, which the kernel's `Remove` refuses with `NothingRemoved` by its documented rule. The
-                // translation follows CADFS and suppresses the feature, which then does nothing.
-                // Rejected: leaving it out of the part, which loses the feature a later query of the program may name;
-                // and translating it as a new body, which CADFS does not create.
                 self.part.suppress(at, true);
                 self.part.regenerate(at)
             }
@@ -3014,11 +2854,6 @@ impl Builder<'_> {
     /// the tools of the regions `apart` touch no body of its scope, as CADFS builds it: those tools as
     /// new bodies, the others added. The feature keeps its name and the regions that touch; the new bodies come from a
     /// second feature after it. A query of the program names the faces of the first.
-    ///
-    /// Decision: in CADFS an extrude or a revolve that adds a tool touching no part makes that tool a
-    /// part of its own, which the kernel's `Add` refuses with `NoContact` by its documented rule. The translation
-    /// follows CADFS, not the kernel's rule. Rejected: translating every `ADD` as two features up front,
-    /// which costs a second feature for every part and changes the names of the faces of most of them.
     fn separate(
         &mut self,
         id: &str,
@@ -3048,25 +2883,6 @@ impl Builder<'_> {
 
     /// The references to the regions an extrude or a revolve takes: `qUnion([…])` of region queries, grouped by the
     /// sketch the query names, the groups in the order in which the queries name their sketches first.
-    ///
-    /// Decision for imprint edges named by the order of an intersection (`OD(k)`): CADFS numbers the
-    /// intersections of two entities in an order the program does not carry. Measured on the library, no rule
-    /// predicts it for every part whose shape depends on it: along the first or the second entity, along a circle
-    /// from any of its quadrant points, by the coordinates in the sketch, or with the ends of the entities last.
-    /// The regions are therefore resolved under every order of the intersections the queries name; where they all
-    /// give the same regions (most often because the queries name the pieces on both sides of every intersection),
-    /// those are the regions, and otherwise the extrude is unsupported. Rejected: a fixed order. Of the 81 parts of
-    /// the library whose regions depend on it, the order along the first entity builds 6 right and 20 wrong, the
-    /// reversed order 11 right and 11 wrong.
-    ///
-    /// Decision for orders that give different regions: an order under which a face query names only regions that a
-    /// `qSketchRegion` of the same union names too is left out. CADFS records the faces the user picked,
-    /// and a face picked besides the sketch already selected adds what the sketch's query leaves out: in library parts
-    /// 00019963 and 00662153 the filter of inner loops leaves out the lens between two circles of a slot, and the face
-    /// query of one order names that lens, of the other a region the filter keeps. Where the orders left agree, theirs
-    /// are the regions. Rejected: unsupported, as before, which loses both parts that built right with the filter that
-    /// kept the lens; and leaving out an order under which a face query names only what other face queries name,
-    /// which builds 6 more parts of the library right but 5 wrong.
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] for anything but a union; those of [`Builder::region_names`];
@@ -3271,13 +3087,11 @@ impl Builder<'_> {
     /// them apart, and the query names none of them. Measured on the library: a disc whose tangent line was trimmed
     /// back after the query was made (00654648), and the cells of a pattern of crossing lines (00371960), lost their
     /// regions while the references hold them; keeping the several apart keeps 00726017, whose reference does not hold
-    /// them. Rejected: naming nothing in both cases, and taking all of the several.
+    /// them.
     ///
     /// Coincident entities remain sources of their shared boundary. The arrangement's representative curve is a
     /// storage choice, not the identity of an imported edge. Matching uses the complete piece, and maps the query's
-    /// side and endpoints to its own direction or a known inherited sweep direction. Rejected: discarding a query
-    /// of a non-representative entity, which loses regions when the representative changes with insertion order.
-    /// Comparisons against regenerated, processed references concealed this error; original references expose it.
+    /// side and endpoints to its own direction or a known inherited sweep direction.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
@@ -3363,16 +3177,6 @@ impl Builder<'_> {
     /// end of such an edge, and left out otherwise: a hole of another region, the pieces of a circle inside the area
     /// that a line halves, the inside of a closed chain of lines, but also a cell that lines across the sketch
     /// surround, and a sliver between a chord and a circle inside the area.
-    ///
-    /// Decision (the regions enclosed by closed chains of entities that lie inside the area, plus those reached
-    /// from the outer boundary only across a chain, and with the exception of a corner on the outer boundary): the
-    /// chains reproduced the holes, circles and frames CADFS leaves out, but not what other entities
-    /// enclose without a chain closing at their ends: a triangle of lines ending on each other, the sliver of 0.003 mm²
-    /// between a circle and a chord across its top, the regions at the bottom of crossing slots, the panels between
-    /// bars. Measured on the library, the documented rule explains all 15 parts of the 103 that built but differed
-    /// whose difference the classification traced to the filter (e.g. 00110042, 00227855, 00628070, 00735000,
-    /// 00846015); the chains explained none of them. Rejected: keeping the chains and adding slivers by their width,
-    /// which follows no rule of CADFS's.
     ///
     /// # Errors
     /// [`TranslationError::Query`] if `id` is no sketch.
@@ -3547,10 +3351,6 @@ impl Builder<'_> {
                             hits.retain(|h| on_c.iter().any(|o| o.position.coincides(h.position, LINEAR_RESOLUTION)));
                         }
                         match order(vertex_data) {
-                            // Decision: crossings of an edge of the model named by their order are left out, as
-                            // before the face was imprinted. Measured on the library: resolved under every order,
-                            // their order decided 7 parts that built right with the vertex left out (00078766,
-                            // 00180094, …), and 2 that differed. Rejected: unsupported where the order decides.
                             Some(_) if projected && hits.len() > 1 => continue,
                             Some(k) => {
                                 let pair = (sketch.to_string(), ids[0].clone(), ids[1].clone());
@@ -3613,12 +3413,6 @@ impl Builder<'_> {
 
     /// The reference to the face a query names, as a sketch plane: of the faces the query names (see
     /// [`Builder::face_names`]) the first, if a sketch lies on each of them in the same frame.
-    ///
-    /// Decision: CADFS names a face it merged from coplanar pieces, e.g. the side of an extrude along
-    /// several lines in a row, or a cap that lies in the plane of a face of the part it was added to, by all the
-    /// entities of its pieces. The kernel keeps the pieces apart. Each of them places a sketch alike where the kernel
-    /// gives each the same frame, which decides the plane; the first is taken. Rejected: requiring one face, which
-    /// leaves these sketches unplaced although their plane is determined.
     ///
     /// # Errors
     /// Those of [`Builder::face_names`]; [`TranslationError::Query`] if the faces give different frames.
@@ -3735,14 +3529,6 @@ impl Builder<'_> {
     /// names (`TD([face, …])`): beside means sharing an edge. All pieces if the data names no face the part has, or no
     /// piece lies beside them, since such a neighbour tells nothing about the pieces.
     ///
-    /// Why: the faces around a piece decide, as they do in the query. A sketch on a piece imprints the edges of that
-    /// piece, so the regions of the sketch depend on which it is; any piece gives the same plane, but not the same
-    /// regions. Measured on the library: in 00863512 a ring added on a cap splits it into a disc and an outer piece,
-    /// and a sketch on the disc cuts a ring around it; on the outer piece it cut the disc away with the ring. A top
-    /// face split in three by two walls has one name for all its pieces, and a fillet of two of them asked for all
-    /// three: the program of 00607187 names each by the side face at its end. Rejected: telling the pieces by a point
-    /// of the sketch or by the name of the piece, neither of which the query names.
-    ///
     /// # Cost
     /// The resolution of the neighbours, and per piece a search of the faces of the part and a visit of its edges.
     fn pieces_beside(&self, pieces: Vec<Name>, data: Option<&Expr>) -> Vec<Name> {
@@ -3836,10 +3622,6 @@ impl Builder<'_> {
         };
         let creators = self.creators(id)?;
         let mut entities = self.disambiguation_entities(data, query)?;
-        // Decision: a wall is named by every entity lying on it, also those that bound no face of their own, as a swept
-        // edge is: library part 00847634 rounds the wall of a long line by that line and three shorter ones on it.
-        // Where each entity has exactly one wall those walls are what the query names. Rejected: requiring a face from
-        // every entity, which names no face there.
         if roles == [Token::Side] {
             let walls = self.walls_of(&creators, &entities);
             if !walls.is_empty() && walls.iter().all(|w| w.len() == 1) {
@@ -3871,8 +3653,7 @@ impl Builder<'_> {
     /// neighbours, and 1,482 one ring), and the side face of a loft through more than two sections mostly by its first
     /// two sections alone (127 of the 155 such queries in the 40 most frequent patterns). Library part 00478865 rounds
     /// the end face of a loft through three rectangles by the end and both long sides of the first two; its reference
-    /// has that round and no other of that radius. Rejected: every face whose entities lie among those named, which
-    /// names the neighbours too, and none at all where the third section goes unnamed.
+    /// has that round and no other of that radius.
     ///
     /// # Errors
     /// [`TranslationError::Query`] for a loft that was not translated; [`TranslationError::Unsupported`] for another
@@ -3908,11 +3689,6 @@ impl Builder<'_> {
     /// The names of the bodies a body query names: the `SWEPT_BODY` of an extrude or a revolve from entities, every
     /// body of the state with a face that feature created from one of the entities (a face `Side` from it, or a cap
     /// whose regions it bounds).
-    ///
-    /// Decision: every body with such a face, not the one with the most of the entities. CADFS resolves
-    /// a query to all that derives from what it named, so the pieces of a body a later feature split are all named; the
-    /// bodies one extrude made of regions apart have no entity in common. A body an `Add` joined to an older body is
-    /// that older body, which carries the faces of the tool.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a query of another operation or kind; [`TranslationError::Query`] if no
@@ -3963,11 +3739,6 @@ impl Builder<'_> {
 
     /// The cap of the loft of `naming` that a `CAP_FACE` query names: `Start` where its original set names the sketch
     /// of the first section (its imprint face or its entities), `End` where it names that of the last one.
-    ///
-    /// Decision: the section, not `isStart`, tells the cap. CADFS writes `isStart : true` for the caps
-    /// of a loft at either end (3,198 of 3,210 queries of loft caps in a third of the library); library part 00637868
-    /// sketches on the cap of the last section with `isStart : true` and lofts from there, which on the cap of the
-    /// first section has no length. The original set names the face of the section the cap was made from.
     ///
     /// # Errors
     /// [`TranslationError::Query`] for malformed data, or an original set that names the sketch of neither end or of
@@ -4438,13 +4209,6 @@ enum EdgeCriterion {
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
     /// Both faces are faces `Side` (or merged from such faces) of one of `creators`, each from entities of `walls`, and
     /// both together from one entity of every wall ([`Builder::walls_of`]).
-    ///
-    /// Decision: both of `creators`. A face of an older feature from the same entity is another face: the wall of the
-    /// tool that lay against it is gone, and with it the edge the query names, which the boolean replaced by an edge
-    /// between that face and the wall beside it. Library part 00490262 adds a plate to the end face of a revolved
-    /// body, both from the same line of the sketch, and its reference does not round the edge where the plate meets
-    /// that end face. Measured on the library: that part and 00582579 change, no other. Rejected: the first of
-    /// `creators` alone, which named that edge.
     Sides { creators: Vec<Name>, walls: Vec<Vec<Name>> },
     /// One face meets `wall`, the other is no face of the creators of `wall`: where a wall of a tool ends on an older
     /// face that took the place of its cap ([`Builder::names_on_the_older_body`]).
@@ -4589,11 +4353,6 @@ impl FaceCriterion {
     /// How many of the entities name the face named `name`: of its stem, or for a merged face of its parts together,
     /// those parts counting that one of the creators created in one of the roles; 0 otherwise.
     ///
-    /// Decision: the parts together. CADFS names the wall merged from collinear entities by all of them,
-    /// and its edge too. Library part 00651052 rounds the rim of a wall merged from a line of a rectangle and a longer
-    /// one lying on it by both lines, and its reference has that round. Rejected: the part with the most entities, by
-    /// which no part of such a wall meets the query.
-    ///
     /// By [`FaceRule::Among`] 1 for a face that meets the criterion and 0 otherwise.
     fn score(&self, name: &Name) -> usize {
         if self.rule == FaceRule::Among {
@@ -4679,19 +4438,6 @@ impl OpenSketch {
     /// within [`JOIN_DISTANCE`] of it where none lies within the linear resolution, otherwise as
     /// [`OpenSketch::point`].
     ///
-    /// Decision (every point by its coordinates): CADFS closes the gaps a program leaves between the
-    /// ends of entities, where the kernel's sketch joins ends only within the linear resolution, 10⁻⁵ mm, which is CADFS's
-    /// `TOLERANCE.zeroLength` (10⁻⁸ m in its standard library). Library parts 00614441 (imported
-    /// lines and arcs up to 1.04·10⁻⁵ mm apart) and 00693281 (up to 1.91·10⁻⁵ mm, the largest edge tolerance of its
-    /// reference) built with their outlines closed, by tolerant edges, and built open here; part 00896431 built with a
-    /// gap of 1.4·10⁻⁴ mm open. The minimum size of an edge lies between: joining the ends within it builds the first
-    /// two right, and 4 parts more, with none changed that built right; within the largest local tolerance, 00896431
-    /// closed wrong. Only ends beyond the linear resolution are joined: within it the kernel's sketch joins them into
-    /// one node itself, and one point for both moved an arc tangent to a circle of its radius by 2·10⁻⁶ mm into a touch
-    /// of second order the regions refuse (library part 00880762). Rejected: making a gap within the largest tolerance
-    /// unsupported, which also left 13 parts unbuilt that built right (their gaps close nothing or are closed either
-    /// way).
-    ///
     /// # Cost
     /// O(ends of the sketch so far): sketches of the library have at most a few thousand.
     fn end(&mut self, p: (f64, f64)) -> SketchRef {
@@ -4726,13 +4472,6 @@ impl OpenSketch {
 
     /// The line from `start` to `end`. Empty for a line whose ends are one point ([`OpenSketch::end`]), which bounds
     /// nothing and is no entity of the kernel: the entities meeting there share the point.
-    ///
-    /// Decision: CADFS's programs keep lines between points closer than the linear resolution, the
-    /// remains of trims and of fillets of radius 0, which the kernel's sketch rejects as degenerate
-    /// (`Sketch.Degenerate`, the second most frequent failure of the library). CADFS built those parts,
-    /// so the line bounds nothing there. Rejected: keeping the line, which the kernel rightly refuses; and joining
-    /// points of the program by distance in general, which would change sketches whose points lie apart on purpose (see
-    /// [`OpenSketch::end`] for ends).
     fn line(&mut self, start: (f64, f64), end: (f64, f64)) -> Option<EntityGeometry<SketchRef>> {
         if Vec2::new(start.0, start.1).coincides(Vec2::new(end.0, end.1), LINEAR_RESOLUTION) {
             self.merge(start, end);
@@ -4808,17 +4547,6 @@ impl PlaneTurn {
 /// equally near to two base planes, within the angular resolution, Front goes before Right and Right before Top. The
 /// origin is the projection of the world origin, as the kernel's. On a plane parallel to a base plane the frames agree,
 /// and on one parallel to Z as well.
-///
-/// Decision, measured on the library: of the 2768 sketches on tilted planes among 40,000 parts, the rule gives the
-/// stored x axis of 2689 and the kernel's rule (the horizontal direction Z × n) of 1974; the others lie at the same
-/// angle to two base planes, where CADFS follows the last bits of its normal, which the program does not
-/// carry and the kernel's normal does not reproduce. For exactly equal components CADFS takes the base
-/// planes in the order of the rule, as the kernel's rule does. On 300 parts with sketches at such angles the order
-/// builds the 19 parts right that the kernel's rule builds right, the strict comparison of the kernel's components 11;
-/// on 300 parts with other tilted sketches the rule builds 17 right and none wrong, the kernel's rule 14 right and 3
-/// wrong. Rejected: the kernel's rule for CADFS's, which built 6 parts of the library wrong; refusing
-/// the ties as unsupported, which left those 19 parts unbuilt; and changing the kernel's rule, whose frame depends only
-/// on the plane as CADFS's does and serves the kernel's own sketches.
 fn reference_turn(frame: &Frame) -> PlaneTurn {
     let normal = frame.z();
     let plane = BasePlane::nearest(normal);
@@ -4857,16 +4585,6 @@ struct ArcPoints {
 /// in the counterclockwise order, and its middle (the kernel's arc has its middle point halfway along it; the program's
 /// third point lies anywhere on it). Empty for three points on a line: the middle one within the linear resolution of
 /// the chord.
-///
-/// Decision: CADFS runs every arc of a sketch counterclockwise, whichever way the program draws it, as
-/// the kernel runs its circles: the sense of an imprint edge of an arc and the ends of its pieces refer to that
-/// direction. The translation swaps the ends of an arc drawn clockwise, so that the kernel's arc runs as CADFS's
-/// . Measured on the library: of the 8 parts whose difference the classification traced to the sense of a
-/// clockwise arc, 7 build right, and none of 500 parts changes otherwise. Where the source metadata says an arc runs
-/// clockwise (a mirrored entity), its queries are mapped to this direction like those of a circle
-/// ([`Builder::source_reversed`]): 23 parts more of the audit against original models build right. The direction a
-/// program draws an arc in alone tells neither. Rejected: keeping the program's direction and turning the sense of the
-/// queries of clockwise arcs, which would have to follow the arc into every query that tells a piece or a side of it.
 fn arc(start: (f64, f64), through: (f64, f64), end: (f64, f64)) -> Option<ArcPoints> {
     let (a, b, c) = (
         Vec2::new(start.0, start.1),
@@ -5356,12 +5074,6 @@ fn one_of_each(choices: &[Vec<Name>]) -> Vec<Vec<Name>> {
 
 /// The entity `entity` itself and, for a projection of an edge into a sketch, the entities from which that edge's faces
 /// were swept, down to the entities no projection made.
-///
-/// Decision: a sketch on a face takes the boundary of that face as a projection, and a region it bounds sweeps a wall
-/// from that projection. CADFS names that wall and its edges by the entity of the older sketch that made
-/// the edge, as its boundary has no entity of its own. Library part 00466419 rounds the rim of a ring extruded from the
-/// cap of a ring by the circle of the first sketch, and its reference has that round. Rejected: resolving such a query
-/// to nothing, which leaves the round out without a word.
 ///
 /// # Cost
 /// Linear in the size of the name of `entity`.

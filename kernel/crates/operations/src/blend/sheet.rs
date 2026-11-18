@@ -1,11 +1,6 @@
 //! The sheet of the blend: what phase B builds and phase C sews into the body, the pieces of the blend surfaces and
 //! corner faces with their loops, the curves of their rims and the corners where the curves end, before anything is
 //! in the body; with the helpers on it that both phases use.
-//!
-//! Decision: the types of the sheet have a module of their own, apart from the phase that builds it (`trace`) and the
-//! one that sews it (`stitch`): both read and write them, and neither owns the concept. The module keeps the name of
-//! the concept of the documentation. Rejected: the types in `trace`, which would make the sewing depend on the
-//! internals of the tracing.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
@@ -114,10 +109,6 @@ pub(super) struct SheetCurve {
 /// Invariant: the curves in the parameter planes of `extended` are in the order of the lanes of the edge, which is
 /// also that of the lanes of every piece of it ([`World::split_edge`] gives each piece its lanes in that order).
 /// Established by [`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`].
-///
-/// Decision: the lanes by their order on the edge. Rejected: by the faces of the lanes, which the sewing splits, so
-/// that a piece of the edge lies in other faces than the edge did; by the surfaces of the faces, which are one surface
-/// on both sides of an edge where a surface meets itself (the side face of a twisted sweep).
 ///
 /// # Cost
 /// The six curves of the extension, shared.

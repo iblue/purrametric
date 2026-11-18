@@ -2,12 +2,6 @@
 //! operators or comparing methods, but with the functions of `pm-numerics` for the kind of quantity, and those are
 //! called as their contracts require (an exact comparison with its reason, a comparison with a tolerance with a named
 //! one).
-//!
-//! Decision: a lint on the typed HIR of the compiler (Dylint), so that a comparison is found by the types of its
-//! operands. Rejected: Clippy alone, which has lints for `==` on floats (`float_cmp`) but none for `<`, `min`, `max`,
-//! `clamp` or `signum`, and none that knows the functions of the kernel; a search of the text, which does not know
-//! whether `a < b` compares integers or floats; a newtype for measured quantities with three-valued comparisons, which
-//! would have to carry the whole arithmetic of `f64` through every layer.
 
 #![feature(rustc_private)]
 #![warn(unused_extern_crates)]
@@ -292,11 +286,6 @@ fn is_float(cx: &LateContext<'_>, expr: &Expr<'_>) -> bool {
 /// True if `ty` is a value of floating-point numbers: an `f64` or an `f32`, a value type of `pm-numerics` (`Vec3`,
 /// `Range`, ...) with them, or a tuple, array, slice or container of the standard library (`Option`, `Vec`) of such, behind
 /// any number of references.
-///
-/// Decision: the types of the higher crates stay out, whatever they hold. Their `==` asks for the identity of a definition
-/// (`Name`, `Surface`, `Curve`) or a variant (`Containment::Inside`), never for a measured quantity, and most of them are
-/// no comparison of numbers at all. Rejected: every type with a float in a field, which reported such comparisons 139 of
-/// 178 times.
 fn holds_float<'tcx>(cx: &LateContext<'tcx>, ty: Ty<'tcx>) -> bool {
     let ty = ty.peel_refs();
     if ty.is_floating_point() {

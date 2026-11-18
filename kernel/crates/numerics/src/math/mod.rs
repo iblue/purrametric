@@ -23,14 +23,6 @@
 //! function are then one; the derivatives of a cylinder, which evaluated the sine of one angle three times, evaluate it
 //! once. Which calls meet in one function is the compiler's decision of inlining, not a guarantee of the source.
 //!
-//! Decision: implemented here, not taken from a library. A portable library that rounds the same everywhere signals
-//! the exceptions of IEEE 754 (underflow, inexact) the way C asks for, by volatile reads that make every call an effect
-//! the compiler keeps, and indexes tables with bounds checks that may panic; so two sines of one angle were always two
-//! calls. The kernel reads no exception flags. Rejected: the intrinsics of the compiler, which it knows to be pure, but
-//! which call the math library of the platform and round differently on each; a cache of the last arguments, global
-//! state the compiler cannot see through; Taylor polynomials as they are, whose terms beyond those of an economized
-//! polynomial made the kernels of small angles half as fast again.
-//!
 //! The methods of `f64` for these functions, and for every other transcendental function of `f64` (e.g. `sinh`,
 //! `exp_m1`), are forbidden in the kernel by a lint; use these instead, and add a function that is missing here.
 
@@ -125,10 +117,6 @@ fn round_to_integer(x: f64) -> (f64, i32) {
 /// The polynomial Σ cᵢ zⁱ by Estrin's scheme: pairs cᵢ + cᵢ₊₁ z, then pairs of those in z², and so on, so that the
 /// chain of dependent operations has the depth log₂ N instead of the N steps of Horner's scheme; the operations of one
 /// level are independent and run in parallel.
-///
-/// Decision: Estrin, against Horner's scheme, whose rounding is a little smaller but whose latency in a polynomial of
-/// degree 7 was most of the arctangent. The terms decrease so fast that the order of the additions changes the result by
-/// a fraction of a unit in the last place.
 #[inline(always)]
 fn polynomial<const N: usize>(z: f64, coefficients: &[f64; N]) -> f64 {
     let mut v = *coefficients;

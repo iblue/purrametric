@@ -132,9 +132,7 @@ function text(table: NameTable, id: NameId, words: NameVocabulary, depth: number
  * be told apart, `nameText` does it.
  *
  * The faces of an extrusion keep the kernel's roles (start and end face) rather than top and bottom, which would be
- * wrong for an extrusion downwards or a cut. Rejected: numbering objects of the same label in a list (`Edge of
- * Extrude 1 (2)`), since the number would not belong to the object and change with the list; the hover in the view
- * tells them apart.
+ * wrong for an extrusion downwards or a cut.
  *
  * # Preconditions
  * None; names missing from the table are shown with `vocabulary.unknown`.

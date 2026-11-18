@@ -45,14 +45,6 @@ pub enum EndCondition {
     /// through the axis of a cylinder ends where it leaves the cylinder. A plane parallel to the sketch ends the side at
     /// its distance, as a vertex does; a tilted plane or a curved surface ends it in a cap on the surface. A plane must
     /// lie ahead of the whole profile on the side.
-    ///
-    /// Deviation: [`PlaneChoice`] holds the choice although the face need not be planar here. It is the choice of a
-    /// base plane, a face or a construction plane; only where a plane is needed (a sketch, the base of a construction
-    /// plane, [`PlaneChoice::chosen`]) must the face be planar. Rejected: a type of its own with the same variants,
-    /// which would resolve the same choice twice.
-    ///
-    /// Rejected: the body of the face as the end, as up to that body, which ends at whichever face of the body comes
-    /// first, not at the chosen one.
     UpToFace(PlaneChoice),
     /// At the faces of the solids of the part the profile meets next: along each line from the profile in the
     /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
@@ -61,9 +53,6 @@ pub enum EndCondition {
     /// CADFS counts the next body of the whole part. Where part of the profile meets no face, a new
     /// body or a union has no end there and fails; a cut or an intersection goes on where the profile meets one,
     /// since beside the part there is no material to change.
-    ///
-    /// Decision for sheets: only solids end a side. A sheet has no inside, so the boolean that cuts the tool needs it
-    /// to divide the tool, which a sheet beside the profile does not ([`pm_operations::BooleanError::NotDividing`]).
     UpToNext,
     /// At the faces of one solid the profile meets next, as [`EndCondition::UpToNext`] with only this body, resolved
     /// with [`Need::Many`] (the pieces of a body split later count together).
@@ -72,25 +61,6 @@ pub enum EndCondition {
     /// of the box of every body of the state before the feature and the regions of the feature, plus
     /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the
     /// part.
-    ///
-    /// Decision for the length: only a union or a new body keeps the piece of the tool beyond the part, and there the
-    /// length is the shape, so it is the one the references of the library hold. Measured on the parts of the data set
-    /// that add or create through all: of 13 that build, 11 now have the figures of their references and none had them
-    /// before. The tool ends at this distance within the accuracy of the export (library part 00004241: 320.8631 mm
-    /// against a diagonal of 320.8531 mm), whichever bodies the feature changes, e.g. library part 00034275, whose
-    /// diagonal holds a body the feature leaves alone, and 00864427, whose profile sticks out of the part and widens
-    /// the box. Rejected: the far side of the box of the scope plus a hundredth of its diagonal, which built all of
-    /// them with a shorter tool. The diagonal contains the distance from the sketch to the far side
-    /// of every body, since the box holds both, so the end lies beyond the part as a cut or an intersection needs.
-    ///
-    /// Decision for the end: a length from the box, not an extrusion to the edge of the model space trimmed at the
-    /// part afterwards. The box is cheap and conservative (it encloses every body).
-    ///
-    /// Decision for a side that finds nothing to go through (the bodies lie behind the sketch or in its plane): alone
-    /// the extrusion has no length and fails, beside another side the side ends at the sketch. So two sides through
-    /// all cut through the part on whichever side of the sketch it lies, as the user means by it. Rejected: failing
-    /// for that side as for a vertex on the wrong side, which would make a cut through all in both directions depend
-    /// on where the sketch lies.
     ///
     /// Through all on both sides stands for a symmetric extrusion through all as well: the end of a side through all
     /// is no dimension of the design, so making the shorter side as long as the longer one would change no cut or
@@ -1039,13 +1009,6 @@ impl Side {
 /// over [`Side::range`]), cut where it ends ([`side_pieces`]); the pieces of both sides united into one tool, or
 /// several where they lie apart. A side that finds nothing to go through has no prism.
 ///
-/// Decision for a side up to a surface beside a side at a length (or none): one prism from the far end of the other
-/// side, cut by the sheet alone, which lies ahead of the sketch and so cuts only its own side. A tool of its own from
-/// the sketch would end where the surface touches the plane of the sketch, pinched to nothing along that line, and
-/// the sheet would touch its start there, which no boolean divides; library part 00135222 extrudes a pipe from a plane
-/// tangent to a tube up to the tube and 200 mm away from it. Bodies may lie on both sides of the sketch, so a side up
-/// to them stays a tool of its own.
-///
 /// # Errors
 /// Those of [`side_pieces`] and of the union.
 ///
@@ -1214,19 +1177,6 @@ fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
 /// first, so that the pieces carry that name where they end. A remaining piece with a face in the plane of the far cap
 /// ([`Cut::far`]) met no face along part of the profile: the side fails, or the piece is left out as `unreached` says,
 /// if other pieces meet faces. `bodies` stay as they are.
-///
-/// Decision for a cut up to next whose profile reaches beyond the part ([`Unreached::LeftOut`]): the piece beside the
-/// part lies outside every solid and removes nothing, so the cut goes on where the profile meets the material, as
-/// CADFS cuts it. Measured on the library: 7 of the cuts up to next that first built, e.g. 00143717,
-/// whose profile on the end of a turned part reaches beyond its rim, failed while every face of their pieces in the
-/// material was right. A union or a new body would grow without end there and fails.
-///
-/// Decision: pieces of the cut tool chosen by where they start, not the lines from the profile followed to their
-/// first hit. The pieces come from the boolean, which handles faces lying on each other (a sketch on a face of a body)
-/// and every surface it cuts, and the choice is exact. Rejected: building the cap from the parts of the faces seen
-/// from the profile, which would need a hidden-surface computation of its own. The two differ only where a piece
-/// reaches around a body back into the room behind another one, which a profile that every body bounds does not
-/// have.
 ///
 /// # Errors
 /// [`ParameterError::EndNotReached`] with the regions of the profile; the errors of the booleans.

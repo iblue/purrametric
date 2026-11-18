@@ -9,11 +9,6 @@
 //!
 //! The same pool serves `audit`: the worker is told what to do with a part ([`Job`]), and everything around a part
 //! (its queue, its timeouts, a new worker after a timeout or a crash) is the same for both ([`PartResult`]).
-//!
-//! Deviation from the documentation, which gives every part a process of its own: a worker serves many parts,
-//! because opening the archives costs more than most parts. It keeps what the rule is for: one part cannot take
-//! others down, and a hanging feature is stopped. Rejected: a budget per part of its number of operations times the
-//! timeout, which let a part that hangs in its first feature run for minutes.
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;

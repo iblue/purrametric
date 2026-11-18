@@ -15,16 +15,6 @@
 //! participants were joined that has more than one fan of faces around it gets a vertex per fan
 //! ([`separate_fans`]), so that regrouping the shells parts the pieces.
 //!
-//! Decision: pairs that would get more than two lanes stay apart, and two solids that touch are two bodies; but
-//! left as they are, such pairs keep the pieces of a subtraction together through the edges of each participant.
-//! Pairing by the material is what makes them two bodies. Rejected: one body with two shells, where the first shell of
-//! a body is its outer one and every further one a cavity; deciding by the operation alone, which does not know
-//! whether the participant's own pairing bounds material (a union of two touching solids) or empty space (a
-//! subtraction leaving two pieces); and exchanging lanes between the two edges of the pair, which would need curves in
-//! the parameter plane of the faces of the first participant on the curve of the edge of the second, which the table
-//! does not compute: detached onto a copy of its own edge ([`World::detach_lane`]), every lane of the first
-//! participant stays on its curve, and the lanes of the second get the curves that joining gives them anyway.
-//!
 //! Last, the operation removes every slit among the cut edges ([`remove_slits`]): a cut edge with the same face on
 //! both sides, because its chain ends inside the face (the end of a cylinder that touches a column of equal radius
 //! along a line from its rim to its middle) or bridges two loops of the face, while the faces of the other
@@ -72,11 +62,7 @@ pub(crate) struct Joined {
 ///
 /// A lane that moves to the kept edge with a new curve in the parameter plane gets the representation its pair was
 /// computed in, which on a periodic surface may lie a period away from where its neighbours in the loop continue; the
-/// loops of the faces of such lanes are aligned again after all joins ([`align_loops`]). Decision (the moved lanes
-/// kept the curves of the pair as they were, and a loop on a cylinder whose rim follows arcs of the other participant
-/// on the same circle jumped by 2π between every two lanes): aligning the whole loop is the rule the imprinting and the
-/// merging of faces already follow. Rejected: moving each new curve next to the curve of the lane it replaces, a
-/// second way of aligning curves beside the one of the loops.
+/// loops of the faces of such lanes are aligned again after all joins ([`align_loops`]).
 ///
 /// # Preconditions
 /// `stamped` comes from stamping the world as it was before the operation removed the faces it drops; nothing else
@@ -263,10 +249,7 @@ fn relative(pair: &EdgePair, lane: LaneRef<'_>) -> Direction {
 /// as every pair of more than two lanes, and the operation decides whether its sides may end in one body.
 ///
 /// Where the own faces of p and q alone are tangent (a cusp of an edge of the same participant) their curvatures across
-/// the edge tell the wedge between them ([`wedge_of_a_cusp`]). Decision: a tool made of two regions that meet in a
-/// tangent point of a circle (library part 00418760: a column between two plates, each touching it along a line after
-/// the corners around it are cut away) has such edges on both sides of its pair, and the bodies it leaves apart hung
-/// together through the two lanes of each cusp. Rejected: leaving the pair apart, which fails with the bodies whole.
+/// the edge tell the wedge between them ([`wedge_of_a_cusp`]).
 ///
 /// # Cost
 /// A projection onto the curve of the second edge and three normals; two second derivatives at a cusp.
@@ -373,11 +356,6 @@ pub(crate) fn remove_slits(world: &mut World, stamped: &Stamped) {
 /// Only edges with a local tolerance are measured along: it was set to a measured value and has no margin against a
 /// rounding, while an edge at the floor of the tolerances has it. The vertices of curves that are not analytic are
 /// measured at the ends of the curves there.
-///
-/// Decision: measuring here, the same measure as the full check, so a result the check would refuse by a rounding or by
-/// the end of a curve carries its real tolerance. Rejected: a margin on each tolerance of a group or a section, which
-/// widens every tolerance and still does not bound the ends of the curves; measuring every edge, which costs a
-/// boolean a third more evaluations of surfaces.
 ///
 /// # Errors
 /// [`ArrangementError::ToleranceExceeded`] where a deviation lies above [`pm_numerics::MAX_LOCAL_TOL`].

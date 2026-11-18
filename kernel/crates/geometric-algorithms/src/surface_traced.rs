@@ -117,145 +117,7 @@
 //!   of a suspicious leaf, or a start where the surfaces do not cut across, and across the zone the distance stays
 //!   within the tolerance, where its gradient is too flat to pin the critical point down: a torus touching a plane gave
 //!   12 points `Touching` for one touch, up to 4·10⁻⁴ apart and each farther than the tolerance from the others. In the
-//!   zone no second touch can be told from the first, the surfaces lying within the tolerance between them. Rejected:
-//!   the ball of radius w₂ of the classification (in which a closed branch is a cut shallower than the tolerance),
-//!   which leaves the candidates along the flatter direction: a torus about z touching the plane x = 6 at its outer
-//!   equator gave candidates 0.006 from the touch along the equator, beyond w₂ = 0.0045 but within w₁ = 0.011; and
-//!   merging the points `Touching` after the classification, a second place for the same decision.
-//! - A point of the hints `touching` in the zone of a crossing or of an isolated touch is its point, nearest first,
-//!   whatever the candidates say: the caller knows from its construction that the surfaces touch there, and the zone
-//!   is where the tolerance cannot tell one point of it from another. The branches that end in the crossing end at the
-//!   hint exactly, with their zones of touch fixed there ([`TouchZone::end`]), and the point of the result is the hint.
-//!   Rejected: the candidate where the normals are nearest to parallel, whose place is determined only to the zone
-//!   (see above); farther than the tolerance from the hint it is a point of its own beside it, which the caller has
-//!   to join to the hint a second time.
-//! - Whether a start lies on a known branch is asked of its seed too: beside a crossing the band in which the surfaces
-//!   lie within the tolerance is wide, and a start there can lie farther than the tolerance from its branch.
-//! - The rims of the leaves are intersected locally, each with the piece of the other node of its leaf, as Li et al.
-//!   (2026) do: where both nodes have a patch (an approximation of the surface over the piece with certified bounds
-//!   of its deviation, [`Surface::approximate`]), the boundary curve of the patch of one node with the patch of the
-//!   other by Bézier clipping with the reach of both deviations and the tolerance, and the places found pulled onto
-//!   the exact surfaces by the corrector with the condition of the rim ([`Search::patch_rim_starts`]); where a node
-//!   has none, the parameter line with the exact other surface over the piece of its node, merged per line and node of
-//!   the other surface where they meet ([`Search::leaf_starts`]). Before, every line was intersected once over the
-//!   whole range of its surface against the whole other surface, the probes of the general way far from every leaf;
-//!   then every rim with the exact other surface, projecting onto it.
-//! - A rim whose intersection with the other surface has a section that the intersection of a curve and a surface
-//!   cannot represent (it fails as `Unsupported` at its middle, e.g. through the zone of a crossing) contributes that
-//!   middle as a start point, as for every section.
-//! - **The implicit way.** Where a side enters by its signed distance d (step 2), the search for start points deviates
-//!   from steps 1 and 2 of the documentation of the start points, the subdivision of both surfaces into pairs and the
-//!   intersection of the rims of the leaves with the other surface: only the other side P is subdivided, and the start
-//!   points are the zeros of f = d ∘ S_P in its parameter plane, the reduction to one parameter plane of Krishnan and
-//!   Manocha (1997) for a pair with an implicit side. P is a tree enclosed by its patches, cut from the patch of the
-//!   parent and refreshed where the deviation leaves a test undecided ([`crate::patch_tree::Tree::patched`], exactly
-//!   where P has conic parameter lines). A node of P falls away where its box lies farther than the tolerance from the
-//!   implicit surface over its range, by the distance at the centre of the box (d is 1-Lipschitz in space), by the
-//!   first order of d along its gradients over the box, or by the range of a convex d over the hull of its patch; it is
-//!   a leaf where its normal cone is separated from the cone of the gradients of d over its box
-//!   ([`pm_geometry::Implicit::gradient_cone`]), or where f is monotone along u or v over it: ∇f vanishes only where
-//!   the normal of P is parallel to the gradient of d, so f has no critical point over a leaf, the guarantee of
-//!   Sederberg and Meyers with that cone for the other side. The rims of the leaves are searched along f instead of
-//!   intersecting them with the other surface: by the closed form where the line (a line, a circle or an ellipse) has
-//!   one against the implicit surface and crosses it, the special case; otherwise on the boundary of the patch of the
-//!   leaf, whose zones within its deviation are resolved on the exact line, or by the Lipschitz constant of the exact
-//!   line ([`pm_numerics::Lipschitz::isolate`]) where a leaf has no patch. A line that may lie on the implicit surface
-//!   is intersected as in the general way, the bounds of the range of the implicit side near a leaf on its patch.
-//!   Strips, balls, suspicious leaves, tracing and singular points are those of the general way, which stays for pairs
-//!   without an implicit side and is the general case the implicit way is tested against. Cost: about log₂(size / leaf)
-//!   levels of nodes in one parameter plane instead of 2 · log₂ levels of pairs in two, per node a cut patch and a
-//!   projection onto the implicit side in closed form, an approximation of P where a node needs its own, and per rim a
-//!   search on the polynomials and a Newton solve per zero. See the module [`implicit`].
-//! - **The way along the cross sections.** Where one side is a blend surface and the other enters by a signed distance
-//!   (an implicit surface, a spindle torus by the distance from its middle circle, or a blend surface of constant
-//!   radius by the distance from the curve of its centres where its tube is proven not to overlap itself within the
-//!   space of the region; of two blend surfaces the one with fewer spans is searched, and none where both have one
-//!   radius and share a ball, where their surfaces touch), the blend is searched as a
-//!   channel surface instead: a cell of its parameter plane over which ∂f/∂v keeps its sign is a sweep, over which
-//!   every branch runs on along u to a rim of the range, so only the rims of the range are searched there; where the
-//!   circles run along the other surface the cells take the tests of the implicit way, and below the minimum size
-//!   their rims are searched too. The special case of the implicit way, tested against the general way; where it
-//!   declines (more cells than [`SUBDIVISION_MAX_PAIRS`]) or a search of its rims fails, the pair takes the implicit or
-//!   the general way as without it. Cost: on a branch that crosses the band of a blend at an angle, cells millimetres
-//!   wide and a closed form or an isolation per circle at the ends of the range, where the implicit way halves the
-//!   pieces until their normal cones separate and searches every rim. See the module [`sections`].
-//! - **The way of the tubes.** Where both sides are tubes of one radius about middle curves in one plane (two tori
-//!   about parallel axes in one middle plane, a torus and a cylinder whose axis lies in that plane: the rounds of two
-//!   edges of a planar profile), every common point lies over one of two conics, and the start points on the rims of
-//!   the ranges and the points where the tubes touch, over the crossings of the middle curves, have a closed form. No
-//!   subdivision: the normals stay nearly parallel along the mitre of a shallow kink, where the implicit way needs a
-//!   number of pieces in proportion to the inverse of the kink. The special case of the implicit way, tested against
-//!   the general way. See the module [`tubes`].
-//! - A branch that leaves the ranges both ways within the minimum size of its seed falls away (step 4), not only one
-//!   that takes no step: a seed beside a bound where the surfaces meet at a small angle (a cone and a torus touching at
-//!   the rims of both faces) gave a branch 3·10⁻⁵ long between two points of the bound, which no edge can follow.
-//! - Of two start points within the tolerance the point of the hints is kept: it is the exact event where a rim of a
-//!   face crosses the other surface, and a start beside it, at a corner of both ranges where the surfaces nearly
-//!   touch, left the corrector no exit at the bound.
-//! - **Touches by the crest of the gap.** On the implicit way and the way along the cross sections, a piece of the
-//!   subdivided side that is nearly flat (its normals turn by at most [`TANGENCY_CANDIDATE_ANGLE`]) and that no test
-//!   decides asks for a crest of the gap through itself ([`Search::seek_crest`], the module [`crate::surface_crest`]):
-//!   the curve on which the distance from the other surface is extremal across, followed over the range of the side,
-//!   across a seam where the range is a whole period. On the general way a pair of nearly flat pieces whose normal
-//!   cones overlap asks the same: the crest lies in the parameter plane of one surface ([`Search::crest_side`]), and
-//!   the gap is measured at the feet on the other, the first sought from the piece of that surface in the pair. The band of the least gap along it, in one dimension, decides
-//!   the ribbon about it by enclosures: a stretch within the tolerance is a branch `Tangential` along the crest, a
-//!   minimum within it a point `Touching`, a maximum within it a candidate of a crossing, resolved as in step 5, and
-//!   where the least gap lies below the band the surfaces cross on both sides of the crest, from where two starts
-//!   are traced as any. Where such a stretch borders a touch along the crest, its branches end in the point of the
-//!   crest at the border, joined there with the touch: the branch from a start beside the crest by the zone preset
-//!   for it ([`Search::zones_beside_crest`]), a branch from any other start that runs into the touch by being
-//!   traced again with that end ([`Search::zones_at_touches`]). The part of the ribbon that the certificates cover,
-//!   and the strips beside it over which the
-//!   gap is proven above the band or rising, hold nothing else: the subdivision drops the pieces in it, and the
-//!   starts, candidates and touches along rims found in it are the same touch seen again. A pair of the general way
-//!   is dropped where its piece of the other surface lies under that part, about the feet of the crest
-//!   ([`Search::in_crest_of_pair`]): the gap at the feet says nothing of another part of that surface that may come
-//!   near the ribbon too.
-//!   A stretch between two borders of the band that holds a point of the hints `touching` is that point. Without the
-//!   crest the subdivision halved along a touch that no hint gave down to the zone of the touch, √(2 · tol / λ) for
-//!   a curvature λ of the gap, and ended at [`SUBDIVISION_MAX_PAIRS`] with an undecided region or failed as
-//!   `Tangential`: a round against its cylinder moved by 0.9 tolerances, 28,000 pieces and 300 ms; now 46 and
-//!   18 ms. A round against a loft, a sweep or an extrusion it lies on, moved by up to three tolerances, was
-//!   undecided after the limit of the pairs; it is decided in 60 to 150 ms, of which the crest takes 10 to 30 and the
-//!   pairs beside it the rest. Not yet for a crest that runs along a rim of a range, or whose feet run along a rim of
-//!   the other surface.
-//! - **Touches along a rim both ranges share.** Where two pieces that both lie against a rim of their range are
-//!   nearly flat and no crest runs through them (the feet of the points of one lie beyond the range of the other),
-//!   the general way looks for the touches along the rims at once ([`Search::search_known_touches`], which otherwise
-//!   waits for a candidate at the bottom): the edge two faces share, the cross circle at a joint of two rounds. A
-//!   touch that runs along a rim of both ranges ([`Search::common_rim`]) explains the pairs of pieces on both sides
-//!   of it that face each other: the ranges lie on opposite sides of the rim, proven over the pair by the first
-//!   derivatives of both pieces ([`Search::beside_common_rim`]), so the surfaces come within the tolerance only
-//!   along the rim itself. Without it the pairs were halved along the rim down to the zone of the touch: two rounds
-//!   at their joint, one moved by 0.3 tolerances, ended at [`SUBDIVISION_MAX_PAIRS`] with an undecided region; now
-//!   2,100 pairs and 90 ms. Decision: the distance from the other surface continued beyond its rim is no measure
-//!   here; it is concave across along half of such a circle and crosses zero beyond the rim, where no surface is.
-//! - **Singularities are declared, not searched.** Every surface names the parameter lines along which it is not
-//!   regular or not smooth ([`SurfaceEval::singularities`]); the search takes them from there and from nowhere else:
-//!   - A line of a jump (a joint across which a derivative up to the third may jump: a knot of a NURBS, a join of the
-//!     pieces of a fit, a node of a loft, a joint of a guide or a spine) is where a node is split
-//!     ([`crate::patch_tree::Tree::children`]), so that it becomes a rim of nodes instead of being divided towards.
-//!   - At a pole (a parameter line that contracts to a point P: the pole of a sphere, the apex of a cone, a side of a
-//!     NURBS patch that is one point) |S_u × S_v| vanishes, and no cone from S_u and S_v separates. The cone of the
-//!     normals of a node at the pole comes from the second order instead: with S_u = (v − v₀) · G there, the normal
-//!     has the direction of ±G × S_v ([`pm_geometry::Surface::approximate`]; exact for a NURBS piece, whose normal
-//!     has the factor divided out), so the node is tested like any other, at an apex as at a smooth pole. The rim of a
-//!     leaf on the pole is the point P and gives no start point: a branch through P crosses another rim of the leaf
-//!     (separated cones leave no loop through P in it), and its march ends in P, stepping onto the pole where it lies
-//!     on the other surface ([`pm_geometry::IntersectionCurve`]), with the curve in the parameter plane at the limit of
-//!     the parameter along the pole ([`pm_geometry::GuideNode`]). A start at a pole is not traced, the tangent of a
-//!     branch there not being determined by the parameters. A branch through a smooth pole is two branches that end in
-//!     P: its curve on the surface of the pole jumps along the pole there, half a turn on a sphere, which no curve in
-//!     the parameter plane can, and a face takes the jump as the move of its loop along the pole. A touch at P keeps
-//!     the cones of its nodes from separating and is decided as every singular point is (step 5).
-//!   - A seam is no rim: a range of a periodic surface is cut to one period only where it covers one, and a branch runs
-//!     on across the seam in the parameter plane.
-//!
-//!   Decision: no start at the point rim. Rejected: the zeros of h(u) = n_b · S_v(u, v₀) along the rim as start points
-//!   at P, each traced from P along S_v(u*, v₀): every such branch is the one that crosses another rim of the leaf, and
-//!   the corrector at P is singular. Rejected as well: the ball about a hint at a pole checked at samples, the state
-//!   before, which decided by samples where the declared pole decides by its definition.
+//!   zone no second touch can be told from the first, the surfaces lying within the tolerance between them.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -515,30 +377,9 @@ const MODEL_GROWTH: f64 = 2.0;
 /// pair whose pieces both lie in a strip: the normal cones of two pieces on a touch never separate, and halving them
 /// down to the minimum size along the whole curve would cost its length over the minimum size in pairs.
 ///
-/// Decision (the documentation leaves open how the subdivision passes a known touch): rejected are halving down to the
-/// band alone, which is rigorous but costs pairs in proportion to the length of the curve over the width of the band
-/// (beyond 16,384 pairs for a touch of 20 mm with a band of 0.05 mm), because beside the band the normals of both
-/// surfaces stay parallel at points apart by little more than the distance from the curve; and factoring the touch out
-/// of the distance, which needs a tracer of its own. The strip is checked at samples, as the general way of a curve
-/// against a surface finds its start values, not with the guarantee of the normal cones.
-///
 /// The radius is checked per sample of the curve: where the surfaces stop separating as their second order says
 /// (towards a point where a branch crosses the touch, λ₂ = 0) the strip narrows to nothing there, and the subdivision
 /// halves the pairs about that point as about a singular point.
-///
-/// Decision: the points of the curve at the samples are kept with them, not evaluated per box. A box is asked of
-/// every cell of the subdivision, and a known touch along a long fitted curve has thousands of samples (3,985 along
-/// the contact curve of a ring round 141 mm long, four per span of its fit): evaluating the curve at all of them for
-/// every box cost 229 ms of the 257 ms of the search for the start points of the cut of that round with the cylinder it
-/// stands on, 0.4 ms per box. Rejected: only the samples near the foot by their parameters, which misses a sample whose
-/// point lies near the foot while its parameter lies far from it (a curve that comes back near itself), and a sample
-/// within half the diagonal of the foot narrows the strip there.
-///
-/// Decision: a box whose centre lies outside the box of the curve grown by the largest radius (`reach`) is outside the
-/// strip without the projection of its centre onto the curve. Most boxes a subdivision asks lie far from a touch, and
-/// the projection onto a fitted contact curve took two fifths of the cells of the way along the cross sections of a
-/// boss with a rounded foot against its cylinder. The box of the curve holds it, so the test leaves out only boxes the
-/// strip does not hold.
 ///
 /// Invariant: `samples` holds at least two parameters of the curve, ascending, each with its radius ≥ 0; the range of
 /// the strip runs from the first to the last; `points` holds the point of the curve at each sample, in their order;
@@ -676,22 +517,6 @@ const BALL_MODEL_FRACTION: f64 = 0.5;
 /// 1 / k² (about 500 for blends whose edges meet at a kink of 25°, beyond [`SUBDIVISION_MAX_PAIRS`] over the levels
 /// down to the minimum size).
 ///
-/// Decision (the estimate of about 8 pairs per level about a singular point holds for a point of touch and a steep
-/// crossing, not for a shallow one): the caller that knows such a point gives it as a hint (the meeting of two contact
-/// curves on a common support, where two blends of the same convexity touch and their mitre begins), as it gives a
-/// known touch along a curve for a [`Strip`]; and the general way looks for the point itself where a pair of its
-/// subdivision may hold a tangency ([`Search::tangency_ball`]). Rejected before and accepted now: the search during the
-/// subdivision. The ball about a point a solver hands over is robust since it is centred where the second order
-/// vanishes ([`Search::verified_ball`]); a critical point on a transversal branch, which the search from a pair finds as
-/// well, is no candidate ([`Search::may_be_singular`]); and the levels below the one where a pair is marked are dropped
-/// about the point, though the order of the list reaches it late. Measured on the meeting of two rounds of a mitre
-/// beyond the faces (library part 00537991), which no hint names: 37 ms to 4 ms for their cut, the 273 leaves of 0.003
-/// mm about the point gone. Rejected: a hint of the caller from the crossing of the paths of the centres of both
-/// blends, where they share a ball, which needs those paths as curves, a concept of its own that the procedural blends
-/// lack (their centres have no closed form along the edge), for the cut of two blends alone; and a larger limit of
-/// pairs, which grows with the square of the inverse of the angle. As for the strip, the ball is checked at samples, not
-/// with the guarantee of the normal cones.
-///
 /// The centre is where the second order of the gradient of the distance vanishes, within the first circle of the check
 /// about the critical point the search found (see [`Search::verified_ball`]).
 ///
@@ -726,16 +551,6 @@ impl Ball {
 /// as the circle bends away from it, and they lie within the tolerance of each other over a zone of about 3.4 ×
 /// 0.04 mm. A [`Ball`] needs the second order in every direction and has no radius there, the normal cones of the
 /// pieces in the zone never separate, and the subdivision exceeded [`SUBDIVISION_MAX_PAIRS`].
-///
-/// Decision: a zone of its own along the null direction, measured at samples in both directions separately, as the
-/// ball is measured about its point. It reaches as far as the surfaces part as the model says, not only as far as
-/// they lie within the tolerance: a capsule that ends where the distance first exceeds the tolerance leaves the pieces
-/// across its ends that still hold points within the tolerance, and those are halved down to the minimum size as about
-/// a touch nobody knows. Rejected: a ball with the radius of the zone along the null direction, which holds the pieces
-/// across the narrow zone far beside it where the surfaces need not part; a strip about the segment ([`Strip`]), whose
-/// curve is a touch over its whole length and whose width is checked on the parameter range of a, while the point of
-/// such a touch lies on the rim of the range of the face beyond (the circle of the smooth edge), with the zone on both
-/// sides; and a larger limit of pairs, which grows with the length of the zone over the minimum size.
 ///
 /// Invariant: `along` is a unit vector, `reach` both > 0, `radius` > 0. Established by [`Search::verified_capsule`].
 #[derive(Clone, Copy, Debug)]
@@ -781,10 +596,6 @@ struct Heights {
 /// both lie: a [`Strip`] about a tangential branch of `known`, a [`Ball`] about a point of `through` at which the
 /// surfaces touch with a definite or indefinite Q, a [`Capsule`] about a point of `touching` at which Q has an
 /// eigenvalue zero.
-///
-/// Decision: one list of the three forms, asked in one place per pair, instead of one list per form: the test per pair
-/// is the same test of the same zones, a match instead of a call through a reference, and a new form of a known touch
-/// needs no new list through the search.
 #[derive(Clone, Debug)]
 enum KnownTouch {
     Strip(Strip),
@@ -1089,13 +900,6 @@ impl CrossingAt {
     /// along a half of its own, the ends matched to the halves one to one with the least sum of the angles between
     /// them (the first such matching in the order of the halves); every half where there are as many ends as halves.
     ///
-    /// Decision: one to one, not each end to its nearest half. Two branches along one half would be one branch twice,
-    /// so the ends at a crossing take distinct halves. Near the crossing the arms of a branch that passes it leave it
-    /// along their hyperbola, not along the halves yet, and in a shallow crossing the halves of one side lie close
-    /// together: in the round of the rim of a revolved teardrop with a rounded tip (eigenvalues 1 : 55, the halves of
-    /// one side 15° apart) both arms towards a nearby rim left the crossing 10° from both halves of that side, both
-    /// took the nearer one, and the other was traced anew, a duplicate of an arm 4·10⁻⁴ away.
-    ///
     /// # Cost
     /// O(h!) for h = 4 halves: 24 matchings at most.
     fn claimed(&self, leaving: &[Vec3]) -> Vec<bool> {
@@ -1226,11 +1030,6 @@ pub(crate) fn traced_through(
 /// range) starts nothing. Every branch within the ranges holds a given start point or crosses a rim of a range
 /// ([`Search::range_rim_starts`]).
 ///
-/// Decision: the rims of the ranges as well, not the given points alone. A branch that leaves the ranges and comes
-/// back into them (a hyperbola across a face whose range it leaves past a corner) has a piece in them that holds
-/// no given point, and that piece was lost. Rejected: the search for start points once a given point meets nothing,
-/// which subdivides where the rims of the ranges, a handful of lines and circles in closed form, decide.
-///
 /// # Preconditions
 /// As for [`traced`]; every branch that crosses no rim of the ranges runs through one of `starts`.
 ///
@@ -1265,11 +1064,6 @@ pub(crate) fn traced_from(
 
 /// Which way the search for start points takes (see the module): the way along the cross sections, with the side of
 /// the blend surface; the implicit way, with the side that enters by its signed distance; or the general way.
-///
-/// Decision: a value of the search, chosen from the pair by [`Search::new`]; the tests set the implicit or the general
-/// way for a pair that would take a special one, the general cases against which the special ways are tested.
-/// Rejected: a parameter of [`traced`], which every caller would pass with the same value; choosing by the pair inside
-/// the subdivision, which leaves the tests no way to the general case.
 #[derive(Clone, Copy, Debug)]
 enum Way<'s> {
     /// The blend surface of this side is searched along its cross sections against the other side, which enters by
@@ -1965,12 +1759,6 @@ impl<'s> Search<'s> {
     /// touches the hints report ([`sections_side`]); empty if a range is empty there, or if the space of the region is
     /// below the minimum size (its diagonal at most [`MIN_FEATURE_FACTOR`] times the tolerance): every curve in it is
     /// shorter than an edge may be, and its only content is the points of the hints, which the caller has.
-    ///
-    /// Decision: no search there. Two faces whose boxes meet only at a corner they share meet in the box of that
-    /// corner grown by the tolerance, 4·10⁻⁵ across, in which surfaces tangent at the corner lie within the tolerance
-    /// everywhere: a torus revolved from the round of a profile touching the plane of a side at the end of the round
-    /// was taken for lying on it (`Coincident`), though its zone of touch, 0.03 mm, is that of an isolated point.
-    /// Rejected: comparing the zone with the minimum size instead of the region, which a touch of that size passes.
     fn new(a: &'s Surface, b: &'s Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Option<Search<'s>> {
         let through = &hints.through;
         assert!(
@@ -2061,11 +1849,6 @@ impl<'s> Search<'s> {
     /// lowest line, over the half on one side of that line, has its one branch come to the rim along the line where
     /// the trough passes through the ground, a crossing of the rim too flat for a seed, and that start was a touch
     /// along a curve nobody knew.
-    ///
-    /// Decision: asked where the classification needs it, not at every start. Whether a start has a seed is known
-    /// when it is traced, after the starts were sorted by the crests; asking every start before costs the second
-    /// order of both surfaces at each (0.2 % more evaluations over the part tests, and a crest followed from every
-    /// start at an apex). The second attempt costs the tracing again, in the one case that failed before.
     ///
     /// # Errors
     /// As for [`traced`].
@@ -2217,13 +2000,6 @@ impl<'s> Search<'s> {
     /// through it ([`Search::seek_crest_through`]); what the crests give, then tracing from the starts. A pair on the
     /// way of the tubes takes that way: it finds its start points in closed form.
     ///
-    /// Decision: the points of the hints are the only starts, and the crest is sought only where the surfaces may
-    /// touch at such a point. Whoever asks knows points of the branch it needs; the search of the region for other
-    /// branches is the cost of an intersection where two surfaces nearly touch along a curve (the side of a fitted
-    /// round against the face it runs out on: seconds, to the limit of the pairs), and proves nothing about the branch
-    /// through the point. At a point where the surfaces cross cleanly the gap has a line of least distance somewhere
-    /// too, far from the band, whose crest says nothing of the point.
-    ///
     /// # Errors
     /// As for [`traced`].
     fn traced_through(&self, hints: &Hints) -> Result<Geometry, IntersectionError> {
@@ -2318,15 +2094,6 @@ impl<'s> Search<'s> {
     /// parameter along the crest grows along it, which its rate in the parameter plane of the crest says
     /// ([`GuideNode::rate_a`]). None for any other start.
     ///
-    /// Decision: the rate of the parameter along the guide, not the tangent of the guide against the direction in
-    /// space of the parameter line. The two agree in sign only where the parameter lines are perpendicular or the
-    /// branch runs along the line of the parameter. Two lofts whose sections are mapped onto each other with a turn
-    /// have skew rulings, and the crest beside a point where they touch on a common section runs almost along a
-    /// ruling: the branch beside it moved the parameter along the crest by −4 · 10⁻⁴ per millimetre while its tangent
-    /// had a component of +4 along the parameter line, from the part of the ruling along that line. The end fixed
-    /// for the border of the touch went to the direction that runs away from it, and the guide that way, stopped at
-    /// the other touch 250 mm on, was ended in the point fixed 77 mm across the tube.
-    ///
     /// # Cost
     /// O(starts beside crests); a node of the guide where the start is one.
     fn beside_crest(&self, start: &GuidePoint, seed: &GuidePoint) -> Option<(BesideCrest, bool)> {
@@ -2407,21 +2174,6 @@ impl<'s> Search<'s> {
     /// ends `singular` it came to, where it has to be traced again: at an end without a zone that stopped within the
     /// zone of a turn of its crest ([`BesideCrest::turns`]), the zone with the point of the turn as its fixed end.
     /// None where no end stopped so.
-    ///
-    /// Decision: the turn ends a branch only after its guide failed to pass it. The two sides of a crest over a
-    /// stretch below the band are one branch where the least gap crosses zero, turning round there; a guide passes
-    /// that turn where the surfaces cross steeply enough at it, and the branch of one side runs on along the other.
-    /// Where they cross too flatly, it stops a shortest step before the zero at a point nothing explains, on either
-    /// side: a cylinder beside the axis of a torus by 5 · 10⁻⁴, whose inner equator it would touch, crosses it in a
-    /// lens whose tips the gap passes at a slope of 2 · 10⁻⁴; both sides of the lens ended 3 · 10⁻⁴ before a tip,
-    /// and the search failed there as a touch along a curve nobody knew. Each side then ends in the point of the
-    /// turn, where the two are joined. Rejected: the stop from the start wherever the point of the turn has no seed
-    /// ([`Search::seed`]), which is the rule of a start, not of a guide that arrives: a plane 1.5 tolerances within
-    /// the outer equator of a torus cuts a loop out of it whose tips have no seed, and the guide runs round them; the
-    /// loop came back as two branches. Rejected as well: a zone as long as that of the turn along the crest, which
-    /// took the sides off their arcs 0.04 before the tip; the piece from there into the point passed the crest by
-    /// 2 · 10⁻⁶ on its way and ended where it did. The width of the touch across the crest is what both sides come
-    /// together within.
     ///
     /// # Cost
     /// O(starts beside crests); a node of the guide where the start is one.
@@ -2751,10 +2503,6 @@ impl<'s> Search<'s> {
     /// range of that surface and decides its band. True if a crest with a decided band was found that was not known
     /// before.
     ///
-    /// Decision: no bound of the zone and no neighbourhood across, as a piece of the subdivision has them. A piece
-    /// asks whether a crest runs through it; the point is known to lie on both surfaces, and the line of least gap
-    /// across it lies within the zone of the touch of it.
-    ///
     /// # Cost
     /// A jet of the gap where it is not convex there or `p` lies at a pole; otherwise the following of the crest and
     /// its band.
@@ -2843,18 +2591,6 @@ impl<'s> Search<'s> {
     ///
     /// A piece that lies or lies at a rim with a place where the surfaces agree records the region of the result.
     ///
-    /// Decision: the band over the piece is certified, the first and the second order are taken at five places.
-    /// Within the band a piece is part of a region or of its rim, which the result does not tell apart (a region
-    /// comes without its boundary), so a place between the five where the curvatures differ changes nothing; and a
-    /// crossing inside a piece that lies within the band as a whole with the same normals at five places would need
-    /// the surfaces to turn against each other and back within the piece. Rejected: enclosures of the slope and of
-    /// the curvature of the gap over the piece against bounds of the curvatures of both surfaces over it, whose cost
-    /// buys no other result.
-    ///
-    /// Decision: a piece without a place within the band among the five is none of these, though the gap may enter
-    /// the band inside it: what lies within the band there is not seen, and may be a touch a crest has yet to
-    /// explain.
-    ///
     /// # Cost
     /// A ribbon and its certificate, up to five jets of the gap with the curvatures of both surfaces, and per place
     /// within the band where the surfaces do not agree what [`Search::beside_region`] asks: one place in the zone of
@@ -2932,19 +2668,11 @@ impl<'s> Search<'s> {
     /// surface makes it, and the region beside the point is then found along the rim.
     ///
     /// False without asking where the gap is steeper at the point than its curvature turns it within that reach,
-    /// slope > bend · reach: the normals agree at no place within the reach then. Decision: the bound of the reach
-    /// itself, taken to the first order. False too where the gap curves within the least size of a feature
-    /// ([`pm_numerics::is_regular_within`]): no region lies where a surface does, and the reach there is below that
-    /// size; beside the end of a round that runs out in a point every place asked all its probes within less than a
-    /// tenth of a tolerance.
+    /// slope > bend · reach: the normals agree at no place within the reach then.
     ///
     /// False after one place where the point lies in the zone of a touch: the place where the gap loses its slope
     /// across the direction of its largest curvature by its second order, one Newton step ([`Lies::critical`]), lies
-    /// within the reach and within the band and keeps [`TOUCH_KEEPS_CURVATURE`] of the curvature of the gap. Decision: a touch and the rim of a region both keep the
-    /// surfaces within the tolerance where their curvatures differ, and what tells them apart is whether that
-    /// difference stays (a touch has a critical line with it) or fades towards the region. Without it every piece
-    /// along a touch asked all its places, each with all its probes: a blend that touches a plane along its rim cost
-    /// 170,000 evaluations of its surface so, against 6,000 for all the rest of that intersection.
+    /// within the reach and within the band and keeps [`TOUCH_KEEPS_CURVATURE`] of the curvature of the gap.
     ///
     /// # Cost
     /// One jet of the gap with the curvatures of both surfaces in the zone of a touch, else up to twice
@@ -3048,11 +2776,6 @@ impl<'s> Search<'s> {
     /// The side in whose parameter plane the general way follows a crest of the gap, the other surface entering by
     /// the feet on it: the surface with more lines across which a derivative jumps in its range, a on a tie.
     ///
-    /// Decision: such lines of the surface of the crest are places where the parts of its band are cut, and cost
-    /// nothing; under the feet they lower the order of the certificate of every ribbon over them, which then decides
-    /// only parts of the size of the zone of the touch about each ([`crate::surface_crest`]). A blend surface, cubic
-    /// between the spans of its fit, has one per span, its supports mostly none.
-    ///
     /// # Cost
     /// The singular lines of both surfaces over their ranges, once per search of the general way.
     fn crest_side(&self) -> Side {
@@ -3103,26 +2826,11 @@ impl<'s> Search<'s> {
     /// middle, where that lies in the ranges ([`Search::within_ranges`]). Without such a place the branch of the side
     /// has the one start at the middle of the stretch, or none.
     ///
-    /// Decision: the crest stays the one that starts the branches beside it, with the rims as the cuts. Rejected:
-    /// keeping the start points on the rims and tracing from them, which gives the branch no end where a touch along
-    /// the crest begins, and two branches where a start lies within the band of a shallow crossing but not within
-    /// the tolerance of the branch traced from the crest (see [`Search::trace`]). A loop of a sphere through a blend,
-    /// of which the range of the sphere held a piece 0.03 long beside its rim, had its starts at the middle of the
-    /// stretch beyond that range, their feet pulled onto its rim, and the piece was lost.
-    ///
     /// # Errors
     /// Those of [`Search::rim_crossings_beside`].
     ///
     /// A touch along a crest whose curve on the other surface cannot be fitted is an undecided region over the box of
     /// the crest there.
-    ///
-    /// Decision: a stretch of a touch that ends at borders of the band on both sides and holds a point of the hints
-    /// `touching` is that point, not a branch. Over such a stretch the gap has an extremum whose curvature is not
-    /// proven (two surfaces that are both flat along the tangent of their touch: a quartic gap), and the surfaces lie
-    /// within the tolerance of each other along all of it: a short touch along a curve and a touch in a point with
-    /// that zone describe the same points, and the caller, who knows from its construction that the surfaces touch
-    /// in the point, says which. Without the hint it is the stretch, as the band has it. A stretch that reaches an
-    /// end of the range of the crest is a touch along a curve whatever the hints say.
     ///
     /// # Cost
     /// Per touch along a crest the fit of its curve on the other surface; per stretch below the band two root
@@ -3570,18 +3278,6 @@ impl<'s> Search<'s> {
     /// [`Search::line_starts`]) are branches from the start, cut to the parameter ranges of the region; with
     /// `rims_searched` those along the rims of the region and the contact curves are among them already
     /// ([`Search::bottom_touch`]).
-    ///
-    /// Decision: a start whose guide takes no step from its seed one way while it runs on the other way, and stops
-    /// there at a singular end whose critical point is no place of a singular point (the surfaces cross cleanly there,
-    /// [`Search::may_be_singular`], and no pole, [`Search::at_pole`]), is put back behind the other starts, and traced
-    /// only if no branch traced from them holds it. Its seed lies where the march cannot leave it that way, not at a
-    /// singular point (a seed at a crossing, a touch or a pole keeps its place and brings its candidate): on the rounds
-    /// of three edges at a corner of crossed revolved arc segments at r = 14, a seed 0.03 beside the bound of the face
-    /// of the cylinder, from which the march towards the bound failed at its first step, gave a branch ending at its
-    /// seed, whose critical point beside it the classification took for a touch where a branch ends; the branch
-    /// through that place, traced from another start, passes it. The order of the starts decided which came first.
-    /// Rejected: dropping such a start, whose branch may have no other start; taking the end for no end, which leaves
-    /// two branches over the same piece.
     fn trace(
         &self,
         starts: Vec<GuidePoint>,
@@ -3812,11 +3508,6 @@ impl<'s> Search<'s> {
     /// both surfaces ([`UncertainRegion::merged`]), each with the common part of the boxes of both surfaces over its
     /// rectangles as its space. A merged region whose boxes miss each other holds no common point and is no region.
     ///
-    /// Decision: the pairs open at the limit are not judged any further. Judging them makes leaves about the place that
-    /// kept the subdivision going (a touch along a curve nobody knows), whose rims cost a Newton solve per candidate
-    /// each, most of which fail there: the rounds of bug report 224626 against the twin of their support took 480 ms
-    /// that way, a region beside the face that the intersection of the faces drops.
-    ///
     /// # Cost
     /// The merging, O(n²) for n pairs; per merged region the boxes of both surfaces over its rectangles.
     fn undecided_pieces(&self, pieces: impl Iterator<Item = [Box2; 2]>) {
@@ -3987,19 +3678,6 @@ impl<'s> Search<'s> {
     /// candidate at the bottom asked for, which `found` records ([`Search::bottom_touch`]). By the way of the search:
     /// [`Search::section_start_points`], [`Search::implicit_start_points`] or [`Search::general_start_points`].
     ///
-    /// Decision: where the way along the cross sections declines or fails, the implicit way searches the pair from the
-    /// start, as if the special case did not exist; what the special case found is dropped, the touches a candidate
-    /// asked for with it. Its failure is no failure of the intersection: the implicit way needs neither its bound of
-    /// the cells nor its searches of the circles. Rejected: passing the failure on, which would make the special case
-    /// fail an intersection the general case finds.
-    ///
-    /// Decision: a candidate at the bottom that lies on a touch along a curve nobody explains fails the pair in every
-    /// way ([`Search::bottom_touch`]), and the failure is passed on: it is decided by the second order of both surfaces
-    /// at a point they share, not by the way. The implicit and the general way halve level by level and reach the
-    /// bottom along such a curve only beyond [`SUBDIVISION_MAX_PAIRS`]: a blend band inside a cylinder that touches it
-    /// along a line failed as `Tangential` after 2 ms along the cross sections, and the implicit way after it took
-    /// 60 ms more to fail as `NotConverged`.
-    ///
     /// # Errors
     /// Those of a candidate at the bottom ([`Search::bottom_touch`]) and of the intersections of the rims; beyond
     /// [`SUBDIVISION_MAX_PAIRS`] pairs or pieces the open ones are undecided regions.
@@ -4081,28 +3759,6 @@ impl<'s> Search<'s> {
     /// Then the rims of the pieces of every leaf are intersected with the other surface over the piece of the other
     /// node of the leaf only ([`Search::leaf_starts`]).
     ///
-    /// Decision: the order of the tests is that of Li et al. (2026), the bounding volumes before the normal cones: a
-    /// pair that parts is no leaf, whose rims would be intersected for nothing. Rejected: the cones first, which made
-    /// such pairs leaves.
-    ///
-    /// Decision: one node of a pair is split, the larger, not both at once. A pair of children whose boxes miss each
-    /// other falls away before its own children are made, and splitting both at once tests sixteen pairs where one
-    /// split per level tests four plus four per surviving pair. The node, its children and their enclosures stay in the
-    /// tree for every other pair they lie in. Rejected: splitting both nodes, the simultaneous descent.
-    ///
-    /// Decision: the oriented boxes replace the parting of the pieces along the tangents and the normals at their
-    /// middles: the frame of the corners of a piece runs along its sides and its normal, so two surfaces side by side
-    /// with parallel normals (two blends of one chain joined through a piece a micrometre long) part along it as early,
-    /// and the cross products of the separating axis theorem part pairs that no axis of a single piece parts.
-    ///
-    /// Decision: a test undecided only for the deviations splits the node that deviates more, not the larger one (Li
-    /// et al. 2026): its children have patches that deviate by about a sixteenth, and the next level decides. The
-    /// widening itself is what makes the tests hold for the exact surfaces, whatever the deviation; it costs pairs only
-    /// where it decides. Measured on the part tests: the pairs grow where the patches of blends are coarse at the first
-    /// levels (a chamfer along a round, library part 00635830: 540 to 2,938), and the projections onto the exact
-    /// surfaces, which those pairs replace, fall by far more. Rejected: the exact enclosures where a test is undecided,
-    /// a second source of every enclosure for the price of both.
-    ///
     /// # Errors
     /// As for [`Search::start_points`].
     ///
@@ -4120,14 +3776,7 @@ impl<'s> Search<'s> {
         let min_size = self.min_size();
         // A sweep, a loft or a guided loft is enclosed by its patches, cut from the parent and refreshed where they
         // decide nothing; every other surface meets its exact enclosures (closed forms, the hulls of a NURBS, the fit
-        // of a blend) with a patch where one is worth it. Decision: the patches alone for those types, whose exact
-        // enclosures (interval arithmetic along their curves) cost about as much as a patch and enclose less;
-        // measured in instructions of whole parts, the fillet of bug report 224626 (a blend against a guided loft)
-        // 15.8 · 10⁹ against 17.1 · 10⁹. Rejected: the same for a blend, whose pairs about the place where two of its
-        // bands touch doubled (a rounded foot of a boss cut off at the cylinder it stands on: 10,133 to 19,607 pairs,
-        // one intersection beyond the limit of the pairs); and for a NURBS surface, which splits at its knots only
-        // where a node has no patch, so that its nodes kept the Taylor patch of the root across the knots instead of
-        // its exact pieces (689 pairs against 90 on a patch of 3 × 3 spans).
+        // of a blend) with a patch where one is worth it.
         let tree = |s: &'s Surface, range: Box2| {
             if s.is_procedural() && !matches!(s, Surface::Blend(_)) {
                 Tree::patched_in_quarters(s, range)
@@ -4315,11 +3964,7 @@ impl<'s> Search<'s> {
                 });
                 // A node with an inherited patch takes its own before it is split where its deviation leaves the pair
                 // undecided or exceeds the node; the pair is judged again at once, not queued as a pair of its own,
-                // which counted it twice against the limit of the pairs. Decision: not also where the patch is only
-                // coarse for the node, as the implicit way refreshes it: there the pair is split anyway, and the
-                // children take their own patches where they need them. Measured in user cycles of
-                // whole parts, with blends among the patched types: the fillets of bug reports 224052 and 224626 5.7
-                // and 5.4 · 10⁹ against 7.4 and 7.4 · 10⁹ with the coarse ones refreshed.
+                // which counted it twice against the limit of the pairs.
                 let node = pair[split];
                 let worth = refine.is_some() || bounds[split].deviation_exceeds_node();
                 if worth && trees[split].refresh(node) {
@@ -4372,11 +4017,6 @@ impl<'s> Search<'s> {
     /// ([`merged`]), and each merged interval is intersected once with the piece of that node; a merged interval falls
     /// away where the line over it parts from the piece of the other node by more than the tolerance
     /// ([`Search::parts_from_node`]).
-    ///
-    /// Decision: the patches where both nodes have one, as Li et al. (2026) do. The probes of the exact way evaluate
-    /// the procedural surfaces at every start value of a projection and Newton steps for each, the measured cost of a
-    /// fillet on a guided loft; the patches decide where a rim comes near with polynomials, and only the places found
-    /// are evaluated exactly. Rejected: the exact way for every leaf, the state before.
     ///
     /// # Errors
     /// Those of [`Search::curve_starts`].
@@ -4491,10 +4131,6 @@ impl<'s> Search<'s> {
     /// where the rim stays within the reach between them, where the band about the first explains the second only if
     /// they are one crossing as far as the band can tell.
     ///
-    /// Decision: one solve per run and per stretch the band of its point leaves over, not per place. A run of a flat
-    /// crossing has as many places as its band is wider than a place, all of which the corrector would pull to the
-    /// same point. Rejected: a solve per place, which costs those evaluations of the exact surfaces the patches save.
-    ///
     /// # Cost
     /// The search of places on the polynomials; per run (and stretch left over) one Newton solve on the exact surfaces
     /// and, where it converges, their first derivatives at its point.
@@ -4592,10 +4228,7 @@ impl<'s> Search<'s> {
             };
             let start = if side == Side::A { start } else { swapped(start) };
             // Held near the region: a point beyond it is rejected below, and the way far beyond evaluates the
-            // surfaces there. Decision: the region grown by its diagonal, not the region itself, whose rims bound
-            // the leaves: a point on such a rim lies there within the parameter resolution, and a Newton held at
-            // the rim stalled where the point lay beyond it by rounding (a plane through the end line of a ruled
-            // loft, whose start on that line failed and left the subdivision beyond its limit).
+            // surfaces there.
             let near = |uv: Box2| uv.expanded(uv.diagonal());
             let Ok(point) =
                 self.pair
@@ -4716,16 +4349,6 @@ impl<'s> Search<'s> {
     /// cones, and the decision is the ball checked at samples; a certified solver of the system of a tangency after that
     /// paper can replace the ball in exactly these pairs.
     ///
-    /// Decision: the cheap exclusions first. A pair whose lineage was asked at a size less than [`TANGENCY_ASK_SHRINK`]
-    /// times its own, in a ball found before (the subdivision drops a pair that lies in one before it gets here) or
-    /// whose critical point the surfaces do not meet at costs no ball; the ball, with its feet on both surfaces per
-    /// sample, is checked only about a point where the normals are parallel or that lies in a zone of touch. Decision: a
-    /// ball that does not hold the pair drops nothing of it, and joins only where its centre lies in no ball found
-    /// before, so that the balls stay few and the critical points of many pairs that lead to one tangency give it once.
-    /// Rejected: asking again at once the pair a ball does not hold, which found the same ball again and again on a pair
-    /// beside a small one (a part test of the rounds of a spindle that did not end); and the places asked in vain as a
-    /// list of spaces, which every pair had to scan.
-    ///
     /// # Cost
     /// One search for a critical point, and where it is a candidate the second order there and
     /// [`Search::verified_ball`]; a scan of the balls found, which are few.
@@ -4765,26 +4388,6 @@ impl<'s> Search<'s> {
     /// ([`Search::may_be_singular`]), the surfaces lie on each other (`Coincident`, as in step 5). A candidate the
     /// classification resolves before its second order (on a fold of a blend surface, at a pole, or in a capsule) is
     /// left to it, as is every other one.
-    ///
-    /// Decision: the touch along a curve decided at the bottom where the first candidate on it lies, not after the
-    /// subdivision. Along a curve where the surfaces touch the normal cones of the pieces never separate, and every
-    /// piece on it is halved down to the minimum size. Its candidate, the critical point of the distance of the
-    /// surfaces, lies anywhere in the flat valley across the curve, off it by up to w₂, where the normals are not
-    /// parallel within the angular resolution and the direction of the intersection n_a × n_b runs along the curve, so
-    /// that step 5 takes it for a clean crossing and drops it, no zone keeps the subdivision from the next piece along
-    /// the curve, and it halves on down to [`SUBDIVISION_MAX_PAIRS`]: a blend band against its own support did so in
-    /// both ways and failed as `NotConverged` after 0.17 s, where it now finds the touch along its contact curve in
-    /// 3 ms. Rejected: looking for the touches along the rims before every subdivision, which every pair without a
-    /// touch would pay for; a zone along the null direction of Q about the candidate as about a point of the hints
-    /// `touching` ([`Capsule`]), which proves the surfaces part along it, not that they stay together; and widening
-    /// [`Search::may_be_singular`] by the zone across, which would change the classification of every candidate.
-    ///
-    /// Deviation: a touch along a curve shorter than the region, whose w₁ lies below half its diagonal, is no touch
-    /// along a curve for step 5 (Q definite: an isolated touch), and its candidates in the flat valley are no
-    /// candidates of it; the subdivision still halves along such a curve. The round of r = 4 of the foot of a cylinder
-    /// whose contact curve lay on the surface of the face beside its support (bug report 2026-11-02-021814, w₁ about
-    /// 44 mm in a region of more) reached a candidate with λ₁ flat across the region only after 15,000 cells and
-    /// 1.7 s; the blend no longer intersects that pair.
     ///
     /// # Preconditions
     /// `c` lies within the tolerance of both surfaces ([`Search::meets`]), as a candidate of [`Search::suspicious`].
@@ -5184,16 +4787,6 @@ impl<'s> Search<'s> {
     /// on a support (the plane of a face beside a round, in which a face of another body lies) the surfaces touch
     /// along that curve. A section along which they cross is a branch, which tracing finds from the start points.
     ///
-    /// Decision: the contact curves besides the rims. Where the cross section of a blend spans a different angle along
-    /// the edge (a round between a torus and a plane), its contact curve is no line of constant parameter, and no rim
-    /// of the range of the face carries it: the parameter line through the end of the contact curve of a round of
-    /// 7 mm between a torus and a plane lay 9·10⁻⁴ off the plane at its other end, and the touch of the round with a
-    /// face of a cut lying in the plane failed as `Tangential`. Whether the surfaces touch along a section is asked of
-    /// the zone of touch ([`Search::touches_over`]), not of the normals against the angular resolution as on a rim:
-    /// the normals of the fitted round and of its plane were 2·10⁻⁹ apart along the contact curve. Rejected: the
-    /// curves of the edges of the faces, which the search does not know (it gets the parameter ranges of the faces,
-    /// not their loops).
-    ///
     /// A contact curve without a cross section over the range, or one that the intersection of a curve and a surface
     /// cannot represent on the other surface (on an extrusion, see [`GeometricAlgorithmsCurve::intersect_surface`]),
     /// explains nothing: the singular point then needs another explanation.
@@ -5426,20 +5019,6 @@ impl<'s> Search<'s> {
     /// none where the zone has no extent. Both reach up to half the diagonal of the space of the region. Each with its
     /// point, which is a candidate for a singular point.
     ///
-    /// Decision (when Q has an eigenvalue zero): where the ball finds no radius, a decision by measurement, not by a
-    /// number. The ball holds where the second order describes the gradient about the point in every direction, down
-    /// to the zone of the touch; where the higher orders outweigh it along the eigenvector of λ₁ already at the first
-    /// circle, λ₁ is zero for the search, whatever its value. At a round passing the circle of a smooth edge λ₁ was
-    /// exactly zero at the point on the circle for a radius of 60.5, and 6·10⁻⁶ at the critical point beside it for
-    /// 60.38 (against λ₂ = 0.35: w₁ = 1.8 mm, more than the zone along the circle), with the same zone. Rejected: a
-    /// named bound of the eigenvalue, a resolution of curvatures that the case does not determine; the bound of the
-    /// failure `Tangential`, w₁ at least half the diagonal of the region, which the second of the two misses; and
-    /// asking a point `touching` whether the normals are parallel or it lies in a zone of touch, as for a ball: the
-    /// hint makes it superfluous, since the caller knows the touch, and its point may lie on the rim of a range while
-    /// the critical point of the whole surfaces lies just beyond it (the circle of a smooth edge, where the normals of
-    /// a round passing it and of the face beyond are 3·10⁻⁴ apart), and the tangent n_a × n_b runs along the null
-    /// direction, where the angle does not grow, so that no zone of touch holds it.
-    ///
     /// # Cost
     /// Per point of the hints a critical point, and for a point of touch [`Search::verified_ball`], for a point
     /// `touching` without a ball [`Search::verified_capsule`].
@@ -5481,16 +5060,6 @@ impl<'s> Search<'s> {
     /// curve of a blend that bounds its band) has its ball on both sides. None where Q has an eigenvalue zero, itself or
     /// to the solver of the centre ([`solve_small`]; a touch along a curve, see [`Strip`]), a foot is not found, a normal turns away from that at p by a right angle or more,
     /// the centre lies beyond the first circle about p, or the first circle fails already.
-    ///
-    /// Decision: the centre where the second order vanishes, not p itself. The critical point p of a crossing is known
-    /// to its solver only up to where the distance of both surfaces falls below its target, and the gradient there
-    /// need not vanish: at the meeting of two rounds of a mitre beyond the faces (library part 00537991) g₀ was 7.7 ·
-    /// 10⁻⁴, the whole deviation of every sample of the first circle from Q · x, which failed the ball at its first
-    /// circle and left 273 leaves of 0.003 mm about the point to the subdivision. About x₀ the model is the one the
-    /// check asks for, and the argument of [`BALL_MODEL_FRACTION`] holds about it as it held about p: the gradient
-    /// vanishes nowhere else in the ball. Rejected: the deviation from g₀ + Q · x about p, the same samples, whose
-    /// argument would need the offset g₀ in it; a sharper critical point, which a solver of the gradient at a touch
-    /// does not give (it stops where the distance meets its target); a larger fraction, which weakens the argument.
     ///
     /// # Cost
     /// The gradient at p, then two feet and two normals per sample, at most [`BALL_DIRECTIONS`] · log₂(`limit` / w₂)
@@ -5629,10 +5198,6 @@ impl<'s> Search<'s> {
     ///   the surfaces come near each other again: at the last place before one where the valley, farther apart than
     ///   the tolerance at a place before, lies within it once more, the next touch.
     /// - The radius is the width less the farthest the valley strays from the axis within the reaches.
-    ///
-    /// Decision: the reach as far as the model holds, as for the ball, not as far as the valley lies within the
-    /// tolerance: a piece that reaches over the end of the capsule and holds points within the tolerance would be
-    /// halved down to the minimum size.
     ///
     /// The surfaces are evaluated over their whole domains, as for the ball: the point of such a touch lies on the rim
     /// of the range of the face beyond a smooth edge, with the zone on both sides of it. Empty where Q is not defined,
@@ -5928,12 +5493,6 @@ impl<'s> Search<'s> {
     /// other surface gives up, the surface has no such line, a stretch between two sections lies on the other
     /// surface at some of its places and off it at others, or the curve of a run cannot be fitted.
     ///
-    /// Decision: the sections of the rim, not a fit of the stretch onto the other surface. A crest of a signed
-    /// distance speaks of the whole other surface, and a stretch of it may run on where the range of that surface
-    /// has ended (the cross circle of a round along a corner sphere, which the crest follows around the sphere beyond
-    /// the octant, through its pole); the intersection of a curve and a surface is asked over that range, and gives
-    /// the part of the stretch within it.
-    ///
     /// # Cost
     /// One intersection of a parameter line with a surface.
     fn rim_touch(&self, line: RimLine, (t0, t1): (f64, f64), touches: &mut Vec<Raw>) -> bool {
@@ -6127,11 +5686,6 @@ impl<'s> Search<'s> {
     /// the other. A start there that counted as on the branch ending at the other place started nothing, and of the
     /// four sides of a square twisted by a quarter turn a plane across the ring found two.
     ///
-    /// Decision: within the minimum size, not within the tolerance. Two places of one point are no closer along the
-    /// surface than the width of the face between them, and a face narrower than the minimum size is a sliver; the
-    /// tolerance itself would part a point beside a pole from its foot on the pole by the length of a small circle,
-    /// up to twice their distance.
-    ///
     /// The same holds where a surface runs on beyond a closed curve it does not take for periodic, a blend along a
     /// closed curve of an intersection over more than one turn of it: a branch there is traced at both turns. Before,
     /// one start stood for both, and the other turn was found from another start or not at all; the chamfers of the
@@ -6214,10 +5768,6 @@ impl<'s> Search<'s> {
     /// True if a singular point can lie at `p`: the normals of both surfaces are parallel within the angular
     /// resolution, or `p` lies in a zone of touch along the direction of their intersection
     /// ([`Search::in_touch_zone`]). Elsewhere the surfaces cross cleanly.
-    ///
-    /// Decision: the zone, not the normals parallel by the rule for directions alone (sin θ · D ≤ 2 · tol, with D the
-    /// diagonal of the space of the region). The critical point of an isolated touch is known to its solver: at the
-    /// touch of a torus and a plane sin θ · D was above that bound, and the only point of their intersection fell away.
     fn may_be_singular(&self, p: &GuidePoint) -> bool {
         self.tangent(p).is_none_or(|tangent| self.in_touch_zone(p, tangent))
     }
@@ -6275,24 +5825,6 @@ impl<'s> Search<'s> {
     /// touch (the length s₀ of the half direction in which the branch leaves it): the zone must be known before the
     /// pieces are built, because the corrector fails within it. The branch is closed if its walk comes back to the seed
     /// either way: ahead first, and behind only if ahead it ends.
-    ///
-    /// Decision: a zone only for an end of the walk that is the end of its guide ([`zones_at_ends`]), a preset one
-    /// too. The walk also ends as at a singular point where the pieces of the curve cannot be built further, before
-    /// the guide ends ([`Search::cut`]); the zone of the guide then lies at its own end, away from the end of the
-    /// branch, which has no zone to end in. Before, such an end got a zone all the same, and ending the branch at a
-    /// junction asked for an end in its zone and aborted: a branch that began at its seed, behind which no exact point
-    /// was found, with the zone of its guide 1.8 further back (the side of a round read from a file against the
-    /// cylinder it touches).
-    ///
-    /// Decision: a walk behind that comes back to the seed closes the branch as one ahead does, though ahead it left
-    /// the ranges. Both walks follow the same guide around the same loop, and only the ranges tell them apart: a walk
-    /// leaves them where a stretch beyond a bound reaches a node, or lies beyond it by more than the tolerance
-    /// ([`Search::exit`]). So the walk that comes back shows the whole loop within the ranges up to the tolerance, and
-    /// the other one left them where the loop lies beyond a bound within the tolerance only: where the loop grazes a
-    /// bound, which a node of the one walk lies beyond and the nodes of the other do not. Which walk comes back depends
-    /// on the direction n_a × n_b alone, and with a and b swapped the walk ahead came back and the branch was closed.
-    /// Rejected: an open branch from the exit ahead around to the seed, which as the end of the walk behind is no point
-    /// of exit, and which ends at a bound the loop does not cross.
     ///
     /// With the zones `preset` (behind, ahead) from the start: an end towards a crossing or a border of a touch known
     /// before the branch is traced, fixed at that point, where the guide ends also if tracing passes it instead of
@@ -6475,16 +6007,6 @@ impl<'s> Search<'s> {
     /// the curve ends at the last node before which every exact point was found, where its domain ends as at a
     /// singular point, and so does the walk ([`Search::cut`]).
     ///
-    /// Decision: the walk follows the domain of the curve, not the guide alone. The ends of the branch are parameters
-    /// of the curve, which the caller evaluates and projects onto; an end beyond the pieces was a parameter the curve
-    /// does not have. The domain is asked only where the walk stops short of a loop, up to the step it stops in,
-    /// whose pieces the branch needs anyway; a closed branch is built anew as such, and the pieces of its open guide
-    /// would be built in vain. Not up to the end of the chunk of that step: a chunk of a branch that runs straight
-    /// reaches far beyond the ranges (a guided loft cut by a plane, from t = 10 to t = 294 in one chunk), where the
-    /// extended surfaces are wild, and refining its pieces out there took 220 ms of a search that needed none of them.
-    /// Rejected: building the pieces of such a chunk from its nodes without the exact points between them, which would
-    /// leave the deviation of the curve from the intersection unmeasured there.
-    ///
     /// Where the place at which a step leaves a range cannot be found, tracing gives up: the step becomes an undecided
     /// region ([`UncertainReason::Tracing`], over both of its nodes), and the branch ends at the node before it, on the
     /// rim of the region ([`Search::exit`]). Before, the whole intersection failed there.
@@ -6539,15 +6061,6 @@ impl<'s> Search<'s> {
     /// be found. The point is the guide node at the first node of a chunk, else the curve at the end of its pieces.
     /// Empty where the curve reaches `until`.
     ///
-    /// Decision: an end within a chunk ends the walk as one at the start of a chunk, unless the walk leaves the ranges
-    /// before it. The pieces of a chunk end where the corrector gives out between two of its nodes, which may lie
-    /// anywhere in the chunk: where a plane held the straight line in which it met a ruled loft, the guide took one
-    /// step of the model extent along it, and the pieces ended 0.03 after the seed. The walk, which looked only for an
-    /// end at the first node of a chunk, read the step beyond the pieces and evaluated the curve where it has no
-    /// parameter. The point at the end of the pieces is that of the curve there; at the first node of a chunk it is
-    /// the node of the guide, since a chunk without pieces may begin at the seed, where the curve has no piece to
-    /// evaluate.
-    ///
     /// # Cost
     /// The pieces up to `until`, built if they are not yet, none beyond the span of the guide that ends there; on an
     /// end within a chunk one evaluation.
@@ -6594,21 +6107,6 @@ impl<'s> Search<'s> {
     /// on its rim, at the foot of the point of the corrector with the side of its rectangle as condition, or at the
     /// node before the step where the corrector finds none.
     ///
-    /// Decision: the first place on the curve over all bounds, not the bound the straight way between the nodes crosses
-    /// first, corrected onto that bound. A step is bounded by the turn of its tangent in space, not by the bend of
-    /// (u, v), so the order of the crossings of the straight way can differ from that of the curve: where a branch ran
-    /// curved through a corner of the ranges, the straight way crossed one bound first and the curve the other, and
-    /// the corrector put the end on the line of the first bound up to 0.69 beyond the other. Where a step went over a
-    /// stretch beyond a bound and back, the corrector on the bound found either end of the stretch, and the walk took
-    /// the foot of the later one without asking whether it lay on the step; from a seed on a bound whose next node lay
-    /// beyond it again, the straight way left at its start, and the branch inside fell away. The curve decides all
-    /// three alike, and the same way as the curves of the closed forms are cut to the ranges ([`within`]): a stretch
-    /// beyond a bound that lies within the tolerance of it in space ([`shallow`] at its middle) does not leave the
-    /// range, at the start of the step (a seed beyond a bound up to the tolerance) or between its nodes, as before; a
-    /// stretch that reaches the end of the step does, however shallow, as a node beyond a bound by any amount did.
-    /// Rejected: correcting onto the bound of the straight way and moving on to another bound where the point of the
-    /// corrector lies beyond it, which still takes the wrong one of two ends of a stretch beyond the same bound.
-    ///
     /// Addition: the bound at a pole. Where the range of a surface ends at a pole ([`DomainLimit::Pole`]), the bound is
     /// one point in space, which a branch cannot pass beyond: it runs through the pole or by it, and beyond the pole it
     /// comes back into the range at another u. The bound is no exit, however the curve lies in (u, v): near the pole u
@@ -6616,10 +6114,7 @@ impl<'s> Search<'s> {
     /// branch goes around it. A branch that runs through the pole ends there by its march, whose step reaches the pole
     /// as a node (a step onto a pole of [`pm_geometry::IntersectionCurve`]). The round of r = 96 of an edge beside a
     /// sphere crossed the plane of its poles 0.08 mm from the lower one; the piece between nodes 0.4 mm and 0.03 mm
-    /// from the pole dipped beyond v = −π/2, and the corrector on that bound did not converge. Rejected: the corrector
-    /// with the bound as condition at the pole, which is singular there; ending the branch at every pole it passes
-    /// near, which cuts a branch in two that goes on; the pole as the exit of a step whose nodes lie within its length
-    /// of it, the rule before the march reached poles, which cut a step before the one that ends at the pole.
+    /// from the pole dipped beyond v = −π/2, and the corrector on that bound did not converge.
     ///
     /// # Cost
     /// The Bézier points of the piece of the guide per side ([`Search::reaches_over`]), which decide almost every step;
@@ -6846,10 +6341,6 @@ impl<'s> Search<'s> {
     /// rectangle it crosses there (the later of its entries into both rectangles of the region), and the index of the
     /// region. Empty where it enters none, or `from` lies in one already.
     ///
-    /// Decision: the straight way, not the curve, which [`Search::exit`] asks of the bounds of the ranges: a branch
-    /// that clips a corner of a region between two nodes passes it. The region says that the search decided
-    /// nothing there; a branch traced through its corner is still a branch.
-    ///
     /// # Cost
     /// O(regions), without an evaluation.
     fn region_entry(&self, from: &GuideNode, to: &GuideNode) -> Option<(f64, Side, ParameterAxis, f64, usize)> {
@@ -6940,13 +6431,6 @@ impl<'s> Search<'s> {
     /// parameters of the step it leaves in) of the hint nearest to `q` that lies within the tolerance of the branch
     /// there and of the bound (its foot on the surface moved onto the bound). That hint is the event where the rim
     /// of the face crosses the other surface, which a branch ends at.
-    ///
-    /// Decision: the hint, not only the point of the corrector. Where the branch crosses the bound at a small angle θ
-    /// (along a rim that lies on the other surface within the tolerance), the point of exit is determined only to
-    /// tol / sin θ along the bound, and the corrector and the event of the rim found two points of it 1.25·10⁻⁴
-    /// apart, where a cylinder ran into a torus along the generator its edge lay on: the branch ended off the event, a
-    /// second branch started from the event, and both were imprinted. Rejected: a larger tolerance for ends at a
-    /// bound, which would join a hint near any shallow exit, also one on another branch.
     ///
     /// # Cost
     /// Per point of the hints a distance; unless one lies within the tolerance of `q`, for those within the step an
@@ -7059,16 +6543,6 @@ impl<'s> Search<'s> {
     /// `rims_searched` says that a candidate at the bottom of the subdivision had them looked for already
     /// ([`Search::bottom_touch`]).
     ///
-    /// Decision: a candidate on a fold of a surface ([`Search::fold_near`]: a fold of a blend surface passes within
-    /// [`FOLD_ZONE_FACTOR`] times the minimum size of its point) is resolved before every other one, as a point
-    /// `Junction`, before its second order is asked and before its parameters are: the branches that run into the fold
-    /// end there, and every candidate within the zone of the fold point is one with it (its ends end there too). The
-    /// point of the junction is the candidate nearest to the fold point, with its feet on both surfaces found anew
-    /// from its position: the fold point lies on the blend, but within the zone not surely on the other surface, while
-    /// the candidates lie on both. On a fold the surface has no normal and no second fundamental form, so Q there is
-    /// noise; the parameters of a candidate there are off by up to a hundredth along the fold (S_u vanishes, so the
-    /// projection that gave them does not tell u), and the critical point does not move in the flat valley.
-    ///
     /// Before, the fold was asked last, after the classification by Q, only for a candidate with ends, and by whether
     /// the rate of the tangent is resolved at its point ([`SurfacePair::folds_at`]), which flips between points
     /// 10⁻⁶ apart beside the fold. The result depended on where and in which order the candidates came, a fault the
@@ -7076,9 +6550,7 @@ impl<'s> Search<'s> {
     /// of the cylinder with the blend along the cliff edge gave on one side a point `Junction` of three branch ends on
     /// the fold, on the other a point `Touching` at the fold beside a branch end 5.5 · 10⁻⁵ away; at the second place
     /// where the cylinder crosses the fold both sides took a crossing by Q, which traces half branches the fold does
-    /// not have; and the round r = 20 where two swept tori meet failed by such a crossing. Rejected: ordering only,
-    /// which leaves the noise of Q deciding; the zone of an isolated touch about the fold candidate, whose Q is that
-    /// noise; the resolved rate at the point of the candidate, which depends on where the projection put it.
+    /// not have; and the round r = 20 where two swept tori meet failed by such a crossing.
     fn singular_points(
         &self,
         candidates: Vec<Candidate>,
@@ -7448,12 +6920,6 @@ impl<'s> Search<'s> {
     /// while the surfaces touch on along the line, and a singular point found by the subdivision there lies up to the
     /// minimum size beyond that end. The grown range stays within the domain of the curve: the contact curve of a
     /// blend surface ends where the blend has no cross section.
-    ///
-    /// Decision: a touch is not continued beyond an end inside the range of its line. There the touch itself ends:
-    /// the band of a crest along the rim leaves the tolerance, and beyond it the surfaces are apart or cross. Taken
-    /// over the whole line, five short touches along a rim made every start within the reach of that rim a point of
-    /// a touch, also where a branch crosses the rim between two of them (the side of a round that weaves through the
-    /// cylinder beside it), and those branches were not traced.
     fn on_touch(&self, p: Vec3, reach: f64, touches: &[Raw], hints: &Hints) -> bool {
         let grow = self.region.space.diagonal();
         // Within the reach (a bound of the zone) or within the tolerance and the deviation of the curve (the sum of
@@ -7545,14 +7011,6 @@ impl<'s> Search<'s> {
     /// the point of the crossing where one of the branches that cross is known. The nearest where several pass;
     /// empty where none does, and for a known branch along which the surfaces touch, which no branch crosses.
     ///
-    /// Decision: a crossing through which a known branch passes lies on that branch. The search places a crossing at
-    /// the critical point of the distance of the surfaces, which a flat crossing determines only within its zone;
-    /// the known branch is the curve of the caller's edges, exact for the caller. The branches that end at the
-    /// crossing then end on it, a traced one with its end fixed there. Before, the junction of a branch with the
-    /// common rim of two lofts lay 4 · 10⁻⁵ beside the rim, at a tolerance of 2 · 10⁻⁵: the rim edge was not split
-    /// there, the cut stayed a slit in its face, and the union failed on a region inside at one seam and outside at
-    /// another. The junction at the other end of the same branch, 2 · 10⁻⁵ beside the rim, split it.
-    ///
     /// # Cost
     /// Per known branch one projection onto its curve, and three evaluations for the nearest.
     fn on_known_branch(&self, hints: &Hints, p: &GuidePoint, radius: f64) -> Option<GuidePoint> {
@@ -7627,51 +7085,6 @@ impl<'s> Search<'s> {
     /// are those resolved before, with their point, radius and index.
     /// Returns the candidates at the other ends of the new branches and the ends of branches that moved to another
     /// branch, which the caller follows in the candidates still to come.
-    ///
-    /// Decision: a branch passes the crossing within its reach w₁ ([`Search::reaches`]), not only within the
-    /// tolerance. Where the surfaces miss each other at the crossing by a gap g within the tolerance (two blends that
-    /// touch a common support at one point, each fitted within [`pm_numerics::FIT_ACCURACY`]: g = 2·10⁻⁷), their
-    /// intersection near it is the hyperbola g + ½ · Q(x, x) = 0, and tracing follows one of its arms around the
-    /// crossing at the distance of its vertex, √(2 · g / |λ|) for the eigenvalue λ of Q of the other sign, at most
-    /// w₁ (2·10⁻³ mm there, w₁ = 1.4·10⁻²). At its vertex the band of the arm is at least half as wide as its distance
-    /// from the crossing, so the arm passes the crossing within its own uncertainty; it is two half branches of the
-    /// crossing. Whether tracing ran into the crossing or turned around it depended on the gap of the fits, not on the
-    /// tolerance: the rounds of two crossing edges built at some radii and failed at their neighbours 0.1 mm away.
-    /// Such a branch is replaced by its two halves, each traced from its seed at s₀ with the end towards the crossing
-    /// fixed there (see [`TouchZone::end`]), so that both end in the crossing exactly; the same holds for the half
-    /// branches still missing, which may turn around the crossing too. Rejected: splitting the branch at its point
-    /// nearest to the crossing, which lies up to w₁ away, beyond what a vertex may absorb.
-    ///
-    /// Decision: an end at the crossing that does not come to lie at its point ([`end_at_junction`]), within `radius`
-    /// of the crossing and not traced towards it with its end fixed there yet, is the end of a branch that runs into
-    /// the crossing farther than the tolerance, like one found by its foot: the branch is traced anew with that end
-    /// fixed at the crossing ([`Search::replace_meeting`]). Such an end is one whose walk stopped before its guide
-    /// did, or whose guide stopped further from the crossing than its own zone is long. An end that no tracing brings
-    /// to the crossing (the piece traced anew, an end traced with it fixed there before, an end beyond the radius)
-    /// ends short of it ([`end_short_of_junction`]). Rejected: tracing every such end anew, which dropped a branch
-    /// 177 long whose part within the radius was one with the crossing (two pipe bends of one tube radius whose centre
-    /// circles cross, where a branch also began where its pieces end, 13 from the crossing its guide stopped at).
-    ///
-    /// Decision: a half branch whose seed lies beyond the ranges of the region starts nothing, as a start point there
-    /// starts nothing (see [`Search::within_ranges`]); and one that stays within `radius` of the crossing is one with
-    /// it, as a candidate there is. At the meeting of the contact curves of two blends whose pieces end at their cross
-    /// sections through the centre of a sphere at a corner, the crossing lies on the rims of both ranges: a seed beside
-    /// it lay beyond one range, and the exit of its branch at the rim within the zone could not be corrected
-    /// (`NotConverged`); another half branch ran along a rim inside the range for 5·10⁻³ mm, within the zone.
-    ///
-    /// Decision: a branch that leaves a range within `radius` of the crossing ends at it, as a candidate there is one
-    /// with it; and a half branch whose seed lies within the radius of a crossing resolved before starts nothing, the
-    /// half leads into that crossing, whose branches are resolved there. In the round of the rim of a revolved
-    /// teardrop with a rounded tip, two crossings lie 2.3·10⁻² mm apart on a stretch where the surfaces stay within
-    /// the tolerance of each other (the halves of each side 15° apart); the arms between them left the range at its
-    /// rim 1.8·10⁻⁴ mm from the second crossing, which then found no end and traced its halves anew, duplicates of the
-    /// arms 4·10⁻⁴ mm off. Rejected: a smaller seed distance, which the zone s₀ fixes.
-    ///
-    /// Decision: the pieces of a branch split at the crossing within the tolerance end there as they are, without the
-    /// zone of touch of their guide, which lies at its ends (see [`split_at`]). Rejected: telling a split from an end
-    /// of the guide in [`end_at_junction`] by the parameter of the end against the end of the pieces, which an end of a
-    /// branch that runs into a crossing missed by 10⁻⁵ (the rounds of two crossed edges at r = 3, with t of the data
-    /// the arc length of its pieces); the zone in which such an end lies is its precondition.
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if the crossing has no four half directions, a seed beside it is not found,
@@ -7865,15 +7278,6 @@ impl<'s> Search<'s> {
     /// The result holds where no part has an end at another junction from a split ([`split_at`]): such a part is
     /// traced anew from its seed past that end to the end of its guide, and keeps the junction of the end it had.
     ///
-    /// Decision: a part traced anew that takes over a junction of the part it replaces ends at that junction, where
-    /// the part ended; else the crossing is not resolved. The junction holds only of the stretch of the intersection
-    /// that ends there. An end that no junction holds yet may move: its point is a candidate still to come, found
-    /// again from the piece. Two pipe bends of one tube radius whose
-    /// centre circles cross have a branch that leaves a crossing along the plane both tubes touch, where its pieces end
-    /// 12.6 from the crossing; traced anew from a seed beyond another crossing it began there instead of at the
-    /// crossing, kept the junction of the old start all the same, and a later crossing ended it at a zone it did not
-    /// lie in, which aborted.
-    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] if a seed is not found, a part traced from it does not end at the
     /// crossing, or it does not end at the junction it takes over from the part it replaces; the errors of tracing.
@@ -8017,11 +7421,6 @@ impl<'s> Search<'s> {
     /// crossing, and every other foot within the reach farther along the branch than the radius of the crossing from
     /// the others (t is the length of the guide), found by projecting onto the stretches between them; on a closed
     /// branch over the period from t.
-    ///
-    /// Decision: every place where the branch passes, not only the nearest. A closed branch through both loops of a
-    /// figure eight whose surfaces miss each other at the crossing by a gap within the tolerance passes it twice; the
-    /// piece traced from the nearest place with both ends fixed at the crossing ended at the second place, and the
-    /// other loop was lost.
     ///
     /// # Cost
     /// One projection per stretch: two more than places.
@@ -8267,11 +7666,6 @@ fn crest_holds(period: Option<f64>, s: f64, (s0, s1): (f64, f64)) -> bool {
 /// middle: a stretch beyond a bound within the tolerance of it in space, at the start of the step or between its
 /// parts, does not leave. Empty where none leaves.
 ///
-/// Decision: a stretch at the end of the step leaves however shallow it is, as a node of the guide beyond a bound by
-/// any amount does: the walk goes on from that node, which would start the next step beyond the bound, where the
-/// curve may go on away from it. A stretch at the start of the step lies beyond only from a seed beyond a bound within
-/// the tolerance, from which the branch starts.
-///
 /// # Preconditions
 /// lo ≤ hi; the parts are sorted, disjoint and lie in [lo, hi].
 ///
@@ -8393,17 +7787,6 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
 /// meet in the parameter planes too. An end without a zone, and an end of a branch that is not traced, ends there
 /// where it lies at `p` within `tol` already. Otherwise false, and `r` stays as it was.
 ///
-/// Decision: the function tells whether the end lies at `p`, and records only an end that does. Three ends do not come
-/// to lie there. An end without a zone away from `p`: its walk ended before its guide did, at the node before a piece
-/// that is not regular, while the guide ran on through the crossing ([`Search::branch_with`]); in the cut of two
-/// rounds whose contact curves cross on the rim of both ranges (r = 18 of two crossed edges, over the bands without a
-/// margin) such an end lay 3.7·10⁻³ from the crossing. An end whose guide does not run into the point fixed for it,
-/// further from `p` than its zone is long: a torus and a cylinder that miss each other by a third of the tolerance at
-/// their crossing, with the range of the cylinder ending there, left an end 5.4·10⁻³ from the crossing with a zone of
-/// 4.5·10⁻³. And an end whose data up to the crossing are not regular. Before, all three were recorded at the junction
-/// as they were, on the assumption that an end without a zone lies there already and that fixing the zone brings the
-/// end there; what the caller does with such an end instead, see [`Search::crossing`].
-///
 /// # Preconditions
 /// `end` is an end at which `r` runs into the crossing, where its guide stops: an end with a zone of touch lies in that
 /// zone ([`TracedBranch::in_touch_zone`]). Not a place within the guide where a branch that passes the crossing within
@@ -8476,17 +7859,6 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint, tol:
 /// as it stopped, short of that point: an end in the zone of a crossing that no tracing brings to its point
 /// ([`end_at_junction`] is false, also for the branch traced anew with the end fixed there).
 ///
-/// Deviation: the curve of such a branch does not end at the point it names as its end. It ends within the radius of
-/// the crossing, where the surfaces lie within the tolerance of each other along its half directions. In the cut of
-/// two pieces of the rounds of a block with a revolved cut, two crossings of a radius of 0.22 have ends 0.13 from
-/// their point; traced anew with the end fixed there, one comes to lie at it, and the guide of the other reaches the
-/// crossing while its pieces end 0.10 before it, 0.08 beside the straight way to it. What would close such an end is
-/// that straight way: to the second order the surfaces stay within their gap at the crossing along it. The zone of a
-/// guide ends in the point along the tangent of its last node instead, which that way does not have. Until then the
-/// caller of the intersection finds such an end by its distance from its point. Rejected for now: an undecided
-/// region about the end and the point, which is the truth of it, but fails the cut of two pieces of blends, which
-/// takes no undecided region, also where the pieces do not keep the branch (that part builds, and built before).
-///
 /// # Cost
 /// O(1).
 fn end_short_of_junction(r: &mut Raw, end: usize, junction: usize) {
@@ -8496,12 +7868,6 @@ fn end_short_of_junction(r: &mut Raw, end: usize, junction: usize) {
 /// Splits the branch `b` at t, where it passes the crossing `Junction` with the index `junction` within the
 /// tolerance: a closed one opens there, an open one keeps its piece up to t and the piece beyond comes last, with its
 /// end 1 recorded in `moved`. The ends at t end at the junction as they are. Returns them, (branch, end).
-///
-/// Decision: the pieces end at the junction here, not through [`end_at_junction`]. They share the traced branch,
-/// whose zones of touch lie at the ends of its guide, not at t: the piece behind the split of a half branch that runs
-/// ahead into another crossing took the zone of that crossing for its own end, fixed it at this crossing and traced its
-/// guide anew, which then no longer stopped at the other crossing and ran on 36 mm beyond it into a third singular
-/// point (the rounds of two crossed edges at r = 18, on surfaces that moved by 10⁻⁸ against an earlier build).
 ///
 /// The ends of a closed branch at t are its only ends: the result holds only where the loop passes no other junction
 /// that is resolved already, which it would cover a second time beside the branches that end there.
@@ -8568,23 +7934,6 @@ fn split_at(
 /// [`Search::new`]), no side. The tube of X is proven within the space of the region grown by twice the tolerance
 /// `tol`: a cell of P counts within the tolerance of the space, and X within the tolerance of the cell.
 ///
-/// Decision: the side with fewer spans as P. P is subdivided, starting from one cell per span and quarter of the turn,
-/// and its rims are searched along d; X is evaluated per cell and per sample of a rim through the tree of its spans,
-/// whose cost grows with the logarithm of their number. On the rounds of a hollow torus over tangent chains the order
-/// by spans took 233 ms for the pairs of blends where the order of the pair took 307 ms. Rejected: the side without a
-/// fold as P, since a fold of X is declined by its proof anyway; the order of the pair, which would make the cost
-/// depend on it.
-///
-/// Decision: the proofs of both tubes on their first level ([`pm_geometry::BlendSurface::on_its_tube`] without
-/// halvings) before either whole proof, so that a tube proven by the cells of its spans is X even where the other one
-/// has more spans. A tube that needs finer cells lies near a fold or near another part of itself, and its whole proof
-/// costs four levels whose cells ask ever more parts of its centres; where it fails, the other proof follows anyway.
-/// Measured: the corner of three rounds r = 16 of crossed revolved arc segments declined the first tube after 105 ms
-/// and proved the other in 0.7 ms; the rounds of four edges of a spindle proved the first in 48 ms and the other in
-/// 0.9 ms. Each first level costs a pass over the cells of the spans, which a pair repeats where neither tube is
-/// proven by it. Rejected: the order by spans alone with a faster proof (the least and the largest over the parts from
-/// a tree of their hulls), whose bounds of the hulls left out too few parts to pay for the tree.
-///
 /// # Cost
 /// The spans of both blends over their ranges, and the proof of the tube of X ([`sections::Distance::of`]) for one or
 /// both.
@@ -8637,27 +7986,6 @@ fn sections_side<'s>(
 /// same. False where a radius varies or the radii differ: two tubes of different radii touch only where their curves
 /// of centres have a common perpendicular as long as the sum or the difference of the radii, which this rule does not
 /// seek; the way along the cross sections takes such a pair and resolves its touches by the zones found at the bottom.
-///
-/// Decision: such a pair takes the general way, decided by this rule before the search, unless the caller reports the
-/// touches. Where the surfaces touch, the distance d stays within the tolerance across a band about the touch whose
-/// width is the square root of the tolerance over the difference of their curvatures, which two tubes of one radius
-/// nearly share; every rim of the way along the cross sections that crosses that band is resolved by the isolation
-/// down to its leaves, each a tube distance, a search of the curve of centres that costs 25 to 50 evaluations of the
-/// fit (1.7 to 4.2 µs against 70 to 85 ns). The general way intersects such a rim with the other surface by its
-/// samples. Measured without reported touches: the mitre of two blend bands, which touch at a point, 8.9 ms along the
-/// cross sections against 3.4 ms the general way; the corner of three rounds r = 16 of crossed revolved arc segments
-/// 3.9 s against 1.3 s, where two of the rounds touch at a second point beyond the faces that nobody reported. A
-/// reported touch is a zone of the search ([`KnownTouch`]), in which a cell of the way along the cross sections is
-/// dropped before its rims are searched; with every touch of a pair reported the way is the faster one: the corner of
-/// the crossed segments 0.28 s against 0.48 s the general way with the same hints, the rims of the end face of a
-/// revolved lens 0.15 s against 0.4 s, five edges of a slot through a cut spindle 0.12 s against 0.18 s. A caller
-/// that reports touches reports all it knows of the pair (the cut of two blends: the corners where both touch a face,
-/// the crossings of their contact curves beyond the faces, the circles in which both end); one that reports only some
-/// leaves the way slower, not wrong. Rejected: a decline after a measured cost or a limit of cells, a trial that is
-/// given up; the zone of a touch found at the bottom, which the way has and which still leaves the rims across the
-/// band; a rule for the circles alone (parallel curves of centres where they meet), which left the mitre of the blend
-/// bands slower; and checking that the reported touches explain every ball the tubes share, which needs every place
-/// where their curves of centres meet, where the test of them stops at the first.
 ///
 /// # Cost
 /// The test of the curves of centres, a few pairs of parts per level about each place where they meet.
@@ -8765,11 +8093,6 @@ fn swapped(p: GuidePoint) -> GuidePoint {
 /// branches (the part beyond it is traced from beside the crossing). Empty where the seed itself lies in such a piece.
 /// A part no longer than the parameter resolution ([`takes_a_step`]) is not asked: it comes back as it is, and its
 /// caller takes it for no branch.
-///
-/// Decision: the part ends at the node, not at the point where the surfaces touch: the data end where they are proven
-/// regular, and the resolution of the crossing takes the end within the zone about that point.
-/// Rejected: data across the piece, whose hook (of the order of 10⁻³ mm where the tubes of a mitre touch) every
-/// algorithm on a NURBS curve would read as a curve that turns back.
 ///
 /// # Preconditions
 /// ends[0].t ≤ 0 ≤ ends[1].t, within the domain of `open`.
@@ -8881,11 +8204,6 @@ fn data_of(
 /// them, so every point of it lies within Δt / 2 of a node), and only there is it projected: once per run of
 /// neighbouring chords within reach, onto the branch along the run, from the parameter of its foot on the nearest
 /// chord. A branch of a closed form is projected onto as a whole, which is cheap.
-///
-/// Rejected: projecting onto the whole branch for every start, which runs Newton on the pieces in every span near the
-/// point, and a point far off (on another branch) comes near many spans; and deciding by the distance from the chords
-/// alone with a threshold relative to the step (as kernels with marched branches do), which gives a start to a branch
-/// passing beside it closer than that threshold, e.g. where branches nearly cross.
 ///
 /// # Cost
 /// Per chord two points, its parameters and a box; the guide is traced over the range of the branch already.

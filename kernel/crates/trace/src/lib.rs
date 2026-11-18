@@ -23,8 +23,6 @@
 //! The recording hangs on the thread (a thread local), not on a parameter: every layer down to numerics records, and a
 //! parameter would appear in every signature of every layer, callbacks included. The thread local breaks no rule on
 //! global state, because the kernel never reads it to decide anything and it exists only inside [`Trace::record`].
-//! Rejected: the trace as a parameter (for the reason above); one global trace for all threads (parallel features in
-//! different worlds would write into each other).
 //!
 //! This crate is the lowest of the kernel. It knows no curves, surfaces or topology: values of events are the trait
 //! [`TraceValue`], implemented by the layer each value belongs to.

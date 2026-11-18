@@ -316,13 +316,6 @@ impl Surface {
     /// Within the window its ends and their reasons are those of the whole domain (see the module: canonical); it
     /// lacks only the ends beyond the window, which bind no search that stays within it.
     ///
-    /// Decision: a search asks for the domain over its window, not for the whole domain. The whole domain of a surface
-    /// built on demand costs what the window does not need: the guide of an intersection curve up to its last chunk,
-    /// and formerly the fit of a blend surface up to the extent of the model (40 fits for the round of a straight edge,
-    /// where a search near the edge needed one or none). Rejected: the window itself as the bounds of the search, which
-    /// would stop it at a side where the surface goes on (a foot followed on a circle growing about a point) and give
-    /// another result than the bounds of the whole domain; the window only finds the ends near the start.
-    ///
     /// # Preconditions
     /// `window` is not empty.
     ///
@@ -344,17 +337,6 @@ impl Surface {
     /// window of the search ([`Surface::search_window`], [`Domain::bounds`]), and at every end beyond which the surface
     /// is not evaluated ([`Surface::held_at_ends`]: a pole of a NURBS surface, an end of the data of a blend surface or
     /// of a curve a surface is built on); unbounded elsewhere.
-    ///
-    /// Decision: the ends beyond which a surface is not evaluated bind wherever they lie, the poles of a NURBS surface
-    /// and the ends of the data of a blend surface, beyond which its evaluation is a violated precondition. An end
-    /// beyond the window binds no search that converges near its start, and one that wanders off finds a point its
-    /// caller rejects by the way it moved; but it evaluates the surface on that way. A NURBS surface is continued
-    /// beyond every side but a pole, so the first long step of a Newton across a pole aborted (a corrector of the
-    /// intersection that replaces an edge on import, from a file whose patch was refined near the start, so that the
-    /// window was a fraction of the distance to the pole). Knowing the poles takes no fit, unlike the whole domain.
-    /// Rejected: a wider window, which only moves the length of the step that aborts; holding the evaluation of a
-    /// NURBS surface at a pole, which would hand a Newton a constant point beyond it and hide the same error from
-    /// every other caller.
     ///
     /// # Cost
     /// [`Surface::search_window`], the domain over it and O(1).
@@ -381,14 +363,6 @@ impl Surface {
 /// Invariant: `range` lies in the request (it is empty if the request lies wholly outside); a reason is set exactly
 /// where the curve ends at or before that end of the request, also with an empty `range`, as with an empty [`Domain`].
 /// Established by the `domain` of each curve.
-///
-/// Deviation: a range that may be empty instead of the two ends t0 and t1. A request wholly beyond the end of a curve
-/// has no part, and two ends for it lay past each other in a value that called them a range: a caller read them as one
-/// and aborted far from the cause. [`Range`] holds their order, so no caller can break it, and each caller must say
-/// what nothing of the request means for it. Rejected: `Option<CurveDomain>` from `domain`, which loses the reason an
-/// extrusion reports as the limit of its surface; a sentinel like the empty [`Box2`], which leaves the ends readable
-/// without the question whether they are a range; private fields, which would guard nothing more: that the range lies
-/// in the request only the `domain` that knows the request can say.
 ///
 /// # Cost
 /// 32 bytes, `Copy`.

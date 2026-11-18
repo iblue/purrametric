@@ -25,9 +25,6 @@ use crate::periodic::{angle_span_at, angle_spans};
 /// Invariant: `radius` > 0 and finite; the frame is right-handed, so the circle runs counterclockwise about its z axis.
 /// Established by [`Circle::new`].
 ///
-/// Decision: a circle has no mirrored frame, for the reason a plane has none ([`crate::Plane`]): x and y define it
-/// alone, and the z axis of a mirrored frame would be the axis of its sense turned around.
-///
 /// # Cost
 /// 112 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -78,9 +75,6 @@ impl Circle {
     /// `frame`: the u line of a surface of revolution about that axis (sphere, cone, torus). Empty where the radius is
     /// within [`LINEAR_RESOLUTION`] of 0, where the line shrinks to a point on the axis, and below that, where it lies
     /// beyond the domain of the surface.
-    ///
-    /// Decision: the linear resolution, because the radius is a length in space and a circle within it of the axis is
-    /// a point by the tolerance model. One place for that rule for every surface of revolution.
     ///
     /// # Cost
     /// O(1).

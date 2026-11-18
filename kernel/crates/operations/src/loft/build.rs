@@ -474,15 +474,6 @@ fn outer_guidance(
 /// beyond its knots), the answer is false and the loft takes the general construction, its sections moved along the
 /// guide instead of turned about the axis.
 ///
-/// Decision: CADFS scales the ring about its centre onto the guide only there, which makes the surface
-/// of revolution of the guide (measured: two coaxial circles with a meridian as their guide give the belt of a torus,
-/// and so do the library parts 00136363, 00177323 and 00519424); elsewhere one guide moves the section along unscaled
-/// (measured: an elbow of two circles in planes at right angles along one guide, 00020073, and a circle on Top to a
-/// smaller one above it off its axis, 00229491, both as CADFS to 1e-4 of the volume, the sections of the
-/// elbow translated copies of those of the loft without the guide). Rejected: scaling every ring about its centre,
-/// which swells the elbow to a radius some eight times its own halfway, where it folds; moving every ring, which misses
-/// the surfaces of revolution by up to 18 % of the volume.
-///
 /// # Parameters
 /// - `world`: the world of the sheets.
 /// - `matching`: the matched sections.
@@ -1006,11 +997,6 @@ type RailEdges = Vec<Vec<RailEdge>>;
 /// section is smooth there and no guide runs. A cut has a vertex on the rail of the part below it, with the distance
 /// of the rail of the part above as its tolerance where they differ. Returns per chain, per side edge, its edges with
 /// their ranges of v.
-///
-/// Decision: the rail of the piece that begins at the vertex, not of the one that ends there: both run through the same
-/// points of the sections, through the same straight line or guide between two sections and through the same v line of
-/// surfaces equal along it through more, and the one at u = 1 of the piece before is the curve of the side edge in the
-/// parameter plane of that piece.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets and the result.

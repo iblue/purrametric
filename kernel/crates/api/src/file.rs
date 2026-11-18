@@ -20,10 +20,6 @@
 //!
 //! Content a kernel did not write may also break preconditions this module does not check (e.g. a dimension out of
 //! its range); the boundary of the request reports that as an internal error and the session stays as it was.
-//!
-//! Rejected: storing the edits that built each sketch instead of its content (numbers of deleted objects would be
-//! drawn again, so names would differ); a binary format (the file is small, and JSON can be read and compared by
-//! developers); names as text (the text of a name is not unique and cannot be parsed back).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -77,8 +73,7 @@ struct PartFile {
     counters: Vec<CounterFile>,
     features: Vec<FeatureFile>,
     rollback: usize,
-    /// Absent in files written before parts had looks, and in files of parts without any. Rejected: a new version of
-    /// the format, which would refuse every older file for a field they all do without.
+    /// Absent in files written before parts had looks, and in files of parts without any.
     #[serde(default, skip_serializing_if = "AppearanceFile::is_empty")]
     appearance: AppearanceFile,
 }
@@ -333,8 +328,7 @@ enum FeatureFile {
     Sketch {
         name: NameIndex,
         suppressed: bool,
-        /// Absent in files written before sketches could be hidden, whose sketches are all shown. Rejected: a new
-        /// version of the format, which would refuse those files for a setting that has a natural default.
+        /// Absent in files written before sketches could be hidden, whose sketches are all shown.
         #[serde(default)]
         hidden: bool,
         placement: PlaneChoiceFile,
@@ -364,8 +358,7 @@ enum FeatureFile {
         regions: Vec<ReferenceFile>,
         path: Vec<ReferenceFile>,
         /// The whole angle of the twist in radians. Absent in files written before a sweep could twist, whose sweeps
-        /// have none, and not written where it is 0, so that such files stay as they were. Rejected: a new version of
-        /// the format, which would refuse those files for a setting that has a natural default.
+        /// have none, and not written where it is 0, so that such files stay as they were.
         #[serde(default, skip_serializing_if = "is_zero")]
         twist: f64,
         operation: OperationFile,
@@ -378,8 +371,7 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         start: Option<ReferenceFile>,
         /// The connections of the sections. Absent in files written before a loft could have connections, and not
-        /// written where it has none, so that such files stay as they were. Rejected: a new version of the format,
-        /// which would refuse those files for a setting whose absence means none.
+        /// written where it has none, so that such files stay as they were.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         connections: Vec<ConnectionFile>,
         /// The guides. Absent in files written before a loft could have guides, and not written where it has none, as
@@ -675,8 +667,7 @@ enum PlaneChoiceFile {
         reference: ReferenceFile,
     },
     /// Read only: a planar face as files wrote it before a sketch could lie on a construction plane. Read as `On`
-    /// with the reference to the face; never written. Rejected: a new version of the format, which would refuse those
-    /// files although their content is a special case of the new one.
+    /// with the reference to the face; never written.
     #[serde(skip_serializing)]
     OnFace {
         face: ReferenceFile,
@@ -838,8 +829,7 @@ enum EndFile {
     },
     /// Without a length: the feature derives it at every regeneration. Added without a new version of the format:
     /// the files written before read as they did, and an older kernel refuses a file with it as an unknown variant
-    /// instead of misreading it. Rejected: a new version, which would refuse every older file for a variant they
-    /// cannot contain.
+    /// instead of misreading it.
     ThroughAll,
 }
 

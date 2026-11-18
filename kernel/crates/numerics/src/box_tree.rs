@@ -155,10 +155,6 @@ impl BoxTree {
     /// held by the boxes finds a near answer early and visits few boxes after it. Each box is visited at most once;
     /// which boxes are visited depends on the answers, the order on the tree alone.
     ///
-    /// Decision: a walk on a stack beside the best-first walk of [`BoxTree::nearest_first`], which visits the boxes in
-    /// the exact order of their distances but keeps them in a queue on the heap: a search asked a hundred thousand
-    /// times per intersection (the foot of a point on a curve of centres) spent a fifth of its time in the queue.
-    ///
     /// # Preconditions
     /// `reach` is not NaN; `visit` returns no NaN.
     ///

@@ -1,8 +1,5 @@
 //! The hash of the bits of values: for comparing results bit for bit without keeping them, e.g. the snapshot of a
 //! test against the result of a later run. It never decides a result of the kernel.
-//!
-//! Rejected: the `Hash` of the standard library. It must give equal hashes for values that are `==`, and 0.0 and −0.0
-//! are `==` with different bits; a geometry that changes the sign of a zero has changed its bits.
 
 use std::hash::Hasher;
 

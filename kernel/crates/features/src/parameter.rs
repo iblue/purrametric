@@ -6,9 +6,6 @@
 //!
 //! Why the kernel: where a length or an angle lies is geometry of the model (the middle of a profile, the normal of a
 //! sketch, the foot on an axis, the normals of the faces at an edge), and the application computes no geometry.
-//! Rejected: the application deriving it from the meshes and sketches it shows, which would compute the same model
-//! geometry a second time, approximated by the tessellation. Why a frame per line and circle: the application then
-//! works in the plane of the frame, as in the plane of a sketch, and needs no vector algebra in space.
 
 use pm_geometry::Frame;
 use pm_numerics::{Vec3, cos, sin};

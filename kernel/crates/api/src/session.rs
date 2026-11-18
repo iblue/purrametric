@@ -58,9 +58,6 @@ pub const HISTORY_DEPTH: usize = 100;
 ///
 /// A session records no trace of its features: the protocol has no request that delivers recordings, so nothing
 /// would read them, and without a trace the kernel reads no clock, which WebAssembly without a host does not have.
-/// Rejected: a trace set by the transport. No transport keeps one (a sink of the debug server would need the file
-/// format of a recording, which is not decided), and once the debug tools ask for recordings, the request that asks
-/// sets the trace on the part, not the transport.
 #[derive(Clone)]
 pub struct SessionConfig {
     /// Writes the reproduction file of a bug in a feature.
@@ -807,7 +804,6 @@ impl SessionState {
     /// change while the user drags a value of the feature, but it changes its quality with the preview: the first
     /// coarse step of a drag tessellates it at the coarse quality and sends all its faces, and the fine preview after
     /// the drag sends all its faces again from the fine tessellation the view keeps, without tessellating them.
-    /// Rejected: a quality per view in the request, a larger contract for the faces of one view sent twice per drag.
     fn preview(
         &mut self,
         edit: &FeatureEdit,

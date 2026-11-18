@@ -247,24 +247,6 @@ impl BlendSurface {
     /// range of u reaches beyond the fit (beyond the domain, which the precondition of a distance forbids, but which
     /// the evaluation clamps to the cross section at the end), the part beyond adds nothing nearer than that end.
     ///
-    /// Decision: the bounds of the spans are kept with the chunks of the fit ([`SpanIndex`]) and built once, on the
-    /// first search over a chunk, instead of per projection over the region. The projection before built the boxes of
-    /// all span areas of the region per call and visited the spans by them; it took a circle at eight places per span
-    /// visited, about twelve spans per projection on the rounds of a revolved lens, which were half of their fillet.
-    /// The boxes here hold the whole circle and stay coarse, but every span they let through is screened by its slab
-    /// and a single circle at its middle first, and the spans are decided nearest bound first, so that the best is
-    /// found early and the bound leaves out the others; only the spans about a minimum are sampled at their ends.
-    ///
-    /// Decision: only the best candidate is refined on the surface, not every root. A root is a foot of the fit's
-    /// circles within the accuracy of the fit, far below the tolerances that compare distances, and the refinement
-    /// moves it by that much; refining every root cost a Newton in two unknowns per root for candidates that lose.
-    ///
-    /// Decision: Newton in u on g, bracketed, instead of Newton in (u, v) from samples. The place on the circle
-    /// follows u in closed form, so each step moves along the surface only, and the bracket from the signs of g at
-    /// the ends of a span holds the root wherever g is continuous; it jumps only where the nearest end of the range of
-    /// v changes sides, downwards, which no bracket from below to above zero holds. Rejected: the refinement on the
-    /// surface alone, which converges from a start one sample away and takes as many steps.
-    ///
     /// # Parameters
     /// - `p`: the point in the world.
     /// - `region`: the range of (u, v) the point is sought in.
@@ -316,12 +298,6 @@ impl BlendSurface {
     /// lies within the distance, every part was bounded beyond it or searched to its minima as the nearest point is.
     /// So it agrees with the distance of [`BlendSurface::nearest`] against `distance` up to the `accuracy` of the
     /// foot.
-    ///
-    /// Decision: a decision of its own for a caller that asks whether a point lies within a reach, not how far. The
-    /// way along the cross sections asks this of every cell near the tube of a blend beyond its range, and the search
-    /// for the nearest point went on to the best candidate and refined it on the surface after the first candidate
-    /// within the reach had decided; on a blend with 685 spans its projections were most of the cells. Rejected: a
-    /// bound from the boxes of the patches of the blend alone, which are too coarse near its tube to decide.
     ///
     /// # Preconditions
     /// As for [`BlendSurface::nearest`]; `distance` is not NaN.

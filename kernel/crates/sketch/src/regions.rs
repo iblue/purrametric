@@ -36,12 +36,6 @@
 //! whose box meets its own (a candidate that contains it has its points in its box). A sketch of 50 entities takes
 //! well under 1 ms. The lists of
 //! curves, points, edges and cycles are allocated per call; regions are computed after a solve, not while dragging.
-//!
-//! Rejected: a ray with parity per region instead of tracing (it says whether a point lies in an area, not which
-//! edges bound it); regions only from closed chains of shared points (a line through a circle would give no halves,
-//! which is exactly what users draw to divide a profile); rejecting entities on each other (drawing a line twice is a
-//! common slip, and as one edge it does no harm); keeping bridges as slits (an extrusion would make a wall of no
-//! thickness from them).
 
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -206,11 +200,6 @@ impl Region {
     /// The shared edge comes first because rays may not decide at all for a neighbour: a half disc whose arc lies on
     /// the outer contour of `other` and whose diameter runs along a horizontal line of it gives no point whose ray
     /// decides.
-    ///
-    /// Decision (the translator of the library sampled both regions into polygons and tested a point of a
-    /// triangulation): a crescent between two arcs of a large sketch tapers to tips thinner than any chord relative to
-    /// the size of the sketch, and its sampled loops crossed there, so that the triangulation failed. The rays of step
-    /// 9 need no sampling. Rejected: a finer chord, which only moves the thickness at which the tips cross.
     ///
     /// # Preconditions
     /// Both regions come from the same solved sketch; a ray from one of the tried points decides (see

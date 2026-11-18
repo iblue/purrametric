@@ -23,16 +23,6 @@
 //! The second derivatives of S over the region are those at the middle plus the bounds of the third ones times the
 //! half widths, for the curvature of an intersection curve.
 //!
-//! Decision: the Taylor polynomial about the middle, one evaluation of the third derivatives, as the patch. Its
-//! deviation is exactly what the certificate bounds: a patch built otherwise (the bicubic Hermite patch from the
-//! values and derivatives at the four corners, a fit by least squares) is certified through the same Taylor
-//! polynomial, as |S − F| ≤ |S − T| + |T − F|, so its bound is never smaller, and it costs four evaluations or a grid
-//! of them more. The patches of neighbouring regions do not join; the subdivision uses each one alone. Rejected: the
-//! Hermite patch, which joins its neighbours C1 at no use to the search, for its cost; a certificate by the Lipschitz
-//! constants of S and of the patch alone (|S − F| at the corners plus (Lip S + Lip F) times the half diagonal), whose
-//! bound falls only with the width of the region, so that its ratio to the size of the region, which the search
-//! compares with its target, never shrinks.
-//!
 //! Rounding: every bound is computed with its operations rounded outward ([`UpperBound`], [`LowerBound`], ranges of
 //! [`pm_numerics::Range`]): the half widths about the middle as computed, the remainders, Δ and δ_u, δ_v up, N down,
 //! the arcsine of Δ / N up by the error bound of the arctangent; the bounds of the higher derivatives the types give
@@ -150,12 +140,6 @@ impl Approximation {
     /// normals the narrower of this cone and that of the coefficients of the normal of the cut patch widened by the
     /// angle of the deviation of the normals, both of which hold every normal of the surface over `part`.
     ///
-    /// Decision: the bounds of the whole region, not new ones over the part. A new approximation costs an evaluation of
-    /// the third derivatives and the bounds of the higher ones (a guided loft about 20 µs), the cut patch only its
-    /// coefficients; the deviation stays as it was where the part is smaller, so whoever needs it to fall with the
-    /// part asks [`crate::Surface::approximate`] over it. Rejected: scaling the deviation down with the size of the
-    /// part, which the remainder of the whole region does not prove.
-    ///
     /// # Preconditions
     /// `part` lies in the region of the patch and has a width in both directions.
     ///
@@ -227,13 +211,6 @@ pub(crate) fn widened_angle(half: f64, angle: UpperBound) -> f64 {
 /// largest such error of the polynomial everywhere (the Bernstein basis is a partition of unity), and its derivatives
 /// along u within 2 · 3 / β of that (the coefficients of the derivative are 3 / β times the differences of neighbours),
 /// along v alike.
-///
-/// Decision: the offsets α from the middle as given, not the half width about the centre of the region, which the
-/// middle, the centre rounded, is not: the expansion holds the polynomial about the point its coefficients belong to.
-/// Decision: an error bound counted at the formula, not ranges rounded outward through it: on ranges the conversion was
-/// some 2000 operations, 16 µs per patch, three times the cost of a whole approximation before; the separable passes
-/// with their magnitudes cost about a microsecond. The count belongs to this function alone, and the test of the
-/// conversion checks the bound against the enclosure on ranges.
 ///
 /// # Returns
 /// The patch and the bounds of its distance from the polynomial in position, along u and along v.

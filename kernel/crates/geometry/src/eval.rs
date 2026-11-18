@@ -182,10 +182,6 @@ pub trait SurfaceEval {
     /// type that continues beyond a fold (a [`crate::BlendSurface`]) continues the density smoothly there, negative
     /// behind the fold, where the norm has a kink.
     ///
-    /// Why: an integral over a face reaches out of the face with the triangles of its polygon and takes that back with
-    /// the corrections of its sides, so that the density has to be integrable by the rule there as well. No sampling of
-    /// the boundary keeps the triangles out of a fold that runs along it.
-    ///
     /// # Cost
     /// First derivatives of the surface.
     fn area_density(&self, u: f64, v: f64) -> f64 {
@@ -262,16 +258,6 @@ pub trait SurfaceEval {
     /// guided loft of half circles, over more than one turn of it). Between two such places it leaves the point by the
     /// width of what lies between them; at a pole, where one point has many parameters, it stays there, and next to a
     /// point the point on the way lies within the distance.
-    ///
-    /// Decision: the golden fraction of the way, not its middle. A surface that winds k turns between the two places
-    /// comes back to the point at every multiple of 1/k of the way, and at the middle wherever k is even: the plane
-    /// x = 1 against a guided loft of half circles over 3.5 turns gave 4 of its 7 branches, the starts two turns apart
-    /// counting as one. The golden fraction is a multiple of 1/k for no k, and by Hurwitz lies at least 1/(√5 · k) of a
-    /// turn from every multiple of it, so two places count as one only beyond (turn / reach) / √5 turns, millions of
-    /// turns at the lengths and tolerances of a model. Rejected: a walk along the way with steps from the bounds of the
-    /// derivatives, which cost thousands of evaluations per question on a blend, where those bounds are loose over a
-    /// large range; and the first derivatives at `a` times the step, which at a pole and beside it overrate a step along
-    /// a small circle by up to π over its chord, where a point on the way stays within the chord.
     ///
     /// # Preconditions
     /// `a` and `b` are finite and lie in the domain; their points coincide within `reach`; and the surface does not
@@ -399,9 +385,6 @@ pub trait SurfaceEval {
     /// pieces without width in a direction carry no derivative across it (see each type). Empty where the type has no
     /// bound it can prove.
     ///
-    /// Decision: two bounds, one per direction, not one for |∇S|: the chain rule of a curve on the surface weighs them
-    /// with |u′| and |v′| (a line along u needs no bound across it), and the Lipschitz constant follows from both.
-    ///
     /// # Preconditions
     /// `region` lies in the domain and is not empty.
     ///
@@ -432,14 +415,6 @@ pub trait SurfaceEval {
     /// type, e.g. the cross section of a blend surface as a circle, so that intersections and projections take its
     /// closed forms. Empty where the line contracts to a point within the linear resolution (a pole). For the rims of
     /// pieces of a surface, e.g. where the start points of an intersection are searched.
-    ///
-    /// Decision: within the linear resolution, not exactly. The start points that the intersection of two surfaces
-    /// finds on a line are pulled onto both surfaces by the corrector before they are used, and a line along which the
-    /// surfaces touch becomes a branch whose deviation from its own surface, a few times the accuracy of a fit
-    /// ([`pm_numerics::FIT_ACCURACY`]), lies below the linear resolution, the least tolerance of every edge. Rejected:
-    /// the curve of the surface along the line of its parameter plane wherever the line is not exactly a curve of a
-    /// simpler type, exact but generic: every intersection with the cross section of a blend took the general way of
-    /// sampling and refinement, which a circle meets in closed form.
     ///
     /// # Preconditions
     /// `at` lies in the domain.
@@ -868,14 +843,6 @@ pub trait SurfaceEval {
     /// (the default). For the remainders of the Taylor polynomials with which [`Surface::approximate`] certifies a
     /// polynomial patch of the surface.
     ///
-    /// Decision: the third and the fourth order, not the first. A certificate from bounds of order k leaves a
-    /// remainder of order hᵏ over a region of width h. The caller of an approximation asks for a deviation relative to
-    /// the size of its region, e.g. a thousandth of it; with bounds of the first order (the Lipschitz constant,
-    /// [`SurfaceEval::lipschitz`]) the certified deviation of a region is about the Lipschitz constant times its half
-    /// diagonal, a fixed fraction of its size that no subdivision lowers, and a deviation of 10⁻⁶ mm over a surface
-    /// 100 mm wide needed cells of 10⁻⁸ of its width. Rejected: the first order, for that; the second order alone,
-    /// whose remainder still falls only with h².
-    ///
     /// # Preconditions
     /// `region` lies in the domain, is bounded and not empty.
     ///
@@ -910,12 +877,6 @@ pub trait SurfaceEval {
     /// [`SurfaceEval::higher_derivative_bounds`]), and a range of its values on either side of the joint would make a
     /// remainder of the fourth order finite that does not hold. A jump of the fourth order alone, the third
     /// continuous, is allowed: the ranges then hold its values from both sides, which is what such a remainder needs.
-    ///
-    /// Decision: an interface of its own beside [`SurfaceEval::higher_derivative_bounds`], not a tighter form of those
-    /// bounds. The search by Taylor patches ([`Surface::approximate`]) takes the cheap bounds of the lengths: on a
-    /// twisted sweep the enclosures made a Taylor patch 1.9 times as costly and the pairs of the subdivision fell in one
-    /// of 26 part tests. Consumers that halve a piece or a cell for a loose bound, at more than the cost of an
-    /// enclosure per halving, take these: the proof of a piece on a surface, the band of two surfaces.
     ///
     /// # Preconditions
     /// `region` lies in the domain, is bounded and not empty.
@@ -1198,9 +1159,6 @@ pub trait CurveEval {
     /// NURBS curve that is not rational; otherwise, the default, the box of the directions of the tangent cone times
     /// the speeds up to the derivative bound ([`derivative_box_from`]), which holds the origin.
     ///
-    /// Decision: a box, not a direction and a bound of the speed: a cone of directions times [0, bound] holds the zero
-    /// vector, so a sum of such derivatives never excludes zero, and the cone of a cross product with it says nothing.
-    ///
     /// # Parameters
     /// - `t0`: the start of the range.
     /// - `t1`: the end of the range.
@@ -1244,12 +1202,6 @@ pub trait CurveEval {
     /// A box that surely contains the curve over [t0, t1], a part of one of its spans, for telling that part apart
     /// from another curve: tighter than [`CurveEval::bounding_box`] where a type can box a part of a piece cheaply
     /// (the cut parts of a curve on a surface, see [`crate::SurfaceCurve`]), otherwise that box.
-    ///
-    /// Decision: a box of its own for the parts of a span, not a tighter bounding box. The bounding box of a range
-    /// enters searches whose results follow from it bit for bit: tighter there, the faces of mirror-symmetric twins of
-    /// a hollow torus swapped their ranks and the classification of points against the boundary of a face failed more
-    /// solves. The parts of a span decide only which parts the intersection of two curves leaves out without an
-    /// evaluation, which loses no point either way.
     ///
     /// # Preconditions
     /// t0 ≤ t1, finite.
@@ -1315,10 +1267,6 @@ pub trait CurveEval {
     /// near curves the piece never reaches, and the intersections of crossing cylinders solved up to three times as
     /// often where it did not.
     ///
-    /// Decision: the spans and their boxes from one call, not the boxes alone beside [`CurveEval::spans`]. A type that
-    /// keeps its boxes finds the spans and the boxes in the same walk over its natural spans, which the two calls made
-    /// twice.
-    ///
     /// # Preconditions
     /// Those of [`CurveEval::spans`]; the range is finite.
     ///
@@ -1344,11 +1292,6 @@ pub trait CurveEval {
     /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
     /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
     /// against which a closed form is tested.
-    ///
-    /// Deviation: the target is at least [`MODEL_SPACING`]. On a span a micrometre long far from the origin the
-    /// relative target falls below the rounding of the points themselves: the derivative of a fit there comes from
-    /// differences of control points hundreds of millimetres from the origin over a span of 10⁻⁴, and it scatters by
-    /// 10⁻¹⁰ of its size from one evaluation to the next, which no quadrature integrates to 10⁻¹² of the chord.
     ///
     /// # Preconditions
     /// The range is finite.
@@ -1472,10 +1415,6 @@ pub trait PCurveEval {
     /// Bounds of |u′| and of |v′| over [t0, t1]: conservative and deterministic. For the chain rule of a curve on a
     /// surface, |C′| ≤ |S_u| · |u′| + |S_v| · |v′|. Empty where the type has no bound it can prove.
     ///
-    /// Decision: a bound per coordinate, not one of |c′|: the chain rule weighs each with the bound of the surface in
-    /// its direction, and a line along one axis contributes nothing across it, also where the surface has no finite
-    /// bound there (a region without width in that direction).
-    ///
     /// # Preconditions
     /// t0 ≤ t1.
     ///
@@ -1576,12 +1515,6 @@ fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) ->
 
 /// An analytic surface with a signed distance and an inverse in closed form, for the reduction while tracing and
 /// for projections in closed form.
-///
-/// Decision: a cone and a torus whose major radius is not above its minor radius implement the trait too. For them
-/// the type does not decide whether the signed distance is valid, its values do; [`AnalyticSurface::is_implicit`]
-/// tells, and [`AnalyticSurface::signed_distance`] has it as precondition. [`AnalyticSurface::uv_of`] holds for every
-/// such surface, because it is defined as the nearest point. Rejected: two traits by the kind of torus (the kind is a
-/// value, not a type).
 pub trait AnalyticSurface {
     /// True if the lines u = const are circles in v (sphere, torus), false if they are lines (plane, cylinder, cone).
     const U_LINES_ARE_CIRCLES: bool;
@@ -1623,11 +1556,6 @@ pub trait AnalyticSurface {
     /// deterministic, grown by the angular resolution like [`SurfaceEval::normal_cone`]. For the start points of an
     /// intersection in which this surface enters by its distance: where the cone over the box of a piece of the other
     /// surface is separated from the normal cone of that piece, the distance has no critical point over the piece.
-    ///
-    /// Decision: the gradient over the whole box, not only the normals at the points of the surface in it. A closed
-    /// branch over the piece encloses an extremum of the distance, at a point of the box that lies off the surface,
-    /// where the gradient is the normal at a foot that may lie outside the box. Rejected: the normals of the surface
-    /// over the part of its parameter range inside the box, which miss those feet.
     ///
     /// # Preconditions
     /// [`AnalyticSurface::is_implicit`]; `bounds` is finite and not empty.

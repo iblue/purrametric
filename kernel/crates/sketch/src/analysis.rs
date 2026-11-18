@@ -15,9 +15,7 @@
 //! rows, 2,587 unknowns and 16 s densely; 230 blocks of at most 12 rows and 26 unknowns). Rank, null space and
 //! dependent rows are those of the whole matrix: it is block diagonal after permuting rows and columns. The
 //! threshold of the rank stays relative to the largest pivot of the whole matrix ([`Matrix::largest_column_norm`]),
-//! so that a block counts the same pivots as zero as the whole decomposition. Rejected: a sparse QR of the whole
-//! matrix, which also helps a single large block but is a solver of its own; the blocks are exact, simple, and cover
-//! the sketches of real parts, whose blocks are profiles.
+//! so that a block counts the same pivots as zero as the whole decomposition.
 
 use pm_naming::Name;
 use std::cmp::Ordering;

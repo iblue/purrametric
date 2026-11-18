@@ -2,9 +2,7 @@
 // normals at the middles of its own sides, from which the shaders lay the normal quadratically over it.
 //
 // The kernel sends indexed meshes; the side normals belong to triangles, not to points, so the records repeat a point
-// once per triangle that has it (about six times the memory of the indexed points). Rejected: indexed drawing with the
-// side normals looked up per triangle in a texture, which needs the triangle's index in the shader; WebGL2 has no
-// gl_PrimitiveID.
+// once per triangle that has it (about six times the memory of the indexed points).
 import type { FaceMesh, Revived } from '@purrametric/protocol';
 
 import { check, element } from '../bug';

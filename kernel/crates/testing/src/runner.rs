@@ -401,12 +401,6 @@ impl TestRunner {
     /// marker behind it, and returns it with the time of every feature computed, in the order of the part; a
     /// suppressed feature, which computes nothing and has no recording at the other levels, has no time.
     ///
-    /// Decision: the times come from the run without a trace, so that they hold what a user waits for, without the
-    /// readings of the clock of the spans. A regeneration of the whole part says nothing about its features, and the
-    /// trace is off; moving the marker computes the same features in the same order, which the comparison of the
-    /// hashes with the other runs checks. Rejected: the durations of the recording at `Spans`, which include the
-    /// trace.
-    ///
     /// # Cost
     /// One regeneration of the part, two readings of the clock per feature.
     fn regenerate_timed(&self, test: &PartTest, opened: OpenedPart) -> (Regenerated, Vec<FeatureTime>) {

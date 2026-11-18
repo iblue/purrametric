@@ -63,10 +63,6 @@ impl MeshQuality {
 /// the points on the line where the mesh closes in the parameter plane occur twice, once on each side, at the same
 /// place in space; the topology is spared the seam.
 ///
-/// Deviation: the mesh names its face, edges and vertices by ID in the world it was made for, not by name. So it can
-/// be drawn for a world in the middle of a feature, whose new edges and vertices have no names yet (the trace, a
-/// debugger); whoever holds the world resolves the names (the session, for what it sends to the UI).
-///
 /// Invariants: `points`, `normals` and `uvs` have one entry per point; `side_normals` three per triangle; every index
 /// is below the number of points. Established by the tessellation.
 #[derive(Clone, Debug, PartialEq)]
@@ -159,13 +155,6 @@ impl Tessellation {
     /// The tessellation of `new` from this one, which belongs to `old`: only faces whose mesh can have changed are
     /// tessellated, removed faces drop out, every other face shares its mesh with this one. At another quality every
     /// face is tessellated anew. The result is the one of [`Tessellation::new`] for `new`.
-    ///
-    /// Deviation: not only the faces the comparison of the face arenas reports. A mesh depends on the loops, lanes,
-    /// edges and vertices of its face as well (a split edge changes a loop, a moved vertex its edges), so the changes
-    /// of those arenas are followed up to their faces in `new`; and on the samples its edges share with their other
-    /// faces, so a face whose neighbour asks for other samples at their edge is tessellated too. A renamed edge or
-    /// vertex gives its faces new meshes as well, although their numbers are the same: whoever sends meshes with
-    /// names sees the change by the new mesh.
     ///
     /// # Preconditions
     /// `old` and `new` belong to the same family; this tessellation was made for `old`.

@@ -129,13 +129,6 @@ impl BlendSurface {
     /// changes from a face to the next across a smooth edge, and the round of the edge beyond. A circle is symmetric,
     /// so the order of the supports does not matter.
     ///
-    /// Decision: the definitions compared bit for bit, as the equality of surfaces compares them: the blends of one
-    /// chain share the surfaces of their supports and the cross section. Whether both curves of centres lie on one
-    /// branch is not asked here: two rounds between the same surfaces at different places (the feet of a cylinder at
-    /// both sides of a tube it passes through) roll the same ball on different branches. That follows from the topology
-    /// (two faces joined across a smooth edge share the centres along it), which only the caller knows. Rejected: the
-    /// centres compared within a tolerance, a measurement where the definitions decide.
-    ///
     /// # Parameters
     /// - `other`: the blend surface to compare with.
     ///
@@ -176,10 +169,6 @@ impl BlendSurface {
     /// the surface ([`BlendSurface::nearest`]): every bound of a span holds the centres as well as the circles. For a
     /// point outside the tube both feet lie at the same u, since the nearest point of the boundary of the union lies on
     /// the circle of the ball nearest to the point, in the plane through its centre across M.
-    ///
-    /// Decision: the foot on M, not the foot on the surface with the sign of the normal there. The distance from M less
-    /// r is a function of space alone, 1-Lipschitz everywhere; the foot on the surface jumps where the nearest circle
-    /// changes (on M and on the medial surfaces of the band), and the sign taken there would jump with it.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `us` is finite.
@@ -274,15 +263,6 @@ impl BlendSurface {
     /// the fit over it; no statement where a part still reaches the box: a point of the box may lie on M, as one does
     /// where the box holds the foot of its centre on M.
     ///
-    /// Decision: the parts that hold no foot by the change of g fall away, not only those beyond the reach. Near the
-    /// surface the reach holds the centres along a stretch of M about √(8 · r · a) long for parts of half diagonal a,
-    /// since the distance from c grows only with the square of the step along M: at r = 16 and parts of a tenth of a
-    /// millimetre the directions from that stretch spread over a tenth of a radian, wider than the angle at which two
-    /// rounds at a corner of crossed revolved arc segments cross, and the cells along their cut never became leaves.
-    /// The change of g keeps the parts within about h / (1 − r · κ) of the foot along M, so that the cone shrinks with
-    /// the box. Rejected: the reach alone with finer parts, whose stretch shrinks only with the square root of their
-    /// size while their number grows.
-    ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `bounds` is finite and not empty; `us` is
     /// finite.
@@ -356,11 +336,6 @@ impl BlendSurface {
     /// apart from the box of `toward` and is no wider; otherwise the union of the cones of both halves, while
     /// `halvings` remain; where none remain, the cone of the part where it lies apart, every direction where it does
     /// not.
-    ///
-    /// Decision: the parts are those of the Bézier points of the centres ([`SpanIndex`]), not of the whole fit: the
-    /// cone asks only of M, and every cut and bound of the thirteen coordinates of a cross section moved four times
-    /// the numbers for the same three. The centres of a cut of the fit are the cut of its centres, the same convex
-    /// combinations, so the cones keep their bits.
     ///
     /// # Cost
     /// The point and derivative of the centres and an arc sine per part, and per halving two cuts of the part
@@ -461,17 +436,6 @@ impl BlendSurface {
     /// On the fit, e · M′(u) vanishes and |s − M(u)| equals r only within the accuracy of the fit; |s − M(u′)| then
     /// falls below |s − M(u)| by at most the square of that defect over m₁² − r · K, far below the accuracy, which the
     /// margin of the angular resolution in the comparison of r · K against m₁² keeps away from zero.
-    ///
-    /// Decision: a proof over balls and bounds of the fit, not the tube distance sampled on the surface. The tube
-    /// distance is zero on the surface where the proof holds and below zero where it does not, and a sample shows only
-    /// what it hits: two parts of the curve that come near each other over a millimetre overlap there only. Rejected:
-    /// the band of a fold alone ([`BlendSurface::band_folds_with`]), which sees the local fold but not two far parts of
-    /// the curve, and only at the knots.
-    ///
-    /// Decision: only the surface within `space`, the space a search covers; a search region of a blend may span its
-    /// whole domain, chunks beyond the edge that wind around the curve again and overlap the core, of which a search
-    /// within the space of the faces sees nothing. Rejected: the whole range, which declined such pairs for an overlap
-    /// far from the faces.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `range` is finite and not empty and lies in
@@ -589,14 +553,6 @@ impl BlendSurface {
     /// h (c the centre of a box, h half its diagonal), less and plus a bound of their rounding. Both conditions only
     /// grow harder as m₁ falls and K grows, so where they hold for these bounds they hold for the least and the
     /// largest over the parts, and the cell is proven; only where they do not are the parts taken one by one.
-    ///
-    /// Decision: the bounds of the run before the pass over its parts. The parts within the radius of a cell are a run
-    /// of about 2r over the length of a part, and the pass over them dominated the proof where the parts are short: a
-    /// round r = 4 whose fit has 685 spans took 163 million instructions for the first level of its proof, 126 million
-    /// with the bounds of the run; the rest is the query of the near parts that bounds the interval. The boxes of a run
-    /// are found in O(1) from a table of the boxes of runs of 2ᵏ parts, and decide the same as the pass where they
-    /// decide. Rejected: the least and the largest found exactly from a tree of the boxes, which visited more
-    /// nodes than the pass saved on the rounds of crossed revolved arc segments.
     ///
     /// # Cost
     /// An evaluation of the fit with its first derivative, a query of the tree (an allocation), a pass over the near

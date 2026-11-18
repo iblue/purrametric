@@ -6,12 +6,11 @@ use crate::record::TraceLevel;
 ///
 /// `Feature` carries no name: the name of a feature belongs to a layer above the trace. The recording carries it
 /// instead ([`crate::TraceRecord::feature`]), as text for developers, and there is exactly one feature span per
-/// recording. Rejected: an index of the feature (unreadable in a log), a type parameter for the name (it would spread
-/// through every recording and sink).
+/// recording.
 ///
 /// The spans of intersections carry the kinds of their objects as static texts of the layer that opens them, the
 /// identifiers of the variants as in the source: this crate knows no curves and surfaces, and a text costs nothing to
-/// copy. Rejected: the index of the variant (unreadable in a log, and its meaning would live in another crate).
+/// copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Span {
     /// Features: the whole feature, opened at the boundary.

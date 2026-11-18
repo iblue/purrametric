@@ -17,10 +17,6 @@
 //!
 //! The pieces in a zone of touch are checked like every other: the bound of a piece must hold wherever it lies, also
 //! where its deviation is not yet held to the tolerance.
-//!
-//! Decision: the knot intervals of the data, not the pieces of the tracing. The check takes what an edge holds, whoever
-//! built it, through the one conversion of an interval into a piece; the pieces of tracing are those intervals.
-//! Rejected: asking the tracing for its pieces, which only an intersection traced in the same run has.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

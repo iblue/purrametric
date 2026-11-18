@@ -12,13 +12,6 @@
 //! - **Versions are shared between threads without locks**, and what only a discarded version used is freed when it is
 //!   dropped, without a garbage collector or an explicit call.
 //! - **Iterating all objects is almost as fast as over an array.**
-//!
-//! Rejected: a full copy per version (60 times the memory of the history); an `Arc` per object (a version copies n
-//! pointers and objects scatter in memory); flat blocks (a version copies n / block size pointers); a pool with
-//! indices (needs its own mark-and-sweep and synchronized appending); changing in place with an undo log (faster and
-//! smaller, but a world would no longer be a value: the input of a feature would change, versions could not be shared
-//! without locks, and a bug could not be reproduced on an unchanged input); a counter per version (two versions of the
-//! same base would assign the same ID); `u64` IDs against exhaustion (11 % more memory of the topology, for good).
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 

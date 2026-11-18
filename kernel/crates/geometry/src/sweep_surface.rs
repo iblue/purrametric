@@ -405,10 +405,6 @@ impl SweepSurface {
     /// the profile up to the fourth order (the fifth for the spine) is not finite over the region: a joint of either
     /// lies in it.
     ///
-    /// Decision: the centred form, which falls with the width of the region to the values at a point, against the
-    /// bounds of the terms, which do not: along a ring the bounds of ∂v⁴ S were 80 times the largest measured over the
-    /// box of a piece of a step of tracing, ∂v³ S 14 times, because P″ … P⁽⁵⁾ entered the jets of ω symmetric about 0.
-    ///
     /// # Cost
     /// The enclosures of the spine and of the profile ([`Curve::derivative_enclosures`]), the frame at the middle, the
     /// jets of ω over ranges and some four hundred operations on ranges; no allocation.
@@ -940,13 +936,6 @@ impl SweepMotion {
     /// next order (in `higher`, those of the lengths of P″ … P⁽⁵⁾) times the reach from it, met with the range
     /// symmetric about 0 from their own bound; P⁽⁵⁾ symmetric. ∞ where the box of P′ holds the origin, so that q
     /// encloses 0. As in the Taylor patches, the error of the evaluation at the middle is not added.
-    ///
-    /// Decision: the centred form for P″ … P⁽⁴⁾. Symmetric about 0 from their bounds alone they made the derivatives
-    /// of ω large where ω is constant (a circular spine), and the bounds of ∂vᵏ S of a twisted ring 80 times the
-    /// measured; centred they fall with the width of the range to the values at its middle. Formed here from the
-    /// value at the middle and `higher`, not taken from the enclosures of the spine ([`Curve::derivative_enclosures`]):
-    /// the caller holds the bounds of P″ … P⁽⁵⁾ already, which those would compute again, and they meet P′ with its
-    /// centred form too, which would change the bounds the search takes.
     fn angular_velocity_bounds(&self, v0: f64, v1: f64, higher: [UpperBound; 4]) -> [UpperBound; 4] {
         let d = self.spine.derivative_box(v0, v1);
         let first = std::array::from_fn(|k| Range::new(d.min.component(k), d.max.component(k)));

@@ -1,10 +1,6 @@
 //! The values of trace events that need the tessellation: a rectangle of a surface, a world, and the mesh of a face
 //! itself. A debugger draws them the same way, e.g. the world a feature is working on, halfway through an
 //! operation.
-//!
-//! Deviation: [`TracedSurface`] lives here, not in the geometry. Drawing a surface meshes it with the refinement of
-//! the tessellation, which lies in this layer; a second meshing in the geometry would be a second implementation of
-//! the same algorithm.
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;

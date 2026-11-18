@@ -34,18 +34,7 @@ pub struct FilletSet {
 ///
 /// Supplement to the fillet of the architecture, whose overflow stays on the defaults of the blend: the user chooses
 /// between those defaults and one resolution for every overflowed edge, the choices systems on the market offer (e.g.
-/// Default, Keep edge and Keep surface). Rejected: a flag, as the choice names resolutions, neither of them the absence
-/// of the other; the whole policy of the blend, whose combinations the user has no words for; a flag that keeps every
-/// overflowed edge beside a choice between the defaults and the notch, which named the cliff edge twice.
-///
-/// Decision: the defaults of the blend stay the default of the fillet, and keeping the edge is a choice of its own,
-/// not the default. Keeping every overflowed edge by default changed the result of 21 of the 297 part tests, rounds
-/// over edges of the same convexity that the defaults notch (the lids of blocks rounded as hip roofs, rounds wider
-/// than the face beside them), and failed on several of them; the programs of the library leave the overflow to the
-/// defaults of their system unless they ask to keep the edges. Where the overflowed edge has the opposite convexity
-/// in the middle of its chain both choices keep the edge, as systems on the market do by default and keeping the edge
-/// (measured 2026-11-01 on the round of the foot of a boss beside the rim of a block and the round of the rim of a
-/// wall lower than the radius).
+/// Default, Keep edge and Keep surface).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Overflow {
     /// The defaults of the blend, by the convexity of the overflowed edge: a cliff edge over one of the opposite
@@ -55,21 +44,11 @@ pub enum Overflow {
     /// The ball rolls along every overflowed boundary edge, which stays (a cliff edge), whatever its convexity or
     /// earlier G1 status: also along the rim of a hole, from where its contact curve leaves the support to where it
     /// comes back. A smooth rim of an earlier blend remains a constraint and may become a crease.
-    ///
-    /// Decision: where no such cliff edge can be built the fillet fails with [`pm_operations::BlendError::Overflow`]
-    /// naming the edge, and never notches over it: an option that asks to keep an edge and silently removes it builds
-    /// geometry the user did not ask for. Rejected: falling back to the defaults of the blend, which made the choice
-    /// look without effect (a round over a hole gave the same body with all three choices); a warning beside the
-    /// fallback, which still leaves that body in the model.
     KeepEdge,
     /// [`Overflow::KeepEdge`] as far as it can be built, and the notch or the defaults of the blend where not: what a
     /// program from another system means that asks to keep the edges, whose references hold the notch where the edge
     /// cannot stay (library parts 00736335, 00740638). For translated programs only: the user chooses between the other
     /// three, and a part that holds this one shows it without offering it.
-    ///
-    /// Decision: a choice of its own and not a flag of the translator, as the feature has to rebuild alike from the
-    /// file. Rejected: translating to [`Overflow::KeepEdge`], which fails where those references hold a body (20 parts
-    /// of 10,000); to [`Overflow::ByConvexity`], which loses the kept edges where they can be built.
     KeepEdgeOrFallback,
     /// The round runs on along the continuation of its support and is cut off by the face behind every overflowed
     /// edge, which grows or shrinks up to it (a notch), e.g. the side of a block that grows up to the round of a boss
@@ -284,29 +263,6 @@ impl FilletFeature {
             // the round of a block past the foot of a round boss on its side, which grows down to the round. The copy
             // of the world costs nothing, its arenas are shared until written. A failure of all of them is reported as
             // that by convexity, the defaults. `KeepEdge` falls back to none of them.
-            //
-            // Decision: the face grows only where the sewing of the first try and of the try by convexity found no
-            // closed faces, a statement about the edges kept; the try that keeps the rim of an older round as well
-            // keeps more edges and is not asked. Any other failure ends the tries: an intersection that did not
-            // converge says nothing about the shape, so the ball may well roll along that edge, and the grown face
-            // would then be a different body, not the same one built another way: the rim of a washer on a disc whose
-            // wall is lower than the radius rolls along the foot of the wall, and growing the disc moves the foot by
-            // 0.05. A blend that consumes the body is an answer of its own. Rejected: trying every policy on every
-            // failure, which replaces a failure by a wrong body.
-            //
-            // Decision: an older round is rebuilt around the new one only after all of this failed (the option
-            // `older_rounds`): where any overflow closes the body with the rounds as they are, that is the result,
-            // and a body that is refused for the first of them must not become another one by a rebuild that comes
-            // before the overflow that resolves it. Rejected: the rebuild inside every try, which changed the bodies
-            // and doubled the work of rounds the second try closes.
-            //
-            // Decision: each later try runs only where the failure before says it can change the outcome
-            // (`BlendFailure`), which the failed blend learned on its way: the rim of an older round is kept only
-            // where phase B met one, since elsewhere that option is never read and the try repeats the first blend;
-            // the rebuild only where an older round is in the way of a chain and the error may come from it, since
-            // without one it fails at once. Measured on the 518 part tests and 76 bug reports: 4 of 5 tries keeping
-            // the rim and 52 of 60 rebuilds ran for nothing, and no outcome depends on them. Rejected: asking the body
-            // before each try, which repeats phase A of the blend that failed.
             let result = ctx.operation(OperationKind::Blend, |world| {
                 let before = world.clone();
                 let plain = BlendOptions {

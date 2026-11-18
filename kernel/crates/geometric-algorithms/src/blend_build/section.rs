@@ -47,18 +47,6 @@ impl Build<'_> {
     /// acceleration of the ball at the anchor and the velocity of the limit at the end t, whose Δ = B′ₜ − B′ₐ − B″ₐ·h.
     /// The centre, the contact points and their rates stay those of the solution.
     ///
-    /// Why: there the system resolves the points but not their motion. The motion of the ball sets the plane of the
-    /// circle and its derivative the turn of that plane, solved with the Jacobian off by the error of the point, so
-    /// they carry it times 1 / opening and 1 / opening². On the rim rounded up to the tangent point of its wall with
-    /// a boss the nodes at the breaks of the edge within 10⁻⁴ of the run-out turned the circle at random by up to
-    /// 7 · 10⁻³ of its radius between them, and the intersections with the surface there needed three times the
-    /// cells. B′ is analytic across the end, and over the stretch the quadratic follows it to its third derivative.
-    ///
-    /// Decision: the motion of the ball modelled, not the breaks of the edge left out of the nodes there, which
-    /// smoothed the circles as well but stalled the fit of the contact points beside the C2 joins of a trace (see
-    /// [`Self::run_out_section`]). Rejected: the closed form of the second order of the singular system, which would
-    /// need the third order of the supports for the turn of the plane.
-    ///
     /// # Errors
     /// Those of [`Self::fit_point`] and [`Self::section_rate`].
     ///
@@ -326,15 +314,6 @@ impl Build<'_> {
 
     /// The deviation of the fitted point `f` from the exact solution `s`: [`Self::deviation`], and on a surface that
     /// runs out how far the fitted circle lies from the ball of `s`, at both contact points and between them.
-    ///
-    /// Decision: beside a run-out the band decides, not the whole circle. The motion of the ball is the solution of a
-    /// system conditioned like the inverse of the opening, so the plane of the circle turns freely about the common
-    /// normal of the supports as the band closes: within 10⁻⁵ of the end of a round of r = 2 the deviation of the
-    /// circle grew to 10⁻² mm, with the contact points it carries right within 10⁻⁹, and the fit halved its last span
-    /// to its limit. On the narrow band that turn moves nothing, since the band lies at the shoulder, where the axis of
-    /// the turn pierces the circle. The contact points are measured as anywhere ([`Self::contact_deviation`]).
-    /// Rejected: the closed form of the plane beside the end, which the differences at the end already give only at the
-    /// end itself.
     ///
     /// # Errors
     /// Those of the point of the fit of `s` ([`Self::fit_point`]).

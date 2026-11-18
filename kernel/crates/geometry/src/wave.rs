@@ -14,10 +14,6 @@ use crate::periodic::covers_period;
 
 /// A value c + p·cos t + q·sin t = c + R·cos(t − φ) of a parameter t, with R = √(p² + q²) ≥ 0 and φ = atan2(q, p).
 ///
-/// Decision: named `Wave`, not `Sinusoid`, because the suffix `2` means the planar counterpart of a type of space
-/// (`Line`, `Line2`), and [`crate::Sinusoid2`] is a curve in the plane whose v coordinate is one of these. Rejected:
-/// taking the type from it, whose invariant (a rate along u that is not 0) a value of no u cannot have.
-///
 /// # Invariants
 /// None; every three numbers are a wave.
 ///
@@ -222,12 +218,6 @@ impl Wave {
     /// taken either way, so that an undecided extreme is included. The values and the slopes at the ends from one sine
     /// and cosine each, with their errors counted at the formula ([`WAVE_ROUNDINGS`]); the enclosures of the values are
     /// the computed ones within that error.
-    ///
-    /// Decision: the extremes from the slope at the ends, not from the phase φ = atan2(q, p) placed against the range.
-    /// Near an end the phase, within its error bound, may fall on either side, and the placement of an angle in a
-    /// range reduces it by the period with roundings of its own; the slope at the ends is two products and a sum on the
-    /// sine and the cosine the ends need anyway, and it decides only what it may decide. Decision: the errors counted at
-    /// the formulas, not ranges through them, which made the boxes of a twisted sweep, eight waves each, twice as slow.
     fn extremes(self, t0: f64, t1: f64) -> (bool, bool, [Range; 2], [f64; 2]) {
         // The errors of a value and of a slope at an end ([`WAVE_ROUNDINGS`]), rounded up.
         let unit = UpperBound::new(WAVE_ROUNDINGS * f64::EPSILON / 2.0);

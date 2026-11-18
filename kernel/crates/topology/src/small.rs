@@ -14,8 +14,7 @@ use std::fmt;
 /// Equality compares the elements in order, independent of where they live.
 ///
 /// The heap branch is a boxed slice (pointer and length, no capacity), so that it is no larger than the inline branch
-/// for small `N`: lists beyond `N` are rare, and every insertion or removal there reallocates the slice. Rejected: a
-/// `Vec` on the heap, which grows by doubling but costs 8 bytes more in every list (32 instead of 24 for four IDs).
+/// for small `N`: lists beyond `N` are rare, and every insertion or removal there reallocates the slice.
 ///
 /// # Cost
 /// 8 bytes for the tag and the length plus the larger of N × size of `T` and 16 bytes; e.g. 24 bytes for two or four

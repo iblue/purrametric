@@ -116,10 +116,6 @@ impl CurveOverlap {
     /// within one turn, so that a section across the seam of the range of the second curve is one range; otherwise
     /// it is [s0, s1] or [s1, s0].
     ///
-    /// Decision: the direction decides, not the length of the section on the first curve: the parameters of two
-    /// curves that lie on each other need not run at the same speed. Rejected: splitting a section at the seam,
-    /// which leaves two sections where the curves lie on each other in one piece.
-    ///
     /// # Preconditions
     /// `period`, if given, is positive and finite.
     ///
@@ -221,9 +217,6 @@ impl CurveIntersection {
 /// How a result of an intersection was decided: from what the objects are, or within the tolerance. A result
 /// [`Origin::Within`] is a statement about the tolerance model, not about the exact objects, and a caller may tell the
 /// two apart.
-///
-/// Decision: one type for the results of a curve against a surface now and of two surfaces later (the points, branches
-/// and regions of a touch), so that both carry their origin alike.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Origin {
     /// Known from the construction without a measurement: a relation of the objects (a curve that lies on a surface
@@ -475,10 +468,6 @@ impl UncertainRegion {
     /// comes first in [`UncertainReason`], until no two are left to merge; sorted by the lower corner of `uv_a`, then
     /// of `uv_b` (u before v). Returns them with, per region given, the index of the merged region that holds it.
     ///
-    /// Decision: the merge repeats until nothing changes, because the hull of two regions can reach a third that
-    /// neither met. The order of the result depends only on the rectangles, not on the order of the regions given,
-    /// so that the result does not depend on the order of the search; on equal corners the order of the input.
-    ///
     /// # Cost
     /// O(n² · m) for n regions and m rounds of merging, in practice one or two; an allocation per list.
     pub fn merged(regions: &[UncertainRegion]) -> (Vec<UncertainRegion>, Vec<usize>) {
@@ -629,11 +618,6 @@ pub enum Orientation {
 }
 
 /// A region where the two surfaces lie on each other.
-///
-/// Deviation: without its boundary. The closed forms recognize where the surfaces lie on each other (the same plane,
-/// coaxial cylinders of equal radius, a common piece of the profiles of straight surfaces) but not where the faces
-/// end; the caller bounds the region with its edges, which it knows from the questions of lower dimension. Boundaries
-/// from known branches join with the tracing of intersection curves.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CoincidentRegion {
     /// Whether the normals of a and b point the same way there.

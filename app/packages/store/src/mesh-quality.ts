@@ -2,11 +2,6 @@
 // at the size of a pixel on the model, put on a ladder of powers of two so that a small change of the zoom keeps the
 // quality the kernel has tessellated at. The UI computes nothing of the model here, only the screen: the size of a
 // pixel comes from the camera of the viewer.
-//
-// Decision: the ladder lies in the store, which builds the requests, and the UI only sets the size of a pixel. The
-// store is the one place that knows which request is a preview, whether a value is being dragged and which quality
-// the views were last asked at; the viewer below it knows nothing of requests. Rejected: the ladder in the UI, which
-// would hand the store a quality per request and leave it to every caller to pick the right one.
 import type { MeshQualityView } from '@purrametric/protocol';
 
 /**

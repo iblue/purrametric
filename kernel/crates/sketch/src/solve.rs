@@ -6,13 +6,6 @@
 //! a drag the anchor is the stored state itself; in a drag it is the stored state with what is dragged (a point, the
 //! points of an entity, the radius of a circle) at its target with the weight [`DRAG_WEIGHT`], and the rest follows
 //! it.
-//!
-//! Deviation: the dragged unknowns are not put at their targets as the start of the solve. Started from such a
-//! distorted state, the first steps would move the rest of the sketch in ways the constraints leave free, and the
-//! solve would end on whatever solution that reached, at worst on another branch (a tangent flipping to the other
-//! side). From the stored state the solver slides along the solutions towards the targets instead (see
-//! [`GaussNewton::solve`]), so a drag the constraints forbid moves nothing, and a drag that repeats many solves does
-//! not accumulate their errors.
 
 use std::cmp::Ordering;
 

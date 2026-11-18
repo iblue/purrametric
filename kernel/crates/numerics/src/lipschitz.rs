@@ -60,13 +60,6 @@ pub struct Enclosure {
 
 /// A place where a function may vanish, as [`Lipschitz::isolate`] leaves it: an interval that the Lipschitz constant
 /// cannot exclude, made of leaves of the halving no wider than asked.
-///
-/// Decision: an enum of two variants, because the caller treats them differently: a root is a point (refined to the
-/// target), where a curve crosses a surface; a touch is an interval in which f may vanish without a change of sign (a
-/// double zero, or a minimum of |f| below L · h), where the caller has to decide with more than the values of f, e.g.
-/// by the distance of the minimum. Both carry the values of f at the ends of their interval. Rejected: one type with a
-/// flag and an optional root (the root would exist exactly for one value of the flag); a list of roots and a separate
-/// list of touches (the caller would merge them again to walk the parameter in order).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Isolated {
     /// f changes sign over the enclosure; `t` is the root in it, refined to the target.
@@ -198,12 +191,6 @@ impl Lipschitz {
     /// zero on the rim of the cell. L · h + ε is rounded up ([`UpperBound`]), so that the rule holds for the numbers
     /// as given, not only in exact arithmetic.
     ///
-    /// Decision: the accuracy is an argument, not a rounding margin of this function. Only the caller knows how
-    /// accurately it evaluates f (a coordinate of a curve to the parameter resolution, a projected distance to its
-    /// target); without it a zero on the rim of a cell, |f(p)| = L · h in exact arithmetic, is lost by rounding
-    /// wherever f runs at its Lipschitz bound (a line, a sinusoid at its steepest). Rejected: a relative margin of a
-    /// few units in the last place, which misses the cancellation in f = c − level near a zero.
-    ///
     /// # Preconditions
     /// L is a Lipschitz constant of f over the cell (not checked: a violation is a bug of the caller); h ≥ 0; ε ≥ 0.
     ///
@@ -224,13 +211,6 @@ impl Lipschitz {
     /// crossing gives one [`Isolated::Touch`]. So a root at a sample is found once, and the noise of f about zero
     /// within the target (a sinusoid at its extremum on the level of the extremum) is a touch, not a crossing per
     /// flip of its sign. Deterministic: the parts are visited in a fixed order.
-    ///
-    /// Decision: a run is judged as a whole, not each leaf. Where L exceeds the slope s of f at a simple root, the
-    /// leaves beside the leaf of the root cannot be excluded either (|f| stays below L · h over about L / s leaves);
-    /// they belong to the root, not to touches of their own. So a touch beside a root within one run, closer than
-    /// the run is wide, is not reported: below the resolution that L and `width` give, f is near zero over the whole
-    /// run, and a root there says more than a touch. Rejected: a leaf without a change of sign as a touch of its own,
-    /// which reported every simple root with a touch on either side.
     ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t.
@@ -334,11 +314,6 @@ impl Lipschitz {
     /// there), where a proof of monotonicity holds as soon as a part is narrow enough for its bounds of the slope to
     /// keep their sign, a width that depends on the angle of the crossing, not on the leaves: e.g. a curve that crosses
     /// a surface at a shallow angle, where L / s is large, visits one part per level below that width.
-    ///
-    /// Decision: down to the leaves within a proven part, not a leaf of its own width. A root refined in a part far
-    /// wider than a leaf lies anywhere where |f| is below the target, which along a flat crossing is a stretch far longer
-    /// than a leaf; the start points of a search moved by that much, and a round beside a round of a revolved part
-    /// ended in an edge too short. In a leaf the root lies where the plain isolation puts it, within a leaf.
     ///
     /// # Preconditions
     /// As for [`Lipschitz::isolate`]; `monotone` is true only where f is strictly monotone over the part.
@@ -497,17 +472,6 @@ impl Lipschitz {
     /// it is not wider than `width`, and halved otherwise. Kept parts that share an end are joined. Every point of
     /// [a, b] with f ≤ ε lies in an interval of the cover; a point outside every interval has f > ε. Deterministic:
     /// the parts are visited in a fixed order.
-    ///
-    /// Decision: one side, and no refinement of the zeros, for a caller that searches the stretches where f ≤ 0 by
-    /// other means and wants only the proof of where f > 0 (e.g. where a curve may come within a tolerance of another,
-    /// f the distance minus the tolerance, the curve then scanned at its start values in the intervals). Where f stays
-    /// slightly below zero over a stretch (two curves within the tolerance of each other, f ≈ −tolerance), the
-    /// isolation of the zeros halves every part until its reach falls below |f| / L, a number of parts that grows with
-    /// the length of the stretch over the tolerance; the cover keeps such a part as soon as it is not wider than
-    /// `width`. And a stretch where f dips below zero and rises again within one leaf beside a zero is an interval of
-    /// the cover, where the isolation reports the zero only and leaves the dip unreported. Rejected: the places of
-    /// [`Lipschitz::isolate`] with the sign of f between them, which loses such a dip (a second crossing of two curves
-    /// close beside the first) unless the leaves are as fine as the dip, and then refines every stretch below zero.
     ///
     /// # Preconditions
     /// a < b, both finite; f is finite on [a, b]; `constant` L ≥ 0 is a Lipschitz constant of f on [a, b] (not

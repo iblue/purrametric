@@ -24,9 +24,6 @@ use crate::state::State;
 
 /// What a feature works with while it regenerates.
 ///
-/// Deviation: instead of a borrowed part it borrows what it needs of it, the references of the feature, and a cell
-/// in which it notes the operation that is running, so that the boundary can name it if a bug aborts the feature.
-///
 /// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `resolutions` has one slot
 /// per reference of the feature. Established by the part, which creates the context for every feature.
 pub struct Regeneration<'a> {
@@ -84,9 +81,6 @@ impl<'a> Regeneration<'a> {
     }
 
     /// Resolves reference number `index` of the feature against the input and notes the result for refreshing.
-    ///
-    /// Deviation: takes the kind the feature needs at this place and checks it, because every feature checks it the
-    /// same way; and returns the error of the feature with the index of the reference.
     ///
     /// # Preconditions
     /// `index` is below the number of references of the feature.
@@ -163,12 +157,6 @@ impl<'a> Regeneration<'a> {
     /// feature: the IDs it names become names where the objects have one (objects new in this feature, such as the
     /// edges of a tool, have none yet), and the place it names becomes the position.
     ///
-    /// Decision: every boolean of every feature merges, here, where all features run their booleans. A merge joins
-    /// names, so it is the feature's call and not the boolean's; but no feature has a reason to keep two faces on one
-    /// surface apart, and a feature that forgot the call would leave them. Rejected: merging at the end of the feature
-    /// for all bodies, which would look at every face instead of the seams of the booleans; and an option of the
-    /// boolean, against the rule that the boolean does not clean up.
-    ///
     /// # Errors
     /// [`FeatureError::Operation`] with the error of the boolean.
     pub(crate) fn boolean(
@@ -222,11 +210,6 @@ impl<'a> Regeneration<'a> {
     /// side faces of two segments of the profile on one line or one circle, e.g. two lines of a sketch drawn in a
     /// row, or two arcs of one circle, of which the sweep makes a face each. The merged face joins the names of both.
     ///
-    /// Decision: the feature merges after its sweeps as after its booleans ([`Regeneration::boolean`]), because a
-    /// merge joins names. Rejected: joining such segments in the profile of the sketch, where every segment carries
-    /// the name of one entity, so that the faces of the other entity would lose their names; and merging in the
-    /// sweep, which builds its cells as the product of profile and path without a geometric decision.
-    ///
     /// # Cost
     /// One pair of faces per edge of the body and a closed form per pair: the body is new, so this is proportional
     /// to the size of the profile times that of the path.
@@ -242,9 +225,6 @@ impl<'a> Regeneration<'a> {
     /// round whose radius is half the width of the face between them roll about one axis, and their pieces lie on
     /// one cylinder. The merged face joins the names of both. A face that the round left with no area goes first
     /// ([`OperationsWorld::close_empty_faces`]).
-    ///
-    /// Decision: the feature merges after the blend as after its sweeps ([`Regeneration::merge_swept`]), because a
-    /// merge joins names. Rejected: one sheet piece for both edges in the blend, which names a face after one edge.
     ///
     /// # Cost
     /// One pair of faces per edge of `faces` and a closed form per pair.
@@ -264,9 +244,6 @@ impl<'a> Regeneration<'a> {
 
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
     /// created or changed.
-    ///
-    /// Deviation: the part calls this after the feature, instead of every feature calling it as its last step; then
-    /// no feature can forget it.
     ///
     /// # Errors
     /// [`FeatureError::Check`] for the first body with edges below the minimum size. Every other finding of the check

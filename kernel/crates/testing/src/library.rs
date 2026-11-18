@@ -593,22 +593,9 @@ fn failed(failure: &FeatureFailure) -> LibraryOutcome {
 /// `MIN_FEATURE_FACTOR` · `MAX_LOCAL_TOL` = 10⁻² mm, which the import also lets a curve of a file lie off an
 /// intersection and the audit lets the shapes differ. A reference is only measured, and a file that we do not read is
 /// no defect of the data as long as its geometry is right.
-///
-/// Decision: measured on the seven library parts whose references failed the bound of the model: 1.04 · 10⁻³ to
-/// 5.8 · 10⁻³ mm, all below this. Rejected: leaving them failed, which counted them as faults of the data though their
-/// solids are valid in the kernel that wrote them; the same bound for models built here, which have to keep to the
-/// model.
 const REFERENCE_TOLERANCE_BOUND: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// The world of the STEP file with its solids, and the solids measured.
-///
-/// Decision: a file is read with its tolerances up to [`REFERENCE_TOLERANCE_BOUND`], see there.
-///
-/// Decision: a solid whose mean thickness 2·V / A lies within the linear resolution of 0 is no solid any kernel
-/// models, but the remains of a broken export: somewhere it is thinner than two points that are one. Library part
-/// 00008413 exports two such slivers of 8·10⁻⁹ mm³ and 0.009 mm² instead of the part of 47 mm³; compared, it differed.
-/// Such a reference fails. Rejected: leaving the sliver out and comparing the rest, which keeps a reference that lost
-/// what the export should hold.
 ///
 /// # Errors
 /// A text for the developer if the file cannot be read, a solid fails the full check, cannot be measured or is a
@@ -695,11 +682,6 @@ pub(crate) fn reference_name(cell: ImportCell) -> Option<Name> {
 /// Empty if there is none. Each solid of the reference is paired with the first free one of ours that has its
 /// figures, otherwise with the nearest by centroid, whose difference is reported. A reference that repeats all its
 /// solids is taken with the repetition undone (see [`unrepeated`]).
-///
-/// Decision (every solid was paired with the nearest by centroid): solids of nearly the same centroid, e.g. rings
-/// about one axis, were paired crosswise, and a part whose solids all agree counted as different, in 6 of 197 parts
-/// that built but differed in a run of 10,000. Rejected: an optimal assignment, more than a check of figures that
-/// either agree within the tolerances or not needs.
 fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
     let solids: Vec<&Measured> = ours.iter().filter(|b| b.figures.solid).collect();
     let theirs: Vec<&Measured> = unrepeated(theirs, solids.len())
@@ -746,16 +728,6 @@ fn difference(ours: &[Measured], theirs: &[Measured]) -> Option<String> {
 /// figures of `reference`. The volume and the centroid as the expectations of the part tests on `body` with their
 /// tolerances, the area with the tolerance of the part tests plus [`SHAPE_DISTANCE`] times the area sensitivity of
 /// `body`.
-///
-/// Decision (the area as the expectation of the part tests, a relative 10⁻⁶): the tolerances of the volume and the
-/// centroid follow from the distance of the shapes, [`SHAPE_DISTANCE`], which the references hold (their edges lie
-/// up to 10⁻³ mm off their faces, as the import measures); that of the area did not, and was some 40 times stricter
-/// for a shape of 100 mm. A reference whose surfaces the export approximated (B-splines for the surfaces of ellipses,
-/// rounds and offsets), within that distance of the exact shape, then differed by its area alone, by 10⁻⁶ to 10⁻³
-/// relative. A surface that moves by up to d along its normals changes the area by up to d times its area
-/// sensitivity, to first order ([`AnalysisBodyRef::area_sensitivity`]): the tolerance of the area for the distance
-/// the volume allows. Rejected: a larger relative tolerance of the area, which has no such bound (a thin
-/// plate changes its area mostly at its rims) and would be too loose for a body of large flat faces.
 pub(crate) fn figure_difference(body: &Measured, reference: &Measured) -> Option<String> {
     let name = body.figures.name.clone();
     let volume = Expectation::Volume {
@@ -793,14 +765,6 @@ pub(crate) fn area_tolerance(area: f64, sensitivity: f64) -> f64 {
 /// many solids as `ours` (k > 1), and every solid occurs a multiple of k times in the same place, each occurs a k-th as
 /// often; otherwise the solids as they are. Solids are the same if they have the same figures ([`figure_difference`])
 /// and the same box.
-///
-/// Why: in a run of 10,000 parts of the library, 117 references held every solid of the part k times (k from 2 to
-/// 18, the same k for every solid of a part), as exact copies in the same place, while the program builds each solid
-/// once: the export of the data set repeated them. A program can build a solid twice in the same place, e.g. with
-/// two extrudes `NEW` of the same region; our part then has it twice too, which the k-th keeps.
-///
-/// Rejected: keeping every solid once (would hide a part that builds a solid twice where the program builds it
-/// once), and comparing the volume of the union (would hide parts that unite what the program keeps apart).
 ///
 /// # Cost
 /// O(n²) comparisons of figures for n solids of the reference; references have at most a few hundred.

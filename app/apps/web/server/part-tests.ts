@@ -4,9 +4,6 @@
 //
 // The runner runs one job at a time, in the order the pages ask; a page that asks for a report while a run waits or
 // goes on gets the report of that run.
-//
-// Rejected: running the tests in the kernel of the page. The runner reads and writes the directory of the parts and
-// writes reproduction files, which the kernel as WebAssembly cannot, and the runner would become part of the product.
 import { spawn } from 'node:child_process';
 import type { ServerResponse } from 'node:http';
 import { join } from 'node:path';

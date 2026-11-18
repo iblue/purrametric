@@ -15,10 +15,7 @@
 //! the enum. Higher layers add operations (projection, intersection, recognition of shapes) as extensions with a
 //! `match` of their own and need the concrete type, which an enum gives them without a downcast; an operation on two
 //! objects distinguishes the pair in one place, and a `match` without a wildcard makes the compiler report every place
-//! a new type has to be handled. Rejected: an open trait for foreign geometry or formulas, as some kernels offer it
-//! because their customers cannot change the kernel. Callbacks into application code would break determinism, boxes
-//! and cones would get only generic approximations instead of guarantees, and a model would not load without the
-//! application.
+//! a new type has to be handled.
 //!
 //! Every type computes its derivatives explicitly with its own formulas, in closed form for the analytic types and by
 //! the chain rule from their parts for the composite types; there is no automatic differentiation, and every

@@ -22,11 +22,6 @@ use crate::sweep_feature::SweepFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
 ///
-/// Deviation: the documentation lists both as fields of every feature class. One type holds them once, so that a new
-/// feature brings them along instead of repeating two fields, their getters and setters and the dispatch of
-/// [`Feature`]. Rejected: a struct `Feature` around an enum of the parameters, which would hand the name to every
-/// `regenerate` separately and split each feature in two types.
-///
 /// Invariant: none beyond its fields. Not suppressed when a feature is created.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FeatureHeader {
@@ -66,9 +61,7 @@ impl FeatureHeader {
 /// A closed enum, not a trait object: the features are part of the kernel and their set is known, so every place that
 /// handles them (regeneration, the mapping to the protocol, saving and opening a file) matches exhaustively and is
 /// reported by the compiler when a feature joins; serialization in the layer above maps every variant without a
-/// registry or downcasting; cloning and comparing are derived; dispatch is a `match`, no vtable. Rejected: a trait
-/// `Feature` with boxed implementations, which needs a registry of kinds and type-erased cloning to be saved, and a
-/// downcast wherever the application needs the parameters of a kind.
+/// registry or downcasting; cloning and comparing are derived; dispatch is a `match`, no vtable.
 #[derive(Clone, Debug)]
 pub enum Feature {
     /// A sketch in a plane.
@@ -209,9 +202,6 @@ impl Feature {
 
     /// Every reference of the feature, in a fixed order, for reordering and refreshing.
     ///
-    /// Deviation: a list of borrows instead of a borrowed array, because the references of a feature lie in different
-    /// parameters (the regions and the end conditions of an extrusion), not in one array.
-    ///
     /// # Cost
     /// One allocation of a pointer per reference.
     pub fn references(&self) -> Vec<&Reference> {
@@ -276,12 +266,6 @@ impl Feature {
     /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
     /// object a feature of its own, which other features go on using as the user sees it.
-    ///
-    /// Decision: from the names of the references, not from what they resolve to. A region, an entity and a point name
-    /// their sketch ([`Name::owning_feature`]), and a construction plane is named as its feature, so the answer holds
-    /// for a feature that failed or lies behind the rollback marker, which has no input to resolve in. Rejected:
-    /// resolving in the state before the feature, which gives the same sketches where there is a state and none where
-    /// there is not.
     ///
     /// # Returns
     /// The names of the features consumed; empty for a kind that consumes nothing.

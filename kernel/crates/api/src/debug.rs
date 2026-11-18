@@ -270,12 +270,6 @@ fn object_value(world: &World, object: TraceObject) -> Option<Labelled> {
 /// was sent yet, or an edge without faces) is tessellated anew at the default quality ([`default_quality`]), and the
 /// field says so.
 ///
-/// Decision: the inspector shows the mesh the display holds, not a tessellation of its own. The display asks for the
-/// quality of its zoom, so a tessellation at a fixed quality would show other triangles than the ones on the screen,
-/// and the inspector is there to explain those. Rejected: tessellating anew at the quality of the display, passed
-/// with the request; the mesh would equal the shown one only as long as both tessellations decide alike (shared
-/// samples, incremental updates), and it costs a tessellation per inspection where the shown one is at hand.
-///
 /// The trace debugger does not inspect through this function: it draws values of an operation in progress
 /// ([`DebugTarget`]), worlds no display has meshes of, so a tessellation of their own is the only one it has and
 /// stays right there.

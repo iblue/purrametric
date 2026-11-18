@@ -24,9 +24,6 @@ use crate::state::State;
 
 /// What happens to the tool bodies of a feature. The scope is explicit: which bodies are affected stands in it, and
 /// nothing is united by itself.
-///
-/// Deviation: one type for the result kind of Extrude, Revolve, Sweep and Loft, named after what it applies to instead
-/// of `ExtrudeOperation`, because these features share it and its meaning.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ToolOperation {
     /// Every tool becomes a body of its own.
@@ -159,10 +156,6 @@ pub(crate) struct Tool {
 }
 
 /// The motion that sweeps the sheet of a profile into its tool.
-///
-/// Decision: an enum and not a closure around the operation, because the operations are generic over the callback
-/// that names the cells, and a closure cannot be; a `&mut dyn FnMut` would be a dynamic call per cell for nothing. The
-/// enum also gives the kind of the operation and the names of the path.
 #[derive(Clone, Copy)]
 pub(crate) enum ToolMotion<'a> {
     /// Extruded by the vector.

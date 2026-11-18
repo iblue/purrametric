@@ -59,12 +59,7 @@ pub(crate) const RIM_PLACE_SHARE: f64 = 1.0 / 8.0;
 
 /// [`RIM_PLACE_SHARE`] for the rims of the leaves of two surfaces, each searched against the patch of the other node of
 /// its leaf (see the search of the start points of two surfaces on patches): 1/4. A run of places has one solve, and
-/// the places beyond the band about its point form runs of their own, so a coarser place loses no crossing. Decision:
-/// coarser than for the pieces of a curve, whose intersections with a surface are points of the result and not start
-/// points of tracing. Measured in instructions of whole parts against 1/8: the mitre of two rounds (library part
-/// 00537991), whose rims run within the reach of the other patch for long stretches, 14.5 · 10⁹ against 21.2 · 10⁹
-/// (1/8 made 6.6 places and 18 pairs of pieces per rim, 48 ms for the rims of one intersection); the fillet of bug
-/// report 224052 11.9 · 10⁹ against 12.7 · 10⁹. Rejected: 1/2, 12.4 · 10⁹ on the mitre but 13.3 · 10⁹ on that fillet.
+/// the places beyond the band about its point form runs of their own, so a coarser place loses no crossing.
 pub(crate) const LEAF_RIM_PLACE_SHARE: f64 = 1.0 / 4.0;
 
 /// The factor on the width of the band about a crossing of a rim with the other surface in which the rim stays within
@@ -104,10 +99,7 @@ pub(crate) struct NodeBounds {
     pub(crate) core_cone: NormalCone,
     /// Bounds of |S_u| and |S_v|: those of the patch plus the deviations of its derivatives, or
     /// [`SurfaceEval::derivative_bounds`] without a patch; empty where the surface proves none. Their length is the
-    /// Lipschitz constant of the piece. They choose how the node is split ([`Tree::children`]). Decision: the bounds of
-    /// one source, not the smaller per direction: they shape the split, and bounds of the exact surface in one
-    /// direction against those of the patch in the other halved the nodes of a blend along one direction level after
-    /// level, beyond the limit of the pairs (the way along the cross sections against the general way).
+    /// Lipschitz constant of the piece. They choose how the node is split ([`Tree::children`]).
     pub(crate) derivatives: Option<Vec2>,
     /// The deviation δ of the patch from the surface in position; 0 without a patch.
     pub(crate) deviation: f64,
@@ -156,16 +148,6 @@ impl NodeBounds {
     /// where the surface is only C1 or its bounds fail (a joint of the chain of a guide, a join of the pieces of a
     /// NURBS spine, a knot of a rational NURBS surface), until the tree splits it there ([`Tree::children`]); the rims
     /// of the leaves of such a node are intersected with the exact surface.
-    ///
-    /// Decision: the exact enclosures on every node, the patch only where it is likely to carry. The bounds of the
-    /// higher derivatives that certify a patch cost more than the enclosures of the first order (a guided loft 21 to
-    /// 132 µs a patch), and over a coarse node its deviation exceeds the node (a guided loft over 1 mm: 0.1 mm), so
-    /// that its widened enclosures decide nothing there; once fine, the patch is tighter than interval arithmetic and
-    /// carries the rims. The deviation of a node is predicted from that of its parent ([`DEVIATION_FALL_PER_SPLIT`]),
-    /// and a leaf gets its patch on demand ([`Tree::with_patch`]). Rejected: the patch on every node, the state
-    /// before, whose construction on the coarse nodes of fillets on guided lofts cost more than it decided; the exact
-    /// enclosures only on coarse nodes and the patch alone below, which drops the tighter first-order bounds where a
-    /// patch is just fine enough.
     ///
     /// # Preconditions
     /// `piece` is finite, not empty and lies in the domain of `surface`.
@@ -243,9 +225,6 @@ impl NodeBounds {
     /// The exact box and cone of the normals of `surface` over `piece`, the enclosures a tree enclosed by its patches
     /// reads where a node has no patch ([`Tree::patched`]): the oriented box is the box along the axes of space, and
     /// there are no bounds of the derivatives (it halves by the speeds at the middle).
-    ///
-    /// Decision: not [`NodeBounds::exact_of`], whose oriented box and bounds of the derivatives that search never
-    /// reads cost four evaluations and a pass over the parts of the surface per node.
     ///
     /// # Preconditions
     /// `piece` is finite, not empty and lies in the domain of `surface`.
@@ -456,22 +435,6 @@ impl<'s> Tree<'s> {
     /// ([`Tree::refresh`]) where a test is undecided because of the deviations. Every node is halved across its longer
     /// direction, not quartered.
     ///
-    /// Decision: for a search in one tree against a signed distance (the implicit way of the intersection of two
-    /// surfaces), whose tests read only the box, the extent along a direction and the cone of the normals of a node.
-    /// The exact enclosures of a procedural surface come from interval arithmetic, which grows with the curvature of
-    /// its guides and sections: on the rounds of guided lofts the exact cone of a node of 8 mm had a half angle of 0.5
-    /// to 1.1 rad where the cone of its patch had 0.01 to 0.2, so the subdivision went on for levels after the patches
-    /// had separated, at some 25 µs per node for the exact box, cone and extent; a cut patch costs about a
-    /// microsecond. Rejected: the meet of [`Tree::new`] for that search, the exact enclosures on every node; a new
-    /// approximation on every node (about 20 µs on a guided loft), whose smaller deviation the tests mostly do not
-    /// need.
-    ///
-    /// Decision: halves, as that search halved its pieces before. One tree judges its nodes alone, so a half that
-    /// falls away costs one node where its two quarters cost two; and the candidates of the suspicious leaves, the
-    /// starts of the critical points about a degenerate place (a plane through the end line of a twisted ruled loft),
-    /// lie as before, where the classification of the singular points depends on them. Rejected: the quarters of the
-    /// general way, whose pairs split one node at a time anyway.
-    ///
     /// # Preconditions
     /// As for [`Tree::new`].
     pub(crate) fn patched(surface: &'s Surface, range: Box2) -> Tree<'s> {
@@ -589,12 +552,6 @@ impl<'s> Tree<'s> {
     /// True if the node `i` inherited its approximation ([`Tree::patched`]) and the surface gives one of its own over
     /// its piece ([`Surface::approximate`]), which then replaces it with its enclosures: for a node whose test is
     /// undecided because of the deviations of the inherited one. False otherwise, the node unchanged.
-    ///
-    /// Decision: the node's own bounds of the higher derivatives. Rejected: a first step with the bounds the inherited
-    /// patch was certified by (over the region of the ancestor), an evaluation of the third derivatives only, then its
-    /// own bounds where that still left the node undecided: measured on the rounds of radius 49 on guided lofts, it
-    /// refreshed 62,000 times for 36,000 nodes and took 15 % longer than one step (34,600 refreshes), the bounds of the
-    /// ancestor too loose to decide most nodes once the guided loft evaluated its bounds faster.
     ///
     /// # Cost
     /// One approximation of the surface where the node inherited one.
@@ -737,18 +694,6 @@ impl<'s> Tree<'s> {
     /// of the size, and within one span of a NURBS its patch is exact. So the first levels are split at those places
     /// where they lie near the middle, and the nodes below come to lie within one piece, where the patches are exact or
     /// fall with the fourth power; a boundary near an end of a piece is the middle of a child some levels down.
-    ///
-    /// Decision: at the lines of a jump the surface names ([`SurfaceEval::singularities`]), the one source of them, and
-    /// otherwise at its spans; the split moved to them, not made a halving at them; only where the patch of the node is
-    /// missing or coarse, where the line decides what its children can have. Rejected: splitting at the middle also
-    /// there, which took a pair of NURBS surfaces of 3 × 3 spans that was a leaf at its roots with the exact enclosures
-    /// to 593 pairs before the patches of the nodes were fine enough; halving at the boundary nearest the middle in one
-    /// direction only, which on a blend of many pieces of its fit split one direction level after level and doubled
-    /// the pairs of fillets on spindles; moving every split to a line of a jump in the middle half, whatever the patch
-    /// of the node: a node across a knot with a patch of degree 2 fine for it decides as well as its children, and the
-    /// lines of the guides of a guided loft cost the search for their places in v at every split (the fillet of bug
-    /// report 224626 3.8 times the evaluations of curves and 1.6 times the Newton solves, the mitre of two blend bands
-    /// 20 % more pairs).
     ///
     /// # Cost
     /// The derivative bounds of the node (see [`Tree::bounds`]), on the first call an allocation for the children;

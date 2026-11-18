@@ -133,9 +133,7 @@ impl Build<'_> {
     /// about it unbounded.
     ///
     /// A cross section is solved from a neighbouring one, so its contact points lie near the start, and an end of a
-    /// support beyond the window binds no such Newton. Decision: not the whole domains, which for a support that is
-    /// itself a blend surface (a round over an earlier round) cost the fits of all its chunks up to the extent of the
-    /// model.
+    /// support beyond the window binds no such Newton.
     pub(crate) fn bounds(&self, x: &[f64; 4]) -> ([f64; 4], [f64; 4]) {
         let near = |side: usize| match self.definition.support_at(side) {
             BlendSupport::Surface(s, _) => s.search_bounds(Vec2::new(x[2 * side], x[2 * side + 1])),
@@ -165,10 +163,7 @@ impl Build<'_> {
     /// parameters, and the contact points it carried lay up to 72 mm off. A Newton started from them near the core
     /// found another ball, which has no cross section, and whether the round built tipped with its radius (it failed at
     /// r = 2, 3, 5, 8 and 11 and built between). Whoever creates a periodic parameter picks the representative next to
-    /// the one before. Rejected: a step of half a period or more as no convergence, to be halved, which drops a ball
-    /// that is right and ends a chunk where there are cross sections; the parameters in the deviation of the fit,
-    /// which measures the jump but does not undo it; rejecting a chunk by the error of the contact points it carries
-    /// ([`Self::contact_error`]), which comes after the chunk is built.
+    /// the one before.
     pub(crate) fn solve(&self, u: f64, x0: [f64; 4]) -> Result<SectionSolution, SolveError> {
         if let Some(limit) = self.run_out_at(u) {
             return Ok(limit.solution);
@@ -279,14 +274,6 @@ impl Build<'_> {
     /// sections are well conditioned the amplification is small (2 on two planes at a right angle), and Newton has met
     /// the target with room on its last, quadratic, step, so the solution stays as it is.
     ///
-    /// Why: near the fold of a round between a cylinder and a floor the exact contact point solved from two starts lay
-    /// 7 · 10⁻⁷ apart, 70 times the target, and the error a chunk recorded for its contact points (3.7 · 10⁻⁷) did not
-    /// hold for the exact cross section the surface solves later. Replaced: a thousandth of the target for blends that
-    /// roll along a curve, a case known to be badly conditioned, which missed the fold and asked the last step of every
-    /// cross section of those blends, conditioned or not; the round of r = 13.82 over a hole of r = 10.65, 0.03 from
-    /// its axis, builds the same with this rule. Kept: the residual of a blend that runs out
-    /// ([`RUN_OUT_CORRECTOR_TARGET`]), which its rates need beyond the accuracy of its points.
-    ///
     /// # Errors
     /// [`SolveError::Singular`] where the Jacobian has no inverse.
     ///
@@ -333,24 +320,6 @@ impl Build<'_> {
     /// halved; a step refused because Newton found no solution that follows is halved. The march fails where a step
     /// halved because no solution follows falls below a thousandth of the way ([`BLEND_MARCH_HALVINGS`]), where a step
     /// falls to the parameter resolution, and after [`BLEND_MARCH_STEPS`] attempts.
-    ///
-    /// Decision: a step control by the turn of the ball, as the tracing of the intersection of two surfaces has, aiming
-    /// at [`MARCH_TARGET_ANGLE`] below the bound [`MARCH_MAX_ANGLE`] of [`Self::follows`], so that a step at the aim
-    /// passes also where the turn grows a little along it. The aim reads the turn of the step before, so that a march
-    /// along a ball turning at a constant rate refuses no step after its first. Where the turn grows faster than the step
-    /// along the way, a step at the aim is refused, and the step after the one kept then does not grow, the rule of a
-    /// step control after a rejection, so that the march does not alternate between steps kept and refused. Rejected:
-    /// halving the way into a tree of steps (the march before), which refuses each step at every level above the one
-    /// that passes, about twice the solves, and whose depth bounded the shortest step relative to the whole way also
-    /// where the turn bounds it: where the foot of a ball on the rim of a hole turns about 200 times as fast as the ball
-    /// near the axis of the hole, steps of a thousandth of the way still turned too far.
-    ///
-    /// Decision: the shortest step relative to the way only where no solution follows, as before: it ends the march soon
-    /// where the cross sections end, which the bisection for that end asks often. A step the turn shortens has no such
-    /// bound but the parameter resolution and the attempts: near the axis of the hole above the steps fell to 6 · 10⁻⁴
-    /// with 0.57 of the way of 6.9 still to go, and the march arrived. Rejected: the rest of the way over the attempts
-    /// left as the shortest step, which ended that march; a shortest length of the motion of the ball, which a ball that
-    /// speeds up towards a fold of its path keeps above while the steps in u shrink without end.
     ///
     /// Consequence: the march reaches no cross section at a fold of the path of the ball, where the ball turns without
     /// bound, only those before it; the bisection for the end of the cross sections ends the range there.
@@ -511,16 +480,6 @@ impl Build<'_> {
     /// as lengths over the step against the way the predictor moved the ball and within the linear resolution, and its
     /// parameters on periodic supports lie on the sheet of `from` as well as of the predictor.
     ///
-    /// Why: the balls along an edge are one branch among all balls that touch both supports, and a predictor over a
-    /// long step can lie nearer to another. The predictor is of first order, B + B′ · Δu, off the branch by about
-    /// ½ |B″| Δu² ≈ ½ |B′(to) − B′(from)| · |Δu|: a step over which the rate changes by φ of itself leaves Newton a way
-    /// of φ/2 of the step to the branch, and a ball of another branch within it is as close to the predictor as the
-    /// right one. Bounding φ by the turn a step of tracing a branch may take ([`MARCH_MAX_ANGLE`], as for the
-    /// intersection of two surfaces) bounds the way Newton has to go on the branch to half of the bound, and a solution
-    /// farther from the predictor than the bound, or whose rate turned further, is not the continuation. The march
-    /// shortens such a step ([`Self::march`]): the bound is its step control, a change of the rate of the ball rather
-    /// than a length of u, so the same for every model and parametrization of the edge.
-    ///
     /// Cases: the chamfer of distance 1 along a circular edge of radius 35.7 between a plane and the wall of a loft
     /// marched over a span of 70° of the edge in one step. Newton moved the ball 28 mm from the predictor, 0.6 of the
     /// step, to another ball, which touches the plane at a radius of 34.2 inside the edge instead of 36.4 outside it,
@@ -528,11 +487,6 @@ impl Build<'_> {
     /// too big for every size. The round of the edge of a spindle cut by a revolved arc, whose span of 0.64 in u has its
     /// first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for r = 12, though
     /// every step of 1/64 of the span stays on it; a fit through such a point does not converge at that place.
-    ///
-    /// Rejected: Newton correcting the predictor by at most the way the predictor moved the ball (the rule before),
-    /// which allows a turn of up to about two radians and took the chamfer above; asking that a cross section exists,
-    /// which a ball of another branch may pass, and which costs a cross section per step; a limit on the step in u,
-    /// which knows no length of the branch; the corrector measured against a fixed length, which depends on the model.
     ///
     /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor
     /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the round of the spindle the
@@ -564,14 +518,6 @@ impl Build<'_> {
 
     /// Whether the balls `from` and `to` touch the curve the support `side` rolls on from the same side of its centres
     /// of curvature; always on a support by a surface.
-    ///
-    /// Why: a ball over a closed curve stands square to it twice, at the nearest and at the farthest point of it, and
-    /// both are cross sections. The first has (C − P) · P″ − |P′|² below 0, the second above; between them lies the
-    /// centre of curvature, where the foot turns as fast as the ball passes it. On the round of r = 13 whose contact
-    /// curve runs 0.86 past the axis of a hole of r = 10.65, the predictor over the turn landed on the far side of the
-    /// rim, 1.7 from the near one, less than the step: [`Self::follows`] took it, and the fit through both did not
-    /// converge. Rejected: asking Newton to correct the parameter by less than the predictor moved it, which the fast
-    /// turn itself defeats; a shorter step near the turn, which knows no length of the turn.
     ///
     /// # Cost
     /// The derivatives of the curve at both feet.

@@ -165,14 +165,6 @@ pub(crate) fn merges_faces(world: &World, a: FaceId, b: FaceId) -> bool {
 /// of faces across one of the edges is asked once whether it shares its surface, and the pairs that do are joined
 /// into groups together, so that the result does not depend on the order of the edges.
 ///
-/// Decision: a pair whose question fails ([`pm_geometric_algorithms::IntersectionError`] from the closed form) stays
-/// apart. Merging is a
-/// simplification of a valid result, and faces side by side on one surface are allowed.
-///
-/// Decision: a pair without a closed form of the question is skipped before the extents of its faces, a pass over
-/// their edges that such a pair does not read: a round has a blend on one side of nearly every pair.
-/// Rejected: skipping it in [`FaceAlgorithmsFaceRef::shares_surface_with`], which takes the extents as computed.
-///
 /// # Cost
 /// O(edges · log) for the pairs, the extent of every face of a pair with a closed form once
 /// ([`FaceAlgorithmsFaceRef::extent`]) and that closed form per pair, see
@@ -265,10 +257,6 @@ fn curves_on(world: &World, keep: FaceId, remove: FaceId) -> Option<Vec<PCurve>>
 /// closed forms of curve × surface ([`FaceAlgorithmsEdgeRef::intersect_surface`]); the faces of the surface count
 /// with the linear resolution, as in the boolean. `uv` is the range of the face, which bounds the points the
 /// intersection drops.
-///
-/// Decision: the edge, not its curve alone. Data of an intersection on a procedural surface have no section by curve
-/// × surface (no inverse to fit on), and on an analytic one a fit where the lane has the curve already: two faces on
-/// a sweep cut by a plane stayed apart. Rejected: carriers of the curve itself, which data do not keep.
 ///
 /// # Preconditions
 /// `range` lies in the domain of the curve of the edge and of the curves of its lanes.
@@ -404,9 +392,7 @@ fn closed(world: &World, edge: EdgeId) -> bool {
 /// Turns `edge` into a ring edge ([`World::make_ring`]) if it is closed, alone at its vertex, runs over one period
 /// of its curve, within the parameter resolution, and it and the curves of its lanes repeat over its range
 /// ([`pm_topology::EdgeRef::repeats_over_range`]): then the vertex marks no place of the curve, and a split of the
-/// ring anywhere keeps every curve over its range. Decision (the period of the curve in space alone decided): a
-/// circle through the pole of a sphere has its curve on the sphere fitted from the pole round to the pole, which does
-/// not repeat; as a ring, a later split put a piece across the pole.
+/// ring anywhere keeps every curve over its range.
 fn ring(world: &mut World, edge: EdgeId) {
     if !closed(world, edge) {
         return;

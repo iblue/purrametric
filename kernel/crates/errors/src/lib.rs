@@ -34,9 +34,7 @@ use pm_trace::Module;
 /// and may not name them. Their data travels as text in [`BugPayload::detail`] (the raising layer formats
 /// the error), and the objects concerned in [`BugPayload::objects`]. That suffices, because a bug is for the kernel's
 /// developers: the application cannot act on the data of an impossible failure, it shows that a bug occurred, where,
-/// and its number. Rejected: a type-erased payload (`Box<dyn Any>`) that the boundary downcasts, which couples the
-/// boundary to every error type of every layer anyway; a type parameter on the kind, which would spread through every
-/// signature that raises.
+/// and its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BugKind {
     /// `get`, `get_mut` or `remove` on an empty slot of an arena: removed, assigned in another version, or never

@@ -228,11 +228,6 @@ const TRANSPARENT = 'rgb(0 0 0 / 0)';
 /**
  * Clears the whole overlay by drawing transparent over it with the composite operation `copy`, which replaces every
  * pixel.
- *
- * Rejected: `clearRect` and `reset` over the whole canvas. Chromium treats both as an overwrite of the canvas that it
- * applies only together with the next drawing, so that a frame that draws nothing (e.g. the first after a sketch is
- * closed) kept showing the frame before it; a fill is drawing.
- */
 function clearOverlay(context: CanvasRenderingContext2D): void {
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);

@@ -60,20 +60,6 @@
 //! jump, has a proof wherever its surface has bounds; every type has them, the analytic ones up to their poles and
 //! apexes, across which lies no domain.
 //!
-//! Decision: here in `pm-geometry`, beside the certificate of a Taylor patch ([`crate::approximation`]). The proof
-//! rests on the bounds of the higher derivatives of the surfaces, the chain rule of a curve on a surface and the
-//! hodographs on ranges of this crate, and the blend surface of this crate proves its contact curves with it.
-//! Rejected: `pm-geometric-algorithms`, where the tracing of an intersection curve is to live, out of reach of the
-//! blend surface; a method of a surface, which would have to name a piece of a curve; the bounds of the first and the
-//! second order from [`SurfaceEval::derivative_bounds`] and an evaluation at the middle, as a curve on a surface takes
-//! them ([`crate::SurfaceCurve`]): the one evaluation inside the piece that the proof may not make, and the reach from
-//! an end is at most twice the half width, in terms of the lower orders.
-//!
-//! Rejected: the Taylor patch of the surface over the box composed with the quintic (a polynomial of degree 30 whose
-//! Bernstein coefficients bound it): of the same order, but over the box of a piece that runs obliquely the deviation
-//! of the patch is up to sixteen times the remainder of the Hermite interpolation along the curve; a proof of the
-//! sixth order, the full remainder of the quintic, which needs bounds of the sixth derivatives that no surface gives.
-//!
 //! Quality: the bound of M sums the bounds of |(S ∘ a)⁗| and |C⁗|, where E⁗ is their difference. C interpolates the
 //! curve that S ∘ a approximates, so the two nearly cancel: E is a deviation of the sixth order in the length of the
 //! piece, while the bound falls with the fourth. The ratio of the bound to the deviation therefore grows with the
@@ -391,10 +377,7 @@ pub enum ProofWay {
     /// Taken wherever the surface has the patch, without the general way beside it. Its bound does not fall below
     /// its counted rounding, which scales with the control points of the whole patch, not with the piece: about
     /// 10⁻¹¹ mm on a patch of some millimetres. On pieces so short that the general way lies below that, the exact
-    /// way lies above it, both certified. Decision: the smaller of both is not taken, because that would double the
-    /// cost of every proof on a patch (12 to 33 µs for the general way against 14 for the exact one) to gain below
-    /// 10⁻¹⁰ mm, four orders under the finest target of a caller ([`crate::FIT_ACCURACY`]), where no halving is
-    /// decided; the proof has no target of its own to compute the general way only where it would.
+    /// way lies above it, both certified.
     Exact,
     /// The remainder of the cubic Hermite interpolation of the deviation, the general way.
     Remainder(RemainderTerms),
@@ -785,10 +768,6 @@ impl PieceOnSurface {
     /// the piece and not of its place in the model space, moved on ranges, each within the reach of its range of the
     /// point taken; and the local parameters (x − lo) / (hi − lo) on ranges, taken at their middles, whose distance
     /// from the exact ones moves W·E by at most the derivative of the patch in its local parameter times it ([`ExactParts`]).
-    ///
-    /// Decision: the composition in doubles with its rounding counted, not on ranges: on ranges a bicubic patch took
-    /// some 4 300 products of ranges, about 350 µs per piece, fifteen times the general way; counted, it costs two
-    /// products of doubles per term. The tests check the count against the composition on ranges.
     ///
     /// # Cost
     /// O(n²) operations per coordinate, about 3 000 terms for a bicubic patch, each twice; no allocation (some 40 KB

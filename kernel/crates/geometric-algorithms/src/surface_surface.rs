@@ -639,16 +639,7 @@ fn assemble(
 ///
 /// On a closed branch the feet are parameters modulo the period, and a foot on the seam may come back at either end
 /// of the range: a known branch covers the arc from one end through the foot of its middle to the other, which may
-/// run across the seam. Rejected: the range between the smaller and the larger foot, which turns a known arc ending
-/// on the seam into the complement of itself.
-///
-/// Decision (on an open branch a known branch covered nothing unless it lay on the branch entirely, as on a closed
-/// one): a known branch is an edge of a face, and the face's range in (u, v), which bounds the search, ends at its
-/// edges. A line along such an edge is clipped where its direction, off the axis of (u, v) by a rounding of 1e-16,
-/// leaves the range: a line of two planes along an edge 110 mm long ended in the middle of the edge, the known
-/// branch reached beyond that end, covered nothing, and the rest of the line lay on the edge as a second branch that
-/// both faces found on their boundary. Rejected: growing the ranges in (u, v) by the tolerance, which needs the
-/// tolerance as a parameter on every kind of surface, and moves where every branch that leaves a face ends.
+/// run across the seam.
 fn uncovered(
     (a, b): (&Surface, &Surface),
     raw: &Raw,
@@ -770,11 +761,6 @@ fn uncovered(
 /// wall at 1.3° next to its apex edge, which lies 3.7·10⁻⁶ beyond the wall, crossed it 1.6·10⁻⁴ below the edge, and
 /// the strip of the wall between the two lines lay on the side within the tolerance, inside one seam and outside the
 /// other.
-///
-/// Decision: the zone of the crossing, so that the line of the surfaces and the edge on the surface are one curve
-/// where the tolerances cannot tell them apart. Rejected: the sum of the tolerances alone, which keeps both lines and
-/// the strip between them; snapping the edge onto the line, which moves an edge the model knows; the second order for
-/// a tangential crossing, whose zone the touches of the edges decide.
 ///
 /// # Cost
 /// Two evaluations of curves in (u, v) and two normals for a transversal `k`.

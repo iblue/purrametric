@@ -445,16 +445,6 @@ fn index(i: usize) -> u32 {
 /// equal to one within [`NAME_RANK_BOX_SLACK`] of the size of all the boxes, and exactly equal places in the order of
 /// exact numbers ([`Box3::total_cmp`]) and then of the list.
 ///
-/// Decision: places, not exact numbers. The boxes are bounds, loose by what the pieces of a curve turn (see the
-/// constant), and exact numbers let that looseness decide. The two wedges left of an elliptic cylinder when a round
-/// one is removed mirror each other: they end at x = ±12 and differ only in z, but their boxes reached x = −12.00029
-/// and −12.00047, so the first number ranked them, and other nodes of the same curve swapped the names of the two. The
-/// places come from chains of neighbours per number, so that the relation is transitive and the sort has a total
-/// order. A chain of neighbours can link numbers further apart than the slack; they then count as one place and
-/// the next number decides, which is the same for every member.
-/// Rejected: tightening the boxes by the true extrema of the curves, which costs a search per piece of every object
-/// for a question only twins ask; and comparing against the slack directly, which is no order.
-///
 /// # Cost
 /// O(n · log n) comparisons per number of the box, and a list per number.
 fn location_order(boxes: &[Box3]) -> Vec<usize> {

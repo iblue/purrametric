@@ -409,9 +409,6 @@ impl Name {
     /// sketch that is the sketch, also for the pieces of a trimmed entity and the entities of a derivation; for the
     /// side face of an extrusion the extrusion; for the name of a feature the feature itself.
     ///
-    /// Decision: the sources of a created name do not count. They say what the object was made from (the entity of
-    /// another sketch a converted entity is the image of), not whom it belongs to.
-    ///
     /// # Returns
     /// The name of the feature; none for an edge, a vertex or a merge, whose object lies between the objects of
     /// several features, and for a name in whose chain such a name occurs.

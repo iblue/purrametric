@@ -371,8 +371,6 @@ impl Stamping {
                                 // The ends alone are ambiguous on a closed curve: a ring of the other participant
                                 // split at the two groups of the piece has two pieces between them, on either side of
                                 // the ring. The counterpart is the one that runs along the piece, through its middle.
-                                // Rejected: the parameter range of the section, which on a ring is a representative
-                                // modulo the period and so would need the same disambiguation.
                                 let middle = world.edge(p).middle();
                                 let found = other_pieces
                                     .iter()

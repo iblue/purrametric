@@ -1,9 +1,6 @@
 //! The surface of a blend between two supports: the cross section of a rolling ball or the chord of a chamfer along an
 //! edge, folded to an analytic type where the edge and both supports keep the same shape under a motion along the edge,
 //! otherwise the procedural [`BlendSurface`], with its contact curves and cross curves.
-//!
-//! Deviation: the cross sections `Conic` and `Curvature` and the smooth course join with the blends that need them, and
-//! a chamfer with offsets that vary fails with [`BlendSurfaceError::Unsupported`].
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -45,9 +42,7 @@ use crate::wave::{Wave, WaveZeros};
 /// resolution. On the axis the torus is taken for a sphere and its circle of contact for a pole, one object for what
 /// is a circle of up to this radius: the blends next to it end on that circle, and the sphere and the pole have to
 /// hold all of it within the linear resolution, the tolerance of a vertex there. So it is its diameter, not its radius,
-/// that meets the resolution. Rejected: the linear resolution itself, which left the contact curves of the neighbours
-/// up to twice their tolerance from the pole and the surface a full resolution from them: rounding an arc of radius 10
-/// with 9.99999 gave a body the check rejected. A wider circle stays a curve, whose edges the check measures.
+/// that meets the resolution.
 pub const ON_AXIS: f64 = LINEAR_RESOLUTION / 2.0;
 
 /// How far the range of a chord reaches beyond each contact point, in widths of the band ([`Blended::section_range`]):
@@ -58,8 +53,7 @@ pub const CHORD_RANGE_MARGIN: f64 = 1.0;
 
 /// The narrowest band of a chord that is built: the minimum size of a feature at the linear resolution, the tolerance
 /// of an exact curve. Its contact curves lie closer than that and are not two edges of a face; below it the blend fails
-/// with [`BlendSurfaceError::TooNarrow`]. Rejected: the parameter resolution ([`pm_numerics::is_sliver`]), which judges
-/// a range of a parameter and passes bands thinner than any edge can resolve by six orders of magnitude.
+/// with [`BlendSurfaceError::TooNarrow`].
 pub const MIN_CHORD_WIDTH: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
 
 /// A support point of a course: a value at a fraction of the arc length of the edge.
@@ -76,10 +70,6 @@ pub struct Sample {
 ///
 /// Invariant: the samples of `Linear` ascend strictly in `at`, at least two; `Part` has f0 < f1. Established by
 /// [`Law::linear`] and [`Law::restricted`].
-///
-/// Deviation: the smooth course (a C² cubic spline through the samples) is missing; it joins with a feature that
-/// offers it. The piecewise linear course has a kink in its derivative at every inner sample, so its blend surface is
-/// only G1 across the cross sections there, which the documentation accepts for this course.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Law {
     /// The same value everywhere.
@@ -241,8 +231,6 @@ impl BitHash for Law {
 }
 
 /// The cross section of a blend: its kind and the courses of its parameters along the edge.
-///
-/// Deviation: the conic and the curvature-continuous cross section join with their features.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendSection {
     /// Rolling ball: an arc of a circle of the radius, tangent to both supports.
@@ -250,18 +238,6 @@ pub enum BlendSection {
     /// Chamfer: a straight chord across the edge. Its centre C lies at the distance `left` from the left support and
     /// `right` from the right one, each on the side of its normal the support names; the contact points are the feet of
     /// C on the supports, and the cross section is the line through both, crossing its supports at an angle.
-    ///
-    /// Decision: `left` and `right` are offsets of the supports, not lengths along them. With `left` = `right` = w the
-    /// contact curves are those of the ball of radius w, which on two planes with normals at the angle a lie w ·
-    /// tan(a/2) from the edge. This is what parts from other systems show: of 100 edges that tell the readings apart,
-    /// all follow the offset. Rejected: a length along the surface and a length perpendicular to the edge in the plane
-    /// of the cross section (the same on a plane), both refuted by those edges.
-    ///
-    /// Decision: an offset may be below 0, a centre beyond its support, so that every chord between two contact points
-    /// has a section. A narrow wedge with one long and one short length has it, and parts from other systems show such
-    /// chords at their lengths (6 of 6 parts with such an edge that build through). The contacts are still the feet of
-    /// C and the system of the section is the same. Rejected: a section of the contacts themselves, which would take a
-    /// second system for the same chord and for no other gain.
     ///
     /// Invariant: both courses are positive along the edge, or one is below 0 and both feet lie on their supports. The
     /// caller establishes it (two positive lengths along the supports always give that; a feature checks its measures,
@@ -621,9 +597,6 @@ pub enum BlendSupport {
     /// The cross section touches the surface tangentially, the centre on the side `centre` of its normal.
     Surface(Surface, NormalSide),
     /// The cross section touches the curve: a cliff edge, along which the ball rolls.
-    ///
-    /// Deviation: no sense of turning of the centre about the curve. The parameters of a blend on this support start at
-    /// a cross section ([`BlendStart::Section`]), whose angle about the curve fixes the side, and the march keeps it.
     Curve(Arc<CurveSupport>),
 }
 
@@ -1318,11 +1291,6 @@ impl Surface {
         // crosses the axis, a lemon torus whose band folds beyond the axis (`Blended::band_folds`, trimmed there by
         // the operation, [`Blended::apex`]); farther off, or with the axis on its rim, the tube does not reach across,
         // and there is no section.
-        //
-        // Decision: the lemon folds, instead of failing here. Its band from the contact point on the near side up to
-        // the axis is the round of the support there, and the operation decides about the fold, as about every fold
-        // of a band. Rejected: the procedural blend surface, whose cross sections run backwards along the same
-        // circle.
         let (on_axis, beyond_axis) = match symmetry {
             Symmetry::Translation(_) => (false, false),
             Symmetry::Rotation(_) => match classify(m2.x, ON_AXIS) {
@@ -1457,21 +1425,6 @@ impl Surface {
     /// | Rotation | X_h = 0 | plane, frame (o + h(M)·z, z, x) | (ρ(M) + X_ρ·v) · (cos u, sin u) |
     ///
     /// with ε the sign of X_ρ, η that of ε·X_h and α = atan2(\|X_ρ\|, \|X_h\|).
-    ///
-    /// Deviation: v = 0 lies in the middle of the contact points, not at the point nearest to the edge. For different
-    /// offsets the two differ, and the middle keeps the place of the contact points symmetric and independent of how
-    /// the supports open.
-    ///
-    /// Deviation: whether X_ρ or X_h is zero is decided with a tolerance, not exactly. An exact comparison leaves noise
-    /// to choose a cone of half angle π/2 minus rounding with an apex a thousand kilometres off for what is a plane
-    /// (two cones of half angle π/4 as supports, turned anywhere in space). Zero is: over the band of length ℓ it
-    /// departs from the axis or the radial direction by at most the linear resolution, the rule for directions. The
-    /// contact points then lie within half the linear resolution of the surface, below the tolerance of every contact
-    /// curve.
-    ///
-    /// Decision: a contact point within [`ON_AXIS`] of the axis lies on it: the cone has its apex there, the pole of
-    /// the contact curve, and a contact point beyond the axis has no section. A chord does not fold over the axis as a
-    /// lemon does: the part of a straight line beyond the axis is a second nappe, no continuation of the surface.
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] at t0 where the centre is not decided: moving a direction of a support by the
@@ -1652,9 +1605,6 @@ impl Surface {
     /// a sphere under a rotation about the axis of a circle on them (a circle on a plane lies perpendicular to its
     /// normal, on the others it is a circle of latitude); a torus if the centre of the circle lies nearer to the axis
     /// of the torus than min(r, |R|), so that it is a circle of latitude and not a meridian or a circle of Villarceau.
-    ///
-    /// Deviation: an extrusion along a generator keeps its shape too, but the cross section on it needs the Newton of
-    /// the procedural blend surface, so it counts as not keeping it until that exists.
     ///
     /// # Preconditions
     /// The edge the symmetry comes from lies on the surface.
@@ -2810,26 +2760,10 @@ impl Blended {
     /// ([`BlendSurface::edge_domain`]), as far as it goes. In closed form for a folded blend, where that plane is the
     /// plane or half plane of the symmetry, which is the plane of the cross section as well.
     ///
-    /// Decision: the continuation is asked only on a side across whose end of the data the distance of the point from
-    /// the edge still falls, where the foot may lie beyond the data; one Newton searches the data and the course on
-    /// those sides, from the same start as over the whole grown range. The data of an intersection end at the end of
-    /// its edge, and searching only them failed for every foot beyond (a round along a swept triangle: 125 of 218
-    /// searches against 71 where the curve of the edge went on by itself, measured while the sewing asked its points
-    /// here). Rejected: the course over the whole grown range for every point, which traces the continuation at both
-    /// ends also where the foot lies on the data; the data first and the course after a failure, a second Newton where
-    /// the first fails (NotConverged rose further, to 2 078 against 1 303 over the searches that rose); and a range of
-    /// the data alone with a failure of its own beyond them.
-    ///
     /// Where the distance is stationary at an end of the data within the linear resolution, the foot lies up to the
     /// resolution beyond it and the end is that foot, if the distance has a minimum there. Newton, bounded at the end,
     /// cannot converge to it: where it fails, the end is the answer. Before, such a foot 2.25·10⁻⁸ beyond the data of
     /// an edge failed where a curve that went on found it.
-    ///
-    /// Decision: a surface whose grown range the data of its edge do not reach is searched over the course alone. The
-    /// range of a blend surface may lie on the continuation of its edge, beyond its data (a piece of a round that runs
-    /// on along the continued edge of an intersection, here over [−5.57, −5.51] of an edge whose data are [0, 3.98]);
-    /// that the range lies in the domain of the edge was assumed here and aborted for such a piece, asked for the ball
-    /// of the joint of its neighbour.
     ///
     /// # Errors
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent

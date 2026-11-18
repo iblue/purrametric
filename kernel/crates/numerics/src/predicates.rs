@@ -16,11 +16,6 @@
 //! and multiplied by scaling one by each component of the other. They lie in buffers sized by the most components the
 //! formula can produce: a triangulation evaluates exactly whenever four points lie on a circle up to rounding (every
 //! sampled circle, the corners of every rectangle), so often that allocations and a quadratic sum would dominate it.
-//!
-//! Decision: the large buffers of the in-circle determinant (about 33 KB) are allocated once per thread and reused,
-//! the small ones lie on the stack. Rejected: all of them on the stack, whose zeroing on every exact evaluation took a
-//! fifth of a triangulation; a buffer passed by every caller of the predicate, which would carry an implementation
-//! detail through every triangulation; an allocation per evaluation.
 
 use std::cell::RefCell;
 use std::cmp::Ordering;
@@ -80,13 +75,6 @@ const DETERMINANT_PARTS: usize = 3 * TERM_PARTS;
 
 /// The sign of the orientation of c against the line from a to b: `Greater` if c lies left of a → b (a, b, c
 /// counterclockwise), `Less` if right, `Equal` if the three are collinear. Exact.
-///
-/// Decision: the sign is an `Ordering`, not an `f64` of ±1 or 0. It is exact, so it has no third answer of a
-/// tolerance, and the callers compare it as an integer instead of a floating-point number with zero. Rejected: the
-/// sign of the area against a tolerance (`classify` with the linear resolution times the size), which would let the
-/// triangulation decide differently for points within the tolerance of a line or a circle and lose the consistency the
-/// exact sign gives it (flips that end, a side crossed once); the triangulation has no units and no tolerance, its
-/// caller decides what is fine enough.
 ///
 /// # Cost
 /// Two products and a comparison; near collinearity an exact evaluation without allocation.

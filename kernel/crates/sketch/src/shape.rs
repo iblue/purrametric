@@ -6,13 +6,6 @@
 //! determine a shape ([`SketchError::NoShape`] if not), and the preview of a batch and the batch itself are one
 //! computation. What a click snapped to stays with the tool: it gives existing or new points as references and adds the
 //! relations a snap implied as constraints of the same batch.
-//!
-//! Decision: new points at constructed positions instead of a free chain of points that the solver pulls into place. A
-//! solve depends on its start values and can flip an arc to the other side; the positions here decide the direction,
-//! and the solve only keeps them.
-//!
-//! Rejected: answering the clicks with positions that the tool then turns into points and entities, which takes two
-//! round trips and splits the construction between two places.
 
 use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};

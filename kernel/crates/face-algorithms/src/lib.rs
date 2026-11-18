@@ -13,10 +13,6 @@
 //! edge or a face) deliver only what lies in the interior of both objects: a hit at the end of an edge or on the
 //! boundary of a face belongs to the question of lower dimension, which asks with at least the same tolerance and
 //! therefore finds it.
-//!
-//! Deviation: the algorithms read a face through an interface ([`FaceSource`] inside the crate) so that each exists
-//! once, for created faces, for loops planned on an existing face ([`FaceAlgorithmsFaceRef::classify_against`]),
-//! and for a borrowed [`PlannedFace`] before it is inserted ([`FaceAlgorithmsPlannedFace`]).
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
@@ -151,9 +147,7 @@ pub struct ExtendedEdge {
 /// `lane_t1`. Established by [`FaceAlgorithmsFaceRef::crossings`].
 ///
 /// The range on the curve is carried with each lane, although a crossing has the range of the whole place: a place
-/// along a chain of lanes needs the range of each, and that range is known only from the hit itself. Rejected:
-/// projecting the ends of the lane back onto the curve. Where curve and lane are closed and lie on each other (a ring
-/// edge on a ring edge), both ends are the same point, and the projection cannot tell the start from the end.
+/// along a chain of lanes needs the range of each, and that range is known only from the hit itself.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LaneSpan {
     /// The place of the lane.
@@ -207,9 +201,6 @@ pub struct LineCrossing {
 }
 
 /// How a line passes the boundary of a solid at one crossing.
-///
-/// Deviation: its own type instead of [`Transition`], which tells how a curve passes the boundary of a face and knows
-/// touching, but not a place the tolerance leaves undecided.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Passage {
     /// Into the material: the line runs against the normal of the face.
@@ -454,9 +445,6 @@ pub trait FaceAlgorithmsFaceRef {
     /// lies outside the trim and a farther stationary point of the distance lies inside, the result is that of the
     /// edges: an upper bound of the true distance. A point on the face is unaffected: its foot is itself.
     ///
-    /// Rejected: every stationary point of the distance, which no surface here offers and whose cost would be
-    /// spent on points that are far from the face and are decided by another one anyway.
-    ///
     /// # Preconditions
     /// `bound` > 0.
     ///
@@ -488,9 +476,6 @@ pub trait FaceAlgorithmsFaceRef {
     /// places (the missing side at an end of the range counting as the other one). Where a middle lies on the
     /// boundary, the curve lies on it from place to place (or to the end of the range), and the places beside the
     /// middle are one place along the boundary.
-    ///
-    /// Deviation: takes the curve in space as well. The intersection is computed in space, and the geometry has no
-    /// curve on a surface to build it from `pcurve`; every caller has the curve.
     ///
     /// # Preconditions
     /// `pcurve` describes `curve` on the surface over [t0, t1]; t0 ≤ t1; `tol` > 0.
@@ -631,14 +616,6 @@ pub trait FaceAlgorithmsFaceRef {
     /// [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`] over the region of both faces, with the tolerance with which the
     /// faces are intersected, and the normals of the faces point the same way there (the orientation of the surfaces
     /// combined with the facings).
-    ///
-    /// Decision: two planes, or two surfaces of revolution about a common axis whose profiles lie on each other, lie
-    /// on each other everywhere, so the answer holds for the whole of both faces, wherever they lie. Other surfaces
-    /// count as one only if they are equal: two extrusions can share only a piece of their profiles, and NURBS
-    /// surfaces have no closed form for lying on each other. Missing such a pair leaves two faces where one would do,
-    /// which is allowed; taking a wrong one would put a face on a surface it does not lie on. Rejected:
-    /// [`FaceAlgorithmsFaceRef::coincidence`], which measures where two faces overlap and finds nothing for two faces
-    /// side by side; and the whole intersection of the surfaces, which traces every pair without a closed form.
     ///
     /// # Errors
     /// The errors of [`pm_geometric_algorithms::GeometricAlgorithmsSurface::lies_on`].
@@ -934,10 +911,6 @@ pub trait FaceAlgorithmsShellRef {
     /// inner point of one of its faces enters the region, and its normal points against the segment exactly for an
     /// outward shell. Faces are tried as for [`FaceAlgorithmsBodyRef::classify`]. `index`: built before over the faces
     /// of the shell; empty, then the method builds it.
-    ///
-    /// Deviation: the documentation decides the orientation of a shell by its volume with sign from the analysis. Only
-    /// the sign is needed, and the integral over every face costs a triangulation and a quadrature per face; one
-    /// segment against the faces its box meets costs an inner point and a few intersections.
     ///
     /// # Preconditions
     /// The shell is closed and has faces.

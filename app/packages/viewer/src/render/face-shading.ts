@@ -357,11 +357,6 @@ class GlassTargets {
  * behind), and shades the nearest glass over the result. The back faces of glass bodies and the glass and opaque faces
  * behind them show through, also glass behind glass. Glass writes no depth into the frame, so that the edges behind it
  * stay visible. Invariant: the targets are those of the size prepared last.
- *
- * Decision: peeled from the back, so that every layer refracts the finished image of what lies behind it. Rejected:
- * one layer of glass refracted to its nearest back face, which showed neither the back faces of a glass body nor glass
- * behind glass; peeling from the front with blending under, which cannot refract what lies behind a layer.
- */
 export class GlassPass {
   private targets: GlassTargets | null = null;
 

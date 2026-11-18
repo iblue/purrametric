@@ -8,11 +8,6 @@
 //!
 //! The same mix drives the one generator of pseudo-random numbers of the kernel, [`SplitMix64`], for runs that draw
 //! their inputs from a seed (tests of the arithmetic, the robust run of the intersections): deterministic as the hash.
-//!
-//! Rejected: the hashers of the standard library (`DefaultHasher`, `RandomState`, forbidden by a lint), which are
-//! randomly seeded or whose algorithm is unspecified and may change with any release of Rust; FNV-1a byte by byte,
-//! which multiplies once per byte instead of twice per word and leaves the low bits, which a hash trie uses first,
-//! poorly mixed.
 
 use std::hash::{Hash, Hasher};
 

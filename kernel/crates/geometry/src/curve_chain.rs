@@ -23,9 +23,7 @@
 //! Why C1: whatever follows the chain by its parameter inherits its continuity. A guided loft runs its guide in
 //! proportion to the parameter of the loft, and a speed that jumps at a joint would crease the surface there although
 //! the guide has no corner. Why rational linear: the least map that sets the speed at both ends of a piece; it keeps
-//! the curve exact and has its derivatives and its inverse in closed form. Rejected: the arc length, which has no
-//! closed form on an ellipse or a NURBS curve and no exact inverse; one NURBS curve through the chain, which an
-//! intersection curve or a curve on a surface, the curves of the edges of a body, cannot become exactly.
+//! the curve exact and has its derivatives and its inverse in closed form.
 //!
 //! A chain is no curve of the geometry ([`Curve`]) and no edge carries one: its pieces may meet at a corner, which
 //! whoever needs it smooth decides ([`CurveChain::corner`]), and it bounds no face.
@@ -799,9 +797,6 @@ impl CurveChain {
     /// gives over the range. True where the range holds a joint with more than a sliver on both sides, over which the
     /// chain has no bounds anyway. For the surfaces built on chains, which build their Taylor patches from those bounds
     /// ([`crate::GuidedLoftSurface`]).
-    ///
-    /// Decision: the property over a range, not of the whole chain: a guide that joins a curve on a cylinder to a line
-    /// takes Taylor pieces along the line, as its bounds there always have.
     ///
     /// # Preconditions
     /// s0 ≤ s1, both finite.

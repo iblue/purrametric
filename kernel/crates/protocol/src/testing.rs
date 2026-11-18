@@ -17,10 +17,6 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 /// The report of one run of the part tests, each kind in the order of the names.
-///
-/// Decision: one report with a list per kind of test, under the name of the suite, which both kinds belong to (they
-/// run together before every push). Rejected: one list of results with a variant per kind, whose snapshots and
-/// figures have nothing in common but the verdict; a report per kind, which would make every caller merge two runs.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]

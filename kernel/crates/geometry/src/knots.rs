@@ -439,10 +439,6 @@ impl KnotVector {
     /// keeps a caller safe who compares a shifted knot with a shifted parameter, where rounding can move them past each
     /// other; whoever walks decides per interval whether it counts.
     ///
-    /// Why: the box of a part of a fitted curve went through every interval before the part, so that the boxes along a
-    /// curve took a time that grows with the square of its spans: the third of the time of the classification of a
-    /// point on a face bounded by a curve of 476 spans.
-    ///
     /// # Cost
     /// O(log n), then O(1) per interval, no allocation.
     pub fn intervals_from(&self, t: f64) -> impl DoubleEndedIterator<Item = (usize, f64, f64)> + '_ {

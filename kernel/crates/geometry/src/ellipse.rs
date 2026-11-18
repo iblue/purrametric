@@ -80,8 +80,6 @@ pub(crate) fn conic_speed_bound(a: f64, b: f64, t0: f64, t1: f64) -> UpperBound 
 /// Invariant: a ≥ b > 0, both finite; the frame is right-handed, so the ellipse runs counterclockwise about its z axis.
 /// Established by [`Ellipse::new`].
 ///
-/// Decision: an ellipse has no mirrored frame, for the reason a plane has none ([`crate::Plane`]).
-///
 /// # Cost
 /// 120 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]

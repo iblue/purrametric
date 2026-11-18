@@ -9,10 +9,6 @@ use crate::exact::fast_two_sum;
 
 /// Square root, correctly rounded. NaN for negative arguments, −0 at −0.
 ///
-/// Decision: the square root of the language, which is the operation of IEEE 754 and correctly rounded on every
-/// platform (an instruction on x86-64, AArch64 and WebAssembly), so the same bits everywhere; the compiler knows it to
-/// be pure. Here, so that the lint that forbids it elsewhere has one place where it is allowed.
-///
 /// # Cost
 /// One instruction.
 #[inline]
@@ -118,10 +114,6 @@ const SUBNORMAL_SCALE_ROOT: f64 = 262_144.0;
 /// |x| = 2^(3q + r) · m with r in {0, 1, 2} and m in [1, 2), mᵢ the middle of the 64th of [1, 2) that holds m: ∛|x| =
 /// 2^q · ∛(2^r mᵢ) · (1 + d)^(1/3) with d = (m − mᵢ) / mᵢ (the difference exact), the root of the table as a
 /// double-double, so that one product and one sum round.
-///
-/// Decision: a table and a polynomial, against an iteration for the inverse cube root from a polynomial guess: no
-/// chain of dependent steps, half the latency. The exponent divided by 3 by a product and a shift, not an integer
-/// division, a slow instruction.
 ///
 /// # Cost
 /// A lookup, a polynomial of degree 6 and a few products; 3 · 64 · 16 bytes of table.

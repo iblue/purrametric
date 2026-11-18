@@ -79,9 +79,6 @@ export const THREAD_RECORD_TEXELS = 3;
  * direction across the axis; a thread of a depth ends that far from the start. Where the turns come closer than a few
  * pixels the relief fades out, so that a fine thread far away does not flicker.
  *
- * Decision: drawn in the viewer from the axis of the hole, which the kernel sends, not built as geometry nor sampled by
- * the kernel: a cosmetic thread is information, and its look is the viewer's.
- *
  * # Preconditions
  * The shader includes `TABLE_TEXEL` before.
  */

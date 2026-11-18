@@ -114,16 +114,6 @@ impl Newton {
     /// there, and the step goes on in the others. A step that does not make the largest |fᵢ| smaller is shrunk by
     /// [`GN_SHRINK`], at most [`GN_MAX_SHRINKS`] times. Done as soon as the largest |fᵢ| is below `target`.
     ///
-    /// Decision: an unknown on its bound is held, not the whole step shortened to nothing. Where the solution lies on
-    /// the bound (a point of an intersection on the rim of a surface that is not continued beyond it), the step from
-    /// an iterate there points across it by a rounding, and shortened in its direction it would not move at all:
-    /// Newton stopped without converging although the other unknowns had their way to go.
-    ///
-    /// Decision: where every unknown is held (the root lies beyond the box across each bound the iterate is on), the
-    /// solve stops at once. The step is zero, so no shrinking of it can improve, and the solve failed after
-    /// [`GN_MAX_SHRINKS`] + 1 evaluations of `f` at the same iterate, with the same error: the projection of a point
-    /// onto a span of a curve whose foot lies in the span beside it did so thousands of times in a round.
-    ///
     /// # Parameters
     /// - `f`: the system; returns the values and the Jacobian at an iterate, with `jacobian[i][j]` = ∂fᵢ/∂xⱼ.
     /// - `start`: the first iterate. Newton converges only from near a solution, so the caller picks it.
@@ -241,9 +231,6 @@ impl Newton {
     /// Jacobian whether the point is one the caller holds (e.g. on the sheet of a surface where its start lies, see the
     /// corrector of an intersection), and a step to a point it does not hold is shrunk like one that does not improve.
     ///
-    /// Decision: a start the caller does not hold is an error of its own, found by the evaluation at the start that
-    /// Newton makes anyway, so that the caller need not ask beforehand and can start again from a place it holds.
-    ///
     /// # Preconditions
     /// As for [`Newton::solve_within`].
     ///
@@ -270,9 +257,6 @@ impl Newton {
 
     /// [`Newton::solve`] for a caller that already holds the system at `start`, because it needed the same evaluation
     /// for something else (e.g. the scale of the target): the same iterates, one call of `f` fewer.
-    ///
-    /// Decision: the value is a parameter, not state in the closure of the caller, so that no closure has to tell its
-    /// first call from the others.
     ///
     /// # Parameters
     /// - `f`: the system, as for [`Newton::solve`]. It is not called at `start`.
@@ -335,11 +319,6 @@ impl Newton {
     /// solved, and where every component lies within the target the solve has converged there (`Ok`, no `Beyond`).
     /// A component pointing into the box beyond the target means that the function falls into the box, so that the
     /// minimum lies inside, and an end held there is a failure to converge.
-    ///
-    /// Decision: the kind of the system a matter of the caller, not guessed by Newton. Only on a gradient does the side
-    /// of a component say on which side of its bound the function is lower; on general equations the same end is a
-    /// failure, and from the Newton step alone a run towards a maximum, whose step leaves the box too, looked like the
-    /// minimum beyond it.
     ///
     /// # Parameters
     /// As for [`Newton::solve`], with `f` the gradient and the Hessian.
@@ -583,11 +562,6 @@ impl Newton {
 /// pointing out of the box across it beyond `target` (negative on `upper`, where the function falls beyond it,
 /// positive on `lower`), and every other component lies below `target`. Within the target a component on a bound is
 /// solved, not held.
-///
-/// Decision: the side of the gradient, not that of the Newton step. The step −H⁻¹·g points out of the box also where
-/// the Hessian is not positive (Newton runs towards a maximum) and the gradient points into the box, where the minimum
-/// lies inside: that end is a failure to converge. Rejected: the second order on the free unknowns, which the
-/// converged end does not ask either.
 ///
 /// # Cost
 /// O(N), no evaluation, no allocation.

@@ -57,10 +57,6 @@ impl Chain {
     /// both around. So the offsets change places where the convexity and the running along the chain agree. This is the
     /// one place of that rule; a circle does not care.
     ///
-    /// Decision: the side of the chain, not of the edge: the direction of an edge is an accident of its construction
-    /// and changes along one chain, while the cross section holds over all of it. Rejected: the side of the given edge
-    /// alone, which turns an asymmetric chamfer around at a joint.
-    ///
     /// # Preconditions
     /// `edge` belongs to the chain.
     ///
@@ -419,8 +415,7 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
     };
     // Both faces of `f` on the supports of `e`: the blend goes on along them, and what else ends at `v` parts the
     // supports there at most, as a hole does that crosses a contact curve (the rim of a hole touching the chain, a slot
-    // across the rim of a plate, each cutting the edge in two). Rejected: asking for edges along the chain only, which
-    // leaves out a slot, whose walls meet the rim across it, in the same blend.
+    // across the rim of a plate, each cutting the edge in two).
     let tol = world.vertex(v).tolerance();
     let on_a_support = |face: FaceId| {
         fe.iter().any(|&g| {
@@ -449,11 +444,6 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 ///
 /// Only for a section that rolls a ball: a chord has no ball that reaches over the crease, and its plane ends on the
 /// faces of the crease like on any others (library part 00103513: a corner edge below two chamfers of 10 by 4 mm).
-///
-/// Decision: decided before the search for the sheet, which would fail in any case and spend up to a second per pair
-/// of faces on it: the blends cross each other and the faces beyond at a shallow angle, where the subdivision for the
-/// start points gives up. Rejected: taking the end as a cap, which leaves the gap at a ridge open; and ending at the
-/// cross section, whose plane the contact curves do not reach on their supports, since it leans against the crease.
 ///
 /// # Cost
 /// The tangents and openings of the edges at the vertex.
@@ -501,31 +491,11 @@ const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 
 /// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
 /// between the tangents of both edges and across the edge between their side faces.
-///
-/// Decision: propagation asks a wider question than whether two edges form one chain. The rounds of edges that meet at
-/// such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the second edge is
-/// rounded although it was not named, as the library shows. Library parts 00735595 (2.2 degrees) and 00480438 (3.0 and
-/// 3.6 degrees) were built with these edges rounded, their volumes and areas then agreeing with the reference to the
-/// tolerance of its figures, and in library part 00595981 the kinks at both ends of the arc left out are 2.6 and 3.3
-/// degrees; library part 00326008 (16.2 degrees) was built with the next edge sharp. So the true
-/// limit lies between 3.6 and 16.2 degrees and no part tells where: this is a round value just above the lower bound,
-/// which rounds no more than the evidence asks for. Rejected: naming the unnamed edges in the translation of the
-/// programs, which would hide a rule of the operation from every other caller; raising the exact tolerance of a
-/// tangent, which would fuse the rounds at the kink into one chain, and the mitre the reference shows would be lost.
 const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
 /// the failure of the check is returned (see [`Chain::refused`]).
-///
-/// Decision: the failure is kept, not raised. The end of the chain there is decided in phase B like every other end,
-/// and only where no face caps it and no end face closes it does the blend fail, with this failure: the reason why the
-/// chain does not go on, not the symptom at its end. The round of r = 1 of an edge between a plane and a torus after
-/// rounds of r = 29 and 11 (bug report 2026-10-30-130238) ends at a vertex where the edge between the round of r = 11
-/// and the torus continues it tangentially, its opening falling from 1.5708 at its start to 2.48e-7 at its far end, a
-/// run-out phase A does not support; the edge caps nothing, no face caps the blend, and it failed with `NoCap` at the
-/// vertex, which names no reason. Rejected: raising the failure here at once, which would fail chains whose end a face
-/// caps; and leaving the failure out, which leaves the user with the symptom.
 fn grow(
     world: &World,
     edges: &mut BTreeMap<EdgeId, Chosen>,

@@ -613,14 +613,6 @@ fn about(a: &Surface, b: &Surface, axis: &Axis, region: &SearchRegion, tol: f64)
 /// `region`): the orientation of the first region of [`about`], empty if it has none. The question alone costs no
 /// curve in a parameter plane where the profiles have no overlap, or nothing but overlaps.
 ///
-/// Decision: where the profiles have both an overlap and a point beside it (the tubes of two tori that overlap on one
-/// side and touch on the other), the point still turns into its circle, and a failure there is the answer, as in
-/// [`about`]: merging keeps a pair apart when its question fails, and the same pair must not merge because the
-/// question got cheaper. Without an overlap the answer is no whatever the circles do, so a failed circle no longer
-/// turns it into an error; every caller of the question treats both alike.
-/// Rejected: reading only the overlaps, which merges such a pair; and leaving out the points only where no fit can
-/// fail, a second copy of what [`Profiles::circles`] decides.
-///
 /// # Errors
 /// As [`axial`], the circles only where the profiles also overlap.
 pub(crate) fn lying_about(

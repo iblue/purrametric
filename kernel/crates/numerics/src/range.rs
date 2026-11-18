@@ -222,9 +222,6 @@ impl Range {
     /// composed into the surfaces built on them (the sections of a loft, the guides of a guided loft, the spine of a
     /// sweep in its angular velocity), where each type has its own bounds of the orders.
     ///
-    /// Decision: centred, as it falls with the width of the range to the values at a point, where the symmetric range
-    /// of a bound of the length does not; met with the latter, which is the narrower over a wide range.
-    ///
     /// # Parameters
     /// - `value`: f⁽ᵏ⁾ at the point, taken as exact: the error of its evaluation, some units in the last place, is the
     ///   caller's to state.

@@ -202,9 +202,6 @@ impl ViewCache {
 /// feature that made each, in the order of the features, and per hole its axis and its faces
 /// ([`pm_features::ThreadEntry::holes`]). A thread whose faces are all gone is left out.
 ///
-/// Decision: the faces are found on every view, not kept with the entry: they follow from their names, which every
-/// state has, so that a later feature that splits or merges them is followed without a rule of its own.
-///
 /// # Cost
 /// Per thread O(faces of the state × roots of their names) per hole.
 pub fn thread_views(state: &State, names: &mut NameTable) -> Vec<ThreadView> {

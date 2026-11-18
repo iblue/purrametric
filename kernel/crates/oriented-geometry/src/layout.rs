@@ -222,14 +222,6 @@ fn pole_chord(lane: LaneRef<'_>, next: LaneRef<'_>) -> Option<(Vec2, Vec2)> {
 ///
 /// Where it decides, the answer is that over the whole plane: the domain is canonical, so an end within the window is
 /// an end of the whole domain, and a side of an unbounded window without an end is one without an end at all.
-///
-/// Decision: asked over a window, with the whole plane only where the window and the area of a loop decide nothing
-/// ([`outer_loop`]). The range of a blend surface in u ends only where its cross sections end or at the extent of the
-/// model, and the whole domain cost the fits of all its chunks (40 for the round of a straight edge) to learn that it
-/// ends. Rejected: deciding from the window alone that a face lies inside a loop where no end of the surface lies in
-/// the window on either side of a direction that is not periodic, because a face reaching beyond its loops would need
-/// the end of the surface as a loop, which would lie in a window about the loops. A face reaches a pole without a
-/// loop: a sphere with one hole away from its poles has no end in the box of the loop, but the face lies outside it.
 fn lies_inside_a_loop(surface: &Surface, window: Box2) -> Option<bool> {
     let domain = surface.domain(window);
     if domain.range.is_empty() {
@@ -410,11 +402,6 @@ fn placed(face: FaceRef<'_>) -> UvLayout {
         // covers: a hemisphere between two meridians half a turn apart, whose chain runs up one, jumps half a turn
         // along the pole and runs down the other, winds once; the band lies between the chain and the pole, which
         // the chain reaches only where it jumps, so the face is the half turn beyond the box of its curves.
-        // Decision (the box of the curves along `d` was the range): the range was the other hemisphere, and no line
-        // through it met the face. Rejected: winding numbers from the moves along the poles with the face on the
-        // left, which no longer match the chain in the parameter plane that the area and the mesh of a face follow;
-        // and growing every band whose box falls short of a period, which also grew the rings whose curves span it
-        // up to the gaps at their vertices, a few 10⁻⁹, and changed the faces cut from them.
         let (start, end) = (all.min.component(d), all.max.component(d));
         let end = match period(d) {
             Some(p)

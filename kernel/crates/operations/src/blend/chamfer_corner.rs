@@ -1,17 +1,6 @@
 //! The corner face of chamfers: three chamfers of one convexity at a vertex whose sharp edges they all are do not end
 //! in the point of their mitre but in a flat triangle through the points where their contact curves meet pairwise on
 //! the faces at the vertex. Its bands keep their surfaces; each loses the triangle of its mitre.
-//!
-//! Decision: the triangle, not the mitre. Parts from other systems show it at every such corner of 84 measured, with
-//! the vertices (0, w, w), (w, 0, w), (w, w, 0) on a cube and no vertex at (w/2, w/2, w/2).
-//!
-//! Decision: the mitre first and its apex cut off afterwards, as an operation on the result. Every band already ends on
-//! its neighbours, the contact curves already meet at the three points, and the triangle only replaces the two edges of
-//! each band at the apex by one straight edge. The same holds for different offsets, which have no common centre, and
-//! whose bands therefore end along no cross section. Rejected: a centre at the offset from three faces and the bands
-//! ending at their cross sections through it, as the sphere of a round corner does: it exists only for equal offsets,
-//! so that different offsets would need the bands to end along lines of no constant u anyway. Rejected: a Boolean with
-//! a half space, the general way to a result the topology knows already.
 
 use std::collections::BTreeMap;
 

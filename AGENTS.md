@@ -22,6 +22,8 @@ Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und ve
 
 **Verträge im Code:** Jede öffentliche Funktion hat einen Doc-Kommentar mit dem, was sie tut, ihren Vorbedingungen (`# Preconditions`, verletzt = Bug), ihren Fehlern (`# Errors`) und, wo sie für die Wahl des Aufrufers zählen, ihren Kosten (`# Cost`). Jeder Typ nennt seine Invarianten und wer sie herstellt. Jedes Modul beginnt mit einem Kommentar, wozu es da ist.
 
+**Keine Designentscheidungen im Code:** Kommentare sagen, was der Code tut, unter welchen Bedingungen und mit welchen Grenzen. Entscheidungen, verworfene Alternativen, Abweichungen von einem Plan, Messprotokolle und die Geschichte eines Falls (`Decision:`, `Deviation:`, `Rejected:`, `Why:`, Bug-Reports, Suite-Zahlen, Daten) gehören in die Commit-Message oder in ein Markdown unter `doc/`, nie in einen Kommentar.
+
 **Dokumentation**: Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md). Doku für neue Funktionen ist Pflicht.
 
 **Tests:** Jede öffentliche Funktion hat Unit Tests für den Normalfall und die Sonderfälle, die ihre Beschreibung nennt. Ein Spezialfall wird gegen den allgemeinen Fall getestet.

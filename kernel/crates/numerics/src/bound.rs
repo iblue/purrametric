@@ -18,16 +18,6 @@
 //! quantities bounded from below (the least length of a normal). Each operation of the types rounds in the direction
 //! that keeps its claim: a sum of upper bounds up, an upper bound subtracted from a lower bound down.
 //!
-//! Decision: the sum by its exact error, the product and the quotient by a step. A step is at most one spacing beyond
-//! the enclosure rounded correctly outward and costs a few integer operations; the exact error of a product (Dekker's
-//! two-product, seventeen operations) has preconditions on the size of its factors, and an exact product is rare in
-//! geometry but for the factors 0 and powers of two (±1, halves, the components of an axis), which are tested. Rejected: a step for every sum, which moved the box of a
-//! face on a plane of the model a subnormal number across the plane, and the search along it found the plane crossed:
-//! the root steps of a boolean grew from 8 to 208. Rejected: a relative margin per bound, (1 + k ε) at the end of a formula,
-//! whose k is an error analysis per formula that every change of the formula invalidates; a margin per bound in the
-//! unit of its size, which at a pole, where a lower bound loses its digits by cancellation, is too small, and
-//! everywhere else too large.
-//!
 //! Comparisons with operators: the cases of exact operations, against 0 and ∞, each exactly.
 
 use std::ops::{Add, Mul};
@@ -404,10 +394,6 @@ impl UpperBound {
     /// coordinates, squared, summed and rooted, each rounded up by a step (the terms are not negative, so no step is
     /// lost to a sign); exactly the magnitude where at most one coordinate is not 0 (a vector along an axis), and 0
     /// where every range is the point 0. E.g. a vector of space (D = 3), or the pair of the axes of a circle (D = 6).
-    ///
-    /// Decision: a step per operation, not the exact cases of each: the length is in the inner loops of the bounds,
-    /// and the tests of exactness of the products and the root tripled its cost; only the axis, whose length many
-    /// bounds carry as a factor, is kept exact.
     ///
     /// # Cost
     /// D products, D − 1 sums, a square root and 2D steps.

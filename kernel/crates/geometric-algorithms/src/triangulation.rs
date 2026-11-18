@@ -408,13 +408,6 @@ impl Triangulation {
     /// Empty if there is none. The sides are taken in the order of a search from `triangle`, so the answer is a
     /// function of the triangulation and the point.
     ///
-    /// Decision: the whole cavity, not only the sides of `triangle`. A point inserted beside a side of a polygon that
-    /// is not a side of the triangle holding it (the centre of the circle of a right triangle at a seam, on its
-    /// hypotenuse, which lies in the triangle across the hypotenuse) still becomes a corner of a triangle on that
-    /// side, a sliver, whose own centre lies on its hypotenuse again: a refinement that tested only the triangle
-    /// holding the point graded towards the side without end. Rejected: every side of every polygon, which costs
-    /// O(sides) per point and finds sides the point cannot see.
-    ///
     /// # Preconditions
     /// The triangle lies in the region and holds the point (inside or on its rim); the point is finite.
     ///

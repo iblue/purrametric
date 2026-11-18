@@ -10,12 +10,6 @@
 //! its derivatives up to [`MAX_DERIVATIVE_ORDER`], and the Bézier points of a piece, in whose convex hull it lies,
 //! give its boxes, cones and bounds of the speed ([`Segment`]). The data a branch leaves when it is traced are the
 //! same pieces as a NURBS curve of degree 5 with knots of multiplicity 3 ([`crate::Nurbs::from_c2_quintics`]).
-//!
-//! Decision: the pieces in the power basis, the Bézier points formed when a box or a bound asks for them. An
-//! evaluation by Horner's scheme ([`power_derivatives`]) is the hottest use; the conversion costs O(degree²) per
-//! question of a box. Rejected for the work on them: a B-spline of degree 5 with triple knots, whose evaluation by the
-//! basis functions costs about twice the Horner scheme and whose knot vector adds nothing a sequence of breaks does
-//! not hold.
 
 use std::cmp::Ordering;
 use std::ops::RangeInclusive;
@@ -326,13 +320,6 @@ impl<P: VectorSpace> Pieces<P> {
     /// The pieces that meet [lo, hi] with more than a node: from the one that holds lo, on a node the one after it,
     /// to the one that holds hi, on a node the one before it; for a range of one node the piece before it.
     ///
-    /// Decision: a range that begins on a node does not reach into the piece before it. A span of the curve runs from
-    /// node to node, and [`Pieces::piece`] took the piece before the start of each span as well: every box and every
-    /// bound of the speed of a span covered two pieces, its box twice as large as the curve over it, and the span next
-    /// to the end of a chunk of an intersection curve took the first piece of the next chunk out to the extension.
-    /// Rejected: a second rule for the evaluation, which takes the piece before a node as [`Pieces::piece`] does and
-    /// is continuous there.
-    ///
     /// # Cost
     /// Two binary searches in the nodes.
     pub fn pieces_over(&self, lo: f64, hi: f64) -> RangeInclusive<usize> {
@@ -364,12 +351,6 @@ impl<P: VectorSpace> Pieces<P> {
     /// bound of the rounding of the conversion ([`CONVERSION_ROUNDINGS`] units u = 2⁻⁵³ times Σ_{j ≤ k} |c_j| per
     /// coordinate of point k, and the subnormal numbers), rounded outward. For the bounds that hold the curve of the
     /// datum, not only the Bézier points as computed: the derivative bounds and the cones of a fit.
-    ///
-    /// Decision: a bound counted at the formula of the conversion from the coefficients, not the conversion on ranges:
-    /// the same bits as [`Pieces::bezier`] at the middle, and a pass of sums over the magnitudes instead of a range
-    /// operation with its two-sum per term. The bound grows with the coefficients, not with the points: a piece far
-    /// from the origin over a short interval has coefficients near its points, one whose coefficients cancel (a turn of
-    /// the curve within the piece) a bound of the size of the cancelling terms.
     ///
     /// # Preconditions
     /// i is below the number of pieces.
@@ -528,11 +509,6 @@ impl<P: FitPoint> Pieces<P> {
     /// diagonally dominant with a positive diagonal and so positive definite. A free end q⁗ = 0 gives at the start
     /// (1.5a₀ − a₁) / h = (15Δ − 8h·d₀ − 7h·d₁) / h³ and at the end (−a₀ + 1.5a₁) / h = −(15Δ − 7h·d₀ − 8h·d₁) / h³,
     /// the same matrix still. A closed spline couples the last node with the first.
-    ///
-    /// Decision: a free end with a vanishing fourth derivative. A vanishing third derivative is the other condition
-    /// without data, but leaves an error O(h³) next to the end instead of O(h⁴); an end condition of full order (the
-    /// second derivative from the data, or C4 at the node next to the end) needs either the second derivative of the
-    /// curve, which the callers do not have for every coordinate, or a fifth band that breaks the symmetry.
     ///
     /// # Parameters
     /// - `ts`: the nodes, ascending strictly, at least two.

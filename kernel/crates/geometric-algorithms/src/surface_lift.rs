@@ -1,13 +1,6 @@
 //! The branches of a curve of a closed form with its curves in the parameter planes of both surfaces: exact where the
 //! curve is a parameter line, lies in a plane or is an oblique plane section of a cylinder, fitted otherwise; split at the points it shares with other branches
 //! (junctions) and at the poles it runs through; cut to the parameter ranges of the search region.
-//!
-//! Decision: the closed forms are cut at every bounded parameter range of the region, as tracing cuts its branches
-//! (a periodic range at least one period wide bounds nothing). The parameters where a curve leaves a range are the
-//! zeros of a coordinate of its curve in the parameter plane, exact or fitted, minus the bound: isolated and refined as
-//! every zero of a function of a curve parameter in this crate ([`Lipschitz::isolate`]), one way for every curve,
-//! instead of a closed form for each kind of exact curve. Whether a curve leaves a range where it crosses a bound is
-//! decided in space with the tolerance ([`shallow`]), not in the parameter plane.
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
@@ -127,8 +120,7 @@ pub(crate) struct Lifted<'c> {
 /// region of the geometry with the reason [`UncertainReason::Tracing`]: over the rectangles of its curves in both
 /// parameter planes ([`within_box`]) and the box of the curve over it grown by the tolerance; none where a rectangle
 /// lies outside its range, so that the part lies outside the region. A part kept that ends where such a part begins or
-/// ends runs into its region. Decision: a region, not the failure of the whole intersection, which a part that may as
-/// well lie beside the faces would otherwise make (a circle on a sphere passing near its pole beside the face).
+/// ends runs into its region.
 ///
 /// Where a curve in a parameter plane is fitted, the piece is first cut to its parts near the region ([`parts_near`]
 /// of the box in space both ranges share, [`near_region`]), and only those are fitted: the fit costs by the length of
@@ -608,32 +600,6 @@ pub(crate) fn shallow(
 /// the side changes at the touch. The parts keep t0 and t1 exactly where the curve is inside there, their other ends
 /// are the crossings, and a stretch not longer than the parameter resolution is a sliver and none. A range that is a
 /// sliver itself has no crossing to find: it is in or out by its start.
-///
-/// Decision: the isolation of numerics with the derivative bound of the curve, as every search for the zeros of a
-/// function of a curve parameter in this crate, and the side of a stretch from a place the isolation cleared, far from
-/// the levels. Span by span, with the bounds of each: a fitted curve in the parameter plane of a sphere for a circle
-/// that passes its pole at 4.4 · 10⁻³ mm turns in u at 246 per unit of its parameter there and below 1 elsewhere, and
-/// one isolation over the whole circle with that bound gave up, and the whole intersection with it. Rejected: toggling
-/// the side from the start of the range at every crossing, because a crossing within a rounding of an end of the range
-/// escapes the isolation where the curve meets the Lipschitz bound there (the rule of exclusion is strict in exact
-/// arithmetic only; a sinusoid touching a bound at the end of a piece did), and the side of the start then stood for
-/// the whole stretch. Rejected: the middle of the stretch, which is the touch itself where a stretch lies symmetrically
-/// about it: a circle of radius 25.4 in the plane of a rectangle 50.8 wide touches the far side at the middle of the
-/// arc between the other two sides, the rounding of the width of the rectangle (its side lay at 50.79999999999999) put
-/// that one point beyond the bound, and the whole arc fell out of the intersection of the plane and a tube. The leaves
-/// of the isolation are as wide as the parameter width over which c moves by at most the resolution of the level (that
-/// resolution over the bound of |c′|, plus the resolution of t so that a leaf is wider than it): a dip across a level
-/// narrower than that moves the coordinate by less than its resolution and is no crossing. The resolution of a level is
-/// its parameter resolution, or what the coordinate moves by over `min_width` of t where that is larger: a caller whose
-/// t measures the length of the curve in space and that decides in space with a tolerance passes the tolerance, so that
-/// a curve that runs along a level within it (a side of an intersection along the rim of a face) takes leaves of that
-/// length, not leaves down to the rounding, millions over a stretch of a tenth of a millimetre, at which the isolation
-/// gives up. Its crossings are then refined to the parameter resolution of their level in the bracket the isolation
-/// found, so that where they are does not depend on it. Rejected: halving the range with the conservative boxes of the
-/// curve down to the parameter resolution, where the middle of the last piece decided (a second isolation beside that
-/// of numerics, about forty boxes per crossing instead of a few Newton steps, without a floor for the width of a piece,
-/// so that a curve running along a bound within the rounding was halved along its whole length, and with a decision at
-/// the bound by the middle of a piece); and a closed form per kind of curve.
 ///
 /// # Preconditions
 /// t0 ≤ t1, both finite; lo ≤ hi, an infinite one no bound (a range bounded on one side: no level there); a period,

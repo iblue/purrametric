@@ -8,19 +8,6 @@
 //! them. Below that level a call costs one comparison more, nothing in an inner loop, and the trace never decides a
 //! result, so the measured regeneration builds the same bits as every other.
 //!
-//! Decision: the time of a call is the time on the monotonic clock of the trace, the clock of every other run. A slot
-//! of a parallel phase records on the clock and from the origin of the feature that forked it, whichever thread runs
-//! it, and a call begins and ends on one thread, so the time of a call in a slot is measured like any other. Calls in
-//! the slots of one phase run at the same time; their times overlap, and their sum may exceed the time of the feature.
-//! Rejected: the CPU time of the thread (a call of the system per reading through a dependency and `unsafe` code). It
-//! should scatter less with the load of a shared machine, but under the load of builds and other runs on most of its
-//! cores it gave the same figures as the monotonic clock (the sum of all calls and the number above the targets agreed
-//! within the scatter of repeated runs), at a higher cost per reading.
-//!
-//! Decision: the counters are those of the same regeneration, at the cost of counting (one addition per count,
-//! as in the run at `Spans` of every test) inside the time of the calls. Rejected: a second regeneration without
-//! counters for the times, whose calls would have to be matched with those of the first.
-//!
 //! The time of a call includes the calls inside it: a curve against a surface inside the search of two surfaces
 //! counts in both.
 

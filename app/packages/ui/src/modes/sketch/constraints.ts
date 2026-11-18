@@ -159,9 +159,6 @@ interface PivotPair {
  * or the origin) if there is one, else the first. Two such objects cannot both be related, as nothing moves either to
  * meet the other, so a selection with more than one gives no pairs; so does one with fewer than two objects.
  *
- * Rejected: a chain (each to the next), which makes the same with as many constraints but lets deleting one in the
- * middle split the selection into two groups, where the star keeps all but one together.
- *
  * # Cost
  * O(names).
  */

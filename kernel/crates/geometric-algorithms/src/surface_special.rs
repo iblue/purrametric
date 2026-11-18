@@ -311,8 +311,7 @@ fn plane_cone(
             let w = w? * sign;
             let generator = z * cos + w * sin;
             // A generator along the plane meets it at no point: the one of a parabola that runs off to infinity, whose
-            // other generator holds its vertex. Decision: by the rule for directions, not by a λ that comes out
-            // infinite: g · n of 10⁻¹⁶ by rounding gave a vertex 10¹⁵ away and failed the trace from there.
+            // other generator holds its vertex.
             if generator.is_perpendicular_within(n, s, tol) {
                 return None;
             }
@@ -379,11 +378,6 @@ fn cone_ellipse(top: Vec3, z: Vec3, sin: f64, cos: f64, q: Vec3, m: Vec3, n: Vec
 /// about the axis moved into the plane (its foot and its direction projected onto the plane): they lie in the plane
 /// exactly, so their curves there are exact, and on the torus within the distance of the moved axis from the axis
 /// over the reach of the tube, which their deviation states.
-///
-/// Decision: the circles of the torus itself, given up for tracing where they miss the plane by more than the
-/// resolutions, were rejected. The position was already decided as "through the axis", and tracing then meets the
-/// branches where the decision placed them, crossing on the axis (at the poles of a spindle torus, singular points
-/// of its parametrization), which it cannot pass: an axis tilted by 4·10⁻¹¹ against a plane 2·10⁻⁸ off it failed.
 fn plane_torus(pair: Pair<'_>, plane: &Plane, torus: &Torus, tol: f64) -> Result<Option<Geometry>, Unclosed> {
     let (n, f) = (plane.frame().z(), torus.frame());
     let s = size(pair.region);

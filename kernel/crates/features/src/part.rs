@@ -203,9 +203,6 @@ impl Part {
 
     /// Inserts a feature at the rollback marker; the marker moves behind it. Returns its index.
     ///
-    /// Deviation: always at the marker instead of at a given position up to it. The rule is unique, and inserting
-    /// elsewhere is moving the marker first, as the user does in the tree.
-    ///
     /// # Preconditions
     /// No feature of the part has the name of `feature`, which was drawn with [`Part::new_feature_name`].
     pub fn insert(&mut self, feature: Feature) -> usize {
@@ -377,10 +374,6 @@ impl Part {
     /// the first feature after it that consumes its name. None for a sketch or construction plane no later feature
     /// consumes, and for every other kind, which nothing consumes.
     ///
-    /// Decision: a sketch that several features use belongs to the first of them, so that it stays in one place when
-    /// a later feature takes it up too. Suppressed features and those behind the rollback marker consume as the others
-    /// do: what a feature consumes follows from its parameters, not from its result.
-    ///
     /// # Returns
     /// One entry per feature; an index is always above the index of its entry.
     ///
@@ -518,10 +511,6 @@ impl Part {
     /// True if an arena of the current state has used more than [`ID_REBUILD_THRESHOLD`] IDs: then the part should
     /// be rebuilt into a new family ([`Part::rebuild`]). Every regeneration uses IDs, also a discarded preview, and a
     /// family never assigns an ID twice.
-    ///
-    /// Deviation: the part says that a rebuild is due instead of starting a thread itself; the session decides when
-    /// it runs (e.g. on a clone in a thread of its own) and swaps the rebuilt clone in at a quiet moment if
-    /// [`Part::revision`] has not changed since it started.
     pub fn needs_rebuild(&self) -> bool {
         let world = self.current().world();
         [

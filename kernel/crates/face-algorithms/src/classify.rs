@@ -75,12 +75,6 @@ pub(crate) fn query_in<'w, S: FaceSource<'w>>(
 /// its upper corner as the box is wide and high, by the crossings of its paths alone ([`side_by_crossings`]). On a
 /// surface without periods the lanes all lie in the box and the plane beyond it is connected, so that every place
 /// beyond the box lies on the side of this one.
-///
-/// Decision: the place is not evaluated on the surface. It is a place of the parameter plane, chosen for the paths to
-/// it, and need not be a point of the surface: a surface ends where its domain does (the data of a blend surface a
-/// strip beyond its face, a pole of a NURBS surface), and the box of a loop cut into a face reaches that end from
-/// within a box width of it. No lane lies within the tolerance of a place a box away in the parameter plane, which is
-/// all the decision of the boundary in space would tell.
 pub(crate) fn lies_within<'w, S: FaceSource<'w>>(source: S, reach: Box2) -> Option<bool> {
     if source.loop_count() == 0 || source.surface().is_periodic() || !reach.is_finite() {
         return Some(false);
@@ -113,11 +107,6 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
     uv: Vec2,
     index: Option<&LaneIndex>,
 ) -> Result<Option<Containment>, i32> {
-    // Deviation: when every move on the first lane is degenerate, the next lanes serve as references in turn. The
-    // left of every lane is inside, and moves along one straight lane stay on the line through it: a point on the
-    // extension of that lane could not be classified from there. With an index the lanes nearest to the point come
-    // first: any lane serves as the reference, and a short path crosses few lanes (in a plate with thousands of holes
-    // the path from the first lane would cross dozens).
     let from = |reference: LanePos, tol: f64| -> Option<Result<Containment, i32>> {
         let edge = source.lane_edge(reference);
         let (t0, t1) = (edge.t0(), edge.t1());
@@ -228,10 +217,7 @@ fn boundary_in_space<'w, S: FaceSource<'w>>(source: S, uv: Vec2, index: Option<&
 ///
 /// The path also runs along a lane where it meets it at an angle within what the curvature of the lane leaves open
 /// ([`is_tangent_within`] with `tol`, the path being straight): there the lane, bending, crosses back
-/// within about the tolerance, and the two crossings are one hit whose tangent may be that of either. Decision: the
-/// same test as for curves leaving a vertex in the imprinting, rejected the angular resolution alone. Where a lane
-/// bends sharply (the tip of an intersection of two cylinders of nearly equal radii), a path from its middle across
-/// the tip met it again a few 10⁻⁶ behind the start; the hit carried the tangent there, and the point counted inside.
+/// within about the tolerance, and the two crossings are one hit whose tangent may be that of either.
 fn crossing_sum<'w, S: FaceSource<'w>>(
     source: S,
     start: Vec2,
@@ -515,9 +501,6 @@ pub(crate) fn first_crossing<'c>(
 /// its lower corner lies outside the face. Where no loop meets the rectangle, every point of it lies on the same side of
 /// the boundary, so one corner decides. A face without loops is the whole surface: nothing lies beside it.
 ///
-/// Decision: a side along a lane or an intersection that fails counts as a meeting, the answer that keeps the region:
-/// what cannot be told outside is not outside.
-///
 /// # Cost
 /// The growing of the rectangle; per side an intersection per lane and shift whose box meets it; per loop and shift a
 /// containment; one classification.
@@ -580,12 +563,6 @@ fn shifts(range: Box2, reach: Box2, (pu, pv): (Option<f64>, Option<f64>)) -> imp
 
 /// See [`crate::FaceAlgorithmsFaceRef::inner_point`]: on lines of constant v, and where none of those meets the face
 /// inside, of constant u.
-///
-/// Decision: lines of constant u after those of constant v. Every line along a face narrower than twice
-/// [`UV_CROSSING_TOL`] runs along a lane within that tolerance: a triangle 6.4 mm long and 2 · 10⁻⁵ wide along u, the
-/// step between two edges of a boolean a little farther apart than their tolerances, has no line of constant v that
-/// says anything, and a line across it meets both long lanes cleanly. Rejected: taking such a face as narrower than the
-/// minimum size, which the edges of the boolean had just found it is not.
 pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
     let range = source.uv_box();
     if source.loop_count() == 0 {
@@ -671,13 +648,6 @@ fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axi
 /// The levels of coordinate `axis` that [`inner_point`] tries after the middle of the range and the middles of the
 /// lanes: the middles between consecutive ones of those middles and the ends of the range, ascending, where they lie
 /// farther apart than [`UV_CROSSING_TOL`].
-///
-/// Deviation: the documentation stops at the middles of the lanes, taking a face that no line through them meets
-/// inside as narrower than the minimum size. A line runs along every lane of constant v through its middle, and
-/// lanes at the middle of the range or at the middles of others leave no level: a side face of a bar notched across
-/// its top down to the middle of its height, with a square pocket centred on it whose sides lie at the middles of the
-/// sides of the notch. Between two consecutive levels no lane of constant v lies (each one's middle is a level), so a
-/// line there runs along no lane, and the middles cover the range of the face.
 ///
 /// # Cost
 /// O(n log n) for n lanes, one allocation for the sorted levels and one for the result; computed only when the levels

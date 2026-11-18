@@ -411,15 +411,6 @@ pub fn bernstein_product_over<S: JetScalar>(f: &[S], fv: usize, g: &[S], gv: usi
 /// its derivatives in x up to `order`: place k of the result is the k-th derivative; those above `order`, or above the
 /// degree, are zero, and the result ends after M places. Horner's scheme on the polynomial and on each derivative.
 ///
-/// Decision: one pass of Horner per order, not the generalized scheme that takes all orders in one pass over a slice.
-/// That one has fewer multiplications, but on a quintic of seven coordinates it took 18 % longer per evaluation of
-/// first or second order in an intersection curve (92 against 78 ns, 99 against 84 ns), the hottest use of this
-/// function. Each coefficient of the k-th derivative is formed where Horner's scheme takes it, c_{j+k} · (j + k) · … ·
-/// (j + 1) multiplied in the order of k differentiations of the coefficients, so that the result has the bits of
-/// differentiating a copy k times. Rejected: that copy, whose moves of whole arrays of points cost more than the few
-/// products of the low orders asked (a sixteenth of the profile of the part tests on the thirteen coordinates of a
-/// blend).
-///
 /// # Preconditions
 /// N > 0.
 ///

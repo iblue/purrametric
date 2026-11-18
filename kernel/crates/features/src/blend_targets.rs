@@ -1,10 +1,6 @@
 //! What the fillet and the chamfer share on their way to the blend: the edges their sets name with the measure of each,
 //! one blend per body in an order that does not depend on IDs, the names of the new faces, the failure of a blend as
 //! the error of the feature, and the line across an edge on which a size is measured.
-//!
-//! Decision: free functions over a measure `M` and not a common type of both features: the features share these steps,
-//! not their parameters or the strategies around their blends. Rejected: the chamfer as a mode of the fillet, which
-//! would give a cross section of its own to parameters that mean nothing for it (the overflow, a radius).
 
 use std::collections::BTreeMap;
 

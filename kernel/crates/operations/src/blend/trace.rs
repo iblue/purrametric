@@ -24,24 +24,6 @@
 //! vertex of the edge, where a piece that rolls along the edge over the whole chain reaches beyond the ends of the
 //! chain for the faces there to cut it ([`Builder::cliff_segments`]).
 //!
-//! Deviation: a corner where no sphere fits (the setback patch), a cliff edge at the end of a piece and a ring edge
-//! whose contact curve runs along the boundary of its support fail here with [`BlendError::Unsupported`]. A ring piece
-//! whose support changes along it (its contact curve crosses a smooth edge, or a cliff edge: the round of the foot of a
-//! boss near the rim of a block, which rolls along the rim) is opened at a change ([`open_ring`]) and split as an open
-//! piece whose ends are joined to each other. A touch of the boundary of a support is no overflow: the contact curve
-//! stays on the support, with a corner on the edge it touches. A contact curve that crosses a smooth edge, on the edge
-//! or beyond the end of the chain, changes the support of its piece there ([`change_supports`]), and so does one that
-//! crosses the loop of its support in a vertex whose edges on its way are smooth ([`through_vertex`]); beyond the end
-//! of the chain not into a face at its vertex that the extension meets, which caps the blend instead
-//! ([`caps_beyond_end`]). An extension split
-//! into parts so is ended per side on the first part, from the end of the chain outwards, that ends its contact curve
-//! ([`Builder::ends_of_extensions`]), and the continuation of the edge at the vertex that caps it there follows a
-//! smooth edge onto the support of that part ([`Across`]). At a joint the support
-//! may change across the smooth edge through the vertex; the corners of the shared cross curve then lie on that edge.
-//! The piece of a ring edge is an annulus between its two closed contact curves. The overflow over a sharp edge
-//! resolved by a notch needs nothing of its own: the contact curve becomes `Off` beyond the edge and the face behind
-//! it is cut in phase C, like a cap.
-//!
 //! A band that folds beyond the axis of its folded blend between two joints (an arc of the chain more tightly curved
 //! than the radius) is trimmed at its apex, where its cross curves meet as at a pole; the blends beside it meet each
 //! other below the apex, from the crossing of their contact curves on the support of the fold ([`trimmed_folds`]).
@@ -507,12 +489,6 @@ impl TracedPiece {
     /// place v (a cross curve), each clamped to the range of the curve: the nearest point to second order, since both
     /// families of lines cross at right angles on the blend up to its fit. A ring piece has no cross curves, a side
     /// whose contact point is a pole or that ends at an apex no contact curve.
-    ///
-    /// Decision: the rim is decided in space with the tolerances, not by the parameters. A point a micrometre inside a
-    /// cross curve lay inside by the resolution of the parameter and became a place of its own beside the corner of
-    /// the curve, which C3 grouped with that corner or not, depending on the fit; a branch along a contact curve lay
-    /// in the piece or not by the noise of the fit. On the rim, the place belongs to the curve there, whose events
-    /// and corners the table holds already. Rejected: the parameters with a margin, which knows no length.
     ///
     /// # Preconditions
     /// `x` is the point of the surface of the blend at `uv`, within the tolerance; `tol` ≥ 0.
@@ -1224,10 +1200,6 @@ pub(super) struct EdgeBeyond {
 /// ends; its curve ends for another reason), as far as its domain reaches, with the reason. None if nothing lies
 /// beyond the vertex.
 ///
-/// Decision: one continuation per edge for the whole operation ([`Continuations`]), so that every question about an
-/// edge reads the same data of its branch, traced once. Rejected: a continuation of its own per question, which traced
-/// the same branch again for every piece and every vertex that asked.
-///
 /// # Preconditions
 /// `s_v` is an end of the range of `e`; `length` ≥ 0.
 ///
@@ -1344,30 +1316,6 @@ struct CapReach {
 /// The estimate is that of planes; a support or an edge that curves away from the contact curve may never meet it
 /// (the arc of a D-shaped boss: the contact curve on its top, the arc moved inwards, turns away from the line), and
 /// then no face caps the blend, which the segments find ([`BlendError::NoCap`]).
-///
-/// Decision: a cap across the edge or behind v needs nothing beyond v, not one width. The two give the same reach, at
-/// least [`BLEND_EXTENSION_LIMIT`] widths, but on a closed curve `need` is also checked against the share of each end
-/// in the rest of the period ([`Builder::piece`]): the round of the circular edge of a body revolved by less than a
-/// full turn, between the two planar end faces across the edge, needed one width at each end and failed with
-/// [`DomainLimit::Loop`] once half the gap between the end faces was shorter than that (bug reports 2026-10-30-220631,
-/// r = 12 from 324°, and 2026-10-30-235314, r = 6 from 346°), while the end faces cap the blend at the ends of the
-/// edge and the same round builds on the full turn. Rejected: one width as a margin for the cut of the cap, which the
-/// reach already keeps beyond `need` and which the share of a short gap bounds in any case.
-///
-/// Decision: an edge x whose line lies almost along d (the sine of its angle to d below [`CAP_MIN_SINE`], whichever
-/// way x points) caps nothing through x: the estimate has no answer there, neither a place beyond v nor one behind it,
-/// and the end is left to the segments, which see where the contact curve leaves its support before the end of the
-/// chain (an overflow, B2), where the other side is capped, or, failing both, the end at the cross section; only then
-/// `NoCap`. Neither x nor its continuation is asked for a cap there ([`Builder::continued`]). Before, the half line
-/// of x was taken by the sign of x · c: forward it failed the end with `NoCap` before the segments, backward it was a
-/// cap at the end of the chain. The concave round of r = 7 over the cap edge of a convex round of the mouth of a bowl
-/// (bug report 2026-10-30-123308): the chain ends where that cap edge runs tangentially into the convex edge x between
-/// the front face and the flank of the pocket, x exactly along d, and x · c = −6.9·10⁻¹⁰, the sign of a rounding error,
-/// failed the end with `NoCap`, while the contact curve on the flank leaves it across x at t = −4.457, well before the
-/// end of the chain at t = −11.813: a notch at the end of the chain, the front face crossing the band. Rejected:
-/// changing [`CAP_MIN_SINE`], while x lies exactly along d; leaving the cap edges of the first round out of the chain,
-/// which the specification asks to take and which would leave the step at the flank standing; and keeping the end
-/// decided before the segments, a second answer to the question that the segments answer for every other end.
 ///
 /// # Errors
 /// [`BlendError::TooBig`] where the blend has no cross section at the end of the edge.
@@ -1523,13 +1471,6 @@ fn cap_reach<'w>(
 /// contact curve leaves its support. None if `x` does not reach that side (a line that goes on along the chain) or the
 /// face beyond it is a support at its place ([`beyond_on_a_support`]).
 ///
-/// Decision: the place where the edge itself crosses that side, not its chord: an arc leaves along the chain and
-/// reaches the side late, 13.42 along the chain where its chord says 5 (a round of r = 5 at the foot of a wall that
-/// ends in an arc of radius 20.5, library part 00513087), and a sheet that stops short of the crossing never sees the
-/// contact curve leave its support. Rejected: the far vertex of the edge, which overshoots by the whole arc and makes
-/// the sheet meet what lies beyond; and walking on along the loop, which reaches for faces farther off than the cap of
-/// the edge at the vertex decides about (the straight continuation of an edge at a vertex of four).
-///
 /// # Cost
 /// One intersection of a curve with a plane.
 fn tangent_edge_reach(
@@ -1602,23 +1543,12 @@ pub(super) enum PieceEnd {
 /// of the arc, as for a radius below its own. As the radius grows through that of the arc, the pole of the sphere at
 /// equal radii opens into the apex and the crossing, and the body changes continuously.
 ///
-/// It is resolved where the fold is the band of one piece about an axis, between two joints of its chain, which the
-/// closed form of the lemon torus and the cuts of the sewing carry without anything new. Rejected: dropping the arc
-/// from the chain and letting the blends beside it meet as at a mitre beyond the ends of their chains, which keeps the
-/// material between their extensions that the trimmed torus removes, and jumps in volume as the radius passes that of
-/// the arc.
-///
 /// A piece that folds without a joint at an end (its chain ends at a vertex of the edge, or the edge is a ring) has no
 /// blend beside it to take over beyond the apex. Its fold may still belong to the continuation of a support only: a
 /// concave round of the floor of a pocket whose wall is shorter than the radius, where the ball rolls along the rim of
 /// the wall and its centre stays on this side of the axis. Such a piece is returned instead of failed, and the change
 /// of supports rolls it along that cliff edge ([`change_supports`]); where it still folds after that, the ball does not
 /// fit around the arc ([`unfitted_fold`]).
-///
-/// Decision: the check of these pieces waits for the cliff edge, as the reference results have it (a round of r = 10
-/// in a pocket of r = 5 and depth 1, one of r = 9 in a step of r = 8.5 and height 2, both a spindle torus about the
-/// rim). Rejected: failing them here as before, which failed rounds that fit; and asking for the cliff edge here,
-/// which would duplicate the change of supports that finds it.
 ///
 /// # Errors
 /// [`BlendUnsupported::Fold`] where the blends beside it are one blend, fold themselves, or touch another support on
@@ -1944,10 +1874,6 @@ const CORNER_RIM_PARTS: usize = 8;
 /// bounded by the cross curves of the blends left; contact curves on the two faces of the edge then meet in the touch
 /// points of that one sphere and lie on each other ([`Builder::shared_contact`]). The corner keeps the edges taken out.
 ///
-/// Decision: one corner face per sphere, not one per vertex with a curve between them where the cross curve of the
-/// vanished blend would be: such a curve bounds nothing of the shape. Rejected: a piece of zero length kept for its
-/// cross curve, which would need every rule on pieces to know a band without area.
-///
 /// # Errors
 /// [`BlendError::CornerFailed`] where a blend ends at both corners before it reaches the other (their setbacks
 /// overlap, the centres apart), where a corner completes earlier rounds, and where no blend is left at a merged
@@ -2117,12 +2043,6 @@ fn cross_circle_about(surface: &Surface, centre: Vec3, radius: f64) -> Option<Ve
 /// Whether `face`, a round of `radius`, is convex: its ball lies in the material, so that its normal out of the
 /// material points away from the path of the centre of its ball ([`spine_of_round`]). Read at one place of the face,
 /// where its first lane starts: a round bends one way everywhere. Empty for a face that is no such round.
-///
-/// Decision: from the normal of the face against its path, not from its facing. The facing says which way the normal
-/// of the surface points, and that normal points away from the path only for a surface as a blend builds it: the
-/// image of a round under a reflection keeps its parameters and turns the normal of its surface around
-/// ([`pm_geometry::SurfaceEval::transformed`]), so a convex round of a mirrored body faces `Inward`. Rejected: the
-/// facing, which took such rounds for those of the other convexity.
 ///
 /// # Cost
 /// O(1): one evaluation of the surface and its normal, a foot on a line or a circle.
@@ -2377,16 +2297,6 @@ fn rounds_under_a_standing_ball(world: &World, edge: EdgeId, chain: &Chain) -> V
 /// reach, since a piece of a blend has a ball that moves along its edge. A plane across the axis of a cylinder folds to
 /// a sphere with a pole along the same edge ([`Surface::blend`]), the special case of this one.
 ///
-/// Decision: a corner face of the sheet about the standing ball, not a piece along the edge. The blends beside it end
-/// at their cross sections through the centre, the edges under the ball go, and the circle cuts the round as the
-/// contact curve of a new round does, which the corner of three rounds meets already. In the reference of the library
-/// parts of this kind that were checked (7 of 8) the sphere is that face: a triangle or a lune, or four-sided with a
-/// rim on a plane. Rejected: a blend of the edge with the ball held still, whose cross curves are no lines of constant
-/// parameter on any frame of the sphere unless the plane of the edge lies across the axis, and which has a piece for an
-/// edge that bounds nothing of the shape; taking the older round out and building it again on the sharp edges
-/// ([`super::reblend`]), which needs the sharp edge under it and the face a full round ate, and failed on all 8 parts:
-/// the round could not be read on 5, the sharp ends not be found on 2, and the rebuild failed on 1.
-///
 /// # Cost
 /// One intersection of two curves; O(edges at the ends of the run); per end of `here` the place of the ball with the
 /// centre; [`CORNER_RIM_PARTS`] points per cross curve and two times that per round for the frame of the sphere.
@@ -2617,11 +2527,6 @@ const EXTENSION_CLEARANCE: f64 = 0.25;
 /// curve on the sheet does within its tolerance, which a cut along an end of the range leaves beyond the range by up
 /// to that tolerance.
 ///
-/// Decision: the window is fixed before anything asks the surface beyond the edge, so that the surface is data and
-/// the same for every question. Rejected: a surface that grows its fit with the questions asked of it; the range of
-/// the piece alone, beyond whose ends the pieces of the curves of the cuts along an end of the range reach by their
-/// tolerance (a few parameter resolutions up to 10⁻⁵ of u on the part tests).
-///
 /// # Cost
 /// Two evaluations of the first derivative of the edge.
 fn sheet_window(curve: &Curve, edge_range: (f64, f64), range: (f64, f64), width: f64) -> (f64, f64) {
@@ -2665,14 +2570,6 @@ pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) 
 /// and nothing ends it there, neither the boundary of the support, nor the contact curve of another blend, nor the
 /// continuation of an edge (which an edge almost tangent to the chain does not have, [`CAP_MIN_SINE`]).
 ///
-/// Why: the arc of a D-shaped boss whose lines meet it at a kink: the contact curve on the top face is the arc moved
-/// inwards by the radius, which turns away from the side face of the line beyond the corner and never meets its edge.
-/// The side face still cuts the sheet, from the contact curve on the arc's wall into the extension and back to it, but
-/// that cut leaves the band of the sheet along the top face open: beyond the corner it runs on under the top face (on
-/// around the whole circle), and with its free end it would go in C6 together with the blend. No face at the vertex
-/// separates it. The same at an edge that runs onto the rim of a hole narrower than the radius: the contact curve on
-/// the top face passes the hole, and the wall of the hole cuts the sheet away from it only.
-///
 /// Resolution: the blend ends there as the rolling ball does, at its cross section at the vertex: the end face is the
 /// topology of the ball that stops at the vertex. The piece ends at the cross curve there (`Section`), and a planar
 /// face in the plane of the cross section closes the wedge between the blend and its supports (the end face,
@@ -2687,9 +2584,6 @@ pub(super) fn all_sharp_blended(world: &World, v: VertexId, blended: &[EdgeId]) 
 /// curve runs along the boundary of a support that it stays on, the other contact curve does not leave its support
 /// along such an edge right at the end), the blend fails with `NoCap`. The cap has priority: the end at the cross
 /// section is decided only where the loops find no cap ([`Builder::uncapped`]), or where none can be found.
-///
-/// Rejected: only relaxing B4 (the cap is any face that cuts the sheet): the band along the top face stays open, see
-/// above. Failing with `NoCap` there: an everyday part would not round.
 #[derive(Clone, Debug)]
 struct SectionEnd {
     /// The vertex where the chain ends.
@@ -2715,10 +2609,6 @@ impl SectionEnd {
     /// because another blend of the operation takes part at it: an edge of a chain through its vertex (the wall itself
     /// is rounded there, also by a later round of the operation), or the contact curve on the support it stays on lying
     /// on that of another piece (two rounds share the whole face between them and leave nothing for the rim).
-    ///
-    /// Decision: the search for a cap decides such an end, whose sheets cut each other as at any meeting of two blends.
-    /// Rejected: the rim on the shared contact curve, which would need a corner no cross section of the other blend
-    /// has.
     ///
     /// # Cost
     /// O(edges of the chains + overlapping pairs).
@@ -2748,9 +2638,6 @@ impl SectionEnd {
 /// The ends at a cross section decided before the loops whose rims run along one edge from its two ends and pass each
 /// other there: the balls of the two blends overlap on that edge, the strips cut each other in the air in front of the
 /// wall, and neither cross section is an end of its blend.
-///
-/// Decision: such ends stay open for the search for a cap, whose sheets cut each other as at any other meeting of two
-/// blends. Rejected: a corner where the rims meet, since no cross section of either blend passes through it.
 ///
 /// # Cost
 /// Quadratic in the ends at a cross section, which are few per fillet; a sorted map keeps the result deterministic.
@@ -2822,13 +2709,6 @@ impl Corners<'_> {
     /// of the model is no place to join (the sewing fails it with `ToleranceExceeded`): it joins only a corner on the
     /// same vertex or edge, as before.
     ///
-    /// Decision: one corner per place whatever its carrier. The same place found once as lying on an edge of the body
-    /// (where a contact curve crosses it) and once as lying on nothing (where a cross curve or a free rim ends there)
-    /// made two corners within each other's tolerance: the loops of the pieces did not chain through them, and the
-    /// sheet was no body before the groups of the sewing merged them (twelve part tests, among them the round of a
-    /// gear at its corners and the teeth of a comb). Rejected: merging them in the sewing, which leaves the sheet of
-    /// phase B broken for every reader before.
-    ///
     /// The tolerance encloses every curve that ends there, those of the body too ([`Corners::enclosing`]).
     ///
     /// # Preconditions
@@ -2897,12 +2777,6 @@ impl Corners<'_> {
     /// (the distance from the point of its curve at t plus its tolerance), at least the linear resolution. C1 splits
     /// the edge at t with the vertex of the corner, and both pieces end there: the vertex has to hold the end of the
     /// curve of the edge as well as the ends of the curves of the sheet.
-    ///
-    /// Decision: the tolerance comes from the objects of the body, not only from the deviation of the curves of the
-    /// sheet. The corner where a contact curve crosses an edge of its support lies on the contact curve, which meets
-    /// the edge only within the tolerance of the edge, off its curve; a corner with the deviation of the contact curve
-    /// alone did not hold the end of the split edge. Rejected: leaving it to C3, which groups only the points of C2
-    /// and does not measure the corners against the edges they split.
     ///
     /// # Cost
     /// One evaluation of the curve of an edge.
@@ -3258,12 +3132,6 @@ fn trace_reaching(
                     let PieceEnd::Open(v) = ends[i][k] else {
                         unreachable!("only an open end of a chain is left uncapped")
                     };
-                    // Decision: where an edge at that end lies almost along the chain, the end fails with `NoCap`, also
-                    // where the search for a cap ran out of the blend surface first: the sheet reached on in search of
-                    // a cap that the tangent edge cannot give, and the edge belongs into the chain. Rejected:
-                    // `CannotExtend` there, which names the blend surface where the cause is the next edge. Where the
-                    // chain ends there because the edge that continues it failed its own check in phase A
-                    // ([`Chain::refused`]), that failure names the reason.
                     if let Some(ring) = builder.closed_around((i, &traced[i]), ends[i], &meets) {
                         traced[i] = ring;
                         ends[i] = [PieceEnd::Around; 2];
@@ -3289,8 +3157,7 @@ fn trace_reaching(
                         // The end face cannot close the blend either. Where the contact curve stays on its support up
                         // to the end of the sheet, the estimate of the reach fell short, once: the sheet reaches on to
                         // where the contact curve has left its supports ([`support_span`]). Otherwise the failure of
-                        // the search for a cap stands. Decision: only after the end face: its plane is the nearer end,
-                        // and a sheet that reached farther first would cut what the end face keeps.
+                        // the search for a cap stands.
                         Ok(None) | Err(BlendError::NoCap(_)) => {
                             let span = support_span(world, &traced[i], v);
                             let no_farther = refused.is_some()
@@ -3431,12 +3298,6 @@ struct RimSplit {
 /// is one curve that both share ([`Builder::shared_contact`]), and the rest bounds what stays of the support beside the
 /// shorter blend.
 ///
-/// Decision: from the corners the first build of the loops found, which alone know where a cap ends a contact curve,
-/// and so a second build of the loops. Rejected: the ends of the stretches over the ranges as traced
-/// ([`Builder::crossed`]), which hold for a joint but lie at the ends of the extensions where both rims run on beyond
-/// their edges; a curve of the sheet split in place after its build, which all its uses and their curves on the
-/// surfaces would have to follow.
-///
 /// # Errors
 /// [`BlendError::Unsupported`] with [`BlendUnsupported::Strip`] where two rims lie on each other without a common curve
 /// and neither ends on the other; [`BlendError::IntersectionFailed`] if two rims cannot be intersected.
@@ -3565,9 +3426,7 @@ fn mixed_overlap(pieces: &[TracedPiece], crossed: &[Crossed], overlapping: &[Ove
 /// chains of a hollow torus, for the 88 pairs of 963 that met at a joint). Without the reach at the end of `other`,
 /// the end of `own` lies more than the tolerance from what remains of `other`, and no touch is found there. A crossing
 /// that lay within the reach would be a corner closer to the joint than the minimum size of a feature, which no edge
-/// between them could have: the joint itself. Rejected: dropping the pairs of pieces of one chain, whose strip can
-/// overlap itself (see [`Builder::crossed`]); dropping the points at the ends of both ranges after the intersection,
-/// which still pays for deciding their contact.
+/// between them could have: the joint itself.
 ///
 /// # Cost
 /// Per end of the piece of `other` a comparison of the ends; at a joint two evaluations and a derivative.
@@ -3639,11 +3498,6 @@ fn beyond_joints(
 ///
 /// The change a piece is split at first bounds the part where its supports hold ([`first_change`]): the part kept
 /// carries the supports of the piece, and the walk beyond finds the further changes on the blends it rolls on.
-/// Decision: not the change with the smallest t. Of two changes where both contact curves enter their supports going
-/// up (a round over the rounds of a cut spindle: one side at u = 5.1, the other at 30.6), the lower one kept the
-/// supports of the piece below it, where the other side had left its support long before (it lies on the face beyond
-/// below 30.6), and the walk beyond the upper one ended at the joint with that part: the two parts met with different
-/// supports on both sides and no smooth edge between them.
 ///
 /// Returns the edge along which a ball sent there by the table of overflows does not get on, if one is met, with the
 /// failure of that ball; the pieces are then to be traced again ([`Attempt::NoRoll`]).
@@ -3743,8 +3597,7 @@ fn change_supports(
         let walked = walk_beyond(world, (options, chains), piece, change, upper, bounded, along);
         // Where the ball does not get on along an edge it was sent along by the table of overflows, not named by the
         // caller, that is the wish of the table, and the blend notches over the edge (a peg on the top whose foot the
-        // contact curve runs into, the round going on below it, and the wall of the peg growing down to it). Rejected:
-        // the notch at the failed roll only, which would leave pieces before it that roll along the same edge.
+        // contact curve runs into, the round going on below it, and the wall of the peg growing down to it).
         let Beyond { pieces: beyond, last } = match (walked, change.rolls_on) {
             (Err(failure @ (BlendError::CannotExtend(..) | BlendError::TooBig(..))), Some(edge))
                 if options.overflow.notch && !options.cliff_edges.contains(&edge) =>
@@ -3913,11 +3766,6 @@ fn ring_opening(piece: &TracedPiece, changes: &[Change]) -> Option<f64> {
 /// each other, so that the changes of support split it as an open piece and the parts that meet at `at` share their
 /// cross curve there.
 ///
-/// Decision: opened at a change, not at the ends of the range of the edge. Opened there, a stretch of the contact curve
-/// across the seam of the edge between two changes (the ball on the rim of a block, which a boss near the rim rounds
-/// from both sides of the seam) became two pieces with a joint in the middle, two faces of the sheet where one rolls.
-/// Rejected: uniting such pieces again across the seam, which fits the blend of the stretch twice.
-///
 /// # Preconditions
 /// `piece` is a ring piece ([`TracedPiece::is_ring`]).
 ///
@@ -3992,16 +3840,6 @@ fn replace_piece(traced: &mut Vec<TracedPiece>, ends: &mut Vec<[PieceEnd; 2]>, i
 /// back. Beyond that edge the ball on the continuation of the support has nothing to touch, and its blend may well
 /// end there, where the supports part and the ball no longer fits between them. The piece then ends at the nearest
 /// such crossing, and the walk goes on from there as from the first change, until a blend reaches the end of the range.
-///
-/// Rejected: ending the blend of a change where the contact curve of the old blend comes back onto the old support:
-/// the two supports only touch along the smooth edge, so that crossing is not where the contact curve on the new
-/// support leaves it, and the next piece would not begin on the edge.
-///
-/// Decision: on the edge each blend reaches to the end of the piece there, the end of the edge or a joint inside it
-/// where an earlier change of support split the piece, never past that joint. Built down to the end of the edge, the
-/// blend of a piece that began at a joint found the next change of support beyond the joint, on the part of the edge
-/// that the piece before it holds, and the walk then asked for a range from the joint back to that change, which ran
-/// the wrong way (the round of r = 166 over the rounds of a block on a spindle, two changes within 10⁻⁴ in u).
 ///
 /// # Errors
 /// [`BlendError::TooBig`] where a blend has no cross section on the edge and its contact curve does not leave its
@@ -4450,12 +4288,6 @@ fn cliff_from_start(
         // convexity, not where keeping it is a wish (a plate thinner than the convex round of its rim, whose reference
         // holds the notch).
         let second = piece.rolls_on[1 - side].is_some();
-        // Decision: where edges are kept, over a smooth edge to an older round of the opposite convexity the ball that
-        // never stood on its support stands on that round from the start, as a contact curve that crosses the edge goes
-        // on there ([`rolls_onto_opposite_round`]). No crossing tells where the support changes, because the whole
-        // contact curve lies beyond it: the rim of a revolved part, whose concave round of r = 9 is wider than the ring
-        // it stands on and goes on on the convex torus of r = 2 beside the ring (the reference of library part
-        // 00689591).
         let beyond = (edge.is_smooth()
             && options.overflow.keep
             && rolls_onto_opposite_round(world, options, piece.convex, edge, support, along))
@@ -4494,8 +4326,7 @@ fn cliff_from_start(
         seeds[kept] = match pole.or_else(|| piece.apex_on(kept).map(|apex| apex.position)) {
             // A ball that touched the other support in a pole, or at the apex where its band ends there, has no
             // contact curve on it and leaves it now, towards the blended edge at u: halfway there for a start, the
-            // point itself having no direction. Decision (only the pole was asked): at an apex the place of the
-            // contact curve was asked for, which the side does not have.
+            // point itself having no direction.
             Some(point) => {
                 let face = world.face(piece.supports[kept]);
                 let towards = (point + e.curve().eval(u)) * 0.5;
@@ -4567,12 +4398,6 @@ fn cliff_from_start(
                 }
                 part.passed[side] = Some(support);
             }
-            // Decision: of the two sides, where the contact curves of both lie beyond their supports, the ball that
-            // stands on the support it keeps. A round wider than both faces of its edge has two such balls: the one on
-            // the wall through the edge of the top, and the one on the top through the far edge of the wall. Only the
-            // first touches a face, and it is what the reference of library part 00395916 holds (r = 227.7 on a wall
-            // 105.6 high below a top 18.8 wide). Rejected: the first side that gives a ball, which took the second and
-            // lost the wall and the faces beyond its far edge.
             let stands = part.contacts[kept]
                 .as_ref()
                 .is_none_or(|c| on_support(world, (part.supports[kept], c.on_support.eval(u))));
@@ -4737,13 +4562,6 @@ fn overflowed(options: &BlendOptions, chain: &Chain, crossed: EdgeRef<'_>, at_ch
 /// the options ask to keep edges. An edge to such a round is noted in `along`
 /// ([`Continuations::met_opposite_round`]), with the option set or not.
 ///
-/// Decision: a ball cannot roll onto an older round of its own convexity if it is the larger one, and a kept rim is
-/// what the program asks for there; but it can always roll onto a round of the opposite convexity, which curves away
-/// from it, and there is no edge left to keep: the smooth edge is no rim of the shape. In the reference of library part
-/// 00689591 the concave round of r = 9 goes on from a narrow ring on a convex torus of r = 2, whose rim on the ring is
-/// gone; kept, the body lost 54 mm³. Rejected: dropping the wish for every smooth edge, which loses the kept rim of the
-/// second round of a thin pipe.
-///
 /// # Cost
 /// O(lanes) of the face beyond.
 fn rolls_onto_opposite_round(
@@ -4781,12 +4599,6 @@ pub(super) fn of_opposite_convexity(convex: bool, crossed: EdgeRef<'_>) -> bool 
 /// Whether `crossed` at its parameter `at` crosses the edge of `piece` at u = `t` square: it lies in the plane of the
 /// cross section there.
 ///
-/// Decision: over such an edge the next cross section never meets it, so no ball of this blend rolls along it, and the
-/// contact curve runs on beyond it: a notch, whatever the convexity of the edge, as where a cliff edge cannot be built
-/// otherwise. The wall under a round of a lug ends in a step across the chain, and in the reference of library part
-/// 00046776 the cylinder runs straight on and the step cuts it (also 00195712, where the sloped wall ends in the plane
-/// of the other leg of an angle). Rejected: failing with `TooBig`, which names a place where the ball fits.
-///
 /// # Preconditions
 /// t lies in the domain of the edge of `piece` as its blend reads it ([`Blended::edge_derivative`]).
 ///
@@ -4811,12 +4623,6 @@ fn crosses_chain_square(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_>
 /// and is convex. A concave edge in such a loop is the foot of something standing on the support: nothing opens there,
 /// and the ball rolls along it as along any edge (library part 00735373, whose reference holds that round).
 ///
-/// Decision: unless the options keep the edge or fail, a contact curve that crosses such an edge comes back to its
-/// support beyond the hole, and the blend runs straight over the hole, which opens on it: no ball rolls around the rim,
-/// whatever the convexity of the edge. In the reference of library part 00216418 the concave round of r = 5 is one
-/// cylinder through a hole of r = 2.75 in its wall. Rejected: the cliff edge the table gives over an edge of the
-/// opposite convexity, which is what a program that keeps the edge asks for, not what the defaults give.
-///
 /// # Cost
 /// The outer loop of each support that holds the edge.
 fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool {
@@ -4832,10 +4638,6 @@ fn bounds_a_hole_of_a_support(piece: &TracedPiece, crossed: EdgeRef<'_>) -> bool
 /// Whether `crossed` is the rim of a hole of a support of `piece` that no ball can keep: the contact curve runs past
 /// the centre of curvature of the rim, seen from the blended edge, or within the linear resolution of it, where the
 /// ball has no foot that it could follow.
-///
-/// Decision: keeping such a rim fails ([`keeps_or_fails`]) where the ball would otherwise be sent along it. Past the
-/// axis the ball stands square to the rim at its nearest point, now on the far side, and the near side is cut away by
-/// the band it spans.
 ///
 /// # Cost
 /// The derivatives of the rim at its middle, a projection on the blended edge and a point of the contact curve.
@@ -4875,8 +4677,6 @@ fn no_ball_keeps_the_rim(world: &World, piece: &TracedPiece, crossed: EdgeRef<'_
 /// The change of support of `piece` where the contact curve on `side` crosses an edge that the table of overflows
 /// resolves by a cliff edge ([`overflowed`]): beyond it the ball rolls along that edge. Empty for any other crossing:
 /// at or beyond an end of the blended edge, through a vertex, along an edge, or over an edge rounded itself.
-///
-/// Deviation: a cliff edge at the end of a chain, where only a named one lies.
 ///
 /// # Cost
 /// A projection and the frame of the edge.
@@ -5116,23 +4916,6 @@ struct Change {
 /// end, onto the support it lies on beyond the crossing, the crossing is the end's own, a corner of its own. Where it
 /// passes off the edge to the far side, the support changes there, at the end of the place away from the end.
 ///
-/// Decision: on the edge by the distance of the contact curve from the edge, at the end and halfway to the crossing,
-/// not by the distance of the end from the point of the crossing. A round of r = 166 over the narrow faces of earlier
-/// rounds began 1.2·10⁻⁴ outside the face it rolled onto and entered it 8·10⁻⁵ further in u, a change back and forth
-/// at once whose tiny piece met its neighbours on no edge. Where the contact curve runs nearly along the edge, the
-/// crossing lies far from the end although both lie on the edge. Rejected: the distance in u, which depends on the
-/// parametrization; the end alone, which a contact curve leaving the edge right away also meets.
-///
-/// Decision: the end's own only where the contact curve passes back towards the end, by the direction of the
-/// crossing; the counterpart of the same rule. A round of r = 60.7 of a straight edge of the cap of a partly revolved
-/// arc rolled across the circle to the round of radius 3 of its rim at u = 107.41, its contact curve ran within the
-/// largest local tolerance of the circle on that round (about 3 · δ / r ≈ 5·10⁻⁴ beside it, δ the depth by which the
-/// contact passes beyond the circle) and left the round again at 110.10, 2.7 in u later: taken for the start's own
-/// crossing, the walk beyond the first change found no second one, and the piece was too big. Rejected: telling the
-/// two apart by the distance from the end, which the case of r = 166 rules out above; and leaving a place along the
-/// boundary from an end a touch, as one inside the range is, which the crossings report where the contact curve stays
-/// within their tolerance of the edge.
-///
 /// # Errors
 /// [`BlendError::IntersectionFailed`] where the crossings fail.
 ///
@@ -5261,11 +5044,6 @@ fn returns_over(piece: &TracedPiece, edge: EdgeRef<'_>) -> bool {
 /// Tells the changes of `out` on `side` onto an edge the ball returns over ([`returns_over`]) where it comes back: at
 /// the nearest change of the other kind over the same edge, on the side of the change the ball rolls away to.
 ///
-/// Decision: from the crossing itself, not from the angle of the ball on the edge as over an edge of the opposite
-/// convexity. The crossing is the place where the curve on the support, which the next piece stands on, meets the edge;
-/// the angle comes to rest within the angular resolution before it (on the round of r = 13 over a hole of r = 10.65,
-/// 1.3e-4 before), and the next piece would then cross the edge again and roll on it once more.
-///
 /// # Cost
 /// Quadratic in the changes on the side, of which a contact curve has few; a point of the curve per pair.
 fn pair_returns(world: &World, piece: &TracedPiece, side: usize, contact: &ContactCurve, out: &mut [Change]) {
@@ -5307,10 +5085,6 @@ fn pair_returns(world: &World, piece: &TracedPiece, side: usize, contact: &Conta
 /// The first sharp edge of a hole or of the foot of something standing on the support `side` of `piece`, neither
 /// rounded itself nor rolled along by a ball (`rolled_along`), that no contact curve crosses and the strip of the blend
 /// covers: it lies between the contact curve and the blended edge, and the blend removes it whole.
-///
-/// Why: the crossings of a contact curve tell of what it runs over, and nothing crosses the rim of a hole that lies
-/// wholly under the round, e.g. the round of r = 30 of a block whose hole of r = 10.65 stands 3.2 from its side.
-/// Where edges are to be kept that rim is lost like any other ([`keeps_or_fails`]).
 ///
 /// # Cost
 /// A projection and two points per edge in the other loops of the support.
@@ -5407,47 +5181,6 @@ fn smooth_beyond(
 /// contact curve then leaves its support there as across a sharp edge at the end of the chain (B2), and the face beyond
 /// is cut against the sheet in phase C like every face that caps it.
 ///
-/// Why: beyond the end of the chain the sheet is only an extension, and the faces at the vertex other than the
-/// supports cap it (B4): the cut of a cap ends on each contact curve where that curve leaves its support across an
-/// edge x of the support at the vertex, smooth or sharp. A change of support onto such a face rolls the ball on beyond
-/// the cap. The concave round of r = 7 over the cap edge of a convex round of the mouth of a bowl (bug report
-/// 2026-10-30-123308): the chain ends where that cap edge meets the front face of the bowl, on the circle where the
-/// convex round touches the front face, G1. The contact curve on the convex round crosses that circle 1.95 beyond the
-/// end of the chain (t = −13.763) into the front face, which also crosses the band from the notch of the other contact
-/// curve over the edge of the front face and the flank (t = −4.457): the front face caps the blend, and its cut ends
-/// tangentially on the contact curve at the circle. As a change of support, the next piece rolled in front of the
-/// bowl (x ≤ 0), between the front face and the continuation of the flank, its contact curve on the front face ran to
-/// the outer edge of its rim and notched it, and the outer face, which the sheet does not reach, failed to close
-/// ([`BlendError::Unclosed`]).
-///
-/// Decision: only at or beyond the end of the chain and only for a face at its vertex; a change of support in the
-/// extension onto any other face stays one (the rounds of the long edges of a prism, propagated to its end face under
-/// a slanted slab, roll onto the sides below them before the end face caps them), and so does one before the end. At
-/// the end itself, because the piece beyond lies wholly in the extension as well: where the round of the mouth is a
-/// cylinder along a straight edge, the concave round of its cap edge is a torus whose contact curve meets the line
-/// where the cylinder touches the front exactly at the end of the chain (r = 2 and 1 in a block: at t = 5.4978, the
-/// start t0 of the cap edge); taken for a change of support there, the piece beyond rolled up the front to its top
-/// edge and the top failed to close. Rejected: a change onto every face that a cap cuts, which would need the cap
-/// before the changes that decide the pieces it cuts; and the change kept, with the piece beyond it found to lie
-/// beyond the cap afterwards, a second answer to where the sheet ends.
-///
-/// Decision: a face that the extension does not meet caps nothing, whatever it touches: the contact curve changes
-/// its support onto it as before the end, and where nothing else caps the end there, the end fails with the reason
-/// why the chain does not go on ([`Chain::refused`]). Across the edge of the crossing the faces are tangent along the
-/// edge and share its curvature along it, so they differ only in their curvatures across it: where the face beyond
-/// bends towards the ball more than the support there, the cut of the sheet with it runs through the crossing into
-/// the extension, at any angle of the crossing; where it bends away, the sheet touches it in that one point. Through a vertex the faces meet only there, and they are compared along the
-/// continuation of the contact curve, which the extension follows. The round of r = 5 along the rim of a plate
-/// (bug report 2026-11-13-164835): beyond its end the contact curve on the plate crosses the smooth edge to the concave
-/// round of r = 19 at the foot of a wall that continues the rim tangentially; that round bends away from the ball in
-/// the material, the sheet touches it in one point (C2: an isolated touch, no branch), and taken as a cap the round
-/// had no path in its rim (`Unclosed`). The chain ends there because its tangent continuation along the foot of the
-/// wall runs out and folds ([`BlendUnsupported::RunOut`]), which now names the failure; the same for the concave
-/// round of r = 1 beside convex rounds of r = 2 (bug report 2026-11-11-010626). Rejected: the cut of phase C as the
-/// test, which would decide the end of the sheet after the changes of support that depend on it; a test by the
-/// convexity of the face beyond alone, which the curvature of the support decides as much (a plane beyond a convex
-/// round of the mouth of a bowl bends towards the ball of the concave round of the cap edge and caps it).
-///
 /// # Errors
 /// [`BlendUnsupported::Vertex`] at the vertex where the chain ends, where the curvature of the support or of the face
 /// beyond is not defined at the crossing (at a pole of a surface): the end is not decided.
@@ -5537,30 +5270,6 @@ fn end_beyond(world: &World, piece: &TracedPiece, crossing: &Crossing, beyond: F
 /// ([`super::is_on_a_support`]). `convex`: the ball lies in the material, against the normals of the faces; otherwise
 /// in the air, along them. Empty where a curvature is not defined (at a pole).
 ///
-/// Decision: within the zone of the touch, a cap only on the surface of the support. There the face beyond stays
-/// within the tolerance of the continuation of the support over the whole extension, so the sheet, which touches that
-/// continuation along the continued contact curve, touches the face along it within the tolerance as well: no curve
-/// crosses the extension, and the cut that makes a face a cap is not defined within the tolerance. Phase C knows the
-/// touch only on the surface of the support, by construction: the contact curve lies on that surface, the sewing does
-/// not intersect the sheet with a face on it (C2) and the curves of the sheet on it become its edges. With a face on
-/// another surface it would intersect the sheet along a touch as long as the extension, which no intersection
-/// resolves: the round of r = 1 of a mirrored loft (bug report 2026-11-14-151941), whose contact curves cross smooth
-/// edges 0.0185 behind the end of the chain into faces of the loft that bend away from the ball by 4.3·10⁻⁵ per mm,
-/// a zone of 0.96 against an extension of 0.19; taken as caps, phase C intersected the sheet with a face within an
-/// angle of 0.0011 to 0.0027 of it over the whole end, gave up after 10,487 pairs of subdivision (`NotConverged`), and
-/// the fillet failed with `IntersectionFailed`. Capping nothing, the contact curve changes its support onto such a
-/// face as before the end, which continues the support within the tolerance, and where nothing else caps the end, it
-/// fails with the reason why the chain does not go on ([`Chain::refused`]), there the run-out of its tangent
-/// continuation. Rejected: every face within the zone as a cap, the rule before; and none, which takes a face of the
-/// surface of the support beside it (a face of the plane of the support that a union leaves apart without marking the
-/// edge between them smooth) for a support the contact curve changes onto, although its touch is known.
-///
-/// Decision: beyond the zone, only a face that bends towards the ball caps it; one that bends away from the ball beyond
-/// the tolerance touches the sheet in a point. Rejected: the width of the strip as the length, which the cut need not
-/// cross within the tolerance: a round of r = 0.005 along the top of a block ends where the cylinder of r = 3 of a
-/// corner joins its front, which departs from the plane of the front by 8e-6 across the strip, below the tolerance, but
-/// caps the extension of 0.17 that the edge of the corner asks for.
-///
 /// # Cost
 /// The second derivatives of both surfaces at the place; within the zone of the touch that of
 /// [`super::is_on_a_support`].
@@ -5615,12 +5324,6 @@ struct VertexCrossing {
 /// the contact curve within the face, and the edges it crosses there: the shorter of the two walks around v from the
 /// support across the edges at v (from one lane to its partner, and on in that face to its other lane at v) that
 /// reaches that face. None if the crossing is not in a vertex.
-///
-/// Decision: the support changes through a vertex as it does across an edge (B2), if every edge crossed on the way is
-/// smooth: the faces there continue each other tangentially, and the ball rolls on onto the face it reaches (the
-/// corner arc and the straight edge of a rounded rim, where the contact curve of another round passes their joint).
-/// Otherwise the first sharp edge on the way is overflowed. Rejected: refusing it (the blend fails on a part whose
-/// faces are all smooth there), and the face of the first lane (the contact curve need not enter it).
 ///
 /// # Cost
 /// One point of the contact curve, per face at v a projection and a classification, and the walks around v, each
@@ -5891,19 +5594,6 @@ impl<'w> Builder<'w> {
     /// curves over it; `widths` the widths of its strip at the ends of the edge ([`end_widths`]). On a closed edge the
     /// extensions share the rest of the period of its curve beyond the edge ([`rest_of_period`]): each open end reaches
     /// at most to the middle of that rest, less half the least distance between the two free ends.
-    ///
-    /// Decision: the range of a piece on a closed edge stays short of a period. Beyond, the sheet lay twice in space,
-    /// at u and at u minus the period, and every question to it was asked on both layers: the round of the edge
-    /// between the arc cut of a spindle and its smaller sphere covers its closed curve but for the short gap where the
-    /// larger sphere caps it at both ends, and with r = 22 the reaches of both ends ran through the gap past each
-    /// other. The larger sphere then met the sheet in the same cut twice, at t and at t − 61 on the curve of their
-    /// intersection, split on one layer at the hints of the other, and found two paths between the anchors of its gap.
-    /// Where the farthest place a face caps the blend (`need[k]`) lies beyond the share of an end, the sheet cannot
-    /// reach it without lying twice: the end is bounded there ([`DomainLimit::Loop`] in [`Builder::bounded`]), and a
-    /// contact curve that nothing ends within its share fails, unless the blend closes around
-    /// ([`Builder::closed_around`]). The least distance between the free ends is the least size of a distance,
-    /// [`MIN_FEATURE_FACTOR`] times the linear resolution, so that no point of one is taken for a point of the other.
-    /// Rejected: telling the double cuts apart in C2, which would answer the question on both layers and pick one.
     ///
     /// # Errors
     /// [`BlendError::CannotExtend`] where a contact curve cannot be fitted over the range.
@@ -6384,17 +6074,6 @@ impl<'w> Builder<'w> {
     /// contact curves on the support they share end at the same cross section), which is a corner of both already;
     /// their contact curves are intersected without it ([`beyond_joints`]).
     ///
-    /// Deviation: B6 intersects the contact curves in (u, v) of the support. They are intersected in space, as
-    /// [`FaceAlgorithmsFaceRef::crossings`] intersects a contact curve with the edges of its support: the tolerance of
-    /// a contact curve is a length in space, and a conversion into the parameter plane needs bounds of the derivatives
-    /// of the support, which vanish at a pole and are no single number on a torus or a cylinder, where the scales of u
-    /// and v differ. Measured on the rounds over the tangent chains of a hollow torus, the curves in (u, v) with the
-    /// tolerance of space lost four of the seventy touches at the joints on the torus, and the pairs that do not meet
-    /// cost three times as much as in space, because the curves carried onto the plane have none of the boxes the
-    /// contact curves keep. Also B6 asks only for the curves of different chains; the pieces of
-    /// one chain are intersected as well, because the strip of one chain can overlap itself (the round of all edges of
-    /// a slot narrower than twice the radius: the contact curves of its two sides cross on the floor).
-    ///
     /// Last the ends of the stretches along which two contact curves lie on each other on a support, each on the curve
     /// that ends there, where it ends at a joint: the rim of a bore in an eye whose wall is twice the radius lies on
     /// the contact curve of the arc of the eye, and leaves it at the joint of that arc with the next edge.
@@ -6563,21 +6242,12 @@ impl<'w> Builder<'w> {
     /// Where the supports change at a joint the two blends are different balls. They meet at the cross curve only
     /// within the gap their corners take into their tolerance ([`on_edge_within`]), and the gap lies in the cross curve
     /// too, not only in its ends: the rule of the tolerance model that whatever two curves are unified into carries
-    /// their distance. Decision: measured, not derived from the gap at the corners; the two circles part along the
-    /// cross curve by their own geometry (a round of r = 1 over the smooth edges of earlier rounds of a hollow torus:
-    /// gaps of
-    /// 3.8 to 5.4·10⁻⁴ at the corners, the cross curves 3.1 and 4.2·10⁻⁵ apart, growing from 0 at the other end).
-    /// Rejected: the tolerance of the contact curves alone, which the check of the result found exceeded at those four
-    /// edges; fitting the blend after the change up to the cross curve of the one before, which would make the ball of
-    /// the new supports touch the old ones. Where the supports stay the same, both blends are one ball, and their cross
-    /// sections meet within the accuracy of their fits, which the tolerance of the contact curves carries.
+    /// their distance.
     ///
     /// Empty, and the tolerance left as it is, where the blends lie farther apart than the largest local tolerance:
     /// the two pieces do not meet at the joint, and the sheet would be open there. A joint whose contact point lies
     /// off its support ([`support_change`]) is such a case where the balls of different supports part: a round of
-    /// r = 21 on a rounded swept profile, its cross curve up to 4.1 off the blend of the next edge. Rejected:
-    /// leaving it to the sewing, which met the face beyond 4 mm beside the corner the sheet gave it and left that face
-    /// unclosed; the cross curve with a tolerance above the bound, which the world refuses.
+    /// r = 21 on a rounded swept profile, its cross curve up to 4.1 off the blend of the next edge.
     ///
     /// Addition: the corners too. The corners at the ends of the cross curve were placed by the piece before, at its
     /// contact points; the contact curves of `piece` end at u off them by the same gap (a round of r = 60.8 over the
@@ -6635,10 +6305,7 @@ impl<'w> Builder<'w> {
     /// that has no resolution: a notch continues each blend on the continuation of its support, and the
     /// continuations of two different supports part beyond the edges they overflow. A round of r = 21 on a rounded
     /// swept profile overflows on both sides of a joint, over the convex edges at the plane and at the cylinder the
-    /// pieces roll on, into the same face beyond, and the two notches lie up to 4.1 apart at the joint. Decision: the
-    /// failure names the overflow ([`BlendError::Overflow`]), as the table of overflows does where no resolution is
-    /// allowed, not a change of support. Rejected: a cliff edge, which the options allow there only for an edge
-    /// named one, and which needs the support by a curve.
+    /// pieces roll on, into the same face beyond, and the two notches lie up to 4.1 apart at the joint.
     ///
     /// # Cost
     /// The crossings of the contact curve with the loops of its support.
@@ -6760,15 +6427,6 @@ impl<'w> Builder<'w> {
         // farther out (the foot of a boss on a box whose rim lies within the extension). Where the contact curve runs
         // into the strip of the other blend beyond the meeting and leaves its support there (the top face of a cube at
         // a corner), B4 holds as it is: its segment up to that crossing bounds the support.
-        //
-        // Deviation: B4 asks the contact curves of a mitre, like those of a cap, to cross the loop of their support
-        // beyond the end of the chain, and fails with `NoCap` where one does not. Where the blends of a mitre run
-        // along a common support that reaches on beyond the vertex (the floor around a boss whose base edges are
-        // rounded, beyond a corner of the boss), their contact curves on it cross inside it and stay on it: the mitre,
-        // the cut of both sheets, begins at that crossing (B6), and nothing else ends them. Rejected: the contact
-        // curve beyond it as a curve of the support (as far as the support reaches), which would leave an edge
-        // ending inside the support, or split an edge of its loop far beyond the mitre and make the face behind
-        // that edge one that crosses the strip.
         let mitre = |k: usize| -> Option<&Meeting> {
             let continues = match piece_ends[k] {
                 PieceEnd::Open(_) => true,
@@ -6969,8 +6627,7 @@ impl<'w> Builder<'w> {
             // along its own curve and may come back over the support: at a kink of 8.7° between a convex and a concave
             // arc the continuation of the convex one crosses the contact curve of the concave one 9 mm before the
             // meeting, inside the part of the support that stays. As the cap of that curve it left the contact curve of
-            // the other blend ending in the support (`Unclosed`). Rejected: leaving out the edges of the other blends
-            // from the continuations, which at a mitre beyond a meeting do end a contact curve.
+            // the other blend ending in the support (`Unclosed`).
             let nearest_mitre = meets
                 .iter()
                 .filter(|m| m.mitre == Some(k) && inside(a, b, m.t))
@@ -7094,14 +6751,6 @@ impl<'w> Builder<'w> {
                 return None;
             }
             if face.classify(contact.on_support.eval(end)) == Containment::Outside {
-                // Decision: off its support over the whole of its edge, the contact curve only comes onto the support
-                // beyond the end of the chain: a curved band narrower than the round, whose end is the edge rounded.
-                // The faces at the vertex do not cap the blend at the vertex; they run across the sheet from the
-                // contact curve on the other support to where this one comes onto its support and leaves it again, and
-                // the support ends there on the contact curve. So the curve ends where it leaves the support across an
-                // edge of a face at the vertex. Rejected: every curve that comes back: two arms of a plate side by side
-                // whose ends lie on one line stay apart, since the edge the far arm is left across ends at no face of
-                // the vertex.
                 let (t0_edge, t1_edge) = piece.edge_range(self.world);
                 let off_along_edge = crossings
                     .iter()
@@ -7182,8 +6831,7 @@ impl<'w> Builder<'w> {
             .collect();
         for crossing in &crossings {
             // A run along an edge up to a joint of the chain is a place of this piece: the blend beyond the joint goes
-            // on along the boundary, and the corner of the joint is its far end. Decision: only for a joint: at an end
-            // of the range beyond the end of the chain no ball stands ([`left_along_edge`]).
+            // on along the boundary, and the corner of the joint is its far end.
             let to_joint = !in_a_point(crossing)
                 && [(crossing.t0, a, 0), (crossing.t1, b, 1)]
                     .iter()
@@ -7303,13 +6951,6 @@ impl<'w> Builder<'w> {
         }
         // A contact curve outside its support beside the edge itself without a crossing where it left (it never lay
         // on the support there): the strip overflows the edge of the support between the blended edge and it.
-        //
-        // Decision: asked only of a support that holds the blended edge. On a support after a change the edge does
-        // not lie, and the strip enters it across the smooth edge of the change, where the contact curve begins on
-        // the support: off it, the curve lies only beyond a crossing whose edge the overflow above decided, and between
-        // the edge and the curve no rim of that support lies but the smooth edge it begins at. Rejected: the line on
-        // the new support from the smooth edge of the change, whose point at u would first have to be found as the cut
-        // of the cross section with that edge, and which brings no other edge than the crossing where the curve left.
         let holds_edge = e.lane_in(support).is_some();
         for segment in &out {
             let unbounded = same_parameter(segment.t0, a) || same_parameter(segment.t1, b);
@@ -7391,8 +7032,7 @@ impl<'w> Builder<'w> {
                         // Bounded where the continuation of the edge comes back to the edge itself, and capped by
                         // nothing before: the blend needs more of the edge than its loop has, and beyond the sheet
                         // would lie over the edge. The round does not fit, as for a ball too big for its edge; not a
-                        // continuation that ends. Rejected: CannotExtend with the reason, which names a cause that
-                        // is none (the continuation reaches as far as the loop).
+                        // continuation that ends.
                         //
                         // But for an edge that is its whole period: there the continuation ends at the loop for
                         // every radius, and the failure is that of a continuation that ends, which the fallback at
@@ -7477,17 +7117,11 @@ impl<'w> Builder<'w> {
     /// corner at the vertex at the foot to the corner where the other contact curve leaves its support. The corners at
     /// the ends of the range lie on the edge where the contact point does, on nothing beyond a vertex.
     ///
-    /// Decision: the vertex is found on the contact curve by projecting it there, not the place on the edge from the
-    /// contact point: the projection onto the edge is clamped to its range and holds no place beyond it. Rejected: the
-    /// projection onto the curve of the edge over a range widened by the extension, whose width the curve of the edge
-    /// does not know.
-    ///
     /// The edge is split as well where another blend meets it: where a contact curve of another piece on the same
     /// support crosses it, the two blends meet there (the corner joins `free_mitres`), and where the continuation of
     /// the edge of the support at an open end of the chain reaches it, the face beyond caps the blend. A corner of the
     /// sheet stays on the edge there, and the segment beyond that cap is `Free`: the rim of a boss rolled along the
-    /// edge of a step ends at the side wall of the step, not at the end of the edge. Rejected: leaving the end of the
-    /// chain to the end faces alone, whose cut starts on the edge at a place no corner of the sheet stands for.
+    /// edge of a step ends at the side wall of the step, not at the end of the edge.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the crossings of another contact curve or the continuation of an edge
@@ -7647,15 +7281,6 @@ impl<'w> Builder<'w> {
     /// the boundary covers it: the place between two ends of the crossings that no other crossing reaches, as a joint
     /// or the continuation of an edge has it. The corners at its ends become places of that edge, which C1 splits
     /// there. A segment on no single edge, or on one whose parameter is no affine function of its own, stays as it is.
-    ///
-    /// Decision: a contact curve on an edge of its support is that edge, as the architecture asks: the face whose width
-    /// is the radius vanishes there. The segments find such a stretch only between crossings; over a whole range the
-    /// crossing lies at the ends of the range, which are corners of their own. So the round of a pocket with the width
-    /// of the rim beside it (bug report 2026-10-30-123359, r = 10) ran its contact curves along the outer edges of the
-    /// rim, inside their support by the classification of the boundary, and left two loops of that face on each other,
-    /// and the foot of a boss whose radius reaches the edge of the wall it stands on did the same. Rejected: splitting
-    /// the crossing at the joints, a second place where corners on an edge are found; deciding it at the corners of a
-    /// joint, where the piece that lies along the edge may be the one built second.
     fn lay_on_edge(
         &mut self,
         face: pm_topology::FaceRef<'_>,
@@ -7713,22 +7338,6 @@ impl<'w> Builder<'w> {
     /// blend meets. None unless exactly one contact curve, closed over that period, stays inside its support, the other
     /// one meets the boundary of its support, and the rest of the rim of that support, beyond the blended edge, lies in
     /// the strip of the ring ([`in_strip`]).
-    ///
-    /// Why: the round of the arc of a circular segment wider than a half (a D-shaped end face of a sweep, bug report
-    /// 2026-10-29-011137, the arc of radius 60.17 over 257° and a chord 37.5 from the centre, r = 23). Up to r = 22.68
-    /// the contact curve on the end face, the circle moved inwards by r, crosses the chord, and the face through the
-    /// chord caps the blend. Beyond it the circle stays inside the end face, closed; nothing ends it, and the blend
-    /// ended at its cross sections at the ends of the arc with two end faces, a step that came out of nowhere at
-    /// r = 22.69. What is left of the end face is the disc inside the circle, and the rest up to the chord is strip:
-    /// the ball rolls on around the disc, its band passes under the chord face, and the face through the chord cuts the
-    /// sheet from the contact curve on the arc's wall at one end of the arc to the other, the cap of the same blend as
-    /// below r = 22.68.
-    ///
-    /// Decision: only where the rest of the rim lies in the strip. A round of the arc of a D-shaped boss, whose lines
-    /// run on beyond the disc of the contact curve, keeps its end faces ([`SectionEnd`]): beyond that disc lies the
-    /// rest of the top face, no strip, which a ring would take away. Rejected: leaving the end at the cross section as
-    /// the fallback for this case too, which breaks the volume as a function of the radius; a self-joint of the piece
-    /// at a cross curve in the gap, which would leave a seam across the face that is no edge of the geometry.
     ///
     /// The question is asked after the search for a cap has failed, so a curve over the period that cannot be fitted or
     /// crossed answers it with none, and the failure of that search stands.
@@ -7842,9 +7451,7 @@ impl<'w> Builder<'w> {
             };
             let met = meets.get(&(index, side)).map_or(&[][..], Vec::as_slice);
             // A ball on a cliff edge: its contact curve is that edge, which crosses nothing of the loop it belongs to
-            // (as for an open piece, see `changes`). Decision: no crossings asked for it. They lay on the edge along
-            // the whole period, and the general intersection of the two coincident curves took 199 ms of the 200 ms of
-            // phase B of the rim of a disc rounded beyond its height, to find a touch nobody used.
+            // (as for an open piece, see `changes`).
             let used = if let Some(edge) = piece.rolls_on[side] {
                 if !met.is_empty() {
                     return Err(BlendError::Unsupported(BlendUnsupported::Ring(piece.edge)));
@@ -8115,17 +7722,6 @@ impl<'w> Builder<'w> {
     /// not stop it: a concave edge between a rib and a boss, whose contact curve on the boss meets that of the foot of
     /// the boss far below the top of the rib, where the top of the rib caps it before the round of the top of the boss.
     ///
-    /// Decision: the parts are asked from the end of the chain outwards, before the loops, and not only the last part
-    /// at the open end. The continuation of the edge at the vertex meets the contact curve where the face beyond that
-    /// edge caps the blend, and that place lies on whichever part holds it: the round of r = 3 of the foot of a boss on
-    /// a dome, where the boss ends on the flat bottom beside the smooth edge of an earlier round of the dome, has its
-    /// contact curve on that round from before the end of the chain to 0.2 beyond it, where it comes back onto the
-    /// bottom; the end face of the boss caps it on the part on the round, and the part on the bottom beyond, the last
-    /// one, saw its contact curve stay on its support and failed with `NoCap` (bug report 2026-11-02-020115). Rejected:
-    /// asking the parts from the open end inwards while their segments are built, which comes too late for the parts
-    /// built before; leaving the change of support in the extension out, while the contact curve lies on the round
-    /// there and the cap is cut on it.
-    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if a crossing or a continuation fails.
     ///
@@ -8270,18 +7866,10 @@ impl<'w> Builder<'w> {
     /// here they are found as the continuations at the ends of a chain are, a corner of the sheet at the far end, so
     /// that the cuts of the pieces with both faces run through it and the paths of both faces take the continuation
     /// as a link; the corner there is kept with the piece ([`Traced::inner`]). An edge whose continuation misses the
-    /// band, or one found already, adds nothing. Rejected: asking every edge at a vertex in the strip, as the
-    /// architecture does; the face behind the overflowed edge is the one that grows, and the cross section through a
-    /// vertex on a procedural blend is dear (a chunk of a traced branch for a vertex whose edges cannot grow).
+    /// band, or one found already, adds nothing.
     ///
     /// Asked for both kinds of overflow: where the contact curve lies beyond the edge without crossing it, and where
-    /// it crosses the edge and runs on off its support. Decision (only the first before): the strip grows over the
-    /// vertices of a crossed edge alike. The ridge of two crossed revolved domes, rounded with r = 13 under a slot
-    /// boss standing on it, leaves one dome across the foot edge of the round end of the boss; the vertex at the foot
-    /// of the smooth vertical edge between that end and the flat wall of the boss lies in the strip, and both faces
-    /// must grow down along the continuation of that edge to the round (bug report 2026-11-01-233457, from r = 11 on).
-    /// Without the continuation the wall found no anchor there, and the path of its gap ran around its whole loop
-    /// (`Unclosed`).
+    /// it crosses the edge and runs on off its support.
     ///
     /// Addition: behind an edge `crossed` of the same convexity, whose face behind shrinks to its cut, the edges of that
     /// face at a vertex in the strip are continued only where they run along a face at an end of the blended edge that
@@ -8289,15 +7877,11 @@ impl<'w> Builder<'w> {
     /// the notch, bounded by the continuation of its edge with the face behind. A chamfer of 5 on the top front edge of
     /// a plate of 3, ending at the side of a block that stands on the plate and reaches beyond its front, notches the
     /// front and the bottom, and the side of the block grows down to the bottom along the continuation of its edge with
-    /// the bottom (library parts 00270369 and 00847634). Rejected: every such edge, which continued the edges of a face
-    /// at a convex end of a round (00548673, 00979439 and four more, then built wrong); the walk along the loop below,
-    /// which follows a rim that steps down beside a face behind that grows.
+    /// the bottom (library parts 00270369 and 00847634).
     ///
     /// From the vertices of `crossed` in the strip the walk goes on along the loop of the support, to the first vertex
     /// outside the strip or on the blended edge: the rim of the support may step down beside the edge crossed, and the
-    /// edge between the faces of that step grows up to the blend as well. Decision: a walk along the loop, not every
-    /// vertex of the support in the strip: a vertex in the strip behind material the blend does not reach (another
-    /// loop, a part of the loop the strip left) borders nothing that grows.
+    /// edge between the faces of that step grows up to the blend as well.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of a continuation with the blend surface fails.
@@ -8519,18 +8103,6 @@ impl<'w> Builder<'w> {
     /// the face that grows (the other face of the edge) with the support, and the crossing is where the contact curve
     /// meets the surface of the face that grows. A smooth edge is no obstacle to the cap: the face that grows meets
     /// both faces of the smooth edge as it meets the support at the vertex.
-    ///
-    /// Decision: the continuation across the smooth edge is the cut of the face that grows with the support beyond
-    /// it, a curve of the sheet of its own ([`SheetCurveKind::ExtensionAcross`]) with a corner on the smooth edge. The
-    /// round of r = 3 of the foot of a boss whose end face stands on the flat bottom of a dome beside the smooth edge
-    /// of an earlier round of r = 23 of the dome (bug report 2026-11-02-020115): its contact curve lies on that round
-    /// at the end of the chain, 0.57 beyond the smooth edge, where the continuation of the edge between the bottom and
-    /// the end face of the boss, a line on the bottom, cannot meet it (it passes 9·10⁻⁴ below it); the end face grows
-    /// down to the bottom along the line and onto the round along the cut, and the smooth edge is split where the line
-    /// crosses it. Rejected: the line of the edge on beyond the smooth edge, which leaves the round and misses the
-    /// contact curve by more than any tolerance; the cap left to the sewing, which grows a face only along the curves
-    /// of the sheet; a continuation over several smooth edges in a row, which would need a face narrower than the
-    /// reach of the cap between them, not built until a part asks for it.
     ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of the curves fails.
@@ -8761,11 +8333,6 @@ impl<'w> Builder<'w> {
     ///   inside its support there, whatever ends it farther on: the wall and the material behind it go on beyond the
     ///   vertex, on both sides of the support the first curve left.
     ///
-    /// Decision: the second case comes before the search for a cap, which would run the blend on along the support that
-    /// goes on and find a cap beyond the wall, through material the blend does not concern: a plate that carries a
-    /// block, whose edge ends at the wall of the block, would be cut across the plate. Rejected: asking it only after
-    /// the search for a cap failed, since a far cap makes the search succeed, or fail only in the sewing.
-    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if a crossing or a continuation fails.
     ///
@@ -8976,10 +8543,6 @@ impl<'w> Builder<'w> {
             };
             let span = crossing.lanes[0];
             let x = face.lane_at(span.lane).edge();
-            // Decision: where the next edge of the chain lies almost along it and was left out, the blend ends at x,
-            // whose support continues tangentially: its contact curve would go on with no ball to carry it, as a part
-            // with the round of one of two tangent edges asks. Rejected: failing with `NoCap` there, for a fillet of an
-            // edge the user chose without its continuation.
             let left_out = self.tangent.iter().any(|&(e, end, _)| e == piece.edge && end == k);
             if x.is_smooth() && !left_out {
                 // The support continues across x tangentially: the blend changes its support there instead of ending
@@ -9755,25 +9318,9 @@ impl<'w> Builder<'w> {
             )?;
             // A segment from a corner back to itself over no length is the place of that corner, not a curve: a
             // crossing in a point of the support, where a corner of the same contact curve already stands. An edge has
-            // a length; the corner alone joins its neighbours. Rejected: finding no such segment where the crossings
-            // are cut, as every way to a segment (crossings, caps, mitres, continuations) would have to ask.
+            // a length; the corner alone joins its neighbours.
             out.retain(|s| s.start != s.end || !same_parameter(s.t0, s.t1));
         }
-        // Decision: where neither contact curve lies on its support anywhere beside the edge, the ball touches the
-        // body nowhere along it: the radius does not fit between the faces (the top edge of a cube of edge 10 with
-        // r = 12 or 20, whose contact curves lie beyond the opposite edges of both faces), TooBig at the middle of the
-        // edge on the piece. The overflow of each side alone would be a notch, after which the support is gone as a
-        // strip and the face behind it grows or shrinks up to the blend; that resolves an overflow over a support
-        // narrower than the radius while the other side bears the ball (a narrow face, kept as it is), but with both
-        // sides notched the sheet is a cut by the surface of the blend, tangent to nothing of the body. Rejected:
-        // TooBig also where one side alone lies off its support everywhere, which would refuse the notch of a narrow
-        // face; Overflow, which says that the options allow no resolution, while they allow the notch on each side
-        // and the radius is what does not fit; an error of its own, while TooBig already says that the ball does not
-        // fit between the faces. Only for a section tangent to its supports ([`Blended::contacts_tangential`]): a
-        // chamfer touches nothing by construction, and its plane wider than both faces of the edge cuts through to the
-        // faces behind them (a post 3 × 3 chamfered by 5 keeps a triangle of legs 1), which the sewing resolves like
-        // the overflow of each side alone. Rejected: TooBig for a chamfer as well, which refuses a cut that is well
-        // defined.
         let (t0, t1) = piece.edge_range(self.world);
         // A piece beside the edge not longer than the parameter resolution is a sliver, with no strip of its own.
         let beside = Range::new(piece.range.0, piece.range.1).overlap(Range::new(t0, t1));
@@ -10238,9 +9785,6 @@ fn crosses_within(crossing: &Crossing, (a, b): (f64, f64)) -> bool {
 /// face that caps the blend is the one in whose plane the blend ends, as for any contact curve that leaves its support.
 /// A run that begins inside the chain lies along the edge where a ball stands, and stays.
 ///
-/// Rejected: taking the run as a place within the range, whose far end would become a corner of the sheet beyond the
-/// cap at the end of the range.
-///
 /// # Cost
 /// O(crossings).
 fn left_along_edge(crossings: &mut [Crossing], (a, b): (f64, f64), chain_end: f64, k: usize) -> Option<f64> {
@@ -10337,14 +9881,6 @@ pub(super) fn mitre_ends<'a>(
 /// Whether the contact curves of two pieces, meeting at the given places on the rim of their common support or beyond
 /// it, begin a mitre there like two that meet inside it: their chains end at the same vertex, and the meeting lies in
 /// the extension of both, beyond that vertex.
-///
-/// Decision: such a pair is a mitre of [`Traced::mitres`], where the region of each that stays lies on the side of the
-/// edge of the other, which the rule at the cuts between pieces would drop. At a reflex vertex the contact curves run
-/// on past the vertex before they meet; at a convex one they meet before it, inside the edges, and the rule at the cuts
-/// holds. The inner corner of a tray whose rim is exactly as wide as the radius (library part 00397528): the contact
-/// curves of two inner top edges run along the outer edges of the rim and meet in its outer corner. The inner corner of
-/// a hexagonal tube thinner than the radius (library part 00537991): they meet beyond the end face. Rejected: taking
-/// the meeting for a corner of the sheet as inside a support: nothing of the support lies there to hold it.
 ///
 /// # Cost
 /// The ends of both edges.
@@ -10491,18 +10027,6 @@ fn edge_ends(pieces: &[TracedPiece], ends: &[[PieceEnd; 2]], p: usize) -> [Piece
 /// ends too ends halfway between the crossing of their contact curves on a common support nearest to that end (where
 /// the mitre begins) and the next crossing of the same two curves beyond it, if there is one within the extension, and
 /// not before the end of the chain. `crossed` holds the crossings over the ranges as first traced.
-///
-/// Deviation: B4 extends every end at a cap or a mitre by [`BLEND_EXTENSION_LIMIT`] widths of the strip. Beyond the
-/// crossing where the mitre begins the contact curve runs outside the strip of the other blend, where its sheet lies
-/// beyond the mitre and goes; but a blend along a curved edge turns on its extension and comes back (the arc of a
-/// D-shaped boss whose lines meet it at a kink: its contact curve on the floor, a circle, crosses the straight contact
-/// curve of the line a second time). There it would enter the strip of the other blend again, where its sheet cuts the
-/// sheet of the other blend once more, a cut that is no mitre and would take away a part of the other blend in C6, and
-/// that touches it where their contact curves cross (a singular point of the intersection of both sheets, whose search
-/// costs pairs of the subdivision for nothing). Halfway between both crossings the contact curve lies beyond the other
-/// one, the sheet beyond the mitre, and the mitre itself, which runs from the first crossing to the corner where the
-/// other contact curves leave their supports at the vertex, lies within the range. Rejected: a fixed reach of one width
-/// beyond the first crossing, which the second crossing of a kink of 25° undercuts by less than a degree of the arc.
 fn mitre_extensions(world: &World, pieces: &mut [TracedPiece], ends: &[[PieceEnd; 2]], crossed: &[Crossed]) {
     for i in 0..pieces.len() {
         for k in 0..2 {
@@ -10626,14 +10150,6 @@ fn touches_within(segments: &[Segment], range: Range) -> bool {
 /// where both contact points lie on them, `uv_a` on `a` and `uv_b` on `b` inside or on the boundary: where one lies off
 /// its support, the joint is no change of support, its corner lies on nothing, and the segments of each piece decide
 /// the part off its support as everywhere (an overflow, a notch or too big).
-///
-/// Decision: off a support the joint is no change. The two joints that failed as a change no edge resolves had no
-/// crossing at all: at the vertex between a round of r = 18 along an edge on a cylinder and one along the next edge
-/// on a plane, the contact curve on the cylinder ran 0.69 to 0.74 beside the smooth edge between them, parallel to it
-/// over its whole piece, while that on the plane lay outside the plane over the whole of its piece; at another, both
-/// contact curves lay outside their faces up to the joint, from u = −45 on one edge and up to 1.9 on the other.
-/// Rejected: carrying the change on across the joint until a contact curve crosses the smooth edge, as none does;
-/// growing the tolerance of the joint to the 0.78 and 4.2 the contact points lie apart, which would be tuning.
 fn support_change(
     world: &World,
     (a, uv_a): (FaceId, Vec2),
@@ -10674,18 +10190,6 @@ fn on_support(world: &World, (support, uv): (FaceId, Vec2)) -> bool {
 /// lies on an edge it crosses: where the support changes at a joint ([`support_change`]) and where a piece rolled on
 /// from a change begins on the edge it crossed ([`changes`]). The corner there takes the gap into its tolerance
 /// ([`Corners::add`]), which C3 bounds by the largest local tolerance as for every group of points.
-///
-/// Decision: the gap at a smooth edge is carried as the tolerance of the corner, the rule of the tolerance model for
-/// curves that meet with a gap at a vertex, not derived from the kink of the faces. The faces of a smooth edge
-/// continue each other tangentially only within the accuracy of their fits, and two balls of radius r touching them
-/// where they meet the edge lie r·θ apart for a kink θ; but a round of r = 166 over the narrow faces of earlier
-/// rounds, with θ ≈ 5·10⁻⁷ at both its changes of support, began 0.66·r·θ off one smooth edge and 1.6·r·θ off the
-/// other: the faces also lie apart up to the tolerance of their edge, and a ball touching a narrow face nearly
-/// grazing shifts its contact point by a multiple of that. Rejected: the reach r·θ, which the measurement refutes; a
-/// bound grown from it by a factor, which would be tuning; the tolerances of contact curve and edge alone, which both
-/// changes exceed by up to 10⁻⁴. A contact point nearer to another edge of the faces belongs to that one within the
-/// gap, not to this one. Above the largest local tolerance a contact point is off the edge: two balls touching the
-/// faces of a smooth edge 0.69 and 1.48 from it are two places, not a question of tolerance.
 ///
 /// # Cost
 /// A projection onto the edge; beyond the tolerances one onto every other edge of its faces.

@@ -64,11 +64,6 @@ pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<Cu
 /// `other`) within the zone of a touch at an end vertex of `edge` that lies on `other` ([`end_in_touch_zone`]): the
 /// touch is the one at the vertex, which the question of lower dimension (the vertex on `other`) has.
 ///
-/// Decision (only a point within the tolerance of an end was the end's): the curve where two cylinders meet runs
-/// into the rim of a third tangentially at a vertex on it and stays within the tolerance of the rim for a stretch of
-/// the second order; the curve intersection reported the touch 1.4·10⁻⁴ and 2.4·10⁻⁵ mm along the rim from the vertex,
-/// which split the rim into pieces that the edge lying on it did not have.
-///
 /// # Cost
 /// The second derivatives of both curves at the touch; a projection onto `other` per end vertex in the zone.
 pub(crate) fn touch_at_end(
@@ -154,15 +149,6 @@ fn end_in_touch_zone(
 /// the boundary, which the question of the edge against the edges of the face answers. The edge of a wall crossing the
 /// slanted side of a prism at 1.2° came 1.8·10⁻⁴ before the apex edge of the side, which lies on the wall within its
 /// tolerance; both places were events, and the cuts of the wall and of its neighbour ended at different ones.
-///
-/// Decision: asked only where the zone is longer than the minimum size of an edge with that tolerance
-/// ([`MIN_FEATURE_FACTOR`] times it), at angles below about 5.7°; the two ends of the stretch are classified in the
-/// face. A shorter zone that reaches the boundary leaves a piece of the edge between the crossing and the boundary
-/// below the minimum size, which the grouping of the points refuses. Asking at every angle below 30°, where the zone
-/// exceeds the tolerance by the linear resolution, raised the classifications of booleans of cylinders and tori by up
-/// to 40 % for no other result. Rejected: the tolerance of the event grown to the reach, which raises the tolerance of every vertex
-/// at a flat crossing and joins it with what lies in its zone elsewhere; snapping the crossing onto the boundary,
-/// which moves it along the edge without asking where the boundary is.
 ///
 /// # Cost
 /// A derivative and a normal per transversal point; at a flat angle two evaluations, two projections and two

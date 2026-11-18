@@ -44,10 +44,7 @@ struct Steps {
     step: Vec<Placed>,
 }
 
-/// Every anchor lies in exactly one line of its file. Why: the build of the documentation shows the code of a step
-/// around the first line of its file that holds its anchor, and stops where none does; code that moves or changes
-/// leaves the anchor behind, and so the text of the step, which then has to be looked at again, and an anchor in two
-/// lines may show the wrong one. The gate finds that, not the next build of the documentation.
+/// Every anchor lies in exactly one line of its file.
 #[test]
 fn every_anchor_of_the_steps_lies_in_its_file() {
     let kernel = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

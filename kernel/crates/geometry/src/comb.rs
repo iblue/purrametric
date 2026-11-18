@@ -46,10 +46,6 @@ impl Curve {
     /// many as the span's share of the length of [t0, t1] gives of `density`, at least
     /// [`COMB_MIN_TEETH_PER_SPAN`]. A point where the curve stands still (C′ = 0) has no curvature and no tooth.
     ///
-    /// Decision: one run per span, not one run over the range. Inside a span every curve here is smooth; at a joint the
-    /// curvature may jump (a NURBS with a knot of multiplicity two, the curve on a surface across a knot of the
-    /// surface), and the envelope through the tips must break there instead of drawing the jump as a slope.
-    ///
     /// # Parameters
     /// - `t0`: the start of the range.
     /// - `t1`: the end of the range, above `t0`.

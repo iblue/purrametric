@@ -1,11 +1,5 @@
 //! Loops and lanes before they are created: the values `World::add_face` takes, and the loops planned for a created
 //! face that operations split and classify before it is decided whether they are created.
-//!
-//! Deviation: no planned face of its own (a surface, a facing and loops, with a reading handle), because every
-//! operation so far plans loops on the surface of a created face, which the face algorithms read as that face with
-//! the planned loops. A planned face on a surface of its own joins with the blend, the first operation that
-//! classifies faces before it creates their surfaces; until then it would be a second representation of a planned
-//! face without a user.
 
 use pm_geometry::PCurve;
 

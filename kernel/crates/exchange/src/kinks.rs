@@ -2,14 +2,6 @@
 //! and shows a tangent transition with a jump of curvature as an edge. A face on such a surface becomes one face per
 //! strip between two kinks, with edges along the kinks, and the edges of its bounds get vertices where they cross a
 //! kink. A file may write a chamfer so, a ruled surface linear across and cubic along.
-//!
-//! Decision: the division happens on the description of the solids, before the import, because no surface of the
-//! kernel can hold the whole face. The strips keep the parameters of the surface of the file, so that a point on two
-//! strips has the same (u, v) on both.
-//!
-//! Rejected: approximating the surface by a C2 one, which moves its points by more than the linear resolution where the
-//! knots cannot be removed ([`pm_geometry::remove_knot`] has refused them by the time this module is asked); and
-//! keeping the knot in the kernel, which the blends, offsets and intersection curves rule out by their convergence.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,12 +44,6 @@ pub(crate) struct KinkedSurface {
     /// Whether the surface is closed along v.
     closed: bool,
     /// How far an edge may pass beside each kink and still cross it: the narrower extent of the strips beside it.
-    ///
-    /// Decision: a bound, not a derived measure. A file lets the bounds of a face lie beside its surface by what its
-    /// own fit allows (2.5 · 10⁻⁴ mm measured on a chamfer of the library, above the linear resolution), so a crossing
-    /// cannot be told by a tolerance; what it must not be mistaken for is the sign change of the side on the far side
-    /// of a closed surface, a turn away and farther than a strip is wide. Rejected: the largest local tolerance, which
-    /// missed crossings of rims that lie beside the surface by more.
     reach: Vec<f64>,
 }
 

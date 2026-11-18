@@ -666,10 +666,6 @@ export function createApp(dependencies: AppDependencies): App {
    * reply: one whose request changed the part (its fields can have changed, or it is gone), or one whose main view
    * sends a mesh in which it occurs (`sendsMeshOf`), e.g. a refresh at a finer quality, since the inspection shows the
    * mesh the main view holds. Views of other kinds (preview, base) do not count: the inspection is of the main view.
-   *
-   * Rejected: asking again after every change of the main view. A change that sends only other faces leaves the mesh
-   * of the object as it was, and an inspection costs a request with the copy of the mesh.
-   */
   const followInspection = (request: RequestBody['type'], body: Revived<ReplyBody>) => {
     const inspected = store.getState().inspection;
     if (inspected === null) {

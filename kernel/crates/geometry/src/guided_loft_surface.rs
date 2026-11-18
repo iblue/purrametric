@@ -36,10 +36,7 @@
 //! them a circle again, and a guide at a corner of a polygon tilts the two sides at the corner only. Other systems
 //! differ: one moves a section with one guide without scaling it in every case and lets a guide act up to the next
 //! guide. Straight guides between the points of two sections move nothing, and
-//! the loft keeps the ruled surface it has without them. Rejected: one similarity per piece between two guides, which
-//! scales a section across its chord as well and swelled a loft along two guides of different lengths to half again
-//! its volume; the correction of a Coons patch alone, which shears a curved piece (a circle between two guides opposite
-//! each other bulges near them and stays where it is between them).
+//! the loft keeps the ruled surface it has without them.
 //!
 //! Why a type of its own: the loft and the guides stay exact, as the loft surface keeps its sections exact. The map is
 //! written once on jets ([`Jet`]): over `f64` they give the derivatives up to [`MAX_DERIVATIVE_ORDER`] by the rules of
@@ -826,14 +823,6 @@ impl Deviation {
     /// The v in (lo, hi) at which the run reaches the bound `t` of a span of the guide ([`parameter_of`]); empty where
     /// `t` is infinite or the run over [lo, hi] does not pass it.
     ///
-    /// Decision: kept per bound and span of the weights. The span widths bound every step of a search on the surface,
-    /// the corrector of an intersection curve on it among them, and the halving of the run for a bound took half the
-    /// time of tracing a plane across a guided loft (the fillet of r = 14 along the edge of such a plane, where
-    /// [`INVERSE_HALVINGS`] points of the run per bound and step made up 47 % of the time). A search stays within a few
-    /// spans, so it meets few bounds; the value is the same bits as before for every key. Rejected: all bounds once
-    /// by the creator, which are infinitely many near the pole of the map of a piece alone, where the spans of its
-    /// circle crowd; mapping each bound on every call, as before.
-    ///
     /// # Cost
     /// A lookup; on the first ask for a key two points of the run and [`INVERSE_HALVINGS`] more.
     fn bound_in(&self, t: f64, lo: f64, hi: f64) -> Option<f64> {
@@ -1124,12 +1113,6 @@ enum HigherOrders {
     /// range within the bound of the next order times the reach from m (the mean value theorem), met with the
     /// symmetric range; the fourth symmetric, for want of a bound of the fifth. As in the Taylor patches, the error of
     /// the evaluation at the middle is not added.
-    ///
-    /// Decision: centred for the enclosures of the derivatives of the surface
-    /// ([`GuidedLoftSurface::derivative_enclosures`]), which narrow with the region only so; symmetric for its cheap
-    /// bounds, which the search uses: centred they were tighter by a quarter (a bound of the fourth derivative of S ∘ a
-    /// against the measured 4.1 for 5.4 in the median), but the counters of the part tests with guided lofts moved by
-    /// a few percent either way, and the search keeps its bounds.
     Centred,
 }
 
@@ -1189,11 +1172,6 @@ pub struct GuidedLoftSurface {
 /// nodes over a guided loft asked for the bounds of each, the interval arithmetic of the motion on jets of the fourth
 /// order three quarters of the cost of each approximation, for a few dozen distinct ranges of v.
 ///
-/// Decision: kept with the surface per range of v (the bits of its ends), not computed per region. Every value is the
-/// same bits as computed again, so the cache changes no result. Rejected: the bounds over a dyadic range of v that
-/// holds the region, which would hit more often but bound the motion over up to four times the range, looser; the
-/// motion over a whole span, looser still.
-///
 /// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::row_guides`] and
 /// [`GuidedLoftSurface::motion_bounds`].
 ///
@@ -1237,10 +1215,6 @@ impl PartialEq for Rows {
 /// per section the ranges of its piece and of its derivative ([`LoftSurface::section_ranges`]), the counterpart of
 /// [`Rows`] across. The nodes of a subdivision of the parameter plane share their range of u with every node above and
 /// below them in v, and the boxes of the pieces of the sections were a third of an enclosure.
-///
-/// Decision: kept per range of u (the bits of its ends) as the rows are per range of v; every entry is the same bits
-/// as computed again, so the cache changes no result. Rejected: keeping them in the loft, which has no cache and whose
-/// own enclosures are asked for far less often.
 ///
 /// Invariant: an entry holds what its key computes. Established by [`GuidedLoftSurface::enclosed`].
 ///
@@ -1874,12 +1848,6 @@ impl GuidedLoftSurface {
     /// where a node of the weights or a joint of a guide lies in the range of v ([`GuidedLoftSurface::row_guides`]) or
     /// a section has no bounds of the fourth order over the range of u.
     ///
-    /// Decision: the whole sums over ranges, against the bounds of the terms by their lengths
-    /// ([`GuidedLoftSurface::bounds_of_piece`]), whose floor does not fall with the region because the terms of the
-    /// rule of Leibniz cancel. Over the pieces of the proof of a piece on the guided loft of the tests, the bound of
-    /// ∂u ∂v³ S against the measured fell from 5.1 to 1.0 in the median, that of ∂v³ S from 2.1 to 1.1 (at most 22 to
-    /// 2.1); that of ∂v⁴ S stays at 2.1 in the median and 22 at most, the fourth of a guide being symmetric.
-    ///
     /// # Cost
     /// The motion on jets of five ranges (some thousand products of ranges), the ranges of X and some five hundred
     /// operations on ranges: 1.1 to 1.4 times the cheap bounds, 25 to 75 µs per region on the guided lofts of the
@@ -2153,11 +2121,6 @@ impl SurfaceEval for GuidedLoftSurface {
     /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
     /// alone are those of the section, bit for bit. One evaluation of the loft, of each weight and of each guide, on
     /// jets as long as the order asks ([`GuidedLoftSurface::derivatives_to`]), no allocation.
-    ///
-    /// Decision: jets of the length of the order asked, dispatched to a length known at compile time, not of the
-    /// longest always: a product of jets costs the square of their length, and most calls ask for the first
-    /// derivatives, for which jets of the third cost four times the work. The places up to the order are the same bits
-    /// in either.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         match order {
             0 => self.derivatives_to::<1>(u, v),
@@ -2221,11 +2184,6 @@ impl SurfaceEval for GuidedLoftSurface {
     /// ([`GuidedLoftSurface::enclosures`]), and the centred form S(m) + S_u · [−h_u, h_u] + S_v · [−h_v, h_v] about the
     /// middle m of the piece with its half widths h and the enclosures of the derivatives there. Both hold the surface
     /// over the piece, so their common part does. Conservative up to rounding.
-    ///
-    /// Decision: the centred form as well, not the interval arithmetic alone. The anchor, the guide and the map
-    /// move together in v, but each is enclosed by itself, so the plain enclosure is several times wider than the
-    /// surface even over a small region; the centred form multiplies the overestimation only by the size of the region
-    /// and closes in on the surface quadratically.
     fn bounding_box(&self, region: Box2) -> Box3 {
         self.box_of(region)
     }
@@ -2247,10 +2205,6 @@ impl SurfaceEval for GuidedLoftSurface {
     /// The four from the work of two: the box with the enclosures of the region where it built them in one piece
     /// ([`GuidedLoftSurface::box_and_enclosures`]), else the enclosures once more; the cone and the bounds from those
     /// enclosures, and the extents of the oriented box from the box. The same bits as each method gives.
-    ///
-    /// Decision: shared here, not cached on the surface per region. A node of a search is enclosed once with all four,
-    /// and each of them computed the interval arithmetic of the map again (the oriented box through the box), four
-    /// times per node; a cache keyed by the region would keep every region ever asked for with the surface.
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
         let (space, whole) = self.box_and_enclosures(region);
         let (_, su, sv) = whole.unwrap_or_else(|| self.enclosures(region));
@@ -2337,14 +2291,6 @@ impl SurfaceEval for GuidedLoftSurface {
     /// region. Empty where a guide passes a joint of its chain within the region, at which the second derivatives of
     /// the surface jump, and where a guide or a section has no bounds.
     ///
-    /// Decision: bounds of the factors, not one jet of the surface over ranges of u and v. The map depends on v alone,
-    /// so its jets need one variable; the loft keeps its own bounds, in which the sections enter by their curves and
-    /// maps. Rejected: a jet of the whole surface in both variables, whose interval arithmetic would carry the same
-    /// overestimation of the map into every term and needs jets in two variables the kernel has nowhere else. The
-    /// price, measured: the certified deviation of a patch is 5 to 40 times the sampled one on the guided lofts of the
-    /// tests and some 300 times on a quarter turn along two guides, where the map stretches a chord the loft shortens
-    /// across the corner, so that M and L − P change fast where their product does not.
-    ///
     /// # Cost
     /// Per piece the bounds of the loft, of the weights and of each guide, and the motion on jets of five ranges per
     /// coordinate, O(25) operations per product: measured 10 to 30 µs with one or two guides, 80 µs with four; at most
@@ -2366,8 +2312,6 @@ impl SurfaceEval for GuidedLoftSurface {
 
     /// The curve of the line on this surface, each with the parameter of the surface: the moved curves have no type of
     /// their own.
-    ///
-    /// Deviation: never empty, as for the loft: a guided loft has no pole.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         Some(match axis {
             ParameterAxis::V => self.curve_on(Line2::new(Vec2::new(at, 0.0), Vec2::Y), None),

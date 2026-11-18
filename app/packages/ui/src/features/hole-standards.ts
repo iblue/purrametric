@@ -9,10 +9,6 @@
 // - ISO 273: the clearance holes of the fine, medium and coarse series.
 // - DIN 974-1 (row 1): the counterbores of socket head cap screws (ISO 4762), their diameter and depth.
 // - DIN 74 form F: the countersinks of countersunk screws with hexagon socket (ISO 10642), 90°.
-//
-// Decision: tables of data in the UI, which only fill the measures the user could type; the kernel sees a hole of
-// measures and, for a thread, its designation as a code. Rejected: the tables in the kernel, which would know screws
-// without needing them for any geometry.
 import type { HoleHead, Revived, Thread } from '@purrametric/protocol';
 
 import { RIGHT_ANGLE } from './expression';

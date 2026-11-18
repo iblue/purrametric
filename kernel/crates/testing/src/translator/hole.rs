@@ -246,12 +246,6 @@ impl Builder<'_> {
     /// the bore and `core_line_3` the cap at its start. 00477336 tells the pieces of a split cap by the bores of the
     /// two instances of a hole and builds right so.
     ///
-    /// Decision: the instance `hole-N` is the point number N in the order of the locations, as CADFS
-    /// makes one instance per location, and as the kernel names an instance by its points. No part of the library the
-    /// translation reaches tells the order: each of its queries names an instance of a hole of one point, or every
-    /// instance of its hole in one union (00395263, 00477336). The other lines of the profile (`core_line_1`,
-    /// `cbore_start_line_N`, `csink_start_line_N`) are unsupported: no part of the library tells their faces.
-    ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for another query or line; [`TranslationError::Query`] for a hole or an
     /// instance the program does not have.
@@ -342,14 +336,6 @@ fn union_items(union: &Expr) -> Option<&[Expr]> {
 
 /// True if `error` refuses the head of a hole for being as wide as the bore, without depth, or as deep as the hole or
 /// deeper: a head without a shoulder or without a bore below it.
-///
-/// Decision: such a hole is unsupported, not failed. The kernel refuses these heads on purpose
-/// ([`HoleFeature::check`]), so that every face of the tool has its role; CADFS builds them, as a bore
-/// of the head's width or a cone through the part. Measured on the library: 00687354 (a counterbore of the bore's
-/// diameter, 0 deep), 00764218 (a counterbore of the bore's diameter and the hole's depth) and 00184824 (a countersink
-/// 2.5 deep through a wall of 2 mm); their references have the holes. Rejected: translating them as a plain bore, which
-/// builds the shape of the first two but not the third, and gives the faces of the head other roles than CADFS's
-/// .
 fn degenerate_head(error: &ParameterError) -> bool {
     matches!(
         error,
@@ -370,11 +356,6 @@ fn degenerate_head(error: &ParameterError) -> bool {
 ///
 /// The thread is no geometry: the references have only the bore of the tap drill (e.g. library part 00749228, M4 with
 /// a bore of 3.3 mm).
-///
-/// Decision: a tapped hole whose program lacks `majorDiameter`, or `tappedDepth` where the thread does not run through,
-/// is unsupported, not translated without its thread: the value is the default of a version of the dialog that the
-/// program does not tell. Measured on the library: 9 of the 90 tapped holes, 2 without the major diameter (parts
-/// 00077564, 00282746) and 8 blind ones without the depth (00168169 five times, 00077564, 00096979, 00170898).
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for another table, type, standard or pitch, and for a tapped hole without the

@@ -188,12 +188,6 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// ([`BlendSurface::extended`]), lie along the pieces it gives, which the surface keeps with its data. The
     /// definition holds the edge as built: the surface is the same (==, its hash) whatever it was extended to.
     ///
-    /// Decision: the continuation is part of the data, not of the definition. A blend of an intersection edge beyond
-    /// its end is the same surface as the one over the edge alone; the pieces beyond follow from the definition alone,
-    /// each up to an end it fixes (the end of [t0, t1], the outer ends of the chunks), so that a wider window keeps the
-    /// bits of a narrower one, stepwise as at once. Rejected: an edge curve joined with its continuation in the
-    /// definition, whose surface would differ with every reach someone asked for.
-    ///
     /// # Preconditions
     /// As for [`BlendSurface::new`]; `continuation` continues `edge`, and its answers depend on the edge alone: two
     /// continuations of the same edge give the same pieces for the same questions, whatever was asked of them before.
@@ -231,13 +225,6 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// to a window and then to a wider one is the surface extended to the wider one at once, and two extensions of one
     /// surface have the same bits wherever both have data (see the module for the decision).
     ///
-    /// Decision: the chunks double in length outwards. A fit that fails towards a fold of the path of the centre then
-    /// fails in the outermost chunk only, which the build shortens at the cost of a few fits of its own
-    /// length: one chunk over the whole stretch beyond the edge fitted the round of r = 55 of a rim that passes under a
-    /// cylinder up to 18.9 before a fold 37.8 beyond the edge, with 11,781 exact cross sections, the feature 75 ms
-    /// slower than with the doubling chunks. Rejected: chunks of a fixed length, which take as many fits for a reach of
-    /// many lengths of the edge as the doubling takes doublings.
-    ///
     /// # Preconditions
     /// w0 ≤ w1, both finite, and so is the end of the chunk that holds each: it lies within twice the reach of the
     /// window beyond [t0, t1] and a quarter of its length.
@@ -253,12 +240,6 @@ pub trait GeometricAlgorithmsBlendSurface {
     /// edge is not defined at u ([`CurveEval::domain`](pm_geometry::CurveEval::domain)): the system of the cross
     /// section holds the point of the edge at u; none beyond an end of the data with another limit, where the cross
     /// sections end.
-    ///
-    /// Why: callers ask at a place found from a length along the edge, which can lie beyond the end of its curve. The
-    /// round of bug report 2026-11-01-233828 measured how far its contact curves run beyond the end of its edge, a
-    /// branch of an intersection curve, at u = −202 beyond the reach of that branch, and its evaluation aborted. And
-    /// the operation measures the reach of the contact curves beyond the edge before it names the window
-    /// ([`Self::extended`]).
     ///
     /// # Errors
     /// [`BlendSurfaceError::NoSection`] if there is none at u, also where the edge is not defined at u or u lies beyond

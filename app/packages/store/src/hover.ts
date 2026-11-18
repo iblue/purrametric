@@ -20,9 +20,6 @@ export type ViewHoverSource = HoverSource & Pick<AppState, 'sketch'>;
  * of a merged object). A feature's own name is its only maker. The sources an object was created from (e.g. the sketch
  * entity a side face was extruded from) are not followed: they are what a feature used, not what made the object.
  *
- * Rejected: the kernel's set of all features occurring in a name, which follows the sources too, so that every face
- * of an extrusion would count as made by its sketch.
- *
  * # Preconditions
  * None; names missing from the table contribute nothing.
  *

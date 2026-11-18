@@ -24,12 +24,6 @@
 //!    the reach of the patch somewhere over it, and nowhere outside the places.
 //!
 //! The places come sorted by their range of t, the order not depending on the order of the list.
-//!
-//! Decision: clipping the curve only, against the oriented box of the patch, and splitting the patch. A Bézier
-//! clipping of the patch by the curve would need two planes through the curve (a fat line of a curve in space), which
-//! do not exist for a curve that is not flat, and the box of the patch is already the frame its corners give: three
-//! slabs for the price of one. Rejected: the slab of the plane of the patch alone, which leaves the curve free along
-//! the patch where the patch is small and the curve passes it.
 
 use std::cmp::Ordering;
 
@@ -243,12 +237,6 @@ enum Piece {
 /// Buffers for the pieces of patches that the search of places cuts ([`Patch::approaches_in`]), reused once no pair
 /// holds them and kept by the caller over many searches: a cut writes only the places in use ([`Patch::cut_into`]), so
 /// that a split copies a few coefficients, not the capacity of a patch, and a buffer is made once per caller.
-///
-/// Decision: buffers counted by the pairs that hold them and kept over the searches, not a shared pointer per piece. A
-/// piece made by a pointer copied the whole patch twice (the cut and the move to the heap), 4.6 KB of which a bicubic
-/// uses 16 places, and buffers made per search copied a patch into each: on the rounds of a library part that mitre
-/// through a wall the copies were a fifth of the start points of the general way. Rejected: a patch whose capacity
-/// follows its degree, which changes every holder of a patch (every approximation) for this one search.
 ///
 /// Invariant: `holders[k]` counts the pairs of the running search that hold the buffer k; a buffer with none is in
 /// `free`. Established by [`Patch::approaches_in`], which frees every buffer when it starts.

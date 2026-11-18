@@ -76,18 +76,6 @@ pub fn coefficient_cone<P: InnerProductSpace>(coefficients: impl Iterator<Item =
 /// coefficient, so its direction turns by at most noise / (cos(half) · shortest) to first order, which grows the half
 /// angle. Empty as well if the half angle so grown reaches π/2.
 ///
-/// Decision: the largest angle among the coefficients whose cosine to the axis lies within twice its rounding of the
-/// least cosine ([`COSINE_ROUNDING`]), not the angle of every coefficient. A cosine is monotone in the angle, so every
-/// other coefficient lies nearer to the axis, and an angle takes an arc tangent, which over the fifty coefficients of
-/// a quarter of a blend surface was a sixth of the time of its cone. Rejected: the arc cosine of the least cosine,
-/// which loses half the digits of a small angle.
-///
-/// Decision: the rounding of the coefficients as a bound of its own. The half angle is grown by the angular resolution
-/// for directions evaluated with rounding, but a sum of products of nearly parallel factors loses digits without limit
-/// as they turn parallel: over a blend surface next to its fold, where S_u turns into S_v, a thousand times that
-/// resolution. Rejected: a larger angular resolution, which would widen every cone for the sake of the few that are
-/// short.
-///
 /// # Parameters
 /// - `coefficients`: the coefficients; a sum of them with non-negative weights is what the cone is to hold.
 /// - `noise`: a bound of the rounding of a coefficient, in the unit of the coefficients.
@@ -241,14 +229,6 @@ pub fn cross_product_cone<const N: usize>(
 ///
 /// A piece without width (t1 within the parameter resolution of t0) carries no derivative in its coefficients: ∞.
 /// A piece of degree 0 is constant: 0.
-///
-/// Decision: the quotient rule about a centre, with the centroid of the projected points as c, so that the bound does
-/// not depend on where the piece lies, and polynomial and rational pieces share one formula and the cost of a pass
-/// over the coefficients. Rejected: the numerator w · H′ − w′ · H of [`Segment::derivative_coefficients`] over w²
-/// (twice the degree, a product per pair of coefficients, and the square of the smallest weight in the denominator);
-/// (|H′| + |C| · |w′|) / w without a centre, which grows with the distance of the piece from the origin although
-/// its speed does not; the bound of the hodograph after Saito, Wang and Sederberg (1995), tighter on strongly
-/// varying weights, but built from the same products of Bernstein polynomials.
 fn speed_bound(degree: usize, t0: f64, t1: f64, centred: f64, weight_change: f64, radius: f64, lightest: f64) -> f64 {
     if degree == 0 {
         return 0.0;
@@ -358,9 +338,6 @@ fn ranges_of<const D: usize>(p: impl Coordinates<D>) -> [Range; D] {
 /// The k-th hodograph of the whole piece first, (n − k + 1) / (t1 − t0) times the differences of the (k − 1)-th, then
 /// its cut by de Casteljau, c ← c + (c′ − c) x, at x rounded outward from the ends of the part (so that the part cut
 /// holds [a, b]); every operation on ranges, rounded outward.
-///
-/// Decision: derive the whole piece, then cut, as [`Segment::derivative_bounds_over`] says; and the cut by the
-/// difference times x, which needs x alone and not 1 − x, which rounds where x < 1/2.
 ///
 /// # Preconditions
 /// t0 < t1, both finite; t0 ≤ a ≤ b ≤ t1; 1 ≤ `points.len()` ≤ [`SEGMENT_CAPACITY`]; no coordinate is NaN.
@@ -489,11 +466,6 @@ pub(crate) fn derivative_coefficient_ranges<const D: usize, const K: usize>(
 /// to the first order; five with the second order and the rounding of x. So a cut of n coefficients in two runs of de
 /// Casteljau, each coefficient through 2 (n − 1) steps, errs by at most 2 (n − 1) · 2 · 5u times the largest magnitude
 /// of a coefficient on the way ([`derivative_coefficient_ranges`]).
-///
-/// Decision: the cuts on midpoints with one radius per coordinate, bounded a priori, not on ranges: a step on ranges is
-/// a difference, a scaled range and a sum with the two-sums of both ends, and the cuts of the hodographs of a fit of a
-/// blend were some 600 steps per bound of its higher derivatives, ten microseconds; on midpoints a step is three
-/// operations, and the radius is found once.
 const CUT_ROUNDINGS: f64 = 10.0;
 
 /// The growth of the largest magnitude of a coefficient on the way through the steps of a cut over that at its start:
@@ -805,12 +777,6 @@ impl<P: VectorSpace> Segment<P> {
     /// coefficients cut to the part and w_min the lightest weight of the part (the weights are positive, w their
     /// convex combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges
     /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored.
-    ///
-    /// Decision: derive the whole piece, then cut the hodographs to the part. The differences of the control points
-    /// of a piece cut to a short part are differences of nearly equal numbers, and the k-th of them loses the digits
-    /// of the k-th power of the ratio of the widths: over a hundredth of a knot interval the bound of the third
-    /// derivative of a cubic came out 1.2·10⁻¹¹ below it. The hodographs of the whole piece are differences of points
-    /// as far apart as the piece is long; cut to the part they are convex combinations, which lose nothing.
     ///
     /// Addition: the bounds of the higher derivatives of a NURBS curve
     /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not, and of the functions of a loft.
@@ -1239,15 +1205,6 @@ impl Patch {
 
     /// The same piece over `part` ⊆ `region`, with de Casteljau first in u, then in v.
     ///
-    /// Decision (the region was set to `part` before the step in v): a row takes its range in v from the region of
-    /// the patch, so the step in v saw a row already over `part` and kept it whole; the box of a NURBS surface over a
-    /// thin band in v was that of the whole knot interval, and an intersection with it subdivided without end.
-    ///
-    /// Decision: each column and row cut in a buffer on the stack ([`cut_coefficients`]), not as a [`Segment`]. A
-    /// segment holds the places of the largest piece of a curve, and the cut of a bicubic patch copied eight of them
-    /// three times each: the copies were 15 % of the time of the rounds of a library part that mitre through a wall,
-    /// whose pairs of rounds take the general way, and the part took 9 % fewer instructions without them.
-    ///
     /// # Cost
     /// Per column and row two steps of de Casteljau, O(degree³) for the patch; one copy of the patch.
     pub fn subdivided(&self, part: Box2) -> Patch {
@@ -1258,11 +1215,6 @@ impl Patch {
 
     /// [`Patch::subdivided`] into `out`, whose places beyond those of this patch are left as they are: only the places
     /// in use are written, so that a search that cuts many patches reuses its buffers without copying their capacity.
-    ///
-    /// Decision: a buffer of the caller, not a patch whose capacity follows its degree. A patch is `Copy` and is held
-    /// by value by every approximation; the copies of its 144 places, not the arithmetic, were most of the search of
-    /// places of a curve near a patch ([`Patch::approaches`]), which cuts a patch per split. Rejected: a capacity per
-    /// degree, which changes every holder of a patch for the one search that copies them.
     ///
     /// # Cost
     /// As [`Patch::subdivided`], without the copy of the patch.
@@ -1460,10 +1412,6 @@ const FACTOR_POINTS: usize = MAX_NURBS_DEGREE + 1;
 
 /// A grid of Bernstein coefficients in two directions, the product of two factors: of a rational normal, or of the
 /// normal of a quarter of a blend surface; N places, of which (degree_u + 1)(degree_v + 1) are used.
-///
-/// Decision: the capacity as a parameter, not the largest product of two factors of a NURBS patch for every grid. That
-/// one has 529 places, 12 KB set to zero per grid, where a quarter of a blend surface uses 50: a tenth of the time of
-/// its normal cone.
 struct Grid<const N: usize> {
     degree_u: usize,
     degree_v: usize,

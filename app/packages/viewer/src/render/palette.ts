@@ -97,8 +97,7 @@ export const EDGE_MIN_WIDTH_SCALE = 0.5;
 /**
  * The factor on the widths of the model's edges for its size on screen: 1 from `EDGE_FULL_WIDTH_SHARE` of the view's
  * height on, then in proportion to the size down to `EDGE_MIN_WIDTH_SCALE`, so that the lines of a model zoomed far
- * out do not fill it. Emphasized widths scale alike and stay wider than plain ones. Rejected: widths in world units,
- * which vanish for a small model and swell when zooming in; the full width is kept above the share for that reason.
+ * out do not fill it. Emphasized widths scale alike and stay wider than plain ones.
  *
  * # Preconditions
  * `viewHeight` > 0; `modelSize` ≥ 0, both in the same unit (the box's diagonal and the world height of the view).

@@ -35,13 +35,6 @@ use crate::surface::Surface;
 /// are asked for, so that the many intersections and projections on a long curve (a contact curve of a round) build
 /// them once.
 ///
-/// Decision: the boxes kept at the curve, as the boxes of the pieces of an intersection curve are kept at its branch,
-/// not by the caller: the curve knows what it is, and every caller (the intersection of two curves, each projection
-/// onto the curve) gains. Rejected: the caller building the boxes of the spans once and handing them on through its
-/// algorithms, which would change the interfaces of the face algorithms for the one caller that does so and leave the
-/// projections of every other caller to build them again; the boxes of a range kept as a whole, which the next caller
-/// asks for with another range.
-///
 /// The box of a span the range cuts at an end is the union of the kept boxes of the [`CUT_BOX_PIECES`] equal pieces of
 /// its part that the cut piece meets ([`SurfaceCurve::cut_box`]); the box of a range is the union of the kept boxes of
 /// its whole parts and the exact boxes of the cut pieces at its ends ([`CurveEval::bounding_box`]).
@@ -97,14 +90,6 @@ enum CutEnds {
 /// ([`SurfaceCurve::cut_box`]): the box of a cut part reaches at most an eighth of the part beyond the cut piece at
 /// either end. As fine as the start values of the general ways divide a span (eight per span), which see the curve at
 /// that resolution anyway; the pieces are built once per part a range cuts, a box of the surface each.
-///
-/// Decision: the boxes of fixed pieces of the part, kept, not the box of the surface over the cut piece. That box was a
-/// pass over the patches of a blend surface twice per range asked, for the boxes of its ends; on the contact curves of
-/// a round it was a third of the time of the boxes of the spans. Rejected: the box of the whole part, which on a long
-/// part (a quarter of a circle in the parameter plane of a cylinder) holds what a short piece never comes near, and
-/// made the intersections of crossing cylinders solve up to three times as often; the box of the cut piece kept per
-/// range, which grows without bound with the ranges asked; a box from points of the curve and a bound of its speed,
-/// whose bound on a surface is a pass over its patches as well.
 pub const CUT_BOX_PIECES: usize = 8;
 
 /// How much longer than the cut piece the pieces of a part that it meets may be before the box of the cut piece is
@@ -606,21 +591,6 @@ impl CurveEval for SurfaceCurve {
     /// bounds over the box. A curve on a plane, a cylinder, a cone or a sphere has these bounds too; that the searches
     /// take it by no Taylor pieces is the property of the curve ([`crate::Curve::has_taylor_pieces`]), which those who
     /// build pieces from the bounds ask.
-    ///
-    /// Decision: the bounds of the surface over the box of the curve in the parameter plane, the region the chain rule
-    /// needs, not over its spans: the box of a span of the curve is all the bounds can know of where it runs. Rejected:
-    /// the bounds of the curve in space from its own Taylor pieces, which would need the bounds asked for here.
-    ///
-    /// Decision: a box without width in one direction (a line along u or v) widened in it to the width it has in the
-    /// other, to one side only, into the domain and not across a joint ([`Surface::region_about_line`]): the bounds of
-    /// the higher derivatives of a surface are asked over a region with a width in both directions (a blend surface
-    /// takes the hodographs of its fit over the range of u, which divide by its width), and the bounds over the wider
-    /// region hold over the line. The partial derivatives across the line enter the chain rule times a derivative of 0
-    /// and fall away; those along it are bounded over a region about as wide as the piece is long, which shrinks with
-    /// the piece. Rejected: a width of the parameter resolution, whose hodographs would carry the rounding of the
-    /// coefficients divided by it; the widening to both sides, which for a line on a joint (the parameter lines of C4
-    /// on the rims of a guided loft) reached across it, made the bounds of the fourth derivatives ∞ and the Taylor
-    /// pieces of the line quadratic, whose deviation falls only with the third power of their length.
     fn derivative_bounds_to_fourth(&self, t0: f64, t1: f64) -> Option<[UpperBound; 4]> {
         let inner = self.pcurve.derivative_bounds_to_fourth(t0, t1)?;
         let region = match self.bounds_region(t0, t1) {
@@ -653,13 +623,6 @@ impl CurveEval for SurfaceCurve {
     /// the request is where the curve in the parameter plane leaves the domain of the surface, found by bisection to
     /// the parameter resolution, and its reason is the limit of the surface at the side it leaves across. A request
     /// wholly beyond that interval has an empty range, with that limit at both ends.
-    ///
-    /// Decision: the surface is asked only over the box of the curve in the parameter plane over the request, never
-    /// over an unbounded region. The domain of a blend surface over a region is the fit of its chunks up to there; an
-    /// unbounded region fitted them up to the end of the model space. Rejected: the domain of the curve in the
-    /// parameter plane alone, as before: a contact curve of a blend, a NURBS defined everywhere, claimed to be defined
-    /// beyond the chunks of its surface, and the probes of the contact at a meeting of two contact curves projected
-    /// onto it there, where the surface has no patches and its box is empty.
     ///
     /// # Preconditions
     /// The request is finite where the curve in the parameter plane is unbounded; the curve in the parameter plane lies
@@ -755,15 +718,6 @@ impl CurveEval for SurfaceCurve {
     /// the surface over the cut piece; over a range that is not finite or has no width the box of the surface over the
     /// box of the curve in the parameter plane. Conservative.
     ///
-    /// Decision: from the kept boxes of the parts, not the box of the surface over the whole range. That box was a pass
-    /// over the patches of a blend surface over the whole range per call, and the boxes of the contact curves of a
-    /// round, asked over their whole range by the crossings with the boundary of a face and by the sewing, were a fifth
-    /// of the time of a round over the tangent chains of a hollow torus. The union is no larger, each box holding the
-    /// surface over a part of the region only; what remains per call are the boxes of the surface over the two cut
-    /// pieces at the ends. Rejected: the ends as [`CurveEval::span_boxes`] takes them, from the kept boxes of the pieces
-    /// of the cut parts, which reach beyond the range by up to a piece at each end: a box of a range is compared as a
-    /// whole with others (a curve with the edges of a face), and that round failed 18 more solves of 2184.
-    ///
     /// # Cost
     /// The pieces ([`SurfaceCurve::pieces`]), a lookup and a union per span and the boxes of the surface over the
     /// cut pieces at the ends.
@@ -785,10 +739,6 @@ impl CurveEval for SurfaceCurve {
     /// The spans of the curve in the parameter plane, each divided into as many equal parts as its box there meets
     /// spans of the surface (the larger number of u and v), so that a curve that crosses many spans of a surface does
     /// not lie in one span: the natural spans (see [`SurfaceCurve`]), cut by the range at its ends.
-    ///
-    /// Decision: a span cut by the range is divided as the whole span is, not as its cut piece. A division of the
-    /// piece depended on the range, so that the spans of two ranges differed inside both and no box of a span could
-    /// be kept for the next range; and it disagreed with [`CurveEval::span_at`], which divided the whole span already.
     fn spans(&self, t0: f64, t1: f64) -> Vec<f64> {
         let pieces = self.pieces(t0, t1);
         let mut spans = Vec::with_capacity(pieces.len() + 1);
@@ -810,11 +760,6 @@ impl CurveEval for SurfaceCurve {
     /// The spans with the boxes of the parts of the natural spans, kept (see [`SurfaceCurve`]); the box of a span cut
     /// by the range the union of the kept boxes of the pieces of its part that it meets ([`SurfaceCurve::cut_box`]); on
     /// a span without bounds the box of the span itself.
-    ///
-    /// Decision: the ends narrowed, not the box of the whole part alone, as [`CurveEval::span_boxes`] would allow. A
-    /// range that cuts a small piece from a long span (a quarter of a circle in the parameter plane, a short edge on it)
-    /// took the box of the whole quarter, which came near curves the piece never comes near: the intersections in the
-    /// booleans of crossing cylinders scanned spans they had left out and solved more.
     ///
     /// # Cost
     /// The pieces ([`SurfaceCurve::pieces`]) and a lookup per span, two more for the cut parts at the ends; on the

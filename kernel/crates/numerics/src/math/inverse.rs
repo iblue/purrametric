@@ -6,11 +6,6 @@
 //! larger, from the quotient rounded once. The arcsine of x in [−1/2, 1/2] is x + x z G(z), z = x², with G a rational
 //! function fitted at compile time ([`rational`]); beyond, arcsin x = π/2 − 2 arcsin √((1 − |x|)/2) from the same G.
 //! The arccosine is π/2 minus the arcsine, or twice the arcsine of that root (from π for a negative x).
-//!
-//! Decision: expansions at nodes for the arctangent, against the reduction to an eighth by (t − c)/(1 + t c): no
-//! division up to 1, one division for the angle of a point. A rational function for the arcsine, against expansions at
-//! nodes, which needed a lookup and double-doubles, and against a polynomial, which needs 13 terms near the
-//! singularity of the arcsine at 1: ten coefficients and a division, faster than a library's own rational function.
 
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -193,10 +188,6 @@ const ASIN_TAYLOR: [(f64, f64); ASIN_SERIES_TERMS] = {
 
 /// The numerator and the denominator of the rational function that approximates G over [0, [`ASIN_SERIES_RADIUS`]]
 /// ([`rational`]): degrees 5 and 4, within [`POLYNOMIAL_ACCURACY`] of arcsin(√z)/√z once multiplied by z.
-///
-/// Decision: a rational function, against the polynomial of 13 terms that economization needs for this function, whose
-/// singularity at z = 1 lies close to the interval: ten coefficients and a division do with fewer operations what the
-/// polynomial did, which made the arcsine above 1/2 and the arccosine slower than a library with such a function.
 const ASIN_RATIONAL: ([f64; 6], [f64; 5]) = {
     let (p, q, worst) = rational::<ASIN_SERIES_TERMS, 6, 5>(&ASIN_TAYLOR, ASIN_SERIES_RADIUS);
     assert!(
@@ -289,13 +280,6 @@ fn asin_near_zero(x: f64) -> f64 {
 
 /// arcsin a for a in (1/2, 1] as π/2 − 2 (y + w): v = (1 − a)/2 exact (Sterbenz, and a halving), y = √v rounded and w
 /// = y v G(v), its root's arcsine less the root.
-///
-/// Decision: one rational function over [0, 1/4] for both ranges of the arcsine, against Taylor expansions at nodes:
-/// no lookup of an expansion, no double-double where the argument is at most 1/2, and twice as fast. The root rounded
-/// once, its error at most half a unit of y, a quarter of a unit of the result π/2 − 2y ≥ π/6; measured, no result
-/// more than one unit off the platform, against the rounding of the root carried as (v − r²)/(y + r), a division that
-/// made the arcsine above 1/2 a third slower. Rejected: a polynomial per half of [0, 1/4], two terms fewer, whose
-/// coefficients loaded by an index cost more than the terms.
 #[inline(always)]
 fn asin_by_root(a: f64) -> (f64, f64) {
     let v = (1.0 - a) * 0.5;

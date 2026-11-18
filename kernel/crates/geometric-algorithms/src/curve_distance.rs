@@ -157,12 +157,6 @@ impl<'c> Onto<'c> {
     /// The boxes of the spans of the curve over its range: those prepared for the general projection, or, for a curve
     /// with a closed form, which prepares none, computed now.
     ///
-    /// Decision: borrowed where prepared, owned where computed here ([`Cow`]). The intersection of two curves needs
-    /// the boxes of both, and the general projection onto a curve without a closed form has them already; a curve with
-    /// a closed form has a few spans, whose boxes cost little. Rejected: preparing them for every curve, which would
-    /// cost each projection onto a line or a circle a box it never uses; computing them in the intersection again,
-    /// which would compute the boxes of a long curve twice.
-    ///
     /// # Preconditions
     /// The range is finite.
     ///
@@ -324,19 +318,6 @@ impl Onto<'_> {
     /// end); the ends and the start values themselves are candidates too. A start from which Newton does not converge
     /// contributes only itself. The smallest distance wins, on equal distances the smallest parameter.
     ///
-    /// Decision: no Newton from an end where the distance grows into the span. Its minimum over the span lies at that
-    /// end, and the root of f, if any, beyond it in the span next to it: Newton steps across the bound, is held there
-    /// and shrinks its step until it gives up, a failure that contributed only the end, which is a candidate anyway.
-    /// On the contact curves of a round these were all but six of eighteen thousand failed projections, each some
-    /// thirty evaluations. The slope comes with the distance from the same evaluation of the end. Rejected: leaving
-    /// it to Newton to fail faster, which still costs the evaluations of its first step and its shrinks.
-    ///
-    /// Deviation: the documentation starts Newton from every start value. Newton from a start value on the falling or
-    /// rising flank of a basin converges to the minimum of that basin, which the start value at the bottom of the
-    /// sampled distance reaches as well; a basin between two start values that shows no local minimum among them
-    /// escapes both. The evaluations at the start values cost a fraction of a Newton solve, usually one per span
-    /// remains instead of [`DISTANCE_SAMPLES`].
-    ///
     /// The spans are visited by the distance of their boxes from the point, nearest first, and a span whose box lies
     /// farther than the best candidate so far is left out: every candidate of a span lies in its box, because Newton
     /// stays in its span, so leaving it out changes nothing. A projection onto a long curve then costs Newton on the
@@ -422,13 +403,6 @@ impl Onto<'_> {
     /// alone. Assumption, that of the general projection: span k holds no second basin of the distance below δ besides
     /// that of the foot; where it did, the general projection would find it only if one of its start values fell into
     /// it.
-    ///
-    /// Decision: the other spans within δ are visited, not refused. A local foot gives a distance d_local ≥ d, and a
-    /// caller that decides by the distance from the whole curve (whether two curves touch, see the probe of the contact
-    /// in the intersection of two curves) would decide by d_local where another arm comes nearer. Refusing the foot
-    /// wherever the box of another span comes within δ fails on most of a walk away from the curve, where the boxes of
-    /// the spans beside the foot reach nearer than the foot itself; allowing the spans beside span k without a visit is
-    /// no proof where the spans are long (the quarters of an ellipse, where a second basin lies in the span beside).
     ///
     /// # Preconditions
     /// `near` is finite.
@@ -705,10 +679,6 @@ impl Separation {
     /// foot times the lever of the gap, so that an extremum of the gap lies here within the target; otherwise the sign
     /// of D′, which is that of d′. D′ = d · d′ itself is no measure for a tolerance: it vanishes with d, where the
     /// curves cross at an angle.
-    ///
-    /// Decision: the slope over the gap, not the place of the extremum against the parameter resolution (|D′ / D″|),
-    /// which never decides where the curves run along each other and D″ vanishes with D′; rejected too: |D′| against
-    /// the target times the speed (the accuracy of the foot), which makes a value just beside a shallow crossing flat.
     ///
     /// # Preconditions
     /// `lever` ≥ 0.

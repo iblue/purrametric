@@ -116,10 +116,6 @@ pub fn periods_up_to(value: f64, hi: f64, period: f64) -> f64 {
 /// if the two meet, otherwise none. The ranges are closed and taken exactly, so a touch counts as a meeting: they are
 /// typically bounds of enclosing boxes, and a candidate too many costs a test where one too few loses a hit.
 ///
-/// Decision: two [`Range`]s, not pairs of numbers, which would also take the ends of an empty box. A range is never
-/// empty, so whoever holds a box that may be empty answers for it. Rejected: reading the ends +∞ and −∞ of such a box
-/// through the saturation of a cast to an integer, a meaning that no type states.
-///
 /// # Preconditions
 /// `period`, if given, is positive, and then both ranges are finite.
 ///
@@ -214,13 +210,6 @@ pub fn clamp_periodic(value: f64, lo: f64, hi: f64, period: Option<f64>) -> f64 
 /// True if the range [lo, hi] of a periodic parameter covers a whole period, so that it bounds nothing in that
 /// direction: an end is unbounded, or `hi` reaches `lo + period` within the parameter resolution
 /// ([`pm_numerics::same_parameter`]).
-///
-/// Decision: within the parameter resolution, not by hi − lo ≥ period. A range of one period is built as
-/// [lo, lo + P], and its width rounds below P where lo is not a multiple of it: from lo = 5.542037194078969 the width
-/// of [lo, lo + 2π] is one unit of rounding below 2π. Taken for a bounded range, the face of a whole sphere was cut
-/// at lo, and a loop around its axis that was traced from a seed on lo ended there one way and came back to the seed
-/// the other way. Rejected: lo + P ≤ hi exactly, which holds for a range built from lo but not for one built from hi,
-/// [hi − P, hi].
 ///
 /// # Preconditions
 /// `period` > 0; `lo` and `hi` are not NaN.

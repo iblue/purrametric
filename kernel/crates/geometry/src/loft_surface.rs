@@ -616,11 +616,6 @@ impl SectionMap {
     /// that folds the image of its reach on the extension, with the bits at which [`SectionMap::inverse`] ends the
     /// regular part; ±∞ in the direction of the map at an end that never folds.
     ///
-    /// Decision: not [`SectionMap::image`] over the regular range. That evaluates u = 1 + reach, whose s = u − 1
-    /// rounds off the reach, and its image lay a few ulps beyond the end the inverse knows: the span of a section
-    /// held to it and mapped back aborted (a loft between a fillet arc and a line, 26 mm long, under a cubic map that
-    /// folds 3 mm beyond its end).
-    ///
     /// # Cost
     /// O(1), a square root per end at most.
     ///
@@ -1137,20 +1132,9 @@ impl LoftSection {
     /// of the section that ends at u; and φ(u) of a u beside a boundary may round onto it), the neighbouring span of
     /// the curve on the side of u is taken ([`LoftSection::curve_span_ending_at`] before a boundary).
     ///
-    /// Decision: the side of a boundary in u, not in t. The surface intersects the spans of all sections
-    /// ([`SurfaceEval::span_widths`]), and on a boundary where one section ran against its curve and another with it,
-    /// the span that ended at u met the one that began there in no width: a plane through the middle line of a tube
-    /// lofted between two ellipses, one read backwards, met it along a rail on such a boundary, and tracing that rail
-    /// stopped half way with a step width of zero.
-    ///
     /// At and beyond an end of the regular range of the map ([`SectionMap::regular_range`]), where it folds and the
     /// domain of the section ends ([`DomainLimit::Folds`]), the span begins at that end (before the start it ends
-    /// there), cut by the pieces of the map. Decision: answered in u alone. The map is evaluated only in its regular
-    /// range, and beyond it gives the curve no parameter whose span means anything; but a span is asked there, since
-    /// a search may start beyond the end of a domain ([`crate::Surface::search_window`] about the predictor of a
-    /// march, which [`crate::Surface::domain_around`] bounds by the whole domain). The span of the curve at φ(u) mapped
-    /// back did not hold u there: on the line of a loft whose map folds at u = 1.85 it was [2, 1.85] at u = 9.97, and
-    /// the window of a search about it had its ends past each other.
+    /// there), cut by the pieces of the map.
     ///
     /// # Returns
     /// The span [lo, hi) with lo ≤ u < hi.
@@ -1309,12 +1293,6 @@ impl LoftSection {
 /// L₀ = (v₁ − v) / (v₁ − v₀) and L₁ = (v − v₀) / (v₁ − v₀); for more the cubic interpolation with simple knots at the
 /// nodes and natural ends (Lⱼ″ = 0 at v₀ and vₙ), C2 everywhere, whose sum is 1 and whose derivatives sum to 0. Beyond
 /// the ends each continues by the rule of the extension, without bend at a natural end: the line of its tangent.
-///
-/// Decision: natural ends, as interpolating references build lofts through three and more sections; the clamped
-/// ends of a curve through its points need tangents a loft without end conditions does not have.
-///
-/// Decision: the weights as values, not each behind an `Arc`: they share their knots already, and the whole surface is
-/// shared behind the `Arc` of [`Surface::Loft`].
 ///
 /// Invariant: at least two nodes, ascending apart by more than the parameter resolution; one weight per node, over the
 /// knots of the nodes as described. Established by [`LoftBlend::new`].
@@ -2095,10 +2073,6 @@ impl SurfaceEval for LoftSurface {
     /// section 0: S = c + Σⱼ Lⱼ · (Pⱼ − c), because the weights sum to 1. The image of a range under a monotone map is
     /// the range of the images of its ends, and the range of a weight the hull of its Bernstein coefficients.
     /// Conservative up to the rounding of the sum of the weights, and every factor shrinks with the region.
-    ///
-    /// Decision: about a reference, not Σⱼ range(Lⱼ) · box(Pⱼ) as such: a weight ranges over [0, 1] across a face, and
-    /// the bare sum of the boxes of two sections far from the origin over [0, 1] reached from the origin to twice
-    /// their distance.
     fn bounding_box(&self, region: Box2) -> Box3 {
         let (u0, u1, v0, v1) = (region.min.x, region.max.x, region.min.y, region.max.y);
         let reference = middle_of(&ranges_of(&self.sections[0].bounding_box(u0, u1)));
@@ -2214,11 +2188,6 @@ impl SurfaceEval for LoftSurface {
 
     /// Bounds of |S_u| and |S_v|: the longest vectors of their ranges, summed about references as for the normal cone;
     /// ∞ over a region on which a range is unbounded.
-    ///
-    /// Decision: from the boxes of the derivatives, not from the bounds of the speeds of the curves times those of the
-    /// weights and the maps: the sum of bounds adds the speeds of the sections where they cancel (S_v = Σⱼ Lⱼ′ · Pⱼ
-    /// with Σⱼ Lⱼ′ = 0), and the boxes are built for the cone anyway. Over a whole face the bound of |S_v| is a few
-    /// times the largest speed, the more the more sections; over a small region it approaches it.
     fn derivative_bounds(&self, region: Box2) -> Option<Vec2> {
         let (su, sv) = self.derivative_ranges(region);
         Some(Vec2::new(
@@ -2256,9 +2225,6 @@ impl SurfaceEval for LoftSurface {
     /// j with its knots mapped to u where its map is affine and increasing and it is a NURBS curve, exact. Otherwise,
     /// and where the curve of a v line cannot be proven regular, the curve of the line on this surface. Each with the
     /// parameter of the surface.
-    ///
-    /// Deviation: never empty. A u line that is no curve of a simpler type is the curve of the line on the surface, not
-    /// nothing: an empty line means a pole, which a loft through curves does not have.
     fn parameter_line(&self, axis: ParameterAxis, at: f64) -> Option<Curve> {
         match axis {
             ParameterAxis::V => {

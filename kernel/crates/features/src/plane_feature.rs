@@ -19,9 +19,6 @@ use crate::state::{PlaneEntry, RangedCurve};
 
 /// How a construction plane is made. Each construction brings its own references and parameters; the same object (a
 /// plane with a name) results from all of them.
-///
-/// Rejected: the offset as fields of the feature with the others beside it, and a feature per construction, which would
-/// make the same object several kinds of features.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneDefinition {
     /// Parallel to a plane, moved along its normal.

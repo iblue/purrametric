@@ -94,23 +94,6 @@ impl CurveContinuation {
     /// curves in each parameter plane on each other at the joint and the same 2-jet in space. The one place that
     /// decides it: [`CurveContinuation::joined`] takes it as its precondition, and whoever merges two edges asks it.
     ///
-    /// Decision: the same 2-jet within the linear resolution in the place it makes over the joint: the positions within
-    /// it, and the first and second derivative so close that their difference moves a point over the shorter of the
-    /// two knot intervals at the joint, h, by at most it (|Δd₁| · h and |Δd₂| · h² / 2). Two traces of one branch from
-    /// one seed share the node there and agree to the rounding of their conversion (about 10⁻¹⁵ mm); two traces from
-    /// different seeds meet on no common parameter line and are not the same curve, as two intersection curves of
-    /// different seeds were not before. Rejected: comparing the derivatives against the angular resolution alone, which
-    /// has no length and would not scale with the joint.
-    ///
-    /// Decision: the curves in a parameter plane lie on each other at the joint within the parameter resolution there,
-    /// per coordinate. A curve shifted by a period of its surface meets the other on the same parameter line and in
-    /// the same point in space, but it is another curve in the plane: joined, the curve would jump by the period
-    /// across the first knot interval of `next`. Such a pair is not the same continuation, and this method moves
-    /// neither curve. A caller that knows where the curves of an object lie on the surfaces lays `next` there by whole
-    /// periods before it asks ([`CurveContinuation::laid_after`]; so do the merge of an edge with its extension across
-    /// the end of its data, where the sewing has moved the curves of the lanes of the edge, and the merge of two traces
-    /// of one branch).
-    ///
     /// # Preconditions
     /// `end` < 2.
     ///
@@ -472,11 +455,6 @@ impl Curve {
     /// ([`Curve::has_taylor_pieces`]), and where the type has no bounds of its higher derivatives (a curve on a surface
     /// whose curve in the parameter plane or whose surface has none over the range).
     ///
-    /// Decision: the Taylor piece for every type with bounds, also for a NURBS curve, not the exact piece of a knot
-    /// interval: one construction, whose bound falls with the fourth power of the range. Rejected: the exact rational
-    /// pieces of a circle and of a NURBS curve, a second construction per type for a bound that the search widens by
-    /// anyway.
-    ///
     /// # Cost
     /// One evaluation of the derivatives up to the third order and the bounds of the higher derivatives; no
     /// allocation.
@@ -505,14 +483,6 @@ impl Curve {
     /// needs the bounds, this the way the searches take. A curve on a torus or on a blend takes Taylor pieces with
     /// bounds borrowed from its surface; a curve with its own bounds takes them always. The band of a curve against a
     /// surface asks both.
-    ///
-    /// Decision: the way of a search as a property, of the curve and of the surface, asked by each search that builds
-    /// pieces or patches ([`Curve::approximate`] for the pieces of a curve, [`crate::Surface::approximate`] for the
-    /// patches of a surface), apart from the bounds and the enclosures, which every curve and surface gives where it
-    /// can. Before the four surfaces had bounds, their absence decided it; giving them bounds would have switched the
-    /// curves on them, and the surfaces built on such curves, silently to Taylor pieces and patches and changed the
-    /// searches, a change to be decided and measured of its own. Rejected: the absence of the bounds as the gate,
-    /// which withheld them from the proofs that need them.
     ///
     /// # Preconditions
     /// t0 ≤ t1, both finite.
@@ -725,9 +695,6 @@ impl Curve {
     /// ([`crate::SurfaceEval::derivative_enclosures`]). Empty where a bound up to the fourth order is missing or not
     /// finite over the range, where a third derivative may jump (a knot of a cubic), and for the curves of the types
     /// without bounds.
-    ///
-    /// Decision: the centred form, which falls with the width of the range to the values at a point, against the
-    /// bounds of the lengths, which do not; exact on a line, whose bounds above the first order are 0.
     ///
     /// # Parameters
     /// - `t0`: the start of the range.

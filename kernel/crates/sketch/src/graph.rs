@@ -303,9 +303,6 @@ pub(crate) fn joined_points(positions: &[Vec3]) -> JoinedPoints {
 /// point of tangency. The points of the arcs become a node the line does not pass, and the order at the nodes no
 /// longer describes a plane graph: tracing gives a cycle that runs along both sides of every edge.
 ///
-/// Rejected: intersecting with a larger tolerance (it moves the problem to the next larger chain); merging the nodes
-/// of a curve with nodes near it (a node is where curves meet, and moving it moves the curves).
-///
 /// # Cost
 /// A query of a tree over the boxes of the curves per node and a projection (closed form for lines and circles) per
 /// curve whose box contains the node, which outside such chains are the curves through it.

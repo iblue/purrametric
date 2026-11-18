@@ -256,9 +256,7 @@ impl State {
     /// reference to take from it.
     ///
     /// Of a sketch, the entities the model view draws: those that are no construction geometry and no point entity, of
-    /// the sketches that are not hidden. Decision: the curves the user sees, so that a middle or a crossing is offered
-    /// exactly where a curve is drawn. Rejected: the construction geometry as well, whose middles would be targets on
-    /// nothing visible, and the sketches only, without the edges, which a sketch on a face needs as much.
+    /// the sketches that are not hidden.
     ///
     /// # Parameters
     /// - `frame`: the frame of the sketch.

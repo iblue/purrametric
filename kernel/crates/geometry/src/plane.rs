@@ -29,11 +29,6 @@ use crate::surface::Surface;
 /// Invariant: those of [`Frame`], and the frame is right-handed: its z axis is the normal S_u × S_v = x × y.
 /// Established by [`Plane::new`].
 ///
-/// Decision: a plane has no mirrored frame. Its points and its parameters follow from the origin, x and y alone, so
-/// the z axis of a mirrored frame would be the normal turned around, a second form of the same plane that everyone
-/// reading the z axis as the normal gets wrong. The image of a plane under a reflection keeps its parameters and
-/// turns its normal, as the image of every surface does ([`SurfaceEval::transformed`]).
-///
 /// # Cost
 /// 104 bytes, `Copy`.
 #[derive(Clone, Copy, Debug, PartialEq)]

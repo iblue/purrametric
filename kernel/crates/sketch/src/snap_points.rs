@@ -4,11 +4,6 @@
 //!
 //! Each kind of point says what it is by the curves it lies on, and the application makes the relations of a snap from
 //! that. The points are decisions about what is offered, not about the model: the solver then satisfies the relations.
-//!
-//! Decision: curves placed by value ([`SnapCurve`]) instead of entities of a sketch, so that the edges of the model,
-//! projected into the plane, are offered like the curves of the sketch before the sketch takes them in. Rejected:
-//! adding every edge to the sketch as reference geometry to ask it, which would solve and analyse a sketch that grows
-//! by the size of the model.
 
 use pm_geometry::{Circle, Curve, Line, representative_up_to};
 use pm_naming::Name;
@@ -39,10 +34,6 @@ pub struct SnapCurve {
 
 /// Where a curve outside the plane of a sketch has its middle and its centre, in the coordinates of the sketch: off the
 /// plane z = 0 by the height of the curve above it.
-///
-/// Decision: a pointer finds the middle and the centre of such a curve where the curve is drawn, and the point it
-/// snaps to is their image in the plane. Rejected: finding them at the image, which a view at an angle to the plane
-/// shows apart from the curve by its height, so that the pointer on the drawn middle finds nothing.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SourcePoints {
     /// The point in the middle of the range of the curve.

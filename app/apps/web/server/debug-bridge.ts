@@ -18,9 +18,6 @@
 // call the kernel to show a value, e.g. the text of a name. Such a call, as every function an evaluation calls, ends
 // on a signal or after a time instead of leaving the program stopped inside it, so that a value read from memory not
 // yet written cannot break the session.
-//
-// Rejected: a WebSocket server of its own next to Vite's, which needs a port and a dependency; a debug adapter in the
-// browser, which cannot start gdb.
 import { type ChildProcess, spawn } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';

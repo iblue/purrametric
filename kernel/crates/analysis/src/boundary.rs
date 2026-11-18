@@ -15,11 +15,6 @@
 //! the order of their IDs, and the faces of a round are built in parallel slots joined in that order. An update
 //! ([`Boundaries::updated`]) lets every face whose chord was lowered ask anew from its own chord, so that it arrives
 //! where a decision from scratch would.
-//!
-//! Decision: the samples belong to the edge and are decided before any face is meshed. Rejected: samples per face, as
-//! the face alone needs them (the meshes did not meet where one face sampled finer or put a point on its seam, with
-//! cracks and T-junctions at the edge); a fixed set of points on every edge for all chords (a seam is a line in the
-//! parameter plane of one face, its neighbour on another surface has none there).
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};

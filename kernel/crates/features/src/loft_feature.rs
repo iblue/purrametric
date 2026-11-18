@@ -27,12 +27,6 @@ const MIN_SECTIONS: usize = 2;
 /// A point on the profile of a section of a loft: on the entity `entity` of the sketch of the section, at the fraction
 /// `at` of the parameter range of its curve ([`EntityCurve::parameter_at`]): 0 at its start, 1 at its end, on a circle
 /// once around from where its curve begins (beyond 1 the same points once more).
-///
-/// Decision: an entity and a fraction of its range, no point in space and no corner. The entity keeps its name when the
-/// sketch changes, so the point follows it as it moves or grows; the fraction maps to the parameter of the edge of the
-/// sheet exactly, since the edges of a sheet carry the curves of their entities with their parameters. Rejected: a point
-/// in space, which a changed sketch leaves behind; a corner, which leaves out the points inside an entity that a
-/// connector slides to.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProfilePoint {
     /// The entity, resolved with [`Need::One`].
@@ -93,28 +87,6 @@ pub struct LoftConnectors {
 }
 
 /// Regions of planar sketches lofted through their sections, one section per sketch.
-///
-/// Decision: the start is a parameter of its own and no connection of points between the sections. It only says
-/// where the matching of the sections begins; everything else follows from the geometry. A ring against a loop with
-/// corners takes its shape from it (a circle against a rectangle that is no square), and that choice is no geometric
-/// rule another system could be matched by, so it has to be given. Rejected: the start of the first entity drawn in
-/// the sketch, which would make the shape depend on the order in which the user drew; the lexicographically smallest
-/// corner stays the default without a start.
-///
-/// Decision: connections ([`LoftConnection`]) beside the start, as a user moves the connectors of a loft to take a
-/// twist out of it or to put one in, e.g. through three circles that bend, whose matching from their nearest points
-/// twists the loft at the middle one. The rules of the matching stay the default, so that a loft without connections
-/// is matched as before and as another system matches it; the start keeps its meaning without connections and has no
-/// effect with them. Rejected: changing the rules for twisted cases, which no rule decides alike for every user.
-///
-/// Decision: a guide is a chain of the chosen curves, entities of a sketch or edges: the guides chosen that share a point
-/// of their sketch or a vertex follow each other in one chain ([`pm_sketch::Sketch::paths`], [`World::edge_chains`]),
-/// whose pieces join tangentially and which meets the outer loop of every section once ([`SheetGuide`]). The side of
-/// the loft runs along it, and it connects the points where it meets the sections as a connection does. Rejected: one
-/// guide per reference, which a guide drawn as a line, an arc and a line tangent to each other cannot be, since each
-/// piece alone misses a section; a list of chains in the feature, which would ask the user to group what the points of
-/// the sketch already join; joining entities of different sketches, or entities and edges, where they coincide in
-/// space, a decision by a tolerance about what the construction does not say.
 ///
 /// Invariant: at least one region reference. Established by [`LoftFeature::new`]. That they lie in two sketches at
 /// least is checked when the feature regenerates ([`ParameterError::TooFewSections`]), so that a feature the user is
@@ -274,10 +246,6 @@ impl LoftFeature {
     /// 9. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
     ///    two circles; the sheets removed.
     /// 10. **Result** by the operation ([`ToolOperation::apply`]). The tool stands for the regions of all sections.
-    ///
-    /// Deviation: a matched piece of a failure ([`LoftError::Folds`], [`LoftError::NotConverged`]) is named by its
-    /// number alone, not by the names of its entities. The loft numbers its pieces by its own matching, which it does
-    /// not hand out; reading them back from the split sheets would match the sections a second time.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, the start, an entity of a connection, a guide or a body of the scope;

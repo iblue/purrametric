@@ -130,18 +130,6 @@ impl MirrorFeature {
     /// ([`Name::is_implicit`]) and gets it from the names of the images of those faces at the end of the feature,
     /// like the edges of every new body.
     ///
-    /// Decision: with `merge` a body apart from its image fails the feature instead of leaving two bodies. How many
-    /// bodies a feature leaves is what the user chose, and it must not follow from a dimension that moves the body
-    /// off the plane: the features after it refer to those bodies. Rejected: uniting where the bodies meet and
-    /// leaving the others, as the union of a boolean feature does among several bodies; here each body has exactly
-    /// one partner.
-    ///
-    /// Decision: each body is united with its own image only. Two chosen bodies whose images reach into each other
-    /// stay two bodies, as bodies of a part may overlap; nothing is united by itself.
-    ///
-    /// Decision: an image carries no cosmetic thread. A thread belongs to the feature that made it and is found by
-    /// the names of that feature's faces ([`crate::ThreadEntry`]), which the faces of an image do not have.
-    ///
     /// # Errors
     /// [`FeatureError::Reference`] for the plane or a body; [`ParameterError::NotPlanarFace`] for a face on a curved
     /// surface; [`ParameterError::TooFewBodies`] without a body; with `merge`, [`ParameterError::NotSolid`] for a

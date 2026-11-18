@@ -29,11 +29,6 @@ use crate::wave::Wave;
 /// the centre of the tube) and the minor radius r (`minor`, of the tube). For R > r both directions are periodic; for
 /// |R| ≤ r only u is, and v is the arc with R + r·cos v ≥ 0 between the two points on the axis (poles).
 ///
-/// Decision: the horn torus (R = r) counts as a spindle: v runs over [−π, π] with a pole at each end, the one point
-/// where the tube touches the axis. Its normal has no limit there that does not depend on the direction of approach,
-/// and the domain must not be larger than where the surface is regular, so the pole bounds v as on every spindle.
-/// Rejected: excluding R = r from the type, which a fillet of a circular edge with half its radius produces.
-///
 /// The normal σ·(cos v·r(u) + sin v·z) points out of the tube for a right-handed frame.
 ///
 /// Invariant: `minor` > 0, `major` > −`minor`, `major` ≠ 0 (that would be a sphere), both finite. Established by
@@ -97,10 +92,6 @@ impl Torus {
 
     /// True for the spindle torus (apple or lemon) and the horn torus, |R| ≤ r: v is bounded by the poles on the axis
     /// (see [`Torus`]).
-    ///
-    /// Decision: exact on the stored radii. The kind is a property of the type, not a measurement: periods, domain and
-    /// signed distance follow from it, and they must agree for every call. A torus with R a rounding above r is a ring
-    /// whose hole is below the resolution; that is the input, not noise of a computation here.
     pub fn is_spindle(&self) -> bool {
         compare_exact(
             self.major,

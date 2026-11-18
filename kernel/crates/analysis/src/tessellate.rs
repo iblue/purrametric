@@ -110,24 +110,6 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 /// around the tube. The refinement still measures every triangle in space against the quality, so the stretch decides
 /// the shape of the triangles, never whether they meet it.
 ///
-/// Decision (the documentation triangulates "in the parameter plane" without saying with which measure): one chart in
-/// which the surface is measured as it is, for the construction and the refinement alike, stretched by one constant
-/// factor per direction where the parameter lines are lines of curvature. The conformal chart already follows the
-/// lengths of the surface where they vary (the parallels of a torus, a cone, a sphere), and the stretch by the largest
-/// curvature of each direction over the region is the smallest ratio of the two steps anywhere in it, so that no
-/// triangle is longer than its direction allows. Measured on 311 parts of the library at a chord of 0.125: 2.19
-/// million triangles before, 255 thousand after (cylinders 1.72 million to 54 thousand, tori 311 to 48 thousand), the
-/// tessellation three times as fast, every triangle within the chord. Rejected: the parameter plane scaled by one
-/// factor per direction and face instead of the conformal chart, which fits a surface whose lengths vary only where
-/// they are largest: on the inside of a torus, near the apex of a cone or the pole of a sphere its triangles were fans
-/// of slivers; a stretch where the parameter lines are not lines of curvature (a NURBS surface, a blend), whose
-/// curvatures along the parameter lines do not bound the one across them (a twisted surface curves along its
-/// diagonals); a structured grid per surface type, a second generator with its own seams and poles beside the
-/// triangulation, which the stretch makes without one; deciding the flips of the refinement on the surface in space
-/// while the construction stays in the chart, two criteria that disagree, of which neither held for the whole mesh; a
-/// metric that varies from point to point (anisotropic Delaunay), which has no exact predicates and grew triangles
-/// into streaks along lines of curvature 0.
-///
 /// # Preconditions
 /// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
 ///
@@ -372,10 +354,6 @@ pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, spans: Spa
 /// same edge at the same chord, two faces and the edge itself, three samplings of which the measures of
 /// [`with_lane_samples`] made the larger part of the time of the boundaries.
 ///
-/// Decision: decided ahead for the chords asked, in parallel over the edges, and read by the faces. Rejected: a cache
-/// filled while the faces sample, which the slots of the faces would share behind a lock and fill in an order that
-/// depends on the threads; samples per face as before, the work three times.
-///
 /// Invariant: every entry holds [`edge_samples`] of its edge at its chord and `angle` with [`SpanSamples::Every`].
 /// Established by [`EdgeSamples::new`].
 ///
@@ -443,23 +421,6 @@ impl EdgeSamples {
 ///
 /// A piece whose middle is no other parameter than its ends stays as it is.
 ///
-/// Decision: the refinement leaves a lane as it is, taking it as sampled to the quality, and measures a triangle by
-/// the deviation of its centre from the surface and, for a triangle at least as long as the chord, by the normals at
-/// its corners against the one at its centre. Sampled by its curve alone, a lane is not sampled to that, and a
-/// triangle on it is then too coarse whatever is put inside it, because the corners the refinement adds beside it do
-/// not change its side on the lane. Seen on two kinds of faces: a straight edge where the ball of a round pivots about a
-/// cliff (a blend on a curve support), two samples, the line a curve in (u, v), the surface over the side between its
-/// ends 0.11 mm from the edge and the normal of the blend turning away between them and back; and an arc of radius
-/// 309 along the bottom of a tube of radius 3 of a torus, three samples, whose chords lie 1.5 mm inside the arc,
-/// within the chord of the quality, but whose feet lie a third of a radian around the tube. The refinement put
-/// points beside such a side without end, each walking across the whole mesh towards the far centre of the circle of
-/// a sliver along it, until the mesh was full (minutes for one face, at the coarsest quality of the display as at
-/// fine ones, which held the kernel) or the centre left the range of the exact predicates (an abort). With these
-/// samples a side on a lane meets the measures of the refinement, the same functions with the same quality, so that a
-/// triangle on it can become fine. Rejected: leaving the lane out of the measures of a triangle, which would keep the
-/// facets and gaps the quality exists to remove; a limit of the points per triangle, which hides the loop instead of
-/// removing its cause.
-///
 /// # Preconditions
 /// `ts` ascends and has at least two samples; `chord` and `angle` are positive.
 ///
@@ -525,15 +486,6 @@ fn with_lane_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, ts: &[f64]) -> V
 /// the face would cross itself. Decided per edge against all edges at its vertices that bound a face with it, not per
 /// face against the neighbouring lane, so that every face of the edge keeps the same samples and the meshes meet at
 /// it. `ts` ascends along the curve.
-///
-/// Decision: only against an edge of a common face. The polygon of a face holds the lanes of that face alone, so a
-/// sample can lie across another edge only where both are sides of one polygon. Before, every edge at the vertex took
-/// samples away. In the world traced at a step of a blend that fails, a second edge on the ellipse of a mitre, which
-/// bounded no face yet, lay under every inner sample of the edge between the two rounds: that edge kept its two ends,
-/// its side spanned a quarter turn of the cylinder, no triangle on it could meet the quality
-/// ([`with_lane_samples`] had made it fine, and this took it back), and the refinement ran to the limit of the
-/// points, 16 000 of them after 39 s and 32 000 after 160 s, the walk to the centre of each circle growing with the
-/// mesh.
 ///
 /// # Cost
 /// Per vertex and other edge of a common face a projection per sample up to the first one off it, usually one.
@@ -1140,12 +1092,6 @@ impl<'w> PlaneRegion<'w> {
     /// every triangle of its boundary lies in it and has its normal, so that it meets every quality, and the
     /// refinement would only add points for the shape of the triangles.
     ///
-    /// Decision: the shape of the triangles serves the refinement of a curved face (which ends with well shaped
-    /// triangles) and the quadratic interpolation of the normals over it; on a plane the triangulation of the boundary
-    /// already deviates by nothing, and the normals are one. Measured on the plate with 900 holes: 162 thousand
-    /// triangles of its planes to 68 thousand, its tessellation a third faster. Rejected: refining a plane for the
-    /// shape alone, points no quality asks for.
-    ///
     /// # Cost
     /// O(points · log points); the copy of the triangulation is O(boundary points); on a plane O(boundary points).
     pub(crate) fn mesh(&self, quality: MeshQuality) -> FaceMesh {
@@ -1414,17 +1360,6 @@ struct LoopLine {
 /// the coordinates of the points that does, the first on equal gaps. Only if no line does, one that may run along a
 /// lane, the first of the same order or else through the first point that serves.
 ///
-/// Decision: a seam along a lane only where nothing else crosses. A line through the vertical step of a notch counted
-/// as one crossing, both ends of the step merged into one point, and the seam there ran along the step and on beyond
-/// it, across the region; a lune between two meridians from pole to pole is crossed by every other line only along a
-/// pole, where no lane is to take a point on the seam, and its seam runs along a meridian from pole to pole, a side of
-/// the lune.
-///
-/// Decision (a winding loop was crossed on a lane only): a band of a sphere between two circles that each run through
-/// a pole has winding loops whose lanes cover opposite halves of the turn, the rest of each along a pole; no line
-/// across the strip met both on a lane. A crossing on a side along a pole puts the point on the seam at the pole,
-/// which every value of the coordinate there is.
-///
 /// # Preconditions
 /// Such a line exists, as for every face whose loops do not run back and forth across the whole period and whose closed
 /// loops leave a line free; on a strip [`seam_through_holes`] covers the faces whose closed loops leave none.
@@ -1457,13 +1392,6 @@ fn clear_seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64)
 /// together cover the whole turn, so that every line across the strip meets one of them. The line that crosses every
 /// winding loop once on a lane and the fewest closed loops, each on its lanes and at no point of its polyline: the
 /// middle of a gap between the coordinates of the points, the widest first on equal counts. None if no line does.
-///
-/// Decision: the seam stays one straight line and the closed loops it crosses become part of the boundary of the cut
-/// strip ([`cut_at_seam`]): the face lies on one side of the line between two loops, and inside a window the line runs
-/// over nothing. Such a seam exists for every connected face, since a line across the strip crosses the winding loops
-/// once and the rest of it lies either in the face, where it cuts, or in a hole, where it does not. Rejected: a seam
-/// that bends between the windows, which needs a search for a way through the face and has no straight sides for the
-/// copies of its pieces; a chart without a seam for each kind of surface.
 ///
 /// # Cost
 /// O(points) per gap, only for a face no clear line serves.
@@ -2107,13 +2035,6 @@ type Places = Vec<Vec<(usize, usize)>>;
 /// The polygons of the face, per chain and chain index the polygon and the position of the point, and the sides that
 /// are copies of each other. `outer` is the index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]);
 /// without one the face reaches over the domain around its holes.
-///
-/// Decision: the domain of the surface is asked only where a polygon reaches an end of it: across the seam of a strip
-/// on the side of a band that no chain closes ([`Chain::surface_end_across`], open on that side only), and for a face
-/// without an outer loop (the whole domain). Every other face lies inside its loops and needs no end of the surface.
-/// Rejected: the whole domain for every face, which cost the round of an edge the fits of all chunks of its extension
-/// up to the extent of the model in both directions (on a round of radius 1 along an edge of 171 mm five chunks to
-/// u = ±1344 mm), though its face lies inside its loop over the edge.
 fn polygons(
     face: FaceRef<'_>,
     chains: &[Chain],
@@ -2532,10 +2453,6 @@ impl Ord for Queued {
 /// the queue twice with its current version, equal in everything. A look is a function of the triangle and the mesh, and
 /// the mesh only ever changes by a new point, so a second look with the same triangle and as many points comes to the
 /// same end: nothing, or it would have added a point. It is left out, and spares the measures.
-///
-/// Decision: left out at the look, not in the queue. Where the first look added a point and the triangle is still
-/// there, the second one comes after what that point queued, and it decides anew; dropping the copy from the queue
-/// changed 11 of 384 meshes.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     triangle: u32,
@@ -2619,12 +2536,6 @@ impl<S: Meshed> Refinement<'_, S> {
     /// Queues triangle `t` again if it is still there as it was at `version`: the point put for it went elsewhere (the
     /// side of a polygon its centre encroached upon, split instead), so that it may still miss the quality or be thin,
     /// and nothing else queues it, since only changed triangles are queued.
-    ///
-    /// Decision: Delaunay refinement keeps a bad triangle until it is gone (Ruppert); splitting the side its centre
-    /// encroaches upon does not remove it where the side is not its own. Dropped, a triangle on the cone up to its apex,
-    /// thin in a chart stretched along the lines through the apex, stayed eight chords off the surface. It comes back
-    /// after the point put, so a look at it is never repeated without a new point, and the refinement ends with the
-    /// points ([`MESH_MAX_POINTS`]).
     fn queue_again(&mut self, t: u32, version: u32) {
         if self.tri.contains(t) && self.tri.version(t) == version {
             let length = longest_side(self.tri, self.points, t);
@@ -2807,16 +2718,6 @@ fn longest_side(tri: &Triangulation, points: &[Vec3], t: u32) -> f64 {
 /// ([`Refinement::put_centre`]); where that point is refused, a coarse triangle has its longest side that may be split
 /// split.
 ///
-/// Decision (the documentation says how a triangle is refined but nothing of one that is thin or degenerate, three
-/// corners almost on one line in the chart): a thin triangle, coarse or not, gets the centre of its circle, never a
-/// side split at its middle. Delaunay refinement ends, with the bound [`SHAPE_BOUND_SQUARED`], because every thin
-/// triangle gets the centre of its circle and every side of a polygon that centre encroaches on is split instead
-/// (Ruppert); halving a side that is not the longest may make the same triangle again. A coarse triangle of bug report
-/// 2026-10-30-012138 with a long side along a seam had its two shorter sides split by turns, each time moving its third
-/// corner halfway to the seam, until it lay on the seam and the mesh ran full. Rejected: always the longest side
-/// (bisection after Rivara), which ends as well but changes every mesh; a limit of the splits per triangle, which hides
-/// the loop instead of avoiding it.
-///
 /// # Cost
 /// O(points · log points); per point a few evaluations of the surface.
 #[allow(clippy::too_many_arguments)]
@@ -2972,26 +2873,12 @@ fn foot_accuracy(quality: MeshQuality) -> f64 {
 /// whatever the foot is, and on the usual triangle, whose middle in (u, v) lies beside the chord by far less than the
 /// chord, a foot is not sought at all. Only beyond the chord is the foot sought, and then the distance is that from it.
 ///
-/// Decision: the distance from the surface, not from the point at `near`. Where the parameter lines bend in space
-/// (around a pole, along a parallel of a few millimetres) the middle in (u, v) lies far beside the chord, though the
-/// chord lies within the chord of the surface; measured there, the triangles near a pole seemed coarse however small,
-/// and the refinement filled the pole with points. The coarse bound does not bring that back, because it only ever
-/// accepts: such a point is beyond the chord and goes on to the foot. Where the foot is not found, the point at `near`
-/// stands for it.
-///
-/// Decision: the bound is the deviation returned, though it may exceed the true one. Below the chord a deviation only
-/// says that the quality is met, so nothing is decided by the difference ([`Measured::side_error`] is compared with 1,
-/// and the sides are ranked only if one misses the quality).
-///
 /// The limit: a chord that is long against a tube of the surface may find its foot on another sheet of it, across the
 /// tube, and seem finer than it is: a side of 310 mm along the seam of the inside of a torus, 59 mm from its parameter
 /// line, found the far side of the tube 7.9 mm away (bug report 2026-10-30-012138). The triangle is still refined by
 /// its other sides and the centre of its circle, so that only a triangle all of whose measures find other sheets would
 /// stay coarse. On an analytic surface the foot is the nearest point of the whole surface ([`Surface::foot`]), so that
-/// a sheet nearer than the own one always counts, and Newton's local feet on the way there no longer do. Rejected: the
-/// foot within the box in (u, v) of the triangle, which finds that sag but measures a side along a parallel near a
-/// pole against its parallel instead of the cap beyond it, and crowds the pole of a sphere again (167 points within
-/// three steps of it where at most 125 belong).
+/// a sheet nearer than the own one always counts, and Newton's local feet on the way there no longer do.
 ///
 /// # Parameters
 /// - `face`: the face or surface the mesh approximates.
@@ -3031,11 +2918,6 @@ fn foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) -> Measu
 /// The normal of `face` at the foot of `p`, from what [`foot`] found: there if the place lies over `p`, along the
 /// surface within the accuracy of a foot, as nearly always; otherwise at the foot, sought now.
 ///
-/// Decision: the coarse bound spares the foot of the deviation, not that of the normal. A place within the chord of
-/// `p` can still lie beside it, and there its normal is another one: taken at the middle in (u, v) throughout, the
-/// angle at the centre of a triangle let triangles pass that the normal at the foot refines (2 of 382 meshes, 30
-/// triangles fewer). The test costs a scalar product, because the normal is there and the place is usually over `p`.
-///
 /// # Cost
 /// One evaluation of the normal. Where the place lies beside `p` also a foot and the normal there.
 fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Measure) -> Vec3 {
@@ -3052,10 +2934,6 @@ fn normal_at_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, found: &Me
 /// the whole parameter plane but for the ends beyond which the surface is not evaluated ([`Surface::held_at_ends`]:
 /// a pole of a NURBS surface, an end of the data of a blend surface).
 ///
-/// Decision: not the whole plane. A step of Newton from a place near such an end leaves the surface, and evaluating
-/// it there is a violated precondition; the face of a blend that runs out reaches the end of the data of its surface,
-/// so that every foot sought at its tip started on that end. Rejected: the box of the face, see [`foot`].
-///
 /// # Errors
 /// Those of [`Surface::foot`]; [`SolveError::Beyond`] where the foot lies beyond such an end, on which Newton stops
 /// (or [`SolveError::NotConverged`] where it stops there before it has converged along the end): the surface has no
@@ -3070,10 +2948,6 @@ fn surface_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) 
 
 /// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, per side
 /// whether it lies on a lane, and the errors of the sides measured so far.
-///
-/// Decision: one look at a triangle measures each side once. [`Measured::is_coarse`] measures the sides that may be
-/// split, and a coarse triangle then ranks the same sides by the same measures; each one may seek a foot. Rejected:
-/// measuring again for the ranking, the same numbers twice.
 ///
 /// Invariant: `side_errors[i]`, where present, is [`Measured::side_error`] of side i. Established by
 /// [`Measured::side_error`].

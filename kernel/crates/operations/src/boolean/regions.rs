@@ -260,10 +260,6 @@ fn region_class(
 /// zone, and the piece heads for the tangent point without reaching the face behind it. That is what a crescent between
 /// a cylinder and a tangent circle does to a body ending just before the tangent point. The largest curvature of each
 /// surface in any direction bounds Δκ.
-///
-/// Decision: asked only of a region whose seams contradict each other, so that a seam pays for the second order only
-/// where the first has failed, and a contradiction of firm seams stays the bug it is (a wrong imprint). Rejected:
-/// taking every contradiction to the point in body, which would hide that bug; asking the second order at every seam.
 fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;
@@ -301,13 +297,6 @@ fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
 /// perpendicular to the normals by the rule for directions over the seam (the tolerances of both edges, at least the
 /// angular resolution, over its length), and
 /// at a counterpart whose two faces meet with opposite normals (a cusp).
-///
-/// Decision: a cusp decides nothing, as a dot product within the angular resolution of zero. Its wedge of material
-/// has the angle 0 (a knife edge, e.g. a plane tangent to a cylinder, the material between them) or 2π (a crack),
-/// which the tangent planes do not tell apart: they coincide. Taken as a face with one normal, the cusp gave the
-/// class by whichever of its lanes came first, Outside from the cylinder and Inside from the plane, and a region of
-/// a half ring met a block tangent to its end that way at one seam, Outside at the others. Rejected: telling knife
-/// and crack apart by the curvatures of both faces across the edge, a second order the boolean asks nowhere else.
 fn at_seam(world: &World, lane: LaneRef<'_>, other: EdgeId) -> Option<Class> {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;

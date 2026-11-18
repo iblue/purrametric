@@ -11,21 +11,6 @@
 //!
 //! The phases of the blend do the work of both rounds; this module only adds the step before them. A blend stays a
 //! sheet sewn into the body: the older round is one more round of the same operation, after the new one.
-//!
-//! Decision: unblending inside the blend. Rejected: regenerating the older fillet feature after the new one, or falling
-//! back to an earlier body, since the blend must work on a body that came from anywhere and the features between would
-//! be lost; re-rolling only the end of the older round, sewn to the rest of it at a cross section, which needs a chain
-//! that ends tangentially on a blend of itself, a case of its own for what building the whole round again gives without
-//! one, and which leaves the mitre at the other end of a chain of faces unexplained; a torus patch fitted into the
-//! mitre as a corner face of the new round, which handles the single corner of a rim and not a round that overflows it.
-//!
-//! Decision: asked only after the plain blend failed with an error that may come from an older round
-//! (`BlendError::may_reach_an_older_round`) and [`older_rounds`] finds one in the way of a chain, and by the fillet
-//! feature only after every overflow failed, so that a body the blend closes keeps exactly that result. Rejected:
-//! asking first wherever the ball is larger than an older round at the chain. It changed no library part for the
-//! better, doubled the work of the rounds of 13 part tests, and changed rounds whose plain result their tests hold. A
-//! vertical round larger than the rim above it on a plate thicker than twice the radius closes on the plain path;
-//! whether a reference holds that shape is not known from the library.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};

@@ -35,8 +35,7 @@ impl Vec2 {
     /// program were joined (an arc of a fillet with an end 5·10⁻⁶ mm off, library part 00163865). Where both ends lie within
     /// the target of the circle the arc is the edge as it is: empty. Otherwise the centre moves to the nearest point at equal
     /// distance from the ends, by no more than the ends lie off, and the middle to where that circle crosses the bisector on
-    /// the side of the edge. Rejected: the feet of the vertices on the curve as the ends, which would part the projected
-    /// edges that share a vertex.
+    /// the side of the edge.
     ///
     /// # Preconditions
     /// `start` and `end` are different points.
@@ -586,10 +585,6 @@ impl Vec3 {
     /// directions are parallel by the rule of the tolerance model, and the answer is the sign of self · other alone:
     /// the lever is shorter than the tolerance, and no direction differs from another over it. A caller that compares
     /// directions there has no extent to decide by; that is its precondition to keep, not a third answer.
-    ///
-    /// Decision: two-valued like [`Vec3::is_parallel_within`]. Rejected: a three-valued answer whose `Within` occurs
-    /// only where the extent is shorter than √2 · `tol`, which would name a violated premise of the caller as an
-    /// outcome to handle at every call.
     ///
     /// # Preconditions
     /// `self` and `other` have length 1 ([`Vec3::is_unit`]); `size` ≥ 0.

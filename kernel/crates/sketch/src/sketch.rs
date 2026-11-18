@@ -24,10 +24,6 @@ use crate::id::{ConstraintId, DerivationId, EntityId, SketchObject, SketchPointI
 /// the last solve and the start values of the next; `analysis` belongs to the last structural change. Established by
 /// [`Sketch::new`] and kept by the editing methods, which solve after every change and, except `drag`, analyse.
 ///
-/// Deviation: there is no field `planar`, because spatial sketches do not exist yet; every sketch is planar. The
-/// counter of pieces after split and trim is a field of its own instead of a slot of `counters`: the slots of
-/// `counters` are tokens, which are part of the format of names, and a piece is no kind of named object.
-///
 /// # Cost
 /// About 340 bytes inline; on the heap 40 bytes per point, about 110 per entity, 40 per constraint, about 60 per
 /// derivation and an entry of the index per object, in nodes shared between versions.
@@ -52,10 +48,7 @@ impl Sketch {
     ///
     /// Addition: every sketch has its origin as a point, (0, 0) of its coordinates, which the solver holds there
     /// (see [`Sketch::origin`]). Entities that start there share it, as entities that meet share a point, so that e.g.
-    /// a circle whose centre was put on the origin stays there; constraints refer to it as to any point. Rejected:
-    /// references to the origin as a kind of their own in every constraint (every constraint and the solver would
-    /// need a second kind of point), and a magic number of a point (nothing would keep it from being moved or
-    /// removed).
+    /// a circle whose centre was put on the origin stays there; constraints refer to it as to any point.
     ///
     /// # Preconditions
     /// `frame` is right-handed: z is the normal of the plane, x and y the axes of the sketch.

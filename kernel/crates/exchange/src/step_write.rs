@@ -24,35 +24,6 @@
 //!   inside the patch written; the gap between every written edge and the written surfaces of its faces is measured,
 //!   and the uncertainty the file states covers it. A face that fails is refused, never written wrong.
 //!
-//! Decision on closed edges: not split. Splitting a closed edge in two at its middle would give the body a vertex it
-//! does not have and every system a seam the kernel never had; the form with one vertex is the standard's, and where
-//! the import could not read it (an edge on a B-spline that closes without a period, whose ends its vertex projects
-//! to alike), the import was extended to read it.
-//! - **Exact:** planes, cylinders, cones, spheres, tori (an apple or a lemon as `DEGENERATE_TOROIDAL_SURFACE`), lines,
-//!   circles and ellipses as their entities; the kernel's NURBS curves and surfaces as B-splines with their knots,
-//!   control points and weights (periodic ones in the closed, unclamped form), where the edge or the face lies within
-//!   the range of their knots; an extrusion of a NURBS profile as the B-spline surface it is
-//!   ([`ExtrusionSurface::nurbs_between`]).
-//! - **Approximated:** every other surface (blend, sweep, loft, guided loft, the extrusion of a conic or of a curve on
-//!   a surface, a NURBS surface used beyond its knots) by the bicubic fit of the geometric algorithms over the region
-//!   of its face ([`GeometricAlgorithmsSurface::fitted`]), and every other curve (a curve on a surface, a NURBS curve
-//!   used beyond its knots) by the cubic fit ([`GeometricAlgorithmsCurve::fitted`]), each within
-//!   [`pm_numerics::FIT_ACCURACY`] at its places of measurement and [`FIT_TRUE_ACCURACY`] between them, a tenth of the
-//!   linear resolution and below.
-//! - **Units and accuracy:** millimetres, radians and steradians; the uncertainty of the context is the largest gap the
-//!   file can have between an edge and its faces ([`WrittenStep::uncertainty`]).
-//! - **Header:** the file name and the time stamp of the caller (the kernel has no clock), the schema of AP214.
-//!   Colours and other presentation are not written.
-//!
-//! Decision on the schema: AP214 (`AUTOMOTIVE_DESIGN`), not AP242. Everything written (the advanced boundary
-//! representation, units, one product) is the same in both, AP214 is the one every importer reads, and the reader of
-//! this crate does not look at the schema. AP242 adds what is not written: product manufacturing information and
-//! tessellated geometry.
-//!
-//! Decision on surfaces of extrusion and of revolution: no `SURFACE_OF_LINEAR_EXTRUSION`. The reader of this crate
-//! refuses it and the import has no curves in its parameter plane yet; the extrusion of a NURBS profile is the same
-//! surface as a B-spline, exactly. A surface of revolution does not arise: the kernel revolves into the analytic types.
-//!
 //! Determinism: the instances are numbered in the order of the bodies as given, their shells, faces, loops and lanes,
 //! each edge and vertex at its first use (maps by ID, ordered); reals are written with the shortest digits that read
 //! back to the same bits ([`Part21::to_text`]).
@@ -161,10 +132,6 @@ pub struct WrittenStep {
     /// The uncertainty the file states, in mm: the larger of the largest tolerance of an edge or a vertex of the
     /// solids and the largest gap measured between a written edge and the written surface of one of its faces or one
     /// of its vertices, times [`GAP_MARGIN`] for the places between those of the measurement.
-    ///
-    /// Decision: measured, not summed from bounds. The sum of the largest tolerance and the accuracy of each fit
-    /// holds only against the kernel's exact geometry; what a reader meets is the fitted edge against the fitted
-    /// surface, which the check measures as written.
     pub uncertainty: f64,
 }
 
@@ -386,13 +353,6 @@ fn control_order(knots: &KnotVector) -> Vec<usize> {
 /// knots apart (the two ends of a patch that closes there, e.g. a closed spline that is not periodic, extruded), within
 /// the change of the parameter that covers `reach` at the speed of the surface at `a`.
 ///
-/// Decision: a seam that does not close the surface is refused, not written twice in one loop. Such a seam joins two
-/// places that are no closure apart, e.g. the side of a square profile swept around a closed path with a quarter turn,
-/// whose rims meet each other a quarter of its period shifted: written so, a CADFS read the twisted ring as
-/// a body without volume (its swept face with an area of −1,018 mm²), and the import of the kernel refuses it
-/// ([`pm_operations::ImportError::Seam`]). Rejected: cutting such a face along new edges into faces without a seam,
-/// which needs new curves on the surface and new vertices, a topology the body does not have.
-///
 /// # Cost
 /// One evaluation of the first derivatives.
 fn closes_across(surface: &Surface, a: Vec2, b: Vec2, reach: f64) -> bool {
@@ -612,9 +572,6 @@ impl Writer {
     /// is the gap of the file ([`Writer::gap`]), from which its uncertainty follows.
     ///
     /// An edge the face runs through twice (a seam) must close the written surface: see [`closes_across`].
-    ///
-    /// Why: a reader bounds the face on the written surface by the written edges alone. Where an edge leaves the patch
-    /// the face is not on it; where the edges lie farther from the surface than the file says, a reader trims elsewhere.
     ///
     /// # Errors
     /// [`StepWriteError::Region`] if a lane leaves the patch written for its face, [`StepWriteError::Seam`] if a seam
@@ -1068,10 +1025,6 @@ impl Writer {
 /// The points of the vertex loops of a face that is a whole closed surface: its poles, the singular points where the
 /// surface closes (the two of a sphere and of an apple or a lemon on the axis); for a surface without one, closed by
 /// its periods alone (a ring torus), the middle of its principal region.
-///
-/// Decision: a vertex loop at a singular point. There the face has a point that bounds it, as an apex or a pole bounds
-/// a face in the files of other systems; a CADFS flagged an apple bounded by a vertex loop at a regular
-/// point of its equator, which it does not flag at a pole.
 fn whole_face_points(surface: &Surface) -> Vec<Vec3> {
     let poles: Vec<Vec3> = surface
         .poles()
@@ -1103,17 +1056,6 @@ fn winds_not(nurbs: &NurbsCurve) -> bool {
 /// The region over which the surface of a face is fitted: `region`, the range of the face in its layout
 /// ([`OrientedFaceRef::uv_layout`]), cut to the domain of the surface; one whole period from its start in a periodic
 /// direction where the region reaches a period, within the parameter resolution.
-///
-/// Decision: the range of the layout, the copy in which the loops bound the face together, not the union of the
-/// boxes of the lanes. On a periodic surface each loop lies in a copy of its own, and that union was the complement of
-/// the face where its loops lay in copies a period apart: the round along the end of an oblique swept cylinder, a band
-/// across v = 2π of a blend about a closed edge, was fitted over the 5.84 radians between its contact curves on the
-/// other side, and a reader took the 16,415 mm² between them on that patch for the face of 7,523 mm².
-///
-/// Decision: no margin around the region. The edges of the face then lie on the border of the fitted surface, as they
-/// lie on the border of a trimmed surface in every file. Rejected: a margin of a 64th of the width, which kept the
-/// border free of the edges, but reached into the fold of a blend surface beside its band, where no regular fit
-/// exists (the round over a hole keeping its rim, singular a 40th of a radian beyond its contact curve).
 pub(crate) fn fit_region(surface: &Surface, region: Box2) -> Box2 {
     let (pu, pv) = surface.periods();
     let widen = |lo: f64, hi: f64, period: Option<f64>| -> (f64, f64) {

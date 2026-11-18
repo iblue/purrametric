@@ -23,13 +23,6 @@
 //! the form expanded into the partial derivatives of S of the order n, each by its bound over the box of the ribbon,
 //! times the magnitudes of the coordinates of the vectors.
 //!
-//! Decision: the expansion in the coordinates of the ribbon, not a patch over the box of the ribbon cut to it. A
-//! contact curve runs at any angle to the parameter lines, and what is needed of it is thin across and long along: the
-//! polynomial along s at a fixed t, or over a narrow range of t, loses nothing to the width of a box. Rejected: the
-//! Taylor patch over the box ([`crate::Surface::approximate`]) composed with the line of the ribbon, a polynomial of
-//! twice the degree whose points are those of this expansion after a detour; and bounds of the derivatives of the
-//! composition from the lengths of the derivatives of the surface and of the line alone, which add terms that cancel.
-//!
 //! Rounding: the derivatives of S̃ at the centre and every point are computed on ranges rounded outward
 //! ([`pm_numerics::Range`]) and the bounds rounded up ([`pm_numerics::UpperBound`]), so a point holds its derivative
 //! for the quantities as the formulas name them. Not added, as for a patch: the error of the evaluation of the

@@ -74,13 +74,6 @@ pub(super) type SectionsWay = Result<Option<Sections>, IntersectionError>;
 /// of rims against a blend surface cost a hundred times this way on the rounds of a revolved part. Two blend surfaces
 /// took the general way, both subdivided into pairs, which cost up to a second per pair on the rounds of crossed
 /// revolved arc segments and of a boss with a rounded foot.
-///
-/// Decision: a blend surface whose tube the proof does not show (a fold of its band, two parts of its curve of centres
-/// within twice the radius of each other within the space, chunks beyond its edge that wind around the curve again, a
-/// radius that varies) has no signed distance, by a rule decided before the search, not by a search that is tried and
-/// given up: inside the union of its balls d is negative on the surface, and a branch there would not be found.
-/// Rejected: the distance from the curve of centres without the proof, which found every branch on the parts measured
-/// but proves nothing where the tube overlaps itself.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Distance<'s> {
     Implicit(Implicit<'s>),
@@ -112,13 +105,6 @@ impl<'s> Distance<'s> {
 impl Distance<'_> {
     /// True if the cone of the gradients over a box is found in closed form, false where it is a search: for a blend
     /// surface, over the parts of its curve of centres ([`BlendSurface::tube_gradient_cone`]).
-    ///
-    /// Decision: a cell asks the closed cone over its ball first and over the box of its patches only where that does
-    /// not decide, the searched cone over that box alone. The search costs a few microseconds against the box of the
-    /// patches below one, and over the tighter box its cone decides at least as often: on the rounds of a partly
-    /// revolved region, whose blends meet each other, the two cones were half the time of the cells. Rejected: the
-    /// ball for every distance, for that; the box for every distance, which costs the cells against a plane or a
-    /// cylinder their box where the ball decides.
     fn has_closed_cone(&self) -> bool {
         match self {
             Distance::Implicit(_) | Distance::Tube(_) => true,
@@ -286,22 +272,6 @@ impl Search<'_> {
     /// closed and enclose a critical point of f) and a cell at the bottom allows only within the minimum size of its
     /// candidate. Only the zones are not proven: a known touch by its samples (as in the other ways) and a touch found
     /// at the bottom by its second order.
-    ///
-    /// Decision: the parameter plane of the blend alone, with the signed distance of the other side, as the implicit
-    /// way, not along u in slabs between sampled circles. A slab is free of a touch where no circle within it comes
-    /// near X; bounding how near the extrema of the distance along the circles come needs the second derivative of
-    /// their values by u, which the fit does not bound, and a pair of extrema born within a slab is seen at neither of
-    /// its circles. Rejected: the slabs with a measured bound of that second derivative and a margin (the first
-    /// prototype), which found the same branches on every part but proves nothing.
-    ///
-    /// Decision: a sweep needs only the sign of ∂f/∂v, not the separation of the normal cones of the implicit way. A
-    /// branch over sweeps cannot turn back in u, so it reaches a rim of the range, and the rims of the sweeps inside
-    /// the range need no search: where a branch crosses the band of a blend at an angle, the cells stay millimetres
-    /// wide, where the implicit way halves the pieces until the cone of each patch is narrower than the angle between
-    /// the surfaces, and searches their rims. Where the circles run along X (both surfaces nearly coincide, or a branch
-    /// follows a circle) the sign of ∂f/∂v is not decided, and the leaves of the implicit way take over: about as many
-    /// cells there as the implicit way has pieces. Rejected: the sign of ∂f/∂v alone, which along such a branch halves
-    /// down to the minimum size; the separation of the cones alone, the implicit way itself.
     ///
     /// # Errors
     /// Those of a candidate at the bottom ([`Search::bottom_touch`]). Those of the searches of the rims
@@ -590,25 +560,6 @@ impl Search<'_> {
     /// distance is |d| itself where the nearest point of its tube lies on X over its range
     /// ([`BlendSurface::tube_place`]), and the projection would decide as |d| did.
     ///
-    /// Decision: the place on the tube before the projection onto a blend surface. A cell near the tube is mostly near
-    /// X, where the projection, a search over the spans and arcs of X of a few microseconds, decides nothing; the place
-    /// costs a foot on the centres and an arc tangent. Rejected: no projection onto a blend at all, which keeps the
-    /// cells along the parts of its tube beyond its range (the inner side of a round, the balls at its ends).
-    ///
-    /// Decision: the signed distance before the projection. Both decide the same where |d| decides, the projection the
-    /// stronger test; for a blend surface of constant radius as X, d is the foot on the curve of its centres while the
-    /// projection seeks the foot on its arcs, and most cells lie far from X. Rejected: the signed distance alone,
-    /// which keeps the cells near the zeros of d beyond the range of X (the rest of a cylinder, the caps of a tube).
-    ///
-    /// Decision: for a blend surface as X its distance and its place from one foot on the centres
-    /// ([`BlendSurface::tube_distance_and_place`]), the place an arc tangent more where |d| decides. Rejected: the place
-    /// by a foot of its own, which took a twentieth of the cells of the rounds of a square ring.
-    ///
-    /// Decision: the distance from X over its range as a decision against the reach ([`surface_distance::within`]),
-    /// not a projection: a blend surface as X stops at its first point within the reach. Measured on the round r = 4
-    /// of a block with crossed cylinders, whose other round has 685 spans: four fifths of its projections found X
-    /// within the reach, and went on to the nearest point.
-    ///
     /// # Cost
     /// The signed distance; for a cell that |d| does not decide the decision of the distance from X, for a blend
     /// surface as X its place on the tube first.
@@ -700,16 +651,6 @@ impl Search<'_> {
     /// between them is left to the caller, as for the closed forms. Empty where the line is no such line, and where an
     /// extremum of the level inside a piece (a change of sign of its derivative) has f within the tolerance: there the
     /// line may run along X, a section the isolation hands to the general way of the line.
-    ///
-    /// Decision: the roots of the polynomial before the isolation by a Lipschitz constant. The isolation evaluates f,
-    /// a point of the surface and the distance of X, down to leaves of the minimum size about every zero and wherever
-    /// f comes near zero: the lines of constant v of the rounds of a revolved part against the cylinder of its cut took
-    /// up to 5 ms each, and the cross sections of a round over a hole near its axis, whose circles have no closed form
-    /// against the cylinder in their position, 34 ms for one pair. The level along a piece is a polynomial of degree
-    /// five or ten (two or four along an arc), whose Bernstein form isolates its roots exactly. Rejected: the torus,
-    /// whose level of degree twenty with its derivative cost more than the isolation along the rounds of a partly
-    /// revolved region (50 ms against 1 ms for the lines of one pair); the touch decided by the polynomial, which needs
-    /// the side of zero on which an extremum lies within the tolerance, the decision of the isolation.
     ///
     /// # Cost
     /// Per span of the range its pieces, the level (O(1), three products of degree five), the changes of sign of the
@@ -819,20 +760,6 @@ fn turn_bounds(surface: &Surface, u0: f64, u1: f64) -> Option<TurnBounds> {
 /// unless its halves leave the spread where it is within the angular resolution while the halves along the other axis
 /// reduce it and keep at least half the room each (with the cone over the box of the half and S_v at its centre), and
 /// the share of the reach of the other side, L · h_u or R · h_v, is at least `min_size`; then the other axis.
-///
-/// Decision: the other axis only where the reach gains the sweep nothing. Along a blend whose circles barely turn
-/// beside a surface whose gradients do not change along them, as a round along a straight edge beside a cylinder whose
-/// axis is parallel to it, a branch runs along u, and halving u leaves both the cone of the gradients and the change of
-/// S_v as they were: library part 00925125, a round of r = 5.08 along 166 mm, halved its cells by their reach into
-/// squares of half a millimetre along both branches, 6,400 cells per intersection, where cells long in u and narrow in
-/// v are sweeps. The room tells a crossing from a touch: across a crossing the angle of the gradients to the right
-/// angle with S_v stays about that of the crossing in both halves, while along a touch it closes in proportion to the
-/// distance from it, and the half towards it loses at least half of it. Halved across, the cells along a touch left
-/// strips that reached the minimum size nowhere before the limit of the subdivision, where the halving by the reach
-/// finds the touch at its first candidate. Rejected: the reach alone (that); the axis whose halves leave the smaller spread, which also halved
-/// cells against their reach where both axes gain, and the intersections of blends with planes and of the ends of
-/// sweeps took up to five times the cells; the shares of the change of S_v alone, which leave out the cone of the
-/// gradients, there as wide as the normals of the blend and driven by v alone.
 ///
 /// Termination: the other axis is taken only while its side's share of the reach is at least the minimum size, so at
 /// most log₂ of its first share over the minimum size times; every other halving is that of the reach, as before,
@@ -1011,16 +938,6 @@ fn halved(surface: &Surface, cell: &Cell, axis: ParameterAxis) -> Option<(Cell, 
 ///
 /// |g(m)| is compared with E with the angular resolution times |S_v(m)|, as the angles of [`keeps_sign`]: within it ∇d
 /// may stand perpendicular to S_v.
-///
-/// Decision: the second order at the centre, the third bounded term by term. Where the circles of the blend run
-/// nearly about the axis of a cylinder of their radius, ∇d and S_v turn together along v and along the turning of
-/// the circles in u: H[S_v, S_v] ≈ R and ∇d · S_vv ≈ −R cancel up to the offset of the axes, as do H[S_u, S_v] and
-/// ∇d · S_uv, while the cone of the gradients and the change of S_v, bounded apart, each grow with h_v. The round of
-/// r = 18 beside the cylinder of r = 18 of a round at a vertex (bugs/round-of-a-revolved-part-with-a-cut-r18), whose
-/// circles lie within 0.1 mm of the cylinder over 6 mm, took sweeps of 0.003 in v there, 11,000 cells per intersection.
-/// Rejected: bounding g_u and g_v over the cell term by term (the first order of the same Taylor model), which loses
-/// that cancellation as the cone does; a known zone along the band, which holds real crossings at angles of 10⁻⁴ to
-/// 5 · 10⁻³.
 ///
 /// Invariant: all fields finite and ≥ 0. Established by [`SecondOrder::of`].
 #[derive(Clone, Copy, Debug)]

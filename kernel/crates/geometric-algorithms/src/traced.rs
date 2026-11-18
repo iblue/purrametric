@@ -1,9 +1,5 @@
 //! The values of trace events that are curves: a curve over a range, and a curve of the parameter plane on its surface.
 //! A debugger draws them the same way, e.g. a curve held in a variable.
-//!
-//! Deviation: they live here, not in the geometry. Drawing a curve samples it with the one sampling algorithm of the
-//! kernel, which lies in this layer; the geometry cannot reach it, and a second sampling there would be a second
-//! implementation of the same algorithm.
 
 use std::cmp::Ordering;
 

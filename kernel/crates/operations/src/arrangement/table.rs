@@ -545,9 +545,6 @@ impl Table {
     /// Indexes the sections by pair of faces for [`Table::sections_on`]: a section on a face under that face with
     /// each face at its edge, a section of an edge on an edge under each face at the one with each face at the other.
     ///
-    /// Decision: by pair, not by face. Under a face alone, the plate a thousand tools are cut from at once holds a
-    /// section per tool, and every pair of the plate with a face of a tool ran through all of them, O(n²).
-    ///
     /// # Cost
     /// O(sections · log pairs).
     fn index_sections(&mut self, world: &World) {
@@ -611,10 +608,6 @@ impl Table {
 
     /// The events whose carrier on the participant `of[0]` lies on `a` and whose carrier on the participant `of[1]`
     /// lies on `b`, ascending: from the index of the events by face.
-    ///
-    /// Decision: an index instead of testing every event against the faces of every pair, which with a thousand
-    /// tools cut at once (a pattern of holes) tested every event against every pair, the face of the plate with a
-    /// thousand holes walking all its lanes each time.
     fn events_on(&self, a: FaceId, b: FaceId, of: [ParticipantId; 2]) -> Vec<usize> {
         let by_face = self
             .events_by_face
@@ -847,10 +840,6 @@ impl Table {
     /// is the sign of the direction out of the piece at `t` along the curve. Empty if no event is such a place; the
     /// nearest otherwise, with the parameter of its foot on the line of the piece, to which the end moves.
     ///
-    /// Decision: the zone of the crossing of the piece with the edge, measured with their tangents, the first order
-    /// at the end. Rejected: the tolerance of the end grown to the zone, which the vertex would keep; any event on the
-    /// line of the piece, which joins an end with an event beyond a gap that is not within the tolerance.
-    ///
     /// # Cost
     /// A derivative of the piece and, per event on an edge of the pair, a derivative of that edge.
     fn event_in_zone_of_end(
@@ -967,11 +956,6 @@ impl Table {
     /// A face of an embedded participant of the piece is not asked: it meets the face of the piece of its participant
     /// only on the rims of both, where the piece ends at an event already. That is the optimisation the flag stands for
     /// ([`crate::arrangement::ParticipantSpec::embedded`]); for two embedded participants nothing is asked.
-    ///
-    /// Decision: the curve of the piece against the surface, knowing the surfaces of the piece with their curves there
-    /// ([`GeometricAlgorithmsCurve::intersect_surface_knowing`]), at the sum of the deviation of the piece and the
-    /// largest tolerance of the edges of the face, the tolerance of two objects. A stretch of the piece that lies on
-    /// the face (three surfaces along one curve) is not resolved: the question fails honestly.
     ///
     /// # Errors
     /// [`ArrangementError::IntersectionFailed`] with [`CandidatePair::CutFace`] where the question fails or the piece
@@ -1269,9 +1253,7 @@ impl Table {
     /// 2026-11-01-tube-united-with-a-bored-rib, of radius 11 and united with the side face of a rib whose end edge its
     /// circle touches, crossed that edge by 2.4e-10: the face bounded no region, and its tessellation aborted. With
     /// the vertex the loop of the face passes through the place twice, once along the edge and once around the
-    /// circle. Rejected: leaving the touch to the face, whose region between two crossing curves has no side; moving
-    /// the circle off the edge, which would change geometry that exists; a vertex at every touch of two edges, which
-    /// is a mere touch where the edges do not bound a common face.
+    /// circle.
     ///
     /// # Cost
     /// O(sections · log sections) for the index of the sections by edge, then per event the sections on its edges and
@@ -1312,12 +1294,6 @@ impl Table {
 /// (`ranges`, or its own). At such a point the surfaces meet tangentially, and the intersection takes it as a point
 /// that touches ([`Hints::touching`]) instead of tracing a crossing from it. The rule of the table for every pair, the
 /// same as for its known branches ([`contact_along`]); the construction of an operation knows no more than it.
-///
-/// Decision: the normals at the hint, not the curvatures. Whether the faces only touch there or cross tangentially
-/// is the intersection's to decide about the point; that they are tangent there is all a hint may say. Rejected:
-/// touching hints chosen by the caller per pair (the sewing of a blend did so by its construction), a second source
-/// for what the geometry tells; and projecting every hint onto both surfaces, which cost the boolean up to 40 % more
-/// projections where the carriers give the point.
 ///
 /// # Cost
 /// Per hint two normals and, per face, a lookup of the lane of its carrier, a projection only where none gives it.

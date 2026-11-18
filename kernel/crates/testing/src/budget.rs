@@ -23,19 +23,6 @@
 //! [`PERF_MIN_TIME`] is not checked, because there the scatter of the system is as large as the time. Without the
 //! request ([`Timing::Reported`]) each time is measured once and judged the same way, but a time above its budget is
 //! only reported as such ([`TimeCheck::Over`]) and fails nothing.
-//!
-//! Deviation: the reference of a time is the budget of the test, not the time of a snapshot on a reference machine,
-//! which does not exist yet; the budget is written for the machine the tests are developed on and holds there.
-//! Rejected: keeping the time in the snapshot, which would change with every run on any other machine.
-//!
-//! Deviation: a time is a gate only on request, not in every run of the suite. The run before a commit is a gate that
-//! must not depend on the load of the machine, and the machine the tests are developed on is not quiet: with a build
-//! running beside them, tests of intersections with a budget of 10 ms, which take 5 to 9 ms, took more than 11.5 ms
-//! and failed, four in one run and none in the next. The counters are the deterministic gate of every run; the time
-//! is checked where the machine is kept quiet for it, as the reference machine would be, and reported elsewhere, as
-//! the documentation reports the times of every machine but the reference machine with a warning only. Rejected: a
-//! larger tolerance, which would let a regression pass on a quiet machine and still fail by chance on a busy one;
-//! checking times only above a larger shortest time, which would leave the short intersections unchecked everywhere.
 
 use std::cmp::Ordering;
 

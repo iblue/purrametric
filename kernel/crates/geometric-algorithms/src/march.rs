@@ -65,25 +65,7 @@
 //!   surface repeats itself on its extension without having a period (a plane across the extension of a guided loft of
 //!   half circles, whose u runs on around the whole circle, cuts it in a loop that the branch ran around with u
 //!   growing by 2 per turn, and the fillet that asked for the whole branch traced for more than 15 minutes until the
-//!   memory ran out). Rejected: the most chunks of a guide in each direction with an end of its own (the state before,
-//!   a net for a curve that was traced as far as anyone evaluated it, which the data replace); a return to the seed in
-//!   space alone, which also closes a branch that passes its seed on another sheet of a surface; a bound on the length
-//!   in mm, whose cost depends on the step width and so is unbounded for a tight loop.
-//! - The guide already holds the point and its first two derivatives at every node, so a quintic piece between two
-//!   nodes costs no exact point at all, where a cubic fit needs a dozen exact points per span and a least squares per
-//!   chunk. One piece holds all seven coordinates (the point and both points in the parameter planes), so one
-//!   evaluation gives all three curves.
-//! - The branch ends at the last node before which every exact point was found, not at the start of its chunk, where a
-//!   chunk that cannot be refined to its end ended it before: a branch whose curvature vanishes takes steps up to the
-//!   model extent, its chunk reaches far beyond the faces it is asked for, and the corrector gives out out there (on a
-//!   sweep surface of a line twisted along a straight spine). Rejected: bounding the range of such a surface, which is
-//!   unbounded as its definition; tying the step width to the search region, which the tracing does not know.
-//! - Zones where the surfaces touch near an end of a branch are not part of the definition: they join with the
-//!   crossings of branches, which the intersection of surfaces does not resolve yet.
-//! - Tracing belongs to the algorithms, the data to the geometry: the curve of a branch is a NURBS curve of the
-//!   geometry, which knows nothing of how it was found, and a change of the steps or bounds of tracing changes new
-//!   intersections, not existing curves. Rejected: a curve of its own that traces itself on demand (the state before),
-//!   whose every evaluation of an edge depended on the tracing, and which ran on as long as anyone asked.
+//!   memory ran out).
 
 use std::cmp::Ordering;
 use std::ops::{Add, Mul, Sub};
@@ -123,24 +105,11 @@ pub const MARCH_TARGET_ANGLE: f64 = 0.1;
 /// Over the fillets of the part tests the instructions fall from 211.2 · 10⁹ without a margin to 187.8 at 1.05, 183.8
 /// at 1.1, 183.7 at 1.15 and 184.2 at 1.25: what a wider margin saves in attempts beyond 1.1, longer pieces cost in
 /// exact points, so 1.1 is where the gain ends.
-///
-/// Decision: the bound above the target, not the target below the bound. A target of 0.9 · θ keeps the turn at θ, but
-/// costs 10 % more nodes for the same margin: −9.5 % instructions against −12.3 %. Rejected for that; the turn of θ is
-/// no limit of its own, only the error of a piece depends on it, see [`MARCH_MAX_ANGLE`].
-/// Every question about the turn of a step reads the one bound: a margin only in the step let a last step pass that
-/// the return to the seed refused, and the branch ran past its seed (`Internal.Inconsistent` in six part tests at 1.25,
-/// none with the same bound at all three places).
 pub const MARCH_ANGLE_MARGIN: f64 = 1.1;
 
 /// The largest turn of the tangent over a step of tracing, in rad: [`MARCH_TARGET_ANGLE`] with [`MARCH_ANGLE_MARGIN`].
 /// A step that turns further is halved, and the return of a branch to its seed and the end of a zone of touch are steps
 /// as well and keep to it.
-///
-/// Deviation: the largest turn lies above the turn a step aims at, for the reason at [`MARCH_ANGLE_MARGIN`]; the two
-/// were one number of 0.1 before. Between two nodes that far apart a quintic piece deviates from a circle of radius R
-/// by about R · φ⁶ / 46080 with φ the turn: R · 3.8·10⁻¹¹ at φ = 0.11, 1.8 times as much as at the target, and below
-/// [`FIT_ACCURACY`] up to a radius of 26 m. Beyond that, or on a curve whose curvature changes fast, the measurement at
-/// the middle of each piece adds a node.
 pub const MARCH_MAX_ANGLE: f64 = MARCH_TARGET_ANGLE * MARCH_ANGLE_MARGIN;
 
 /// How many times the change of the parameter across the line of a pole over a step (by the rate and the acceleration
@@ -166,18 +135,6 @@ pub const PIECE_ROUNDING_MARGIN: f64 = 10.0;
 /// so that a point inside a piece is rounded by at most a tenth of the parameter resolution (see
 /// [`PIECE_ROUNDING_MARGIN`]). Depends on the parameter resolution only; longer than every curved step of the parts,
 /// which the turn of the tangent bounds ([`MARCH_TARGET_ANGLE`]) at radii below 4.5 m.
-///
-/// Decision: a bound of the length of a step of its own, from the resolution. A straight branch (a plane across a sweep
-/// of a line along a line) has no curvature to bound the step, and a plane no spans; only the spans of the sweep and
-/// the model space bounded it, and its first step from the seed reached 3·10⁵ mm. Every point near the seed was then
-/// rounded by about 6·10⁻¹¹ (the spacing of `f64` numbers at 2¹⁸), the curve of the side on the plane wobbled by that
-/// much between neighbouring parameters, and the area of a face bounded by it did not converge to its target of
-/// 10⁻¹⁰. Rejected: evaluating a piece from its nearer end (a second set of coefficients, or the Bernstein form from
-/// either end), which halves the rounding at best: a point in the middle of a piece 3·10⁵ long is still rounded by
-/// ε · l / 2. Rejected: a floor of the target of the integrals at the rounding of the curve, which would hide a curve
-/// rounded far beyond its resolution instead of tracing it within it. Rejected: the size of the region the search
-/// asks for, which a branch does not know: the step width and with it the nodes are those of the definition, the same
-/// over every region, so that the data of a range keep their bits however far the branch was traced.
 ///
 /// # Cost
 /// A straight branch needs one node per 450 mm; up to the edge of the model space some 1,100 per direction, traced only
@@ -221,17 +178,6 @@ pub const GUIDE_CHUNK_STEPS: usize = 64;
 /// The steps in the first chunk of the guide each way; every further chunk has twice the steps of the one before, up
 /// to [`GUIDE_CHUNK_STEPS`]. So tracing runs at most as many steps further than needed as it needed, and never more
 /// than one chunk of the most steps.
-///
-/// Decision: chunks that grow from a few steps, not chunks of the most steps from the seed. A branch whose surfaces
-/// are smooth across it takes long steps, and the walk of a search often leaves the region within the first steps; a
-/// guided loft cut by a plane left it after one step of 67 mm, and the 63 steps after it, over the loft extended far
-/// beyond its guides, where the steps fail and are halved, cost 35 ms of a search of 62 ms. A node depends only on the
-/// node before it, so the nodes are the same however the chunks divide them; only the nodes that give way to the
-/// fixed end of a zone of touch ([`TouchZone::end`]) do so within the last chunk, as they did where that chunk began
-/// near the end. Four, since the walk reads the steps of a chunk only after the whole chunk is traced, and a branch
-/// that ends near its seed (at a crossing within a face) needs a few steps. Rejected: one node per link of the chain,
-/// which would cost the guide a lock per node and could not let nodes give way to the end of a zone, which a chunk
-/// does within itself; a smaller chunk of the most steps, which costs a long branch many chunks.
 const GUIDE_FIRST_CHUNK_STEPS: usize = 4;
 
 /// How many step widths a branch must have been away from its seed before a node near the seed counts as its return.
@@ -369,7 +315,7 @@ pub struct GuideNode {
     pub uv_a: Vec2,
     /// (u, v) on b, unrolled.
     pub uv_b: Vec2,
-    /// d(u, v)/dt on a. Decision: kept with the node rather than computed again at every interpolation of the guide.
+    /// d(u, v)/dt on a.
     pub rate_a: Vec2,
     /// d(u, v)/dt on b.
     pub rate_b: Vec2,
@@ -608,15 +554,6 @@ fn reaching(
 /// fitted over) is held over the range from `from`, where it holds ([`continued_pcurve`] within [`FIT_ACCURACY`]):
 /// itself where it lies on the surface there within that accuracy, otherwise fitted again.
 ///
-/// Decision: the one who continues makes the curves over the continuation, so that no answer carries a curve that
-/// holds only over a part of its range ([`CurveContinuation`]). Rejected: telling the caller per curve whether it
-/// holds, which every caller would have to check and fit itself.
-///
-/// Decision: the deviation of a curve held so is not passed on. It is at most [`FIT_ACCURACY`] (the measure keeps a
-/// curve within it, the fit reaches it), a tenth of the linear resolution, which no tolerance falls below: the
-/// deviation of a fit does not raise the tolerance of an edge, as for every fit of a curve in a parameter plane.
-/// Rejected: an answer with its deviation, which every caller would carry into a tolerance it cannot change.
-///
 /// # Preconditions
 /// `from` lies in [lo, hi]; `curve` lies on the surface of the carrier with its curve at `from`.
 ///
@@ -740,14 +677,6 @@ impl ContinuedEnd {
 /// its data ([`Continuation`]), for the objects built along it: per end the branch traced from the end of the data
 /// with their 2-jet as its first node ([`ContinuedEnd`]), kept and traced on as far as it is asked, and every answer,
 /// the first or one after an answer before, cut from it.
-///
-/// Decision: one branch per end, kept, and shared by all who hold the continuation. Each blend surface along an edge
-/// and each support of a ball rolling along it asks for the same continuation, and each answer traced its own branch
-/// from the end of the data or of the answer before: the same branch again for every object (the rim of a plate whose
-/// face beyond was lost in the sewing, 6594 steps of tracing in the round against 4502 on main, where the curve of the
-/// edge traced its branch once for all). Answers cut from one branch also join it C2, up to the rounding of cutting
-/// their pieces at the join. Rejected: keeping the answers by their question, which shares nothing between objects
-/// asking with other strides.
 ///
 /// Invariant: `known` lies on `surfaces` with its curves in their parameter planes. Established by its creator. Each
 /// entry of `ends` is the continuation of `known` at that end. Established on first use.
@@ -954,13 +883,6 @@ impl SurfacePair {
     /// every point outside it, e.g. a start point on the rim of a piece of the parameters that must lie in the region
     /// of its search.
     ///
-    /// Decision: the window bounds the steps, not only the result. A corrector that wanders far from its start
-    /// evaluates the surfaces on the way, and on a blend surface that fits the chunks of its cross sections out to
-    /// where it went: a start on the rim of a leaf of a blend against a twisted sweep stepped to some 17 times the
-    /// length of the edge, whose chunk alone took 200 ms to fit, for a point the search then rejected. Rejected:
-    /// holding every corrector in a window, which would stop the tracing of a branch where its curve goes on (see
-    /// [`SurfacePair::critical_point`]).
-    ///
     /// # Preconditions
     /// `within` holds (u, v) of `start` on each side.
     ///
@@ -1087,18 +1009,6 @@ impl SurfacePair {
     /// The target of the corrector from `start`, the place Newton starts from, held in its bounds: [`CORRECTOR_TARGET`]
     /// times the sine of the angle between the normals of both surfaces there, at least the rounding at the size of the
     /// coordinates ([`CORRECTOR_ROUNDING`]).
-    ///
-    /// Decision: the target is scaled rather than [`CORRECTOR_TARGET`] itself, because a point within r of both
-    /// surfaces lies up to r / sin θ off their intersection where they meet at the angle θ: where they meet at a small
-    /// angle (a parabola of a plane and a cone far from its vertex, two surfaces nearly touching) the exact points
-    /// would scatter across the branch by far more than the accuracy of the pieces, which then cannot converge. Scaled,
-    /// the points are as accurate along the branch as across it.
-    ///
-    /// Decision: the target is taken where Newton starts, after the one clamp of the start into its bounds, which hold
-    /// every end beyond which a surface is not evaluated ([`Surface::search_bounds`]). A predictor or a point of a
-    /// piece can lie beyond such an end, and the normals there are no admissible evaluation. Rejected: holding the
-    /// start a second time for the target alone, at the ends of the whole surface, which was a second rule for the same
-    /// place.
     ///
     /// # Preconditions
     /// `start` lies where both surfaces are evaluated.
@@ -1276,12 +1186,6 @@ impl SurfacePair {
     /// Newton is bounded where the surfaces end within `within`, per side (a, b) the window of the parameters where the
     /// point is looked for ([`Domain::bounds`], [`Surface::domain_around`]): the region of a search for singular
     /// points, the window of a search about the last node at the end of a branch.
-    ///
-    /// Decision: the window is asked of the caller, not the whole domain taken from the surfaces. Where a search looks
-    /// for singular points in its region, the whole domain of a blend surface costs the fits of all its chunks beyond
-    /// the edge only to bound a Newton that starts and ends in the region. Rejected: giving the pair a region for all
-    /// its solves, which would end every branch at the bound of the region where tracing continues it beyond: the end
-    /// of a branch and the continuation of the curve beyond its edge are defined by the ranges of the surfaces.
     ///
     /// # Preconditions
     /// `within` holds (u, v) of `start` on each side.
@@ -1491,13 +1395,6 @@ impl SurfacePair {
     /// [`MARCH_TARGET_ANGLE`] times its distance of the prediction there, the bound the corrector of every step keeps;
     /// it is looked at only where the parameter across its line moves within [`POLE_STEP_REACH`] times the change of
     /// the parameter over the step (by the rate and the acceleration of the node), and none is evaluated elsewhere.
-    ///
-    /// Decision: the pole itself as the end of the step, not the corrector. On a pole the parameter along its line is
-    /// free, so the Jacobian of the corrector is singular there, also with the line as its condition; on a sphere and
-    /// at the apex of a cone the corrector did not converge within a step of the pole, also on an implicit surface,
-    /// which has no bounds of its parameters while tracing, and the branch ended in an undecided region a step before
-    /// the pole. Rejected: the corrector with the parameter along the pole fixed as well, which pins a value the branch
-    /// does not choose.
     ///
     /// # Cost
     /// Per pole of the surfaces O(1); where the step may reach one, an evaluation of its point, a foot on the other
@@ -1747,18 +1644,6 @@ impl SurfacePair {
     /// True if the step from `node` to `to` keeps to the sheet of each surface: (u, v) moved by at most
     /// [`MARCH_JUMP_SPANS`], with `to` unrolled to `node` on the periodic surfaces ([`Self::unrolled`]).
     ///
-    /// Decision: a step is also bounded in the parameter planes, not only in space. Where the surfaces touch, the
-    /// tangent of a node is uncertain, and where the branch runs straight with a parameter at rest the step width
-    /// reaches the model extent: from the point where a plane through the axis of a circle meets a side of a twisted
-    /// sweep along it (bug report 2026-11-07-002014, a straight edge of a profile twisted by 34°), a step of 500 m went
-    /// 8 m off the branch, which is within the margin of the corrector at that width. Since the side is nearly parallel
-    /// to the plane there, that moved v by 434 radians, and the corrector converged on another ruling of the sweep, in
-    /// the same plane and turned by little. The pieces between two nodes on different sheets met the accuracy nowhere,
-    /// and the refinement between them ran for 40 seconds. Now the step is halved like one the corrector refuses, and
-    /// the branch ends at the touch as at any singular point. Rejected: bounding the step width by the search region,
-    /// which the curve does not know; [`Self::within_step`] with its window of half a span each way, which is what a
-    /// regular step uses up, and doubled the steps of ordinary branches.
-    ///
     /// A step onto the bound of a surface is not asked: it is bounded by its reach ([`step_reach`]), and at a pole,
     /// where the parameter along the pole is free, a move in the parameters says nothing about the sheet.
     ///
@@ -1821,13 +1706,6 @@ impl SurfacePair {
     /// lies within [`Surface::search_window`] about that of `from`, as far as a step moves the parameters at most
     /// ([`Self::step_width`]). `to` is unrolled to `from` on the periodic surfaces ([`Self::unrolled`]).
     ///
-    /// Decision: the return of a guide to its seed asks this as well as the nearness in space. A surface whose range
-    /// reaches past a period of what it follows without being periodic (a blend surface on a closed edge, which ends
-    /// once around from the other end of its range) covers the same points twice, at parameters a period apart: a
-    /// guide that passes the point of its seed there has not come back to it, and a branch made closed there would
-    /// jump by that period in the parameter plane. Rejected: comparing the parameters with a tolerance of their own,
-    /// which would need a scale per surface that the spans already give.
-    ///
     /// # Cost
     /// The span widths of each surface at `from`.
     fn within_step(&self, from: &GuidePoint, to: &GuidePoint) -> bool {
@@ -1871,11 +1749,6 @@ fn arc_of_chord(chord: f64, kappa: f64) -> f64 {
 
 /// The length of a step of the guide from `from` to the point `to` with the direction `tangent` there: the arc of a
 /// circle that turns from the direction of `from` to the other, chord · (θ/2) / sin(θ/2) for the turn θ.
-///
-/// Decision: the arc, not the chord (the length of the polygon of the nodes). With the chord the speed of the guide
-/// would be 1 at its nodes and about 1 + θ²/24 between them, a ripple from node to node in the parameter of the exact
-/// points, which the pieces would have to follow with ever finer refinement; with the arc the guide runs at the speed 1
-/// up to terms of the order θ⁴.
 fn step_length(from: &GuideNode, to: Vec3, tangent: Vec3) -> f64 {
     let chord = to.dist(from.position);
     let half = from.direction().angle(tangent) / 2.0;
@@ -1904,13 +1777,6 @@ fn parameter_index(side: Side, axis: ParameterAxis) -> usize {
 /// fixed end ([`TracedBranch::in_fixed_zone`]), where it has more; with `limit` or `closes` it is the last chunk;
 /// `closes` with a limit only on an open branch, and then with [`DomainLimit::Loop`]. Established by the tracing of
 /// [`TracedBranch`].
-///
-/// Decision: whether the guide came back to its seed is `closes` on every branch, not the reason of the end on an open
-/// one. [`DomainLimit::Loop`] is also the reason where the range of a surface ends after a period (a blend surface on
-/// a closed edge), at a bound the guide stops at like any other: read as the return to the seed, it made an open
-/// branch that stopped there a closed one, whose guide never came back (a round of r = 524 over a round of a closed
-/// edge). Rejected: a reason of its own for the return, which every caller of a domain would have to tell from the
-/// end of the range after a period, though both say that nothing new lies beyond.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GuideChunk {
     nodes: Vec<GuideNode>,
@@ -1944,23 +1810,6 @@ impl GuideChunk {
 
 /// The zone of touch at a singular end of a branch: how far from its end only the foot of the guide counts as the
 /// exact point, and where the branch ends.
-///
-/// Decision: a zone has an end besides its length. With its length alone, the last node of the guide would be the
-/// critical point of the distance of both surfaces near the last node tracing reached. Where two branches cross, every
-/// point of the intersection is such a critical point, and the four branches would end apart, as far as tracing came
-/// before the corrector failed (10⁻⁵ to 10⁻⁴ mm); their curves in the parameter plane would leave a gap at the common
-/// vertex. The creator therefore fixes the point of the crossing as the end of every branch there.
-///
-/// Decision: a fixed end also ends a guide that passes it. Where the surfaces only come within the tolerance of each
-/// other at a crossing instead of touching there exactly (two blends that touch a common support at one point, each
-/// fitted within [`FIT_ACCURACY`]: 2·10⁻⁷ apart there), their exact intersection near it is a hyperbola, whose arms
-/// turn around the point at the distance of its vertex (√(2 · gap / |λ|), λ an eigenvalue of the difference of their
-/// second fundamental forms: 2·10⁻³ mm there). Tracing follows such an arm around the corner instead of running into
-/// the point, since its steps there (a tenth of the radius of the turn) stay above [`MARCH_MIN_STEP`]; whether it
-/// runs into the point or turns depends on the gap of the fits, not on the tolerance. For the creator, which decided
-/// with the tolerance that the branches cross there, the guide ends at the fixed end either way. Rejected: ending the
-/// branch at the node nearest to the point, which lies up to the distance of the vertex away, more than a vertex may
-/// absorb; and a smaller [`MARCH_MIN_STEP`], which only moves the gap at which tracing turns.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TouchZone {
     /// The length in t from the end of the guide; where the end is fixed, also how far from it the guide counts as
@@ -2130,17 +1979,6 @@ pub(crate) struct TracedBranch {
 /// The pieces of the curve over chunk `index` of the guide, built span by span: span i runs between nodes i and i + 1
 /// of the chunk, in the direction of tracing ([`TracedBranch::span_in`]).
 ///
-/// Decision: the pieces are built per span of the guide, not per chunk. A chunk holds up to [`GUIDE_CHUNK_STEPS`]
-/// steps, and where a branch runs straight its steps grow to the edge of the model space: one chunk of a guided loft
-/// cut by a plane reached from the seed to t = 294 while the faces asked for t < 10, and refining its far spans, where
-/// the extended loft is wild and the corrector struggles, cost 220 ms of a search that needed the first few spans.
-/// Each piece depends only on its two nodes ([`TracedBranch::refine`]), so a span refined alone has the bits it has in
-/// the whole chunk, and the spans are a chain, built in the direction of travel: whether a span exists depends only on
-/// the spans before it, and the curve ends at the first span that cannot be built, wherever someone asks. Rejected:
-/// pieces per chunk built up to the parameter asked for, which would rebuild the chunk whenever someone asks further
-/// and give a point other bits after that; a chunk of fewer steps, which costs the same per node and only moves the
-/// waste.
-///
 /// Invariant: `count` is the number of spans of chunk `index` of the guide, at least one, and span 0 has pieces;
 /// a chunk of pieces follows only where the last span of this one has pieces up to its end. Established by
 /// [`TracedBranch::piece_chunk`].
@@ -2156,11 +1994,6 @@ struct PieceChunk {
 
 /// The pieces of the curve over one span of the guide, between nodes `node` and `node` + 1 of chunk `chunk`, and the
 /// deviation measured for each.
-///
-/// Decision: the deviation per piece, not the largest of the span. A guide runs on beyond the range asked of it, up to
-/// a crossing of the surfaces outside the region, where its last pieces deviate by what the crossing leaves of them
-/// (5 · 10⁻³ mm, 31 mm beyond the end of a cut of two cylinders of radii 41 and 46 that touch there), and a larger unit
-/// took the range before it down with it. Rejected: ending the pieces at the region, which a curve does not know.
 ///
 /// Invariant: `errors` holds one deviation per piece of `spline`, which starts at node `node`; where `cut` is set, the
 /// pieces end short of node `node` + 1, at the last node before which every exact point was found, and no span
@@ -2225,23 +2058,7 @@ impl TracedBranch {
     /// gets the tangent and the curvature of the node before it, its (u, v) unrolled next to that node.
     ///
     /// False, with the nodes as they were, where the end lies neither ahead of the first node of the chunk nor on it:
-    /// the guide did not run into this end. Decision: a result, not a precondition. The creator fixes the end where it
-    /// decided, with the tolerance and the second order of both surfaces at a point, that branches cross; the guide
-    /// from its seed follows the surfaces themselves. Where they touch along a curve within the tolerance and weave
-    /// through each other on the way (the side of a round read from a file, lying within the accuracy of that file on
-    /// the cylinder beside it), the guide stops at the zone of another touch a chunk or more beyond the point fixed
-    /// for it, or without ever coming near it. It ends there, and its creator finds a branch that does not end at the
-    /// point it fixed. As a precondition this aborted a part of the library of real parts. Where the end lies ahead
-    /// of the first node, the nodes beyond it give way as before, however far the guide ran on within the chunk.
-    ///
-    /// Decision: within the angle of a step, not only ahead. A guide that follows an arm of the hyperbola around a
-    /// crossing (see [`TouchZone::end`]) turns before it stops, as it passes the end or as its steps fall below
-    /// [`MARCH_MIN_STEP`] near the vertex of the arm; its last nodes then point across the end. The quintic from such
-    /// a node into the end, with the tangent of the node at both, left both surfaces: by 8·10⁻³ mm on the cut of two
-    /// blends at the corner of the round of three edges at r = 13, more than an edge may deviate
-    /// ([`pm_numerics::MAX_LOCAL_TOL`]). Rejected: only where tracing passes the end, which left the guide that stops
-    /// near the vertex as it was. Within the zone only: the node at its border ([`TracedBranch::step`]) ends the
-    /// zone, and the arm of a hyperbola there need not point at the end yet.
+    /// the guide did not run into this end.
     fn end_at(&self, nodes: &mut Vec<GuideNode>, zone: TouchZone, sign: f64) -> bool {
         let end = zone
             .end
@@ -2294,15 +2111,6 @@ impl TracedBranch {
     /// ([`TouchZone::comes_near`]), or its only node lies that near. Then the nodes give way to the end
     /// ([`TracedBranch::end_at`]).
     ///
-    /// Decision: an end the guide does not come near in the chunk it stops in is not the place it stopped at. The
-    /// length of the zone is how far from the end the guide counts as running into it or passing it; whoever fixed
-    /// the end where the guide does not come gave it to the wrong guide, and the guide ends where it stopped, as
-    /// without the end. Before, such an end became the last node wherever it lay ahead of a node of the chunk,
-    /// whatever lay between: a guide that ran 250 mm away from the end fixed for it and stopped where two lofts
-    /// touch was ended in that end 77 mm across from its last node but one, and the piece between, 20 mm of it off
-    /// one loft by 0.37 mm, came back as a part of the branch. Rejected: asking only whether the end lies ahead of
-    /// the node the guide stopped at, which an end across from it does not, as one the guide ran past does not.
-    ///
     /// # Preconditions
     /// The end of `zone` is fixed; `nodes` are those of a chunk, at least one.
     fn came_to_end(nodes: &[GuideNode], zone: TouchZone) -> bool {
@@ -2334,12 +2142,6 @@ impl TracedBranch {
 
     /// True if `node` lies in the zone of the end fixed for `direction` ([`TouchZone::holds`]), where the nodes may yet
     /// give way to that end ([`TracedBranch::end_at`]).
-    ///
-    /// Decision: a chunk does not end on a node in such a zone, but runs on beyond its steps until it leaves the zone
-    /// or the branch ends. The nodes give way to the end only within the last chunk, and a branch that runs from its
-    /// seed into a crossing within less than the length of its zone (the cut of two blends of a corner, 0.003 long)
-    /// kept two nodes in the zone where a chunk of four steps ended, and its end moved. Rejected: letting the nodes
-    /// give way across chunks, which would change a chunk after it is built.
     fn in_fixed_zone(&self, direction: Direction, node: &GuideNode) -> bool {
         self.zones[direction.index()]
             .is_some_and(|zone| zone.end.is_some_and(|end| zone.holds(node.position.dist(end.position))))
@@ -2426,17 +2228,6 @@ impl TracedBranch {
             let gives_way =
                 compare_exact(gap, MARCH_MIN_STEP, "a distance against the bound of the march") == Ordering::Less;
             let before = if gives_way { node } else { next };
-            // Decision: a return reaches the seed ahead, in the direction of travel: the seed lies more than the linear
-            // resolution ahead of the node the closing step starts from along its tangent. The step width is the
-            // width at the new node, and where it grows fast, it can exceed the way the guide has come: the round of
-            // r = 3 of the edge and the inner face of the notch in a ring revolved by 324° (bug report
-            // 2026-10-30-220737) traced a cut of its sheet with steps of 0.027 mm, two of them, away from the seed
-            // by more than two widths, and then a step width of 0.118 mm at the third node, 0.082 mm behind the seed
-            // with a tangent along its own: the open branch ended there with a loop, the closed branch built for it
-            // ran on to a singular point and never came back. Within the resolution the seed lies beside the node,
-            // which is no return either: a closing step starts at least the smallest step from the seed and turns by
-            // less than MARCH_MAX_ANGLE, so the seed lies far ahead. Rejected: measuring `away` against the largest
-            // step width so far, which a width that grows after the guide is away would pass as well.
             let ahead = match classify(
                 (back.position - before.position).dot(before.direction()) * sign,
                 LINEAR_RESOLUTION,
@@ -2444,15 +2235,6 @@ impl TracedBranch {
                 Comparison::Greater => true,
                 Comparison::Less | Comparison::Within => false,
             };
-            // Decision: the seed is near where the next step from `next` reaches it: it lies no further along the
-            // tangent than the step width, in the plane at which the step ends, and no further from `next` than the
-            // step reaches ([`step_reach`]). The seed lies off the tangent by the bend of the branch, so its distance
-            // exceeds its way along the tangent: library part 00997523 (a hole of r = 4.25 into a bore of r = 28 at
-            // right angles) left a node 0.42042 from the seed at a width of 0.42036, but only 0.41989 ahead along the
-            // tangent; its next step passed the seed by 0.00047, which then lay behind, and the branch ran around its
-            // loop a second time, its ring edge and both loops at it twice around. Rejected: the distance against the
-            // width, which let that step pass the seed; the distance against the reach alone, which also closes where
-            // the next step ends short of the seed, with a last step longer than the width instead of one more step.
             let along = (back.position - next.position).dot(next.direction()) * sign;
             let reaches = compare_exact(
                 along,
@@ -2520,18 +2302,6 @@ impl TracedBranch {
     /// step, within [`MARCH_MIN_STEP`], that ends at least [`MARCH_MIN_STEP`] outside the border of the zone (its
     /// length from the end): the step as wide as the distance to the border if it ends outside, else one found by
     /// halving that width. The step that runs in stays where none is found.
-    ///
-    /// Decision: a step does not jump into the zone of a fixed end. Within the zone the foot of the guide counts as the
-    /// exact point, and the zone ends at the first node at least its length from the end
-    /// ([`TracedBranch::zone_ranges`]); a step that runs from far outside into the zone took all of it into the zone.
-    /// On the cut of two blends at the corner of the round of three edges at r = 16, one step of 0.74 mm ran into the
-    /// zone of 0.017 mm, and there the foot of the guide on a lay 1.4·10⁻³ mm off b, more than an edge may deviate.
-    /// The node at the border comes from the corrector of tracing, as every node. By halving, since where a step
-    /// overshoots the crossing the corrector pulls its end back towards it: a width cut to the distance from the
-    /// border, or by how far the step ran in, still ran in (the round of two edges at r = 4.9). Rejected: a node put at
-    /// the border after tracing, pulled onto both surfaces from the guide of the long step, whose pieces then needed
-    /// exact points at 1.6 lengths of a zone from a crossing, where the corrector failed; and a zone that ends at its
-    /// length between two nodes, where the exact points jump by the deviation of the guide there.
     ///
     /// # Cost
     /// Where a step runs into the zone, one more step, or up to log₂(width / [`MARCH_MIN_STEP`]) more where the
@@ -2645,12 +2415,6 @@ impl TracedBranch {
 
     /// The direction from the seed in which t lies on an open branch: ahead for t > 0, behind for t < 0; the seed
     /// itself ahead, unless the branch ends there ahead ([`TracedBranch::has_pieces`] of the first chunk ahead).
-    ///
-    /// Decision: the seed belongs ahead by the same question by which the reach ends the branch there, the pieces of
-    /// that chunk, not by the nodes of its guide. Where the pieces of the first chunk ahead cannot be refined, the
-    /// reach ends the branch at the seed with [`DomainLimit::Singular`], and the seed is the end of the pieces behind;
-    /// asked by the nodes of the guide, the seed lay ahead, where there are no pieces, and its evaluation panicked
-    /// although it lay in the domain (a cut of two rounds of a spindle, r = 25).
     fn direction_of(&self, t: f64) -> Direction {
         match compare_exact(
             t,
@@ -2714,12 +2478,6 @@ impl TracedBranch {
     /// The end of the guide of an open branch in `direction` and the border of `zone` there: the first node from that
     /// end towards the other end at least the length of the zone away, the other end itself if there is none.
     ///
-    /// Decision: the guide towards the other end is traced only as far as the border. Collecting every node of the
-    /// guide first traced it to its other end, which can lie far beyond the part of the branch in use: a branch of a
-    /// blend and a plane over [−25.3, 2.5] with a zone of 0.005 at its end ahead traced 458 nodes behind, to t = −211,
-    /// to find the border two nodes from the end. The border is the same node either way: the nodes are those of the
-    /// definition, in the same order.
-    ///
     /// # Cost
     /// The guide in `direction` to its end, which the end needs; towards the other end only up to the border.
     fn zone_border(&self, direction: Direction, zone: TouchZone) -> (f64, f64) {
@@ -2770,17 +2528,6 @@ impl TracedBranch {
     /// perpendicular to the tangent of the guide; in a zone of touch the foot of the guide on a and the foot of that
     /// on b. At a pole the parameter that does not determine the point is that of the guide, the limit along the
     /// branch (see [`SurfacePair::off_pole`]).
-    ///
-    /// Decision: on an analytic surface the start value in (u, v) is the inverse of the position of the guide,
-    /// unrolled next to the chord of the two nodes around t in (u, v), neither the interpolated (u, v) itself nor
-    /// unrolled next to it. The position follows the branch in space more closely than (u, v) its image, which the
-    /// nonlinear parametrization bends; where a step is long (a branch running straight off, e.g. a parabola on a cone)
-    /// and the branches lie close in (u, v), the interpolated (u, v) can start the corrector on the other branch, and
-    /// the exact points jump. The representative comes from the nodes, which tracing unrolled one from the other, and
-    /// not from the quintic between them: over a long step whose (u, v) bend sharply (an arm of a hyperbola on a cone,
-    /// whose rates in (u, v) fall like the inverse of the distance travelled), the second derivatives at the nodes
-    /// throw the quintic in (u, v) periods off, an exact point unrolled next to it lands a period away from its
-    /// neighbours, and refining between them never converges. The chord cannot overshoot its nodes.
     fn exact_on(&self, nodes: &[GuideNode], t: f64) -> Result<GuidePoint, SolveError> {
         let (near, tangent, chord) = TracedBranch::guide_at(nodes, t);
         if self.in_zone(t) {
@@ -2956,15 +2703,6 @@ impl TracedBranch {
     /// it, held by the corrector; between them the quintic can reach beyond an end its true curve touches from within,
     /// by its error. The data keep their bits wherever the pieces lie within: they are proven, not changed.
     ///
-    /// Decision: the curve ends where its exact points end, not at the start of the chunk. A branch with a curvature
-    /// that vanishes (on a sweep surface of a line twisted along a straight spine, running off from the spine) takes
-    /// steps up to the model extent, so that the nodes of one chunk reach far beyond the faces where the branch is
-    /// asked for, and the corrector gives out out there; the chunk took the part near the seed down with it, and the
-    /// branch ended at its seed. Kept per piece, each piece still depends only on its two nodes and the end only on the
-    /// guide, so the curve stays deterministic however far it is evaluated. Rejected: bounding the range of the sweep
-    /// surface, which is unbounded as its definition; tying the step width to the search region, which the curve, an
-    /// immutable object, does not know.
-    ///
     /// # Preconditions
     /// Chunk k exists and has more than i spans.
     ///
@@ -3060,25 +2798,6 @@ impl TracedBranch {
     /// The exact point at t of `piece` ([`TracedBranch::exact_on`]) on the sheets of its nodes: the corrector held on
     /// the sheet of each surface at the chord of the two nodes in its parameter plane
     /// ([`SurfacePair::correct_on_sheets`]). In a zone of touch the foot of the guide, as there.
-    ///
-    /// Decision: the sheet as the condition of the point, not a box of parameters nor a second start. The surfaces of a
-    /// fold (a blend surface whose u runs fast across the edge) meet at it in two sheets with opposite orientations,
-    /// and the corrector from the guide converged on the other sheet (u 0.035 beyond the node before it, the tangent
-    /// n_a × n_b reversed), the piece between that point and its neighbours a hook. A box in the parameter planes does
-    /// not tell the sheets apart near a fold, where the rates of (u, v) grow without bound (r18: the box of the piece
-    /// 0.30 wide in u for nodes 0.074 apart held the other sheet 0.08 beyond them). Held on the sheet, Newton shrinks a
-    /// step that would cross the fold, and converges on the sheet of the nodes or not at all. Rejected: a second
-    /// corrector from (u, v) on the chord of the nodes, which found the sheet in the cases seen but without a reason
-    /// that it must.
-    ///
-    /// Decision: the sheet is the orientation at the chord at t, not at the nodes. The march ends at a fold
-    /// ([`SurfacePair::folds_at`]), so the nodes and the chord between them, which cannot overshoot them, lie on one
-    /// sheet; the orientation there is that of the sheet near the point sought, also where the normal turns along a
-    /// long piece. Rejected: the orientations at the nodes, which tell a fold from a turn only where the normal turns
-    /// by less than a right angle between them: the cap of a twisted tool cuts its side along the profile, a straight
-    /// branch along which the normal of the side turns by nearly a half turn; its pieces are long (450 mm), the
-    /// normals at their nodes stood more than a right angle apart, and the branch ended at its seed on a fold that is
-    /// none.
     ///
     /// # Errors
     /// As for [`TracedBranch::exact_on`].
@@ -3219,11 +2938,6 @@ impl TracedBranch {
 
     /// The pieces of the curve over [t0, t1], per span of the guide, in the order of the parameter. A range within
     /// one span (a span of the curve, as the searches ask for its box) takes that span directly.
-    ///
-    /// Decision: a span takes part where it meets the range in more than a point. A span that only touches the range
-    /// at one of its nodes adds nothing of the curve over it, but its whole first piece to every box and every bound,
-    /// as [`Pieces::pieces_over`] decides for the pieces within a span; the spans join at the nodes of the guide as the
-    /// pieces within a span join at theirs. A range of one point lies within one span and takes the direct way.
     ///
     /// # Preconditions
     /// [t0, t1] lies in the domain of the branch and is finite.
@@ -3369,15 +3083,6 @@ impl TracedBranch {
     /// of the guide the span of lower t, as [`Pieces::piece`] takes the piece before a node within a span. A t beyond
     /// the end of the reach of an open branch by at most the parameter resolution ([`same_parameter`]) is that end.
     ///
-    /// Decision: parameters within the resolution of each other are the same parameter (the tolerance model), so a t
-    /// that rounding put beside the end of the branch stands for the end, and the branch answers for it instead of
-    /// taking it for one beyond its reach. The last of the stations at which phase A of a blend sampled the opening
-    /// along edge 89 of bug report 2026-10-30-130238, an intersection curve ending at t1 = 94.48670006787317, came out
-    /// two ulp beyond it, and the evaluation aborted. The stations no longer leave their range
-    /// ([`pm_numerics::part_bounds`]); the end holds for every other caller that computes a parameter at the end of a
-    /// range. Rejected: clamping every t into the reach, which would hide a parameter far beyond it, a bug of the
-    /// caller.
-    ///
     /// # Preconditions
     /// t lies in the domain of the branch, or beyond its end by at most the parameter resolution.
     ///
@@ -3425,12 +3130,6 @@ impl TracedBranch {
 
     /// The span of pieces in `direction` that holds t, see [`TracedBranch::locate`]; empty where the pieces end
     /// before t.
-    ///
-    /// Decision: on every node the span of lower t, which behind is the span farther from the seed, also where it
-    /// lies in the next chunk: one rule for every node, so that the curve has the same bits at a node however the
-    /// chunks divide the guide. Where the span of lower t has no pieces (they end at the node), the other span holds
-    /// the node at its end. Rejected: the span nearer to the seed at the boundary of two chunks, as the pieces of whole
-    /// chunks had it, which made a node behind evaluate differently whether a chunk ended there or not.
     fn span_holding(&self, direction: Direction, t: f64) -> Option<&SpanPieces> {
         let (k, i) = self.span_index(direction, t)?;
         let chunk = self.piece_chunk(direction, k)?;
@@ -3632,10 +3331,6 @@ fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
 /// the module: in the power basis, which the branch evaluates, and as the Bézier points after Hermite, which the data
 /// take ([`TracedBranch::curves`]).
 ///
-/// Decision: the Bézier points kept beside the power basis, not converted back from it. The first and the last point of
-/// a piece are its nodes exactly, so the data end at a node with its bits (a branch that ends at the pole of a sphere
-/// ends on the pole, not a rounding beside it); converted back they would carry the rounding of both conversions.
-///
 /// Invariant: `points` has one entry per piece of `pieces`, the Bézier points from which that piece was built.
 /// Established by [`GuideSpline::new`].
 ///
@@ -3728,12 +3423,6 @@ impl TracedBranch {
     /// A creator that knows a crossing before it traces a branch towards it gives the zone with its end fixed from the
     /// start: the guide then ends there also where tracing passes the crossing (see [`TouchZone::end`]).
     ///
-    /// Decision: in a direction where neither branch fixes the end of its zone, or both fix the same zone, the guide
-    /// is the same (only a fixed end moves where it ends), and the new branch shares the chunks of this one there
-    /// instead of tracing them again: a branch of a blend and a plane traced its guide over [−25.3, 0] a second time
-    /// for a zone of 0.005 at its other end (arc-slot r27, Fillet 20: 169 of 505 marching steps). The pieces are
-    /// built anew, since the zones change them.
-    ///
     /// # Preconditions
     /// The branch is open; a zone only at an end where it runs into a singular point or passes the fixed end of the
     /// zone within its length, that end on both surfaces within the tolerance.
@@ -3765,12 +3454,6 @@ impl TracedBranch {
     /// True if t lies in the zone of touch of the guide in `direction` ([`TracedBranch::zone_ranges`]): between the end
     /// of the guide there and the node at the border of the zone, each within the parameter resolution, which a
     /// measured t at a node of the guide may miss it by. False where the branch has no zone in that direction.
-    ///
-    /// Decision: a rule of its own beside [`TracedBranch::in_zone`]. That one decides how the curve is evaluated at a
-    /// t the caller chose, exactly, since at a node of the guide both ways to the exact point agree and a tie changes
-    /// nothing, and asks every zone. This one asks for an end of the data that was measured (the end of a walk, a foot)
-    /// whether it is the end of the guide in one direction, and a t within the resolution of the border or of the end
-    /// belongs to the zone.
     ///
     /// # Cost
     /// O(1) once the ranges are found; finding them traces the guide to its ends ([`TracedBranch::zone_border`]).
@@ -3915,12 +3598,6 @@ impl TracedBranch {
     /// The pieces are the curve within the rounding of the conversion: a NURBS curve evaluates them by its basis
     /// functions where the branch evaluates them by Horner's scheme, both from the same Bézier points.
     ///
-    /// Decision: a part of a piece within the parameter resolution of an end of the range is no piece of the data. Its
-    /// points lie within the resolution of the end of the piece beside it, and its knots would lie within the
-    /// resolution of each other, which no knot vector holds; a parameter of the range there is the end of the data
-    /// ([`Nurbs::domain`], the bounded end). A range within the parameter resolution as a whole is the piece that
-    /// holds its middle: there is no shorter piece of the curve.
-    ///
     /// # Preconditions
     /// t0 ≤ t1, both finite, in the domain of the branch: an open branch reaches both; a closed one gives [0, period].
     ///
@@ -3928,13 +3605,6 @@ impl TracedBranch {
     /// [`NurbsError::Singular`] where the regularity of a curve cannot be proven (a curve in a parameter plane that
     /// nearly stands still, beside a pole); the other errors of [`Nurbs::from_c2_quintics`] do not occur, the nodes of
     /// a guide lying far more than the parameter resolution apart.
-    ///
-    /// Decision: the data bounded by the end of the data at both ends are built once per range and kept with the
-    /// branch; another question over the same range shares them (a clone of their points, the intervals already
-    /// extracted in them). The search asks the same range several times (whether the part about the seed is regular,
-    /// the data of the result, again at a junction), and each build proved the regularity of three curves anew: in the
-    /// rounds of a plate of four lobes about 59 000 intervals extracted for that. Rejected: the data with other limits
-    /// kept as well, which the search asks once.
     ///
     /// # Cost
     /// The pieces over the range, built as far as they are not yet; once per range a conversion to Bézier form per
@@ -4106,11 +3776,6 @@ impl TracedBranch {
     /// the data over the range answer with [`NurbsError::Singular`] ([`TracedBranch::curves`]), asked of the pieces
     /// without building the data.
     ///
-    /// Decision: the pieces, not the data. The search asks whether the part of a branch about its seed is regular
-    /// ([`crate::surface_traced`]), and building the data for it converted the pieces and proved the regularity of
-    /// three curves over the range for each piece it cut off. The pieces are the data within the rounding of the
-    /// conversion, and their regularity is that of the data.
-    ///
     /// # Preconditions
     /// As for [`TracedBranch::curves`].
     ///
@@ -4134,19 +3799,6 @@ impl TracedBranch {
     /// that 2-jet bitwise: their first node is the position, the derivative and the second derivative of `curve` and of
     /// both `pcurves` at the end, the same bits. A pure function of its arguments: the same question gives the same
     /// branch.
-    ///
-    /// Decision: the continuation is traced from the end of the data, with their 2-jet as its first node, not from the
-    /// seed of the branch: the data are all that is left of the branch, and a continuation that starts with their 2-jet
-    /// joins them C2, whatever traced them. Rejected: continuing every branch at its creation, which traces for every
-    /// edge what few consumers ever ask for; and replacing the curve of an edge in the World by a longer one, which
-    /// changes an edge of the model for a question about its surroundings.
-    ///
-    /// Decision: the continuation closes at the far end of the data ([`DomainLimit::Loop`]), not at its own first
-    /// node. A branch that comes back around its loop meets the data there first, and beyond it would lie on them
-    /// again; traced from the end, it came back to its first node only after a whole loop more, where the branch traced
-    /// from its seed had ended at the seed. At the round of r = 25 at the foot of a cylinder boss an edge was extended
-    /// 266 mm around the boss, and a sheet lying over itself was traced and sewn before the round failed with the error
-    /// of its retry.
     ///
     /// # Preconditions
     /// The three curves are bounded at `end` (not continued), over one parameter, with the pcurves on a and b of

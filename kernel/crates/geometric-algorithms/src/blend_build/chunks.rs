@@ -32,9 +32,6 @@ struct Fitted {
 /// one whose parameter has the smallest bits, the first a walk over all of them by the bits of their parameter meets.
 /// Found from the neighbours of u in the map and those beside them at the same distance, not by that walk.
 ///
-/// Decision: a fit asks for an exact cross section at every sample, marched from the nearest one known; the walk over
-/// all known ones made the fit quadratic in its samples, a sixth of the time of a round on a revolved part.
-///
 /// # Preconditions
 /// `known` is not empty.
 pub(crate) fn nearest_solution(known: &BTreeMap<i64, SectionSolution>, u: f64) -> SectionSolution {
@@ -168,21 +165,6 @@ impl Build<'_> {
     ///
     /// With the fit, the largest distance of the contact points it carries from the exact ones
     /// ([`Self::contact_error`]), measured at the places of all its exact cross sections, which are at hand only here.
-    ///
-    /// Decision: interpolation with exact derivatives instead of least squares. The least squares takes
-    /// [`FIT_SAMPLES_PER_SPAN`] exact cross sections per span and measures at as many more, each a Newton solve of four
-    /// unknowns; the interpolation takes one per node and one per check, and its quintic spans are about twice as long
-    /// for the same accuracy. The derivatives by u come in closed form from the implicit function theorem, the second
-    /// order of the system for the motion of the frame ([`Self::accelerations`]), not from differences, whose step
-    /// decides the accuracy. Rejected: Hermite pieces from the value and the first two derivatives at every node, which
-    /// needs the second derivatives of X and Y and so the third of the centre of the ball; the cubic spline through the
-    /// points alone, which needs about 1.7 times the exact cross sections.
-    ///
-    /// Deviation: the radius of a linear course has a kink at each inner sample, where r′ jumps and with it the offset
-    /// c = −r·r′ / |M′| of the circle: the cross section itself jumps there, which no fit holds, and a range with such
-    /// a sample does not converge and ends before it (the same as for the least squares before). Within a piece of the
-    /// course r″ follows from the speed of the edge alone ([`Self::radius`]), and the samples at the ends of [t0, t1]
-    /// are ends of the chunks.
     ///
     /// # Preconditions
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
@@ -387,9 +369,7 @@ impl Build<'_> {
     /// place outside lies farther than that from the exact one along the curve or beyond its end, and its deviation is
     /// ∞, which no accuracy meets: the span is halved like every span that misses it (the circle of that span deviated
     /// by 176 as well). A converged fit that carries such a place at a known cross section has the contact error ∞
-    /// ([`Self::contact_error`]), so that its contact curves are not taken from the places it carries. Rejected:
-    /// holding the place in the window, which measures a point the fit does not carry; asking the curve whether it goes
-    /// on to the place, which beyond the data builds its continuation up to wherever an unrefined fit puts it.
+    /// ([`Self::contact_error`]), so that its contact curves are not taken from the places it carries.
     ///
     /// # Cost
     /// Per side an evaluation of the support and an arc tangent; on a support by a curve its window about the exact

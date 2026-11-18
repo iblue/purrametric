@@ -1,17 +1,6 @@
 //! The hole feature: holes at points of sketches, per point (an instance) a tool turned about the axis from a
 //! half-section (bore, counterbore or countersink, drill point), all tools subtracted from the bodies of the scope in
 //! one boolean per body.
-//!
-//! Decision: a feature of its own and not a revolved cut the application builds. Only a feature of its own knows its
-//! instances, where a hole starts at the part, the roles of its faces and its thread.
-//!
-//! Decision: the half-section is no sketch. Its segments are no entities a user drew; a hidden sketch would give them
-//! names nobody knows. The faces get roles instead (`Bore`, `Counterbore`, `Shoulder`, `Countersink`, `Entry`, `Tip`,
-//! `Start`, `End`), each with the points of its instance as sources, so that instances differ by their points and not
-//! by a number.
-//!
-//! Decision: the axis is the normal of the sketch of the point, not the normal of a face: a point of a sketch on a
-//! plane of the origin has no face, the normal of its sketch always exists.
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -55,9 +44,6 @@ pub struct HoleShape {
 }
 
 /// What widens a hole at its start.
-///
-/// Decision: a type of its own and not options of [`HoleShape`], because a counterbore and a countersink have different
-/// measures. A counterdrill and a spotface join as variants when they are needed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HoleHead {
     /// Nothing: the bore starts at the start.
@@ -100,9 +86,6 @@ pub enum HoleEnd {
 ///
 /// Measures are finished numbers in mm and rad: expressions are evaluated by the application before it regenerates
 /// the feature.
-///
-/// Deviation from the extrusion: no [`crate::ToolOperation`], because a hole always removes material; the scope stands
-/// in the feature.
 ///
 /// Invariant: at least one location. Established by [`HoleFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
@@ -642,9 +625,6 @@ impl HoleFeature {
 /// gap to the nearest crossing behind the start, or to the start of `range` if there is none; at the start itself
 /// where material lies right behind it (the point inside a body) or the axis runs in a face. Crossings within
 /// [`MAX_LOCAL_TOL`] of a place count as at it, the bound of the tolerances of the faces a point lies on.
-///
-/// Decision: the entry ahead before the entry coming from behind, which drilled into a wall behind the point (library
-/// part 00021256).
 ///
 /// # Errors
 /// [`ParameterError::HoleStartUndecided`] for an undecided crossing before the entry it starts at; [`FeatureError::Operation`]

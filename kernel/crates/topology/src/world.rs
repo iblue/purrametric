@@ -91,14 +91,6 @@ impl World {
     /// An empty world for the solids of a file that are only measured, not modelled on, whose local tolerances may
     /// reach `bound` instead of [`MAX_LOCAL_TOL`].
     ///
-    /// Decision: a property of the world, set when it is made. A file can hold an edge whose curve lies 6 · 10⁻³ mm off
-    /// its faces, tangent to each other, whose surfaces themselves lie 2 · 10⁻³ mm apart there, which no edge within
-    /// [`MAX_LOCAL_TOL`] describes: the exporter's kernel keeps a coarser model. To compare a shape with such a file
-    /// it has to be read. The operations hold that their results keep to the bound of the model, and a world of theirs
-    /// never has this one. Rejected: a larger [`MAX_LOCAL_TOL`], which softens the model; storing the tolerance capped at
-    /// the bound, which leaves an edge that lies off its own tolerance; a separate representation of a file, a second
-    /// way to measure the same solids.
-    ///
     /// # Preconditions
     /// `bound` is at least [`MAX_LOCAL_TOL`].
     pub fn with_tolerance_bound(bound: f64) -> World {

@@ -207,9 +207,6 @@ pub trait OperationsWorld {
     /// profile farthest from the axis is a full turn. A profile on one side of the axis turned by at most a full turn
     /// does not intersect itself; the result is valid if the profile is.
     ///
-    /// Deviation: a function of its own on the product of the extrusion, as the documentation leaves open; the cells
-    /// carry the segment of the path (always 0 here).
-    ///
     /// # Preconditions
     /// The profile is a sheet of one face on a plane; 0 < `angle` ≤ 2π; the callback names every face.
     ///
@@ -498,9 +495,6 @@ pub trait OperationsWorld {
     /// a chain that lies inside the face with both ends, e.g. the edge of a body lying on a face of another that its
     /// faces only touch there: a slit in a loop of its own.
     ///
-    /// Deviation: for created faces only; the same for a planned face joins with the blend, the first operation that
-    /// splits faces before it creates them.
-    ///
     /// # Preconditions
     /// The edges meet each other and the lanes of the face only in vertices, lie in the face, and their curves in the
     /// parameter plane join continuously at the vertices (on periodic surfaces moved by the caller by multiples of the
@@ -585,10 +579,6 @@ pub trait OperationsWorld {
     /// returned, for [`OperationsWorld::merge_faces_along`] of the faces on its sides. The corner of a box on a peg of
     /// the same radius, rounded with that radius, leaves of its bottom only such a face between the rim of the peg and
     /// the rim of the round, and the walls of peg and round, one cylinder, would stay apart across it.
-    ///
-    /// Decision: after a blend, whose rounds alone leave such faces. Rejected: within the merge for every operation,
-    /// which would ask every face of two edges for nothing; consuming the face during the sewing, where the cut of the
-    /// face runs along an edge of its own and the lanes of the face beyond it do not know the sheet yet.
     ///
     /// # Cost
     /// O(edges · log) for the faces, and for a face of two lanes `EMPTY_FACE_PROBES` projections and one closed form of

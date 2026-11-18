@@ -28,11 +28,6 @@
 //! The integrals of the mass properties are taken relative to the centre of the box of the body and in units of its
 //! diagonal: all ten of them are then of the size of the volume, so one target bounds them all, and the second
 //! moments of a body far from the origin do not lose their digits to the parallel-axis terms.
-//!
-//! Rejected: Green's theorem over the whole boundary of D (an inner integral along one parameter, an outer one
-//! along the loops). Exact as well, but it has to close the boundary of D across seams and poles and decide whether
-//! a face without a bounding loop covers the rest of a sphere or a torus a second time, all of which the
-//! triangulation already resolves in one place.
 
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_4;
@@ -59,15 +54,6 @@ use crate::tessellate::PlaneRegion;
 const MASS_BOUNDARY_ANGLE: f64 = FRAC_PI_4;
 
 /// How often the turn of the tangent between sampled points is halved for a face whose integral does not converge.
-///
-/// Why: the triangles of a face reach out to their chords, and where those leave the region the surface need not be
-/// regular (a round that rolls along the rim of a hole folds just beyond its contact curve there, where its cross
-/// section turns about a point inside the circle). The density of the area stays smooth through the fold
-/// ([`SurfaceEval::area_density`]), but it and the curve of a side change fast about it, which a long side takes many
-/// cells to resolve: on the round of r = 13.8 over a hole of r = 10.65 the rule needed more than 1000 cells with eight
-/// chords a circle and few with 64. Three halvings reach 64 chords a circle. Rejected: sampling every face that
-/// finely, which costs each of them more triangles and sides where the coarse sampling converges and gives the same
-/// result.
 const MASS_BOUNDARY_REFINEMENTS: usize = 3;
 
 /// The number of integrals of the mass properties: the volume, the three first moments and the six second moments.
@@ -438,15 +424,6 @@ fn surface_integral<T: Integrand + Send>(
 /// of each face without an edge (a whole sphere or torus). Not a box that surely holds the body: a face that bulges
 /// beyond its edges reaches out of it by its bulge, which changes neither the centre nor the scale by more than its
 /// share; the integrals hold for any centre and scale, which only keep their digits.
-///
-/// Decision: from points of the body, not from the conservative box of its faces
-/// ([`crate::AnalysisBodyRef::bounding_box`]).
-/// That box takes the curves of the edges and in the parameter planes by the boxes of their whole pieces, and a traced
-/// intersection along a straight line (a plane across the slowly twisted face of a sweep) has pieces up to the model
-/// extent long: the box of a body 6 mm across reached 5·10⁵ mm. Scaled by it, the integrals of the faces of the size of
-/// that box summed to the volume of 8 mm³ off by 10⁻² (the relative error of the quadrature times the size), and the
-/// boundary, sampled with chords of that size, came out as two triangles a face. Rejected: tighter boxes of the curves
-/// over a range, which enter searches whose results follow from them bit for bit (see [`CurveEval::part_box`]).
 ///
 /// # Cost
 /// An evaluation per span bound of every edge; a box per face without an edge.

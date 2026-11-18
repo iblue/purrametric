@@ -227,12 +227,6 @@ impl Axis<'_> {
     /// the knots is a sliver, or that lies beyond such an end within the parameter resolution, is that short itself and
     /// visits its piece at the end, instead of none.
     ///
-    /// Decision (every piece the range met was visited): where an end of the range lay a rounding beside a knot (a
-    /// periodic surface from a file whose knots begin at 2.7 · 10⁻¹⁷, a range from 0), the sliver beyond the knot
-    /// became a piece of its own, extracted by de Casteljau at a local parameter of nearly one: its coefficients
-    /// rounding over rounding, its normal cone the whole sphere, so that an intersection never separated it. The
-    /// same rule as for the spans of the angles and of a blend surface.
-    ///
     /// # Preconditions
     /// t0 ≤ t1; a periodic range is finite.
     ///

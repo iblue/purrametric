@@ -7,10 +7,6 @@
 //! degree 7. Near 1, where the rounding of z would reach a small result, the Taylor series of ln(1 + f) at f = x − 1
 //! directly, up to degree 13. `pow` multiplies the logarithm as a double-double by the exponent and takes e^ of the product; an integer
 //! exponent up to [`INTEGER_POWER_LIMIT`] multiplies out exactly instead.
-//!
-//! Decision: tables of 128 entries (4 KB together), against a single reduction by ln 2 and series of degree 13 and 10
-//! with a division: three times faster, which a function as frequent as these is worth. Rejected: larger tables, which
-//! save a term of the polynomial and cost cache lines.
 
 use super::constants::{
     BINARY, DECIMAL, EXP_TABLE_BITS, EXP_TABLE_SIZE, INVERSE_LN_2, LN_2_DOUBLE, LN_2_PIECES, LOG_MIDDLES,
@@ -188,11 +184,6 @@ fn ln_near_one(f: f64) -> (f64, f64) {
 /// log_B(1 + z), z = (m − cᵢ) / cᵢ. The high parts of e · log_B 2 and log_B cᵢ add exactly ([`LogBase`]), and z with
 /// the factor 1/ln B onto them by one exact sum, the larger first: everything else is small against the result and
 /// rounds far below its unit.
-///
-/// Decision: the high parts of the table multiples of 2⁻³², whose sum with e times the first piece of log_B 2 is exact,
-/// against the two exact sums of a table of full double-doubles: the same result to a fraction of a unit in the last
-/// place, two thirds of the operations of the reduction. And a table per base, against the natural logarithm times
-/// 1/ln B as double-doubles at the end, an exact product per call.
 #[inline(always)]
 fn log_double(x: f64, base: &LogBase) -> (f64, f64) {
     let bits = x.to_bits();

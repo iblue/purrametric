@@ -75,12 +75,6 @@ pub trait OrientedShellRef {
     /// decision whether a loop of winding (0, 0) bounds its face from outside, the sign of the area it encloses with
     /// the face on its left ([`OrientedLoopRef::surrounds_face`]).
     ///
-    /// Decision: the genus lives in this layer because the counts of the formula are combinatorial and stay in the
-    /// topology, while the sign of a loop of winding (0, 0) is a decision of the geometry of its curves in the
-    /// parameter plane, made here with a bound of its error. Rejected: a polygon through eight points per lane in the
-    /// topology, an approximation without a bound (each piece off the curve by its sagitta), which is no special case
-    /// of the quadrature within the tolerance and a second answer to the same question.
-    ///
     /// # Errors
     /// [`GenusError::UndecidedLoop`] for a loop whose sign [`OrientedLoopRef::surrounds_face`] leaves open (too thin,
     /// or a quadrature that does not converge); [`GenusError::Characteristic`] if the formula yields no genus.
@@ -136,11 +130,6 @@ pub trait OrientedFaceRef {
     /// The (u, v) range of the face: the range of its layout ([`OrientedFaceRef::uv_layout`]), the box of its loops
     /// in the copy in which they bound it together, extended where it reaches beyond them (over a period, to a pole).
     /// Without a loop the domain of the surface, a periodic direction over [0, P].
-    ///
-    /// Deviation: not the union of the boxes of the lanes. On a periodic surface each loop is aligned on its own, and
-    /// that union misses what lies beyond the loops (a cone up to its apex) or is the complement of the face (a band
-    /// around a torus across v = 2π); every search over the range (intersections, projections, the box in space)
-    /// would miss the face there.
     ///
     /// # Cost
     /// As [`OrientedFaceRef::uv_layout`].

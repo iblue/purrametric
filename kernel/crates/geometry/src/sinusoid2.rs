@@ -1,10 +1,6 @@
 //! The sinusoid in the parameter plane: c(t) = o + (w·t, a·cos t + b·sin t). The curve of an oblique plane section of
 //! a cylinder in its parameter plane: the section runs once around the axis per period, so the angle u grows linearly,
 //! and its height v along the axis is a sinusoid of the angle.
-//!
-//! Exact, it costs no fit (the cubic fit of a sinusoid needs dozens of spans for the accuracy of a fit, each built from
-//! exact points in several rounds of least squares), evaluates with one sine and cosine instead of the basis of a
-//! B-spline, and has an exact box and spans.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;

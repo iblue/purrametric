@@ -1212,8 +1212,7 @@ pub fn sketch_feature(part: &Part, at: usize) -> Result<&SketchFeature, Refusal>
 /// extrusion or the plane a new sketch lies on, and one the edit leaves unconsumed is shown again, e.g. the sketch of
 /// a deleted extrusion. Addition: as systems on the market do, the input of a feature disappears into it. A sketch or
 /// plane consumed before and after the edit keeps whether it is hidden, which the user may have changed to go on
-/// working with it. Rejected: hiding by a request of the application after the edit, which would make one change of
-/// the user two steps of the history.
+/// working with it.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] for a feature that does not exist, a feature to hide that is neither a sketch nor a plane

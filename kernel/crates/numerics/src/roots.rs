@@ -93,29 +93,6 @@ impl Roots {
     /// its rounding (a distance that stays zero beyond a rim, say), the signs of its values there are rounding, and
     /// the change of sign found may lie anywhere in that interval where the computed sign changes.
     ///
-    /// Decision: the search ends on the bracket, with the probe, not on |f| below a floor of noise. With target 0 a
-    /// Newton step that approaches the root from one side rarely meets f = 0, and the bracket, whose far end Newton
-    /// leaves where it is, does not narrow to the resolution; the search waited for a halving and halved from the far
-    /// end down to the resolution, some 40 steps instead of 5, and whether a root cost 5 or 43 steps was decided by the
-    /// rounding of f at it. A floor of noise below which |f| counts as zero would need a model of the rounding of every
-    /// `f`; the probe needs none: the length of the Newton step against the parameter resolution, and the change of
-    /// sign proves the root in the bracket that is returned. Over the part tests the steps of the root search fell by
-    /// half. Rejected: the Newton step from the latest iterate, as before, which after a halving steps from the
-    /// middle, far from the root, and saved a fifth instead of half; from the better end alone, without the step of
-    /// the other end where that of the better one leaves the bracket, which halves where the other end would land
-    /// inside (measured with the end of the smaller |f| as the better one: 17 part tests over their counters against
-    /// 7).
-    ///
-    /// Decision: a few Newton steps without a halving of the bracket, not one. Newton that approaches a root from one
-    /// side leaves the far end of the bracket where it is, so the bracket shrinks by little while the steps converge
-    /// quadratically; the rule that every step halve it bisected each other step and took the next Newton step from
-    /// the middle, far from the root again: a crossing of a line with a twisted sweep took sixteen steps to the target
-    /// of the projection, each a projection onto the sweep, and with the ends known the four crossings of the line
-    /// took 31 million instructions instead of 57. The halving at least every ([`NEWTON_STEPS_UNHALVED`] + 1)-th step
-    /// keeps the convergence of bisection where Newton does not converge. Rejected: a bracket halved over two steps,
-    /// which bisects one step later in the same way; comparing each Newton step with the one before (the safeguard
-    /// of the step alone), which may creep towards a point that is no root while the bracket stays wide.
-    ///
     /// # Parameters
     /// - `f`: the function; returns f(t) and f'(t) at t. The derivative only proposes Newton steps: an approximation,
     ///   or one that is off, 0, of the wrong sign or NaN, costs steps up to the bound under `# Cost`, never
@@ -329,11 +306,6 @@ impl BracketEnd {
     /// True if Newton puts the root nearer to this end than `other` puts it to that one: the better estimate of the
     /// root of the two ends, from which the next Newton step starts and from which the search returns its root. False
     /// on a tie.
-    ///
-    /// Decision: the length of the Newton step, not |f|. Where the slopes at the ends differ, |f| says nothing about
-    /// the distance: D′ of the separation of two curves that meet and then run nearly along each other has the slope 1
-    /// on one side of its root and 2·10⁻⁵ on the other, so the far end there had the smaller |f|, and its Newton step
-    /// landed on the near end again and again; the search took 46 steps where the step from the near end takes 5.
     fn nearer_root(self, other: BracketEnd) -> bool {
         self.newton_reach() < other.newton_reach()
     }
@@ -366,11 +338,6 @@ impl BracketEnd {
     /// where it lands inside the bracket. Empty where it lands farther outside, where it is not a number (a derivative
     /// of 0 or NaN), and where it repeats the last step: from an end that the last evaluation, at `moved`, did not
     /// move, onto the end it did move, the step that moved it, whose estimate is evaluated already.
-    ///
-    /// Decision: the repeated step is no probe. Where the derivative that the caller gives is off (an approximation
-    /// of the slope a fifth of it in a part test), the Newton step from the better end lands beyond the root, there
-    /// the other end, and the same step again lands on it; probing there crept by half the resolution to the next
-    /// halving, 37 steps where the halvings alone take 35.
     ///
     /// # Preconditions
     /// The bracket is wider than the parameter resolution ([`same_parameter`] is false), so the probes at both ends

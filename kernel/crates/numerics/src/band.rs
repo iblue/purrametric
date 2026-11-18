@@ -34,13 +34,6 @@
 //!
 //! Nothing here compares a size of the band against a bound: what a part is follows from its borders and from what is
 //! proven of g over it.
-//!
-//! Decision: the result of a part from the borders and the proofs over the whole part, not from its length or from the
-//! depth of g. A short part of the band may be a lying part (a curve that leaves a surface where its curvature
-//! vanishes), a long one a touch (a flat curve along a curved surface whose curvatures differ). Rejected: a lying part
-//! only where the part is longer than a bound, which makes the result of a sweep jump at a bound that names nothing;
-//! following a part beyond an end of the range to find its other border, which makes the result depend on how far it
-//! is followed and evaluates g where it may not be defined.
 
 use std::cmp::Ordering;
 

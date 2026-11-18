@@ -362,21 +362,6 @@ fn align_loop(world: &mut World, l: LoopId, in_place: bool) {
 /// if any) in place and checks that every loop of these pieces is aligned ([`World::check_aligned`]), so that every
 /// decision of the next step reads windings and tests points against aligned loops.
 ///
-/// Decision: right after each insertion, not once at the end. The methods of the topology take the curves of a chain
-/// as given, and one chain cannot be aligned in both loops it enters: attached where it leaves its loop, it ends
-/// whole periods away from where the rest of the loop continues as soon as the split changes a winding (a pocket cut
-/// off the rim circle of a band on a torus leaves the rim loop winding once, but read from the ends of its curves it
-/// did not wind). The next split of the band at its other rim then found no loop winding against it, moved none into
-/// the new band, and left the rim with the piece on the far side of the chain: a region that was inside at one seam
-/// and outside at another. Only the loops along the inserted edges change their lanes; a moved loop keeps its own.
-/// Rejected: reading [`pm_topology::LoopRef::winding`] as the sum of the moves of the lanes, which answered that one
-/// question but left every other decision of the step (attachment, classification) on loops lying periods apart.
-/// Rejected: aligning every loop of both pieces, which costs as much as the check without being needed; normalizing
-/// the loops into [0, P) at each step, which moved them away from the probes of the pending chains and cost the
-/// classifications of crossed cylinders a fifth more work.
-/// Rejected: taking the contradicting seams in the classification of the boolean as a failure of the model; they
-/// showed a wrong imprint, which is a bug.
-///
 /// # Cost
 /// O(1) on a surface without periods (a plate with thousands of holes imprinted at once costs nothing here); else
 /// O(lanes of the loops along the edges) for the alignment and O(lanes of the pieces) for the check, as for the
@@ -534,11 +519,6 @@ fn loops_at(world: &World, piece: FaceId, v: VertexId) -> BTreeSet<LoopId> {
 /// end is the loop of the lane the chain attaches to there ([`attachment`]); a vertex on one loop only spares the
 /// departure.
 ///
-/// Decision: the loop of the attachment, not the first loop at the vertex. A vertex may lie on two loops of the piece,
-/// where they touch or where both run along one edge (the side face of a twisted sweep on both rims of one side edge),
-/// and a chain across that face from one rim to the other joins the loops: taken as a split, it was inserted between
-/// lanes of two loops.
-///
 /// # Cost
 /// O(edges at both ends); where an end lies on several loops, its departure and its attachment.
 fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
@@ -576,22 +556,9 @@ fn insertion(world: &World, piece: FaceId, chain: &Chain) -> Option<Insertion> {
 /// lies left of its loops: on a face whose (u, v) are mirrored ([`OrientedFaceRef::is_uv_mirrored`]), mirrored
 /// across the u axis, so that every order counterclockwise from a lane runs into the face as on any other face.
 ///
-/// Decision: mirrored, not the tangent with the face on the left ([`OrientedLaneRef::uv_tangent`]). That tangent is
-/// reversed on a mirrored face: as a line it has the face on its left, but as a departure it points back along the
-/// curve, and reversing every departure at a vertex turns them by half a turn, which keeps their order but leaves
-/// the face on the right of the lanes. A chain from a vertex on the rim of the mantle of a hole back to it then took
-/// the wrong side and enclosed the outside of the region between its two branches. The signed curvature of the
-/// face-left tangent already has the sign of the mirrored curve.
-///
 /// Curves that leave along the same tangent (an intersection touching a boundary, e.g. where it reaches furthest
 /// towards an edge and turns back) lie in the order of their curvatures: the one bending more to the left lies
-/// counterclockwise of the other. Decision: two departures count as tangent when their angle Δθ is within what the
-/// tolerance leaves open, as two directions are equal in the tolerance model if they part by at most the tolerance over
-/// the length that matters: at a vertex the distance at which their curvatures part them by the tolerance
-/// ([`is_tangent_within`], |Δθ| ≤ √(|Δκ| · tol / 2), at least the angular resolution). The
-/// tangent of a fitted curve (an intersection) at its end is good to about 10⁻⁴ only, while its curvature tells the
-/// side clearly. Rejected: comparing at the angular resolution, where that error decides; comparing chords at a fixed
-/// distance, which no length of the model fixes.
+/// counterclockwise of the other.
 #[derive(Clone, Copy, Debug)]
 struct Departure {
     /// Where the curve leaves the vertex in the parameter plane: on a face whose two loops run along one edge (the side
@@ -613,11 +580,6 @@ impl Departure {
     /// the vertex by a half turn: their order around the vertex stays that of the parameter plane, where the corners
     /// of the face run clockwise. Mirroring the negated tangent across the v axis gives the direction of travel
     /// mirrored across the u axis, and the curvature of the negated tangent is that of the mirrored curve.
-    ///
-    /// Decision (the negated tangent alone was the rule before): a chain at a vertex the loop of a mirrored face passes
-    /// twice (the corner of a hole joined to the boundary by a chain before, under a square that sits on that corner)
-    /// attached at the wrong corner, so that the hole fell into the piece of the square. Rejected: turning the order
-    /// of the corners at every user of the departures for a mirrored face, which repeats the case at each of them.
     fn new(face: FaceRef<'_>, uv: Vec2, tangent: Vec2, curvature: f64, tolerance: f64) -> Departure {
         let unit = tangent.normalized().unwrap_or(tangent);
         let d = face.surface().derivatives(uv.x, uv.y, 1);
@@ -812,10 +774,6 @@ impl Departure {
 /// its left) attaches: among the lanes that begin there at the place the chain leaves from, the only one, or the one
 /// between whose beginning lane and the reversed ending lane before it the chain lies, counterclockwise from the
 /// beginning lane, on the side of the face.
-///
-/// Decision: the place first, within the minimum size of the tolerance of `v` ([`SurfaceEval::is_same_place`]). Where
-/// two loops of the face run along one edge, a vertex of it lies at two places, from each of which the face lies on
-/// one side; the angles alone compare a departure at one place with the corners at the other.
 fn attachment(world: &World, piece: FaceId, v: VertexId, leaving: Departure) -> LaneId {
     let face = world.face(piece);
     let reach = MIN_FEATURE_FACTOR * world.vertex(v).tolerance();
@@ -869,8 +827,7 @@ fn arc(world: &World, from: LaneId, to: LaneId) -> Vec<LaneSpec> {
 /// a new hole in a plate with thousands of holes then classifies only the loops near it. If instead the region is
 /// the outside of its loop (the plate around a hole cut into it), its complement, bounded by the loop run the other
 /// way, lies within the box: a middle outside the box is inside the region, and one within it is inside exactly when
-/// it is outside the complement. Rejected: classifying every loop against the outside of the hole, which cost a
-/// classification per hole already cut for every hole cut, O(n²) for a plate with n holes cut at once.
+/// it is outside the complement.
 ///
 /// Two answers follow from the topology of a periodic surface, without classifying (the loops of a face do not cross
 /// the planned one, so each lies wholly on one side):
@@ -1301,14 +1258,12 @@ pub(crate) fn try_imprint_face(
 /// at a probe, which tells nothing about its side: the next probe of the chain decides. Library part 00398403 has a
 /// grid of holes whose chamfers reach each other exactly, each half rim touching the next at its middle; taken as
 /// lying on that side, a half rim stayed in the ring of its neighbour. A chain on the inserted chain at all its probes
-/// stays where it is. Rejected: a probe off the middle alone, which only moves the place where a grid can fail.
+/// stays where it is.
 ///
 /// Classified is against the piece with fewer lanes, and a probe outside the box of that piece where the box bounds it
 /// ([`FaceAlgorithmsFaceRef::try_lies_within`]) is outside it without classifying: a hole cut into a plate with
 /// thousands of pending holes splits off either the disc or the plate, and only the probes near the disc are
 /// classified, against the disc.
-/// Rejected: classifying against `new` always, which cost a classification against the whole plate per pending hole
-/// per hole, O(n² · k).
 ///
 /// # Errors
 /// [`NoRing`] for a piece without area, whose every path to a probe runs along its lanes: an inserted chain lay on the

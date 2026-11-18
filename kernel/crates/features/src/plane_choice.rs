@@ -223,9 +223,7 @@ impl ChosenPlane {
     ///
     /// Why, as CADFS does it too: the frame depends only on the plane, not on where a face lies in it or
     /// how its surface is parametrized. If a face moves within its plane because a dimension changes, the sketch stays,
-    /// and a hole dimensioned to the origin stays where it was. Rejected: the frame of the plane of the face, which
-    /// depends on how the plane arose (for a side face on the start and direction of a line in the sketch below;
-    /// drawn the other way round, the sketch would turn on the face).
+    /// and a hole dimensioned to the origin stays where it was.
     ///
     /// The price: the x axis switches at the threshold between parallel and tilted; only a face whose tilt crosses the
     /// threshold turns its sketch. On a tilted plane `flip` reverses the x axis with the normal (Z × (−n)), on one
@@ -277,13 +275,6 @@ impl PointChoice {
 }
 
 /// The plane something stands on: a sketch lies on it, a construction plane is offset from it.
-///
-/// Deviation: the documentation names this type `SketchPlacement`, with a variant `OnFace`. One type serves the
-/// sketch and the construction plane, so that the choice of a plane is resolved in one place; the variant `On` takes
-/// a reference to a planar face or to a construction plane, and the reference carries which of the two it is.
-/// Rejected: a second type for the source of a construction plane beside `SketchPlacement`, which would resolve the
-/// same choice twice; and a variant per kind of object, which would make every holder match on them although
-/// they differ only in how the plane is read from the state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneChoice {
     /// One of the base planes through the origin of the world.

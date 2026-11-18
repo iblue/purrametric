@@ -39,10 +39,6 @@ use crate::regeneration::Regeneration;
 /// `flip` swaps the two sides. Left and right are seen along the chain from outside the material: the chain that grows
 /// from the first edge of a set, in the direction of that edge. On a concave edge as on a convex one.
 ///
-/// Decision: `flip` and not a reference to the first face. Rejected: a face reference per edge, because a set would
-/// need one per edge of its chain and such a reference could fail on its own when the part regenerates. Chains that
-/// want different sides are different sets.
-///
 /// Invariant: none beyond its fields; [`ChamferMeasure::check`] says whether they are valid, and the feature asks when
 /// it regenerates.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,14 +141,6 @@ impl ChamferMeasure {
     /// [`ChamferMeasure::OffsetAngle`]: the contact on the right support at `width`, and the chord makes the angle α with
     /// the right support, so that in the triangle over the edge the contact on the left lies at
     /// `width` · sin α / sin(a − α). At a right-angled edge the distances are the offsets.
-    ///
-    /// Decision: along the supports, as parts of another system show at edges that are not right-angled. Measured at
-    /// plane edges more than half a degree off a right angle: of the 34 with two lengths whose contact curves were found
-    /// 33 lie at those lengths (19 of 20 parts), one at the offsets; of the 34 with an angle all lie at the width and at
-    /// the triangle, none at offsets. Two equal lengths are lengths as well, not the limit of equal offsets: three parts.
-    /// An equal measure stays an offset ([`BlendSection::Chamfer`]): 428 such edges against 4. Rejected: the offsets of
-    /// the cross section as the numbers of every measure, which the data refute for all but that one. Of the 115 parts
-    /// with such a measure at a slanted edge, 12 built correctly with that reading and 45 with this one.
     ///
     /// # Parameters
     /// - `opening`: the angle between the normals of the supports in radians, in (0, π); not used by an equal measure.
@@ -431,11 +419,6 @@ impl ChamferFeature {
     ///    the first edge of a set comes first in its chain and gives the chain its direction, which the sides of the
     ///    cross section refer to. Faces are named as for a fillet.
     /// 5. **Effect:** no face from all blends together is an error.
-    ///
-    /// Decision: a chamfer overflows only by a notch ([`Overflow::KeepSurface`]); a chord has no ball that could roll
-    /// along the overflowed edge. Older rounds in the way stay the concern of the blend's default, which rebuilds them
-    /// where it fails on the body as it is. Rejected: the sequence of tries of the fillet, of which all but the notch
-    /// are about keeping an edge with a ball.
     ///
     /// Limit: the opening of an edge that the blend adds by propagation is known only after the blend, which reports it
     /// through the names of its faces. A change of the opening along such an edge fails the feature afterwards, and in

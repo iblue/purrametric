@@ -14,12 +14,6 @@
 //! built on it), and the call says why. An ε there makes the comparison intransitive (a ≈ b, b ≈ c, but a ≉ c), breaks
 //! sorting and hides that one question is asked twice.
 //!
-//! Decision: one function for each kind of comparison, with the tolerance as an argument named at the call and derived
-//! from the tolerance model (linear, angle times lever, parameter resolution, second order). Rejected: an ε on every
-//! operator (a comparison `a < b + ε` per call), which chooses a number at each call, still answers with two values and
-//! leaves the noise to decide inside the ε; and a newtype for measured quantities whose comparison operators are
-//! three-valued, which would have to carry every operation of the arithmetic of `f64` for no gain at the comparison.
-//!
 //! The functions for the kinds of quantities live beside the types they compare: [`crate::Vec3::coincides`] and
 //! [`crate::Vec3::side_within`] for points and directions (and those of [`crate::Vec2`]),
 //! [`crate::compare_parameters`] and [`crate::Range`] for parameters, [`crate::touch_zone`] for touches.
@@ -116,16 +110,6 @@ pub fn classify(value: f64, tol: f64) -> Comparison {
 ///
 /// `reason` says at the call why the quantities are exactly comparable, as a non-empty string literal (a lint of the
 /// kernel checks that). It is not evaluated; it appears only in the message of a violated precondition.
-///
-/// Decision: the reason is a parameter, not a comment. A comment may be missing or drift away from its call; a
-/// parameter is part of the call, a lint can require it, and a search for `compare_exact` lists every reason. The
-/// function is inlined, and the literal is only referenced on the path of the panic, so the reason costs nothing at
-/// run time. Measured in the release build for x86-64: a function returning `compare_exact(a, b, reason) ==
-/// Ordering::Less` compiles to the same instructions as one returning `a < b` behind a check for NaN (`ucomisd`,
-/// `jp`, `ucomisd`, `seta`), the reason loaded only in the cold branch that aborts; [`smaller_exact`] compiles to
-/// `minsd`. With the message formatted by an `assert!` in place, the same function kept a stack frame and stored the
-/// operands and the reason on the path of the comparison, hence the abort out of line, in a cold function. Rejected: an `allow` attribute with a reason at every exact comparison, which marks an exception where
-/// the exact comparison is a rule of its own.
 ///
 /// # Preconditions
 /// `a` and `b` are not NaN: NaN is a bug, not `Equal`.
@@ -275,10 +259,6 @@ pub fn first_of_least(values: &[f64], tol: f64) -> usize {
 /// zero on both sides a farthest place, and one beside a sample of g within its tolerance leaves the approach to that
 /// sample, a zero of g itself, whatever the slope there. The rule of the sides is that of
 /// [`crate::Lipschitz::isolate`]: a value within its tolerance has no side, and its slope is not asked.
-///
-/// Decision: the stretch judged by the slopes about it, not each flat sample alone. Where the samples lie close
-/// together (refined where something turns), the lever is short and a slope of some size is flat over it; alone it
-/// would make a sample beside a shallow crossing a touch of its own.
 ///
 /// # Returns
 /// Per sample whether it takes a nearest approach.
@@ -470,12 +450,6 @@ pub fn clamp_exact(value: f64, lo: f64, hi: f64, reason: &'static str) -> f64 {
 }
 
 /// Aborts on a comparison of quantities that are no numbers, naming them and, for an exact comparison, its reason.
-///
-/// Decision: the violated preconditions of the comparisons abort out of line, in cold functions, instead of with an
-/// `assert!` and its message in place. The comparisons are inlined into every caller, and with the message formatted
-/// in place the optimizer kept the operands and the reason on the stack on the path of the comparison itself (a stack
-/// frame and three stores in the release build); out of line, an inlined [`compare_exact`] is the two comparisons and
-/// the branch of the bare operator, and its reason costs nothing.
 #[cold]
 #[inline(never)]
 #[track_caller]

@@ -200,10 +200,6 @@ impl<'w> ShellRef<'w> {
     /// surface periodic in both directions, and for no other loop. An empty answer, where that layer cannot decide,
     /// becomes [`GenusError::UndecidedLoop`].
     ///
-    /// Decision: the formula stays here and takes the decision as an argument. The counts are combinatorial and
-    /// belong to the topology, and the tests of its operators check the genus without the layers above. Rejected:
-    /// the whole genus in the layer of the decision, which would take the counts away from the topology.
-    ///
     /// # Errors
     /// [`GenusError::UndecidedLoop`] for the first loop `bounds_from_outside` leaves undecided;
     /// [`GenusError::Characteristic`] with the left side of the formula if it yields no G ≥ 0.
@@ -431,9 +427,7 @@ impl<'w> LoopRef<'w> {
     /// cone that meet at its apex, half a turn apart; but where it begins says which way the loop runs along the
     /// pole. The chain runs there the way that keeps the face on its side, by less than a period
     /// ([`Surface::pole_move`]), so that with its moves along the poles it is the boundary of the face in the
-    /// parameter plane. Decision (any place along the pole was aligned): two meridians of a sphere half a turn apart
-    /// bound a hemisphere either way round, and the face was read as a band or as the rest of the sphere by the
-    /// rounding of half a turn.
+    /// parameter plane.
     ///
     /// The last lane is not compared with the first: a loop around the surface closes there by its winding, a whole
     /// period, and a loop that closes at a pole by its move along it.
@@ -584,11 +578,6 @@ impl ChainLane<'_> {
 /// travel, and at every junction (the last lane with the first too) the move along the pole it lies on with the face
 /// on its side ([`Surface::pole_move`]), divided by the period and rounded; 0 in a direction that is not periodic.
 /// A junction off a pole moves nothing: its lanes meet up to whole periods. Shared by created and planned loops.
-///
-/// Decision (the end of the chain minus its start was the winding of a created loop, the moves of the lanes alone
-/// that of a planned one): the junction that closes the chain is not in the difference of its ends, and where it lies
-/// on a pole the loop runs along it by up to a period. A hemisphere between two meridians half a turn apart, whose
-/// chain jumps half a turn at each pole, was half a turn around by its ends, which rounding made one turn.
 ///
 /// # Parameters
 /// - `surface`: the surface of the face, which gives the periods and the poles.
@@ -908,16 +897,6 @@ impl<'w> EdgeRef<'w> {
     /// its tolerances, which a valid world does not have (its edges are at least [`MIN_FEATURE_FACTOR`] times their
     /// largest tolerance long).
     ///
-    /// Decision: the place is decided in space, not only in the parameter. A measured place carries the error of the
-    /// measurement, far above the resolution of the parameter: the end of the contact curve of a round on the edge of
-    /// a loft lay in one run exactly at the end of the edge and in another 1.2 · 10⁻⁹ before it (relative 2 · 10⁻¹¹,
-    /// beyond the parameter resolution) after its cross sections were solved 10⁻⁷ more accurately; the second run put
-    /// a vertex of its own 1.2 · 10⁻⁹ beside the end, and the edge beyond that vertex had no piece between the corners
-    /// of the round. A contact curve that runs into a tangent edge finds its crossing to the second order only,
-    /// 8 · 10⁻⁸ beside the vertex at a chamfer as wide as its face. Rejected: the parameter alone, which is what
-    /// flipped; the tolerance of the edge alone, which a vertex whose ball is larger than the tube of its edge does not
-    /// hold.
-    ///
     /// # Preconditions
     /// `t` is finite.
     ///
@@ -976,9 +955,7 @@ impl<'w> EdgeRef<'w> {
     /// as a ring edge must, so that it can be cut at any parameter and closed over [t, t + (t1 − t0)]
     /// ([`World::split_edge`]). False for a curve that is closed only over its range, e.g. a curve on a surface whose
     /// curve in the parameter plane is a clamped NURBS, which beyond its range runs on along the tangent of its end:
-    /// its ring has a seam at t0. Decision (the curve in space alone was asked): a circle through the pole of a
-    /// sphere repeats, but its curve on the sphere, fitted from the pole round to the pole, does not, and a split of
-    /// its ring put a piece across the pole, 2.45 mm off the circle.
+    /// its ring has a seam at t0.
     ///
     /// # Cost
     /// O(lanes): a property of the stored curves, no evaluation.
@@ -1000,9 +977,6 @@ impl<'w> EdgeRef<'w> {
     /// two places ([`EdgeRef::lies_at_two_places`]): a cut that takes a corner out of a ring whose side face has both
     /// rims on one side edge joins the two loops of that face into one that runs along a piece of the edge on both
     /// rims. The face lies on one side of it at each place, and it bounds the face twice.
-    ///
-    /// Decision: combinatorial first, by the loops of the lanes, then by their places. Rejected: the loops alone,
-    /// which took the piece of the side edge after such a cut for a slit.
     ///
     /// # Cost
     /// O(1); where both lanes lie in one loop, those of [`EdgeRef::lies_at_two_places`].
@@ -1203,9 +1177,7 @@ impl<'w> BodyMut<'w> {
         BodyRef::new(self.world, self.id)
     }
 
-    /// Replaces the name. Deviation: the topology has no setter for names; the feature layer needs one to give a body
-    /// that arises from a body of the input that body's name, and to tell apart bodies with the same name at the end
-    /// of a feature. Names are never derived from the surroundings by the topology.
+    /// Replaces the name.
     pub fn set_name(&mut self, name: Name) {
         self.world.bodies.get_mut(self.id).name = name;
     }
@@ -1241,8 +1213,7 @@ impl<'w> FaceMut<'w> {
         self.world.faces.get_mut(self.id).blend = blend;
     }
 
-    /// Replaces the name. Deviation: the topology has no setter for names; the feature layer needs one to give faces
-    /// with the same name their links at the end of a feature.
+    /// Replaces the name.
     pub fn set_name(&mut self, name: Name) {
         self.world.faces.get_mut(self.id).name = name;
     }
@@ -1306,9 +1277,7 @@ impl<'w> EdgeMut<'w> {
         self.world.edges.get_mut(self.id).smooth = smooth;
     }
 
-    /// Sets the name. Deviation: the topology has no setter for names; the feature layer needs one to name new edges
-    /// at the end of the feature (from the names of their faces, or as the feature prescribes) and to tell apart
-    /// edges with the same name.
+    /// Sets the name.
     pub fn set_name(&mut self, name: Name) {
         self.world.edges.get_mut(self.id).name = Some(name);
     }
@@ -1367,8 +1336,7 @@ impl<'w> VertexMut<'w> {
         }
     }
 
-    /// Sets the name. Deviation: the topology has no setter for names; the feature layer needs one to name new
-    /// vertices at the end of the feature and to tell apart vertices with the same name.
+    /// Sets the name.
     pub fn set_name(&mut self, name: Name) {
         self.world.vertices.get_mut(self.id).name = Some(name);
     }

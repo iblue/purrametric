@@ -41,25 +41,11 @@ pub(super) const RUN_OUT_CORRECTOR_TARGET: f64 = pm_numerics::CORRECTOR_TARGET /
 /// rates to stay within the accuracy of the fit, the opening² must be at least [`RUN_OUT_CORRECTOR_TARGET`] /
 /// [`pm_numerics::FIT_ACCURACY`], 10⁻⁵ (an opening of 3 · 10⁻³): where it is, the system resolves the motion of the
 /// circle that the differences at the end extrapolate.
-///
-/// Why: a trace of an edge that ends where its supports become tangent refines its spans towards that singular end,
-/// and its last span set the step of the rates at the end. On the rim rounded up to the tangent point of its wall with
-/// a boss that span was 2.4 · 10⁻⁵ long, with an opening of 2 · 10⁻⁶ at its break: the cross sections beside the end
-/// turned the plane of the circle by up to 30°, the limit at the run-out came out 12.6° off the cross sections before
-/// them, and the fitted circle left its radius (|Y| up to 1.8 for r = 1.5875) and folded beside the band, which only
-/// the band was measured against. Every intersection with the surface there subdivided down to its limit.
 const RUN_OUT_CONDITIONED_OPENING_SQUARED: f64 = RUN_OUT_CORRECTOR_TARGET / pm_numerics::FIT_ACCURACY;
 
 /// How long the stretch from the anchor of a run-out ([`Build::run_out_anchor`]) to the end may be at most, as a
 /// multiple of the part of it next to the end that is known not to be conditioned: the bisection between the anchor
 /// and that part stops once what lies between them is no longer than that part, so the stretch is at most twice it.
-///
-/// Why: the motion of the ball beside the run-out is modelled over the stretch by a quadratic ([`Build::node`]),
-/// whose error in the velocity is B⁗ / 6 · (u − uₐ)² · (u − t): it vanishes at the end, but its slope there, the error
-/// of the acceleration that turns the plane of the circle, grows with the square of the stretch. Bounded by the part
-/// that is not conditioned, the stretch is of the size of the part where the model is needed at all. 2: the bisection
-/// stops once its bracket is no longer than the part known not to be conditioned, so the anchor lies at most that far
-/// beyond it.
 const RUN_OUT_ANCHOR_REACH: f64 = 2.0;
 
 impl Build<'_> {
@@ -129,23 +115,6 @@ impl Build<'_> {
     /// break from `first` on is conditioned ([`RUN_OUT_CONDITIONED_OPENING_SQUARED`]), from `first` itself where the
     /// first break is not. The anchor of the model of the motion of the ball beside the end lies from there on, next to
     /// where the cross sections are no longer conditioned ([`Self::run_out_anchor`]).
-    ///
-    /// Decision: the stretch up to the last conditioned break, not the last span of the edge. A trace of an edge that
-    /// ends at the tangent point of its supports refines its spans towards that singular end, so the last span can lie
-    /// wholly where the system resolves no rate: 2.4 · 10⁻⁵ long on the rim rounded up to the tangent point of its wall
-    /// with a boss, whose rate at the end came out 12.6° off the cross sections before it. Over the stretch the edge
-    /// joins its pieces at least C2 (a trace) and the differences hold to the order of that join; their accuracy is
-    /// decided by the fit, which measures its last span at its middle. Rejected: the closed form of the second order
-    /// (below); leaving the breaks of the stretch out of the nodes of the fit, which smoothed the circles further but
-    /// stalled the fit of the round of r = 1 of a partly revolved region (a trace joins its pieces only C2, and the
-    /// contact points missed the accuracy beside such a join).
-    ///
-    /// Decision: rates from differences at the run-out alone, against the rule of closed forms for the nodes of the fit
-    /// ([`Self::fit_over`]). The second order of the singular system would need the second fundamental forms of both
-    /// offset supports for the direction of the spine (the root of a quadratic form) and, for the frame of the circle,
-    /// its third order. Differences here decide no accuracy: every span of the fit is measured at its middle against an
-    /// exact cross section, and a worse rate at the end only halves the last span further. Rejected: stopping the fit
-    /// short of the end, which leaves a gap in the surface for a band that has no width there but a real extent.
     ///
     /// # Errors
     /// [`SolveError`] where a cross section beside the end has no solution, or a support has a pole at `seeds`.
@@ -286,18 +255,6 @@ impl Build<'_> {
     /// at most [`RUN_OUT_ANCHOR_REACH`] times the part of it known not to be conditioned. Where `unconditioned` already
     /// lies so, the anchor is `inner` itself: a trace that halves its spans towards the end keeps its last conditioned
     /// break.
-    ///
-    /// Why: the stretch the motion of the ball is modelled over ([`Self::node`]) must be short, since the error of the
-    /// model grows with its square (see the constant). The breaks of the edge bound it only where they crowd at the
-    /// end, as on a trace; an edge of one span puts its last conditioned break, or else the start of the march, at the
-    /// middle of the edge. On the round of r = 5 along a loft rail of one span over [0, 121.8] that runs out at its
-    /// end, the anchor lay at 60.9, the modelled velocity of the ball left the true one by 2 · 10⁻⁵ within 0.05 of the
-    /// end, the fitted circle missed the contact points by 3.5 · 10⁻⁵ there, the fit stalled and the blend failed as
-    /// unsupported; the cross sections there were not conditioned over the last 0.06 only.
-    ///
-    /// Decision: a bisection of the way, not the breaks of the edge refined towards the end, which are a property of
-    /// the curve and not of the conditioning, and not the nodes of the fit, which are asked one by one and each would
-    /// need the anchor before it.
     ///
     /// # Preconditions
     /// `inner` is a cross section of the range, `unconditioned` lies between it and `end` or is `end`, and the cross

@@ -82,12 +82,6 @@ impl Level for Implicit<'_> {
     /// at one of the points, and below the largest of its values at the points, the largest of a convex function over
     /// a convex hull. Empty for a cone and a torus.
     ///
-    /// Decision: besides the distance at the centre of a box less half its diagonal and the first order along the
-    /// cone of the gradients ([`Search::beyond_extent`]), for the pieces of P against the most common implicit
-    /// surfaces: on one side it needs no slack for the turn of the gradients, and on the other none for the size of
-    /// the piece. On the rounds of radius 49 on guided lofts, half of the pieces of the implicit way fell away, the
-    /// most of them only below a third of their distance from the cylinder.
-    ///
     /// # Cost
     /// One signed distance per point and one at the centroid.
     fn hull_range(&self, points: impl Iterator<Item = Vec3> + Clone) -> Option<Range> {
@@ -135,40 +129,11 @@ impl Search<'_> {
     ///   This is the guarantee of Sederberg and Meyers with the gradients of d over the box as the normal cone of the
     ///   other side. Likewise where f is monotone along u or along v over the node: one component of ∇f keeps its sign
     ///   ([`keeps_sign`] over the coefficients of the derivative of the patch, widened by the deviation of the
-    ///   derivative). Decision: the monotonicity besides the cones, as the way along the cross sections takes it along
-    ///   v: it holds over nodes whose normals turn too far for separated cones while the branch runs across one
-    ///   direction; on the rounds of guided lofts it took a fifth of the nodes. Rejected: the cones alone.
-    /// - Where none of these holds with the enclosures widened by the deviations of an inherited patch but one holds
-    ///   without the widening, the node takes an approximation of its own ([`Tree::refresh`]) and is judged again: the
-    ///   test is undecided only because of the deviations, which its own patch lowers by about the factor of the
-    ///   levels it lies below the one it inherited.
-    /// - It is a suspicious leaf where its box is below the minimum size: its candidate as in the general way
-    ///   ([`Search::suspicious`]), from the centre of its box and the foot of that on the implicit side, and classified
-    ///   at once where it is a touch along a curve ([`Search::bottom_touch`]).
-    /// - Otherwise it is split ([`Tree::children`]), its children at the end of the list. At
-    ///   [`SUBDIVISION_ASK_TOUCHES`] nodes the touches the geometry knows are looked for
-    ///   ([`Search::search_known_touches`]); with one, the strips about them take away what lies along them. At
-    ///   [`SUBDIVISION_MAX_PAIRS`] nodes the search ends, and the nodes still open are undecided regions. A
-    ///   long touch spends the breadth long before a node reaches the minimum size, and a fitted blend, whose curvature
-    ///   along its contact curve is noise of 10⁻⁸, does not show its touch flat across the region at the bottom
-    ///   either: a round against a plane that lies on its support, along a circle of 840 mm. Rejected: looking for
-    ///   them before every subdivision, which every pair without a touch would pay for.
+    ///   derivative).
     ///
     /// Then the rims of the leaves are searched per line ([`Search::rim_starts`]): on the patch of the leaf where it
     /// has one, otherwise along the exact line; and the bounds of the range of the implicit side where leaves reach
     /// them ([`Search::range_starts`]).
-    ///
-    /// Decision: the nodes of P are enclosed by their patches, cut from the patch of the parent, and the rims are
-    /// searched on the boundaries of the patches, the exact surface evaluated only in the zones the patches leave.
-    /// Measured on the rounds of radius 49 on guided lofts (bug report 2026-11-09-021225): with the exact enclosures
-    /// (interval arithmetic of the guided loft, about 25 µs per piece) the cones of pieces of 8 mm had half angles of
-    /// 0.5 to 1.1 rad where those of their patches had 0.01 to 0.2, so the subdivision went 3,600 to 6,000 pieces deep
-    /// (90 to 150 ms) before the exact cones separated, and the isolation along the exact lines evaluated the guided
-    /// loft some hundred times per rim (up to 1.6 s per intersection). Rejected: the exact enclosures with the patches
-    /// as a second source where they decide (the meet of the general way), which pays the exact ones on every node;
-    /// the exact enclosures alone, the state before. An earlier measurement against the patches (on the part tests in
-    /// sum, with a new patch per piece and the extent along the gradient from the oriented box of the patch) found
-    /// no gain; per call the exact enclosures were the cost.
     ///
     /// # Errors
     /// Those of a candidate at the bottom ([`Search::bottom_touch`]) and of the general intersection of a line
@@ -504,13 +469,6 @@ impl Search<'_> {
     /// within γ · h (h half the diagonal of the box) of d(c) + g · (p − c), whose range over the piece is its extent
     /// along g less g · c.
     ///
-    /// Decision: besides the distance at the centre less half the diagonal, not instead of it. Two surfaces side by
-    /// side, with parallel normals a little farther apart than the tolerance (a swept circle along the crescent it
-    /// touches), part by the distance at the centre only for pieces smaller than their gap, which along the whole
-    /// curve where they come near costs more pieces than [`SUBDIVISION_MAX_PAIRS`]; along the gradient a flat piece
-    /// is thin long before, as the general way parts its pairs along their normals. Rejected: that test of the
-    /// general way on the boxes of both sides, where the implicit side has no piece.
-    ///
     /// # Preconditions
     /// `gradients` makes a statement (not every direction).
     ///
@@ -613,10 +571,7 @@ impl Search<'_> {
     /// gives those of [`touch_crossings`].
     ///
     /// The leaves of the isolation are at most the minimum size long in space: their width in t is the minimum size
-    /// over the bound of the speed. Decision: from that bound, not from the lengths of a unit step of the surface
-    /// ([`SurfaceEval::parameter_scales`], sampled, not a bound) or from its spans (no relation to space); two zeros
-    /// closer than that within one leaf are a cut below the minimum size, which [`touch_crossings`] still finds where
-    /// f changes its sign twice.
+    /// over the bound of the speed.
     ///
     /// An interval of `exact` over which the speed of C has no finite bound, or over which the leaves would fall below
     /// the parameter resolution, is an undecided region with the reason [`UncertainReason::NoBound`]: the leaf has
@@ -624,13 +579,6 @@ impl Search<'_> {
     /// the isolation gives up ([`pm_numerics::ISOLATION_MAX_PARTS`] parts: C runs along the implicit surface within the
     /// tolerance over a stretch of millions of leaves, which only the general way decides as a whole) or a refinement
     /// fails, and for a zone of a patch that stays long below the minimum size ([`Search::patch_rim_roots`]).
-    ///
-    /// Decision: the general way of the line where C may run along the implicit surface within the tolerance (the
-    /// whole line, a stretch on which the isolation gives up, a zone that stays long), and only there. Such a run of a
-    /// rim belongs to the band, where the surfaces lie within the tolerance of each other, whose result is a section
-    /// of the line: a touch along it, or a branch that runs along it; no patch decides that, and the general intersection of the line is today the one way that reports a
-    /// section. Everywhere else the exact surface is evaluated only along the line, by the isolation and the
-    /// refinements of its roots.
     ///
     /// # Preconditions
     /// The rims lie on one line of P, at least one of them, each list sorted by its start.
@@ -780,16 +728,6 @@ impl Search<'_> {
     /// |C″| over it ([`CurveEval::derivative_bounds_to_fourth`]): C within L₁ · h of C(m) and C′ within L₂ · h of C′(m),
     /// h half the width. No proof on a part across two spans, and none on the lines of other surfaces.
     ///
-    /// Decision: the proof for the lines of a blend surface, whose rims the way along the cross sections searches
-    /// against a distance without a polynomial level (the tube of another blend, a torus). Where they cross that
-    /// surface at a shallow angle, the Lipschitz rule visits about L / s parts per level down to the leaves (s the slope
-    /// of f): on the rounds r = 29 and r = 11 of a partly revolved region about 1000 evaluations of the tube distance
-    /// per line for one crossing, 22,000 per pair, three quarters of its time. The cone of the gradients over a part
-    /// narrows with its size, so the halving ends at the width where the cones are narrower than that angle, some
-    /// levels above the leaves. Rejected: the proof for the lines of every surface, which the implicit way searches on
-    /// its patches; a bound of f″ ([`Lipschitz::isolate_curved`]), which the tube distance of a blend does not have
-    /// where two centres are nearest to a point.
-    ///
     /// # Cost
     /// Per line of constant v its pieces over [lo, hi] (an allocation); per part a cut of a piece or an evaluation of
     /// the circle with its bounds, and the cone of the gradients over a box.
@@ -840,9 +778,6 @@ impl Search<'_> {
     /// joined as the closed form joins its points ([`joined`]). Empty where neither applies: the isolation or the
     /// patch decides.
     ///
-    /// Decision: one place for both lists of rims of [`Search::line_rim_starts`], the exact rims and those on a patch,
-    /// so that a line with an exact answer never takes a zone of a patch; the lines of a blend are rims on a patch.
-    ///
     /// # Errors
     /// Those of [`closed_roots`]; [`IntersectionError::NotConverged`] where the join of the roots of the level fails,
     /// which the caller makes an undecided region of the rim.
@@ -883,19 +818,6 @@ impl Search<'_> {
     ///   crossing too flat for the patches; a long one, which may run along the implicit surface or has a deviation
     ///   below the minimum size, is a stretch within the tolerance, the case of the band, which goes to `general`, as
     ///   an interval where the isolation fails does.
-    ///
-    /// Decision: the exact surface only in the zones, and there by the monotonicity first. The isolation along the
-    /// exact line visits about L / s parts per level near every zero (L the bound of the speed, s the slope of f) and
-    /// evaluates the procedural surface at each (some 5 µs on a guided loft); on the patch the same search costs
-    /// polynomials, and a monotone zone needs one Newton solve. Rejected: the exact isolation over the zones alone,
-    /// which still halves each zone down to the minimum size; Newton from the middle of a zone without the proof of
-    /// monotonicity, which can miss a second zero in it.
-    ///
-    /// Decision: a long zone in halves. A zone that covers a whole span of the line gave the band of that span back
-    /// as its approximation, with the same zone, at every refinement; on the rims of guided lofts and twisted sweeps
-    /// whole rims of 5 to 100 mm stayed zones with deviations of millimetres while f changed its sign or stayed tens of
-    /// millimetres from the implicit surface, and went to the general way of the line (870 of them over the part
-    /// tests). Rejected: halving every zone, which the short ones about a touch, narrow already, do not need.
     ///
     /// # Errors
     /// None in fact: where the refinement of a root fails, the zone is an undecided region of the rim.
@@ -1129,13 +1051,6 @@ impl Search<'_> {
     ///   A piece of C without a Taylor piece (no bounds of its higher derivatives) is an undecided region with the
     ///   reason [`UncertainReason::NoBound`] against the pieces of the nodes the line meets.
     ///
-    /// Decision: the patches of the nodes and their descendants, not the general intersection of the line with P over
-    /// the nodes near it. That intersection probes the exact surface along the line (some 5 µs per evaluation of a
-    /// guided loft): on the rounds of radius 49 on guided lofts it took up to 200 ms for one bound of a cylinder, more
-    /// than the whole search of the nodes; the patches decide where the line comes near with polynomials, and the
-    /// exact surfaces are evaluated only for the points. Rejected: the isolation of d along the line on P, which has
-    /// no signed distance.
-    ///
     /// # Errors
     /// Those of [`Search::line_starts`] where P is analytic.
     ///
@@ -1256,19 +1171,6 @@ impl Search<'_> {
     /// inherited one or was enclosed by closed forms, and is judged again; otherwise it is split ([`Tree::children`])
     /// and its children are judged alike, down to the minimum size, where it is an undecided region with the reason
     /// [`UncertainReason::NoBound`] over the piece of the line and the piece of the node.
-    ///
-    /// Decision: a node whose patch is coarse is split, neither searched on that patch nor intersected with the exact
-    /// surface, as the general way splits a coarse node before its pair becomes a leaf. The places on a patch are no
-    /// finer than the reach of its deviation, and the band about a crossing that explains the places beside it grows
-    /// with that reach: where the reach is a large share of the node, one place covers the rim, one solve finds one
-    /// crossing, and the others fall away (a plane crossing the line of a split of a NURBS patch three times against a
-    /// leaf whose patch claimed a deviation of 2.3 · 10² mm over 10 mm, and its children of 5 mm over 9 mm), so that the
-    /// start points depended on the accuracy of the patch. The leaves of the implicit way have such patches where the
-    /// cones of an inherited one decide them (a twisted sweep, whose patch over its whole range deviates by 10¹³³ mm
-    /// while the cone of its normals stays narrow); two or three levels of halving bring them below the share. Rejected:
-    /// the general intersection of the line over such nodes (the state before), which evaluates the exact surface along
-    /// the whole line; the patches of nodes whose deviation does not exceed the node, which lost two of three crossings
-    /// in the case above, the reach of 5 mm merging the places of neighbouring nodes into one run.
     ///
     /// # Cost
     /// Per node visited its enclosures and a box test; per node without a fine patch an approximation (about 20 µs on a
@@ -1516,13 +1418,6 @@ const ISOLATION_BOUND_RATIO: f64 = 2.0;
 /// where the interval is empty, a span has no finite bound, or its leaves would fall below the parameter resolution:
 /// the isolation has no hold there.
 ///
-/// Decision: a bound per span, not one over the interval. The speed of a curve can peak in one short stretch: along a
-/// parameter line of a round whose contact curve passes near the axis of a hole the foot on the rim turns about a
-/// hundred times faster there than elsewhere. A single bound judged the whole line by that peak, and where the line
-/// runs close to the other surface (the isolation halves a part until its reach falls below |f| / L) that took millions
-/// of evaluations per line, seconds for one intersection. Rejected: passing a bound of f″ to
-/// [`Lipschitz::isolate_curved`], which no curve here offers and which grows by the same peak.
-///
 /// # Preconditions
 /// `range` is finite and ascending or empty; `min_size` > 0.
 ///
@@ -1658,20 +1553,6 @@ fn isolated_roots(
 /// the isolated roots are ([`joined`]). Empty where the pair has no closed form in its position, and where the closed
 /// form reports a touch (a point `Tangential`) or a section: the special case of [`isolated_roots`].
 ///
-/// Decision: the isolation decides a touch and a section. The closed forms decide by depth, a curve that cuts the
-/// surface less deeply than the tolerance touches it once where it comes closest, whether or not it reaches it, while
-/// the isolation keeps a start only where f changes its sign ([`touch_crossings`]); the side of zero on which the
-/// extremum lies needs the second order of d along the curve, which the closed forms do not give. A section, where f
-/// stays within the tolerance over the interval, is rarer still. Both are what the isolation is for; the crossings
-/// are what a rim of a leaf has almost always. Rejected: taking the touch as a start point, the start of a branch
-/// that grazes the rim (see [`touch_crossings`]); and the sign of the extremum from `bend`, which lacks the curvature
-/// of the implicit surface (a line touching a cylinder has none).
-///
-/// Decision: per interval of the rims, not over the whole line as the general way of a line
-/// ([`Search::line_starts`]), so that its roots are those of the isolation over the same interval, and its points
-/// pass the same tests ([`Search::push_start`]). Rejected: [`Search::line_starts`] for every line with a closed form,
-/// which reports the touches as start points.
-///
 /// # Errors
 /// Those of the closed form; [`IntersectionError::NotConverged`] where the refinement of an extremum between two
 /// points fails ([`joined`]).
@@ -1775,13 +1656,6 @@ fn joined(
 /// half a leaf (an end of e within the target on the side of m is that root itself); and an end of e where f vanishes
 /// within [`PROJECTION_TARGET`] (a root on the end, which the isolation counts as a touch where f lies within its
 /// target there and on one side beside it). Otherwise none.
-///
-/// Decision: no start point where f only comes near zero, unlike the general way of a curve against a surface, which
-/// reports a touch within the tolerance as a point. A branch that touches a rim of a leaf without crossing it lies on
-/// one side of it there, in a leaf over which every branch crosses the rim (see [`Search::implicit_start_points`]):
-/// it is found where it crosses. A start at the touch only adds a seed where the surfaces meet at a small angle, from
-/// which a branch is traced that grazes the rim of a range (a cone touching a torus at the rim of both faces gave a
-/// branch 3·10⁻⁵ long). Rejected: the touch points of the general way, for the same results on the same rims.
 ///
 /// # Preconditions
 /// e.t0 < e.t1; f is finite on e.

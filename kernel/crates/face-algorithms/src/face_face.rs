@@ -29,14 +29,6 @@ use crate::{Containment, FaceAlgorithmsFaceRef, FaceExtent, FaceIntersection, Fa
 /// The tolerance with which two faces are intersected and measured lying on each other: the largest tolerance of the
 /// edges of both plus the linear resolution, the sum with which an edge of either is cut against the other face (a
 /// face counts with the linear resolution).
-///
-/// Decision (the largest tolerance of the edges alone was the rule before): the closed forms decide by depth, a
-/// surface that cuts another less deeply than the tolerance touches it along one curve, deeper it crosses it in two.
-/// The edges of a face answer the same question at its boundary first, and only equal tolerances give equal answers
-/// there: a plane cutting a cylinder 1.00001 resolutions deep crossed it in two lines while the circle of an end of
-/// the cylinder touched the plane once, and the lines ended on the boundary of the end where no event was. Rejected:
-/// cutting edges against faces with the largest tolerance only, against the rule of the sum of the tolerances; and
-/// keeping both while joining the ends of pieces to near events, which moves the decision to a second place.
 pub(crate) fn tolerance(a: FaceRef<'_>, b: FaceRef<'_>) -> f64 {
     pair_tolerance(a.largest_edge_tolerance(), b.largest_edge_tolerance())
 }
@@ -49,17 +41,7 @@ fn pair_tolerance(a: f64, b: f64) -> f64 {
 /// See [`crate::FaceAlgorithmsFaceRef::search_region`], with the tolerance `tol` of the pair ([`tolerance`]).
 ///
 /// The range in space of the search is the common part of the boxes of both faces, each grown by the tolerance; if
-/// that is empty, the box of the points `through` grown by the tolerance. Decision (the boxes were intersected first
-/// and the common part grown after): where the boxes overlap, both give the same range, but two faces that touch
-/// within the tolerance have boxes that miss each other by a rounding where the touch lies in a plane of a box: a
-/// plane at x = −11.5 and a cylinder whose box ends at x = −11.499999999999996 along the circle they share, whose
-/// common part was empty, so that with a known branch and no point the search had no range at all; or the side of a
-/// plate whose box ends at y = −3.174999999999999 and the face of a boss lying in the plane y = −3.175 on it, where the
-/// box of the points through which the intersection runs cut the line of the two planes to a piece shorter than twice
-/// the tolerance, lying on the boundary of both faces. Rejected: growing only the empty case, which still lets the
-/// boxes decide by an ulp whether the faces are searched; dropping pieces that short, which hides a contradiction
-/// where a piece lies along an edge; and growing the boxes of the faces themselves, which every other search reads as
-/// well.
+/// that is empty, the box of the points `through` grown by the tolerance.
 pub(crate) fn search_region(a: FaceRef<'_>, b: FaceRef<'_>, hints: &Hints, tol: f64) -> Option<SearchRegion> {
     search_region_over([a, b], [None, None], hints, tol)
 }
@@ -170,11 +152,6 @@ pub(crate) fn intersect_over(
 /// The one place of this rule: the intersection of two faces ([`crate::FaceAlgorithmsFaceRef::intersect`]) and every
 /// operation that intersects the surfaces of faces directly apply it.
 ///
-/// Decision: one rule for every caller, the intersection of two faces and the operations that intersect a face's
-/// surface with another directly. Rejected: dropping a failure of the intersection beside the face at the caller (one
-/// place each, each with its own idea of beside), and passing the regions on to the topology, which has no answer for
-/// them.
-///
 /// # Errors
 /// [`IntersectionError::NotConverged`] at the middle of the space of the first region (in their order) that lies
 /// beside none of the faces or at which a used branch ends.
@@ -198,19 +175,6 @@ pub fn settle_uncertain(
 
 /// True if the piece `branch` ends at a point of the hints among `points`, the points of the intersection its ends
 /// index: an event of the caller, where an edge of one face meets the other face.
-///
-/// Decision: a piece along the boundary of a face ([`piece_class`] empty) that ends at a point of the hints is no piece
-/// of the faces; it lies in the zone of the touch the edges found there. Along the boundary of a face the edges answer
-/// (the face algorithms deliver only what lies in the interior of both faces), and an edge lies on the other face
-/// over its whole range, which makes it a known branch, or touches it where it comes closest, an event and a point
-/// of the hints; a piece that is neither runs along the edge within the tolerance next to that event. The case: a
-/// round whose contact curve on its support ends at a vertex V, and a face of another body through V whose edge runs
-/// along the contact curve there, which leaves it with the second order (a cut whose sketch takes V as a corner):
-/// the surfaces meet in a curve within the tolerance of both boundaries for a few hundredths of a millimetre from V,
-/// while each edge touches the other face at V only. Rejected: taking every piece along a boundary as outside,
-/// which also drops a piece of a curve along an edge the edges did not find at all (two answers that contradict each
-/// other, a failure); and measuring the piece against the zone of the touch at V, which needs the curvatures of the
-/// edge and of the other face there, a second answer to the question the edges answered already.
 fn ends_at_hint(branch: &IntersectionBranch, points: &[IntersectionPoint]) -> bool {
     match branch.ends {
         BranchEnds::Open(s, e) => points[s].hint.is_some() || points[e].hint.is_some(),
@@ -223,18 +187,6 @@ fn ends_at_hint(branch: &IntersectionBranch, points: &[IntersectionPoint]) -> bo
 /// the hints, and the points `Touching` that lie in both faces, in their order; the ends of the pieces renumbered. A
 /// point lies in a face where it lies within the tolerance of the surface at its parameters there, which the
 /// intersection projected into the range of the face, and those parameters lie inside the face or on its boundary.
-///
-/// Decision: the points are kept by the faces as the pieces are. A point of the surfaces outside a face is no point of
-/// the faces: two cylinders of equal radius whose axes cross gave the crossing of their ellipses below both faces as
-/// well, and a boolean takes a point `Touching` without a hint for a touch of its two faces. The ends of the pieces
-/// lie in both faces with the pieces, and the points of the hints are the events of the caller, which it finds by
-/// their index. A point `Junction` or `Boundary` is an end of branches: where it lies inside both faces, so do the
-/// branches beside it, and pieces of them end there; one that ends no piece lies outside a face or on its boundary,
-/// where the questions of the edges find what the faces have there. Only a point `Touching` ends no branch and is
-/// classified. The distance first, because the parameters of a point beyond the range of a face are those of the
-/// nearest point of the range, on its boundary. Rejected: classifying every point that ends no piece, which classified
-/// the crossings of equal cylinders outside the faces of a boolean of three at 21 % more evaluations of curves; and
-/// keeping the points and leaving the test to each caller, which the boolean and the blend would repeat.
 ///
 /// # Cost
 /// Per point `Touching` that is no point of the hints, an evaluation and a classification in each face; one allocation
@@ -291,14 +243,6 @@ const PIECE_PROBES: [f64; 5] = [0.5, 0.25, 0.75, 0.125, 0.875];
 /// whether it lies beyond it; dropped (`Some(None)`) if outside one. A face that is `continued` keeps a piece outside
 /// it too, beyond it. Empty if every probe lies on the boundary of a face: the piece runs along it.
 ///
-/// Decision: the other probes too, not the middle alone. A piece ends at the points of the hints, so it lies
-/// inside, outside or along the boundary of a face, but it may graze the boundary within the tolerance where it
-/// touches an edge: a horn torus revolved about an edge of a rounded profile meets the plane of the profile in a
-/// second circle, which touches the arc of the round at the end of the edge and lies within 10⁻⁵ of it for 0.02 mm;
-/// cut off by the search region 0.03 mm on, its middle lay on the boundary, and the boolean failed. Rejected: taking
-/// a middle on the boundary as outside, which drops a piece of a curve along an edge the edges did not find on the
-/// other face (two answers that contradict each other, a failure).
-///
 /// # Cost
 /// Per probe tried a classification in each face; one for a piece clearly inside or outside.
 fn piece_class(
@@ -333,20 +277,7 @@ fn piece_class(
 /// on the smaller face, then on the other.
 ///
 /// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
-/// lies inside its boundary, the ring, so no sample outside that box can be a common point. Decision (the samples
-/// covered the range of the face before): two discs on one plane overlapping in a lens 4.4 mm wide, on faces 38 and
-/// 61 mm across, lay between the samples of either face, so that they were taken as not lying on each other and the
-/// lens had no class; over the box of the lens the samples are as dense as over a face of that size. The samples of
-/// a large face missed a small one lying on it for the same reason, which measuring from the smaller face as well
-/// answered for that case only. Rejected: refining the samples of the range of a face until a common point turns up,
-/// which costs the square of the refinement and still needs a bound; and a point inside the common region from the
-/// loops of both faces, a second algorithm for the inner point of a face.
-///
-/// Decision (the samples alone were the rule before): a common region thinner than the spacing of the samples across
-/// the box of its ring (a ring of 0.08 mm under a disc of 66 mm, the strips 5 mm wide where a rectangular tube 50 mm
-/// across meets a block on its rim) has no sample in it, however the box is chosen, and its pieces had no class. Its
-/// boundary is the ring, so the points next to the ring find it at any width; they come after the samples, which
-/// cost a classification each, while a point next to the ring costs the crossings of a line with every branch.
+/// lies inside its boundary, the ring, so no sample outside that box can be a common point.
 pub(crate) fn coincidence(
     a: FaceRef<'_>,
     b: FaceRef<'_>,

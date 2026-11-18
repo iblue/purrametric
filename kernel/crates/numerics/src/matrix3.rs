@@ -108,10 +108,6 @@ impl Mat3 {
     /// the coordinate system and turns only as far as the matrix asks: a diagonal matrix keeps them, and so does every
     /// plane in which the matrix has two equal eigenvalues and no entry off the diagonal.
     ///
-    /// Decision: the Jacobi iteration, not the roots of the characteristic polynomial. The cubic loses half the
-    /// digits where two eigenvalues lie close together, the usual case of a symmetric part, and gives no axes; the
-    /// rotations keep the axes orthogonal to rounding whatever the eigenvalues are.
-    ///
     /// # Returns
     /// The eigenvalues in ascending order and, in the same order, their unit eigenvectors, pairwise perpendicular
     /// and right-handed (the third is the first × the second). Equal eigenvalues keep the order of the axes they

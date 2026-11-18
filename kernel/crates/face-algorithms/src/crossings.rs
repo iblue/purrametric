@@ -86,8 +86,7 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
 /// local tolerance; its contact curve met the edge again just after its start (r = 95.4 of a round beside the cap of a
 /// partly revolved arc on a spindle), and the middle between the start and that hit lay on the boundary. The curve lies
 /// on the boundary from the start up to the hit: the place reaches back to the start, with the transition from the
-/// side behind it. Rejected: failing there as two answers that contradict each other, which they do not, since both
-/// say the curve lies on the boundary near the place.
+/// side behind it.
 ///
 /// # Cost
 /// A classification per stretch; again for the stretches after a join, at most once per place more.

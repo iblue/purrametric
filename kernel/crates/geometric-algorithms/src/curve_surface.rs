@@ -45,22 +45,6 @@
 //! are not clipped) at every start value of the range. A run of start values within the tolerance that does not
 //! extend to the whole range is where the curve passes the surface in a shallow cut: a touch where it comes closest,
 //! as the closed forms decide a conic that is not parallel to a plane.
-//!
-//! Deviation: the documentation makes every run of start values within the tolerance a section from where the
-//! distance reaches the tolerance to where it leaves it. How many start values such a run holds depends on the spans
-//! of the curve, not on the geometry: an intersection curve that ends tangentially on a plane (the end of the curve of
-//! two cylinders on the tangent plane of one of them) has dense spans there, and the run became a section of a few
-//! hundredths of a millimetre, where a conic in the same position touches. Edges lie on the faces of another body over
-//! their whole range or not at all; a curve that lies on a surface over a part of its range only and leaves it is a
-//! free-form curve the boolean does not meet. Rejected: deciding a run by the curvature of the curve relative to the
-//! surface (a section has none, a touch bends away), which has no threshold that agrees with a tolerant edge drifting
-//! across the tolerance band. The band decides such a run by what is proven of it, not by a threshold: a touch where
-//! the second derivative of the distance is proven not to vanish over it (the end of the curve of two cylinders on the
-//! tangent plane), a section where it is not (a curve that leaves the surface where its curvature does).
-//!
-//! Deviation: points whose foot lies outside the parameter range `uv` are dropped, but sections are not clipped to
-//! it. Their curve in the parameter plane is exact over the whole section, and every caller trims them with the loops
-//! of its face anyway; clipping a circle in the parameter plane to a rectangle would be a second trimming.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -161,13 +145,6 @@ pub(crate) fn intersect_prepared(
 /// result; empty where it would take the general way. For a caller with a general way of its own, e.g. the zeros of
 /// the signed distance of a surface along a parameter line of another isolated by a Lipschitz constant, which the
 /// closed form replaces where it exists.
-///
-/// Decision: without the closed form of the general position, the monotone pieces ([`Job::monotone`]): where only it
-/// applies, empty. It costs about what the isolation along a rim costs, and its sections need a fit, which such a
-/// caller throws away: a cylinder along the tube of a torus took 1.7 ms with it against 1.5 ms with the isolation along
-/// the rims of the pieces of the torus, the same branches, and a bore along the wall it touches fitted 28 short arcs
-/// for nothing. Rejected: the monotone pieces for such a caller too, which changes its start points in the last bits
-/// and gains nothing.
 ///
 /// # Preconditions
 /// As for [`intersect_surface`].
@@ -280,18 +257,6 @@ enum Place {
 /// rim of the range they part: the distance is that from the rim and has no side (the curve cannot cross the surface
 /// beyond its rim), while the offset along the normal changes its sign where the curve passes the tangent plane at the
 /// rim, which is no crossing.
-///
-/// Decision: the distance, its place and the offset along the normal apart, not one signed distance. Where the foot is
-/// held on the rim and the point lies in the tangent plane beyond it, the sign of the offset along the normal is
-/// noise, while the distance is not: a line in a part test (a box on the end face of a sweep) ran there towards the
-/// held foot, its signed distance flipped between ±1.487 from probe to probe and its rate between ∓1 with them, and
-/// the search of an extremum bisected onto that jump with 39 projections onto a blend. Every search now follows a
-/// function that is continuous there: the root search of a crossing the offset along the normal, which beyond the rim
-/// goes through zero instead of jumping between ±distance; the search of an extremum the distance counted on the side
-/// of its gap, which both its ends lie on. Rejected: every held foot beside the range (no side beyond the rim at
-/// all), which took the brackets of crossings near the rim and the contact of the points there and made the chamfer
-/// of a part test fail; a point beside the range counted on the side of its bracket in every search, which jumped
-/// wherever the offset along the normal lay at the bound of the target.
 #[derive(Clone, Copy, Debug)]
 struct Probe {
     /// The distance of the point from its foot, not negative.
@@ -527,19 +492,6 @@ impl<'g> Job<'g> {
     /// analytic surface, whose projection is in closed form; the range `uv` of the face on a NURBS or a procedural
     /// surface, whose general projection samples a finite range, or there the range of the surface the caller prepared
     /// ([`intersect_prepared`]). Points whose foot lies outside `uv` are dropped all the same ([`Job::located`]).
-    ///
-    /// Decision: on an analytic surface not the range of the face. A foot clamped to the rim of the range turns the
-    /// distance into the distance from the rim, which grows linearly and whose rate the normal of the surface does
-    /// not give: where a circle crosses the tangent line of a fillet in the plane beside it (the rim of a hole across
-    /// the line), the signed distance from the fillet is flat with rate zero on the side of the plane, and the touch
-    /// was placed anywhere there, a few 10⁻⁴ mm from the crossing of the circle with the line, where the edge of the
-    /// line meets the hole. Unclamped, it is a parabola with its vertex on the line.
-    ///
-    /// Decision: the domain over the whole plane, not over a window about the curve ([`Surface::domain_around`]).
-    /// The probes ask for the nearest point of the whole surface, whose foot lies anywhere in its parameter plane (a
-    /// circle about the axis of a cylinder has its feet all around it), so no window follows from the question; and
-    /// the domain of an analytic surface is a closed form, without the fits that a window saves on a blend surface,
-    /// which the probes measure over `uv`.
     fn probed(&self) -> Box2 {
         if self.probes_whole_surface() {
             self.surface.domain(Box2::unbounded()).range
@@ -578,8 +530,6 @@ impl<'g> Job<'g> {
     /// True if the general way takes the probes over the whole curve, thinned by the boxes of its spans, and not the
     /// way on patches ([`Job::on_patches`]): on an extrusion and a blend surface, whose projections are those of a
     /// profile and of the spans of a fit, not a general projection.
-    ///
-    /// Decision (bf38120f): the patches of these surfaces cost 8.7 s over all part tests against 2.0 s of the probes.
     fn probes_whole_curve(&self) -> bool {
         match self.surface {
             Surface::Extrusion(_) | Surface::Blend(_) => true,
@@ -725,25 +675,6 @@ impl<'g> Job<'g> {
     /// tolerance, and the curve does not lie on the surface over the whole range ([`Job::lying_on`],
     /// [`Job::check_whole`]).
     ///
-    /// Decision: the whole surface where it has a signed distance, the range of the face where the probes take the
-    /// whole curve. On an
-    /// analytic surface a curve that lies on the surface outside `uv` is a section all the same (sections are not
-    /// clipped, see the module), which [`Job::lying_on`] finds from the probes at every start value, so only a span
-    /// beyond the tolerance of the whole surface may go; the signed distance decides that for a box in O(1). The probes
-    /// of an analytic surface cost little, but each evaluates the curve: the rims of the round of a slot boss with a
-    /// radius of 92 (pieces of its contact curves, of 93 to 233 quintic pieces each) were intersected with the nine
-    /// faces about it at 116,000 start values, and 49 of their 14,328 spans came within the tolerance of the surface of
-    /// the face. On a blend surface the probes are general projections, and the parameter lines of a face beside a
-    /// blend that the subdivision of an intersection intersects with it run mostly far from the band of the blend: in
-    /// a part revolved by 232° with a round of ten millimetres along its profile, leaving those spans out took the
-    /// evaluations of the blend surface from 9.3 to 5.1 million. A NURBS surface keeps all: no bound of the distance
-    /// from its whole surface is at hand. Rejected: the boxes of the face on an analytic surface, which would lose a
-    /// section outside the face.
-    ///
-    /// Decision: the boxes of the spans from [`CurveEval::span_boxes`], which a curve that keeps them (a curve on a
-    /// surface) looks up, not [`CurveEval::bounding_box`] per span, which builds the exact box of the surface over
-    /// each: on the rims above those boxes were a fifth of the round once the spans were left out.
-    ///
     /// # Cost
     /// The spans of the curve with their boxes; on a surface with a signed distance one distance per span; on a
     /// surface without an inverse a box per span area of the surface and a test of every span against every area.
@@ -801,23 +732,11 @@ impl<'g> Job<'g> {
     /// ([`Job::probes_decide`]) or the way on patches found where the curve comes near ([`Job::on_patches`]): no point
     /// lies in it, which is all the halving is for.
     ///
-    /// Decision: the gaps away from the surface kept whole. The parameter lines of the faces beside a round of a
-    /// radius of 92 pass it at tens of millimetres, where the feet on the blend surface run around its circles and
-    /// the normals turn at every gap, each halving a general projection onto it. Rejected: halving them all the same,
-    /// which finds nothing there.
-    ///
     /// # Cost
     /// [`crate::curve_distance::distance_samples`] probes, and two more per halving: about log₂(gap / tolerance) where
     /// the foot jumps near the surface; a bound of the speed of the curve per gap across which the normal turns. Where
     /// a gap away from the surface is kept whole, a span whose ends stay away by the bound of the speed over it
     /// ([`Job::stays_away`]) is probed at its ends only.
-    ///
-    /// Decision: the spans away from the surface probed at their ends only, where the probes alone decide and are no
-    /// closed forms (a blend surface, an extrusion) or the patches found the places. The contact curve of one round of
-    /// a hundred and forty spans against the round beside it took eleven hundred projections per call at the eight
-    /// start values per span, and no span came near; the start values of the spans that may come near stay those of
-    /// [`crate::curve_distance::distance_samples`], each gap being halved by its own ends alone, so their points are
-    /// the same.
     fn start_values(&self, spans: &[f64]) -> (Vec<f64>, Vec<Probe>) {
         // Where the patches found the places, the start values serve the points only (a section is no question then,
         // see [`Job::on_patches`]), and a gap away from the surface needs no halving whatever the surface.
@@ -902,12 +821,6 @@ impl<'g> Job<'g> {
     /// projection of the probes ([`Job::onto`]) where that is the same, the general projection over the same range (a
     /// NURBS or a loft surface, guided or not, that no caller prepared), which builds its spans and boxes once per job.
     ///
-    /// Decision: the points of the general way projected through the preparation of the probes. Each point and each
-    /// touch that joins a chain projects once ([`Job::located`]), and the general projection prepares the boxes of the
-    /// span areas of the range anew per call: where the contact curve of a round lay on a guided loft over a quarter
-    /// of its range, these projections cost about as much as the probes at the start values, and the call fell from
-    /// 67 to 43 million instructions with them prepared. The projection is the same, the same bits.
-    ///
     /// # Cost
     /// One projection; the preparation of the probes on first use where it serves.
     fn projected(&self, position: Vec3) -> (Vec2, f64) {
@@ -985,8 +898,7 @@ impl<'g> Job<'g> {
     /// if its height stays within the tolerance, also for a short arc of a circle or ellipse whose plane is not
     /// parallel: the section concerns the arc, not the rest of its curve. Its curve on the plane is exact where every
     /// point of the curve lies within the linear resolution of the plane, a tilt counted by its lever
-    /// ([`crate::create::in_plane`]), fitted otherwise. Rejected: asking for parallel planes first,
-    /// which reported an isolated touch on an arc lying wholly within the tolerance, unlike the general intersection.
+    /// ([`crate::create::in_plane`]), fitted otherwise.
     ///
     /// Otherwise, parallel by the rule for directions: a touch where it comes closest if only that is within,
     /// otherwise nothing. A line otherwise pierces once. A conic h₀ + R·cos(t − φ) reaches the plane
@@ -1140,12 +1052,6 @@ impl<'g> Job<'g> {
     /// [`crate::create::on_cylinder`]) lies on it: the whole range a section on its exact sinusoid. Every other conic
     /// in a plane perpendicular to the axis (rule for directions) against the circle the cylinder cuts out of that
     /// plane, at the height v of the plane; otherwise the monotone pieces ([`Job::monotone`]).
-    ///
-    /// Decision: the circle about the axis first, which gives its whole section without a curve intersection. The
-    /// cross section covers a whole turn too: sections concern the whole surface and are trimmed by the caller's
-    /// face loops, while isolated points are filtered by their feet in [`Job::lifted`]. Restricting the circle to
-    /// the face's range clipped a short arc on a slightly offset cylinder and lost its section on the boundary.
-    /// Overlaps carry the second curve's parameter across its seam, so a section remains one piece there.
     fn conic_cylinder(&self, cylinder: &Cylinder) -> Closed {
         let f = cylinder.frame();
         if let Curve::Circle(circle) = self.curve
@@ -1162,12 +1068,6 @@ impl<'g> Job<'g> {
     /// A circle against a cylinder by the whole circle the cylinder cuts out of the plane of the circle, if the plane
     /// is perpendicular to the axis (rule for directions); otherwise the general way. The general case of
     /// [`Job::conic_cylinder`].
-    ///
-    /// Decision: not for an ellipse, which the monotone pieces decide in every position. Two circles have a closed form,
-    /// a circle and an ellipse only the start values of the general way of two curves, which see no minimum of the
-    /// distance where a maximum lies between the same two of them. A hole of r = 10.668 cut through a plane oblique on a
-    /// cylinder of r = 10.795 crossed the ellipse of that plane and the cylinder 0.2 rad after such a maximum, and the
-    /// lost crossing left a net of edges on the wall of the hole open (library part 00583889).
     fn cross_section(&self, cylinder: &Cylinder) -> Closed {
         if matches!(self.curve, Curve::Ellipse(_)) {
             return None;
@@ -1527,13 +1427,6 @@ impl<'g> Job<'g> {
     /// and the curve of the carrier is a curve of it in the parameter plane with its deviation measured as that of a
     /// fit ([`Job::fitted`]).
     ///
-    /// Decision: the known curve, not a fit for comparison. The contact curve of a round on a cylinder is a curve on the
-    /// blend surface; its edge has its curve on the cylinder as the curve of its lane there, and a tool cut at the wall
-    /// of that cylinder asked for the edge against its own coincident cylinder: 2,600 probes and a fit of 330 spans,
-    /// 5 to 9 ms, for the curve the lane holds. Rejected: carrying the curve on the support in the contact curve, which
-    /// is a curve on the blend surface (a second carrier per curve on a surface for the one caller that has it in its
-    /// topology anyway); a cheaper fit, which still fits what is known.
-    ///
     /// # Cost
     /// Per carrier a comparison of the surfaces; for one whose surface shifts onto that of the job, an evaluation of
     /// the curve, of the curve of the carrier and of the surface per start value, and on a periodic surface one inverse
@@ -1675,17 +1568,6 @@ impl<'g> Job<'g> {
     /// part. A touch whose part reaches an end of the run of start values or lies beside the range keeps its point:
     /// the rule of the band at an end is that of the closed forms, still open there (5d of the plan), and beside the
     /// range the distance is that from the rim, which the question of the boundary of the face answers.
-    ///
-    /// Deviation from the band: what the band proves by enclosures, the probes measure, as the general way decides
-    /// everything else, at the start values and at the borders. The general way serves the curves and surfaces the
-    /// enclosures of the band do not reach (a curve on a surface, and a surface without a signed distance).
-    ///
-    /// Decision: a run within the tolerance that does not reach the ends of the range decided by the curvature of the
-    /// distance over it, not always as a touch. Before, the probes took every such run for a shallow cut, so a curve
-    /// lying on a procedural surface over a stretch and leaving it was one touch in the middle of the stretch, and an
-    /// edge lying in a face over a part of it was cut there. Rejected: a section only where the run is longer than a
-    /// bound, which names nothing (see [`pm_numerics::Band`]); the borders of every touch, which cost two root searches
-    /// per touch where the curvature over the bracket already decides (the special case, tested against the borders).
     ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where the root search of a border fails (only for values that are not
@@ -1881,11 +1763,6 @@ impl<'g> Job<'g> {
     /// inside the gap, where the distance runs flat at the end and turns back before the other, would need a second
     /// extremum in the gap, and is not sought. Before, the sign of the rounding of that rate decided whether it was.
     ///
-    /// Decision: the rate against the target over the gap, not the place of the extremum against the parameter
-    /// resolution (|rate / bend|): `bend` leaves out the turn of the normal and vanishes on a line, where the extremum
-    /// would never lie at the end. Rejected too: the rate against the target times the speed, the accuracy of the
-    /// foot, which makes a start value just beside a shallow crossing flat.
-    ///
     /// # Errors
     /// [`IntersectionError::NotConverged`] where a root search fails.
     fn run_points(&self, ts: &[f64], probes: &[Probe], points: &mut Vec<Found>) -> Result<(), IntersectionError> {
@@ -2033,18 +1910,6 @@ impl<'g> Job<'g> {
     /// ([`Probe::rate_accuracy`], at a foot held along a rim), the distance is flat there as far as the probes know
     /// it, and the search ends: the extremum is the best probe of the search (the nearest towards the surface, the
     /// farthest away from it), a touch where its distance lies within the tolerance.
-    ///
-    /// Decision: the rate at a held foot against its accuracy, not against zero. The foot along the rim is placed to
-    /// the target of the projection, so the direction of the offset is known to that over the distance: where a line
-    /// passes the rim of a blend within 3·10⁻⁶ in a part test, the rate jumped from probe to probe between −3.3·10⁻⁴
-    /// and +3.1·10⁻³ (the accuracy there 3.4·10⁻³), and the search bisected onto those jumps for some twenty steps down
-    /// to the parameter resolution. Rejected: the target T · |C′| for every search of an extremum, which moved the
-    /// counters of 35 tests and the hashes of 103; at a foot of the surface the rate n · C′ keeps its target.
-    ///
-    /// Decision: the piercings beside an extremum guarded like a crossing between start values. Where the foot of a
-    /// probe is held on the rim of the range, the side jumps with it, and the curve may pass the rim millimetres away
-    /// with an extremum of the distance from the rim on the other side: a line beside a blend in a part test sought
-    /// two piercings there, each a bisection of projections onto the blend that do not converge.
     ///
     /// # Preconditions
     /// Neither `a` nor `b` lies on the surface, and neither has the side opposite to `gap`.
@@ -2203,11 +2068,6 @@ impl<'g> Job<'g> {
     /// between them is no piercing and an extremum of the signed distance is neither a touch within the tolerance nor
     /// beside two piercings, and the general way need not seek them. False where the curve has no finite bound.
     ///
-    /// Decision: the bound before the searches, not after them. The search of an extremum refines it to the last bit,
-    /// a probe per step, and only then compares it with the tolerance; the parameter lines of the faces beside a round
-    /// of a radius of 92 that the subdivision of its cuts intersects with it pass it at tens of millimetres, each
-    /// extremum a dozen general projections onto the blend surface, about a sixth of the round.
-    ///
     /// Also where the way on patches found where the curve comes near the surface and the gap meets none of those
     /// places ([`Job::beyond_places`]): the patches certify the distance there.
     ///
@@ -2232,12 +2092,6 @@ impl<'g> Job<'g> {
     /// ([`Job::on_patches`]) and [ta, tb] (in either order) meets none of them: there the curve stays farther than the
     /// tolerance from the surface over `uv`, as the reach of the places holds the deviations of the pieces and of the
     /// patches and the tolerance.
-    ///
-    /// Decision: the places decide the gaps the probes need not search, not only which spans the probes run on. On a
-    /// line a thousand millimetres long across a sweep around a circle, the probes halved the gaps of its one span
-    /// wherever the normal at the foot turned, far from the four places of its points, some 200 projections of 50 µs
-    /// each per call. Where the probes run on the ranges of the places only ([`Job::start_values_about`]), a gap still meets
-    /// no place where it lies between two places of one range.
     ///
     /// # Cost
     /// O(places).
@@ -2417,15 +2271,6 @@ impl<'g> Job<'g> {
     /// distance of the probe from above, so where one lies nearer than `reach`, the probe at t would not reach it
     /// either.
     ///
-    /// Decision: the walks along the curve where it runs on the surface ([`Job::off_surface`], [`Job::contact`],
-    /// [`Job::stays_within`]) bound the distance from a nearby foot, and probe only where the bound does not decide.
-    /// A probe of a procedural surface is a general projection: where the contact curve of a round lay on a guided
-    /// loft over a quarter of its range, the walks between the start values on it took 470 of the 540 probes of the
-    /// call, 14 µs each, every one within the tolerance. Their decisions are those of the probes: a step has left the
-    /// surface, or a start value lies beyond the tolerance, only where the probe says so. Rejected: fewer steps of the
-    /// walks (the halving of their gaps is what finds a piercing beside a point on the surface); a cheaper
-    /// projection from the nearby foot alone, which may miss a nearer sheet of the surface and so is no bound.
-    ///
     /// # Cost
     /// One evaluation of the curve; per point of the surface tried one evaluation of the surface, and of its first
     /// derivatives where a step follows: usually the derivatives at the start and the point after one step.
@@ -2462,13 +2307,6 @@ impl<'g> Job<'g> {
 
     /// Joins points between which the curve stays within the tolerance into one touch in the middle of the chain: the
     /// curve cuts the surface less deeply than the tolerance there, the case the closed forms report as one touch.
-    ///
-    /// Decision: the points come with their contact still open where it is a start value on the surface ([`Found`]),
-    /// decided after the joining for the points that stay. A joined chain is a touch whatever its points were, and
-    /// following the curve from each of them ([`Job::contact`]) is a walk of up to the model space to each side: where a
-    /// contact curve of a round lay on a guided loft over a quarter of its range, twelve start values on the surface
-    /// took 490 of the 1,040 probes of the call, 14 µs each, for one touch. The points, their order and the joining
-    /// are the same.
     fn join_shallow(&self, mut points: Vec<Found>) -> Vec<Found> {
         points.sort_by(|x, y| {
             compare_exact(
@@ -2661,31 +2499,8 @@ impl Job<'_> {
     /// (the curve may lie on the surface, a section, which the probes decide with the whole surface), where a node at
     /// the bottom has no patch, and beyond [`PATCH_WAY_MAX_PAIRS`].
     ///
-    /// Decision: not on a blend surface or an extrusion. Their probes are no general projections (a blend projects
-    /// onto the bounds of its spans kept with its fit, an extrusion onto its profile) and cost little, while their
-    /// patches are approximations of procedural surfaces built per node: over all part tests the lines, circles and
-    /// curves on surfaces against blend surfaces took 8.7 s on patches and 2.0 s by the probes alone, and the
-    /// intersections of curves with surfaces over 5 ms fell from 658 to 141. Rejected: the patches for every surface
-    /// that is not analytic, as before, which paid the tree of a blend for every edge beside it.
-    ///
-    /// Decision: the patches decide where the curve comes near, the probes what it does there, at the start values
-    /// they have there anyway. The probes projected every start value of the curve onto the exact surface, a Newton
-    /// solve on a procedural one each, and prepared the projection over `uv` per job (the boxes of the spans of a
-    /// guided loft) at the first one: lines and circles against a guided loft took 1.7 s of the 2 s of the edges of a
-    /// boolean and a fillet (bug report 2026-11-09-021225), most of them far from it. Rejected: Newton on the exact
-    /// curve and surface from the places, with the probes only for what a crossing does not decide: the points it
-    /// gives lie within the target of the probes of theirs but not on the same bits, and a vertex the boolean also
-    /// computes through the probes then no longer closes its faces (a twisted sweep and a box, whose area did not
-    /// converge); it belongs to the conversion of the intersection curves to fitted ones, after which every vertex
-    /// comes from one computation.
-    ///
     /// # Errors
     /// Those of [`Job::general_over`] on the spans it decides.
-    ///
-    /// Decision: runs of pieces against nodes, the larger halved, not every piece against the tree from its root. The
-    /// contact curve of a round against a guided loft, a hundred pieces, paid the top of the tree once per piece, ran
-    /// past [`PATCH_WAY_MAX_PAIRS`] and fell back to 800 probes of up to 300 µs; as runs, the pieces far from the
-    /// surface fall away together at the top.
     ///
     /// # Cost
     /// The pieces of the curve; per pair two boxes and up to two tests of oriented boxes, per node visited its
@@ -2825,21 +2640,6 @@ impl Job<'_> {
     /// the job), each gap halved as [`Job::start_values`] halves it. The root searches between them run in brackets
     /// within the range.
     ///
-    /// Decision: the start values on the ranges of the places, not on the whole spans that meet them. Outside the
-    /// places the curve stays farther than the tolerance from the surface over `uv` (the reach of the places holds
-    /// the deviations of the pieces and of the patches and the tolerance), so no point lies there, and the signed
-    /// distance has no root and no extremum within the tolerance there: the places certify what the probes would find
-    /// outside them. Inside, the start values are those of the general way, as dense as it puts them, with the ends of
-    /// the range besides, and the halving where the normal at the foot turns ([`FOOT_TURN`]) separates the extrema as
-    /// in the general way. On the whole spans, a line a thousand millimetres long across a twisted sweep (one span) was
-    /// probed at the start values of the whole line and halved near its four places, and its root searches started
-    /// from brackets as wide as the gaps between the start values: 96 probes of 0.7 million instructions each, 70
-    /// million per call. The points are the same within the tolerance; their last bits follow the brackets. Rejected:
-    /// the start values of the general way on the whole spans, so that the points kept the bits of the general way,
-    /// which paid for probes far from every place that decide nothing the places did not certify; the start values of
-    /// [`crate::curve_distance::distance_samples`] on each range as on a span of its own, which probed a place of a
-    /// hundredth of a millimetre as densely as a whole span.
-    ///
     /// # Cost
     /// The spans of the curve; per range a probe per start value in it and per halving; one allocation per range.
     fn start_values_about(&self, ranges: &[(f64, f64)]) -> Vec<(Vec<f64>, Vec<Probe>)> {
@@ -2929,13 +2729,6 @@ enum Leaving {
 /// the range on one side or both, and piercing where it does not leave to one side (the convention for a curve that
 /// ends on the surface or lies on it to the end of the model space).
 ///
-/// Decision: beside the range is no side the curve passes to. A curve that leaves beside the rim, in the tangent plane
-/// beyond it, has not gone over to the other side of the surface: the rim belongs to an edge, and the face beyond it
-/// counts a passage there. So the rule gives at the rim what it gives for the same curve inside the range, where it
-/// leaves on the side it came from. Before, leaving beside the range was piercing, while the searches of an extremum
-/// beside the rim took a touch there: the same curve passing the rim in its tangent plane pierced within the target of
-/// the projection and touched beyond it.
-///
 /// # Cost
 /// O(1).
 fn contact_of(leaving: [Leaving; 2]) -> Contact {
@@ -2979,9 +2772,6 @@ impl Held {
     /// target it is a foot of the surface, on the rim or not; so too where the offset itself is no longer than the
     /// target and its direction is not defined (the point lies on the surface at the rim), where the normal is the
     /// direction of the signed distance.
-    ///
-    /// Decision: the rate at a foot of the surface stays n · C′, not û · C′ for every probe. Both are the derivative
-    /// of the distance there, but they differ in the last places, and every probe would change its bits for nothing.
     ///
     /// # Preconditions
     /// `normal` has length 1.

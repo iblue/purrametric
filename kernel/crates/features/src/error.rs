@@ -255,16 +255,12 @@ pub enum ParameterError {
         /// The angle between the normals of its faces, in rad.
         opening: f64,
     },
-    /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape. Rejected: a
-    /// mean of the opening, which silently builds another angle than the one asked for.
+    /// Chamfer with an angle: the opening changes along this edge, so one angle gives no chord of one shape.
     ChamferOpeningVaries {
         /// The edge.
         edge: Name,
     },
     /// Hole: a measure not above 0 (or not a number).
-    ///
-    /// Deviation: its own variant instead of [`ParameterError::LengthNotPositive`] and
-    /// [`ParameterError::AngleNotPositive`], because a hole has up to nine measures and the error must say which.
     HoleMeasureNotPositive {
         /// Which measure.
         measure: HoleMeasure,
@@ -310,9 +306,6 @@ pub enum ParameterError {
     /// Hole starting at the part: the axis at this point, which lies in front of the material, meets the boundary of a
     /// body before it enters one at a place the tolerance leaves undecided (an edge, a surface it grazes), so that
     /// where the hole starts is not known.
-    ///
-    /// Deviation: a parameter error and not the failure of an operation, because the crossings of the line are found;
-    /// it is the place of the point that does not fit the model.
     HoleStartUndecided {
         /// The point of the sketch.
         point: Name,
@@ -491,9 +484,6 @@ pub struct BugFile {
 /// Writes the reproduction file of a bug and returns its number. Set by the application when it creates the part:
 /// the kernel is a library and does not know whether it runs on a desktop, a server or in a browser; where the file
 /// goes is decided by the application, that it is written by the kernel.
-///
-/// Deviation: `write` takes `&self` and the sink is `Send + Sync`, so that every clone of a part (the history of a
-/// session holds many) shares one sink; an implementation that counts or collects uses interior mutability.
 pub trait BugSink: Send + Sync {
     /// Stores the file and returns its number.
     fn write(&self, file: BugFile) -> BugId;

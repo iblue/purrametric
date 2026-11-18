@@ -7,15 +7,6 @@
 //! between them; every span above [`FIT_ACCURACY`] halved, and again from the least squares; more than
 //! [`FIT_MAX_SPANS`] spans fail.
 //!
-//! Decision: the least squares are solved by the normal equations with the Cholesky decomposition. A row of the
-//! collocation matrix of a B-spline has only degree + 1 entries, so AᵀA costs O(rows · (degree + 1)²) and is banded
-//! (half bandwidth the degree, plus the corners that couple the ends of a closed curve): built and decomposed within
-//! its envelope it costs O(n · (degree + 1)²) for n control points, where the QR decomposition would cost
-//! O(rows · n²). The collocation matrix with several samples in every span is well conditioned, so squaring its
-//! condition loses no accuracy that matters against [`FIT_ACCURACY`]. Rejected: the dense normal equations, whose n²
-//! entries and back substitution over all rows cost a round of a fit of a hundred spans about as much as measuring
-//! it, every round again, although only a band of them is not zero.
-//!
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
 //! within it moved by the winding, so that the least squares run over the control points of one period.
 //!
@@ -52,8 +43,6 @@ pub const FIT_DEGREE: usize = 3;
 /// fits exceed [`FIT_ACCURACY`] by a little against 8 %. A fit therefore stays 6.8 times below the linear resolution,
 /// which is the bound that matters: below it a fit does not raise the tolerance of an edge. Half of the places
 /// cost 4.4 % of the instructions of those fillets less.
-/// Rejected: 2 places, a span of a closed fit then being singular; and 8 places, whose better estimate is
-/// a margin nothing uses.
 pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 
 /// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular point
@@ -269,21 +258,6 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// couples only the free points of the degree + 1 control points of its span, so row i of AᵀA reaches left only to
 /// the first free point that shares a sample with point i; on a closed curve the last points also reach the first
 /// ones, which the envelope holds as well. The rows are collected once, the envelope found from them, then summed.
-///
-/// Decision: every exact point has the same weight, so every span the same total weight whatever its length. This
-/// acts like an iteratively reweighted least squares: where a round halves spans, their points count twice per length
-/// in the next, so the refinement carries the fit where it is hard, at a singular end of a blend (a ball running off
-/// to infinity) and beside a jump in the lengths of the start spans. The price is a wave in the tail of a fit: a
-/// halved span takes weight from its neighbour, whose error rises by a factor of 1.3 to 1.45, and where many spans lie
-/// just below [`FIT_ACCURACY`] the bad spans move on by one interval per round (the round of a crossing edge of two
-/// tori with r = 1: the core in 10 rounds, the last six with one or two bad spans and 1 % less error each). Rejected:
-/// weights by the length of the span, the discrete projection in L², whose error in the maximum norm is bounded
-/// independently of the knots (Shadrin's proof of de Boor's conjecture): it took the wave away (the core in 4 rounds,
-/// 96 spans instead of 106), but over the part tests the round of the rim of a revolved teardrop failed (CannotExtend)
-/// and a round rolling onto a side beyond its chain aborted with a bug, because the error at the end of a long span
-/// beside a short one lies between its places of measurement and only the short span was halved, round after
-/// round; measured at the knots as well, the fits at the singular end of the round of a D-shaped boss stagnated at
-/// 1.9 · 10⁻⁶ over 25 rounds (59,000 to 183,000 Newton solves) and the rounds of a ridge needed 14 % more spans.
 ///
 /// # Errors
 /// [`SolveError::Singular`] if the normal equations are singular.
@@ -649,12 +623,6 @@ impl<P: FitPoint> Nurbs<P> {
 /// the cross sections of a blend beside a fold of its centre path, where the system is so badly conditioned that Newton
 /// leaves them scattered by about the accuracy of the fit: no refinement goes below it, and the fit only ended at
 /// [`FIT_MAX_SPANS`] after about 7,500 exact points.
-///
-/// Decision: 3, measured over the part tests: of 5,559 fits of cross sections that converged, 18 had one halving in a
-/// row whose error did not fall and none had two; each of the 10 that did not converge reached three after 92 to 725
-/// exact points and eight to eleven before it ended. Rejected: 2, which separates the measured fits as well but leaves
-/// no margin above them; a required fall by a factor (e.g. 2), which would also stop the slow but steady convergence
-/// at a singular end (the error of √(u* − u) falls by √2 per halving).
 pub const FIT_STALLED_HALVINGS: usize = 3;
 
 /// How many rounds in a row a refinement goes on over a spline that is not regular, halving every span, as nothing has
@@ -664,10 +632,6 @@ pub const FIT_STALLED_HALVINGS: usize = 3;
 /// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
 /// thousands of times as fast as the parameter of the rim, is irregular once at 64 spans and meets the accuracy at 476
 /// (r = 13.84 over a hole of r = 10.65). A jump or a real standstill of the exact curve is irregular round after round.
-///
-/// Decision: 3, as a stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then. Rejected:
-/// ending at the first such spline, which that round failed on; no limit, which took a failing fit up to
-/// [`FIT_MAX_SPANS`] and the exact points of all its rounds, ten times the Newton solves on the foot of a wide boss.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
@@ -784,17 +748,6 @@ impl NurbsSurface {
     /// direction that misses half of it: along u where the rows of the samples deviate from `exact` between their
     /// places, along v where the columns deviate from the rows fitted between theirs. The fit deviates by at most the
     /// sum of both (the basis functions in u sum to 1), so one of them misses half the accuracy, or both are halved.
-    /// Rejected: halving every bad patch in both directions, as the error along one direction does not fall when the
-    /// other is refined: a sphere fitted all the way around reached 1.05 · 10⁻⁶ mm with 64 × 64 spans and ended at the
-    /// limit of the patches with 78 × 424, since its last error lay along u; and choosing the direction by the
-    /// deviations of the surface between the places along u and along v, each of which carries the error of the other
-    /// direction at the places of the samples (a least-squares fit does not interpolate them).
-    ///
-    /// Decision: least squares with simple knots, as every fit of the kernel, so that the surface is C2 as every NURBS
-    /// of the kernel must be ([`KnotVector`]). Rejected: the bicubic Hermite patches from the values and derivatives
-    /// at the corners, which are local and need no solve, but join only C1 with double knots, which a NURBS of the
-    /// kernel cannot have; and one patch per region with its certificate ([`crate::Approximation`]), whose patches do
-    /// not join at all.
     ///
     /// # Parameters
     /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of

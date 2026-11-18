@@ -225,23 +225,6 @@ impl Surface {
     /// where the step has length zero (a pole), where every change stays within the reach; 0 for a reach of 0, also at
     /// a pole. Conservative only at the points: the length of a step may be smaller elsewhere.
     ///
-    /// Decision: the width bounds the change, at a pole and near it alike. Towards a pole the step shrinks, so the
-    /// change grows without bound long before the step is zero, and a point one rounding beside the pole asks for 10¹⁵;
-    /// a change wider than the surface has crossed all of it, and what it reaches beyond is the continuation, which
-    /// near the pole stays at the pole. The change is continuous in the speed, with no jump at zero. Rejected: the
-    /// domain as the bound, whose continuation across a pole ends 10¹⁵ away or nowhere; no change at a pole, which
-    /// leaves the jump to the huge change at the smallest speed above zero; a smallest speed, a number that means
-    /// nothing to a surface; the range of the knots as the bound of the grown range, whose side would be the very line
-    /// searched for where a curve runs along the end of the knots.
-    ///
-    /// Decision: a surface narrower than `reach` is left by the whole reach, not by one width. A face that grows up to
-    /// a blend needs it: the end face of a plate 1 thick on a floor, a NURBS patch of that width, grows sideways along
-    /// the round of its foot by the radius, and from r = 2 on the search ended short of the blend, so that the face
-    /// failed to close although the same plate builds with a planar end face. The width alone could not tell a narrow
-    /// surface from a slow one; the fastest speed can: a narrow surface reaches `reach` beyond its width at that speed,
-    /// and beside a pole the speed of the far side of the surface stays what it is, so the bound stays finite there.
-    /// Rejected: the width of the face instead of that of the surface, which a pole knows just as little.
-    ///
     /// # Preconditions
     /// At least one point; `reach` ≥ 0.
     ///
@@ -435,9 +418,7 @@ impl Surface {
     /// `region`, for the curvature of an intersection curve ([`Approximation`]).
     ///
     /// The construction has no target: one patch per region, whose bounds tell how good it is; whoever needs smaller
-    /// bounds asks for smaller regions. Decision: no parameter for a target accuracy, which no step of the construction
-    /// would read. Rejected: a target that chooses between constructions, of which the Taylor patch is both the
-    /// cheapest and the one with the least certified bound.
+    /// bounds asks for smaller regions.
     ///
     /// A torus gets the Taylor patch too, with the cone of its normals in closed form, which holds them at its poles
     /// where that of the patch makes no statement: a spindle torus is the one analytic type without a signed distance
@@ -586,12 +567,6 @@ impl Surface {
     /// ([`crate::PCurveEval::shifted`]), e.g. the curve of an edge on its face carried onto the coincident face of
     /// another body, where an intersection would fit one.
     ///
-    /// Decision: a shift only, no general affine map of the parameter planes. A shift keeps every type of curve in
-    /// the parameter plane what it is ([`crate::PCurveEval::shifted`] exists for all of them); a reversed or turned
-    /// map would need the reflected and turned curves of every type. Coincident faces of different features usually
-    /// share the direction of their axis (a sketch extruded or revolved again, a tool cut at the wall it was built
-    /// on); where they do not, the caller takes the general way, which gives the same within the tolerance.
-    ///
     /// # Cost
     /// O(1): a comparison of the surfaces, and for two analytic ones an arc tangent.
     pub fn parameter_shift_onto(&self, other: &Surface) -> Option<Vec2> {
@@ -680,10 +655,6 @@ impl Surface {
     /// their poles, a NURBS by the proof of its constructor over its knots and by its domain beyond them, which ends
     /// where the extension could fold, and an extrusion by the precondition on its profile that its constructor
     /// establishes (P′ × d ≠ 0).
-    ///
-    /// Decision: the property of the type, not of the instance. Whether a sweep folds within its domain would need a
-    /// bound of 1 − κ·x over it; the types that cannot fold answer without evaluating, which is what their callers (the
-    /// check of faces for folds, the corrector held on a sheet) save.
     pub fn can_fold(&self) -> bool {
         match self {
             Surface::Blend(_) | Surface::Sweep(_) | Surface::Loft(_) | Surface::GuidedLoft(_) => true,
@@ -883,12 +854,6 @@ impl Surface {
     /// in both directions. Newton finds a foot of the nearest kind, not surely the nearest point: a projection seeks it
     /// from several starts.
     ///
-    /// Decision: the closed form is the special case of Newton and keeps its contract, up to which foot it is: from a
-    /// `start` near a foot both agree within `accuracy`; from a far one Newton may end at a farther stationary point
-    /// (on another sheet of a torus, at the far side of a cylinder) or fail, where the closed form gives the nearest
-    /// point. Rejected: moving the feet on the rim of a region here from the projections, which would pull the search
-    /// of the rim down into the geometry for no caller that needs it; a foot beyond the region stays with Newton.
-    ///
     /// # Parameters
     /// - `p`: the point in space.
     /// - `start`: the (u, v) near which periodic directions are unrolled, and Newton starts; a start far off finds
@@ -1017,12 +982,6 @@ impl Surface {
 /// The smallest speed along one direction, as a part of the larger speed, by which [`foot`] divides the component of
 /// the gradient of that direction: where a direction degenerates (next to a pole) the target stays above the rounding
 /// of the gradient, 10⁻¹⁶ of its size, down to accuracies of 10⁻¹⁰ mm.
-///
-/// Decision: the target per direction, not the larger speed for both as before. A patch of a file over a range of 0.008
-/// of its parameter has a speed of 340 mm per unit across and 2 along: a foot stopped 2 · 10⁻⁶ mm from where it belongs
-/// along the slow direction, at an accuracy of 10⁻⁸ mm, and feet of neighbouring points scattered by more than the
-/// accuracy of the fit that asks for them, which failed. A thousandth leaves such a ratio to the speed and depends on
-/// nothing else than the rounding of the gradient.
 const FOOT_SPEED_RATIO: f64 = 1e-3;
 
 /// Asserts the preconditions of a foot.

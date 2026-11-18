@@ -349,12 +349,6 @@ type LoftParts = (Surface, Vec<PCurve>, [Rail3; 2]);
 /// - everything else: the loft surface. Through three and more sections the interpolation in v is no analytic surface
 ///   even where all sections lie on one, so nothing is folded.
 ///
-/// Decision: a free function, not an extension of a type: a loft is built from a stack of sections, no single object
-/// of the geometry.
-///
-/// Deviation: a `Result`, where the piece of a section under a cubic map has its curve in the parameter plane only as a
-/// fit: u = φ⁻¹(t) has no closed form ([`Surface::fit_pcurve`]).
-///
 /// # Parameters
 /// - `sections`: the pieces of the sections, in their order, at least two.
 /// - `nodes`: the parameter v of each section, ascending.
@@ -1308,17 +1302,6 @@ fn converted(curve: &Curve, plane: &Plane) -> PCurve {
 /// nothing; an intersection curve or a curve on a surface, whose images in the parameter plane are no exact curve of a
 /// type with control points or a closed form), and the caller takes its general way.
 ///
-/// Decision: the distance of the points, by the rule for directions: a tilt counts by the lever over which it acts
-/// (the radius of a conic, the range of a line), against the linear resolution, below which two points are one. The
-/// conversion moves each point of the curve onto the plane, by its distance from it; within the linear resolution
-/// that moves no point to another, and the curve in the parameter plane is the curve. Between that and the tolerance
-/// of the caller a curve lies on the plane but its conversion is not the same curve, and the caller fits the section
-/// (the curve × surface intersection does, [`crate::GeometricAlgorithmsCurve::pcurve_on`]); beyond the tolerance it
-/// does not lie on the plane. Rejected: the angle of a direction against the angular resolution alone, without its
-/// lever. The side faces of a sweep stand on planes tilted by some 10⁻¹¹ from the residues of the solver of a sketch
-/// (10⁻¹⁰ to 10⁻⁹ mm over its size), so that a circle of a torus across its axis, touching such a plane, lay in it
-/// within 6·10⁻¹⁰ mm and still not in it by the angle: its intersection went the way of tracing and failed.
-///
 /// # Preconditions
 /// t0 ≤ t1, both finite for a line; the range of a closed curve may be a whole period.
 pub(crate) fn in_plane(curve: &Curve, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)> {
@@ -1359,13 +1342,6 @@ fn pole_azimuth(surface: &Surface, p: Vec3, direction: Vec3) -> Option<f64> {
 /// (u, v) on the NURBS surface `n` of the point `p` of `curve` at t where the curve ends at a pole of the surface and t
 /// lies within [`POLE_PROBE`] of the range [t0, t1] of that end: the foot of `p` with the parameter along the pole, which
 /// no foot there determines, that of the foot at the far end of that stretch. Empty elsewhere.
-///
-/// Decision: from a point of the curve, not from the direction leaving the pole as [`pole_azimuth`] does: at the pole
-/// of a NURBS surface the direction of a parameter line of the free parameter has no closed form; a wedge of a bilinear
-/// patch with one side collapsed turns it with the parameter. Over a stretch, not only at the pole: the free parameter
-/// of a foot grows ill-conditioned towards the pole, and over a stretch the parameter of the far end joins the feet
-/// beyond it continuously. Rejected: leaving the foot as it is, which puts the free parameter anywhere, so that the
-/// table jumps at the end of the curve and the fit fails.
 fn nurbs_pole_limit(
     (n, surface): (&NurbsSurface, &Surface),
     curve: &Curve,
@@ -1401,13 +1377,6 @@ fn nurbs_pole_limit(
 /// [`PROJECTION_TARGET`]) from `start`, the nearest point of a range of the surface; `start` where Newton finds no
 /// foot.
 ///
-/// Decision: the range only for the start. A NURBS or loft surface continues beyond the range its definition gives
-/// (the extension of a NURBS surface, the curves of the sections and the extended weights of a loft), and a curve
-/// that lies on the surface may reach onto that continuation: the rim of a face that holds the line of an end section
-/// of a loft runs along the whole line, of which the loft uses a part. The nearest point of the range lies on its
-/// border there, a jump the fit of the curve never closes. Rejected: the projection over a range widened by a fixed
-/// amount, which only moves the border.
-///
 /// # Preconditions
 /// `start` lies in the domain of the surface.
 ///
@@ -1428,13 +1397,6 @@ fn foot_on_continuation(surface: &Surface, p: Vec3, start: Vec2) -> Vec2 {
 /// surface alike over the range their definitions give ([`defined_range`]). A sweep surface alike, its nearest point
 /// over the whole domain from its cross sections ([`surface_distance::project_sweep`], which needs no finite range
 /// where the spine is a line); it has no pole.
-///
-/// Decision: Newton is bounded by the ends of the whole domain ([`pm_geometry::Domain::bounds`] over the whole
-/// plane), not by those in the window of a search about `near` ([`Surface::search_window`]), a fraction of a span. A
-/// step of the table moves the foot by up to [`UNROLL_MAX_STEP`] in a coordinate, whatever the spans of the surface,
-/// and a foot beside a side the surface does not continue must stop at that end or fail there for the fallback,
-/// wherever the end lies; a window would let Newton run past an end beyond it into the extension that folds. The
-/// domain of a NURBS surface is computed once per surface, without fits.
 ///
 /// # Preconditions
 /// None beyond the finite parameters of the curve: every type of surface inverts.
@@ -1567,11 +1529,6 @@ fn unrolled(curve: &Curve, surface: &Surface, t0: f64, t1: f64) -> Result<Vec<(f
 ///
 /// Asked only on a surface whose feet are sought by Newton ([`follows_feet`]): there the foot costs far more than the
 /// three evaluations of the bound; on a plane, whose inverse costs none, they doubled the evaluations of a round.
-///
-/// Decision: this bound, which needs no tolerance and holds for every curve, also one beside the surface. Rejected:
-/// the distance of the foot against a tolerance, which the table does not know (a curve of a file lies beside its
-/// surface by what the file has), and the nearest point over the whole range at every sample, which is what following
-/// the foot spares.
 fn step_to(
     curve: &Curve,
     surface: &Surface,
@@ -1637,14 +1594,6 @@ fn reference(table: &[(f64, Vec2)], t: f64) -> Vec2 {
 /// the range of the data of a blend surface in u ([`pm_geometry::BlendSurface::data_range`]) times its cross section
 /// in v, a turn about the middle of a circle or the reach of a chord ([`SurfaceEval::domain`]); the range of the
 /// profile of an extrusion in u (a period of a closed one) times [`MODEL_EXTENT`] to both sides in v.
-///
-/// Decision: an extrusion and a blend surface inverted like a NURBS surface, by Newton from the foot of the point
-/// before, the first from their projection over this range; before, they had no inverse, and a curve lying on them
-/// over a stretch that no closed form has (an edge of a body lying on a round, the contact curve of a round against
-/// the round itself, the cross section two pieces of a round share) failed as unsupported for want of a curve in the
-/// parameter plane. Both evaluate with their derivatives in a few operations since the blend surface is data, and
-/// their projections ([`surface_distance::project`]) are those of the probes. Rejected: a curve in the parameter plane
-/// from the projections alone, without Newton between them, which follows a foot held on a rim of the range.
 ///
 /// Empty for a surface with an inverse in closed form (a plane, a cylinder, a cone, a sphere, a torus, a sweep), whose
 /// definition gives no range.
@@ -1762,12 +1711,6 @@ pub(crate) fn uv_box_on(
 /// three neighbouring samples, where its vertex lies among them, the sample in the middle in the other coordinate. A
 /// coordinate that runs monotonically over the three has none.
 ///
-/// Decision: part of the box, because the extremum of a curve lies between its samples as a rule. A closed curve of 20
-/// spans along a cylinder of radius 12.8 mm passed its top between samples 1.5 mm apart, 1.1 · 10⁻² mm beyond their
-/// box, and a search in that box cut the intersection there into three branches. Rejected: a larger reach at the
-/// caller, which knows nothing of the samples and would grow every box; growing the box by the largest sagitta of the
-/// table, which widens it along coordinates that have no extremum there; more samples, which only shrink the gap.
-///
 /// # Cost
 /// O(samples), no allocation.
 fn tops_between_samples(table: &[(f64, Vec2)]) -> impl Iterator<Item = Vec2> + '_ {
@@ -1841,13 +1784,6 @@ pub(crate) fn pcurve_on(
 /// The breaks of the fit of [`pcurve_on`] over [t0, t1]: the boundaries of the spans of the curve, without one that
 /// bounds a piece of the curve not longer in space than [`FIT_ACCURACY`] ([`is_longer_than`]) from the break before
 /// it or to the end; that piece joins the span beside it.
-///
-/// Decision: the boundaries measured in space, not only within the parameter resolution as the spans leave them out.
-/// The range of an edge reaches beyond the knots of its curve by the rounding of its vertices, e.g. from −3.8·10⁻¹⁰ on
-/// a line of 409 mm, a span of its own by the parameter resolution at 0; the feet of its points on a surface without
-/// an inverse in closed form are found to [`PROJECTION_TARGET`], 10⁻⁹ mm, so over that span the fit followed nothing
-/// but their scatter and found no regular spline: the side edge of a loft lying on a face of another failed to be
-/// fitted there. A piece within the accuracy of the fit holds nothing it could tell apart from the span beside it.
 ///
 /// # Preconditions
 /// t0 < t1.
@@ -1931,10 +1867,6 @@ pub(crate) fn fitted_surface(surface: &Surface, region: Box2) -> Result<(NurbsSu
 /// and without one that bounds a piece whose `chords` across the region (the distances in space between its ends at
 /// a few places) are none longer than [`FIT_ACCURACY`] from the break before it or to the end; that piece joins the
 /// span beside it, as the breaks of a curve do ([`fit_breaks`]).
-///
-/// Why: the region of a face reaches beyond a boundary of the spans by the rounding of the boxes of its curves in the
-/// parameter plane, e.g. a period of an extrusion of an ellipse from −π/2 − 1.2 · 10⁻¹¹, which left a span of that
-/// width at its end; halving it brought knots within the parameter resolution, and the fit failed.
 ///
 /// # Preconditions
 /// lo < hi by more than the parameter resolution.
@@ -2066,10 +1998,6 @@ fn frame_of(plane: &Plane, frame: &Frame2) -> Frame {
 
 /// See [`crate::GeometricAlgorithmsPCurve::on`]. A side of an intersection curve, a sinusoid and a line whose direction
 /// is no unit vector have no analytic image with their parameter: they become curves on the plane.
-///
-/// Deviation: a curve on a surface is never on a plane where the image folds to an analytic curve, as the curves of
-/// the types that fold do; a side of an intersection curve and a sinusoid do not fold, so their curves on the plane
-/// are exact where no analytic one is.
 pub(crate) fn on(pcurve: &PCurve, plane: &Plane) -> Curve {
     match pcurve {
         // A curve keeps the parameter of the curve in the plane, and a line runs at unit speed: a line in the plane

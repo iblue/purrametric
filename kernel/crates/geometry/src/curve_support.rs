@@ -218,12 +218,6 @@ impl CurveSupport {
     /// support goes on along pieces of the continuation, each as long as `range` in the parameter of the curve, built
     /// as a search for a contact point reaches them ([`CurveSupport::window`]).
     ///
-    /// Decision: the pieces follow from the definition alone (each from the end of the one before, the length of the
-    /// range farther) and are built where a search asks, not over a reach guessed beforehand. The contact point of a
-    /// ball that rolls along a cliff edge can travel farther along it than the blend reaches beyond its chain (136 mm
-    /// along the cliff for a piece of a round along a circle of radius 34). Rejected: a support extended over a fixed
-    /// reach before the blend is built.
-    ///
     /// # Preconditions
     /// As for [`CurveSupport::new`]; `continuation` continues `curve`, `lane` < 2, `range` is longer than the parameter
     /// resolution at its ends, and so is its length at each end of a piece of the continuation
@@ -304,14 +298,6 @@ impl CurveSupport {
     /// intersection) it left the curve far behind its end: the round of bug report 2026-11-01-233018 (and four more of
     /// that night) asked for s = −8423, far beyond the end of the branch, and the evaluation aborted. Bounded by the
     /// reach, Newton stops at the end, and a ball that would roll beyond it has no cross section there.
-    ///
-    /// Decision: the domain over all parameters, which every curve gives at no cost: in closed form, and on a NURBS
-    /// curve from its knots and the behaviour at its ends. The branch of an intersection is data up to where its
-    /// creator traced it, and the creator of the blend continues an edge on such a curve over the region the ball can
-    /// reach before it builds the support, so that its domain is the window of the blend. Rejected (until the branches
-    /// of intersections were data): a window per support in arc length beyond the range of the blend, which bounded the
-    /// tracing of a branch that never ends; the window for every curve, which bounded the Newton of a cross section on
-    /// a line or a circle where the curve goes on (24 part tests, up to 150 times as many failed Newtons).
     ///
     /// # Cost
     /// O(1), taken by [`Self::new`].

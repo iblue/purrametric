@@ -23,10 +23,6 @@ use pm_trace::Module;
 use crate::parallel::map_slots;
 
 /// A violation the full check finds.
-///
-/// Deviation: the errors of the topology are wrapped instead of joined into one enum with those of the geometry,
-/// because the topology lies below and does not produce the geometric ones. Like the topology the variants carry IDs;
-/// the feature layer translates them into names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeepCheckError {
     /// A violation of the topology; from the full check also an `EulerPoincare` whose characteristic is the left side
@@ -232,35 +228,6 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// curve of the loops crosses (it meets none of their boxes, [`BoundarySpan::crosses`]) and whose centre lies outside
 /// the face: it lies wholly outside, and so do its smaller cells.
 ///
-/// Decision: cells outside the face are left out before they are halved, not only at the minimum size. A fold of the
-/// surface that runs outside the face through its range of (u, v) took the halving down to the minimum size along its
-/// whole length, a classification at each cell: on the round r = 20 where two swept tori meet, a fold beside the face,
-/// whose loop has a curve of 582 spans, kept the check busy for more than 25 minutes, and 0.23 s with this test.
-///
-/// Decision: a cell that no curve crosses takes the side of the last such cell if it touches that one, without a
-/// classification. No curve comes near either, so that their union is connected and no boundary runs through it. The
-/// cells along a fold outside the face are taken one after the other: beside the round of a rim near the axis of its
-/// hole (r = 13.82 on a hole of r = 10.65) 2,777 of the 2,920 cells of one face touched the one before, all on the same
-/// side, and their classifications were nine tenths of the check. Rejected: the side of every cell so far, kept in a
-/// tree, which leaves out 123 more classifications for a structure of its own; the index of the lanes for the
-/// classification ([`FaceAlgorithmsFaceRef::classify_with`]), which saves two fifths of each one and leaves their
-/// number.
-///
-/// Decision: a cell is halved in its longer direction in space, not into four. Near the axis the surface moves far
-/// faster in u than in v, and quarters came down to 4·10⁻⁷ mm across a fold to be 10⁻⁴ mm along it, millions of cells.
-/// Rejected: the sides of its box in space for the direction, which turn with the surface and say nothing of u and v.
-///
-/// Decision: no classification of a crossed cell of the minimum size. Along a fold beside the boundary every such cell
-/// had its centre classified, for a fold nearer to the boundary than the minimum size of the face.
-///
-/// Decision: the cones, because they bound every normal of a cell and so see a fold however narrow, also between the
-/// points of a mesh; on a regular face a few levels of cells suffice, and along a fold the search goes down one chain
-/// of cells and stops at the first fold. Rejected: the normals at the points of the mesh of the face at a quality
-/// fine enough that its refinement brings the normals of neighbours together, which misses a fold narrower than the
-/// points before the refinement and tripled the evaluations of a blend checked after it (the Newton solves of the
-/// round of the rim of a revolved lens 3,401 → 11,172); the zero of |S_u × S_v| at sampled points, which a fold
-/// crosses between them.
-///
 /// The limit: a fold that collapses to one point in space (a rotation whose cross section crosses its axis) lies on
 /// the edges of the face that pass through that point as well, so that their curves cross its cells, and the fold is
 /// not reported.
@@ -369,11 +336,6 @@ struct BoundarySpan<'w> {
 impl BoundarySpan<'_> {
     /// Whether the curve comes to within [`UV_CROSSING_TOL`] of `cell`: the box of the span, then of ever smaller parts
     /// of it that meet the cell, until a part is no larger than the cell.
-    ///
-    /// Why: the box of a whole span says little where a contact curve turns fast in the parameter plane. Beside the
-    /// round of a rim whose contact curve runs near the axis of the hole a fold of the surface runs just outside the
-    /// face, inside the boxes of the spans: every cell along it counted as crossed, went down to the minimum size and
-    /// was classified, more than two minutes for one face (r = 13.8 on a hole of r = 10.65).
     ///
     /// # Cost
     /// A box per part, O(log(span / cell)) parts per place where the curve meets the cell.

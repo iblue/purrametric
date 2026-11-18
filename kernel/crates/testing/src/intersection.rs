@@ -107,9 +107,6 @@
 //! unbounded surfaces would measure a search the kernel never makes, over regions far larger than any face. A sheet of
 //! one face on the surface, bounded by a polygon in its parameter plane, is the smallest model the kernel itself
 //! intersects ([`pm_operations::OperationsWorld::surface_sheet`]).
-//!
-//! Deviation: the test is the boundary of its intersection, as the part is of its features: it catches a bug of the
-//! kernel ([`Bug::guard`]) and reports it as the outcome `bug` with its kind, since no feature holds the call.
 
 use std::cmp::Ordering;
 use std::fs;
@@ -865,10 +862,6 @@ fn cells_apart(run: Option<[(usize, usize); 2]>) -> usize {
 /// its sign nowhere inside both faces; a change is a branch the intersection missed. A pair without a signed distance
 /// on either side is not checked, nor a result with anything.
 ///
-/// Decision: a change of sign counts only where the surfaces cross inside the implicit face as well (the feet of both
-/// neighbours on the implicit surface lie in its face): the signed distance is that of the whole surface, which may
-/// cross the other face beside the implicit one, where the faces have no common point.
-///
 /// # Cost
 /// Only for an empty result with a signed distance: [`SIGN_GRID`]² evaluations and classifications.
 fn proven_empty(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
@@ -1037,14 +1030,6 @@ fn data_violation(piece: &FacePiece) -> Option<String> {
 /// The check of symmetry: b with a gives the topology of a with b (`main`, the result read back with the roles
 /// swapped), its points within the tolerance of the intersection ([`Topology`]). Nothing to check where a with b fails,
 /// which the test reports already; b with a must not fail where it does not.
-///
-/// Deviation: the topology within the tolerance, not the same bits. The search makes choices on ties by the order of
-/// the pair (which side is split or enters by its signed distance, which start point is traced first), and b with a
-/// gives other bits than a with b in eleven of the thirteen first tests of the repository, a closed form among them.
-/// One order for every pair at the entry of the intersection makes the bits equal by construction, but it changes
-/// the bits of every intersection asked the other way round, and the cost of the search depends on the order: the
-/// round touching its support took 939 Newton solves instead of 167 with the plane first. Which order the search takes
-/// and how its cost is made independent of it is open; until then the check holds what both orders must share.
 pub(crate) fn symmetry(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
     let Ok(Ok(given)) = &main.result else {
         return Vec::new();
@@ -1089,11 +1074,6 @@ pub(crate) fn mirror() -> Transform {
 ///   tolerance of the intersection ([`Topology`]); the parameters of a point are the same on a surface and its image.
 ///
 /// Nothing to check where a with b aborts with a bug, which the test reports already.
-///
-/// Decision: a reflection in a plane of the axes, not in an oblique one. An oblique placement rounds otherwise, and
-/// the results of some tests at the limit of a tolerance (a touch without a hint, branches ending at an apex) change
-/// under an oblique rotation as well: that is the sensitivity to the placement, which the rigid motions of the robust
-/// run measure, and no matter of handedness.
 pub(crate) fn reflection(test: &IntersectionTest, main: &Intersected) -> Vec<TestFailure> {
     let mirror = mirror();
     let mirrored = || -> Result<(World, [FaceId; 2], Intersected), String> {
@@ -1213,16 +1193,6 @@ impl<'s> Places<'s> {
 /// they end at the same point of the line of the split form the topology of the whole, its points within the tolerance
 /// of the intersection ([`Topology`]). Nothing to check where the faces have no region; a failure of the whole or of a
 /// half is one.
-///
-/// Decision: the regions of the surfaces, not halves of the face a. A branch on the line of the split lies on the
-/// boundary of both halves of a face, which the intersection of faces refuses as an edge the questions of the edges
-/// did not find (two squares crossing in a line through the middle of one of them); on the rim of a region it is a
-/// branch as any other.
-///
-/// Deviation: without the points `Touching`. Their place is determined only to the zone of their touch, which the
-/// result does not carry, and a touch on the line of the split is found by both halves: a torus touching a plane on
-/// that line gave a point in each half, 9·10⁻⁵ apart within a zone of 4.5·10⁻³, against one of the whole. Where the
-/// result carries the band in which the surfaces touch, the points become comparable.
 pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
@@ -1261,17 +1231,6 @@ pub(crate) fn divisibility(test: &IntersectionTest) -> Vec<TestFailure> {
 /// curve against the surface, within its zone along the line or within the tolerance in space, or lies on a section of
 /// it; and every crossing (`Transversal`) of the line is such a point. The intersection of a curve and a surface is the
 /// special case, and the leaving of a piece the general one: both find the same crossings of the rim.
-///
-/// Deviation: a touch of a rim line is no point where a piece leaves: the touches are left out of the second
-/// direction. The second direction asks for a point of the intersection of the surfaces within the tolerance of the
-/// crossing, of any kind, not for a `Boundary` point on that rim: a rim through a pole or an apex meets the pieces that
-/// end there with the parameter of their own line, and at a corner of the region a piece leaves on the other rim.
-/// Asked against a `Boundary` point of the same rim, nine of the tests of intersections fail: four through a pole or
-/// an apex (`branch-through-the-apex-of-a-cone`, `branch-through-the-pole-of-a-sphere`, `-of-a-revolved-patch`,
-/// `branches-ending-at-the-apex-of-a-revolved-patch`) and five with a crossing of a rim that the pieces meet elsewhere
-/// (`nurbs-against-a-cylinder-leaving-a-half-past-its-corner`, `plane-cutting-a-cone-in-a-conic-that-leaves-a-half-and-
-/// comes-back`, `two-cylinders-of-equal-radius-with-crossing-axes`, `touch-beside-the-face-within-its-box`,
-/// `touch-inside-the-face`). A rim line that is unbounded or contracts to a point has no curve to intersect.
 fn rims(test: &IntersectionTest) -> Vec<TestFailure> {
     let checked = || -> Result<(), String> {
         let (world, [a, b]) = test.sheets()?;
@@ -1678,10 +1637,6 @@ pub(crate) fn outcome(x: &Intersected) -> IntersectionOutcome {
 
 /// The hash of the bits of the result, as 16 hexadecimal digits: per piece its curves, range, ends, contact and
 /// deviation, per point its position, parameters, kind and hint; of an error its variant and place; of a bug its kind.
-///
-/// Decision: the values of the geometric algorithms (the ends, the contact, the kind of a point) are fed as the numbers
-/// of their variants here, from the one place that reads a result for a test, instead of giving them a [`BitHash`] of
-/// their own, which nothing else needs.
 fn hash(x: &Intersected) -> String {
     let mut h = StableHasher::new();
     match &x.result {
@@ -2324,11 +2279,6 @@ fn knots(degree: usize, k: &[f64], periodic: bool) -> Result<Arc<KnotVector>, St
 
 impl SurfaceFile {
     /// The surface; a blend surface is the procedural one, fitted over the range of its edge.
-    ///
-    /// Decision: a blend is always built as [`BlendSurface`], also where [`Surface::blend`] would fold it to a cylinder
-    /// or a torus: the analytic surfaces have tests of their own type, and the procedural surface is the one whose
-    /// intersections the blends of the kernel spend their time in. Likewise an extrusion, a sweep, a loft and a guided
-    /// loft are built as what they are, also where a closed form describes the same surface.
     ///
     /// # Errors
     /// A text for the developer if the data do not make a surface: an axis parallel to its hint, knots or points of a

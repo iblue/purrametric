@@ -11,17 +11,6 @@
 //! points of the sewing): made at its point with its tolerance, merged where the groups merge the vertices of the
 //! body, split into edges where the groups split them. So an edge of the sheet and its counterpart run between twins,
 //! and joining them meets the vertices exactly.
-//!
-//! Decision: twins, not the vertices of the body themselves. The vertices of the body carry the decisions of the
-//! sewing about the faces at them (which faces a piece touches at a corner on a vertex of the body), and an edge of the
-//! sheet with lanes there would be an edge of a face at that vertex. Rejected: the curves of the sheet as edges of the
-//! sheet alone, which takes from the sewing the edges on which it finds its points and imprints the supports.
-//!
-//! Decision: the faces of the pieces exist from C1 on, and the sheet is a valid sheet body from then: every loop
-//! chained, every edge with one or two lanes, two of them in opposite directions ([`SheetBody::new`] checks it). An
-//! arrangement takes participants that are faces of the world with their loops, and the sheet is one of them before
-//! anything is asked of it. Rejected: the faces only after the groups of the sewing, which hid that phase B left two
-//! corners at one place where the loops did not chain (fixed there, in the corners of the sheet).
 
 use std::collections::{BTreeMap, BTreeSet};
 

@@ -130,11 +130,6 @@ export class VertexBuffer extends RecordBuffer {
 /**
  * A buffer of line segments, one record per segment (its two vertices, see `ViewGeometry.edgeSegments`), each drawn as
  * an instance of a quad that the line shader places on the screen.
- *
- * Rejected: `gl.LINES`, which WebGL draws one device pixel wide and, depending on the platform, with or without
- * multisampling, so that edges looked thin and stepped; and expanding every segment into a quad of four vertices on the
- * processor, which would store each end four times instead of once.
- */
 export class SegmentBuffer extends RecordBuffer {
   constructor(gl: WebGL2RenderingContext) {
     super(gl, (buffer) =>
@@ -221,10 +216,7 @@ export class CornerValueBuffer {
  * of the look, number of the hole of a thread, flags; see `SLOT_STATE_COMPONENTS`), [`SLOT_TEXTURE_WIDTH`] slots per
  * row. Invariant: it holds at least one row.
  *
- * A change of emphasis (every hover) rewrites eight bytes per object instead of the vertex data. Rejected: the state as
- * a vertex attribute, which a hover would rewrite for every corner of the view (a few megabytes for a large part); and
- * bytes, which would limit a view to 256 looks.
- */
+ * A change of emphasis (every hover) rewrites eight bytes per object instead of the vertex data.
 export class SlotStateTexture {
   /** The texture, read with `texelFetch` from an unsigned integer sampler. */
   readonly texture: WebGLTexture;

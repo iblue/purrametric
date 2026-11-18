@@ -683,9 +683,7 @@ impl World {
     /// Every loop belongs to `from`, once, otherwise [`pm_errors::BugKind::LocalInvariant`].
     ///
     /// # Cost
-    /// O((loops of `from` + `loops`) · log `loops`): the loops of `from` are filtered in one pass. Rejected: finding
-    /// and removing each loop on its own, O(loops of `from`) per loop, which made cutting a hole into a plate with
-    /// thousands of holes, whose ring leaves the plate on its left and so moves all of them, quadratic per hole.
+    /// O((loops of `from` + `loops`) · log `loops`): the loops of `from` are filtered in one pass.
     pub(crate) fn move_loops(&mut self, from: FaceId, to: FaceId, loops: &[LoopId]) {
         let moving: BTreeSet<LoopId> = loops.iter().copied().collect();
         let list = &self.faces.get(from).loops;

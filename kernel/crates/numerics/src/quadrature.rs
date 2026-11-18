@@ -237,13 +237,7 @@ impl Quadrature {
     /// every inner side is run once each way. A triangulation made in another plane and taken over by its corners (a
     /// face triangulated in a chart of its surface, whose sides are straight in the chart but not in the parameter
     /// plane) can have a thin triangle that runs the other way round there; its integral then cancels the overlap of
-    /// its neighbours. Rejected: the integral over the point set (the area unsigned), which counts such an overlap
-    /// twice.
-    ///
-    /// Rejected: a symmetric rule for triangles with division into four (e.g. Radon's 7 points of degree 5). Its error
-    /// falls with the sixth power of the size only; a smooth integrand over a large triangle (a sphere in two triangles
-    /// of its parameter plane) needs thousands of triangles for a target of 10⁻⁹ of its integral, where the rule for
-    /// the square, of degree 29, needs a few cells.
+    /// its neighbours.
     ///
     /// # Preconditions
     /// The corners are finite; `target` > 0. A degenerate triangle has the integral 0.

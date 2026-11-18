@@ -10,29 +10,17 @@
 //! and a line the parabolas with the focus at the centre. They meet where the middle curves cross, and there the tubes
 //! touch in two points at the heights ±r, where four half branches cross.
 //!
-//! Why: the search for start points needs what the conics give at once. Where two edges meet at a shallow kink, the
-//! tubes stay nearly tangent along the whole mitre, with the normals only k · w / r apart at the distance w from the
-//! plane of the touches (k the angle of the kink), and the normal cones of the pieces separate only below a size of
-//! about k · w: the implicit way laid out more than [`SUBDIVISION_MAX_PAIRS`](super::SUBDIVISION_MAX_PAIRS) pieces at
-//! a kink of 2.4°, growing with 1 / k.
-//!
 //! The start points are finite and in closed form: where a conic crosses a rim of the range of either tube, where its
 //! height changes sign (|δ| = r) and, for an ellipse that stays within |δ| < r and so forms two closed branches, on the
 //! line of the centres. Every branch within the ranges holds one of them: it ends on a rim of a range, or it closes;
 //! a branch that closes either changes the sign of its height, or runs around a whole ellipse. The special case of the
 //! implicit way, tested against the general way.
 //!
-//! Decision: a way of the search for start points, not a closed form of the branches: the curves on the tubes have no
-//! type of their own, and tracing them from the start points keeps every decision about the ends of a branch in one
-//! place. Rejected: a larger limit of pieces, which grows with 1 / k and still pays for the subdivision; finding the
-//! touches during the subdivision, where the pieces around them are the expensive ones.
-//!
 //! Where the middle curves touch (a line that runs tangentially into an arc, two arcs in an S) the two conics fall
 //! together but for one that degenerates to the line across both curves at the touch: there the tubes share a whole
 //! circle of the tube, and touch along it. That circle is a touch along a curve, known exactly, a tangential branch
 //! from the start; where a branch of the other conic reaches it, the classification of the singular points finds its
-//! end as for any touch along a rim. Rejected: leaving such a pair to the implicit way, whose normal cones never
-//! separate along the circle: 150,000 pieces where the rounds of a line and an arc of 1.6 mm with r = 9.5 meet.
+//! end as for any touch along a rim.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -449,12 +437,6 @@ impl Search<'_> {
     /// The intersection by the way of the tubes: where the middle curves cross within the ranges, first from the
     /// crossings alone, whose half branches reach what most pairs hold, and from the start points only where one of
     /// them lies on none of those branches.
-    ///
-    /// Why: a start on a branch through a crossing traces it once, and the crossing replaces it by its halves, traced
-    /// again from beside the crossing. About the corner of a block most branches are of that kind, and tracing them
-    /// twice cost 60 % more marching steps than the implicit way, which finds the crossing from its hint and no start
-    /// on such a branch. Rejected: leaving out the starts where the middle curves cross within the ranges: a branch of
-    /// the other sign of the height, or one beyond a rim that cuts a conic in two, has no crossing to start from.
     ///
     /// # Errors
     /// As for [`traced`](super::traced).

@@ -75,16 +75,6 @@ impl BlendSurface {
     /// lies beyond the fit, whose evaluation clamps to the cross section at its end), the ends of the range are the
     /// candidates.
     ///
-    /// Decision: the polynomial squared distance on the Bézier points of the centres, not the search over the arcs of
-    /// [`BlendSurface::nearest`] with the distance from the centre. That search bounds a span by the distance at its
-    /// middle less the speed times half its width and decides it by samples of the slope at the ends and up to seven
-    /// halvings, each an evaluation of all thirteen coordinates of the fit with their derivatives: on the rounds of
-    /// crossed revolved arc segments and of a spindle it was a quarter of all instructions, called for every value of
-    /// the tube distance along the rims of the way along the cross sections. The distance from an arc is no polynomial,
-    /// the one from the centres is, and its Bernstein form bounds it from below and isolates its minima exactly.
-    /// Rejected: a foot warm-started from the previous point of a rim, which needs the same bounds of every other span
-    /// to be the nearest.
-    ///
     /// # Preconditions
     /// `us` is finite; `accuracy` > 0.
     ///

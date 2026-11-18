@@ -52,9 +52,7 @@ pub struct PlaneEntry {
     /// axis turns with the normal (Z × (−n)), on one parallel to Z it does not; the frame alone does not tell which
     /// rule gave its x axis, since on a plane parallel to Z and on a tilted one whose horizontal direction is X (a
     /// normal in the plane of Y and Z) both give X. Taking it over keeps a sketch on a plane at
-    /// offset 0 exactly where the same sketch on the source lies, flipped or not. Rejected: deciding it again from the
-    /// normal of the frame, without the extent of the source face the decision was made over, which could decide
-    /// otherwise near the threshold.
+    /// offset 0 exactly where the same sketch on the source lies, flipped or not.
     pub parallel_to_z: bool,
 }
 

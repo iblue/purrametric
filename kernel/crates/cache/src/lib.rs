@@ -106,9 +106,6 @@ type Chunk<T> = Box<[OnceLock<Option<T>>]>;
 /// Invariant: link `k` is present only if links `0..k` are present; a link that is `None` ends the chain, and every
 /// link after it is `None` as well. Established by [`ChainCache::get`], which builds links in order.
 ///
-/// Rejected: a [`Cache`] that is rebuilt when the chain grows. A fit over the longer guide would have other bits in
-/// the old range too, and what a point is would depend on how far someone evaluated before.
-///
 /// # Cost
 /// One pointer inline. On first use a table of `CHAIN_CHUNKS` chunk pointers; chunks of doubling size are allocated
 /// as the chain grows, so `k` links cost O(log k) allocations. Reading a built link is O(1).
@@ -208,9 +205,6 @@ impl<T> fmt::Debug for ChainCache<T> {
 ///
 /// Invariant: an entry never changes once inserted. Established by [`KeyedCache::get_or_build`], which inserts only
 /// where the key is missing.
-///
-/// Rejected: a [`Cache`] per key in a table allocated up front, which needs the keys to be indices known in advance;
-/// a hash map, whose order of iteration is not deterministic (though nothing here walks it).
 ///
 /// # Cost
 /// Inline the lock and the empty map, a few words. Per key built its share of a node of the map: the key, the value

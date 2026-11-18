@@ -83,9 +83,6 @@ pub enum LoftError {
     Folds(u32),
     /// The curve of a section in the parameter plane of the side face of this matched piece does not converge: the fit
     /// that a cubic map needs, where every section is smooth at an end of the piece. Numbered as for `Folds`.
-    ///
-    /// Deviation: a variant of its own for the failure of [`pm_geometric_algorithms::loft`]. It is no fold and no
-    /// failure of the matching, and naming it as one of them would send the user looking for the wrong cause.
     NotConverged(u32),
     /// Two faces of the result cut each other.
     CrossesItself,
@@ -157,10 +154,6 @@ pub struct SheetConnection {
 /// side faces beside it follow the chain between the sections ([`pm_geometry::GuidedLoftSurface`]), by its parameter,
 /// which is C1 where its pieces join tangentially ([`CurveChain`]).
 ///
-/// Decision: a chain, not a single curve, as a user draws a guide from several entities and lets them meet tangentially;
-/// the pieces must join tangentially ([`LoftError::GuideCorner`]). Rejected: a corner, which the side faces could not
-/// follow without an edge of their own along the loft.
-///
 /// Invariant: the pieces of the chain meet within `tol`, each within the domain of its curve. Established by the caller
 /// (a precondition of the loft).
 #[derive(Clone, Debug, PartialEq)]
@@ -215,9 +208,6 @@ pub enum LoftCell<'a> {
 }
 
 /// A section of a loft as the matching reads it.
-///
-/// Decision: the centroids are read here, not with the profile ([`Profile`]), which the sweep shares and which needs
-/// no integral of an area there.
 ///
 /// Invariant: `loop_centroids` has one entry per loop of the profile, in its order; `outer` is the place of the outer
 /// loop there. Established by [`read_section`].
@@ -362,13 +352,6 @@ fn index(k: usize) -> u32 {
 
 /// Matches the sections `bodies` of a loft and splits their sheets, so that each matched chain of loops has the same
 /// number of pieces in every section, in the same order (see the module).
-///
-/// Decision: `start` begins the outer chain only; every chain of holes begins at the first section with vertices on
-/// its loop, at the start of that loop. A start lies on one loop, and nothing measured tells where the holes of a loft
-/// begin; the start of the loop is the knowledge of the construction (the first corner of the boundary of a region).
-///
-/// Decision: connections and guides act on the outer chain only, as they meet the outer loops: a hole follows the
-/// outer loop by its own rules.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets, which are split.
@@ -1008,12 +991,6 @@ fn from_reference(
 /// from their starts ([`in_order`]): in order where two have as many pieces, else by the fractions of their arc length,
 /// as a poorer loop is matched against a richer one.
 ///
-/// Decision: the points of the connections take the place of the start and of the rules that place it (the least
-/// shift, the point of a ring nearest to the start), and between them the arcs are matched as the loops are from a
-/// pair of starts. A connection the user sets then changes the loft only on the arcs on both sides of it. Rejected:
-/// matching the whole loops by the rules first and moving their matched points to the connections afterwards, which
-/// would let a connection pull at side edges far from it.
-///
 /// # Parameters
 /// - `world`: the world of the sheets.
 /// - `sections`: the sections in the order of the loft.
@@ -1561,9 +1538,6 @@ fn split_piece(p: &Piece, parts: usize) -> Vec<Piece> {
 /// The ring `ring` as one piece from its point nearest to `toward` ([`GeometricAlgorithmsCurve::project`]; on a circle
 /// in the direction of `toward` about its centre) once around, in the direction the ring is read, beginning at no
 /// vertex.
-///
-/// Deviation: the projection is that of [`GeometricAlgorithmsCurve::project`], already public; the private one of the
-/// geometric algorithms behind it stays private, so that there is one public way to project a point onto a curve.
 ///
 /// # Parameters
 /// - `world`: the world of the sheet.

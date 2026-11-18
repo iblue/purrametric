@@ -15,14 +15,6 @@
 //! derivatives, κ₁² + κ₂² = (2·H)² − 2·K; the edges along their curves, the angle from the normals of the faces of
 //! their lanes at each parameter.
 //!
-//! Decision (the total absolute mean curvature ∫ |2·H| dA, the exact first-order bound): |2·H| has a kink along
-//! every line where H changes its sign (on the inside of a torus whose tube is at least half its major radius, on a
-//! spindle torus), across which the adaptive quadrature cannot meet a target spread by area and does not converge.
-//! The density of the bound is smooth wherever the surface is not flat in both directions at once (isolated points of
-//! a free-form surface). It is the exact value for a sphere and √2 times it for a cylinder; a tolerance it scales
-//! needs no more. Rejected: |κ₁| + |κ₂|, which has a kink along every line where one principal curvature vanishes,
-//! e.g. the top and the bottom circle of every torus.
-//!
 //! **Cost:** as the area, with second derivatives instead of first, plus per edge with two lanes an adaptive
 //! quadrature of 15 evaluations of the curve and of both surfaces per subinterval.
 

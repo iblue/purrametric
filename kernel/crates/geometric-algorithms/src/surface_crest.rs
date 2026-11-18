@@ -69,22 +69,6 @@
 //! ([`Crest::covers`]), since another part of it may come near the ribbon too. A stretch of the band is a touch along
 //! the crest, as a curve on P ([`Crest::curve_over`]); a stretch between two parts over which the least gap lies below the
 //! band has the two crossings beside the crest ([`Crest::below`], [`Crest::crossings`]).
-//!
-//! Decision: the structure of the band along the crest, in one dimension, not over cells of the parameter plane. A
-//! cell proves g beyond the band by a bound of the first order only where it is as small as the zone of the touch,
-//! √(2τ / λ) for a curvature λ of the gap, a few hundredths of a millimetre, along the whole touch: thousands of cells
-//! per 100 mm, and each new pair of surfaces ran into the limit of the search. Along the crest a part is as long as
-//! the Taylor polynomial of the ribbon holds the surface to a fraction of τ, millimetres. Rejected: bounds of g along
-//! the crest from the lengths of the derivatives of the surface (they lose the cancellation that makes g flat along a
-//! touch: 10³ to 10⁸ times the true variation, measured); cells in the parameter plane, for their number.
-//!
-//! Decision: for a surface without a signed distance the gap along the normal at a matched point, not the distance
-//! itself. The Taylor coefficients of the distance at the centre follow from the equations of the foot by implicit
-//! differentiation, but their remainder takes an enclosure of the foot and of all its derivatives over the ribbon, a
-//! system solved in intervals per certificate; g̃ is a formula of the two expansions, and what it misses of the
-//! distance is bounded by one number. Rejected with it: a ribbon on the other surface with the same vectors as on P or
-//! along its own parameter lines, whose points lie beside the feet in the first order, so that T does not vanish
-//! with the square of the size.
 
 use std::cell::Cell;
 use std::cmp::Ordering;
@@ -492,14 +476,6 @@ impl<'s> Gap<'s> {
     /// the surfaces then cross at the rim, and the line has no point of a crest. `foot` is the foot on the other
     /// surface of a point of the crest beside, where the gap is measured at one.
     ///
-    /// Decision: a crest of the range, held at its rims, not the crest of the surfaces cut off where it leaves the
-    /// range. Two surfaces that touch along a rim of one of them (the side of a round along its support) have the
-    /// place of ∂ₜ g = 0 within the rounding or the accuracy of a file of that rim, on either side of it from place
-    /// to place. Cut off, the crest was a row of pieces, each ending where a step of Newton first left the range,
-    /// before the place where it meets the rim; about those places nothing was explained, and the subdivision ran to
-    /// its limit there. The least gap within the range is one function along the whole rim, and the band of that
-    /// function is what the range holds of the touch.
-    ///
     /// # Preconditions
     /// `limits.0` ≤ `limits.1`; `dip` ≥ 0.
     ///
@@ -740,16 +716,7 @@ impl<'s> Gap<'s> {
     ///   ([`pm_numerics::second_order_reach`]), for c = 2 the radius of curvature; a larger difference, or normals
     ///   that differ, lift it out of the band sooner. Where that distance is less than `size`, the surfaces agree
     ///   where the gap stays within the band along eight rays from the point up to that distance, within `range`
-    ///   ([`Gap::stays_within`]). Decision: the gap over a distance, not its derivatives at the point. A fitted
-    ///   surface lies within the accuracy of its fit of the exact one, but its second derivatives differ from those
-    ///   of the exact one by its error over the square of its spans, 76 times 2 τ κ² for a patch fitted to a cylinder
-    ///   of radius 8; over the distance at which a difference of curvatures counts, that ripple is nothing.
-    /// - **Flat at the scale of the extent.** No such distance fits the extent, and two flat surfaces are told apart
-    ///   by the rules of the tolerance model over it: the angle between the normals (the slope of the gap by arc
-    ///   length) and the largest curvature of the gap (the eigenvalues of its second derivative by arc length on P)
-    ///   part the surfaces by at most the tolerance over `size` ([`pm_numerics::is_same_normal_within`],
-    ///   [`pm_numerics::is_same_curvature_within`]). At the point, so that a patch lying on a plane over a part of
-    ///   its range lies on it there and not beyond.
+    ///   ([`Gap::stays_within`]).
     ///
     /// No region where a surface curves within the least size of a feature ([`pm_numerics::is_regular_within`]).
     /// Empty where the gap has no second derivatives at the point or P is not regular there.
@@ -1289,10 +1256,6 @@ impl Missed {
     /// the middle line and is convex across with ∂ₜₜ g̃ ≥ `convexity` > 0 over the ribbon: the gap is nowhere on such a
     /// line below that least value less this. Empty where the bound does not hold the gap up: the convexity does not
     /// exceed what the bound itself bends by.
-    ///
-    /// Why: at |t| = `reach` + x the function lies at least `convexity` · x² / 2 above its least value, and what is
-    /// missed there is at most K (a₀ + a₁ x)² with a₀ = A + 2B · reach + C · reach² and a₁ = 2B + 2C; the least of
-    /// convexity · x² / 2 − K (a₀ + a₁ x)² over x ≥ 0 is −K a₀² · convexity / (convexity − 2K a₁²).
     fn below_least(&self, reach: f64, convexity: f64) -> Option<f64> {
         let [a, b, c] = self.bends.map(Range::point);
         let reach = Range::point(reach);
@@ -1317,15 +1280,7 @@ impl Missed {
 /// For a surface with a signed distance g̃ is the gap itself. For a surface B without one it is the part of the
 /// difference D of a point p of P and the point q of B matched to it along the normal n of B at q, and the gap lies
 /// within 4K |T|² of it, T the part of D in the tangent plane at q and K the bound of the curvature of B over the
-/// matched ribbon ([`Matched`]). Why: over the tangent plane at q, any other point q′ of the ribbon lies at the height
-/// a = (q′ − q) · n with |a| ≤ K |q′ − q|² / 2, which with K times the diameter at most 1 is at most K β² for its distance β
-/// from q in the plane. With h = D · n: the point of B straight below p has a height of at most K |T|², so p lies on
-/// the side of B that h less that height names, at most |h| + K |T|² from it. And for every point q′ of the ribbon
-/// |p − q′|² ≥ (h − a)² + (β − |T|)² ≥ h² − 2 |h| K β² + (β − |T|)², least at β = |T| / (1 − 2K |h|), where it is
-/// h² − 2K |h| |T|² / (1 − 2K |h|): with K |h| at most a quarter no point of the ribbon is nearer to p than |h| − 4K |T|². So
-/// the signed distance of p from the ribbon lies within 4K |T|² of h. T grows with the square of the distance from
-/// the centre, the points being matched to the first order: the bound is of the fourth order in the size of the
-/// ribbon, as the remainder of the certificate is.
+/// matched ribbon ([`Matched`]).
 ///
 /// What the certificate proves of the derivatives of g̃ (that its least value along the crest rises or falls, or how
 /// it bends) is taken for the gap, which runs within what is missed of g̃: where one crosses a level, the other does
@@ -1355,15 +1310,6 @@ const ALONG: usize = 5;
 /// distance over a wide ribbon loses the cancellation of its terms (on a round inside a cylinder it held ∂ₜₜ g only to
 /// ±100 % at twice the width of 16 zones), that of the third enters with one power of the width more and need only be
 /// small against the second.
-///
-/// Decision: the Taylor polynomial of the distance itself with jets, not the polynomial level of the other surface
-/// along a polynomial piece of P. The distance is one formula for every surface with one (a square root, two for a
-/// torus) where the level of a torus is a quartic of the piece, whose coefficients held the gap 10 to 500 times
-/// looser and cost ten times as much (measured on a round against a torus: 95 to 543 parts of 0.6 ms each, some
-/// undecided); it is g itself, so one certificate decides every threshold; and its derivatives along the crest come
-/// with it. The remainder is a bound of the fourth derivative of g by intervals, which does not see that g is flat
-/// along a touch: it is of the size of the remainder of the ribbon itself, a few times that, and falls with the fourth
-/// power of the length of the part.
 #[derive(Clone, Copy)]
 struct Certificate {
     centre: Jet<Jet<Range, 3>, ALONG>,
@@ -1977,10 +1923,7 @@ impl<'s> Crest<'s> {
                     // longer convex across, falls too far beyond a rim of the range across for a crest along that
                     // rim ([`HELD_ZONES`]), or has a zone of another order than that of the start
                     // ([`CREST_ZONE_RATIO`]). Where, by halving between the last point and
-                    // this place, to the resolution of the parameter; the steps then run up to there. Decision: not
-                    // a step per halving, each with its nodes: thirty nodes closer and closer to the end were no
-                    // nodes a spline runs through, and a touch that ended at the rim of the other surface had no
-                    // curve.
+                    // this place, to the resolution of the parameter; the steps then run up to there.
                     let (mut reached, mut beyond) = (from.s, s1);
                     while compare_exact(
                         (beyond - reached).abs(),
@@ -2187,11 +2130,6 @@ impl<'s> Crest<'s> {
     /// crest may lie from the middle line ([`CREST_INSIDE`]) and less the accuracy of the cubic through its nodes
     /// ([`CREST_ACCURACY`] of the widest zone).
     ///
-    /// Decision: in zones of the touch where it is asked, not one width for the whole crest. The ribbon of a part is
-    /// as wide as its own zones ask; a width from the widest zone of the crest said of its narrow end what no
-    /// certificate there covered, and one from the narrowest zone left the branches beside the wide end outside
-    /// (two parts with a fifth more pieces of the subdivision).
-    ///
     /// # Cost
     /// The zones of the nodes over [a, b].
     fn reach_within(&self, side: usize, a: f64, b: f64) -> f64 {
@@ -2237,13 +2175,6 @@ impl<'s> Crest<'s> {
     /// The wider the part, the farther apart the surfaces are at its rim, and the larger the pieces at which the
     /// search beside it parts them: beside the ribbon alone, where the gap is 64 τ, the search halved along the whole
     /// touch down to pieces as small as their distance from the crest.
-    ///
-    /// Decision: strips over which the gap is above the band, not a wider ribbon over which it is convex. Beside the
-    /// ribbon nothing is asked but that the surfaces are apart, which the value of the gap on the middle line of a
-    /// strip, its slope there and a bound of its curvature prove ([`Proof::least`]); that the gap is convex across a
-    /// ribbon many zones wide takes a bound of its third derivative across the whole of it, which the certificates
-    /// of a surface without a signed distance, one order lower, did not give at twice the ribbon (a round on a loft),
-    /// and the band over a ribbon so wide was decided a second time on the narrow one where it failed.
     ///
     /// # Cost
     /// Per side at most [`SPREAD_CERTIFICATES`] ribbons with their certificates per step of the crest and two per
@@ -2324,10 +2255,6 @@ impl<'s> Crest<'s> {
     ///   within one step of the crest, at its middle, at most `halvings` times.
     ///
     /// `left` is the number of certificates still to be taken: each takes one, and with none left nothing is proven.
-    ///
-    /// Decision: the rise alone only for a part within one step of the crest. Above the band is the stronger
-    /// statement and holds for almost every strip; a long part over which the gap is only known to rise may hold a
-    /// stretch above the band and one below it, and is cut at the nodes until each step has its own.
     ///
     /// # Cost
     /// A ribbon and its certificate, and those of the parts where it does not decide.
@@ -2705,13 +2632,6 @@ impl<'s> Crest<'s> {
     /// - Else nothing: the crest runs along a rim over a part of the stretch and inside the range over the rest,
     ///   and the spline that rounds its corner between them may pass the rim.
     ///
-    /// Decision: the rim, not the spline, for a crest that weaves about a rim. Two surfaces that touch along a rim of
-    /// one have the place of the least gap of the surfaces now inside the rim, now beyond it, by the rounding or by
-    /// the accuracy of a fit; the curve of the touch within the range is the rim, an exact line. A spline through
-    /// nodes where that place crosses the rim, each with the slope it crosses at, runs beyond the rim between them:
-    /// cut to the range, the touch along the side of a round was two pieces at its ends. Whether the crest is held
-    /// between two such nodes is known from where its cubics were measured.
-    ///
     /// # Preconditions
     /// s0 < s1, both in the range of the crest.
     ///
@@ -2777,13 +2697,6 @@ impl<'s> Crest<'s> {
     /// lies on the rim within what it moves by over that resolution. Of the points of a free piece between its ends,
     /// those within [`CREST_ACCURACY`] of the zone of the touch of the rim of a cut are left out: the crest does not
     /// tell them from that rim.
-    ///
-    /// Decision: a spline per free piece, not the spline of the whole crest cut to the piece. The spline through all
-    /// nodes rounds the corner at which the crest meets the rim and passes the rim there
-    /// ([`Crest::spline`]); through the points of a free piece alone, which ends on the rim at the slope the crest
-    /// arrives with, it stays on the side of the rim the crest is on. A loft that begins at the end circle of a
-    /// cylinder touched it along a crest that came to the rim of the loft after a fifth of its stretch and ran on
-    /// along it; the stretch had no curve, and the touch was an undecided region at which a union failed.
     ///
     /// # Preconditions
     /// s0 < s1, both in the range of the crest.

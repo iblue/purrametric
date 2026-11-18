@@ -54,9 +54,6 @@ use crate::runner::MASS_TARGET;
 /// 3.8 · 10⁻⁴ mm, 99.5 % below 3.0 · 10⁻³ mm. Then a gap: the largest value of the rounding and the exports is
 /// 7.2 · 10⁻³ mm (part 00006870), the next 3.3 · 10⁻² mm (part 00431181). The 17 parts above the gap differ locally,
 /// mostly at the end of a round or a corner of rounds. 10⁻² mm lies in the gap.
-///
-/// Rejected: a bound relative to the size of the part. The largest parts are not those with the largest distances;
-/// the distance a reference holds comes from its surfaces and curves, not from its size.
 pub const AUDIT_DISTANCE: f64 = MIN_FEATURE_FACTOR * MAX_LOCAL_TOL;
 
 /// The largest deviation of the mesh that places the points, relative to the diagonal of the box of the part: a

@@ -1040,10 +1040,6 @@ pub struct SketchViewParts<'a> {
 
 /// The open sketch as the UI draws it, in the sketch's coordinates, its curves and regions at the default quality.
 ///
-/// Decision: the default, not a quality of the request. The requests on the open sketch are many and small (a drag
-/// sends one per movement of the pointer), a sketch is small, and the UI shows it at the size of a part; a quality per
-/// request would grow every one of them for a view whose cost does not matter.
-///
 /// # Preconditions
 /// The protocol can express every constraint of the sketch ([`inexpressible`] is empty); the session refuses to open
 /// a part with a sketch that has others.

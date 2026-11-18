@@ -9,8 +9,7 @@
 //! | side face | the surface an edge sweeps ([`Swept`]), a loop of the copies at both ends and the side edges between them ([`add_side`]) |
 //!
 //! The loops over the cells stay with each product: the sweep knows axes, classes of copies and orbits, the loft
-//! matched pieces of several sheets. Rejected: one product that runs both in one loop, which would carry orbits and
-//! axes the loft never has; a copy of the rules of a side face per product, two implementations of the same rules.
+//! matched pieces of several sheets.
 
 use std::collections::BTreeMap;
 

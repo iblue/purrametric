@@ -143,10 +143,6 @@ impl NormalCone {
     /// the computed difference within [`DOT_ROUNDINGS`] u (|q| + |t| |â|) of the exact one; the cosine and the sine
     /// within their error bound ([`Range::sine_cosine`]); every bound rounded up.
     ///
-    /// Decision: the errors of the parts counted at their formulas, not on ranges: on ranges a vector cost seven
-    /// products of ranges, and the bound over the hulls of the runs of a blend about its tube was a seventh of the time
-    /// of the rounds of revolved parts; counted, it is a scalar product, a difference and a few steps.
-    ///
     /// # Cost
     /// A sine and a cosine; per vector some twenty operations.
     pub fn dot_bound(&self) -> impl Fn(Vec3) -> f64 + use<> {

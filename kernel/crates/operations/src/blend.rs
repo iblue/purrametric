@@ -143,8 +143,6 @@ pub struct BlendChainSpec {
 }
 
 /// The options of a blend.
-///
-/// Deviation: without the setbacks, which join with the setback patch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BlendOptions {
     /// Continue chains along tangentially adjoining edges.
@@ -427,7 +425,6 @@ pub enum BlendError {
     /// r = 72 and 78 went on with no face left and no region chosen, an empty body that the check after the blend
     /// took for a bug. It does not cover a round whose contact curve touches a support nowhere while faces of the body
     /// remain (the top edge of the cube of edge 10 with r = 20): that is decided where the contact curves are traced.
-    /// Rejected: `TooBig`, which names the place where no ball fits, while here the ball fits everywhere.
     ///
     /// The tracing fails a round whose contact curves touch their supports nowhere as `TooBig` (that round of r = 330
     /// among them). Where a contact curve lies on its support, the rest of the support beyond it bounds material the
@@ -448,11 +445,6 @@ pub enum BlendError {
     /// face narrower than the strip, and its spandrel takes the lens where the balls overlap: the second ball keeps
     /// the cap that a ring of the round bounds, which shares no edge with the rest. The sewing made it a second shell
     /// of the body, which the body took for a cavity, and the volume fell from 222045 to 138891 without a word.
-    /// Rejected: a bug, since every decision of the sewing was right and only the body is too thin for the radius;
-    /// `TooBig`, which names a place where no ball fits, while here it fits everywhere; the pieces as bodies of their
-    /// own, which a round does not make (a feature that splits a body is a cut). Unlike [`BlendError::ConsumesBody`],
-    /// faces of the body remain, on both sides of the split. The edge is that of the first piece of the round, as
-    /// there.
     SplitsBody(EdgeId),
     /// After the choice of the pieces, edges would have one or three lanes; the middles of those edges.
     NotManifold(Vec<Vec3>),
@@ -666,13 +658,6 @@ fn blend_rounds(
             }
             (lines.join("; "), values)
         });
-        // Decision: chains of different convexity that neither share a vertex nor overlap in their strips go in one
-        // round; their sheets may still meet where the wedge of one holds an edge of the other: the frame of a wall
-        // thinner than the radius, whose outer round reaches beyond the corner of the cavity, which the inner round
-        // fills. Where the sewing of that round finds no closed faces (`BlendError::is_unsewn`), the two rounds decide
-        // as they do for a corner of mixed convexity, the given order first ([`plain_blend`]); any other failure
-        // stands. Rejected: asking every pair of pieces for such a meeting before the round, the cost of a sewing for
-        // the rare case. The clone of a world is O(1), and only a failure pays for the second try.
         let error = match plain_blend(
             world,
             body,
@@ -793,11 +778,6 @@ fn plain_blend(
             Err(error)
         }
         Err(error) if single && error.is_unsewn() => {
-            // Decision: the blends of two chains on one surface (the rounds of two arms of a comb, whose edges lie
-            // on one line) each reach over the other, their pieces lie on each other, and their cuts and contact
-            // curves as well, which one round cannot tell apart. Each blend alone sees the other arm as any face:
-            // first the chain of one of them, then the others on the result, as two features would. Rejected: a
-            // piece trimmed to the end of the other arm, which the cap of the end of its own chain would need too.
             let Some(alone) = on_common_surface else {
                 return Err(error);
             };
@@ -854,9 +834,6 @@ fn re_blend(
 ) -> Option<BlendResult> {
     assert!(!rounds.is_empty(), "a rebuild takes out at least one older round");
     let unblended = reblend::unblend(world, rounds)?;
-    // Decision: an edge asked for by name that went with its older round ends the rebuild. The rebuilt round brings the
-    // edge back sharp, and a body that lacks the round of an edge asked for is no answer to the blend. An edge only
-    // propagation or a query brought along may go. Rejected: dropping it and blending the rest, which reports success.
     let gone = |e: &EdgeId| world.edges().try_get(*e).is_none();
     if specs.iter().any(|s| !s.skip_unblendable && s.edges.iter().any(gone)) {
         return None;
@@ -1071,13 +1048,6 @@ fn phase_b(
 }
 
 /// Phase C of a round.
-///
-/// Decision: a sheet traced only after a retry fails with what made the retry necessary, whatever its sewing says,
-/// since that names the cause. The retries by arrangement (`BlendError::is_unsewn`) then do not run. Measured with the
-/// failure of the sewing passed on: of 10,000 parts of the library none changes its outcome and ten change only their
-/// error; of the 518 part tests and 76 bug reports, where the rule acts in six, three tests and one report change only
-/// their error and one test runs one more arrangement of its blend. Rejected: keeping both errors, one to report and
-/// one to decide by, which nothing asks for yet.
 fn phase_c(world: &mut World, traced: &Traced, names: Vec<Name>) -> Result<Sewn, BlendError> {
     Trace::span(Span::BlendSew, Module::Operations, || {
         stitch::sew(world, traced, names).map_err(|failure| traced.reached_farther.clone().unwrap_or(failure))
@@ -1113,46 +1083,6 @@ fn single_convexity(world: &World, tracing: Tracing) -> Result<Traced, BlendErro
 /// a touch on the contact curve: they cap nothing at the end of a chain (B4), and the sewing does not cut the sheet
 /// with them (C2), as it does not cut it with the supports. Where the contact curve reaches such a face, it leaves its
 /// support across an edge, which phase B sees as a change of support or a cap.
-///
-/// Decision: the surfaces compared as sets of points, from their definitions ([`Surface::coincidence`]), with the
-/// directions over the box of both faces and the positions within the tolerance with which the face algorithms
-/// intersect them ([`FaceAlgorithmsFaceRef::intersection_tolerance`]); where the definitions do not tell, the face
-/// lies on another surface, as two different values did before. The pieces of a face keep its surface when a boolean
-/// or an imprint splits it, but the pieces of one profile make faces of one surface with different values: the three
-/// faces of one side of a twisted sweep whose profile line was cut into pieces start their profiles at the ends of
-/// their pieces (y = −29.179 against −32.314), one direction rounded in its last bit (bug report 2026-11-14-125806),
-/// and compared bit for bit, the face beyond the support was another surface that the contact curve touches along its
-/// whole run beyond the support. Within the tolerance of the intersection, because a face on a surface within it of
-/// the surface of a support meets the sheet along the contact curve within it as well, a touch that no intersection
-/// resolves. Rejected: the surfaces sampled against each other, a measurement that decides nothing between its
-/// samples where the definitions decide; and the coincidence of the face algorithms
-/// ([`FaceAlgorithmsFaceRef::shares_surface`]), which knows only planes and surfaces of revolution and asks for the
-/// facing, which does not matter to a touch.
-///
-/// Decision: the faces on the surfaces of the supports, not the supports alone, which phase C asked before: the round
-/// of r = 1 of the edge between a cylinder and the outer wall of a hollow torus of bug report 2026-10-30-122649
-/// intersected the sheet with the piece of the cylinder inside the hollow, on the surface of its support: the sheet
-/// touches that surface along the contact curve, which lies in the parameter range of the piece although the piece lies
-/// 20 mm away in space, and the intersection failed with `NotConverged` at every radius. Rejected: handing the contact
-/// curve to the intersection as a known branch, machinery for an answer that is known; and a test of the boxes in space
-/// instead of the parameter ranges, which the piece passes, since its box meets that of the sheet.
-///
-/// Decision: a face also lies on the surface of a support where both are pieces of one tube of an earlier blend,
-/// joined across smooth edges: a support whose surface is a blend surface of constant radius, and the faces reached
-/// from it across smooth edges whose blend surfaces roll the same ball between the same supports
-/// ([`pm_geometry::BlendSurface::rolls_same_ball`]). The rounds of the edges of one chain whose support changes across
-/// a smooth edge are blends along different edges between the same two surfaces, so their surfaces differ while their
-/// point sets are one tube; across the smooth edge between two of them they share their cross section, so their
-/// centres lie on one branch, and the faces reached that way are pieces of one tube about it. Before this rule, the
-/// round of r = 4 of the foot of a cylinder on a round of r = 16 that changes from the side of a block to the round of
-/// r = 20 of a crossing cylinder (bug report 2026-11-02-021814) intersected its sheet with the neighbour of its
-/// support on the round of r = 16: the contact curve lay on the surface of that face within 2·10⁻⁸ along all of it, a
-/// touch along a whole curve, and the intersection gave up after 2 s with `NotConverged`. Rejected: every face beyond
-/// a smooth edge of a support, which continues the support to the first order only: a ball may cut it, and a touch of
-/// the second order beside the edge is a point the sewing hints to the intersection; the contact curve sampled against
-/// the surface of the face, a measurement with a tolerance where the definitions decide; and the same ball without the
-/// topology, which also takes a round between the same surfaces at another place (the other foot of a cylinder that
-/// passes through a tube) for the surface of the support.
 ///
 /// # Preconditions
 /// `face` and every face of `supports` are faces of `world`.
@@ -1225,13 +1155,6 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 ///
 /// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
 /// pieces and of the edges the propagation adds.
-///
-/// Decision: the propagation of this round admits only edges the first round created, whatever the options say. The
-/// chains already went along every tangential edge of the input; an old edge that is tangential only now became so
-/// through a round of the first round, and the selection never asked for it: the rim of a plate rounded together with
-/// a concave edge at its end runs around the rim of that round and stops at the wall behind it, whose rim stays sharp,
-/// though it continues the rim of the round tangentially. Rejected: propagating as in the first round, which rounds
-/// the whole outline of the plate from one selected wall.
 ///
 /// # Errors
 /// [`BlendError::Consumed`] for an edge given in a chain without `skip_unblendable` none of whose pieces survived the

@@ -1216,11 +1216,6 @@ fn run_intersection_test(test: &IntersectionTest) -> Stopped {
 
 /// A stop that passed: what the next run under the same key takes from it instead of running it.
 ///
-/// Decision: a stop that ends in a bug is reused like any other, though its detail names a line of the code that a
-/// comment can move without changing the key. Telling it apart would not help: the binary is not rebuilt for a comment
-/// either, so it would report the old line again. Rejected: rebuilding for every comment, which costs more than the
-/// whole run of the catalogs saves.
-///
 /// Invariant: its output file was written by the run that wrote this record.
 #[derive(Deserialize, Serialize)]
 struct Settled {

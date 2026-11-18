@@ -10,12 +10,6 @@
 /// Boundary k of the division of [a, b] into `parts` equal parts: exactly a for k = 0, exactly b for k = `parts`,
 /// a + (b − a) · k / `parts` between. Monotone in k where a ≤ b.
 ///
-/// Decision: the ends are taken, not computed. a + (b − a) · 1 rounds twice and lands up to two ulp beside b, outside
-/// the range of the object the range belongs to: the last station of the sampling of the opening along edge 89 of bug
-/// report 2026-10-30-130238, an intersection curve with t1 = 94.48670006787317, came out at 94.48670006787319, and the
-/// curve took it for a parameter beyond its reach. Rejected: clamping the computed value into [a, b], which hides a k
-/// beyond `parts` as well; each caller writing the ends out as before, the rule in a dozen places.
-///
 /// # Preconditions
 /// `parts` ≥ 1; k ≤ `parts`.
 ///
