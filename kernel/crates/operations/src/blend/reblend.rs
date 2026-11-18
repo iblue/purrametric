@@ -492,6 +492,7 @@ fn sharp_edge(world: &mut World, round: &Round, ends: Option<[VertexId; 2]>) -> 
         through,
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     let x = a.surface().intersect(b.surface(), &search, &hints, tol).ok()?;
     let middle = world.face(round.face).edges().next()?.middle();

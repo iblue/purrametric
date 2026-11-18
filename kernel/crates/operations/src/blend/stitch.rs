@@ -824,6 +824,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
                     through: through.iter().map(|&(p, _)| p).chain(touches.iter().copied()).collect(),
                     known,
                     touching: (through.len()..through.len() + touches.len()).collect(),
+                    ..Hints::default()
                 };
                 let x = piece
                     .blended
@@ -2724,6 +2725,10 @@ fn cut_pieces(
                 through: through.iter().map(|&(p, _)| p).chain(beyond.iter().copied()).collect(),
                 known: common_cross_sections(traced, i, j),
                 touching,
+                // The bands in parts along each piece: the search region is the box of each tight band, which holds
+                // stretches of the blend beside the band where the band swings across it, and only a cut inside both
+                // pieces stays (below).
+                asked: [a.tight_band_parts(), b.tight_band_parts()],
             };
             // Decision: the linear resolution, not the sum of the deviations of both fits plus the resolution. A face
             // counts with the linear resolution, and a fit keeps FIT_ACCURACY, a tenth of it: two fitted blends lie

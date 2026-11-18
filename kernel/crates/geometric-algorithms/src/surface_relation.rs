@@ -14,11 +14,11 @@
 //!   one circle within the tolerance of the joint (the pieces of a chain on both sides of a joint), touch along the
 //!   arc of that circle that both regions hold. The tolerance of a joint is the linear resolution, or the deviation
 //!   of a tangential branch along both cross sections that the caller knows ([`joint_tolerance`]): whoever built the
-//!   joint measured how far its cross sections lie apart. A round is the fitted blend surface, or the cylinder or the torus that the
-//!   round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two analytic ones have
-//!   their closed form. Two chamfers share the segment at their joint likewise, the fitted blend of a chamfer or the
-//!   plane or the cone that the chamfer of a straight or a circular edge is: they touch along it where their normals
-//!   are parallel there, and cut across each other along it otherwise, a crease.
+//!   joint measured how far its cross sections lie apart. A round is the fitted blend surface, or the cylinder or the
+//!   torus that the round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two
+//!   analytic ones have their closed form. Two chamfers share the segment at their joint likewise, the fitted blend of
+//!   a chamfer or the plane or the cone that the chamfer of a straight or a circular edge is: they touch along it
+//!   where their normals are parallel there, and cut across each other along it otherwise, a crease.
 //!
 //! **When the relation is all.** The search ends with the relation where a rule proves that the surfaces meet nowhere
 //! else in the region, within the tolerance; otherwise the branches of the relation go to the search as known branches
@@ -42,7 +42,9 @@
 //!   from the joint (a rim rounded over more than a half turn) is asked over its stretch next to the joint alone
 //!   ([`near_its_side`]), and what lies beyond is parted from the other region by boxes ([`apart`]). Two regions
 //!   that close a chain have a joint at each end of both, and each joint has its stretches and its plane
-//!   ([`joints_are_all`]).
+//!   ([`joints_are_all`]). Where the caller names the boxes of each range that hold all it asks about
+//!   ([`Hints::asked`]), the rule is proven over them alone: beside the band of a piece of a round its blend may fold,
+//!   and no box that holds the fold lies on one side of the plane.
 //!
 //! For the search with the branches of a relation, the roles of a blend and a loft are chosen by the cost of the
 //! projections of the strips about the known branches ([`Related::blend_first`]).
@@ -134,7 +136,8 @@ const FAR_PIECES: usize = 8;
 ///
 /// Invariant: every branch is tangential and lies in both parameter ranges of the region, with its curves on both
 /// surfaces within its deviation. `complete` holds only where a rule of the module proves that the surfaces meet
-/// nowhere else in the region within the tolerance. Established by [`related`].
+/// nowhere else within the tolerance in the region, or in the boxes of it the caller asks about ([`Hints::asked`]).
+/// Established by [`related`].
 #[derive(Debug, Default)]
 pub(crate) struct Related {
     /// The branches, as the closed forms give theirs.
@@ -232,9 +235,10 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 
 /// The relations of `a` and `b` within `region` (see the module): the contact curves of a round on its support and
 /// the arcs of the circles two rounds share at a joint, cut to the region, and whether the rules prove them all.
-/// Without a relation, empty and not complete. `known` are the branches the caller knows (the known branches of its
-/// hints): a tangential one along the cross sections at which both regions end gives the tolerance of that joint
-/// ([`joint_tolerance`]).
+/// Without a relation, empty and not complete. Of `hints`, what the caller knows, two things count: a known branch
+/// that is tangential and runs along the cross sections at which both regions end gives the tolerance of that joint
+/// ([`joint_tolerance`]), and the boxes it asks about ([`Hints::asked`]) are where the joints are proven to be all
+/// ([`joints_are_all`]).
 ///
 /// # Preconditions
 /// As for [`crate::GeometricAlgorithmsSurface::intersect`]; `tol` > 0.
@@ -246,13 +250,7 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 /// with a signed distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two rounds, one
 /// of them a blend: four circles of their cross sections, a map of their parameters per pair, and per region at most
 /// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative. Nothing for a pair without a blend.
-pub(crate) fn related(
-    a: &Surface,
-    b: &Surface,
-    region: &SearchRegion,
-    known: &[IntersectionBranch],
-    tol: f64,
-) -> Related {
+pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, hints: &Hints, tol: f64) -> Related {
     let mut related = Related::default();
     let mut all = true;
     for blend_is_a in [true, false] {
@@ -294,9 +292,9 @@ pub(crate) fn related(
             .into_iter()
             .flat_map(|first| Canal::views(b).into_iter().map(move |second| (first, second)))
             .find_map(|(first, second)| {
-                let joints = joints(first, second, region, known, tol);
+                let joints = joints(first, second, region, &hints.known, tol);
                 (!joints.is_empty()).then(|| {
-                    let alone = joints_are_all(first, second, region, &joints, tol);
+                    let alone = joints_are_all(first, second, region, &hints.asked, &joints, tol);
                     (joints, alone)
                 })
             });
@@ -975,8 +973,9 @@ fn joints(
     found
 }
 
-/// Whether the joints `joints` of `first` and `second` ([`joints`], at least one) are all their regions hold: the
-/// surfaces meet nowhere else within the tolerance.
+/// Whether the joints `joints` of `first` and `second` ([`joints`], at least one) are all their regions hold, of what
+/// the caller asks about in them (`asked`, [`Hints::asked`] of the first and of the second surface; the whole regions
+/// where it names no boxes): there the surfaces meet nowhere else within the tolerance.
 ///
 /// At each joint the stretches of both regions next to it lie on opposite sides of the plane of its cross section
 /// beyond their slivers ([`near_its_side`]), whose reaches are together at most [`MAX_LOCAL_TOL`]: those two stretches
@@ -999,10 +998,27 @@ fn joints(
 /// that joint (the round of a circle and the torus that closes its chain, in a revolved part with a long cut: the
 /// search then decided the same in 1.3 s per pair).
 ///
+/// Decision: over what the caller asks about, every box the proof forms cut to it ([`asked_in`]). The band of a piece
+/// of a round swings across its blend along its edge, and beside it, inside the box of the band, the blend may fold:
+/// its cross sections part ever more slowly towards the fold and run back beyond it, onto the other side of the plane
+/// of the joint. No region that holds such a stretch lies on its side, and the search, left with the pair, halves
+/// its way along the joint (9 and 12 s for the two joints of a round of r = 18 on a revolved part, and its limit of
+/// pairs at a piece of a round 0.07 long whose band crosses its blend). Asked about the band in eighths along the
+/// piece, both are proven. Rejected: a narrower search region, which has to be a box of each parameter plane; and
+/// cutting the pair into pairs of boxes at the caller, whose branches would have to be joined again where they cross
+/// from box to box.
+///
 /// # Cost
 /// Per joint and region that of [`near_its_side`]; per pair of parts no joint decides that of [`apart`], at most nine
 /// pairs for two joints.
-fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, joints: &[Joint], tol: f64) -> bool {
+fn joints_are_all(
+    first: Canal<'_>,
+    second: Canal<'_>,
+    region: &SearchRegion,
+    asked: &[Vec<Box2>; 2],
+    joints: &[Joint],
+    tol: f64,
+) -> bool {
     let sides = [(first, region.uv_a), (second, region.uv_b)];
     // Per joint, for each region: where its stretch next to the joint ends inside the region.
     let mut inner: Vec<[f64; 2]> = Vec::with_capacity(joints.len());
@@ -1012,7 +1028,7 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
             let along = (canal.around.other(), joint.at[i]);
             near_its_side(
                 canal.surface,
-                uv,
+                (uv, &asked[i]),
                 along,
                 &joint.inverse,
                 Sides {
@@ -1056,6 +1072,7 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
                 (
                     canal,
                     Box2::new(uv.min.with_component(axis, from), uv.max.with_component(axis, to)),
+                    asked[i].as_slice(),
                 )
             })
     };
@@ -1170,6 +1187,40 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64, period: Opt
     (compare_exact(t0, t1, "the ends of the common arc") == Ordering::Less).then_some((t0, t1))
 }
 
+/// The parts of the box `piece` of the range of a surface that the caller asks about: `piece` cut to each box of
+/// `asked` ([`Hints::asked`] of the surface) that holds a part of it with a width along the parameter with the index
+/// `axis`, or `piece` itself where the caller named no boxes and asks about the whole range. A box that only touches
+/// the piece along a line across that parameter gives none: the line lies in the piece next to it.
+///
+/// # Cost
+/// O(boxes); no allocation.
+fn asked_in(asked: &[Box2], piece: Box2, axis: usize) -> impl Iterator<Item = Box2> + '_ {
+    let whole = asked.is_empty().then_some(piece);
+    let parts = asked
+        .iter()
+        .map(move |held| held.intersection(&piece))
+        .filter(move |part| {
+            !part.is_empty()
+                && compare_exact(
+                    part.min.component(axis),
+                    part.max.component(axis),
+                    "the bounds of a box cut to another, with a width or none",
+                ) == Ordering::Less
+        });
+    whole.into_iter().chain(parts)
+}
+
+/// The box in space of what the caller asks about in the box `piece` of the range of `surface` ([`asked_in`]): the
+/// union of the boxes of its parts. None where it asks about nothing there.
+///
+/// # Cost
+/// A box of the surface per part.
+fn asked_box(surface: &Surface, asked: &[Box2], piece: Box2, axis: usize) -> Option<Box3> {
+    asked_in(asked, piece, axis)
+        .map(|part| surface.bounding_box(part))
+        .reduce(|all, next| all.union(&next))
+}
+
 /// What the side of a region at a joint is asked with ([`on_its_side`]).
 #[derive(Clone, Copy, Debug)]
 struct Sides {
@@ -1182,7 +1233,8 @@ struct Sides {
     other: (f64, f64),
 }
 
-/// The stretch of the region `uv` of `surface` next to its end at the cross section `joint` of the parameter `along`
+/// The stretch of the region `uv` of `surface` (with the boxes of it the caller asks about, [`asked_in`]) next to its
+/// end at the cross section `joint` of the parameter `along`
 /// that lies on one side of the plane of the joint with a sliver that reaches no further than the largest tolerance
 /// of an edge ([`on_its_side`], [`MAX_LOCAL_TOL`]): its side, the reach of its sliver, and where it ends inside the
 /// region, the stretch running from the joint to there. The whole region first (it ends at the other end of the
@@ -1203,7 +1255,7 @@ struct Sides {
 /// At most [`MAX_NEAR_HALVINGS`] + 1 times that of [`on_its_side`].
 fn near_its_side(
     surface: &Surface,
-    uv: Box2,
+    (uv, asked): (Box2, &[Box2]),
     (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
     sides: Sides,
@@ -1217,7 +1269,7 @@ fn near_its_side(
     let mut inner = if at_min { hi } else { lo };
     for _ in 0..=MAX_NEAR_HALVINGS {
         let near = if at_min { (lo, inner) } else { (inner, hi) };
-        if let Some((above, reach)) = on_its_side(surface, over(near), (along, joint), inverse, sides)
+        if let Some((above, reach)) = on_its_side(surface, (over(near), asked), (along, joint), inverse, sides)
             && compare_exact(
                 reach,
                 MAX_LOCAL_TOL,
@@ -1232,34 +1284,42 @@ fn near_its_side(
 }
 
 /// True if the part `part` of the region of a surface of cross sections lies farther than `tol` from the part `other`
-/// of the region of another: cut into [`FAR_PIECES`] pieces along its cross sections, the box of each piece, grown by
-/// `tol`, does not meet the box of the other part; or the same with the two exchanged.
+/// of the region of another, each with the boxes of its surface the caller asks about ([`asked_in`]): cut into
+/// [`FAR_PIECES`] pieces along its cross sections, the box of what is asked about in each piece, grown by `tol`, does
+/// not meet the box of what is asked about in the other part; or the same with the two exchanged. True where nothing
+/// is asked about in one of them.
 ///
 /// # Cost
-/// At most 2 · ([`FAR_PIECES`] + 1) boxes.
-fn apart(part: (Canal<'_>, Box2), other: (Canal<'_>, Box2), tol: f64) -> bool {
-    let clear = |(of, uv): (Canal<'_>, Box2), (against, against_uv): (Canal<'_>, Box2)| {
+/// At most 2 · ([`FAR_PIECES`] + 1) boxes per box asked about.
+fn apart(part: (Canal<'_>, Box2, &[Box2]), other: (Canal<'_>, Box2, &[Box2]), tol: f64) -> bool {
+    type Part<'p> = (Canal<'p>, Box2, &'p [Box2]);
+    let clear = |(of, uv, asked): Part<'_>, (against, against_uv, against_asked): Part<'_>| {
         let axis = of.around.other().index();
-        let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
-        let against_box = against.surface.bounding_box(against_uv);
-        (0..FAR_PIECES).all(|k| {
-            let at = |i: usize| lo + (hi - lo) * (i as f64 / FAR_PIECES as f64);
-            let piece = Box2::new(
-                uv.min.with_component(axis, at(k)),
-                uv.max.with_component(axis, at(k + 1)),
-            );
-            !of.surface.bounding_box(piece).expanded(tol).intersects(&against_box)
+        let Some(against_box) = asked_box(
+            against.surface,
+            against_asked,
+            against_uv,
+            against.around.other().index(),
+        ) else {
+            return true;
+        };
+        let bounds: Vec<f64> = part_bounds(uv.min.component(axis), uv.max.component(axis), FAR_PIECES).collect();
+        bounds.windows(2).all(|w| {
+            let piece = Box2::new(uv.min.with_component(axis, w[0]), uv.max.with_component(axis, w[1]));
+            asked_in(asked, piece, axis)
+                .all(|held| !of.surface.bounding_box(held).expanded(tol).intersects(&against_box))
         })
     };
     clear(part, other) || clear(other, part)
 }
 
-/// Whether the region `uv` of the surface of circles `surface`, which ends at the cross section at the place `joint`
-/// of the parameter `along`, lies on one side of the plane z = 0 of the frame that `inverse` maps onto the world
-/// frame, whether that side is above it (z > 0), and the reach of its sliver at the joint: of each of
-/// [`SIDE_STRIPS`] strips along its cross sections by itself ([`strip_on_its_side`]), all on one side, the reach the
-/// largest of theirs. Empty where a strip does not lie on its side, the strips lie on different sides, or a bound of
-/// the derivative is missing.
+/// Whether what the caller asks about ([`asked_in`]) in the region `uv` of the surface of circles `surface`, which
+/// ends at the cross section at the place `joint` of the parameter `along`, lies on one side of the plane z = 0 of the
+/// frame that `inverse` maps onto the world frame, whether that side is above it (z > 0), and the reach of its sliver
+/// at the joint: of each of [`SIDE_STRIPS`] strips along its cross sections by itself ([`strip_on_its_side`]), across
+/// the part of the range the boxes asked about reach over, all on one side, the reach the largest of theirs. Empty
+/// where a strip does not lie on its side, the strips lie on different sides, a bound of the derivative is missing, or
+/// nothing is asked about in the region.
 ///
 /// Why this suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have
 /// heights over the plane that differ by at most it, and with each surface on its side up to its slack, a point of
@@ -1285,18 +1345,24 @@ fn apart(part: (Canal<'_>, Box2), other: (Canal<'_>, Box2), tol: f64) -> bool {
 /// The surface placed in the frame of the plane; [`SIDE_STRIPS`] times that of [`strip_on_its_side`].
 fn on_its_side(
     surface: &Surface,
-    uv: Box2,
+    (uv, asked): (Box2, &[Box2]),
     (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
     sides: Sides,
 ) -> Option<(bool, f64)> {
     let local = surface.transformed(inverse);
     let around = along.other().index();
-    let bounds: Vec<f64> = part_bounds(uv.min.component(around), uv.max.component(around), SIDE_STRIPS).collect();
+    // Across the cross sections, the strips reach over what is asked about in the region, not over its whole range.
+    let across = asked_in(asked, uv, along.index()).reduce(|all, next| all.union(&next))?;
+    let bounds: Vec<f64> =
+        part_bounds(across.min.component(around), across.max.component(around), SIDE_STRIPS).collect();
     let mut found: Option<(bool, f64)> = None;
     for w in bounds.windows(2) {
         let strip = Box2::new(uv.min.with_component(around, w[0]), uv.max.with_component(around, w[1]));
-        let (above, reach) = strip_on_its_side(&local, strip, (along, joint), sides)?;
+        // A strip the caller asks nothing about holds nothing: no side, no sliver.
+        let Some((above, reach)) = strip_on_its_side(&local, (strip, asked), (along, joint), sides)? else {
+            continue;
+        };
         found = match found {
             None => Some((above, reach)),
             Some((side, _)) if side != above => return None,
@@ -1313,7 +1379,9 @@ fn on_its_side(
     found
 }
 
-/// [`on_its_side`] of one strip of a region, `local` the surface placed in the frame of the plane. Halving the stretch
+/// [`on_its_side`] of one strip of a region, `local` the surface placed in the frame of the plane; the inner value
+/// empty where the caller asks about nothing in the strip. Of every piece what is asked about counts ([`asked_box`]),
+/// and a piece without any is beyond the slab. Halving the stretch
 /// towards the joint, every piece lies on the side of the first, or beyond the plane by no more than the cross section
 /// of the region itself reaches beyond it at the joint and the linear resolution (its slack). The pieces farther from
 /// the plane than the tolerance and the slack of the other region are beyond the slab in which the other surface can
@@ -1324,13 +1392,14 @@ fn on_its_side(
 /// sliver and its reach is 0. Empty where a piece lies beyond its slack on the other side, or the bound is missing.
 ///
 /// # Cost
-/// Per halving a box of the surface over a piece, and a bound of the derivative over the sliver.
+/// Per halving a box of the surface over what is asked about in a piece, and a bound of the derivative over the
+/// sliver; per box asked about one of each.
 fn strip_on_its_side(
     local: &Surface,
-    uv: Box2,
+    (uv, asked): (Box2, &[Box2]),
     (along, joint): (ParameterAxis, f64),
     Sides { tol, own, other }: Sides,
-) -> Option<(bool, f64)> {
+) -> Option<Option<(bool, f64)>> {
     let axis = along.index();
     let at_min = compare_exact(
         joint,
@@ -1347,8 +1416,12 @@ fn strip_on_its_side(
     };
     // The height over the plane on the side of the region, its least over a box: −min z or min z.
     let least = |b: Box3, above: bool| if above { b.min.z } else { -b.max.z };
+    let boxed = |piece: Box2| asked_box(local, asked, piece, axis);
     let mut stretch = uv.max.component(axis) - uv.min.component(axis);
-    let first = local.bounding_box(piece(stretch / 2.0, stretch));
+    // The side by the half away from the joint, or by the whole strip where the caller asks about nothing there.
+    let Some(first) = boxed(piece(stretch / 2.0, stretch)).or_else(|| boxed(uv)) else {
+        return Some(None);
+    };
     let above = compare_exact(
         first.center().z,
         0.0,
@@ -1367,27 +1440,40 @@ fn strip_on_its_side(
     let (slack, slab) = (beyond(own, above), tol + beyond(other, !above));
     for _ in 0..MAX_SIDE_HALVINGS {
         let half = stretch / 2.0;
-        let depth = least(local.bounding_box(piece(half, stretch)), above);
-        if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
-            return None;
-        }
-        if compare_exact(depth, slab, "a box rounded outward against the slab it must clear") != Ordering::Greater {
-            break;
+        if let Some(far) = boxed(piece(half, stretch)) {
+            let depth = least(far, above);
+            if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
+                return None;
+            }
+            if compare_exact(depth, slab, "a box rounded outward against the slab it must clear") != Ordering::Greater {
+                break;
+            }
         }
         stretch = half;
     }
     let sliver = piece(0.0, stretch);
-    let depth = least(local.bounding_box(sliver), above);
+    let Some(near) = boxed(sliver) else {
+        // Nothing asked about next to the joint in this strip.
+        return Some(Some((above, 0.0)));
+    };
+    let depth = least(near, above);
     if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
         return None;
     }
     if compare_exact(depth, slab, "a box rounded outward against the slab it must clear") == Ordering::Greater {
         // No piece lies in the slab, down to the joint: the cross section of the strip itself stands off the plane
         // on its side by more than the other surface can come near. The strip has no sliver.
-        return Some((above, 0.0));
+        return Some(Some((above, 0.0)));
     }
-    let speed = local.derivative_bounds(sliver)?.component(axis);
-    Some((above, stretch * speed))
+    let mut speed: f64 = 0.0;
+    for held in asked_in(asked, sliver, axis) {
+        speed = larger_exact(
+            speed,
+            local.derivative_bounds(held)?.component(axis),
+            "bounds of the derivative over the parts of a sliver, the largest of which bounds all",
+        );
+    }
+    Some(Some((above, stretch * speed)))
 }
 
 #[cfg(test)]
@@ -1401,7 +1487,7 @@ mod tests {
     };
     use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Vec2, Vec3};
 
-    use super::{pieces_in, related};
+    use super::{Related, pieces_in};
     use crate::surface_test_support::{box_blend, box_top, frame, plane, rim_blend};
     use crate::surface_traced::traced;
     use crate::{BranchEnds, Contact, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsCurve, Hints};
@@ -1409,6 +1495,15 @@ mod tests {
 
     /// The tolerance of the tests: two surfaces of faces at the linear resolution.
     const TOL: f64 = 2.0 * LINEAR_RESOLUTION;
+
+    /// The relations of two surfaces for a caller that knows the branches `known` and asks about the whole regions.
+    fn related(a: &Surface, b: &Surface, region: &SearchRegion, known: &[IntersectionBranch], tol: f64) -> Related {
+        let hints = Hints {
+            known: known.to_vec(),
+            ..Hints::default()
+        };
+        super::related(a, b, region, &hints, tol)
+    }
 
     /// The region of the band of the round of [`box_blend`] over x in [1, 9], with half its width beyond each contact
     /// curve, against the plane z = 10 over a square about it.
@@ -1457,6 +1552,7 @@ mod tests {
             through,
             known,
             touching: Vec::new(),
+            ..Hints::default()
         };
         let general = traced(a, b, region, &hints, TOL).expect("the search with the known branches");
         assert!(
@@ -1737,8 +1833,9 @@ mod tests {
             let bounds: Vec<f64> = pm_numerics::part_bounds(-1.6, 1.6, super::SIDE_STRIPS).collect();
             for w in bounds.windows(2) {
                 let strip = Box2::new(Vec2::new(0.0, w[0]), Vec2::new(FRAC_PI_2, w[1]));
-                let (above, reach) = super::strip_on_its_side(&local, strip, along, sides)
-                    .expect("the strip lies on its side within what its circle reaches beyond it");
+                let (above, reach) = super::strip_on_its_side(&local, (strip, &[]), along, sides)
+                    .expect("the strip lies on its side within what its circle reaches beyond it")
+                    .expect("asked about as a whole");
                 // The general case, by samples: the least height of the strip on its side of the plane.
                 let mut least = f64::MAX;
                 for i in 0..=64 {
@@ -2065,10 +2162,12 @@ mod tests {
             own: (0.0, 0.0),
             other: (0.0, 0.0),
         };
-        let (above, at_once) = super::strip_on_its_side(&rim.transformed(&plane_of_the_joint), band, along, sides)
-            .expect("the band lies on its side of the plane");
+        let (above, at_once) =
+            super::strip_on_its_side(&rim.transformed(&plane_of_the_joint), (band, &[]), along, sides)
+                .expect("the band lies on its side of the plane")
+                .expect("asked about as a whole");
         let (side, by_strips) =
-            super::on_its_side(&rim, band, along, &plane_of_the_joint, sides).expect("so does every strip");
+            super::on_its_side(&rim, (band, &[]), along, &plane_of_the_joint, sides).expect("so does every strip");
         assert_eq!(above, side);
         assert!(at_once > pm_numerics::MAX_LOCAL_TOL, "{at_once}");
         assert!(by_strips <= pm_numerics::MAX_LOCAL_TOL / 2.0, "{by_strips}");
@@ -2090,14 +2189,139 @@ mod tests {
         // one sliver within a fifth.
         let (_, slim) = joint_pair();
         let plane_of_the_joint = frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y).to_world().inverse();
-        let (_, at_once) = super::strip_on_its_side(&slim.transformed(&plane_of_the_joint), band, along, sides)
-            .expect("the band lies on its side of the plane");
+        let (_, at_once) = super::strip_on_its_side(&slim.transformed(&plane_of_the_joint), (band, &[]), along, sides)
+            .expect("the band lies on its side of the plane")
+            .expect("asked about as a whole");
         let (_, by_strips) =
-            super::on_its_side(&slim, band, along, &plane_of_the_joint, sides).expect("so does every strip");
+            super::on_its_side(&slim, (band, &[]), along, &plane_of_the_joint, sides).expect("so does every strip");
         assert!(
             by_strips <= at_once && at_once <= 1.2 * by_strips,
             "{by_strips} against {at_once}"
         );
+    }
+
+    /// The radius of the rounds of the test below: a five-hundredth of the radius 5 of the cylinder below it. The band
+    /// of the round of the rim then reaches to a hundredth from the axis, and the sliver of its strip there reaches
+    /// further than an edge may deviate, strip by strip too.
+    const AT_THE_FOLD: f64 = 4.99;
+
+    /// How much of the band of the round of the rim next to the axis the test below leaves out at the joint, in
+    /// radians of its cross section: there the band comes no nearer to the axis than a tenth.
+    const BESIDE_THE_BAND: f64 = 0.2;
+
+    #[test]
+    fn a_joint_is_all_of_what_the_caller_asks_about_where_the_box_of_a_band_holds_more() {
+        // The band of a round swings across its blend, and its box holds at a joint what lies beside the band there:
+        // here the strip of the round of the rim next to the axis, where the cross sections hardly part. Over the box
+        // the joint is not proven alone. The caller asks about the band in two boxes along the round, the one at the
+        // joint without that strip, and over them the joint is all the regions hold.
+        use std::f64::consts::{FRAC_PI_4, FRAC_PI_8};
+        let (straight, rim) = joint_pair_of(AT_THE_FOLD, 0.0);
+        let space = Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0));
+        let uv_a = Box2::new(Vec2::new(0.0, -FRAC_PI_4), Vec2::new(5.0, FRAC_PI_4));
+        let uv_b = Box2::new(Vec2::new(0.0, -FRAC_PI_4), Vec2::new(FRAC_PI_2, FRAC_PI_4));
+        let region = SearchRegion { uv_a, uv_b, space };
+        let with = |asked: [Vec<Box2>; 2]| {
+            let hints = Hints {
+                asked,
+                ..Hints::default()
+            };
+            super::related(&straight, &rim, &region, &hints, TOL)
+        };
+        let over_the_box = with([Vec::new(), Vec::new()]);
+        assert_eq!(over_the_box.branches.len(), 1);
+        assert!(!over_the_box.complete, "the strip next to the axis reaches too far");
+        // The rim of the band of the rim round next to the axis: where its cross section at the joint has the
+        // smaller x.
+        let towards_axis = if rim.eval(0.0, FRAC_PI_4).x < rim.eval(0.0, -FRAC_PI_4).x {
+            1.0
+        } else {
+            -1.0
+        };
+        let (lo, hi) = if towards_axis > 0.0 {
+            (-FRAC_PI_4, FRAC_PI_4 - BESIDE_THE_BAND)
+        } else {
+            (-FRAC_PI_4 + BESIDE_THE_BAND, FRAC_PI_4)
+        };
+        let at_the_joint = Box2::new(Vec2::new(0.0, lo), Vec2::new(FRAC_PI_8, hi));
+        let beyond = Box2::new(Vec2::new(FRAC_PI_8, -FRAC_PI_4), Vec2::new(FRAC_PI_2, FRAC_PI_4));
+        let r = with([Vec::new(), vec![at_the_joint, beyond]]);
+        assert!(r.complete, "over the band the joint is alone");
+        assert_eq!(r.branches.len(), 1);
+        // The same asked the other way round.
+        let swapped = Hints {
+            asked: [vec![at_the_joint, beyond], Vec::new()],
+            ..Hints::default()
+        };
+        let other_way = super::related(&rim, &straight, &region.swapped(), &swapped, TOL);
+        assert!(other_way.complete);
+        assert_eq!(other_way.branches.len(), 1);
+        // The general case, the search over each box asked about by itself: at the joint the circle and nothing
+        // else, beyond it nothing at all.
+        let near = SearchRegion {
+            uv_a,
+            uv_b: at_the_joint,
+            space,
+        };
+        let at_joint = related(&straight, &rim, &near, &[], TOL);
+        assert!(at_joint.complete);
+        same_as_the_search(&straight, &rim, &near, &at_joint.branches);
+        let far = SearchRegion {
+            uv_a,
+            uv_b: beyond,
+            space,
+        };
+        assert!(related(&straight, &rim, &far, &[], TOL).branches.is_empty());
+        same_as_the_search(&straight, &rim, &far, &[]);
+        // The special case: the whole ranges as the boxes asked about are the ranges without any.
+        let whole = with([vec![uv_a], vec![uv_b]]);
+        assert_eq!(whole.complete, over_the_box.complete);
+        assert_eq!(whole.branches.len(), over_the_box.branches.len());
+        let (slim_a, slim_b) = joint_pair();
+        let slim = SearchRegion { uv_a, uv_b, space };
+        let plain = related(&slim_a, &slim_b, &slim, &[], TOL);
+        let asked = Hints {
+            asked: [vec![uv_a], vec![uv_b]],
+            ..Hints::default()
+        };
+        let as_asked = super::related(&slim_a, &slim_b, &slim, &asked, TOL);
+        assert!(plain.complete && as_asked.complete);
+        assert_eq!(plain.branches.len(), as_asked.branches.len());
+    }
+
+    #[test]
+    fn what_is_asked_about_in_a_piece_is_the_piece_cut_to_the_boxes_that_reach_into_it() {
+        let piece = Box2::new(Vec2::new(1.0, 0.0), Vec2::new(2.0, 4.0));
+        let parts = |asked: &[Box2]| super::asked_in(asked, piece, 0).collect::<Vec<_>>();
+        // No boxes: the caller asks about the whole range, so about the whole piece.
+        assert_eq!(parts(&[]), vec![piece]);
+        // A box across the piece, one beyond its range on a side, one that reaches into it from outside the range.
+        let across = Box2::new(Vec2::new(0.0, 1.0), Vec2::new(3.0, 2.0));
+        let inside = Box2::new(Vec2::new(1.25, 2.5), Vec2::new(1.75, 3.0));
+        let from_outside = Box2::new(Vec2::new(1.5, 3.5), Vec2::new(5.0, 9.0));
+        assert_eq!(
+            parts(&[across, inside, from_outside]),
+            vec![
+                Box2::new(Vec2::new(1.0, 1.0), Vec2::new(2.0, 2.0)),
+                inside,
+                Box2::new(Vec2::new(1.5, 3.5), Vec2::new(2.0, 4.0)),
+            ]
+        );
+        // Beside the piece, and touching it along a line across the parameter: nothing of the piece.
+        let beside = Box2::new(Vec2::new(2.5, 0.0), Vec2::new(3.0, 4.0));
+        let touching = Box2::new(Vec2::new(2.0, 0.0), Vec2::new(3.0, 4.0));
+        let above = Box2::new(Vec2::new(1.0, 5.0), Vec2::new(2.0, 6.0));
+        assert!(parts(&[beside, touching, above]).is_empty());
+        // Touching along the other parameter it holds the line: a part without a width across.
+        let along = Box2::new(Vec2::new(1.0, 4.0), Vec2::new(2.0, 6.0));
+        assert_eq!(
+            parts(&[along]),
+            vec![Box2::new(Vec2::new(1.0, 4.0), Vec2::new(2.0, 4.0))]
+        );
+        // What is asked about in a piece none of the boxes reaches into has no box in space.
+        let (_, rim) = joint_pair();
+        assert!(super::asked_box(&rim, &[beside], piece, 0).is_none());
+        assert!(super::asked_box(&rim, &[], piece, 0).is_some());
     }
 
     /// The round of the rim of [`joint_pair`] over more than a half turn: from u = π on it lies on the other side of
@@ -2111,7 +2335,7 @@ mod tests {
         let plane_of_the_joint = frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y).to_world().inverse();
         let whole = super::on_its_side(
             &rim,
-            region.uv_b,
+            (region.uv_b, &[]),
             (pm_geometry::ParameterAxis::U, 0.0),
             &plane_of_the_joint,
             super::Sides {
@@ -2132,8 +2356,9 @@ mod tests {
         // The boxes part what lies beyond a stretch from the other region only where it is away from it: the rim
         // round across the cylinder is, its first half radian at the joint is not.
         let canal = super::Canal::views(&rim)[0];
-        let other = (super::Canal::views(&straight)[0], region.uv_a);
-        let part = |u: (f64, f64)| (canal, Box2::new(Vec2::new(u.0, -1.6), Vec2::new(u.1, 1.6)));
+        let whole: &[Box2] = &[];
+        let other = (super::Canal::views(&straight)[0], region.uv_a, whole);
+        let part = |u: (f64, f64)| (canal, Box2::new(Vec2::new(u.0, -1.6), Vec2::new(u.1, 1.6)), whole);
         assert!(super::apart(part((2.0, 3.5)), other, TOL));
         assert!(super::apart(other, part((2.0, 3.5)), TOL), "either way round");
         assert!(!super::apart(part((0.0, 0.5)), other, TOL));

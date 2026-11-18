@@ -559,6 +559,7 @@ fn intersected(
         through,
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     // Only what runs through the vertices is asked: the branch between them is all the edge can be, and a search of
     // the region for other branches is most of the cost where the faces nearly touch along the edge.
@@ -1220,6 +1221,7 @@ mod tests {
             through: ends.to_vec(),
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = cylinder
             .intersect(&plane, &region, &hints, LINEAR_RESOLUTION)

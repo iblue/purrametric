@@ -9169,6 +9169,7 @@ mod tests {
             through: vec![touch],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = torus
             .intersect(&plane, &region(TOL), &at_corner, TOL)
@@ -9208,6 +9209,7 @@ mod tests {
             through: vec![Vec3::new(-crossing, -gap, minor), Vec3::new(crossing, -gap, minor)],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = torus.intersect(&plane, &region, &hints, TOL).expect("traced");
         on_both(&torus, &plane, &x);
@@ -9272,6 +9274,7 @@ mod tests {
             ],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let tol = 2.0 * TOL;
         let x = torus.intersect(&cylinder, &region, &hints, tol).expect("traced");
@@ -9440,6 +9443,7 @@ mod tests {
             through: vec![near],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = cylinder.intersect(&torus, &region, &free, TOL).expect("resolved");
         let j = junction_of_four(&x).expect("the crossing");
@@ -9469,6 +9473,7 @@ mod tests {
             through: vec![Vec3::new(4.0, 0.0, 0.0)],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let touching = Hints {
             touching: vec![0],
@@ -9505,6 +9510,7 @@ mod tests {
             through: vec![near],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = torus.intersect(&plane, &region, &free, TOL).expect("a touch");
         assert!(x.branches.is_empty());
@@ -10059,6 +10065,7 @@ mod tests {
             through: vec![Vec3::new(2.0, 0.0, 1.0)],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = traced(&plane, &cylinder, &region, &hints, TOL).expect("nothing to trace");
         assert!(x.branches.is_empty(), "{:?}", x.branches.len());
@@ -10097,6 +10104,7 @@ mod tests {
                 deviation: LINEAR_RESOLUTION,
             }],
             touching: Vec::new(),
+            ..Hints::default()
         }
     }
 
@@ -10342,6 +10350,7 @@ mod tests {
             through: vec![Vec3::ZERO],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = a.intersect(&b, &region, &hints, TOL).expect("the crossing is resolved");
         on_both(&a, &b, &x);
@@ -10366,6 +10375,7 @@ mod tests {
             through: vec![Vec3::new(0.0, 0.0, 1e-3)],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let zones = search.point_zones(&hints);
         assert_eq!(zones.len(), 1);
@@ -10506,6 +10516,7 @@ mod tests {
             through: vec![tip],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         // The cylinder from an angle of −1.3 about its axis, the torus about its inner equator at v = π. The tip lies
         // at the angle −OFFSET / 5 of the cylinder.
@@ -10629,6 +10640,7 @@ mod tests {
             through: on.to_vec(),
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let through = round
             .intersect(&cylinder, &region, &hints, TOL)
@@ -10694,6 +10706,7 @@ mod tests {
                 deviation: LINEAR_RESOLUTION,
             }],
             touching: Vec::new(),
+            ..Hints::default()
         };
         (a, b, region, hints)
     }
@@ -10815,6 +10828,7 @@ mod tests {
                 deviation: LINEAR_RESOLUTION,
             }],
             touching: Vec::new(),
+            ..Hints::default()
         };
         (a, b, region, hints)
     }
@@ -10962,6 +10976,7 @@ mod tests {
             through: vec![known],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         // The general case: the whole search, both branches, the upper one from the known point.
         let (whole, searched) = costed(|| plane.intersect(&patch, &region, &hints, TOL).expect("two crossings"));
@@ -11068,6 +11083,7 @@ mod tests {
             through: corners.to_vec(),
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let search = Search::new(&plane, &patch, &region, &hints, TOL).expect("the ranges overlap");
         // Points of the rim at parameters that are no binary fractions, so that the second order carries rounding.
@@ -11181,6 +11197,7 @@ mod tests {
             through: vec![touch],
             known: Vec::new(),
             touching: vec![0],
+            ..Hints::default()
         };
         let search = Search::new(&torus, &cylinder, &region, &hints, TOL).expect("the ranges overlap");
         let zones = search.point_zones(&hints);
@@ -11381,6 +11398,7 @@ mod tests {
             through: touch.to_vec(),
             known: Vec::new(),
             touching: (0..touch.len()).collect(),
+            ..Hints::default()
         };
         let general = traced_generally(a, b, region, &hints, tol).expect("the general way");
         same_results(&tubes, &general, tol, &format!("{a} and {b}"));
@@ -11763,6 +11781,7 @@ mod tests {
                 through: vec![Vec3::ZERO],
                 known: Vec::new(),
                 touching: Vec::new(),
+                ..Hints::default()
             };
             let with = traced(&a, &b, &region, &hints, TOL).expect("with the point");
             let without = traced(&a, &b, &region, &Hints::default(), TOL).expect("without the point");
@@ -12017,6 +12036,7 @@ mod tests {
             through: vec![Vec3::new(1.0, sqrt(15.0), 3.0)],
             known: Vec::new(),
             touching: vec![0],
+            ..Hints::default()
         };
         let fewer = if spans(&touching) < spans(&rim) {
             Side::B

@@ -237,7 +237,7 @@ key = "ssi.related"
 title = "Relation of the surfaces"
 text = "The surfaces know of each other from their construction: a round touches its support along its contact curve, two rounds touch along the circle they share at a joint. A rule shows the relation is all the region holds, so the search ends here."
 file = "geometric-algorithms/src/surface_surface.rs"
-anchor = "let related = related(a, b, region, &hints.known, tol);"
+anchor = "let related = related(a, b, region, hints, tol);"
 before = 2
 after = 12
 

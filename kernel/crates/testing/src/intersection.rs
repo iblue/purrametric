@@ -1818,6 +1818,7 @@ impl IntersectionFile {
             through: self.through.iter().map(|&p| Vec3::from(p)).collect(),
             known,
             touching: self.touching.clone(),
+            ..Hints::default()
         })
     }
 

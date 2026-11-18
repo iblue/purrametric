@@ -122,7 +122,7 @@ fn intersect_within(
 ) -> Result<SurfaceIntersection, IntersectionError> {
     // What the surfaces know of each other: all the region holds where a rule proves it, otherwise known branches for
     // the closed forms and the search.
-    let related = related(a, b, region, &hints.known, tol);
+    let related = related(a, b, region, hints, tol);
     if related.complete {
         pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.related", || {
             (
@@ -175,11 +175,7 @@ fn intersect_within(
                 // The search samples the strips about the known branches on its first surface and projects onto
                 // the second: onto a blend, by the plane of the cross section through the point, far cheaper than onto
                 // a support without a signed distance (see `Related::blend_first`).
-                let swapped = Hints {
-                    known: hints_used.known.iter().map(IntersectionBranch::swapped).collect(),
-                    ..hints_used.clone()
-                };
-                search(b, a, &region.swapped(), &swapped, tol)
+                search(b, a, &region.swapped(), &hints_used.swapped(), tol)
                     .inspect_err(step_failed)?
                     .swapped()
             } else {
@@ -1106,6 +1102,7 @@ mod tests {
             ],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&a, &b, &region(5.0), &hints);
         consistent(&a, &b, &x);
@@ -1354,6 +1351,7 @@ mod tests {
             through: vec![Vec3::new(0.0, 2.0, 1.0)],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&cap, &c, &r, &hints);
         consistent(&cap, &c, &x);
@@ -1628,6 +1626,7 @@ mod tests {
             through: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)],
             known: vec![known.clone()],
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&a, &b, &region(5.0), &hints);
         assert_eq!(x.branches[0], known);
@@ -1658,6 +1657,7 @@ mod tests {
             through: vec![Vec3::new(1.0, 0.0, 0.0), Vec3::new(1.0, 2.0, 0.0)],
             known: vec![known.clone()],
             touching: Vec::new(),
+            ..Hints::default()
         };
         let mut r = region(5.0);
         r.space.max.y = 1.0;
@@ -1696,6 +1696,7 @@ mod tests {
             through: through.clone(),
             known: (0..4).map(quarter).collect(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&p, &c, &r, &all);
         assert_eq!(
@@ -1711,7 +1712,7 @@ mod tests {
                 ends: BranchEnds::Open(0, 1),
                 ..quarter(3)
             }],
-            touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&p, &c, &r, &last);
         assert_eq!(x.branches.len(), 2, "the last quarter and the three others in one arc");
@@ -1816,6 +1817,7 @@ mod tests {
             through: vec![Vec3::Y],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let x = intersect(&upright, &crossing, &r, &hints);
         consistent(&upright, &crossing, &x);

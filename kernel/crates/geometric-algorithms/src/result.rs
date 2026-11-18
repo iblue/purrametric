@@ -354,6 +354,33 @@ pub struct Hints {
     /// # Preconditions
     /// Every index is an index into `through`.
     pub touching: Vec<usize>,
+    /// Per surface (a, then b), boxes in its parameter plane that together hold all the caller asks about of its
+    /// range in the region, where it knows that more closely than the range tells: the faces of a piece of a round lie
+    /// in its band between its contact curves, which swings across the blend along its edge, and the box of the band
+    /// holds stretches of the blend beside it too, through which a fold of the surface may run just outside the
+    /// face. None for a surface: its whole range. Only the part of a box inside the range counts.
+    ///
+    /// The result is complete over these boxes: where a relation of the surfaces proves that they meet nowhere else
+    /// in them, the search is spared, and a branch on which no point has its place on a in a box of a and its place
+    /// on b in a box of b may be missing. Whoever asks with boxes uses nothing of the result beside them.
+    pub asked: [Vec<Box2>; 2],
+}
+
+impl Hints {
+    /// The hints with the roles of a and b swapped: the known branches swapped, the boxes asked about exchanged, the
+    /// points as they are.
+    ///
+    /// # Cost
+    /// A clone of the points and the boxes, and of the curves of the known branches.
+    pub fn swapped(&self) -> Hints {
+        let [of_a, of_b] = &self.asked;
+        Hints {
+            through: self.through.clone(),
+            known: self.known.iter().map(IntersectionBranch::swapped).collect(),
+            touching: self.touching.clone(),
+            asked: [of_b.clone(), of_a.clone()],
+        }
+    }
 }
 
 /// What kind of point of an intersection of two surfaces.
@@ -826,6 +853,37 @@ mod tests {
         assert_eq!(y.points[0].kind, PointKind::Uncertain(1));
         assert_eq!(y.ending_at(1).collect::<Vec<_>>(), vec![0]);
         assert_eq!(y.swapped(), x);
+    }
+
+    #[test]
+    fn swapped_hints_exchange_what_belongs_to_a_surface_and_keep_the_points() {
+        let (curve, on_a) = line();
+        let on_b = PCurve::Line2(pm_geometry::Line2::new(Vec2::new(3.0, 4.0), Vec2::Y));
+        let (of_a, of_b) = (rect(0.0, 0.0, 1.0, 1.0), rect(5.0, 5.0, 6.0, 6.0));
+        let hints = Hints {
+            through: vec![Vec3::ZERO, Vec3::X],
+            known: vec![IntersectionBranch {
+                curve,
+                pcurve_a: on_a.clone(),
+                pcurve_b: on_b.clone(),
+                t0: 0.0,
+                t1: 1.0,
+                ends: BranchEnds::Open(0, 1),
+                contact: Contact::Tangential,
+                deviation: 0.0,
+            }],
+            touching: vec![1],
+            asked: [vec![of_a], vec![of_b, of_a]],
+        };
+        let swapped = hints.swapped();
+        assert_eq!(swapped.through, hints.through);
+        assert_eq!(swapped.touching, hints.touching);
+        assert_eq!(swapped.known[0].pcurve_a, on_b);
+        assert_eq!(swapped.known[0].pcurve_b, on_a);
+        assert_eq!(swapped.asked, [vec![of_b, of_a], vec![of_a]]);
+        assert_eq!(swapped.swapped(), hints);
+        // Nothing known is nothing known either way round.
+        assert_eq!(Hints::default().swapped(), Hints::default());
     }
 
     #[test]

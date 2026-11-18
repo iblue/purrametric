@@ -154,6 +154,7 @@ fn pair_00018485() -> Pair {
         ],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000025680493e-5)
 }
@@ -303,6 +304,7 @@ fn pair_00459992() -> Pair {
         ],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000001776358e-5)
 }
@@ -400,6 +402,7 @@ fn pair_00806958() -> Pair {
         through: vec![Vec3::new(-13.0, -15.0, 1.5), Vec3::new(-12.0, -13.700000000000001, 0.5)],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000001777225e-5)
 }
@@ -501,6 +504,7 @@ fn pair_00851599() -> Pair {
         ],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000002997603e-5)
 }
@@ -636,6 +640,7 @@ fn pair_00822892() -> Pair {
         ],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.9105929911949087e-5)
 }
@@ -772,6 +777,7 @@ fn pipe_bends() -> Pair {
         ],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000289845704e-5)
 }
@@ -899,6 +905,7 @@ fn pair_00806958_at_its_pole() -> Pair {
         through: vec![Vec3::new(12.0, 13.700000000000001, 0.5), Vec3::new(13.0, 15.0, 1.5)],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     (a, b, region, hints, 1.0000000002512148e-5)
 }

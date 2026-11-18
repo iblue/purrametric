@@ -783,15 +783,16 @@ pub trait GeometricAlgorithmsSurface {
     /// - `other`: the second surface, b; the receiver is a.
     /// - `region`: where to search: a range of parameters on each surface and a box in space. It is required because
     ///   the intersection of two unbounded surfaces can be unbounded.
-    /// - `hints`: what the caller knows: points every branch is split at, branches to take over, and points where the
-    ///   surfaces touch. [`Hints::default`] for none.
+    /// - `hints`: what the caller knows: points every branch is split at, branches to take over, points where the
+    ///   surfaces touch, and the boxes of each range that hold all it asks about. [`Hints::default`] for none.
     /// - `tol`: the distance within which the surfaces count as meeting, in model units.
     ///
     /// # Returns
     /// The branches, the isolated points, the regions where the surfaces lie on each other, and the regions in which
     /// the search or tracing decided nothing ([`SurfaceIntersection::uncertain`]): a pair of the subdivision left open
     /// at its limit, a corrector that gives up while tracing, a branch end that no singular point explains. Outside
-    /// those regions the result is complete; a branch that runs into one ends on its rim at a point
+    /// those regions the result is complete, over the whole region or, where the hints name them, over the boxes the
+    /// caller asks about ([`Hints::asked`]); a branch that runs into one ends on its rim at a point
     /// [`PointKind::Uncertain`], and a start point in one is not traced. Whether such a region matters is the caller's
     /// to decide, who knows which part of the search region it needs (see the intersection of two faces).
     ///
@@ -898,8 +899,7 @@ pub trait GeometricAlgorithmsSurface {
     /// let known = Vec3::new(24.8, 0.0, 3.6);
     /// let hints = Hints {
     ///     through: vec![known],
-    ///     known: Vec::new(),
-    ///     touching: Vec::new(),
+    ///     ..Hints::default()
     /// };
     ///
     /// let result = torus

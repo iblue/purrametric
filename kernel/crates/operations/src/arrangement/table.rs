@@ -764,6 +764,7 @@ impl Table {
             touching: touching_hints([fa, fb], ranges, (&positions, &carriers)),
             through: positions,
             known,
+            ..Hints::default()
         };
         let x = fa.intersect_over(fb, [participants.extent(a), participants.extent(b)], &hints)?;
         let mut event_of_point: BTreeMap<usize, usize> = BTreeMap::new();

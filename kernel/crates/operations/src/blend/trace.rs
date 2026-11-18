@@ -89,6 +89,13 @@ use super::{
 /// Rolling balls drawn along an edge.
 const BALLS: usize = 5;
 
+/// Into how many parts along its edge the tight band of a piece is given as what a cut of two pieces asks about
+/// ([`TracedPiece::tight_band_parts`]): 8. A band swings across its blend with the opening of its two supports along
+/// the edge; over an eighth of a piece it holds little beside itself where the box of the whole piece holds a
+/// multiple of its width (the round of r = 18 on a revolved part with a long cut: 0.74 rad at the joint of two pieces,
+/// 3.45 rad over the piece). Measured on the suite with 64 parts: no pair more is decided than with 8.
+const BAND_PARTS: usize = 8;
+
 /// The roles of the curves of a sheet in a walkthrough.
 fn curve_role(kind: &SheetCurveKind) -> &'static str {
     match kind {
@@ -661,6 +668,23 @@ impl TracedPiece {
         tight_band_region(&self.blended, [&left, &right], self.range)
     }
 
+    /// The tight band of the piece in [`BAND_PARTS`] parts along its edge, each the smallest range in the parameters of
+    /// its surface that holds the band over its part of the range of the piece ([`tight_band_region`]). Together they
+    /// hold every point inside the piece or on its rim, as [`TracedPiece::tight_band`] does, and less of the blend
+    /// beside the band where it swings across the blend along the edge: what the piece asks about in a cut with
+    /// another ([`pm_geometric_algorithms::Hints::asked`]).
+    ///
+    /// # Cost
+    /// [`BAND_PARTS`] times that of [`TracedPiece::tight_band`].
+    pub fn tight_band_parts(&self) -> Vec<Box2> {
+        let [left, right] = self.rims_on_blend();
+        let bounds: Vec<f64> = part_bounds(self.range.0, self.range.1, BAND_PARTS).collect();
+        bounds
+            .windows(2)
+            .map(|w| tight_band_region(&self.blended, [&left, &right], (w[0], w[1])))
+            .collect()
+    }
+
     /// The rims of the band along the edge on the surface of its blend, left and right: the contact curve of a side, or
     /// the line of the place of its point where it has none (a pole, an apex).
     fn rims_on_blend(&self) -> [PCurve; 2] {
@@ -987,6 +1011,7 @@ fn section_rim(
         through: vec![from, to],
         known: Vec::new(),
         touching: Vec::new(),
+        ..Hints::default()
     };
     let x = Surface::Plane(*plane).intersect(support.surface(), &search, &hints, tol)?;
     let (k, forward) = branch_between(&x).ok_or(IntersectionError::NotConverged(to))?;
@@ -1134,6 +1159,7 @@ impl<'a> ContinuationSearch<'a> {
             through: vec![at.position, hit.position],
             known: Vec::new(),
             touching: Vec::new(),
+            ..Hints::default()
         };
         let cut_tol = larger_tolerance(tol, crossing_tol);
         let x = grows
@@ -10963,6 +10989,53 @@ mod tests {
         );
         let margins = (tv.0 - bv.0, bv.1 - tv.1);
         assert!(margins.0 > 0.0 && (margins.0 - margins.1).abs() < 1e-12, "{margins:?}");
+    }
+
+    #[test]
+    fn the_tight_band_in_parts_holds_the_piece_part_by_part_along_its_edge() {
+        // The quarter cylinder of a straight edge. Its parts follow each other along the edge from the start of its
+        // range to its end, and every point of the piece lies in the part of its place along the edge. The special
+        // case: its contact curves are lines of constant place, the band does not swing, and each part is the tight
+        // band cut to its stretch of the range.
+        let traced = rounded_edge();
+        let piece = &traced.pieces[0];
+        let (a, b) = piece.range;
+        let (tight, parts) = (piece.tight_band(), piece.tight_band_parts());
+        assert_eq!(parts.len(), super::BAND_PARTS);
+        let (left, right) = piece.blended.contact_places();
+        // The parameter of the surface that runs along the edge: the one in which the tight band is as long as the
+        // range of the piece.
+        let along = usize::from(((tight.max.x - tight.min.x) - (b - a)).abs() > 1e-9);
+        // Along the surface the parts follow each other in the direction of the edge or against it.
+        let mut in_order = parts.clone();
+        in_order.sort_by(|p, q| p.min.component(along).total_cmp(&q.min.component(along)));
+        assert_eq!(in_order[0].min.component(along), tight.min.component(along));
+        assert_eq!(
+            in_order[in_order.len() - 1].max.component(along),
+            tight.max.component(along)
+        );
+        for pair in in_order.windows(2) {
+            assert!((pair[1].min.component(along) - pair[0].max.component(along)).abs() < 1e-12);
+        }
+        for (k, part) in parts.iter().enumerate() {
+            assert_eq!(
+                part.min.component(1 - along),
+                tight.min.component(1 - along),
+                "part {k}"
+            );
+            assert_eq!(
+                part.max.component(1 - along),
+                tight.max.component(1 - along),
+                "part {k}"
+            );
+            for i in 0..=4 {
+                let share = (k as f64 + f64::from(i) / 4.0) / parts.len() as f64;
+                for v in [left, (left + right) / 2.0, right] {
+                    let (uv, _) = at(piece, a + (b - a) * share, v);
+                    assert!(part.expanded(1e-12).contains(uv), "part {k}, share {share}, v = {v}");
+                }
+            }
+        }
     }
 
     #[test]

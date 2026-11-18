@@ -2400,6 +2400,7 @@ fn a_known_branch_comes_back_as_a_piece_marked_known() {
                 through,
                 known: vec![known],
                 touching: Vec::new(),
+                ..Hints::default()
             },
         )
         .expect("two planes");
