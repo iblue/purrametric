@@ -32,7 +32,12 @@
 //! accuracy of g, over a section the hull of the enclosures of its pieces). A part the enclosures cannot decide at the
 //! minimum size of a node fails the intersection with [`IntersectionError::NotConverged`] at its middle, which a caller
 //! that searches a region turns into an undecided region of its rim; so does a search beyond
-//! [`pm_numerics::BAND_MAX_PARTS`] parts. A failure is never an empty result.
+//! [`pm_numerics::BAND_MAX_PARTS`] parts. A failure is never an empty result, and the result holds no undecided
+//! sections.
+//!
+//! The band serves every curve with Taylor pieces of its own against every surface with a signed distance, where the
+//! closed forms do not decide. A curve without Taylor pieces (an intersection curve) and a curve on a surface keep the
+//! probes ([`Job::band_gap`]).
 
 use std::cmp::Ordering;
 
@@ -748,6 +753,8 @@ mod tests {
                     let expected = if c > 0.0 { length } else { zero };
                     assert!((p.t - expected).abs() < 1e-9, "{name} {c}: {p:?} against {expected}");
                 }
+                // The closed forms give nothing where the line ends within τ above the surface without reaching it
+                // (0 < c ≤ τ), where the band gives the point at the end; elsewhere both give the same.
                 if c > 0.0 && c <= TOL {
                     assert_eq!(summary(&closed), (Vec::new(), Vec::new()), "{name} {c}");
                 } else {
@@ -802,6 +809,11 @@ mod tests {
 
     #[test]
     fn the_closed_forms_at_the_ends_of_the_range_against_the_rule_of_the_band() {
+        // The end of a curve swept from 2τ beyond the surface to 2τ before it, in steps of τ/8, through every closed
+        // form that decides an end. Where the curve reaches the surface or ends beyond τ the closed forms give what the
+        // band gives; where it ends within τ of the surface without reaching it, the band gives a point `Transversal`
+        // at the end, and the closed forms marked so give nothing. The values of c lie between the multiples of τ/8,
+        // so that none of them lies on ±τ or on 0, where the rounding of the construction would decide.
         let cases: [(&str, Ending, AtTheEnd); 10] = [
             (
                 "line × plane",
@@ -935,6 +947,9 @@ mod tests {
 
     #[test]
     fn the_probes_give_nothing_where_a_curve_ends_within_the_band_without_reaching_the_surface() {
+        // The probes, which a curve on a surface takes, decide an end like the closed forms: a point where the curve
+        // reaches the surface, nothing where it ends within τ above it. A line on a tilted plane, as a curve on that
+        // plane, against the plane z = 0, its end swept as in the tests of the band.
         let plane = Surface::Plane(Plane::new(axes()));
         for k in -16..16 {
             let c = (f64::from(k) + 0.5) * TOL / 8.0;

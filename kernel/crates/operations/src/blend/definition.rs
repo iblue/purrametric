@@ -55,7 +55,8 @@ impl Chain {
     /// convex edge with the side of the centre inwards, so that for an edge along the chain v grows towards that left;
     /// for a concave edge with the centre in the air, where v grows towards the right. An edge against the chain turns
     /// both around. So the offsets change places where the convexity and the running along the chain agree. This is the
-    /// one place of that rule; a circle does not care.
+    /// one place of that rule; a circle does not care. The side is that of the chain, not of the edge, whose direction
+    /// may change along one chain while the cross section holds over all of it.
     ///
     /// # Preconditions
     /// `edge` belongs to the chain.
@@ -443,7 +444,9 @@ fn continues_within(world: &World, e: EdgeId, f: EdgeId, v: VertexId, radius: f6
 /// across it between their faces in slight creases, at least one of them not smooth ([`BlendUnsupported::Crease`]).
 ///
 /// Only for a section that rolls a ball: a chord has no ball that reaches over the crease, and its plane ends on the
-/// faces of the crease like on any others (library part 00103513: a corner edge below two chamfers of 10 by 4 mm).
+/// faces of the crease like on any others (e.g. a corner edge below two chamfers of 10 by 4 mm).
+///
+/// Decided before the search for the sheet, which would fail at such a crease.
 ///
 /// # Cost
 /// The tangents and openings of the edges at the vertex.
@@ -490,12 +493,17 @@ fn ends_in_a_crease(world: &World, e: EdgeId, v: VertexId) -> bool {
 const CREASE_ANGLE: f64 = std::f64::consts::PI / 6.0;
 
 /// The largest kink at a vertex over which a blend with propagation goes on along the next edge, in radians: 5 degrees,
-/// between the tangents of both edges and across the edge between their side faces.
+/// between the tangents of both edges and across the edge between their side faces. The rounds of edges that meet at
+/// such a kink stay two rounds that meet in a mitre ([`links`] and [`continues`] stay exact), but the second edge is
+/// rounded although it was not named. The value lies just above the kinks along which CADFS propagates
+/// and well below those at which it stops.
 const PROPAGATION_ANGLE: f64 = std::f64::consts::PI / 36.0;
 
 /// Adds every edge that `admit` admits and that continues a chain at a vertex where it is the only edge that does,
 /// until none is added. An edge whose own check fails ends the chain there; per end of an edge where that happens,
-/// the failure of the check is returned (see [`Chain::refused`]).
+/// the failure of the check is returned (see [`Chain::refused`]). The failure is kept, not raised: the end of the
+/// chain there is decided in phase B like every other end, and only where no face caps it and no end face closes it
+/// does the blend fail, with this failure.
 fn grow(
     world: &World,
     edges: &mut BTreeMap<EdgeId, Chosen>,

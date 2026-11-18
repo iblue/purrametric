@@ -1,6 +1,13 @@
 //! The seam between the evaluation of a blend surface (this crate) and the build of its data (which solves the cross
 //! sections and fits them): what the build reads of the data, and the only ways its results enter the data of a
 //! surface.
+//!
+//! The data begin as the hull of a definition ([`BlendBuild::new`]), take the limits of the run-outs and the core of
+//! that build ([`BlendBuild::set_run_out`], [`BlendBuild::finished`]), and grow only from a surface they already belong
+//! to ([`BlendSurface::with_chunks`]). There is no constructor of a surface from a definition and data made elsewhere,
+//! so the data of one definition cannot reach a surface of another. What the build computes (the cross sections, the
+//! fits, their joins) is its precondition; what is cheap to check (ranges, order, the joints of the chunks, the places
+//! of the run-outs) is checked here.
 
 use std::cmp::Ordering;
 use std::sync::Arc;

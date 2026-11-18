@@ -22,7 +22,8 @@ use pm_trace::Module;
 
 use crate::parallel::map_slots;
 
-/// A violation the full check finds.
+/// A violation the full check finds. The errors of the topology are wrapped as they are; like them, the variants
+/// carry IDs, which the feature layer translates into names.
 #[derive(Clone, Debug, PartialEq)]
 pub enum DeepCheckError {
     /// A violation of the topology; from the full check also an `EulerPoincare` whose characteristic is the left side
@@ -226,7 +227,8 @@ pub(crate) fn fold_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
 /// the boundary, nearer than the check resolves anything of the face. Cells that touch a pole are left out: around a
 /// pole the normals of a regular surface fan over every direction. So is a cell that no
 /// curve of the loops crosses (it meets none of their boxes, [`BoundarySpan::crosses`]) and whose centre lies outside
-/// the face: it lies wholly outside, and so do its smaller cells.
+/// the face: it lies wholly outside, and so do its smaller cells. A cell that no curve crosses and that touches the
+/// last such cell takes its side without a classification: no boundary runs through their union.
 ///
 /// The limit: a fold that collapses to one point in space (a rotation whose cross section crosses its axis) lies on
 /// the edges of the face that pass through that point as well, so that their curves cross its cells, and the fold is

@@ -28,14 +28,13 @@ pub struct Vec2 {
 }
 
 impl Vec2 {
-    /// The centre and the middle of the arc of a sketch for an edge on a circle about `center` through `middle`, between
-    /// the images `start` and `end` of its vertices. A sketch holds an arc with its ends at equal distance from its centre
-    /// and its middle at equal distance from its ends, within the target of its solver, and a projected arc cannot move; a
-    /// vertex lies on the curve of its edge only within its tolerance, which is ten times that target where the ends of a
-    /// program were joined (an arc of a fillet with an end 5·10⁻⁶ mm off, library part 00163865). Where both ends lie within
-    /// the target of the circle the arc is the edge as it is: empty. Otherwise the centre moves to the nearest point at equal
-    /// distance from the ends, by no more than the ends lie off, and the middle to where that circle crosses the bisector on
-    /// the side of the edge.
+    /// The centre and the middle of the arc of a sketch for an edge on a circle about `center` through `middle`,
+    /// between the images `start` and `end` of its vertices. A sketch holds an arc with its ends at equal distance from
+    /// its centre and its middle at equal distance from its ends, within the target of its solver, and a projected arc
+    /// cannot move; a vertex lies on the curve of its edge only within its tolerance, which is ten times that target
+    /// where the ends of a program were joined. Where both ends lie within the target of the circle the arc is the edge
+    /// as it is: empty. Otherwise the centre moves to the nearest point at equal distance from the ends, by no more
+    /// than the ends lie off, and the middle to where that circle crosses the bisector on the side of the edge.
     ///
     /// # Preconditions
     /// `start` and `end` are different points.

@@ -108,7 +108,7 @@ pub(crate) const FINEST_BOUNDARY_CHORD: f64 = MIN_FEATURE_FACTOR * LINEAR_RESOLU
 /// direction as its step. On a cylinder the step along the axis is the size of the face, and the mesh a strip of
 /// triangles from one rim to the other; on a torus with a thin tube the triangles are longer around the axis than
 /// around the tube. The refinement still measures every triangle in space against the quality, so the stretch decides
-/// the shape of the triangles, never whether they meet it.
+/// the shape of the triangles, never whether they meet it. The construction and the refinement use the same chart.
 ///
 /// # Preconditions
 /// As for [`SurfaceEval::parameter_scales`]; `region` has an extent in both directions.
@@ -352,7 +352,8 @@ pub(crate) fn edge_samples(edge: EdgeRef<'_>, chord: f64, angle: f64, spans: Spa
 /// The samples of edges for a mesh ([`edge_samples`] with [`SpanSamples::Every`]) at the angle of one quality, each
 /// edge sampled once per chord: the regions of the faces alone and the samples the faces of an edge share ask for the
 /// same edge at the same chord, two faces and the edge itself, three samplings of which the measures of
-/// [`with_lane_samples`] made the larger part of the time of the boundaries.
+/// [`with_lane_samples`] made the larger part of the time of the boundaries. The samples are decided ahead for the
+/// chords asked, in parallel over the edges, and read by the faces.
 ///
 /// Invariant: every entry holds [`edge_samples`] of its edge at its chord and `angle` with [`SpanSamples::Every`].
 /// Established by [`EdgeSamples::new`].
@@ -420,6 +421,9 @@ impl EdgeSamples {
 ///   approached, does not count for the angle.
 ///
 /// A piece whose middle is no other parameter than its ends stays as it is.
+///
+/// The refinement leaves a lane as it is, taking it as sampled to the quality; these samples let a side on a lane meet
+/// the same measures the refinement applies to a triangle.
 ///
 /// # Preconditions
 /// `ts` ascends and has at least two samples; `chord` and `angle` are positive.
@@ -1393,6 +1397,9 @@ fn clear_seam_position(preferred: f64, polylines: &[LoopLine], d: usize, p: f64)
 /// winding loop once on a lane and the fewest closed loops, each on its lanes and at no point of its polyline: the
 /// middle of a gap between the coordinates of the points, the widest first on equal counts. None if no line does.
 ///
+/// The seam stays one straight line; the closed loops it crosses become part of the boundary of the cut strip
+/// ([`cut_at_seam`]).
+///
 /// # Cost
 /// O(points) per gap, only for a face no clear line serves.
 fn seam_through_holes(preferred: f64, polylines: &[LoopLine], d: usize, p: f64) -> Option<f64> {
@@ -2035,6 +2042,10 @@ type Places = Vec<Vec<(usize, usize)>>;
 /// The polygons of the face, per chain and chain index the polygon and the position of the point, and the sides that
 /// are copies of each other. `outer` is the index of the loop the face lies inside ([`OrientedFaceRef::outer_loop`]);
 /// without one the face reaches over the domain around its holes.
+///
+/// The domain of the surface is asked only where a polygon reaches an end of it: across the seam of a strip on the side
+/// of a band that no chain closes ([`Chain::surface_end_across`]), and for a face without an outer loop (the whole
+/// domain). Every other face lies inside its loops.
 fn polygons(
     face: FaceRef<'_>,
     chains: &[Chain],
@@ -2452,7 +2463,8 @@ impl Ord for Queued {
 /// An insertion can write the same number twice (a flip reuses the numbers it frees), and the triangle then stands in
 /// the queue twice with its current version, equal in everything. A look is a function of the triangle and the mesh, and
 /// the mesh only ever changes by a new point, so a second look with the same triangle and as many points comes to the
-/// same end: nothing, or it would have added a point. It is left out, and spares the measures.
+/// same end: nothing, or it would have added a point. It is left out at the look, not dropped from the queue, and
+/// spares the measures.
 #[derive(Clone, Copy, PartialEq)]
 struct Look {
     triangle: u32,
@@ -2535,7 +2547,8 @@ impl<S: Meshed> Refinement<'_, S> {
 
     /// Queues triangle `t` again if it is still there as it was at `version`: the point put for it went elsewhere (the
     /// side of a polygon its centre encroached upon, split instead), so that it may still miss the quality or be thin,
-    /// and nothing else queues it, since only changed triangles are queued.
+    /// and nothing else queues it, since only changed triangles are queued. It comes back after the point put, so a
+    /// look at it is never repeated without a new point, and the refinement ends with the points ([`MESH_MAX_POINTS`]).
     fn queue_again(&mut self, t: u32, version: u32) {
         if self.tri.contains(t) && self.tri.version(t) == version {
             let length = longest_side(self.tri, self.points, t);
@@ -2874,11 +2887,9 @@ fn foot_accuracy(quality: MeshQuality) -> f64 {
 /// chord, a foot is not sought at all. Only beyond the chord is the foot sought, and then the distance is that from it.
 ///
 /// The limit: a chord that is long against a tube of the surface may find its foot on another sheet of it, across the
-/// tube, and seem finer than it is: a side of 310 mm along the seam of the inside of a torus, 59 mm from its parameter
-/// line, found the far side of the tube 7.9 mm away (bug report 2026-10-30-012138). The triangle is still refined by
-/// its other sides and the centre of its circle, so that only a triangle all of whose measures find other sheets would
-/// stay coarse. On an analytic surface the foot is the nearest point of the whole surface ([`Surface::foot`]), so that
-/// a sheet nearer than the own one always counts, and Newton's local feet on the way there no longer do.
+/// tube, and seem finer than it is. The triangle is still refined by its other sides and the centre of its circle, so
+/// that only a triangle all of whose measures find other sheets stays coarse. On an analytic surface the foot is the
+/// nearest point of the whole surface ([`Surface::foot`]), so that a sheet nearer than the own one always counts.
 ///
 /// # Parameters
 /// - `face`: the face or surface the mesh approximates.
@@ -2947,7 +2958,8 @@ fn surface_foot<S: Meshed>(face: &S, quality: MeshQuality, p: Vec3, near: Vec2) 
 }
 
 /// A triangle as the quality measures it ([`Refinement::measure`]): per corner (u, v), point and normal, per side
-/// whether it lies on a lane, and the errors of the sides measured so far.
+/// whether it lies on a lane, and the errors of the sides measured so far. One look measures each side once; a coarse
+/// triangle ranks its sides by these measures.
 ///
 /// Invariant: `side_errors[i]`, where present, is [`Measured::side_error`] of side i. Established by
 /// [`Measured::side_error`].

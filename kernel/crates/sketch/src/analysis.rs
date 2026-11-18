@@ -11,8 +11,7 @@
 //!
 //! The Jacobian is decomposed block by block ([`Matrix::blocks`]): entities couple only through shared points and
 //! constraints, so a sketch of many separate profiles, holes or teeth falls apart into many small blocks, and a block
-//! with a few dozen unknowns costs microseconds where the whole matrix cost seconds (a sketch of 500 entities: 884
-//! rows, 2,587 unknowns and 16 s densely; 230 blocks of at most 12 rows and 26 unknowns). Rank, null space and
+//! with a few dozen unknowns costs microseconds where the whole matrix costs seconds. Rank, null space and
 //! dependent rows are those of the whole matrix: it is block diagonal after permuting rows and columns. The
 //! threshold of the rank stays relative to the largest pivot of the whole matrix ([`Matrix::largest_column_norm`]),
 //! so that a block counts the same pivots as zero as the whole decomposition.

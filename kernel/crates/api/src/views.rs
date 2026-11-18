@@ -200,7 +200,8 @@ impl ViewCache {
 
 /// The cosmetic threads of `state` ([`State::threads`]) on its faces ([`pm_features::ThreadEntry::faces`]), with the
 /// feature that made each, in the order of the features, and per hole its axis and its faces
-/// ([`pm_features::ThreadEntry::holes`]). A thread whose faces are all gone is left out.
+/// ([`pm_features::ThreadEntry::holes`]). A thread whose faces are all gone is left out. The faces are found from
+/// their names on every view, not kept with the entry, so a later feature that splits or merges them is followed.
 ///
 /// # Cost
 /// Per thread O(faces of the state × roots of their names) per hole.

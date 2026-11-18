@@ -407,7 +407,8 @@ impl Name {
     /// The feature the object of this name belongs to: the feature at the end of the chain of the owners of numbered
     /// names, the creators of created names and the bases of linked names. For a region, an entity or a point of a
     /// sketch that is the sketch, also for the pieces of a trimmed entity and the entities of a derivation; for the
-    /// side face of an extrusion the extrusion; for the name of a feature the feature itself.
+    /// side face of an extrusion the extrusion; for the name of a feature the feature itself. The sources of a created
+    /// name do not count: they say what the object was made from, not whom it belongs to.
     ///
     /// # Returns
     /// The name of the feature; none for an edge, a vertex or a merge, whose object lies between the objects of

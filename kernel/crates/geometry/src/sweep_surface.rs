@@ -8,8 +8,8 @@
 //! `at` at which the profile lies as given: M(v) = F(v) · Rot_z(θ(v)) · F(at)⁻¹, so S(u, at) = C(u). A positive rate
 //! turns counterclockwise looking against the direction of travel, a right-handed screw.
 //!
-//! Why a type of its own: the sweep of a profile along a curve with a twist is no analytic surface, and a NURBS would
-//! only approximate it. The type computes from its parts as the extrusion does: derivatives in closed form by the
+//! The sweep of a profile along a curve with a twist is no analytic surface; this type is exact and computes from its
+//! parts as the extrusion does: derivatives in closed form by the
 //! angular velocity of the frame, boxes and cones by interval arithmetic from those of the profile and the spine, which
 //! shrink with the region; nothing is sampled. The arc length of a spine without a closed form of it (an ellipse, a
 //! NURBS curve) is kept at the boundaries of its spans in a deterministic cache, so that an evaluation integrates

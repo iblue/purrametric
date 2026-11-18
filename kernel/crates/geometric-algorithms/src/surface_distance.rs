@@ -76,6 +76,10 @@ pub(crate) fn within(surface: &Surface, point: Vec3, uv: Box2, distance: f64) ->
 /// See [`crate::GeometricAlgorithmsSurface::max_distance`]: at [`DISTANCE_SAMPLES`]² start values per span area of
 /// `uv` (the ends of the spans included), those for which `inside` holds, the distance of the point from `other` over
 /// `other_uv`; the largest, or the first beyond `tol`.
+///
+/// A local maximum between the start values is not refined: the result is the largest distance of a pair whose
+/// distance is constant or varies linearly between the start values (planes, coaxial cylinders, extrusions of the same
+/// profile), and a lower bound for surfaces whose distance curves within a span.
 pub(crate) fn max_distance(
     surface: &Surface,
     other: &Surface,
@@ -276,7 +280,8 @@ fn project_extrusion(surface: &Surface, e: &ExtrusionSurface, p: Vec3, uv: Box2)
 /// range the cross sections cannot be searched over) or a foot, the general projection, where `uv` is finite.
 ///
 /// The start is exact for a point of the surface with the profile across the spine; for an oblique profile on a
-/// straight spine, or a point beside the surface, it lies near the foot, which Newton finds.
+/// straight spine, or a point beside the surface, it lies near the foot, which Newton finds. Where spine and profile
+/// are lines and circles the search needs no finite range: the whole surface of an unbounded spine is searched.
 ///
 /// # Preconditions
 /// `uv` is not empty; finite where the general projection is the answer (see [`project`]).
@@ -369,6 +374,11 @@ fn searched_range(curve: &Curve, t0: f64, t1: f64, anchor: f64) -> Option<(f64, 
 /// Newton does not converge (also one that runs into the rim, which the sides cover) contributes only itself. The
 /// smallest distance wins, on equal distances the smallest (u, v).
 ///
+/// The span areas are visited by the distance of their boxes from the point, nearest first, and an area whose box lies
+/// farther than the best candidate so far is left out. Every start value belongs to one area and lies in its box, and
+/// so does every candidate it gives that could win. The grid is evaluated where an area or the neighbours of its local
+/// minima need it, so the starts are those of the whole grid on the areas visited.
+///
 /// # Preconditions
 /// `uv` is finite.
 ///
@@ -383,6 +393,11 @@ pub(crate) fn project_general(s: &Surface, p: Vec3, uv: Box2) -> (Vec2, f64) {
 /// What the general projection onto a surface over a range needs of it besides the point: the start values per
 /// direction, the number of spans per direction, the boxes of the span areas, u outer, v inner, and the points of the
 /// surface at the start values, evaluated on first use and kept for every later projection.
+///
+/// The points are kept per area, each allocated when the area is first touched, so that a single projection pays only
+/// for the areas it visits. The areas are ordered for each point by a walk over a tree of their boxes
+/// ([`BoxTree::nearest_first`]), in the order of a sort by (distance, index); the areas the tree cannot hold (an empty
+/// box, outside the fit of a blend, or an unbounded one) are merged in at the place that sort gives them.
 struct General {
     starts: [Vec<f64>; 2],
     spans: [usize; 2],
@@ -454,8 +469,8 @@ impl General {
         let (nu, nv) = (su.len(), sv.len());
         let at = |i: usize, j: usize| p.dist(self.point(s, i, j));
         let rim = |i: usize, j: usize| i == 0 || j == 0 || i + 1 == nu || j + 1 == nv;
-        // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside, the
-        // rim does not count (see the decision).
+        // True if the value at (i, j) is not larger than those of its neighbours among `steps` within the grid; inside,
+        // the rim does not count, so that a minimum just inside a rim that falls towards it is not hidden by the rim.
         let lowest = |i: usize, j: usize, steps: &[(isize, isize)]| {
             steps
                 .iter()
@@ -597,8 +612,8 @@ fn nearer_area(x: (f64, usize), y: (f64, usize)) -> Ordering {
     .then(x.1.cmp(&y.1))
 }
 
-/// The span areas of a range by the boxes of the surface over them, to visit them nearest to a point first (see the
-/// decisions of [`General`]).
+/// The span areas of a range by the boxes of the surface over them, to visit them nearest to a point first (see
+/// [`General`]).
 ///
 /// Invariant: `tree` holds the finite, non-empty boxes of `boxes`, `tree_areas` the area of each, `loose` the other
 /// areas ascending. Established by [`NearestAreas::new`].

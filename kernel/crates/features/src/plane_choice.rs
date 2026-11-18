@@ -99,11 +99,10 @@ pub(crate) const PLANE_EXTENT: f64 = LINEAR_RESOLUTION / ANGULAR_RESOLUTION;
 /// A plane as the rule for the frame of a sketch needs it: its unit normal as the chosen object has it, its origin
 /// (the projection of the origin of the world onto it) and whether the normal counts as parallel to Z.
 ///
-/// Why "parallel to Z" is part of the plane and not decided from the normal again: for a face it is decided over the
-/// extent of the face ([`PlaneChoice::On`]), for a construction plane it was decided when the plane was made from its
-/// source; the normal alone does not say it. Why the origin and not any point of the plane: the origin of a
-/// construction plane is taken over as it is, so that a sketch on a plane at distance 0 gets the origin of the same
-/// sketch on the source without projecting it a second time.
+/// Whether the normal counts as parallel to Z is part of the plane, not decided from the normal again: for a face it
+/// is decided over the extent of the face ([`PlaneChoice::On`]), for a construction plane when the plane was made from
+/// its source. The origin of a construction plane is taken over as it is, so that a sketch on a plane at distance 0
+/// gets the origin of the same sketch on the source without projecting it a second time.
 ///
 /// Invariants: `normal` has length 1; `origin` lies in the plane where the normal through the origin of the world
 /// meets it, (q · n) · n for any point q of the plane, within the linear resolution. Established by
@@ -203,7 +202,7 @@ impl ChosenPlane {
     }
 
     /// The same plane moved by `distance` along its normal; the origin moves along the normal and stays the
-    /// projection of the origin of the world, parallel to Z as before, because the normal stays.
+    /// projection of the origin of the world, and whether it is parallel to Z stays, because the normal stays.
     ///
     /// # Cost
     /// O(1).
@@ -221,11 +220,11 @@ impl ChosenPlane {
     ///    in the plane, with n the normal after `flip`.
     /// 3. **Frame:** right-handed with y = n × x.
     ///
-    /// Why, as CADFS does it too: the frame depends only on the plane, not on where a face lies in it or
-    /// how its surface is parametrized. If a face moves within its plane because a dimension changes, the sketch stays,
-    /// and a hole dimensioned to the origin stays where it was.
+    /// The frame depends only on the plane, not on where a face lies in it or how its surface is parametrized: if a
+    /// face moves within its plane because a dimension changes, the sketch stays, and a hole dimensioned to the origin
+    /// stays where it was.
     ///
-    /// The price: the x axis switches at the threshold between parallel and tilted; only a face whose tilt crosses the
+    /// The x axis switches at the threshold between parallel and tilted; only a face whose tilt crosses the
     /// threshold turns its sketch. On a tilted plane `flip` reverses the x axis with the normal (Z × (−n)), on one
     /// parallel to Z it keeps it.
     ///
@@ -274,7 +273,8 @@ impl PointChoice {
     }
 }
 
-/// The plane something stands on: a sketch lies on it, a construction plane is offset from it.
+/// The plane something stands on: a sketch lies on it, a construction plane is offset from it. One type serves both,
+/// so that the choice of a plane is resolved in one place.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaneChoice {
     /// One of the base planes through the origin of the world.

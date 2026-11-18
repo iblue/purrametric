@@ -259,7 +259,8 @@ fn region_class(
 /// surfaces part by the tolerance, at the angle Δκ · d = √(2 · Δκ · tol); at a smaller angle the seam can lie in that
 /// zone, and the piece heads for the tangent point without reaching the face behind it. That is what a crescent between
 /// a cylinder and a tangent circle does to a body ending just before the tangent point. The largest curvature of each
-/// surface in any direction bounds Δκ.
+/// surface in any direction bounds Δκ. Asked only of a region whose seams contradict each other, so that a
+/// contradiction of firm seams stays the bug it is (a wrong imprint).
 fn is_touch(world: &World, lane: LaneRef<'_>, other: EdgeId) -> bool {
     let edge = lane.edge();
     let t = (edge.t0() + edge.t1()) / 2.0;

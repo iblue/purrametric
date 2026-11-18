@@ -457,8 +457,9 @@ fn given(
 /// Where the intersection of the surfaces `a` and `b` is sought that `curve` over `range` approximates, running
 /// through the points `through`: in space the box of the curve and the points, grown by
 /// [`MAX_CURVE_APPROXIMATION`]; on each surface the box of its points within that distance of the curve
-/// ([`GeometricAlgorithmsCurve::uv_box_on`]), as a region of that surface ([`SurfaceEval::region_about`]). Empty where
-/// the curve cannot be followed on a surface.
+/// ([`GeometricAlgorithmsCurve::uv_box_on`]), as a region of that surface ([`SurfaceEval::region_about`]), also in a
+/// periodic direction: a branch is followed up to a rim of these ranges. Empty where the curve cannot be followed on a
+/// surface.
 ///
 /// # Cost
 /// The table of the curve on both surfaces.
@@ -532,7 +533,7 @@ fn intersected(
     let x = a
         .intersect_through(b, &region, &hints, reach + LINEAR_RESOLUTION)
         .ok()?;
-    // Two surfaces without faces yet: every undecided region fails the rebuilt curve, as before the regions existed.
+    // Two surfaces without faces yet: every undecided region fails the rebuilt curve.
     settle_uncertain(&x, [None, None], reach + LINEAR_RESOLUTION, |_| true).ok()?;
     let hint = |p: usize| x.points[p].hint;
     // Per branch between the vertices: whether it runs from the end to the start, and the distance of its middle
@@ -1487,7 +1488,7 @@ mod tests {
         // The bent edge from the pole of the wedge, rebuilt from the intersection of its faces (a patch and a plane,
         // traced): its curve is the data of the branch, bounded at both ends, the edge over their range. The distance
         // of the curve of the file from it is measured over the data alone, and the solid is that of the straight
-        // edge, as before the intersection gave data.
+        // edge.
         let mut spec = wedge();
         let end = spec.vertices[1];
         let knots = KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots");

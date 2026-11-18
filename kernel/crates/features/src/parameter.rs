@@ -3,9 +3,6 @@
 //! circle along which its value is measured, in the state before the feature. An application draws a mark there and
 //! lets the user drag it to change the value. The feature decides where, because only it knows from which objects it
 //! builds; the application only evaluates the line or the circle at the value it shows.
-//!
-//! Why the kernel: where a length or an angle lies is geometry of the model (the middle of a profile, the normal of a
-//! sketch, the foot on an axis, the normals of the faces at an edge), and the application computes no geometry.
 
 use pm_geometry::Frame;
 use pm_numerics::{Vec3, cos, sin};

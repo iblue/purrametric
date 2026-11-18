@@ -4,9 +4,9 @@
 //! stand under Edge(A, B); a merged object also stands under the roots of its parts. Bodies are not in the index:
 //! they are few and are walked.
 //!
-//! Why over faces, edges and vertices alike: a reference of every kind is resolved the same way, one lookup per root.
-//! Finding edges only through their faces would be a fifth of the size, but two-staged and incomplete: after deleting
-//! a face the boundary edge still carries Edge(A, B), but there is no face A to find it through.
+//! Faces, edges and vertices are indexed alike, so a reference of every kind is resolved the same way, one lookup per
+//! root. An edge is found also where a face it is named after is gone: after deleting a face A the boundary edge still
+//! carries Edge(A, B) and stands under it.
 
 use pm_arena::PersistentMap;
 use pm_naming::{EntityKind, Name};

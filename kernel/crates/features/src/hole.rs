@@ -1,6 +1,10 @@
 //! The hole feature: holes at points of sketches, per point (an instance) a tool turned about the axis from a
 //! half-section (bore, counterbore or countersink, drill point), all tools subtracted from the bodies of the scope in
 //! one boolean per body.
+//!
+//! The half-section is no sketch: its faces get roles instead (`Bore`, `Counterbore`, `Shoulder`, `Countersink`,
+//! `Entry`, `Tip`, `Start`, `End`), each with the points of its instance as sources, so that instances differ by their
+//! points. The axis is the normal of the sketch of the point, which exists also where the point lies on no face.
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
@@ -86,6 +90,8 @@ pub enum HoleEnd {
 ///
 /// Measures are finished numbers in mm and rad: expressions are evaluated by the application before it regenerates
 /// the feature.
+///
+/// A hole always removes material: it has no [`crate::ToolOperation`], and the scope stands in the feature.
 ///
 /// Invariant: at least one location. Established by [`HoleFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
@@ -611,15 +617,10 @@ impl HoleFeature {
 /// `instance` along its axis) over `range`, which begins in front of the box of every body of the scope:
 ///
 /// - **At the point**, if it lies in the material of a body of the scope or on its boundary where the axis enters it
-///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge). Measured on
-///   library part 00025797: a countersink at points on a face with material behind it starts at the points.
+///   or runs along it (the point on the face a sketch lies on, the middle of a half hole on an edge).
 /// - **At the first entry ahead**, if the point lies in front of the material; an undecided crossing before it fails.
-/// - **At the first entry coming from behind**, if the axis meets nothing ahead but material behind the point: library
-///   part 00717673, whose points lie on a plane 25.4 mm in front of the tabs they drill, on the side the holes point
-///   away from.
+/// - **At the first entry coming from behind**, if the axis meets nothing ahead but material behind the point.
 /// - **At the point**, if the axis meets nothing at all: what the hole reaches with its radius is cut all the same.
-///   Measured on library parts 00918801 (26 of 28 holes cut, two points beside the body cut nothing, the feature
-///   builds) and 00456652 (an axis beside a hexagon, the hole cut into it).
 ///
 /// The back: where the tool runs on behind the start to clear a slanted or curved face there, up to the middle of the
 /// gap to the nearest crossing behind the start, or to the start of `range` if there is none; at the start itself

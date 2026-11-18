@@ -372,7 +372,9 @@ impl Part {
 
     /// Per feature, in the order of the features, the index of the feature that consumes it ([`Feature::consumes`]):
     /// the first feature after it that consumes its name. None for a sketch or construction plane no later feature
-    /// consumes, and for every other kind, which nothing consumes.
+    /// consumes, and for every other kind, which nothing consumes. A sketch that several features use belongs to the
+    /// first of them. Suppressed features and those behind the rollback marker consume as the others do: what a
+    /// feature consumes follows from its parameters, not from its result.
     ///
     /// # Returns
     /// One entry per feature; an index is always above the index of its entry.
@@ -510,7 +512,8 @@ impl Part {
 
     /// True if an arena of the current state has used more than [`ID_REBUILD_THRESHOLD`] IDs: then the part should
     /// be rebuilt into a new family ([`Part::rebuild`]). Every regeneration uses IDs, also a discarded preview, and a
-    /// family never assigns an ID twice.
+    /// family never assigns an ID twice. The part only says that a rebuild is due; the session decides when it runs
+    /// and swaps the rebuilt clone in if [`Part::revision`] has not changed since it started.
     pub fn needs_rebuild(&self) -> bool {
         let world = self.current().world();
         [

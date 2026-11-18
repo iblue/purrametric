@@ -19,9 +19,9 @@
 //! loop bounded by a constant. The compiler infers that a call has no effect but its result (`memory(none)`,
 //! `nounwind`, `willreturn` in LLVM) wherever it sees the body, which `#[inline]` puts into every crate that calls
 //! them; even the rare reduction of a large angle is `#[inline]` (and `#[cold]`, so that it stays out of line), because
-//! a function seen only as a declaration is an effect and makes its callers one. Two calls with the same argument in one
-//! function are then one; the derivatives of a cylinder, which evaluated the sine of one angle three times, evaluate it
-//! once. Which calls meet in one function is the compiler's decision of inlining, not a guarantee of the source.
+//! a function seen only as a declaration is an effect and makes its callers one. Two calls with the same argument in
+//! one function are then one; the derivatives of a cylinder evaluate the sine of one angle once. Which calls meet in
+//! one function is the compiler's decision of inlining, not a guarantee of the source.
 //!
 //! The methods of `f64` for these functions, and for every other transcendental function of `f64` (e.g. `sinh`,
 //! `exp_m1`), are forbidden in the kernel by a lint; use these instead, and add a function that is missing here.

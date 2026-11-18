@@ -147,8 +147,8 @@ pub(crate) fn intersect_over(
 /// A region falls away where its rectangle on the surface of one of the faces lies beside that face
 /// ([`crate::FaceAlgorithmsFaceRef::lies_beside`], grown by the reach of `tol`) and no branch the caller uses (`used`,
 /// by its index in `x`) ends at it: what the region leaves undecided lies outside the face, and the branches that end at
-/// it end outside the face, where the caller cuts them as any other branch. Otherwise the intersection fails as before
-/// the regions existed. Without a face (two surfaces that bound no face, e.g. two pieces of blends) every region fails.
+/// it end outside the face, where the caller cuts them as any other branch. Otherwise the intersection fails. Without
+/// a face (two surfaces that bound no face, e.g. two pieces of blends) every region fails.
 /// The one place of this rule: the intersection of two faces ([`crate::FaceAlgorithmsFaceRef::intersect`]) and every
 /// operation that intersects the surfaces of faces directly apply it.
 ///
@@ -175,6 +175,9 @@ pub fn settle_uncertain(
 
 /// True if the piece `branch` ends at a point of the hints among `points`, the points of the intersection its ends
 /// index: an event of the caller, where an edge of one face meets the other face.
+///
+/// A piece along the boundary of a face ([`piece_class`] empty) that ends at a point of the hints is no piece of the
+/// faces: it lies in the zone of the touch the edges found there, and along the boundary of a face the edges answer.
 fn ends_at_hint(branch: &IntersectionBranch, points: &[IntersectionPoint]) -> bool {
     match branch.ends {
         BranchEnds::Open(s, e) => points[s].hint.is_some() || points[e].hint.is_some(),
@@ -187,6 +190,11 @@ fn ends_at_hint(branch: &IntersectionBranch, points: &[IntersectionPoint]) -> bo
 /// the hints, and the points `Touching` that lie in both faces, in their order; the ends of the pieces renumbered. A
 /// point lies in a face where it lies within the tolerance of the surface at its parameters there, which the
 /// intersection projected into the range of the face, and those parameters lie inside the face or on its boundary.
+///
+/// The points are kept by the faces as the pieces are. A point `Junction` or `Boundary` that ends no piece lies outside
+/// a face or on its boundary, where the questions of the edges find what the faces have there; only a point `Touching`
+/// ends no branch and is classified, its distance first, because the parameters of a point beyond the range of a face
+/// are those of the nearest point of the range.
 ///
 /// # Cost
 /// Per point `Touching` that is no point of the hints, an evaluation and a classification in each face; one allocation
@@ -277,7 +285,9 @@ fn piece_class(
 /// on the smaller face, then on the other.
 ///
 /// The samples cover the box of the ring on the face they are taken on, not the range of the face: the common region
-/// lies inside its boundary, the ring, so no sample outside that box can be a common point.
+/// lies inside its boundary, the ring, so no sample outside that box can be a common point. A common region thinner
+/// than the spacing of the samples has no sample in it; the points next to the ring find it at any width, after the
+/// samples.
 pub(crate) fn coincidence(
     a: FaceRef<'_>,
     b: FaceRef<'_>,

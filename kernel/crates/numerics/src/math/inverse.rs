@@ -279,7 +279,8 @@ fn asin_near_zero(x: f64) -> f64 {
 }
 
 /// arcsin a for a in (1/2, 1] as π/2 − 2 (y + w): v = (1 − a)/2 exact (Sterbenz, and a halving), y = √v rounded and w
-/// = y v G(v), its root's arcsine less the root.
+/// = y v G(v), its root's arcsine less the root. The root is rounded once, its error at most half a unit of y, a
+/// quarter of a unit of the result π/2 − 2y ≥ π/6.
 #[inline(always)]
 fn asin_by_root(a: f64) -> (f64, f64) {
     let v = (1.0 - a) * 0.5;
