@@ -7053,9 +7053,11 @@ impl<'s> Search<'s> {
     /// Candidates nearer than the tolerance merge, and those in the zone of a crossing or of an isolated touch merge
     /// into it. Where two branches cross, the half branches without a traced branch are traced from a seed beside the
     /// crossing, and every branch that ends there or passes it ends in the point `Junction`, with a zone of touch at
-    /// that end; new branches can bring new candidates, so the candidates form a queue. The touches along the rims of
-    /// the region are looked for once, where a candidate needs one to explain it, unless `rims_searched` says that a
-    /// candidate at the bottom of the subdivision had them looked for already ([`Search::bottom_touch`]).
+    /// that end; new branches can bring new candidates, so the candidates form a queue. An end in the zone of a
+    /// crossing resolved before that does not come to lie at its point ends short of it ([`end_short_of_junction`]).
+    /// The touches along the rims of the region are looked for once, where a candidate needs one to explain it, unless
+    /// `rims_searched` says that a candidate at the bottom of the subdivision had them looked for already
+    /// ([`Search::bottom_touch`]).
     ///
     /// Decision: a candidate on a fold of a surface ([`Search::fold_near`]: a fold of a blend surface passes within
     /// [`FOLD_ZONE_FACTOR`] times the minimum size of its point) is resolved before every other one, as a point
@@ -7119,7 +7121,9 @@ impl<'s> Search<'s> {
                     uv_b: x.uv_b,
                 };
                 for &(b, end) in &c.ends {
-                    end_at_junction(&mut branches[b], end, junction, p);
+                    if !end_at_junction(&mut branches[b], end, junction, p, self.tol) {
+                        end_short_of_junction(&mut branches[b], end, junction);
+                    }
                 }
                 continue;
             }
@@ -7638,6 +7642,16 @@ impl<'s> Search<'s> {
     /// branches still missing, which may turn around the crossing too. Rejected: splitting the branch at its point
     /// nearest to the crossing, which lies up to w₁ away, beyond what a vertex may absorb.
     ///
+    /// Decision: an end at the crossing that does not come to lie at its point ([`end_at_junction`]), within `radius`
+    /// of the crossing and not traced towards it with its end fixed there yet, is the end of a branch that runs into
+    /// the crossing farther than the tolerance, like one found by its foot: the branch is traced anew with that end
+    /// fixed at the crossing ([`Search::replace_meeting`]). Such an end is one whose walk stopped before its guide
+    /// did, or whose guide stopped further from the crossing than its own zone is long. An end that no tracing brings
+    /// to the crossing (the piece traced anew, an end traced with it fixed there before, an end beyond the radius)
+    /// ends short of it ([`end_short_of_junction`]). Rejected: tracing every such end anew, which dropped a branch
+    /// 177 long whose part within the radius was one with the crossing (two pipe bends of one tube radius whose centre
+    /// circles cross, where a branch also began where its pieces end, 13 from the crossing its guide stopped at).
+    ///
     /// Decision: a half branch whose seed lies beyond the ranges of the region starts nothing, as a start point there
     /// starts nothing (see [`Search::within_ranges`]); and one that stays within `radius` of the crossing is one with
     /// it, as a candidate there is. At the meeting of the contact curves of two blends whose pieces end at their cross
@@ -7815,7 +7829,26 @@ impl<'s> Search<'s> {
         }
         out.isolated = ending.is_empty() && beyond == halves.len();
         for (b, end) in ending {
-            end_at_junction(&mut branches[b], end, junction, p);
+            if end_at_junction(&mut branches[b], end, junction, p, self.tol) {
+                continue;
+            }
+            // The end stopped short of the crossing. Within its radius, and not traced towards it with the end fixed
+            // there yet, its branch runs into the crossing farther than the tolerance, as one found by its foot does:
+            // it is traced anew with that end fixed there.
+            let zones = branches[b].traced.as_ref().map(|curve| curve.touch_zones());
+            let runs_into = zones.is_some_and(|zones| zones[end].is_none_or(|zone| zone.end != Some(p)))
+                && within_bound(end_point(&branches[b], end).position.dist(p.position), radius);
+            let pieces = match zones {
+                Some(zones) if runs_into => {
+                    self.replace_meeting(branches, b, Meets::RunsInto(end), zones, &at, &mut out)?
+                }
+                _ => vec![(b, end)],
+            };
+            for (x, e) in pieces {
+                if !end_at_junction(&mut branches[x], e, junction, p, self.tol) {
+                    end_short_of_junction(&mut branches[x], e, junction);
+                }
+            }
         }
         Ok(out)
     }
@@ -8355,22 +8388,43 @@ fn merge(queue: &mut Vec<Candidate>, c: Candidate, tol: f64) {
 }
 
 /// Ends the end `end` (0 its start, 1 its end) of the branch `r` in the point `Junction` with the index `junction` at
-/// `p`, the point of a crossing: a traced end exactly there, the end of its zone of touch fixed at `p`, so that the
-/// curves of all branches meet in the parameter planes too. A traced end without a zone ends there already.
+/// `p`, the point of a crossing, and tells whether it ends there. A traced end with a zone of touch ends exactly
+/// there: the end of its zone is fixed at `p` and its data are built anew up to it, so that the curves of all branches
+/// meet in the parameter planes too. An end without a zone, and an end of a branch that is not traced, ends there
+/// where it lies at `p` within `tol` already. Otherwise false, and `r` stays as it was.
+///
+/// Decision: the function tells whether the end lies at `p`, and records only an end that does. Three ends do not come
+/// to lie there. An end without a zone away from `p`: its walk ended before its guide did, at the node before a piece
+/// that is not regular, while the guide ran on through the crossing ([`Search::branch_with`]); in the cut of two
+/// rounds whose contact curves cross on the rim of both ranges (r = 18 of two crossed edges, over the bands without a
+/// margin) such an end lay 3.7·10⁻³ from the crossing. An end whose guide does not run into the point fixed for it,
+/// further from `p` than its zone is long: a torus and a cylinder that miss each other by a third of the tolerance at
+/// their crossing, with the range of the cylinder ending there, left an end 5.4·10⁻³ from the crossing with a zone of
+/// 4.5·10⁻³. And an end whose data up to the crossing are not regular. Before, all three were recorded at the junction
+/// as they were, on the assumption that an end without a zone lies there already and that fixing the zone brings the
+/// end there; what the caller does with such an end instead, see [`Search::crossing`].
 ///
 /// # Preconditions
 /// `end` is an end at which `r` runs into the crossing, where its guide stops: an end with a zone of touch lies in that
 /// zone ([`TracedBranch::in_touch_zone`]). Not a place within the guide where a branch that passes the crossing within
 /// the tolerance was split ([`split_at`]): the pieces of a split share the traced branch, whose zones lie at the ends
 /// of its guide (see [`Search::crossing`]).
-fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
-    r.ends[end] = Some(junction);
-    let Some(curve) = &r.traced else {
-        return;
+///
+/// # Cost
+/// One evaluation of the curve; where the zone is fixed here, the data of the branch built anew.
+#[must_use]
+fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint, tol: f64) -> bool {
+    let there = |r: &Raw| {
+        let t = if end == 0 { r.t0 } else { r.t1 };
+        r.curve.eval(t).coincides(p.position, tol)
     };
-    let mut zones = curve.touch_zones();
-    let Some(zone) = zones[end] else {
-        return;
+    let zone = r.traced.as_ref().and_then(|curve| curve.touch_zones()[end]);
+    let (Some(curve), Some(zone)) = (&r.traced, zone) else {
+        let ends = there(r);
+        if ends {
+            r.ends[end] = Some(junction);
+        }
+        return ends;
     };
     let t = if end == 0 { r.t0 } else { r.t1 };
     assert!(
@@ -8379,9 +8433,14 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
          within the guide: end {end} at t = {t}"
     );
     if zone.end == Some(p) {
-        // Traced towards the crossing with its end fixed there.
-        return;
+        // Traced towards the crossing with its end fixed there, unless its guide did not run into that point.
+        let ends = there(r);
+        if ends {
+            r.ends[end] = Some(junction);
+        }
+        return ends;
     }
+    let mut zones = curve.touch_zones();
     zones[end] = Some(TouchZone { end: Some(p), ..zone });
     let zoned = Arc::new(curve.with_touch_zones(zones));
     // The guide ends at the crossing fixed for the zone: the domain on the side of `end` ends there, and on the other
@@ -8400,14 +8459,38 @@ fn end_at_junction(r: &mut Raw, end: usize, junction: usize, p: GuidePoint) {
     } else {
         (r.t0, reach.hi())
     };
-    let (ends, uncertain) = (r.ends, r.uncertain);
-    let Ok(zoned) = raw(&zoned, t0, t1, false, r.limits) else {
-        // The data of the piece up to the crossing are not regular: it keeps its end within the zone.
-        return;
+    let Ok(mut zoned) = raw(&zoned, t0, t1, false, r.limits) else {
+        return false;
     };
+    if !there(&zoned) {
+        return false;
+    }
+    zoned.ends = r.ends;
+    zoned.ends[end] = Some(junction);
+    zoned.uncertain = r.uncertain;
     *r = zoned;
-    r.ends = ends;
-    r.uncertain = uncertain;
+    true
+}
+
+/// Records the end `end` (0 its start, 1 its end) of the branch `r` at the point `Junction` with the index `junction`
+/// as it stopped, short of that point: an end in the zone of a crossing that no tracing brings to its point
+/// ([`end_at_junction`] is false, also for the branch traced anew with the end fixed there).
+///
+/// Deviation: the curve of such a branch does not end at the point it names as its end. It ends within the radius of
+/// the crossing, where the surfaces lie within the tolerance of each other along its half directions. In the cut of
+/// two pieces of the rounds of a block with a revolved cut, two crossings of a radius of 0.22 have ends 0.13 from
+/// their point; traced anew with the end fixed there, one comes to lie at it, and the guide of the other reaches the
+/// crossing while its pieces end 0.10 before it, 0.08 beside the straight way to it. What would close such an end is
+/// that straight way: to the second order the surfaces stay within their gap at the crossing along it. The zone of a
+/// guide ends in the point along the tangent of its last node instead, which that way does not have. Until then the
+/// caller of the intersection finds such an end by its distance from its point. Rejected for now: an undecided
+/// region about the end and the point, which is the truth of it, but fails the cut of two pieces of blends, which
+/// takes no undecided region, also where the pieces do not keep the branch (that part builds, and built before).
+///
+/// # Cost
+/// O(1).
+fn end_short_of_junction(r: &mut Raw, end: usize, junction: usize) {
+    r.ends[end] = Some(junction);
 }
 
 /// Splits the branch `b` at t, where it passes the crossing `Junction` with the index `junction` within the
@@ -9269,6 +9352,51 @@ mod tests {
             assert_eq!(ends, 4, "{g}: four half branches end at the crossing: {:?}", x.branches);
             for b in &x.branches {
                 assert!(b.deviation <= TOL, "{g}: {}", b.deviation);
+            }
+        }
+    }
+
+    #[test]
+    fn the_half_branches_of_a_crossing_on_the_rim_of_a_range_end_at_it() {
+        // The figure eight with the range of the cylinder ending at the height of its crossing, from above and from
+        // below: two of the four half branches lie in the region, each from the rim of the ranges into the crossing.
+        // The same for the surfaces that touch there exactly (the special case) and for those that miss each other
+        // within the tolerance, where the arms of the hyperbola stop short of the crossing: every branch ends at the
+        // junction, and its curve ends at the point of the junction. Before, with a gap of a fifth to a third of the
+        // tolerance, a branch was recorded at the junction with its end 1.2·10⁻³ to 5.4·10⁻³ away.
+        for g in [-TOL / 3.0, -TOL / 5.0, 0.0, TOL / 5.0, TOL / 4.0, TOL / 3.0] {
+            for above in [true, false] {
+                let (cylinder, torus, mut region) = figure_eight_with_gap(g);
+                if above {
+                    region.uv_a.min.y = 0.0;
+                } else {
+                    region.uv_a.max.y = 0.0;
+                }
+                let x = cylinder
+                    .intersect(&torus, &region, &Hints::default(), TOL)
+                    .expect("the crossing is resolved");
+                on_both(&cylinder, &torus, &x);
+                assert!(x.uncertain.is_empty(), "{g}, {above}: {:?}", x.uncertain);
+                let junctions: Vec<usize> = (0..x.points.len())
+                    .filter(|&i| x.points[i].kind == PointKind::Junction)
+                    .collect();
+                assert_eq!(junctions.len(), 1, "{g}, {above}: {:?}", x.points);
+                let j = junctions[0];
+                assert!(
+                    x.points[j].position.dist(Vec3::new(4.0, 0.0, 0.0)) <= sqrt(TOL / 5.0),
+                    "{g}, {above}"
+                );
+                assert_eq!(x.branches.len(), 2, "{g}, {above}: {:?}", x.branches);
+                for b in &x.branches {
+                    let BranchEnds::Open(start, end) = b.ends else {
+                        panic!("{g}, {above}: a half branch is open");
+                    };
+                    assert!(start == j || end == j, "{g}, {above}: it ends at the junction");
+                    for (t, k) in [(b.t0, start), (b.t1, end)] {
+                        let off = b.curve.eval(t).dist(x.points[k].position);
+                        assert!(off <= TOL, "{g}, {above}: an end lies {off} from its point");
+                    }
+                }
             }
         }
     }
@@ -13228,10 +13356,66 @@ mod tests {
         let traced = lobe.traced.clone().expect("traced");
         assert!(traced.in_touch_zone(Direction::Ahead, t1));
         assert!(!traced.in_touch_zone(Direction::Ahead, (lobe.t0 + t1) / 2.0));
-        let ((), steps) = marching_steps(|| end_at_junction(&mut lobe, 1, LOBE_JUNCTION, crossing));
+        let (ended, steps) = marching_steps(|| end_at_junction(&mut lobe, 1, LOBE_JUNCTION, crossing, TOL));
+        assert!(ended);
         assert_eq!(lobe.ends, [None, Some(LOBE_JUNCTION)]);
         assert_eq!(lobe.t1, t1);
         assert_eq!(steps, 0);
+    }
+
+    #[test]
+    fn an_end_without_a_zone_ends_at_a_junction_only_where_it_lies_there() {
+        // The lobe without zones, as data over the middle half of its range: its end ahead has no zone and lies far
+        // from the crossing. It does not end at a junction there and stays as it is; at a junction at its own end it
+        // ends as it is. Nothing is traced for either.
+        let (lobe, crossing) = lobe_into_its_crossing();
+        let plain = Arc::new(lobe.traced.as_ref().expect("traced").with_touch_zones([None, None]));
+        let (t0, t1) = (lobe.t0 / 2.0, lobe.t1 / 2.0);
+        let middle = raw(&plain, t0, t1, false, [None, None]).expect("the middle of the lobe is regular");
+        let mut away = middle.clone();
+        let (ended, steps) = marching_steps(|| end_at_junction(&mut away, 1, LOBE_JUNCTION, crossing, TOL));
+        assert!(!ended);
+        assert_eq!(away.ends, [None, None]);
+        assert_eq!((away.t0, away.t1), (t0, t1));
+        assert_eq!(steps, 0);
+        let own = end_point(&middle, 1);
+        let mut there = middle;
+        let (ended, steps) = marching_steps(|| end_at_junction(&mut there, 1, LOBE_JUNCTION, own, TOL));
+        assert!(ended);
+        assert_eq!(there.ends, [None, Some(LOBE_JUNCTION)]);
+        assert_eq!((there.t0, there.t1), (t0, t1));
+        assert_eq!(steps, 0);
+    }
+
+    #[test]
+    fn an_end_whose_guide_does_not_run_into_the_point_fixed_for_it_does_not_end_there() {
+        // The lobe with a zone ahead whose end is not fixed: its guide stops at the crossing. A junction four zones
+        // above the crossing is no point the guide comes near: fixing the zone there moves nothing, the end stays at
+        // the crossing, and the branch does not end at that junction. At the crossing itself it does.
+        let (lobe, crossing) = lobe_into_its_crossing();
+        let zone = Some(TouchZone {
+            length: LOBE_ZONE,
+            end: None,
+        });
+        let open = Arc::new(lobe.traced.as_ref().expect("traced").with_touch_zones([None, zone]));
+        let range = open
+            .domain(lobe.t0 / 2.0, f64::INFINITY)
+            .range
+            .expect("the lobe has a domain");
+        let half = raw(&open, range.lo(), range.hi(), false, [None, None]).expect("the data are regular");
+        assert!(open.in_touch_zone(Direction::Ahead, half.t1));
+        let beside = GuidePoint {
+            position: crossing.position + Vec3::Z * (4.0 * LOBE_ZONE),
+            ..crossing
+        };
+        let mut missed = half.clone();
+        assert!(!end_at_junction(&mut missed, 1, LOBE_JUNCTION, beside, TOL));
+        assert_eq!(missed.ends, [None, None]);
+        assert_eq!((missed.t0, missed.t1), (half.t0, half.t1));
+        let mut met = half;
+        assert!(end_at_junction(&mut met, 1, LOBE_JUNCTION, crossing, TOL));
+        assert_eq!(met.ends, [None, Some(LOBE_JUNCTION)]);
+        assert!(met.curve.eval(met.t1).coincides(crossing.position, TOL));
     }
 
     #[test]
@@ -13250,6 +13434,6 @@ mod tests {
         };
         let mut branches = vec![lobe];
         split_at(&mut branches, 0, t, LOBE_JUNCTION, &mut Vec::new());
-        end_at_junction(&mut branches[0], 1, LOBE_JUNCTION, split);
+        let _ = end_at_junction(&mut branches[0], 1, LOBE_JUNCTION, split, TOL);
     }
 }

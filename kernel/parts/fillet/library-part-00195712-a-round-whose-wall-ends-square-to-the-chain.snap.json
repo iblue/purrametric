@@ -120,7 +120,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 27,
-        "CurveEvaluations": 5239,
+        "CurveEvaluations": 5243,
         "CurveSurfaceIntersections": 21,
         "IsolationParts": 804,
         "LeafCopies": 30,
@@ -147,7 +147,7 @@
       "counters": {
         "CandidatePairs": 77,
         "Classifications": 177,
-        "CurveEvaluations": 3416,
+        "CurveEvaluations": 3417,
         "CurveSurfaceIntersections": 40,
         "FaceIntersections": 16,
         "IsolationParts": 1544,
@@ -201,7 +201,7 @@
       "counters": {
         "CandidatePairs": 111,
         "Classifications": 463,
-        "CurveEvaluations": 8724,
+        "CurveEvaluations": 8725,
         "CurveSurfaceIntersections": 49,
         "FaceIntersections": 18,
         "IsolationParts": 2004,
