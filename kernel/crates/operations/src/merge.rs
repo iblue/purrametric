@@ -18,8 +18,8 @@ use pm_geometric_algorithms::DistanceCheck;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveContinuation, CurveEval, PCurve, PCurveEval, Surface, SurfaceEval};
 use pm_numerics::{
-    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, classify, compare_exact, compare_parameters, larger_tolerance,
-    part_bounds, same_parameter,
+    Box2, Comparison, DisjointSets, LINEAR_RESOLUTION, classify, compare_exact, compare_parameters,
+    compare_with_tolerance, larger_tolerance, part_bounds, same_parameter,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeId, EdgeRef, FaceId, VertexId, VertexRef, World};
@@ -423,8 +423,12 @@ fn ring(world: &mut World, edge: EdgeId) {
 /// `keep`, and whether both describe the same curve object, so that the curves of their lanes may be shared. Empty
 /// if `other` does not continue `keep`.
 ///
-/// - **Pieces of one curve:** both have the same curve (equal values) and their ranges meet at the vertex, as the
-///   pieces of a split edge: t is the far end of `other`, exactly. Any kind of curve.
+/// - **Pieces of one curve:** both have the same curve (equal values) and their ranges meet at the vertex: t is the far
+///   end of `other`, exactly. Any kind of curve. The ranges meet where the parameters of both ends at the vertex are
+///   one place of the curve: each end lies within the tolerance of the vertex of its point, so the two lie within the
+///   change of the parameter that covers twice that tolerance. The pieces of a split edge share the parameter exactly;
+///   two edges that came to lie on one curve from two intersections (two cuts of one ellipse that end at one point
+///   of both) share it within what each intersection resolves. Ranges a period apart stay apart.
 /// - **The same curve twice:** two lines or two circles, `other` lying on the curve of `keep` within the sum of their
 ///   tolerances (the largest distance of its points from the whole curve), and its far vertex on the curve beyond
 ///   the vertex within that sum: e.g. two edges on one line from two operands of a boolean. The projection onto the
@@ -447,23 +451,22 @@ fn continuation(
     if let Some(joined) = traces_of_one_branch(k, o, at_end, starts_here) {
         return Some((if at_end { o.t1() } else { o.t0() }, false, Some(joined)));
     }
-    if k.curve() == o.curve() {
-        let shared = |a: f64, b: f64| {
-            compare_exact(
-                a,
-                b,
-                "ends of the pieces of one split curve, which share the parameter of the split exactly",
-            ) == Ordering::Equal
+    let curve = k.curve();
+    let at = if at_end { k.t1() } else { k.t0() };
+    if curve == o.curve() {
+        // Two parameters of the vertex on one curve, each within the tolerance of the vertex of its point.
+        let reach = curve.parameter_reach(at, world.vertex(vertex).tolerance() + world.vertex(vertex).tolerance());
+        let shared = |a: f64| match compare_with_tolerance(a, at, reach) {
+            Comparison::Within => true,
+            Comparison::Less | Comparison::Greater => false,
         };
-        if at_end && starts_here && shared(o.t0(), k.t1()) {
+        if at_end && starts_here && shared(o.t0()) {
             return Some((o.t1(), true, None));
         }
-        if !at_end && !starts_here && shared(o.t1(), k.t0()) {
+        if !at_end && !starts_here && shared(o.t1()) {
             return Some((o.t0(), true, None));
         }
     }
-    let curve = k.curve();
-    let at = if at_end { k.t1() } else { k.t0() };
     let window = match (curve, o.curve(), curve.period()) {
         (Curve::Line(_), Curve::Line(_), _) => (f64::NEG_INFINITY, f64::INFINITY),
         (Curve::Circle(_), Curve::Circle(_), Some(p)) if at_end => (at, at + p),
@@ -650,6 +653,57 @@ mod tests {
                     face.surface()
                 );
             }
+        }
+    }
+
+    /// Two edges without faces on one ellipse of the semi-axes 5 and 3.5 that meet at the vertex at the parameter 1:
+    /// the first over [0, 1], the second over [`from`, `to`]. The world, the vertex and the first edge.
+    fn two_edges_on_one_ellipse(from: f64, to: f64) -> (World, VertexId, EdgeId) {
+        let ellipse = pm_geometry::Ellipse::new(
+            pm_geometry::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"),
+            5.0,
+            3.5,
+        );
+        let curve = Curve::Ellipse(ellipse);
+        let mut world = World::new();
+        let at = |world: &mut World, t: f64| world.add_vertex(curve.eval(t), None, None);
+        let (start, middle, end) = (at(&mut world, 0.0), at(&mut world, 1.0), at(&mut world, to));
+        let first = world.add_edge(curve.clone(), 0.0, 1.0, Some(start), Some(middle), None, None);
+        world.add_edge(curve, from, to, Some(middle), Some(end), None, None);
+        (world, middle, first)
+    }
+
+    #[test]
+    fn two_edges_on_one_curve_whose_parameters_at_the_vertex_differ_within_its_tolerance_merge_as_the_pieces_of_one() {
+        // The general case: the pieces of a split edge, which share the parameter exactly.
+        let (mut exact, vertex, first) = two_edges_on_one_ellipse(1.0, 2.0);
+        merge_edges_at(&mut exact, vertex);
+        assert!(exact.vertices().try_get(vertex).is_none());
+        let general = (exact.edge(first).t0(), exact.edge(first).t1());
+        assert_eq!(general, (0.0, 2.0));
+        // Two cuts of one ellipse that end at one point, each cut off where its region ends: a few 10⁻¹² short of
+        // the parameter of the point, or beyond it. The same edge.
+        for from in [1.0 + 6e-12, 1.0 - 6e-12, 1.0 + 1e-7] {
+            let (mut world, vertex, first) = two_edges_on_one_ellipse(from, 2.0);
+            merge_edges_at(&mut world, vertex);
+            assert!(world.vertices().try_get(vertex).is_none(), "from {from}");
+            assert_eq!((world.edge(first).t0(), world.edge(first).t1()), general, "from {from}");
+        }
+    }
+
+    #[test]
+    fn two_edges_on_one_curve_whose_ranges_do_not_meet_at_the_vertex_stay_apart() {
+        // The second edge a period on, and one that starts a tenth of a micrometre from the vertex along the curve:
+        // other places of the curve than the end of the first.
+        for from in [1.0 + std::f64::consts::TAU, 1.0 + 2.5e-5] {
+            let (mut world, vertex, first) = two_edges_on_one_ellipse(from, from + 1.0);
+            merge_edges_at(&mut world, vertex);
+            assert!(world.vertices().try_get(vertex).is_some(), "from {from}");
+            assert_eq!(
+                (world.edge(first).t0(), world.edge(first).t1()),
+                (0.0, 1.0),
+                "from {from}"
+            );
         }
     }
 

@@ -67,7 +67,7 @@
       "counters": {
         "CandidatePairs": 60,
         "Classifications": 205,
-        "CurveEvaluations": 1889,
+        "CurveEvaluations": 1890,
         "CurveSurfaceIntersections": 25,
         "FaceIntersections": 10,
         "IsolationParts": 908,
@@ -82,7 +82,7 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 40,
-        "CurveEvaluations": 4209,
+        "CurveEvaluations": 4210,
         "CurveSurfaceIntersections": 35,
         "IsolationParts": 1135,
         "LeafCopies": 23,

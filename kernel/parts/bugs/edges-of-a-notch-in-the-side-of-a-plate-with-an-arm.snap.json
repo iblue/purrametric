@@ -202,7 +202,7 @@
       "counters": {
         "CandidatePairs": 79,
         "Classifications": 530,
-        "CurveEvaluations": 5734,
+        "CurveEvaluations": 5738,
         "CurveSurfaceIntersections": 42,
         "FaceIntersections": 14,
         "LeafCopies": 24,
@@ -392,7 +392,7 @@
       "counters": {
         "BandParts": 60,
         "Classifications": 138,
-        "CurveEvaluations": 17018,
+        "CurveEvaluations": 17020,
         "CurveSurfaceIntersections": 104,
         "IsolationParts": 4026,
         "LeafCopies": 47,

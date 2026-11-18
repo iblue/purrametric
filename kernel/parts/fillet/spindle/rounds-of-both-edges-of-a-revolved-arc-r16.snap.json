@@ -104,7 +104,7 @@
         "BandParts": 17,
         "BlendSections": 778,
         "Classifications": 50,
-        "CurveEvaluations": 60553,
+        "CurveEvaluations": 60555,
         "CurveSurfaceIntersections": 50,
         "Fits": 14,
         "IsolationParts": 960,
@@ -117,7 +117,7 @@
         "QuadratureIntervals": 1424,
         "RootSteps": 5817,
         "SubdivisionPairs": 3681,
-        "SurfaceEvaluations": 146967,
+        "SurfaceEvaluations": 146969,
         "SurfaceIntersections": 4
       }
     }
