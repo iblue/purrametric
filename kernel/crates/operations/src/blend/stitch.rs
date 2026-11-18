@@ -204,12 +204,22 @@ impl SewCut {
         if hit.contact != Contact::Tangential {
             return None;
         }
+        self.end_within_tolerance_from(hit.t, surface, uv)
+    }
+
+    /// The point at the end of this cut up to which, from its parameter `t`, the cut stays within its tolerance of
+    /// `surface` (over the range `uv`), if any: at that end and halfway to it. The measure of [`SewCut::end_of_touch`],
+    /// whatever the hit at `t` is called.
+    ///
+    /// # Cost
+    /// Up to four projections onto `surface`.
+    fn end_within_tolerance_from(&self, t: f64, surface: &Surface, uv: Box2) -> Option<usize> {
         let [start, end] = self.ends?;
         let on_surface =
-            |t: f64| classify(surface.project(self.curve.eval(t), uv).1, self.deviation) == Comparison::Within;
+            |at: f64| classify(surface.project(self.curve.eval(at), uv).1, self.deviation) == Comparison::Within;
         [(self.t0, start), (self.t1, end)]
             .into_iter()
-            .find(|&(t, _)| on_surface(t) && on_surface((t + hit.t) / 2.0))
+            .find(|&(at, _)| on_surface(at) && on_surface((at + t) / 2.0))
             .map(|(_, point)| point)
     }
 }
@@ -2564,6 +2574,8 @@ fn cut_pieces(
                 #[cfg(any(test, feature = "verify-special-cases"))]
                 if verifies_special_cases() {
                     joined_pieces_share_no_cut(world, traced, events, points, (i, j), (&ci, &cj));
+                    let regions = [(ri, si), (rj, sj)];
+                    joined_pieces_cross_no_face_cut(world, traced, &cuts[..face_cuts], points, (i, j), regions);
                 }
                 continue;
             }
@@ -2574,70 +2586,36 @@ fn cut_pieces(
             // that end where they lie within their tolerances (3·10⁻⁷ mm at the round of three edges at r = 7, where
             // the cut ends at an edge of the face that the other piece meets too), and a place in the group of an end
             // splits nothing ([`split_cuts`]).
-            for (k, cut) in cuts.iter().enumerate().take(face_cuts) {
-                let (other, other_region) = match cut.piece {
-                    p if p == i => (b, rj),
-                    p if p == j => (a, ri),
-                    _ => continue,
-                };
-                if !cut
-                    .curve
-                    .bounding_box(cut.t0, cut.t1)
-                    .intersects(if cut.piece == i { &sj } else { &si })
-                {
-                    continue;
-                }
-                let x = match cut.curve.intersect_surface_knowing(
-                    &other.blended.surface,
-                    cut.t0,
-                    cut.t1,
-                    other_region,
-                    cut.deviation,
-                    &cut.carriers(),
-                ) {
-                    // The cut lies within the tolerance of the other piece over its whole range: a stretch of it
-                    // shorter than the band in which that piece touches the face of the cut along its contact curve
-                    // (4.4·10⁻³ mm at the vertex of the round of two edges at r = 13.2, in a band of 1.6·10⁻²). It
-                    // meets the other piece at its ends as anywhere: they are the places, and nothing splits it.
-                    Ok(x) if cut.lies_wholly_within(&x, &other.blended.surface) => {
-                        for e in cut.ends.into_iter().flatten() {
-                            if !through.iter().any(|&(_, q)| q == e) {
-                                through.push((points[e].position, e));
-                            }
-                        }
-                        continue;
-                    }
-                    Ok(x) => x,
-                    Err(why) => return Err(failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why)),
-                };
-                for p in x.points {
-                    let place = other.locate(p.uv, p.position, cut.deviation);
-                    if place == PiecePlace::Outside {
-                        continue;
-                    }
-                    if place == PiecePlace::Inside
-                        && let Some(end) = cut.end_of_touch(&p, &other.blended.surface, other_region)
-                    {
+            for crossing in crossings_of_face_cuts(traced, &cuts[..face_cuts], (i, j), [(ri, si), (rj, sj)])? {
+                match crossing {
+                    Crossing::AtEnd(end) => {
                         if !through.iter().any(|&(_, q)| q == end) {
                             through.push((points[end].position, end));
                         }
-                        continue;
                     }
-                    points.push(SewPoint {
-                        position: p.position,
-                        tol: cut.deviation,
-                        vertex: None,
-                        on_edge: None,
-                        hint: place == PiecePlace::Inside,
-                    });
-                    if place == PiecePlace::Inside {
-                        through.push((p.position, points.len() - 1));
+                    Crossing::At {
+                        cut,
+                        t,
+                        position,
+                        tol,
+                        inside,
+                    } => {
+                        points.push(SewPoint {
+                            position,
+                            tol,
+                            vertex: None,
+                            on_edge: None,
+                            hint: inside,
+                        });
+                        if inside {
+                            through.push((position, points.len() - 1));
+                        }
+                        places.push(CutPlace {
+                            cut,
+                            t,
+                            point: points.len() - 1,
+                        });
                     }
-                    places.push(CutPlace {
-                        cut: k,
-                        t: p.t,
-                        point: points.len() - 1,
-                    });
                 }
             }
             let Some(x) = cut_of_two_pieces(traced, (i, j), (&ci, &cj), &through, points)? else {
@@ -2688,6 +2666,98 @@ fn cut_pieces(
     }
     triple_points(traced, &cuts[face_cuts..], face_cuts, points, &mut places)?;
     Ok(places)
+}
+
+/// What a cut of a piece with a face of the body does at the other piece of a pair ([`crossings_of_face_cuts`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Crossing {
+    /// The cut meets the other piece at an end of it, a point of the table already, its index: both ends of a cut
+    /// that lies within the tolerance of the other piece over its whole range, and the end a tangential hit belongs
+    /// to ([`SewCut::end_of_touch`]).
+    AtEnd(usize),
+    /// The cut meets the other piece, inside it or on its rim: a point of the table of its own, and a place of the
+    /// cut.
+    At {
+        /// The index of the cut among the cuts with the faces.
+        cut: usize,
+        /// The parameter of the cut there.
+        t: f64,
+        /// The point.
+        position: Vec3,
+        /// The tolerance of the point, the deviation of the cut.
+        tol: f64,
+        /// Whether it lies inside the other piece, not on its rim.
+        inside: bool,
+    },
+}
+
+/// The crossings of stage 2 for the pieces `i` and `j`: where a cut of one of them with a face of the body
+/// (`face_cuts`) meets the other, in the order of the cuts and of the hits along each. `regions` are, for `i` and for
+/// `j`, the band of the piece and its box in space. A cut whose box misses the box of the other piece has none.
+///
+/// # Errors
+/// [`BlendError::IntersectionFailed`] where the intersection of a cut with the surface of the other piece fails.
+///
+/// # Cost
+/// Per cut of one of the two pieces with a face one intersection of a curve and a surface.
+fn crossings_of_face_cuts(
+    traced: &Traced,
+    face_cuts: &[SewCut],
+    (i, j): (usize, usize),
+    regions: [(Box2, Box3); 2],
+) -> Result<Vec<Crossing>, BlendError> {
+    let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+    let [(ri, si), (rj, sj)] = regions;
+    let mut crossings = Vec::new();
+    for (k, cut) in face_cuts.iter().enumerate() {
+        let (other, other_region, other_box) = match cut.piece {
+            p if p == i => (b, rj, &sj),
+            p if p == j => (a, ri, &si),
+            _ => continue,
+        };
+        if !cut.curve.bounding_box(cut.t0, cut.t1).intersects(other_box) {
+            continue;
+        }
+        let x = match cut.curve.intersect_surface_knowing(
+            &other.blended.surface,
+            cut.t0,
+            cut.t1,
+            other_region,
+            cut.deviation,
+            &cut.carriers(),
+        ) {
+            // The cut lies within the tolerance of the other piece over its whole range: a stretch of it shorter than
+            // the band in which that piece touches the face of the cut along its contact curve (4.4·10⁻³ mm at the
+            // vertex of the round of two edges at r = 13.2, in a band of 1.6·10⁻²). It meets the other piece at its
+            // ends as anywhere: they are the places, and nothing splits it.
+            Ok(x) if cut.lies_wholly_within(&x, &other.blended.surface) => {
+                crossings.extend(cut.ends.into_iter().flatten().map(Crossing::AtEnd));
+                continue;
+            }
+            Ok(x) => x,
+            Err(why) => return Err(failed(a.edge, SewPartner::Sheet(BlendCell::Blend(b.edge)), why)),
+        };
+        for p in x.points {
+            let place = other.locate(p.uv, p.position, cut.deviation);
+            if place == PiecePlace::Outside {
+                continue;
+            }
+            if place == PiecePlace::Inside
+                && let Some(end) = cut.end_of_touch(&p, &other.blended.surface, other_region)
+            {
+                crossings.push(Crossing::AtEnd(end));
+                continue;
+            }
+            crossings.push(Crossing::At {
+                cut: k,
+                t: p.t,
+                position: p.position,
+                tol: cut.deviation,
+                inside: place == PiecePlace::Inside,
+            });
+        }
+    }
+    Ok(crossings)
 }
 
 /// The points the pieces `i` and `j` are known to share before they are cut against each other, each with its index
@@ -2945,6 +3015,75 @@ fn joined_pieces_share_no_cut(
         format!(
             "the pieces {i} and {j} of a sheet are joined closely and not cut against each other, but their cut \
              {contradiction}"
+        ),
+    );
+}
+
+/// The second half of the special case of [`joined_closely`] against the general case: the crossings of the cuts of
+/// the closely joined pieces `i` and `j` with the faces against the other piece, computed all the same
+/// ([`crossings_of_face_cuts`]). Each belongs to an end of its cut, which ends at the joint, on the rim of the
+/// neighbour: it lies within the tolerances of the crossing and of the end, where a place in the group of an end
+/// splits nothing, or the cut stays within its tolerance of the other piece from the crossing to that end
+/// ([`SewCut::end_within_tolerance_from`]). The two pieces are tangent to each other along the joint, so a cut of one
+/// that runs into the joint runs into the other at an angle of the second order, and where along it the hit is found
+/// says nothing (0.9·10⁻³ before its end at the foot of a slot boss on a rounded ring, as a crossing, not a touch).
+/// Unrecorded, like [`joined_pieces_share_no_cut`].
+///
+/// Raises [`BugKind::Inconsistent`], with the edges of both pieces, where a crossing belongs to no end of its cut,
+/// or the crossings fail.
+///
+/// # Cost
+/// That of the crossings, for every closely joined pair.
+#[cfg(any(test, feature = "verify-special-cases"))]
+fn joined_pieces_cross_no_face_cut(
+    world: &World,
+    traced: &Traced,
+    face_cuts: &[SewCut],
+    points: &[SewPoint],
+    (i, j): (usize, usize),
+    regions: [(Box2, Box3); 2],
+) {
+    let crossings = pm_trace::Trace::unrecorded(|| crossings_of_face_cuts(traced, face_cuts, (i, j), regions));
+    let contradiction = match crossings {
+        Ok(crossings) => crossings.into_iter().find_map(|crossing| match crossing {
+            Crossing::AtEnd(_) => None,
+            Crossing::At {
+                cut, t, position, tol, ..
+            } => {
+                let crossed = &face_cuts[cut];
+                let (other, region) = if crossed.piece == i {
+                    (&traced.pieces[j], regions[1].0)
+                } else {
+                    (&traced.pieces[i], regions[0].0)
+                };
+                let at_an_end = crossed.ends.into_iter().flatten().any(|end| {
+                    points[end]
+                        .position
+                        .coincides(position, floored_tolerance(points[end].tol) + floored_tolerance(tol))
+                }) || crossed
+                    .end_within_tolerance_from(t, &other.blended.surface, region)
+                    .is_some();
+                (!at_an_end).then(|| {
+                    format!("the cut {cut} with a face meets the other piece at its parameter {t}, {position:?}")
+                })
+            }
+        }),
+        Err(why) => Some(format!("the crossings of their cuts with the faces fail: {why:?}")),
+    };
+    let Some(contradiction) = contradiction else {
+        return;
+    };
+    let (a, b) = (&traced.pieces[i], &traced.pieces[j]);
+    Bug::raise(
+        BugKind::Inconsistent,
+        Module::Operations,
+        [a.edge, b.edge]
+            .into_iter()
+            .filter_map(|e| world.edge(e).name().cloned())
+            .collect(),
+        format!(
+            "the pieces {i} and {j} of a sheet are joined closely and their cuts with the faces are not asked against \
+             each other, but {contradiction}, away from its ends"
         ),
     );
 }
@@ -3349,9 +3488,12 @@ fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
 /// curves and across the arcs between them, in place of boxes.
 ///
 /// The exclusion also leaves out, before that cut, the crossings of the cuts of one piece and the faces with the
-/// other piece ([`cut_pieces`]). Computed for closely joined pieces, such a cut meets the neighbour at the joint where
-/// it ends, and the crossing becomes a second point there that is grouped with its end: 9 of the 580 part tests then
-/// differ in the bits of a vertex, none in a figure of a body.
+/// other piece ([`crossings_of_face_cuts`]). Computed for closely joined pieces, such a cut meets the neighbour at the
+/// joint where it ends, and the crossing becomes a second point there that is grouped with its end: 9 of the 580 part
+/// tests then differ in the bits of a vertex, none in a figure of a body.
+///
+/// Both halves are checked against what they leave out in the tests of this crate and in a build with the feature
+/// `verify-special-cases` ([`joined_pieces_share_no_cut`], [`joined_pieces_cross_no_face_cut`]).
 ///
 /// # Cost
 /// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
@@ -6605,6 +6747,102 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_with_a_face_crosses_the_other_piece_where_it_runs_through_it() {
+        // The two rounds of the mitre again, and cuts made by hand as cuts of the first with a face: a segment
+        // through the middle of the band of the second along its normal there, from one unit before it.
+        let mut world = World::new();
+        let body = crate::boolean_tests::cube(&mut world);
+        crate::boolean_tests::name_all(&mut world);
+        let p = |x: f64, y: f64| Vec3::new(x, y, 10.0);
+        let edges = vec![
+            edge_from(&world, body, p(0.0, 0.0), p(10.0, 0.0)),
+            edge_from(&world, body, p(0.0, 0.0), p(0.0, 10.0)),
+        ];
+        let (traced, mut points) = traced_with_its_corners(&world, body, edges, 2.0);
+        let regions = [0, 1].map(|k| {
+            let piece = &traced.pieces[k];
+            let band = piece.band();
+            (band, piece.blended.surface.bounding_box(band))
+        });
+        let second = &traced.pieces[1].blended.surface;
+        let middle = traced.pieces[1].tight_band().center();
+        let (on_band, normal) = (second.eval(middle.x, middle.y), second.normal(middle.x, middle.y));
+        let face = world.body(body).faces().next().expect("a face").id();
+        // The points of the table at the ends of the cuts: one unit before the band, one behind it, and on it.
+        let table = |points: &mut Vec<super::SewPoint>, position: Vec3| {
+            points.push(super::SewPoint {
+                position,
+                tol: TOL,
+                vertex: None,
+                on_edge: None,
+                hint: false,
+            });
+            points.len() - 1
+        };
+        let (before, behind) = (
+            table(&mut points, on_band - normal),
+            table(&mut points, on_band + normal),
+        );
+        let at_band = table(&mut points, on_band);
+        let through = |t1: f64, end: usize| SewCut {
+            other: SewOther::Face(face),
+            ..cut(
+                Curve::Line(Line::new(on_band - normal, normal)),
+                0.0,
+                t1,
+                Some([before, end]),
+            )
+        };
+        // Through the band: one crossing inside the second piece, at the parameter 1 of the cut.
+        let across = through(2.0, behind);
+        let crossings = super::crossings_of_face_cuts(&traced, std::slice::from_ref(&across), (0, 1), regions)
+            .expect("a segment against a round");
+        let [
+            super::Crossing::At {
+                cut: 0,
+                t,
+                position,
+                inside: true,
+                ..
+            },
+        ] = crossings[..]
+        else {
+            panic!("one crossing inside the piece: {crossings:?}");
+        };
+        assert!(
+            (t - 1.0).abs() < 1e-6 && position.dist(on_band) < 1e-6,
+            "{t}, {position:?}"
+        );
+        // A cut of a third piece is none of the pair; one that ends before the band crosses nothing.
+        let of_a_third = SewCut {
+            piece: 2,
+            ..across.clone()
+        };
+        let short = through(0.5, behind);
+        for other in [of_a_third, short] {
+            let none = super::crossings_of_face_cuts(&traced, &[other], (0, 1), regions).expect("as before");
+            assert!(none.is_empty(), "{none:?}");
+        }
+        // The check of closely joined pieces: a crossing inside a cut, away from its ends, contradicts that their
+        // cuts with the faces are not asked against each other; a cut that ends at the crossing does not.
+        let payload = pm_errors::Bug::guard(|| {
+            super::joined_pieces_cross_no_face_cut(
+                &world,
+                &traced,
+                std::slice::from_ref(&across),
+                &points,
+                (0, 1),
+                regions,
+            );
+        })
+        .expect_err("the crossing splits the cut");
+        assert_eq!(payload.kind, pm_errors::BugKind::Inconsistent);
+        assert!(payload.detail.contains("away from its ends"), "{}", payload.detail);
+        let ending = through(1.0, at_band);
+        super::joined_pieces_cross_no_face_cut(&world, &traced, &[ending], &points, (0, 1), regions);
+    }
+
+    #[test]
     fn a_test_leaves_the_checks_of_the_special_cases_out_for_its_body_alone() {
         assert!(super::verifies_special_cases(), "every test checks");
         let inside = super::unverified(super::verifies_special_cases);
@@ -6697,6 +6935,12 @@ mod tests {
             closed.end_of_touch(&hit(-0.001, Contact::Tangential), &cylinder, uv),
             None
         );
+        // The measure by itself, whatever the hit is called: from a parameter in the zone the cut stays within its
+        // tolerance up to that end, from one far outside it does not, and a closed cut has no end.
+        assert_eq!(cut.end_within_tolerance_from(-0.001, &cylinder, uv), Some(7));
+        assert_eq!(cut.end_within_tolerance_from(0.0, &cylinder, uv), Some(7));
+        assert_eq!(cut.end_within_tolerance_from(-0.5, &cylinder, uv), None);
+        assert_eq!(closed.end_within_tolerance_from(-0.001, &cylinder, uv), None);
     }
 
     /// Two pieces of a sheet beside each other on the plane z = 0, x in [0, 2] and [2, 4], joined by their cross
