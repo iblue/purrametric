@@ -929,10 +929,10 @@ fn joints(
 ///
 /// At each joint the stretches of both regions next to it lie on opposite sides of the plane of its cross section
 /// beyond their slivers ([`near_its_side`]), whose reaches are together at most [`MAX_LOCAL_TOL`]: those two stretches
-/// meet in the joint alone. Every other pair of parts of the two regions is parted by boxes ([`apart`]): the stretch
-/// of the first next to a joint from what the second holds beyond its stretch there, and what the first holds beyond
-/// all its stretches from the whole second. Every pair of a point of the first and one of the second is one of
-/// these.
+/// meet in the joint alone. The ends of the stretches cut each region into parts along it; a part of the first and a
+/// part of the second that both lie in the stretches of one joint are decided by its plane, and every other pair of
+/// parts is parted by boxes ([`apart`]). Every pair of a point of the first and one of the second lies in such a
+/// pair of parts.
 ///
 /// Decision: every joint of the pair, each with its own stretches and plane. Two pieces that close a chain (the round
 /// about the foot of a boss, cut in two) meet at both their ends; the stretch of a piece next to one joint is then its
@@ -941,8 +941,16 @@ fn joints(
 /// along the second joint without an end (its limit of pairs, twice, at the foot of a round boss near the rim of a
 /// block).
 ///
+/// Decision: by the parts the stretches cut, not the stretch at one joint against what the other region holds beyond
+/// its stretch there. A piece of less than a half turn lies on its side of the planes of both its joints as a whole,
+/// and is the stretch at each; the half of its neighbour at the other joint then lies in a stretch of that joint with
+/// it, and the plane there decides them. Asked of boxes, as before, those two were never parted, since they meet at
+/// that joint (the round of a circle and the torus that closes its chain, in a revolved part with a long cut: the
+/// search then decided the same in 1.3 s per pair).
+///
 /// # Cost
-/// Per joint and region that of [`near_its_side`]; per joint and for the rest of the first region that of [`apart`].
+/// Per joint and region that of [`near_its_side`]; per pair of parts no joint decides that of [`apart`], at most nine
+/// pairs for two joints.
 fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, joints: &[Joint], tol: f64) -> bool {
     let sides = [(first, region.uv_a), (second, region.uv_b)];
     // Per joint, for each region: where its stretch next to the joint ends inside the region.
@@ -990,42 +998,45 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
                 )
             })
     };
-    // The stretch of the region `i` next to a joint, and what the region holds beyond it.
-    let near = |i: usize, joint: &Joint, inner: f64| {
+    // The parts the ends of its stretches cut the region `i` into, each with the joints whose stretch holds it.
+    let parts = |i: usize| -> Vec<((f64, f64), Vec<usize>)> {
         let (lo, hi) = range(i);
-        part(i, if at_start(i, joint) { (lo, inner) } else { (inner, hi) })
+        let mut bounds: Vec<f64> = [lo, hi].into_iter().chain(inner.iter().map(|at| at[i])).collect();
+        bounds.sort_by(|x, y| compare_exact(*x, *y, "bounds of the stretches of one region, in their order"));
+        bounds
+            .windows(2)
+            .map(|w| (w[0], w[1]))
+            .filter(|&(from, to)| {
+                compare_exact(from, to, "bounds of the stretches of one region, two or one") == Ordering::Less
+            })
+            .map(|(from, to)| {
+                // A stretch runs from its joint to its end inside the region.
+                let holding = (0..joints.len())
+                    .filter(|&k| {
+                        if at_start(i, &joints[k]) {
+                            compare_exact(to, inner[k][i], "a bound of a part against the end of a stretch")
+                                != Ordering::Greater
+                        } else {
+                            compare_exact(from, inner[k][i], "a bound of a part against the end of a stretch")
+                                != Ordering::Less
+                        }
+                    })
+                    .collect();
+                ((from, to), holding)
+            })
+            .collect()
     };
-    let beyond = |i: usize, joint: &Joint, inner: f64| {
-        let (lo, hi) = range(i);
-        part(i, if at_start(i, joint) { (inner, hi) } else { (lo, inner) })
-    };
-    let clear = |one: Option<(Canal<'_>, Box2)>, other: Option<(Canal<'_>, Box2)>| match (one, other) {
-        (Some(one), Some(other)) => apart(one, other, tol),
-        // A part that holds nothing meets nothing.
-        _ => true,
-    };
-    // What the first region holds beyond all its stretches: between the one at its start and the one at its end.
-    let mut rest = range(0);
-    for (joint, [inner_a, _]) in joints.iter().zip(&inner) {
-        if at_start(0, joint) {
-            rest.0 = larger_exact(
-                rest.0,
-                *inner_a,
-                "starts of ranges of one region, the later of which bounds both",
-            );
-        } else {
-            rest.1 = smaller_exact(
-                rest.1,
-                *inner_a,
-                "ends of ranges of one region, the earlier of which bounds both",
-            );
-        }
-    }
-    joints
-        .iter()
-        .zip(&inner)
-        .all(|(joint, &[inner_a, inner_b])| clear(near(0, joint, inner_a), beyond(1, joint, inner_b)))
-        && clear(part(0, rest), Some((second, region.uv_b)))
+    let (of_first, of_second) = (parts(0), parts(1));
+    of_first.iter().all(|(one, at_one)| {
+        of_second.iter().all(|(other, at_other)| {
+            at_one.iter().any(|k| at_other.contains(k))
+                || match (part(0, *one), part(1, *other)) {
+                    (Some(one), Some(other)) => apart(one, other, tol),
+                    // A part that holds nothing meets nothing.
+                    _ => true,
+                }
+        })
+    })
 }
 
 /// The tolerance of the joint of the cross section at `ua` of `first` (the surface a) with the one at `ub` of
@@ -1713,6 +1724,20 @@ mod tests {
                     "one joint at {at:?}"
                 );
             }
+        }
+        // The same chain cut unevenly, the fitted round over less than a half turn: it lies on its side of the planes
+        // of both joints as a whole and is the stretch at each, and the torus over the rest is halved by its
+        // stretches. Each half of the torus lies at one joint with the round, whose plane decides them; no box could
+        // part them, since they meet there.
+        let uneven = SearchRegion {
+            uv_a: on_rim((0.0, 2.0)),
+            uv_b: on_torus((2.0, TAU)),
+            space,
+        };
+        for (a, b, region) in [(&rim, &torus, uneven), (&torus, &rim, uneven.swapped())] {
+            let r = related(a, b, &region, &[], TOL);
+            assert!(r.complete, "{a} against {b}, cut unevenly");
+            assert_eq!(r.branches.len(), 2, "{a} against {b}, cut unevenly");
         }
         // The special case: with the torus over a quarter from one joint the pieces have that joint alone, as two
         // pieces of an open chain, and it is the one of the closed chain there.
