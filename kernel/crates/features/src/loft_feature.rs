@@ -88,6 +88,13 @@ pub struct LoftConnectors {
 
 /// Regions of planar sketches lofted through their sections, one section per sketch.
 ///
+/// The start only says where the matching of the sections begins; without it the matching begins at the
+/// lexicographically smallest corner. Connections ([`LoftConnection`]) join chosen points of the sections; without
+/// them the rules of the matching decide, and with them the start has no effect. A guide is a chain of the chosen
+/// curves, entities of a sketch or edges, joined where they share a point of their sketch or a vertex; the side of the
+/// loft runs along it, and it connects the points where it meets the sections as a connection does. Entities of
+/// different sketches, or entities and edges, are not joined into one guide where they only coincide in space.
+///
 /// Invariant: at least one region reference. Established by [`LoftFeature::new`]. That they lie in two sketches at
 /// least is checked when the feature regenerates ([`ParameterError::TooFewSections`]), so that a feature the user is
 /// still choosing for fails there and not where it is built.
@@ -246,6 +253,9 @@ impl LoftFeature {
     /// 9. **Tool:** side faces on one surface merged ([`Regeneration::merge_swept`]), e.g. the pieces of a cone between
     ///    two circles; the sheets removed.
     /// 10. **Result** by the operation ([`ToolOperation::apply`]). The tool stands for the regions of all sections.
+    ///
+    /// A matched piece of a failure ([`LoftError::Folds`], [`LoftError::NotConverged`]) is named by its number in the
+    /// matching of the loft alone, not by the names of its entities.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, the start, an entity of a connection, a guide or a body of the scope;

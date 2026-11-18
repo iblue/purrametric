@@ -1,5 +1,8 @@
 //! Loops and lanes before they are created: the values `World::add_face` takes, and the loops planned for a created
 //! face that operations split and classify before it is decided whether they are created.
+//!
+//! Not covered: a planned face on a surface of its own. Loops are planned on the surface of a created face, which the
+//! face algorithms read as that face with the planned loops.
 
 use pm_geometry::PCurve;
 

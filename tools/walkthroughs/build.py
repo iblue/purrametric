@@ -12,9 +12,7 @@ A stage whose inputs have not changed is not repeated, and that is decided by th
 - The semantic index depends on the exact text of the source, as it names lines.
 - Pages and everything else are cheap and always written.
 
-Decision: the keys live in the work directory, and deleting kernel/target/walkthroughs-work rebuilds everything.
-Rejected: a build system, which would have to be told the same inputs and is one more dependency; the dates of the
-files, which change with every checkout.
+The keys live in the work directory, and deleting kernel/target/walkthroughs-work rebuilds everything.
 """
 
 import hashlib, os, pathlib, re, shutil, subprocess, sys

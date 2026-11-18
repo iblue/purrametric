@@ -9,9 +9,20 @@
 //! straight on. The extension is C2 at the end and at the end of the transition, in the parametrization, and runs on
 //! as long as it is regular (see [`Nurbs::domain`]); at the start the same with s = t_min − t and D = −C′(t_min).
 //!
+//! Whether an open curve is continued is a property of the curve, per end, established by its creator. Every curve its
+//! creator knows as a whole (a file, a fit of a profile) is continued, as above. A curve whose data end where its
+//! creator stopped computing it ([`Nurbs::bounded`]: a branch of an intersection over the region of its search) ends
+//! there with the reason ([`DomainLimit`], [`DomainLimit::EndOfData`] where the object goes on beyond the data): its
+//! domain ends there, and evaluating it beyond is a violated precondition.
+//!
 //! Boxes and cones come from the pieces in Bernstein form ([`Segment`]): the knot intervals extracted, the transition
 //! a cubic, the ray a line. A piece lies in the hull of its coefficients, and its derivative in the cone of the
 //! coefficients of its derivative.
+//!
+//! A periodic curve in the parameter plane may wind: control point i + N is control point i plus the winding W, so
+//! that c(t + period) = c(t) + W. That is the unrolled image of a closed curve on a periodic surface, e.g. an ellipse
+//! on a cylinder, whose u grows by 2π per turn; curves on periodic surfaces are unrolled, never split at the seam. A
+//! wound curve has no period, like a wound side of an intersection curve.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -245,7 +256,9 @@ pub struct Nurbs<P> {
 
 /// The knot intervals of a curve in Bernstein form, each extracted on its first use and kept: every box, extent and
 /// bound over a range reads them, and a curve asked over many ranges (the spans of a projection, the leaves of a
-/// search) extracted every interval again each time.
+/// search) would extract every interval again each time. The store is kept with the curve, shared by its clones, and
+/// is no part of its value (== and the hash ignore it); per interval it keeps the p + 1 Bernstein points and, for a
+/// rational curve only, their weights.
 ///
 /// Invariant: an interval kept is the extraction of the knots, points and weights of its curve. Established by
 /// [`Nurbs::extracted`]; every construction that changes them starts with an empty store.
@@ -506,7 +519,8 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// (Ramshaw). Over a piece [a, b] between the neighbours x before and c after it these are the Bézier points 2 and 3,
     /// the blossoms at (a, a, a, b, b) and (a, a, b, b, b), and a third one at (a, b, b, b, c) on the extension of
     /// the piece, which is the same point as the blossom of the next piece: with s = (c − b) / (b − a), from Bézier
-    /// points 3 and 4 of the piece, Q₄ + s · (Q₄ − Q₃).
+    /// points 3 and 4 of the piece, Q₄ + s · (Q₄ − Q₃). Multiplicity 3 is the highest that the invariant of a
+    /// [`KnotVector`] allows, and exactly what a join C2 of two quintics is.
     ///
     /// # Parameters
     /// - `breaks`: the joins of the pieces, ascending, one more than the pieces.
@@ -1219,7 +1233,9 @@ impl<P: InnerProductSpace> Nurbs<P> {
 impl Nurbs<f64> {
     /// The B-spline function f(t) = Σ N_i(t) · c_i of one variable, not rational, continued beyond its range of knots
     /// by the rule of the extension (see the module): e.g. a cardinal function of an interpolation, which rises and
-    /// falls.
+    /// falls. A function need not be monotone, as a curve on the line of the reals would have to be to be regular; its
+    /// graph is regular whatever f′ does, so nothing is proven and the extension is regular for every s
+    /// ([`Nurbs::domain`] is unlimited).
     ///
     /// # Parameters
     /// - `knots`: the knots, open or periodic; shared.

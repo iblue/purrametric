@@ -89,7 +89,9 @@ impl World {
     }
 
     /// An empty world for the solids of a file that are only measured, not modelled on, whose local tolerances may
-    /// reach `bound` instead of [`MAX_LOCAL_TOL`].
+    /// reach `bound` instead of [`MAX_LOCAL_TOL`]. The bound is a property of the world, set when it is made: a file
+    /// can hold edges that lie farther off their faces than any edge within [`MAX_LOCAL_TOL`] describes. The operations
+    /// keep their results to the bound of the model, and a world of theirs never has this one.
     ///
     /// # Preconditions
     /// `bound` is at least [`MAX_LOCAL_TOL`].

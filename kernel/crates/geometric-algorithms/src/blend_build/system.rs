@@ -29,9 +29,9 @@ use crate::march::{MARCH_MAX_ANGLE, MARCH_TARGET_ANGLE};
 pub const BLEND_MARCH_HALVINGS: usize = 10;
 
 /// Most attempts of a step of one march ([`Build::march`]), those refused included: 2¹⁰, as many steps as the halving
-/// of the whole way over [`BLEND_MARCH_HALVINGS`] levels allowed before. A step turns the ball by about
-/// [`MARCH_TARGET_ANGLE`], so a whole turn of the ball takes some 63 steps; the most a march of the part tests took is
-/// 487 attempts, along the chord of a chamfer that meets a cylinder in a slow line. A march that has not arrived after
+/// of the whole way over [`BLEND_MARCH_HALVINGS`] levels allows. A step turns the ball by about
+/// [`MARCH_TARGET_ANGLE`], so a whole turn of the ball takes some 63 steps; a slow march, such as along the chord of a
+/// chamfer that meets a cylinder in a slow line, takes some hundreds of attempts. A march that has not arrived after
 /// them fails, so that a march costs at most this many Newton solves, also where its steps shrink without end towards a
 /// fold of the path of the ball.
 pub const BLEND_MARCH_STEPS: usize = 1 << BLEND_MARCH_HALVINGS;
@@ -155,15 +155,11 @@ impl Build<'_> {
     /// The cross section at u solved from the start x0, with its derivatives. Its parameters on a periodic support are
     /// the representatives next to the start ([`SurfaceEval::unrolled`]): the solution lies on the sheet of its start.
     ///
-    /// Addition: the sheet of the start. Newton is unbounded in a periodic direction of a support, and where the
-    /// contact point turns fast about the pole of a support it can converge to the right ball a period off: the round
-    /// of the meridian edge of a lemon torus, marched from 0.0085 to 0.0097 towards the pole, found the torus u at
-    /// 7.948 instead of 1.664 (from the predictor 1.084). A fit through the exact cross sections, each marched from
-    /// the nearest one known, then held parameters a period apart; its deviation measures only the circles, not the
-    /// parameters, and the contact points it carried lay up to 72 mm off. A Newton started from them near the core
-    /// found another ball, which has no cross section, and whether the round built tipped with its radius (it failed at
-    /// r = 2, 3, 5, 8 and 11 and built between). Whoever creates a periodic parameter picks the representative next to
-    /// the one before.
+    /// Newton is unbounded in a periodic direction of a support, and where the contact point turns fast about the pole
+    /// of a support it can converge to the right ball a period off. Taking the representatives next to the start keeps
+    /// neighbouring cross sections on one sheet, so that a fit through them carries contact points next to each other;
+    /// its deviation measures only the circles, not the parameters. Whoever creates a periodic parameter picks the
+    /// representative next to the one before.
     pub(crate) fn solve(&self, u: f64, x0: [f64; 4]) -> Result<SectionSolution, SolveError> {
         if let Some(limit) = self.run_out_at(u) {
             return Ok(limit.solution);
@@ -480,20 +476,16 @@ impl Build<'_> {
     /// as lengths over the step against the way the predictor moved the ball and within the linear resolution, and its
     /// parameters on periodic supports lie on the sheet of `from` as well as of the predictor.
     ///
-    /// Cases: the chamfer of distance 1 along a circular edge of radius 35.7 between a plane and the wall of a loft
-    /// marched over a span of 70° of the edge in one step. Newton moved the ball 28 mm from the predictor, 0.6 of the
-    /// step, to another ball, which touches the plane at a radius of 34.2 inside the edge instead of 36.4 outside it,
-    /// and the wall 1.4 high instead of 0.6; it has no cross section, the march ended there, and the chamfer failed as
-    /// too big for every size. The round of the edge of a spindle cut by a revolved arc, whose span of 0.64 in u has its
-    /// first samples of the fit marched from its start, found a ball 80 to 100 mm off the branch for r = 12, though
-    /// every step of 1/64 of the span stays on it; a fit through such a point does not converge at that place.
+    /// The balls along an edge are one branch among all balls that touch both supports, and a predictor over a long
+    /// step can lie nearer to another. The predictor B + B′ · Δu is off the branch by about ½ |B″| Δu²: a step over
+    /// which the rate changes by φ of itself leaves Newton a way of φ/2 of the step to the branch. Bounding φ by
+    /// [`MARCH_MAX_ANGLE`] bounds that way to half of the bound, so a solution farther from the predictor, or whose
+    /// rate turned further, is not the continuation. The bound is a change of the rate of the ball, not a length of u,
+    /// and so the same for every model and parametrization of the edge.
     ///
     /// The sheet: the same ball lies a period off in the parameters of a periodic support where the predictor
-    /// overshoots, as it does from a place where the parameters move fast. At r = 20 of the round of the spindle the
-    /// rate at the start of the span led the predictor 2π off; the fit of the cross sections measures the circles, not
-    /// the parameters, and so carried contact points up to 203 mm off, from which the exact cross section of the
-    /// surface found other balls. Where the sheets of the start and of the predictor differ, the step is too long to
-    /// tell.
+    /// overshoots, as it does from a place where the parameters move fast. Where the sheets of the start and of the
+    /// predictor differ, the step is too long to tell.
     ///
     /// # Cost
     /// O(1), and the representative of a parameter per periodic support.
@@ -518,6 +510,10 @@ impl Build<'_> {
 
     /// Whether the balls `from` and `to` touch the curve the support `side` rolls on from the same side of its centres
     /// of curvature; always on a support by a surface.
+    ///
+    /// A ball over a closed curve stands square to it twice, at the nearest and at the farthest point of it, and both
+    /// are cross sections: the first has (C − P) · P″ − |P′|² below 0, the second above, and the centre of curvature
+    /// lies between them. A step from one to the other does not follow ([`Self::follows`]).
     ///
     /// # Cost
     /// The derivatives of the curve at both feet.

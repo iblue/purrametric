@@ -209,15 +209,16 @@ impl Wave {
     }
 
     /// Whether [t0, t1], less than a period, may hold the top c + R and the bottom c − R, with the enclosures of the
-    /// values at both ends and the values as [`Wave::at`] computes them: from the slope g(t) = q cos t − p sin t = R sin(φ − t) at the ends, without the phase. Its
-    /// zeros, the extremes, lie π apart and alternate, the top where g falls through 0. Over less than π the range holds
-    /// at most one of them: the top where g starts at or above 0 and ends at or below it, the bottom the other way, and
-    /// neither where both ends lie surely on the other side of the centre (the half period about an extreme lies on its
-    /// side, and over less than π the range cannot cross the other half to reach it). Over π or more it holds one or
-    /// both: the top unless g starts below 0 and ends above it, the bottom alike. A slope whose enclosure holds 0 is
-    /// taken either way, so that an undecided extreme is included. The values and the slopes at the ends from one sine
-    /// and cosine each, with their errors counted at the formula ([`WAVE_ROUNDINGS`]); the enclosures of the values are
-    /// the computed ones within that error.
+    /// values at both ends and the values as [`Wave::at`] computes them: from the slope
+    /// g(t) = q cos t − p sin t = R sin(φ − t) at the ends, without the phase. Its zeros, the extremes, lie π apart and
+    /// alternate, the top where g falls through 0. Over less than π the range holds at most one of them: the top where
+    /// g starts at or above 0 and ends at or below it, the bottom the other way, and neither where both ends lie surely
+    /// on the other side of the centre (the half period about an extreme lies on its side, and over less than π the
+    /// range cannot cross the other half to reach it). Over π or more it holds one or both: the top unless g starts
+    /// below 0 and ends above it, the bottom alike. A slope whose enclosure holds 0 is taken either way, so that an
+    /// undecided extreme is included. The values and the slopes at the ends from one sine and cosine each, with their
+    /// errors counted at the formula ([`WAVE_ROUNDINGS`]); the enclosures of the values are the computed ones within
+    /// that error.
     fn extremes(self, t0: f64, t1: f64) -> (bool, bool, [Range; 2], [f64; 2]) {
         // The errors of a value and of a slope at an end ([`WAVE_ROUNDINGS`]), rounded up.
         let unit = UpperBound::new(WAVE_ROUNDINGS * f64::EPSILON / 2.0);

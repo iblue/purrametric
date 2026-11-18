@@ -20,10 +20,9 @@
 //! ratio other than 1. On lines and arcs of circles, whose speed is constant, the parameter is the arc length from the
 //! first joint on.
 //!
-//! Why C1: whatever follows the chain by its parameter inherits its continuity. A guided loft runs its guide in
-//! proportion to the parameter of the loft, and a speed that jumps at a joint would crease the surface there although
-//! the guide has no corner. Why rational linear: the least map that sets the speed at both ends of a piece; it keeps
-//! the curve exact and has its derivatives and its inverse in closed form.
+//! Whatever follows the chain by its parameter inherits its continuity: a guided loft runs its guide in proportion to
+//! the parameter of the loft, so a guide without a corner gives a surface without a crease. The rational linear map
+//! keeps the curve exact and has its derivatives and its inverse in closed form.
 //!
 //! A chain is no curve of the geometry ([`Curve`]) and no edge carries one: its pieces may meet at a corner, which
 //! whoever needs it smooth decides ([`CurveChain::corner`]), and it bounds no face.

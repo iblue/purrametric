@@ -7,6 +7,12 @@
 //! between them; every span above [`FIT_ACCURACY`] halved, and again from the least squares; more than
 //! [`FIT_MAX_SPANS`] spans fail.
 //!
+//! The least squares are solved by the normal equations with the Cholesky decomposition. A row of the collocation
+//! matrix of a B-spline has only degree + 1 entries, so AᵀA is banded (half bandwidth the degree, plus the corners that
+//! couple the ends of a closed curve): built and decomposed within its envelope it costs O(n · (degree + 1)²) for n
+//! control points. The collocation matrix with several samples in every span is well conditioned, so squaring its
+//! condition loses no accuracy that matters against [`FIT_ACCURACY`].
+//!
 //! A closed curve gets a periodic B-spline: its control points run around, each one past the period the same as one
 //! within it moved by the winding, so that the least squares run over the control points of one period.
 //!
@@ -37,12 +43,9 @@ pub const FIT_DEGREE: usize = 3;
 ///
 /// The error of a fit is a smooth function on a cubic span with few extrema, and the measured maximum underestimates
 /// the true one between two places. That is what the margin of [`FIT_ACCURACY`] to the linear resolution carries, a
-/// factor of 10, and it decides this number: at 32 places per span over all fits of the fillets of the part tests
-/// (146 812 spans) the true maximum lies up to 1.52 times above the measured one with 4 places (median 1.18, 99 % at
-/// 1.50), against 1.13 with 8; the largest true deviation is 1.46 · 10⁻⁶ mm against 1.10 · 10⁻⁶ mm, and 21 % of the
-/// fits exceed [`FIT_ACCURACY`] by a little against 8 %. A fit therefore stays 6.8 times below the linear resolution,
-/// which is the bound that matters: below it a fit does not raise the tolerance of an edge. Half of the places
-/// cost 4.4 % of the instructions of those fillets less.
+/// factor of 10, and it decides this number: with 4 places the true maximum lies up to about 1.5 times above the
+/// measured one, so a fit stays several times below the linear resolution, which is the bound that matters: below it a
+/// fit does not raise the tolerance of an edge. Two places would make a span of a closed fit singular.
 pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 
 /// The most spans of a fit. Guards against endless refinement where a fit does not converge (e.g. near a singular point
@@ -53,7 +56,7 @@ pub const FIT_SAMPLES_PER_SPAN: usize = 4;
 pub const FIT_MAX_SPANS: usize = 4096;
 
 /// The largest true deviation of a fit from the exact geometry, in mm: [`FIT_ACCURACY`] at its places of measurement,
-/// 1.6 times that between them. The factor rounds up what the fits of the part tests reach, 1.52, see
+/// 1.6 times that between them. The factor rounds up the ratio of about 1.5 that the fits reach, see
 /// [`FIT_SAMPLES_PER_SPAN`]; a deviation measured elsewhere than at those places holds to this bound, not to
 /// [`FIT_ACCURACY`]. Depends on [`FIT_SAMPLES_PER_SPAN`], and stays well below the linear resolution.
 pub const FIT_TRUE_ACCURACY: f64 = 1.6 * FIT_ACCURACY;
@@ -258,6 +261,10 @@ fn within(from: Place, to: Place, k: usize, half: bool) -> Place {
 /// couples only the free points of the degree + 1 control points of its span, so row i of AᵀA reaches left only to
 /// the first free point that shares a sample with point i; on a closed curve the last points also reach the first
 /// ones, which the envelope holds as well. The rows are collected once, the envelope found from them, then summed.
+///
+/// Every exact point has the same weight, so every span the same total weight whatever its length: where a round
+/// halves spans, their points count twice per length in the next, and the refinement carries the fit where it is
+/// hard. A halved span takes weight from its neighbour, whose error rises a little.
 ///
 /// # Errors
 /// [`SolveError::Singular`] if the normal equations are singular.
@@ -621,8 +628,8 @@ impl<P: FitPoint> Nurbs<P> {
 /// coarse, the error of a smooth function falls when its span shrinks. An error that does not fall over three halvings
 /// in a row, while the span shrank eightfold, is no error of the interpolation but the noise of the exact points, e.g.
 /// the cross sections of a blend beside a fold of its centre path, where the system is so badly conditioned that Newton
-/// leaves them scattered by about the accuracy of the fit: no refinement goes below it, and the fit only ended at
-/// [`FIT_MAX_SPANS`] after about 7,500 exact points.
+/// leaves them scattered by about the accuracy of the fit: no refinement goes below it. A slow but steady convergence
+/// at a singular end (the error of √(u* − u) falls by √2 per halving) still falls in every halving.
 pub const FIT_STALLED_HALVINGS: usize = 3;
 
 /// How many rounds in a row a refinement goes on over a spline that is not regular, halving every span, as nothing has
@@ -630,8 +637,9 @@ pub const FIT_STALLED_HALVINGS: usize = 3;
 ///
 /// A spline too coarse for a steep stretch can stand still between its knots although the curve never does, and then
 /// only says that the spans are too long. The curve of a rim on a round whose ball pivots about it, with u moving
-/// thousands of times as fast as the parameter of the rim, is irregular once at 64 spans and meets the accuracy at 476
-/// (r = 13.84 over a hole of r = 10.65). A jump or a real standstill of the exact curve is irregular round after round.
+/// thousands of times as fast as the parameter of the rim, can be irregular once at a coarse number of spans and meet
+/// the accuracy later. A jump or a real standstill of the exact curve is irregular round after round. Three, as for a
+/// stall of a refinement ([`FIT_STALLED_HALVINGS`]): the spans have shrunk eightfold by then.
 pub const FIT_IRREGULAR_HALVINGS: usize = 3;
 
 /// The progress of a refinement by halving, per span: the error each span had when it was measured last, inherited by
@@ -748,6 +756,7 @@ impl NurbsSurface {
     /// direction that misses half of it: along u where the rows of the samples deviate from `exact` between their
     /// places, along v where the columns deviate from the rows fitted between theirs. The fit deviates by at most the
     /// sum of both (the basis functions in u sum to 1), so one of them misses half the accuracy, or both are halved.
+    /// The knots are simple, so that the surface is C2 as every NURBS of the kernel ([`KnotVector`]).
     ///
     /// # Parameters
     /// - `u_breaks`: where the fit starts its knots in u, e.g. the spans of the surface; their range is the range of

@@ -129,6 +129,11 @@ impl BlendSurface {
     /// changes from a face to the next across a smooth edge, and the round of the edge beyond. A circle is symmetric,
     /// so the order of the supports does not matter.
     ///
+    /// The definitions are compared bit for bit, as the equality of surfaces compares them: the blends of one chain
+    /// share the surfaces of their supports and the cross section. Whether both curves of centres lie on one branch is
+    /// not asked here: two rounds between the same surfaces at different places may roll the same ball on different
+    /// branches, which follows from the topology that only the caller knows.
+    ///
     /// # Parameters
     /// - `other`: the blend surface to compare with.
     ///
@@ -168,7 +173,8 @@ impl BlendSurface {
     /// on the boundary of the union. The foot on M is sought by the same search over the spans as the nearest point of
     /// the surface ([`BlendSurface::nearest`]): every bound of a span holds the centres as well as the circles. For a
     /// point outside the tube both feet lie at the same u, since the nearest point of the boundary of the union lies on
-    /// the circle of the ball nearest to the point, in the plane through its centre across M.
+    /// the circle of the ball nearest to the point, in the plane through its centre across M. The sign comes from the
+    /// foot on M, not from the normal at the foot on the surface, which jumps where the nearest circle changes.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `us` is finite.
@@ -261,7 +267,8 @@ impl BlendSurface {
     /// by the angular resolution for its rounding. A part that may hold a foot is halved while it is wider than the box
     /// or reaches it, at most [`TUBE_CONE_HALVINGS`] times, the centres of each half bounded by the Bézier points of
     /// the fit over it; no statement where a part still reaches the box: a point of the box may lie on M, as one does
-    /// where the box holds the foot of its centre on M.
+    /// where the box holds the foot of its centre on M. The parts that hold no foot by the change of g fall away, not
+    /// only those beyond the reach, so that the cone shrinks with the box.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `bounds` is finite and not empty; `us` is
@@ -335,7 +342,8 @@ impl BlendSurface {
     /// range, beyond the reach, or holds no foot by the change of g; the cone from the box of the centres where it lies
     /// apart from the box of `toward` and is no wider; otherwise the union of the cones of both halves, while
     /// `halvings` remain; where none remain, the cone of the part where it lies apart, every direction where it does
-    /// not.
+    /// not. The parts are those of the Bézier points of the centres ([`SpanIndex`]), not of the whole fit; the centres
+    /// of a cut of the fit are the cut of its centres, so the cones keep their bits.
     ///
     /// # Cost
     /// The point and derivative of the centres and an arc sine per part, and per halving two cuts of the part
@@ -436,6 +444,10 @@ impl BlendSurface {
     /// On the fit, e · M′(u) vanishes and |s − M(u)| equals r only within the accuracy of the fit; |s − M(u′)| then
     /// falls below |s − M(u)| by at most the square of that defect over m₁² − r · K, far below the accuracy, which the
     /// margin of the angular resolution in the comparison of r · K against m₁² keeps away from zero.
+    ///
+    /// The proof covers only the surface within `space`, the space a search covers; a region of a blend may span
+    /// chunks beyond the edge that wind around the curve again and overlap the core, of which that search sees
+    /// nothing.
     ///
     /// # Preconditions
     /// The radius is constant ([`BlendSurface::tube_radius`] is not empty); `range` is finite and not empty and lies in

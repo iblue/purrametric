@@ -474,6 +474,9 @@ fn outer_guidance(
 /// beyond its knots), the answer is false and the loft takes the general construction, its sections moved along the
 /// guide instead of turned about the axis.
 ///
+/// Only there is every ring scaled about its centre onto the guide, which makes the surface of revolution of the
+/// guide; elsewhere one guide moves the section along it unscaled.
+///
 /// # Parameters
 /// - `world`: the world of the sheets.
 /// - `matching`: the matched sections.

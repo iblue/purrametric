@@ -19,6 +19,7 @@ export interface DebugLayerBuffers {
  * slot 0, the only slot, is no emphasis.
  *
  * A draw per value, in its colour from a uniform.
+ */
 export class DebugBuffers {
   private current: readonly DebugLayerBuffers[] = [];
   readonly states: SlotStateTexture;

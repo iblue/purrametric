@@ -613,6 +613,10 @@ fn about(a: &Surface, b: &Surface, axis: &Axis, region: &SearchRegion, tol: f64)
 /// `region`): the orientation of the first region of [`about`], empty if it has none. The question alone costs no
 /// curve in a parameter plane where the profiles have no overlap, or nothing but overlaps.
 ///
+/// Where the profiles have both an overlap and a point beside it (the tubes of two tori that overlap on one side and
+/// touch on the other), the point still turns into its circle, and a failure there is the answer, as in [`about`].
+/// Without an overlap the answer is empty whatever the circles do.
+///
 /// # Errors
 /// As [`axial`], the circles only where the profiles also overlap.
 pub(crate) fn lying_about(

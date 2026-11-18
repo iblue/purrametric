@@ -142,7 +142,29 @@ impl SweepFeature {
     ///    circle has no such point and starts anywhere: a full turn is the same from every point. A path that runs
     ///    through the plane between its ends is swept whole, on both sides of the profile: the profile is carried back
     ///    along the path to its start ([`SweepPath::place_at`]), from the crossing nearest to the profile if there
-    ///    are several.
+    ///    are several. One sweep covers both sides, without a seam at the plane.
+    /// 5. **Profiles:** neighbouring regions joined into one profile.
+    /// 6. **Tools, per profile:** the loops carried from the sketch into space (and back along the path, see step 4),
+    ///    a planar sheet from them, the sheet swept along the path ([`swept_tool`]). The faces are named
+    ///    `Side(entity, entity of the path)`, `Start(regions)` and `End(regions)` (no caps for a closed path).
+    /// 7. **Crossing itself:** a tool of several segments whose faces cut each other
+    ///    ([`pm_face_algorithms::FaceAlgorithmsBodyRef::crosses_itself`]) is built again as the union of the pieces of
+    ///    the path ([`SweepPath::pieces`]), with the edges where it runs through itself, and the feature warns
+    ///    ([`FeatureWarning::SweepSelfIntersecting`]).
+    /// 8. **A twist that does not close:** a closed path whose twist is no whole number of turns has no product with
+    ///    the profile ([`SweepError::TwistDoesNotClose`]). The tool is then the union of the two halves
+    ///    ([`SweepPath::halves`]) of the path cut open where the profile lies ([`SweepPath::opened`]), each built as in
+    ///    steps 6 and 7: it starts in the profile as drawn and ends in the profile turned by the twist, in one plane.
+    ///    The two ends share what they overlap and step by what they do not. A profile that the twist maps onto itself
+    ///    around one closed segment (a rectangle by half a turn, a square by a quarter turn) closes by itself in the
+    ///    sweep. Only a path of several segments gets here with one, without a step and caps. No warning is given.
+    ///    Where the path runs through the tip of a notch of the profile, the tip stays there and the two ends turn
+    ///    their notches against each other about it: from a twist of the angle of the notch up to a full turn less
+    ///    that angle they no longer overlap, the material closes around the path in the plane of the profile, and the
+    ///    empty space on both sides meets only in the tip (at those two twists along an edge). This is a wall of no
+    ///    thickness, which no manifold body holds: the union fails with [`pm_operations::BooleanError::NotManifold`],
+    ///    as for two cubes that touch at a corner and hang together elsewhere.
+    /// 9. **Result** by the operation ([`ToolOperation::apply`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a region, an entity of the path or a body of the scope;

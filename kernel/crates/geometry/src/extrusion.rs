@@ -1,9 +1,8 @@
 //! The extrusion: S(u, v) = P(u) + v·d, a profile curve moved along a unit direction.
 //!
-//! Why a type of its own, although the extrusion of a NURBS profile would be a NURBS: profiles that are no NURBS
-//! would only be approximated, and algorithms become problems in the plane (the intersection with a plane is the moved
-//! profile). The extrusion computes from its profile: derivatives by the chain rule, boxes and cones from those of the
-//! profile, conservative where the profile's are; nothing is sampled.
+//! The profile is kept exactly, whatever its type, and algorithms on the extrusion become problems in the plane (the
+//! intersection with a plane is the moved profile). The extrusion computes from its profile: derivatives by the chain
+//! rule, boxes and cones from those of the profile, conservative where the profile's are; nothing is sampled.
 
 use std::cmp::Ordering;
 use std::hash::Hasher;

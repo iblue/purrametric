@@ -27,7 +27,8 @@ use crate::surface::Surface;
 /// The whole plane through the origin of `frame`, spanned by its x and y axes. The normal is z.
 ///
 /// Invariant: those of [`Frame`], and the frame is right-handed: its z axis is the normal S_u × S_v = x × y.
-/// Established by [`Plane::new`].
+/// Established by [`Plane::new`]. The image of a plane under a reflection keeps its parameters and turns its normal,
+/// as the image of every surface does ([`SurfaceEval::transformed`]).
 ///
 /// # Cost
 /// 104 bytes, `Copy`.

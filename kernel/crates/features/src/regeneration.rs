@@ -22,7 +22,9 @@ use crate::namer::Namer;
 use crate::reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 use crate::state::State;
 
-/// What a feature works with while it regenerates.
+/// What a feature works with while it regenerates: the input, the state it builds, the references of the feature and
+/// a cell in which it notes the operation that is running, so that the boundary can name it if a bug aborts the
+/// feature.
 ///
 /// Invariants: `state` starts as a clone of `input` (O(1)), so the input is never written; `resolutions` has one slot
 /// per reference of the feature. Established by the part, which creates the context for every feature.
@@ -243,7 +245,7 @@ impl<'a> Regeneration<'a> {
     }
 
     /// The end of every feature: the naming (see [`Namer::finish`]), then the full check of every body the feature
-    /// created or changed.
+    /// created or changed. The part calls it after every feature; a feature does not call it itself.
     ///
     /// # Errors
     /// [`FeatureError::Check`] for the first body with edges below the minimum size. Every other finding of the check

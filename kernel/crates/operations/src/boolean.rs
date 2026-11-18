@@ -24,11 +24,12 @@
 //! of the boolean with the same codes. Between the two halves of phase 5 the boolean checks that a sheet tool divides
 //! the target ([`loose_end`]). The selection (phases 6 and 7 but the joining) is the boolean's.
 //!
-//! All results of phases 1 to 4 lie in one table. The phases that the documentation runs in parallel per pair run one
-//! after the other here, in the fixed order of the pairs; the result is the same, and the parallel form joins when a
-//! measurement asks for it.
+//! All results of phases 1 to 4 lie in one table. The phases run one after the other, in the fixed order of the pairs;
+//! the result is the same as that of the phases run in parallel per pair.
 //!
-//! **Sheets.**
+//! **Sheets.** A sheet has no inside; in its place stands the side behind it, from which its normals point away,
+//! locally at the seams and, for a region without one, at the nearest point of the sheet. With that the phases and
+//! the table of the selection stay as they are:
 //!
 //! | target | tool | `Subtract` | `Intersect` |
 //! |---|---|---|---|
@@ -358,7 +359,10 @@ struct Progress<'a> {
 /// One step of a boolean: `bodies`, the target so far, with the tools of `round`; `bodies` becomes what remains.
 ///
 /// A union can leave several bodies that only touch, and those then share a point where the next tool meets them: two
-/// vertices of the target side in one group, of different bodies, are no detail below the minimum size.
+/// vertices of the target side in one group, of different bodies, are no detail below the minimum size. Such a body
+/// is set aside until the others have been united, and is then united like a tool, so that the target side has one
+/// vertex at every point, the premise of the groups. For a subtraction the error stands: a body set aside would still
+/// have to meet the tool, which is used up by then.
 ///
 /// # Errors
 /// Those of the phases.
@@ -430,9 +434,8 @@ const BATCH_GAP: f64 = MAX_LOCAL_TOL;
 /// The tools in batches processed together, as consecutive ranges of the tools, from the boxes of the tools (each
 /// grown by [`BATCH_GAP`]): a batch ends before the first tool whose box meets the box of a tool in it.
 ///
-/// Addition to the documentation, which processes the tools one by one and leaves a common table for all tools to
-/// a measurement: every step of the boolean passes over all objects of the target (its boxes, the index of its faces,
-/// the regrouping of its shells), so a pattern of n holes cost O(n²); 2,000 holes in a plate took 14 s. Tools whose
+/// Every step of the boolean passes over all objects of the target (its boxes, the index of its faces, the regrouping
+/// of its shells), so one step per tool would cost O(n²) for a pattern of n holes. Tools whose
 /// boxes lie apart do not meet each other, so the groups of phase 4 never span two of them, and for `Unite` and
 /// `Subtract` taking them together gives what taking them one after the other gives: each changes the target only
 /// within its box, where no other tool of the batch reaches. Not for `Intersect` (the intersection with two disjoint

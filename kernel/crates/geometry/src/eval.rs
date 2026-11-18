@@ -1264,8 +1264,7 @@ pub trait CurveEval {
     /// curves, which scans only the spans near the other; both need boxes that hold the curve, not tight ones at the
     /// ends. A type that keeps them should still narrow the box of a cut span towards the cut piece where that is cheap
     /// (see [`crate::SurfaceCurve`]): a range that cuts a short piece from a long span otherwise takes a box that comes
-    /// near curves the piece never reaches, and the intersections of crossing cylinders solved up to three times as
-    /// often where it did not.
+    /// near curves the piece never reaches.
     ///
     /// # Preconditions
     /// Those of [`CurveEval::spans`]; the range is finite.
@@ -1291,7 +1290,8 @@ pub trait CurveEval {
 
     /// The arc length over [t0, t1] by the quadrature of |C′| per span, each with the target parameter resolution
     /// times the length of its chord: [`CurveEval::length`] of the curves without a closed form, and the general case
-    /// against which a closed form is tested.
+    /// against which a closed form is tested. The target is at least [`MODEL_SPACING`]: on a span a micrometre long far
+    /// from the origin the relative target would fall below the rounding of the points themselves.
     ///
     /// # Preconditions
     /// The range is finite.
@@ -1515,6 +1515,11 @@ fn principal_range(period: Option<f64>, domain: impl FnOnce() -> CurveDomain) ->
 
 /// An analytic surface with a signed distance and an inverse in closed form, for the reduction while tracing and
 /// for projections in closed form.
+///
+/// A cone and a torus whose major radius is not above its minor radius implement the trait too: for them the values,
+/// not the type, decide whether the signed distance is valid. [`AnalyticSurface::is_implicit`] tells, and
+/// [`AnalyticSurface::signed_distance`] has it as precondition. [`AnalyticSurface::uv_of`] holds for every such
+/// surface, being defined as the nearest point.
 pub trait AnalyticSurface {
     /// True if the lines u = const are circles in v (sphere, torus), false if they are lines (plane, cylinder, cone).
     const U_LINES_ARE_CIRCLES: bool;
