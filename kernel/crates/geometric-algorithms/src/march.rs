@@ -5002,12 +5002,27 @@ mod tests {
     /// cup and outside the tool: an intersection edge bounded where its data end, continued by the intersection beyond
     /// them; without the continuation where `continued` is false.
     fn round_along_the_data_of_a_branch(continued: bool) -> pm_geometry::BlendSurface {
+        round_along_a_branch((-2.5, 3.5), continued)
+    }
+
+    /// A round of radius 3 between the crossed cylinders along their branch over `range`, its edge the data of the
+    /// branch over [−2.5, 3.5]: [`round_along_the_data_of_a_branch`] for that range, and for a range beyond it a
+    /// piece that lies on the continuation of its edge alone.
+    ///
+    /// # Preconditions
+    /// A range beyond the data only with the continuation.
+    fn round_along_a_branch(range: (f64, f64), continued: bool) -> pm_geometry::BlendSurface {
         use pm_geometry::{BlendSection, BlendStart, BlendSupport, BlendSurface, Law, NormalSide};
         let branch = crossed_cylinders();
         let data = branch.curves(-2.5, 3.5, [DomainLimit::EndOfData; 2]).expect("regular");
         let [a, b] = data.pcurves;
         let (pa, pb) = (PCurve::Nurbs2(Arc::new(a)), PCurve::Nurbs2(Arc::new(b)));
-        let seeds = [pa.eval(-2.5), pb.eval(-2.5)];
+        // Where the round starts on both cylinders: on the curves of the branch there.
+        let [sa0, sb0] = branch
+            .curves(range.0, range.1, [DomainLimit::EndOfData; 2])
+            .expect("regular")
+            .pcurves;
+        let seeds = [sa0.eval(range.0), sb0.eval(range.0)];
         let (sa, sb) = (
             branch.pair.surface(Side::A).clone(),
             branch.pair.surface(Side::B).clone(),
@@ -5019,7 +5034,7 @@ mod tests {
             BlendSupport::Surface(sb, NormalSide::Positive),
             Arc::new(BlendSection::Circular(Law::Constant(3.0))),
             edge,
-            (-2.5, 3.5),
+            range,
             BlendStart::Edge(seeds),
             continued.then(|| Arc::new(continuation) as Arc<dyn pm_geometry::Continuation>),
         )
@@ -5116,6 +5131,42 @@ mod tests {
         );
         assert_eq!(
             continued.ball_through(branch.eval(12.0), 0.5),
+            Err(SectionThroughError::Solve(pm_numerics::SolveError::Beyond))
+        );
+    }
+
+    #[test]
+    fn the_ball_through_a_point_is_found_on_a_round_that_lies_on_the_continuation_of_its_edge_alone() {
+        // The round of the branch over [5, 5.6], beyond the data of its edge, which end at 3.5: a piece that runs on
+        // along the continued edge. Its grown range [4.4, 6.2] does not meet the data, and the foot of a point of the
+        // branch there is searched on the continuation alone: the point itself, at the same place as the round along
+        // the data finds it, whose grown range holds it (the general case). Before, the search took the data of the
+        // edge within the grown range for granted and aborted.
+        use pm_geometry::{Blended, SectionThroughError};
+        let branch = crossed_cylinders();
+        let p = branch.eval(5.3);
+        let beyond = Blended::new(round_along_a_branch((5.0, 5.6), true)).expect("a blend");
+        let Surface::Blend(b) = &beyond.surface else {
+            unreachable!("a blend surface")
+        };
+        assert!(
+            b.edge().domain(4.4, 6.2).range.is_none(),
+            "the data of the edge end before"
+        );
+        let u = beyond.ball_through(p, 5.1).expect("the foot on the continuation");
+        assert!(u > 5.0 && u < 5.6, "{u}");
+        assert!(
+            b.edge_derivatives(u, 0).at(0).dist(p) < 1e-6,
+            "the foot is the point itself"
+        );
+        let along_the_data = Blended::new(round_along_the_data_of_a_branch(true)).expect("a blend");
+        let general = along_the_data
+            .ball_through(p, 3.0)
+            .expect("the foot on the continuation");
+        assert!((u - general).abs() < 1e-9, "{u} against {general}");
+        // A point of the branch beyond the grown range has no foot within it.
+        assert_eq!(
+            beyond.ball_through(branch.eval(9.0), 5.3),
             Err(SectionThroughError::Solve(pm_numerics::SolveError::Beyond))
         );
     }

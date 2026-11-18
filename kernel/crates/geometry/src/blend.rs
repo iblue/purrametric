@@ -2825,6 +2825,12 @@ impl Blended {
     /// cannot converge to it: where it fails, the end is the answer. Before, such a foot 2.25·10⁻⁸ beyond the data of
     /// an edge failed where a curve that went on found it.
     ///
+    /// Decision: a surface whose grown range the data of its edge do not reach is searched over the course alone. The
+    /// range of a blend surface may lie on the continuation of its edge, beyond its data (a piece of a round that runs
+    /// on along the continued edge of an intersection, here over [−5.57, −5.51] of an edge whose data are [0, 3.98]);
+    /// that the range lies in the domain of the edge was assumed here and aborted for such a piece, asked for the ball
+    /// of the joint of its neighbour.
+    ///
     /// # Errors
     /// For a blend surface [`SectionThroughError::Solve`] with [`SolveError::Singular`] where the edge has no tangent
     /// at `near_u` or at an iterate, and with [`SolveError::NotConverged`] if Newton does not converge from `near_u` to
@@ -2842,11 +2848,31 @@ impl Blended {
             let q = b.placement().inverse().apply_point(centre);
             let (t0, t1) = b.range();
             let grown = (t0 - (t1 - t0), t1 + (t1 - t0));
-            let data = b
-                .edge()
-                .domain(grown.0, grown.1)
-                .range
-                .expect("the range of a blend surface lies in the domain of its edge");
+            let Some(data) = b.edge().domain(grown.0, grown.1).range else {
+                // The data of the edge do not reach the grown range: the surface lies on the continuation of its edge
+                // alone, a piece that runs on along the continued edge, and the course over the grown range is all
+                // there is to search.
+                let course = b.edge_domain(grown.0, grown.1);
+                let reach = course
+                    .range
+                    .expect("the course of the edge holds the range of its blend surface");
+                // Whether the distance still falls across an end of the course, as across an end of the data below.
+                let falls_beyond = |end: f64, ahead: bool| {
+                    let d = b.edge_derivatives(end, 1);
+                    let slope = (q - d.at(0)).dot(d.at(1));
+                    classify(if ahead { slope } else { -slope }, LINEAR_RESOLUTION * d.at(1).length())
+                        == Comparison::Greater
+                };
+                return foot_on_edge(|t| b.edge_derivatives(t, 2), q, near_u, reach).map_err(|e| {
+                    let ended = [(course.start, reach.lo(), false), (course.end, reach.hi(), true)]
+                        .into_iter()
+                        .find_map(|(limit, end, ahead)| limit.filter(|_| falls_beyond(end, ahead)));
+                    match ended {
+                        Some(limit) => SectionThroughError::Ends(limit),
+                        None => SectionThroughError::Solve(e),
+                    }
+                });
+            };
             // How the distance runs across each end of the data that lies inside the grown range: the derivative of
             // |q − C|² / 2 by the parameter is −(q − C) · C′, so the distance still falls beyond the upper end where
             // (q − C) · C′ is positive there, beyond the lower one where it is negative (Greater: the foot may lie
