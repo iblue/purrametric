@@ -321,7 +321,7 @@ fn new_part(config: &SessionConfig) -> Part {
 }
 
 /// The features of `part` whose sketches or planes the views of an edit leave out: the hidden ones except those in
-/// `shown`, the sketches and planes the edited feature consumes ([`consumed_in_edit`]). Addition: while the user
+/// `shown`, the sketches and planes the edited feature consumes ([`consumed_in_edit`]). While the user
 /// edits a feature, its sketches are shown, also where the model hides them as consumed, so that the user sees and
 /// picks what the feature is made of; the part keeps whether they are hidden.
 ///

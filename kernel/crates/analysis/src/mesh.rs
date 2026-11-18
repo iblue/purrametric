@@ -80,7 +80,7 @@ pub struct FaceMesh {
     pub uvs: Vec<Vec2>,
     /// Indices into `points`, three per triangle, counterclockwise seen from outside.
     pub triangles: Vec<u32>,
-    /// Addition: the normal of the face at the middle (in (u, v)) of each side of each triangle, three per triangle in
+    /// The normal of the face at the middle (in (u, v)) of each side of each triangle, three per triangle in
     /// the order of its sides (corner 0 to 1, 1 to 2, 2 to 0). The renderer interpolates the normal quadratically with
     /// them, so that large triangles over curved faces shade without visible facets.
     pub side_normals: Vec<Vec3>,
@@ -88,7 +88,7 @@ pub struct FaceMesh {
     pub edges: Vec<MeshEdge>,
     /// The corners of the face, one per vertex.
     pub vertices: Vec<MeshVertex>,
-    /// Addition: false if the refinement stopped at the most points a mesh may have before every triangle met the
+    /// False if the refinement stopped at the most points a mesh may have before every triangle met the
     /// quality, so that whoever shows the mesh can tell that it is coarser than asked for.
     pub complete: bool,
 }

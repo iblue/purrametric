@@ -28,8 +28,8 @@
 //!    connection it begins at, so that the side face of a piece beside a guide follows it ([`build`]).
 //! 7. **Splitting:** the sheets split at the split points ([`OperationsWorld::split_edges`]).
 //!
-//! Decisions: the vertices of a loop are matched relative to the centroid of the area of their own loop, so that a
-//! hole that moves within its section is matched as an outer loop that moves is; the course and the holes relative to
+//! The vertices of a loop are matched relative to the centroid of the area of their own loop, so that a hole that
+//! moves within its section is matched as an outer loop that moves is; the course and the holes relative to
 //! the centroids of the sections. A section is the area centroid of its face, defined for every section, also for
 //! planes that are not parallel and for rings.
 //!

@@ -4565,7 +4565,7 @@ fn keeps_or_fails(options: &BlendOptions) -> bool {
 /// the middle of a chain, over an edge of the opposite convexity a cliff edge if the options allow it, else a notch if
 /// they allow it, else a cliff edge if the edge is named one.
 ///
-/// Addition: the option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge too, as far
+/// The option `keep` asks for a cliff edge over an edge of the same convexity or a smooth edge too, as far
 /// as one can be built. A smooth boundary of an earlier blend still constrains an explicitly kept contact; its G1
 /// status must not select a different overflow policy. Where none can, the blend notches if the options allow a notch
 /// and fails otherwise ([`keeps_or_fails`]).
@@ -6322,7 +6322,7 @@ impl<'w> Builder<'w> {
     /// off its support ([`support_change`]) is such a case where the balls of different supports part: a round of
     /// r = 21 on a rounded swept profile, its cross curve up to 4.1 off the blend of the next edge.
     ///
-    /// Addition: the corners too. The corners at the ends of the cross curve were placed by the piece before, at its
+    /// The corners too. The corners at the ends of the cross curve were placed by the piece before, at its
     /// contact points; the contact curves of `piece` end at u off them by the same gap. Each corner takes the end of
     /// the contact curve of `piece` on its side into its tolerance ([`Corners::enclose`]), as the cross curve takes the
     /// blend. One rule at three places, that whatever two curves are unified into carries their distance: the gap of a
@@ -7955,7 +7955,7 @@ impl<'w> Builder<'w> {
     /// Asked for both kinds of overflow: where the contact curve lies beyond the edge without crossing it, and where
     /// it crosses the edge and runs on off its support.
     ///
-    /// Addition: behind an edge `crossed` of the same convexity, whose face behind shrinks to its cut, the edges of that
+    /// Behind an edge `crossed` of the same convexity, whose face behind shrinks to its cut, the edges of that
     /// face at a vertex in the strip are continued only where they run along a face at an end of the blended edge that
     /// meets a support there in a corner of the opposite convexity: the wall the blended edge ends at, which grows into
     /// the notch, bounded by the continuation of its edge with the face behind. A chamfer of 5 on the top front edge of

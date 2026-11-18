@@ -142,7 +142,7 @@ pub trait OrientedFaceRef {
     /// ([`OrientedFaceRef::outer_loop`]), with the others in its copy, or, inside none, covers a whole period or
     /// the whole domain. Without a periodic direction the shifts are 0 and the range is the box of the loops.
     ///
-    /// Addition: the region of a face in the parameter plane was decided by every algorithm that needs it; now once.
+    /// The region of a face in the parameter plane was decided by every algorithm that needs it; now once.
     ///
     /// # Cost
     /// O(lanes of the face), one box per lane; on a periodic or bounded surface with loops that do not wind, that of
@@ -254,7 +254,7 @@ pub trait OrientedLaneRef {
     fn uv_curvature(self, t: f64) -> Option<f64>;
 
     /// The parameters at the start and the end of the lane in the direction [`OrientedLaneRef::uv_tangent`] points
-    /// to: the range of the lane in its direction of travel, swapped for `Inward`. Addition: whoever walks a loop in
+    /// to: the range of the lane in its direction of travel, swapped for `Inward`. Whoever walks a loop in
     /// the parameter plane with the face on the left (e.g. a tessellation) needs the order of the parameters, not only
     /// the tangent, and must not derive it from the sign rule again.
     fn uv_range(self) -> (f64, f64);
@@ -274,7 +274,7 @@ pub trait OrientedLaneRef {
     /// `d` perpendicular to the lane counts. Where several faces meet along one line, the face whose inward direction
     /// makes the smallest angle is the first that the material of this face reaches: both bound the same wedge.
     ///
-    /// Addition: the boolean pairs the faces at a line where two solids touch by these wedges.
+    /// The boolean pairs the faces at a line where two solids touch by these wedges.
     ///
     /// # Preconditions
     /// The tangent of the lane at t is not zero.
@@ -294,7 +294,7 @@ pub trait OrientedLaneRef {
     /// surface, for the normal of the face as for [`OrientedLaneRef::normal_curvature`]. Of two faces tangent along an
     /// edge it tells which one bends away from the other.
     ///
-    /// Addition: the boolean tells a wedge of no angle from one of a full turn by it, which tangent planes do not tell.
+    /// The boolean tells a wedge of no angle from one of a full turn by it, which tangent planes do not tell.
     ///
     /// # Preconditions
     /// pcurve′(t) is not zero.

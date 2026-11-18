@@ -344,7 +344,7 @@ pub trait AnalysisBodyRef {
     /// has an area within d · S of its area, to first order in d (see the module `curvature`). `target` bounds the
     /// error, in mm.
     ///
-    /// Addition: comparing the area of a body with that of a shape known only within a distance (an export whose
+    /// Comparing the area of a body with that of a shape known only within a distance (an export whose
     /// surfaces approximate the exact ones) needs a tolerance by that distance, which the area alone does not give.
     ///
     /// # Preconditions
@@ -382,7 +382,7 @@ pub trait AnalysisWorld {
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
     /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
     ///
-    /// Addition: a check of the faces of the result that the full check leaves out for its cost, since the full check
+    /// A check of the faces of the result that the full check leaves out for its cost, since the full check
     /// runs at the end of every feature; the tests of parts ask it of every body they measure. A fold that collapses
     /// to a point (a rotation whose cross section crosses its axis, where every edge through that place meets in one
     /// point) is not found: the place of the fold is no point inside the face there.

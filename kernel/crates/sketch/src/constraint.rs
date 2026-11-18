@@ -28,7 +28,7 @@ pub struct SketchConstraint {
     pub name: Name,
     /// The condition.
     pub constraint: Constraint<SketchPointId, EntityId>,
-    /// Addition: where its label is, as the offset from the anchor of the dimension (see
+    /// Where its label is, as the offset from the anchor of the dimension (see
     /// [`crate::DimensionGeometry::anchor`]) in the sketch's coordinates, so that the label moves with the geometry;
     /// none until the user places it. The solver ignores it.
     pub label: Option<Vec2>,
@@ -220,7 +220,7 @@ pub enum ValueConstraint<P, E> {
         line_b: E,
         /// The angle in [0, π].
         value: f64,
-        /// Addition: the angle to the reverse direction of `line_b`, the other pair of the four sectors between two
+        /// The angle to the reverse direction of `line_b`, the other pair of the four sectors between two
         /// lines (π minus the angle between the directions), so that a dimension can measure the sector it is placed
         /// in without turning a line.
         supplementary: bool,

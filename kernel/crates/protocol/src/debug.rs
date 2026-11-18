@@ -1,9 +1,8 @@
 //! What the debug tools of the UI draw of values of the kernel: curves, surfaces and worlds as the trace draws them,
 //! e.g. a variable a debugger holds while the kernel is stopped in the middle of a feature.
 //!
-//! Deviations from the rules of the format, both for developers only and never part of what a user sees:
-//! - Objects are named by their kind and the index of their ID ([`DebugObject`]), not by [`crate::NameId`]s: in the
-//!   middle of a feature new edges and vertices have no names yet, and a developer looks for the IDs the code uses.
+//! For developers only and never part of what a user sees:
+//! - Objects are named by their kind and the index of their ID ([`DebugObject`]), not by [`crate::NameId`]s.
 //! - A value carries a description for developers ([`DebugValue::description`]), shown as it is, e.g.
 //!   `torus R=20 r=2`, the same text the log of the trace writes.
 

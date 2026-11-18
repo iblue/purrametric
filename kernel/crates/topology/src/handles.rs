@@ -1116,7 +1116,7 @@ impl<'w> VertexRef<'w> {
     /// it. So there are as many groups as fans, or fewer where closed edges join fans. Edges without lanes belong to
     /// no group. Each group lists its edges ascending, and the groups come in the order of their smallest edge.
     ///
-    /// Addition: an edge is what moves when a fan gets a vertex of its own ([`World::separate_fans`]).
+    /// An edge is what moves when a fan gets a vertex of its own ([`World::separate_fans`]).
     ///
     /// # Cost
     /// O(lanes at the vertex · their loops) for the positions in the loops; one allocation per list.

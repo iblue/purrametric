@@ -120,7 +120,7 @@ impl Law {
     /// The derivative of the value by the fraction at `fraction`; on a sample of a linear course that of the piece
     /// after it.
     ///
-    /// Addition: the rate at which the radius changes, which tilts the cross section of a blend.
+    /// The rate at which the radius changes, which tilts the cross section of a blend.
     pub fn derivative(&self, fraction: f64) -> f64 {
         match self {
             Law::Constant(_) => 0.0,
@@ -134,7 +134,7 @@ impl Law {
 
     /// Whether the course has the same value everywhere.
     ///
-    /// Addition: a constant course lets a blend fold and skips the arc length of its edge.
+    /// A constant course lets a blend fold and skips the arc length of its edge.
     pub fn is_constant(&self) -> bool {
         match self {
             Law::Constant(_) => true,
@@ -179,7 +179,7 @@ impl Law {
 
     /// The largest value of the course over [0, 1], the counterpart of [`Law::min`].
     ///
-    /// Addition: the size of a cross section that bounds the width of its strip.
+    /// The size of a cross section that bounds the width of its strip.
     pub fn max(&self) -> f64 {
         match self {
             Law::Constant(value) => *value,
@@ -273,7 +273,7 @@ impl BlendSection {
     /// courses of a chamfer whose centre lies inside the wedge, and the largest offset where it lies beyond a support:
     /// the other then says nothing about the chord, which it can leave wide at an offset of nearly 0.
     ///
-    /// Addition: what the operation compares with the minimum size, one question instead of a match on every kind.
+    /// What the operation compares with the minimum size, one question instead of a match on every kind.
     pub fn min_size(&self) -> f64 {
         match self {
             BlendSection::Circular(radius) => radius.min(),
@@ -302,7 +302,7 @@ impl BlendSection {
     /// The radius where it is the same along the whole edge: of a constant course; empty for a chamfer, whose two
     /// offsets are no radius ([`BlendSection::constant_offsets`]).
     ///
-    /// Addition: what decides whether two rounds meeting at a vertex fit each other.
+    /// What decides whether two rounds meeting at a vertex fit each other.
     pub fn constant_size(&self) -> Option<f64> {
         match self {
             BlendSection::Circular(radius) => radius.is_constant().then(|| radius.at(0.0)),
@@ -314,7 +314,7 @@ impl BlendSection {
     /// along the whole edge: twice the radius of a constant course, the two offsets of a chamfer whose courses are both
     /// constant.
     ///
-    /// Addition: what decides whether a blend folds, and where its centre lies.
+    /// What decides whether a blend folds, and where its centre lies.
     ///
     /// # Returns
     /// The distances [left, right]; empty where a course varies.
@@ -339,7 +339,7 @@ impl BlendSection {
     /// The same cross section with its two sides exchanged, for the supports in the other order: a circle is symmetric
     /// and stays as it is, the offsets of a chamfer change places.
     ///
-    /// Addition: the one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
+    /// The one conversion from the side of a chain, seen from outside, to the side of the edge of a blend.
     ///
     /// # Returns
     /// The cross section with `left` and `right` exchanged.
@@ -366,7 +366,7 @@ impl BlendSection {
     /// Whether the cross section is that of a ball that rolls along the edge: a chamfer has no ball, so nothing of it
     /// rolls along a cliff edge, runs out where its supports become tangent, or forms a sphere at a corner.
     ///
-    /// Addition: what the operation asks before each of those, one question instead of a match on every kind.
+    /// What the operation asks before each of those, one question instead of a match on every kind.
     ///
     /// # Returns
     /// True for a circular section, false for a chamfer.
@@ -388,7 +388,7 @@ impl BlendSection {
     /// An upper bound of the size of the cross section along the edge: the largest radius, or the largest offset of
     /// both courses of a chamfer.
     ///
-    /// Addition: what bounds the width of the strip of a blend, the measure of its extension.
+    /// What bounds the width of the strip of a blend, the measure of its extension.
     pub fn max_size(&self) -> f64 {
         match self {
             BlendSection::Circular(radius) => radius.max(),
@@ -513,7 +513,7 @@ impl BlendSupport {
     /// a surface whose signed distance is a distance ([`Surface::implicit`]), otherwise from the foot by Newton
     /// ([`Surface::foot`]) from `near` within `region`, to [`CORRECTOR_TARGET`].
     ///
-    /// Addition: the offset of a support, on which the centre of every ball that touches it lies.
+    /// The offset of a support, on which the centre of every ball that touches it lies.
     ///
     /// # Preconditions
     /// `region` is not empty; the support is a surface: a corner of balls has no cliff edge.
@@ -727,7 +727,7 @@ impl Symmetry {
     /// The dt whose motion carries the cross section through `from` into the one through `to`: the distance along
     /// the direction for a translation, the angle about the axis for a rotation, in (−π, π].
     ///
-    /// Addition: where along a folded blend a point lies, e.g. whether a point of a support lies in the strip of a
+    /// Where along a folded blend a point lies, e.g. whether a point of a support lies in the strip of a
     /// blend.
     ///
     /// # Preconditions
@@ -1737,7 +1737,7 @@ impl Blended {
     /// beyond the data of the curve of the edge ([`BlendSurface::edge_derivatives`]), placed as the surface is; for a
     /// folded one, whose edge goes on as it is, on the curve.
     ///
-    /// Addition: where a parameter comes from the blend (e.g. its cross section through a point, which may lie on the
+    /// Where a parameter comes from the blend (e.g. its cross section through a point, which may lie on the
     /// continuation of the edge), the edge is read where the blend reads it; the curve of the edge ends with its data.
     ///
     /// # Preconditions
@@ -2130,7 +2130,7 @@ impl Blended {
     /// The size of the cross section at the reference, the lever of a deviation of its direction: the radius, or the
     /// larger offset of a chamfer.
     ///
-    /// Addition: what the questions of the operation about the reach of a cross section measure with, for every kind.
+    /// What the questions of the operation about the reach of a cross section measure with, for every kind.
     ///
     /// # Returns
     /// A length, positive.
@@ -2179,7 +2179,7 @@ impl Blended {
     /// The places on the cross section of the contact points left and right, v_left < 0 < v_right; the face of the
     /// blend is the strip between them.
     ///
-    /// Addition: the same along the whole folded blend.
+    /// The same along the whole folded blend.
     pub fn contact_places(&self) -> (f64, f64) {
         (self.contact_ref[0].v, self.contact_ref[1].v)
     }
@@ -2189,7 +2189,7 @@ impl Blended {
     /// radius reaches the axis of a rotation, the apex of a cone or the centre of a ring, beyond which the surface does
     /// not go.
     ///
-    /// Addition: what a caller passes for the range of v without knowing the kind of the cross section.
+    /// What a caller passes for the range of v without knowing the kind of the cross section.
     ///
     /// # Returns
     /// The range (lo, hi) of v, holding [`Blended::contact_places`].
@@ -2240,7 +2240,7 @@ impl Blended {
     /// centre. Positive where `x` lies beyond the sheet, seen from the centre, negative on the side of the centre. On a
     /// blend surface the cross section of the exact solve at u, without one the one at the reference.
     ///
-    /// Addition: which side of the sheet a point lies on, in the cross section, for every kind.
+    /// Which side of the sheet a point lies on, in the cross section, for every kind.
     ///
     /// # Parameters
     /// - `x`: the point, anywhere in space.
@@ -2306,7 +2306,7 @@ impl Blended {
     /// share one: 1 on circles, whose place is an angle; on a chord the width between the contact places over that of
     /// `other`, since a chord that folds measures its place as a length and a procedural one from −1 to 1.
     ///
-    /// Addition: what a cross curve shared by two pieces of a chain needs to be a line of both surfaces.
+    /// What a cross curve shared by two pieces of a chain needs to be a line of both surfaces.
     ///
     /// # Parameters
     /// - `other`: the blend the shared curve was made from, whose place is the parameter of that curve.
@@ -2364,7 +2364,7 @@ impl Blended {
     /// Whether the cross section touches its supports tangentially at the contact points: true for a circle; a chord
     /// crosses them at an angle, so the sheet cuts a support transversally along the contact curve.
     ///
-    /// Addition: the answer of the cross section instead of the assumption that a blend touches its supports.
+    /// The answer of the cross section instead of the assumption that a blend touches its supports.
     ///
     /// # Returns
     /// True for a circle, false for a chord.
@@ -2408,7 +2408,7 @@ impl Blended {
     /// Whether the contact curves become smooth edges of the result: they are where the cross section touches its
     /// supports ([`Blended::contacts_tangential`]), and sharp where it crosses them.
     ///
-    /// Addition: the flag of the edges that follow from the cross section, which a later round reads.
+    /// The flag of the edges that follow from the cross section, which a later round reads.
     ///
     /// # Returns
     /// True for a circle, false for a chord.
@@ -2453,7 +2453,7 @@ impl Blended {
     /// its torus and sphere; for a chord (u, v) on the plane of a translation, (η·u, ε·v) on a cone, (u, ±v) on a
     /// cylinder, and on the plane of a ring (ρ(M) ± v) · (cos u, sin u).
     ///
-    /// Addition: the map the curves on the blend are built from, for callers that place points on it.
+    /// The map the curves on the blend are built from, for callers that place points on it.
     pub fn on_surface(&self, u: f64, v: f64) -> Vec2 {
         match self.map {
             PlaceMap::Same => Vec2::new(u, v),
@@ -2467,7 +2467,7 @@ impl Blended {
     /// [`Blended::on_surface`], and on the ring of a chord about an axis, whose map is not affine, also of its outer
     /// arc.
     ///
-    /// Addition: the region of a search on the blend, one place for what its corners do not show.
+    /// The region of a search on the blend, one place for what its corners do not show.
     ///
     /// # Parameters
     /// - `us`: the range of u.
@@ -2541,7 +2541,7 @@ impl Blended {
     /// unrolled next to `near_u` where the surface is periodic along the edge; v in (−π, π] about the shoulder point on
     /// a circle, the distance from the middle along a chord, which does not roll over.
     ///
-    /// Addition: whether a point of an intersection with the blend lies between its contact curves, v_left < v <
+    /// Whether a point of an intersection with the blend lies between its contact curves, v_left < v <
     /// v_right.
     ///
     /// # Preconditions
@@ -2565,7 +2565,7 @@ impl Blended {
     /// unrolled next to `near_u` where the surface is periodic along the edge; v in (−π, π] about the shoulder point on
     /// a circle, the distance from the middle along a chord, which does not roll over.
     ///
-    /// Addition: where a point of an intersection with the blend lies relative to its contact and cross curves, without
+    /// Where a point of an intersection with the blend lies relative to its contact and cross curves, without
     /// inverting the surface.
     pub fn place_of(&self, s: Vec2, near_u: f64) -> Vec2 {
         let (u, v) = match self.map {
@@ -2600,7 +2600,7 @@ impl Blended {
     /// nearest and the farthest point of the box from its centre, which its corners do not show where the box holds the
     /// centre or reaches around it.
     ///
-    /// Addition: how wide a box of curves on the blend is across it, for the region of a cut.
+    /// How wide a box of curves on the blend is across it, for the region of a cut.
     ///
     /// # Returns
     /// The range (lo, hi) of v.
@@ -2688,7 +2688,7 @@ impl Blended {
     /// surface, which bounds its domain. Empty where the band does not cross the axis, touches it only in a pole
     /// ([`Blended::pole`]), or lies beyond it at both contact points.
     ///
-    /// Addition: the place where the operation trims a band that folds (`Blended::band_folds`) so that the blends
+    /// The place where the operation trims a band that folds (`Blended::band_folds`) so that the blends
     /// beside it in its chain meet each other.
     ///
     /// # Returns
@@ -2749,7 +2749,7 @@ impl Blended {
     /// of its fitted cross section ([`BlendSurface::section_through`]), which is perpendicular to the motion of the
     /// ball, and to the edge only where the ball moves along it.
     ///
-    /// Addition: where a point lies relative to the ball of the blend, e.g. whether a point of another sheet lies in
+    /// Where a point lies relative to the ball of the blend, e.g. whether a point of another sheet lies in
     /// it, and at which u a point of the blend or of a support lies, by the cross sections the surface is made of. The
     /// centre of a ball is asked with [`Blended::ball_through`].
     ///
@@ -2769,7 +2769,7 @@ impl Blended {
     /// which the centre of the ball at u lies by the definition of the blend (see [`BlendSurface`]); unrolled next to
     /// `near_u` for a rotation. Whether the ball there has that centre is the question of the caller.
     ///
-    /// Addition: where a ball that another blend or a corner holds lies along this blend. It is not the cross section
+    /// Where a ball that another blend or a corner holds lies along this blend. It is not the cross section
     /// through the centre ([`Blended::section_through`]) where the radius varies: the circle in which neighbouring
     /// balls meet lies off their centre then, by r · r′ over the speed of the ball, along its motion, and its plane does
     /// not hold the centre. For a constant radius both give the same u, on the exact cross sections, and on the fit
@@ -2928,7 +2928,7 @@ impl Blended {
     /// about the axis for a rotation; empty where it is a point (the sphere) or the blend is procedural, whose centre
     /// has no closed form along the edge.
     ///
-    /// Addition: the spine, on which the corner of three blends of equal radius finds the centre of its sphere.
+    /// The spine, on which the corner of three blends of equal radius finds the centre of its sphere.
     pub fn spine(&self) -> Option<Curve> {
         match self.symmetry.as_ref()? {
             Symmetry::Translation(d) => Some(Curve::Line(Line::new(self.centre - *d * self.t_ref, *d))),
@@ -2940,7 +2940,7 @@ impl Blended {
     /// folded about an axis that lies on the axis, within [`ON_AXIS`] (the sphere that rounds the rim of a rod with the
     /// radius of the rod touches its end in the point on the axis); empty otherwise.
     ///
-    /// Addition: the contact curve of such a side is no curve, and the callers leave it out.
+    /// The contact curve of such a side is no curve, and the callers leave it out.
     pub fn pole(&self, side: SupportSide) -> Option<Vec3> {
         let Some(Symmetry::Rotation(frame)) = self.symmetry else {
             return None;
@@ -2965,7 +2965,7 @@ impl Blended {
     /// The cross curve at u in space, with the place v as its parameter: the circle about the centre at u through
     /// the shoulder point at v = 0, turning towards e × T; the line of a chord through its middle at v = 0, along X.
     ///
-    /// Addition: the curve to the cross curve on the surface, which the geometry has no general way to build. For a
+    /// The curve to the cross curve on the surface, which the geometry has no general way to build. For a
     /// blend surface the curve on it along the line u = const, exactly on the surface.
     pub fn cross_curve(&self, u: f64) -> Curve {
         if self.procedural().is_some() {
@@ -2985,7 +2985,7 @@ impl Blended {
     /// ([`crate::SectionCircle::to_circle`]), which lies on the line u = const of the surface within the accuracy of
     /// the fit. Empty where that circle contracts to a point, and for a chord, whose cross curve is a line.
     ///
-    /// Addition: a cross curve whose parameter another circle maps onto affinely, for a caller that relates the cross
+    /// A cross curve whose parameter another circle maps onto affinely, for a caller that relates the cross
     /// sections of two blends (two blends that end on one circle); the curve on a blend surface along the line
     /// u = const runs exactly on that surface but evaluates through it, and its projection takes the general way.
     ///

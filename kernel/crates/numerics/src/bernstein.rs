@@ -114,7 +114,7 @@ static BINOMIAL_TABLE: [[f64; BINOMIAL_TABLE_SIZE]; BINOMIAL_TABLE_SIZE] = {
 /// The binomial coefficient n over k as `f64`, 0 for k > n. Exact while every intermediate product
 /// binom(n, i) · (n − i) stays below 2⁵³, so up to n = 51; the polynomials of the kernel stay far below.
 ///
-/// Addition: from a table up to n = 51, the rounded product beyond. The subdivision of an
+/// From a table up to n = 51, the rounded product beyond. The subdivision of an
 /// intersection calls it in the inner loops of the coefficients of the normal of a patch (about a thousand calls per
 /// patch), where the product with its rounding took a third of the time of the normal.
 ///

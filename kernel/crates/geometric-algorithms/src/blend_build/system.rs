@@ -619,7 +619,7 @@ impl Build<'_> {
     /// difference. The plane of the cross section, f = (C_A − E)·T, has f″ = (C_A″ − E″)·T + 2(C_A′ − E′)·T′ + (C_A −
     /// E)·T″, with T′ and T″ of the unit tangent from the edge up to its third derivative. B″ = C_A″.
     ///
-    /// Addition: what the derivatives of the frame of the cross section need, which tilts with B′ / |B′|
+    /// What the derivatives of the frame of the cross section need, which tilts with B′ / |B′|
     /// ([`Self::section_rate`]).
     ///
     /// # Errors

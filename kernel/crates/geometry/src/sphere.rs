@@ -104,7 +104,7 @@ impl Sphere {
     /// its pole in its middle, with its rim a circle around it. The handedness of the frame stays, so the normal keeps
     /// its direction. Empty if `towards` is zero.
     ///
-    /// Addition: a sphere whose frame fits a face that the frame it came with does not fit, e.g. a lune of a full round
+    /// A sphere whose frame fits a face that the frame it came with does not fit, e.g. a lune of a full round
     /// through one of its poles.
     ///
     /// # Cost
@@ -157,7 +157,7 @@ impl Sphere {
     /// where the circle separates the poles, so that its points run once around the axis of the sphere, + where they
     /// run the way u grows; 0 where both poles lie on one side of its plane.
     ///
-    /// Addition: the winding of the curve in the parameter plane of a circle on the sphere about an axis other than
+    /// The winding of the curve in the parameter plane of a circle on the sphere about an axis other than
     /// its own, e.g. the contact curve of a ring blend between two spheres along the circle where they meet.
     ///
     /// # Preconditions

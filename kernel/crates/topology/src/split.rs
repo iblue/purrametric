@@ -117,7 +117,7 @@ impl World {
     /// Both edges then have one lane, and the caller gives each a partner with [`World::merge_edges`]: the inverse of
     /// merging two edges of one lane each. The name is that of the original, as for every piece of a split object.
     ///
-    /// Addition: the boolean needs it where two solids touch along a line and the lanes of both operands there have
+    /// The boolean needs it where two solids touch along a line and the lanes of both operands there have
     /// to be paired by the wedges of material between their faces, not by operand (see the boolean, phase 7). An edge
     /// never holds more than two lanes, so the pairs are exchanged through edges of one lane.
     ///
@@ -154,7 +154,7 @@ impl World {
     /// vertices through their edges. The new vertices are pieces of `vertex` and carry its name, as every piece of a
     /// split object does; the feature tells them apart.
     ///
-    /// Addition: the boolean needs it where two solids touch in a point, or along a line whose lanes it paired anew,
+    /// The boolean needs it where two solids touch in a point, or along a line whose lanes it paired anew,
     /// so that the pieces become bodies of their own (see the boolean, phase 7).
     ///
     /// Euler–Poincaré: a vertex more per further fan. A shell through one fan of the vertex counts it once, before and
@@ -317,7 +317,7 @@ impl World {
     /// Euler–Poincaré stays satisfied: a chain of k edges brings k vertices (its end and the k − 1 inside), so
     /// V − E does not change, nor do the faces and loops.
     ///
-    /// Addition: [`World::join_loops`] runs a chain into another loop and [`World::split_face`] back to the same
+    /// [`World::join_loops`] runs a chain into another loop and [`World::split_face`] back to the same
     /// one; a chain that ends inside the face has neither. The slit it leaves is the one that joining two loops leaves,
     /// without the second loop.
     ///
@@ -357,7 +357,7 @@ impl World {
     /// Euler–Poincaré stays satisfied: a chain of k edges brings k + 1 vertices and one loop, so
     /// V − E + Σ_f (2 − L_f) does not change.
     ///
-    /// Addition: [`World::insert_slit`] hangs a chain on the loop it begins at, and a chain that begins inside the
+    /// [`World::insert_slit`] hangs a chain on the loop it begins at, and a chain that begins inside the
     /// face as well has no such loop. The loop it gets is the one [`World::remove_slit`] knows as the rest of a tree
     /// of slits, and removing its edges from either end removes it again.
     ///

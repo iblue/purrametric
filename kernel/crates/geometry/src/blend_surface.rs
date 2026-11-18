@@ -991,7 +991,7 @@ pub struct BlendRunOuts {
 
 /// Where the first cross section of a blend surface is found, from which every other is marched.
 ///
-/// Addition: the geometry names no start, but a procedural surface needs one for its Newton, as the intersection
+/// The geometry names no start, but a procedural surface needs one for its Newton, as the intersection
 /// curve has its seed; only the operation knows it from the topology.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BlendStart {

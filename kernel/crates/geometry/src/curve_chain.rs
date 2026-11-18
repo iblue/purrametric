@@ -744,7 +744,7 @@ impl CurveChain {
     /// sliver on both sides ([`is_sliver`]), at which the second derivative may jump (the curvature of a line into an
     /// arc), and where the curve has no bounds.
     ///
-    /// Addition: the bounds of the higher derivatives of a guided loft, whose guides are chains
+    /// The bounds of the higher derivatives of a guided loft, whose guides are chains
     /// ([`crate::GuidedLoftSurface`]).
     ///
     /// # Parameters

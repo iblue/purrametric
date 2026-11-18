@@ -563,7 +563,7 @@ impl Surface {
     /// also where the two are one point set under another map of the parameters (an axis reversed, a plane turned
     /// within itself) or of different types (a NURBS surface that is a cylinder).
     ///
-    /// Addition: a curve known in the parameter plane of this surface is then known on `other`, moved by d
+    /// A curve known in the parameter plane of this surface is then known on `other`, moved by d
     /// ([`crate::PCurveEval::shifted`]), e.g. the curve of an edge on its face carried onto the coincident face of
     /// another body, where an intersection would fit one.
     ///

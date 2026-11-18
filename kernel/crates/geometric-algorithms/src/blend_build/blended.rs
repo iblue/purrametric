@@ -78,7 +78,7 @@ pub trait GeometricAlgorithmsBlended {
     /// on the circle of the torus), and touches it in a pole where that is 0 within the linear resolution, no fold. A
     /// folded chord never folds: its contact points lie on one side of the axis, and a line between them stays there.
     ///
-    /// Addition: the check of the operation for the second self-intersection over the whole band, not only at its
+    /// The check of the operation for the second self-intersection over the whole band, not only at its
     /// contact curves.
     ///
     /// # Cost
@@ -87,7 +87,7 @@ pub trait GeometricAlgorithmsBlended {
 
     /// The centre of the cross section at u.
     ///
-    /// Addition: where the ball is, e.g. for the centre of a sphere at a corner where three blends meet. A chord has it
+    /// Where the ball is, e.g. for the centre of a sphere at a corner where three blends meet. A chord has it
     /// too: the point at the offsets from both supports, not on the surface.
     fn centre_at(&self, u: f64) -> Vec3;
 

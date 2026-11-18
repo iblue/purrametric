@@ -402,7 +402,7 @@ impl Torus {
     /// largest of the distances from its points, each of which changes by at most as much as the point moves. Not
     /// smooth on the middle circle and on the axis.
     ///
-    /// Addition: the signed distance of a spindle torus is not a distance near the whole surface (near the poles a
+    /// The signed distance of a spindle torus is not a distance near the whole surface (near the poles a
     /// point lies nearer to a pole than to the circle of the tube in its half plane), but a search that needs only a
     /// function of space that vanishes on the surface and changes no faster than a distance can take this one.
     ///

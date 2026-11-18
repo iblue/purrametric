@@ -176,7 +176,7 @@ impl Build<'_> {
     /// `marched` are solutions within [lo, hi], the first at lo or hi, each marched from the one before over at most a
     /// span (a march through breaks); for a closed fit through all breaks of [lo, hi], from lo.
     ///
-    /// Addition: the end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
+    /// The end where the refinement stalls. A span whose deviation (the largest of the circle and the contact
     /// points) has not fallen over [`pm_geometry::FIT_STALLED_HALVINGS`] halvings in a row while it still misses the
     /// accuracy fails the fit at once ([`pm_geometry::Progress`]): beside a fold of the path of the centre the exact
     /// cross sections scatter by about [`pm_numerics::FIT_ACCURACY`] (the system is badly conditioned there), and the
@@ -366,7 +366,7 @@ impl Build<'_> {
     /// solution `s`, on the support and on the blend; ∞ on a support by a curve where `p` carries a place outside the
     /// window of a search from the exact one ([`pm_geometry::CurveSupport::window`]).
     ///
-    /// Addition: a place outside the window. A fit not yet refined can carry a place on a support by a curve far off
+    /// A place outside the window. A fit not yet refined can carry a place on a support by a curve far off
     /// the exact one, beyond where the curve ends, where the curve has no point. The support is evaluated within the
     /// window of a search from the exact place, which reaches a stride (the length of the range of the blend along the
     /// curve) beyond it or to where the curve ends; a place outside lies farther than that from the exact one along the
@@ -525,7 +525,7 @@ impl Build<'_> {
     /// ([`DomainLimit::Singular`], see [`Self::shortened`]), and on a periodic edge where the blend has gone once
     /// around from the other end of [t0, t1] ([`DomainLimit::Loop`]); its limit says which.
     ///
-    /// Addition: the end after a period. The ball on a periodic edge comes back to its cross section at the start
+    /// The end after a period. The ball on a periodic edge comes back to its cross section at the start
     /// after a period and would only repeat itself beyond, and it never leaves the model space: without the end, a
     /// window of many periods fitted it as many times around.
     ///
@@ -639,7 +639,7 @@ impl Build<'_> {
     /// to half of it, the first end at which the fit succeeds with [`DomainLimit::Singular`]; empty if none does.
     /// `marched` holds the solutions through the breaks from `inner` outwards, `join` the join to the chunk before.
     ///
-    /// Addition: the end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
+    /// The end where the fit fails. A fit can fail even where there are cross sections: where the ball runs
     /// into a fold of the path of its centre (it reaches the end of its cross sections with an infinite speed, like
     /// √(u* − u)) or off to infinity (like 1 / (u* − u)²), its derivatives grow without bound towards the end and
     /// refinement does not reach [`pm_numerics::FIT_ACCURACY`] within [`pm_geometry::FIT_MAX_SPANS`] or the parameter

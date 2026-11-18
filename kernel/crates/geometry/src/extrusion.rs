@@ -59,7 +59,7 @@ impl ExtrusionSurface {
     /// P(u) + v·d with the homogeneous coefficients wᵢ · (Pᵢ + v·d) at v0 and v1. Empty otherwise: a conic has no
     /// rational form in its parameter, the angle, and a range over several pieces no single polynomial.
     ///
-    /// Addition: the exact case of the approximation of the surface ([`crate::Surface::approximate`]).
+    /// The exact case of the approximation of the surface ([`crate::Surface::approximate`]).
     ///
     /// # Parameters
     /// - `region`: the region of the parameter plane.
@@ -267,7 +267,7 @@ impl SurfaceEval for ExtrusionSurface {
     /// The extent of the profile over [u0, u1] along d ([`CurveEval::extent_along`]) plus that of the segment from
     /// v0·w to v1·w: d · S = d · P(u) + v (d · w), exact where that of the profile is.
     ///
-    /// Addition: an extrusion side by side with another surface parts from it along its normal long before their
+    /// An extrusion side by side with another surface parts from it along its normal long before their
     /// boxes do, which the extent of the box does not show along a direction that is no axis (an oblique extrusion
     /// beside a loft that nearly follows it).
     fn extent_along(&self, region: Box2, d: Vec3) -> (f64, f64) {

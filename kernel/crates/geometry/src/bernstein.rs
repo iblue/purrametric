@@ -784,7 +784,7 @@ impl<P: VectorSpace> Segment<P> {
     /// convex combination). For m = 1 that is the bound of [`Segment::derivative_bound`]. Every operation on ranges
     /// rounded outward or as an [`UpperBound`], so that the bounds hold for the piece as stored.
     ///
-    /// Addition: the bounds of the higher derivatives of a NURBS curve
+    /// The bounds of the higher derivatives of a NURBS curve
     /// ([`crate::CurveEval::derivative_bounds_to_fourth`]), rational or not, and of the functions of a loft.
     ///
     /// # Preconditions

@@ -189,7 +189,7 @@ pub struct ObjectName {
 
 /// A drawn shape with the object of the world it draws, if any.
 ///
-/// Addition: the shapes of a value carry the object they draw, so that a visualizer can select an object by clicking
+/// The shapes of a value carry the object they draw, so that a visualizer can select an object by clicking
 /// it, e.g. a face in the drawing of a whole world; [`TraceEvent::objects`] only lists the objects of an event.
 #[derive(Clone, Debug)]
 pub struct DrawnShape {

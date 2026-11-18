@@ -43,7 +43,7 @@ impl SupportPoint {
     /// The support at (u, v) from its derivatives `d` (at least of the second order), with the sign that orients
     /// N = S_u × S_v like the normal of the surface and |N|; empty where N vanishes.
     ///
-    /// Addition: the surface is asked for its normal only where N does not vanish. Where it vanishes there is nothing
+    /// The surface is asked for its normal only where N does not vanish. Where it vanishes there is nothing
     /// to orient, and not every surface has a normal there: a loft has none where its derivatives are parallel, and a
     /// Newton of the cross section on a loft whose section map folds, started from the predictor of a step, reached
     /// such a place exactly and failed on the precondition of the normal of the loft.

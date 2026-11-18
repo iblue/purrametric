@@ -422,7 +422,7 @@ impl SectionMap {
     /// and φ‴ = −1/ℓ; on the ray D + E ℓ/2 and nothing above. φ⁗ is zero on every piece and ∞ where a break lies
     /// within the range, at which φ‴ jumps (see [`CurveEval::derivative_bounds_to_fourth`]).
     ///
-    /// Addition: the bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
+    /// The bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
     ///
     /// # Parameters
     /// - `u0`: the start of the range of u.
@@ -932,7 +932,7 @@ impl LoftSection {
     /// the fourth where the curve or the map may jump in its third derivative.
     /// Empty where the curve has no bounds.
     ///
-    /// Addition: the bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
+    /// The bounds of the higher derivatives of a loft surface ([`SurfaceEval::higher_derivative_bounds`]).
     ///
     /// # Parameters
     /// - `u0`: the start of the range of u.
@@ -1616,7 +1616,7 @@ impl LoftSurface {
     /// bound rounded up ([`UpperBound`]), the boxes of Pⱼ − aⱼ on ranges rounded outward. Empty where a curve has no
     /// bounds.
     ///
-    /// Addition: the bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
+    /// The bounds of the higher derivatives of the loft (`about` the origin) and of a guided loft, which
     /// moves L − P with P the point of its anchor ([`crate::GuidedLoftSurface`]).
     ///
     /// # Parameters
@@ -1695,7 +1695,7 @@ impl LoftSurface {
     /// node of the weights lies inside the range of v, where the third derivatives of the weights jump
     /// ([`LoftBlend::smooth_over`]), or a weight is rational.
     ///
-    /// Addition: the enclosures of the derivatives of a loft and of a guided loft
+    /// The enclosures of the derivatives of a loft and of a guided loft
     /// ([`SurfaceEval::derivative_enclosures`]).
     ///
     /// # Preconditions
@@ -1764,7 +1764,7 @@ impl LoftSurface {
     /// The range the definition of the surface gives, without its continuation: [0, 1] along the pieces times
     /// [v₀, vₙ] from the first section to the last. A side face of a loft spans it.
     ///
-    /// Addition: the nearest point of the surface needs a finite range to search ([`SurfaceEval::domain`] is unbounded
+    /// The nearest point of the surface needs a finite range to search ([`SurfaceEval::domain`] is unbounded
     /// in v), as that of a NURBS surface searches the range of its knots.
     ///
     /// # Returns
@@ -1793,7 +1793,7 @@ impl LoftSurface {
     /// on which side of the plane of a section the surface leaves it, over a piece of the section (a region of no
     /// height at its node).
     ///
-    /// Addition: the side to which a loft leaves its first and its last section decides how its caps face, and it must
+    /// The side to which a loft leaves its first and its last section decides how its caps face, and it must
     /// be one side all along a section; only the surface can bound its derivative in v over a region.
     ///
     /// # Parameters
@@ -2093,7 +2093,7 @@ impl SurfaceEval for LoftSurface {
     /// of each piece along d ([`LoftSection::extent_along`]) in place of its box. Conservative up to the rounding of
     /// the sum of the weights.
     ///
-    /// Addition: a loft side by side with another surface parts from it along its normal long before their boxes do,
+    /// A loft side by side with another surface parts from it along its normal long before their boxes do,
     /// which the extent of the box does not show along a direction that is no axis: an oblique cylinder and a loft
     /// between two circles that nearly follows it, 0.1 to 1.3 apart, laid out more pairs of pieces than the search
     /// for start points of their intersection allows.

@@ -129,9 +129,9 @@ pub trait GeometricAlgorithmsCurve {
     /// direction of the axis), with the curves in its parameter plane of its rims: a plane, cylinder, cone, sphere or
     /// torus where the shape is one within `tol`. See [`Revolved`].
     ///
-    /// Deviations: takes the range, because a circle that crosses the axis sweeps a lemon or an apple depending on
-    /// which of its arcs is revolved; the angle, for the rim of the turned curve; and returns the curves of the rims
-    /// with the surface, as the extrusion does, because whoever builds a surface knows them exactly. Empty where the
+    /// Takes the range of the curve, which decides which of its arcs is revolved (for a circle that crosses the axis,
+    /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
+    /// surface, as the extrusion does. Empty where the
     /// surface would be a surface of revolution of no analytic type (an ellipse, a NURBS curve): the geometry does not
     /// have that type yet.
     ///
@@ -961,7 +961,7 @@ pub trait GeometricAlgorithmsSurface {
     /// `ranges` is called only for a pair with a common axis, whose profiles the ranges bound; two planes and every
     /// pair without a common axis are decided by `space` alone.
     ///
-    /// Addition: [`GeometricAlgorithmsSurface::intersect`] answers the same within a boolean, together with the
+    /// [`GeometricAlgorithmsSurface::intersect`] answers the same within a boolean, together with the
     /// curves where the surfaces cross; this is the question alone, e.g. whether two faces side by side can be one.
     ///
     /// # Preconditions

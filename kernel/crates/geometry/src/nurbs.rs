@@ -840,7 +840,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
     /// affine maps and a map that keeps lengths keeps every invariant, so nothing is checked again and the reach of the
     /// extensions is kept.
     ///
-    /// Addition: [`Nurbs::wound`] with the mapped points checked the regularity of every knot interval again, a third
+    /// [`Nurbs::wound`] with the mapped points checked the regularity of every knot interval again, a third
     /// of the classifications of points in faces whose lanes are fits in the parameter plane, which carry the lanes
     /// onto a plane to intersect them.
     ///

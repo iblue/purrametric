@@ -80,7 +80,7 @@ pub(crate) fn crossings<'w, S: FaceSource<'w>>(
 /// stretch. A middle on the boundary joins the stretch to the places beside it, which then reach across it (or to
 /// the end of the range), and the sides are taken anew.
 ///
-/// Addition: a middle on the boundary. `classify` and the intersection with the lanes measure the boundary each with
+/// A middle on the boundary. `classify` and the intersection with the lanes measure the boundary each with
 /// its own tolerance, and a curve that runs along a lane within one of them lies on the boundary there. A piece of a
 /// round rolled on from a change of support begins on the smooth edge it crossed, a little off it within the largest
 /// local tolerance; its contact curve met the edge again just after its start (r = 95.4 of a round beside the cap of a

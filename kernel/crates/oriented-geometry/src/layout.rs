@@ -167,7 +167,7 @@ pub(crate) fn uv_area_centroid(l: LoopRef<'_>, target: f64) -> Result<(f64, Vec2
 /// that the integrand is smooth, and of `chord(from, to)` over the way along a pole between two lanes
 /// ([`pole_chord`]). Returns the integral and the number of spans integrated.
 ///
-/// Addition: one walk around the loop for every integral of Green's theorem, the sign of its area and its centroid.
+/// One walk around the loop for every integral of Green's theorem, the sign of its area and its centroid.
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if the quadrature of a span does not converge.

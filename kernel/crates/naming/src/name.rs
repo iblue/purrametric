@@ -268,7 +268,7 @@ impl Name {
 
     /// The name of an object merged from objects named `parts`: [`Name::merged`] of the distinct parts, or the one
     /// part that is left, e.g. when pieces of one face that a feature split are merged back before they are told
-    /// apart. Addition: the world merges whatever two faces or edges an operation asks for, and only some of those
+    /// apart. The world merges whatever two faces or edges an operation asks for, and only some of those
     /// merges join different names.
     ///
     /// # Preconditions

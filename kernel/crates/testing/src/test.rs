@@ -33,11 +33,9 @@
 //! Whether a part should build or fail is said by its expectations, not by its directory: the failing variants of a
 //! feature lie beside the working ones.
 //!
-//! Deviations from the documented `Expectation`: a failure names the feature by the text of its name and the error by
-//! its code instead of a function on the error, because a file holds no code; bodies are named by the text of their
-//! names (as the logs write it) for the same reason. The file groups the expectations by body, which reads better than
-//! a list; [`PartTest::expectations`] is the documented list. `Genus` is an addition: the holes through a body are a
-//! figure the author knows.
+//! In the file a failure names the feature by the text of its name and the error by its code; bodies are named by the
+//! text of their names (as the logs write it). The file groups the expectations by body; [`PartTest::expectations`]
+//! gives them as a list. `Genus` expects the number of holes through a body.
 
 use std::fs;
 use std::path::{Path, PathBuf};

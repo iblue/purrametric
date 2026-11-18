@@ -273,7 +273,7 @@ impl NurbsSurface {
     /// the extraction and the subdivision; empty where `region` holds more than one piece in a direction, over which
     /// the surface is no single polynomial.
     ///
-    /// Addition: the exact case of the approximation of a surface ([`Surface::approximate`]), with which the
+    /// The exact case of the approximation of a surface ([`Surface::approximate`]), with which the
     /// intersection treats every surface that is not analytic alike.
     ///
     /// # Parameters

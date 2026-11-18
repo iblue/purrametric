@@ -5,9 +5,9 @@
 //! The snapshot file of a test is the JSON of its [`Snapshot`] or [`IntersectionSnapshot`], so the debug tools and the
 //! files share one definition.
 //!
-//! Deviations from the rules of the format, for developers only and never part of what a user sees:
+//! For developers only and never part of what a user sees:
 //! - Objects are named by the text of their names as the logs of the kernel write it (e.g. `Extrude 1`), not by
-//!   [`crate::NameId`]s: a snapshot is a file that outlives every session, and a developer compares it in a diff.
+//!   [`crate::NameId`]s.
 //! - Failures and changes carry texts for developers, shown as they are, e.g. `faces 6 → 7`.
 //! - An error is its code without data (e.g. `Parameter.LengthNotPositive`): an expected failure names the code.
 

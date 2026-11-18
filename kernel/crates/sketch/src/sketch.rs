@@ -48,7 +48,7 @@ impl Sketch {
     /// A planar sketch with the name of its feature (e.g. Sketch 1) and its coordinate system, empty but for its
     /// origin. Fills a gap: the sketch feature creates its sketch empty before the user draws.
     ///
-    /// Addition: every sketch has its origin as a point, (0, 0) of its coordinates, which the solver holds there
+    /// Every sketch has its origin as a point, (0, 0) of its coordinates, which the solver holds there
     /// (see [`Sketch::origin`]). Entities that start there share it, as entities that meet share a point, so that e.g.
     /// a circle whose centre was put on the origin stays there; constraints refer to it as to any point.
     ///

@@ -294,7 +294,7 @@ pub struct FacePiece {
     pub deviation: f64,
     /// The index of the known branch the piece is, empty for a computed one.
     ///
-    /// Addition: whoever passed the known branches already has them (in the boolean they are sections of edges that
+    /// Whoever passed the known branches already has them (in the boolean they are sections of edges that
     /// are or become edges), and must not turn them into edges a second time.
     pub known: Option<usize>,
     /// Per face whether the piece lies beyond it, on the continuation of its surface outside its loops: only for a
@@ -598,7 +598,7 @@ pub trait FaceAlgorithmsFaceRef {
     /// for classifying the samples; empty, then without. The measure cannot fail on the surfaces there are; where a
     /// surface needs a solver for the largest distance, the result becomes a `Result`.
     ///
-    /// Addition: the ring, because the common region lies inside the box of its boundary, which can be a thin part
+    /// The ring, because the common region lies inside the box of its boundary, which can be a thin part
     /// of either face (two discs overlapping in a narrow lens) that the samples over a whole face step over.
     ///
     /// # Preconditions

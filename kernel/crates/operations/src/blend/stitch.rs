@@ -2027,7 +2027,7 @@ fn known_contacts(
 /// both surfaces within the tolerance of their intersection, and they are tangent there: a point of the hints that
 /// touches ([`Hints::touching`]).
 ///
-/// Addition: the touch of the face beyond a smooth edge. The faces of a smooth edge meet G1, and a contact curve that
+/// The touch of the face beyond a smooth edge. The faces of a smooth edge meet G1, and a contact curve that
 /// passes the edge on its support at a distance δ leaves the blend δ²/(2r) off the edge, r its radius, and so off the
 /// face beyond, which leaves the support tangentially there: second order. Where that is within the tolerance, the
 /// blend touches the face, and their intersection needs the point to pass the tangency. The point is a touch, no cut.
@@ -3469,7 +3469,7 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
 /// both lie on each other (a full round, whose pieces share their contact curve there), whose extensions beyond it
 /// continue one line and cross nowhere.
 ///
-/// Addition: the touches of two pieces beyond the faces, which the cut asks of the intersection as points that touch.
+/// The touches of two pieces beyond the faces, which the cut asks of the intersection as points that touch.
 /// The rounds of the three edges of the top face of crossed revolved arc segments end open at its vertices, two at
 /// each. The contact curves of two of them on the top face cross at the vertex where both end, a corner, and again 28
 /// mm away beyond the face, below the base, where their extensions reach. There both share a ball again, and their
@@ -3660,7 +3660,7 @@ fn strips(
 /// rounds of a hexagonal bore of r = 10 in a wall 5.1 thick cross from each corner of the bore through the wall, and
 /// each ends at that mitre (library part 00537991).
 ///
-/// Addition: both ends of the cut may also be where the piece leaves a face of the body, a cut of it on that face ending
+/// Both ends of the cut may also be where the piece leaves a face of the body, a cut of it on that face ending
 /// there, without being corners of the sheet. Two edges opposite each other at a vertex of four, the sharp edge of a
 /// block and the mitre between two bands of a chamfer of its rim: the round of the block edge has no contact curve above
 /// the bands, the two rounds meet between the contact curves of the mitre on the bands, and each end of their cut is
@@ -4051,23 +4051,23 @@ enum Gap {
 /// ring bounds. Without such a ring the face is consumed (the wall of a blind hole shallower than the blend); with more
 /// than one, [`BlendError::Unclosed`].
 ///
-/// Addition: the path of a loop wholly on strips is a closed chain of cuts where the face has no ring: the end face of
+/// The path of a loop wholly on strips is a closed chain of cuts where the face has no ring: the end face of
 /// a square beam whose four long edges are rounded with half its width, cut by each of the four rounds. The path runs
 /// with the face on its left ([`keeps_left`]), which may shrink or grow up to it, also where it is a ring.
 ///
-/// Addition: behind a rim of the opposite convexity the face grows up to the cuts, so the path runs with the part it
+/// Behind a rim of the opposite convexity the face grows up to the cuts, so the path runs with the part it
 /// keeps on the other side than behind a rim of the same convexity: a wall at the foot of a square boss rounded all
 /// around with half its width grows over the foot up to a ring. Of several chains of cuts on the face, the first one
 /// through a vertex of the loop itself is taken: two such bosses on one wall each leave a chain inscribed in the loop
 /// of their foot, and any chain would close both loops.
 ///
-/// Addition: a face with a rim on strips, every cut of which lies on the continuation of its surface beyond it, while
+/// A face with a rim on strips, every cut of which lies on the continuation of its surface beyond it, while
 /// its rim does not make it grow, has no rest: the sheet passes under it, and nothing of it remains on the side the
 /// body keeps. The wall of a boss on a round of its foot, whose ball is wider than the foot and passes through the wall
 /// below that round (a block with a cylinder on it, the top rim of a side of the block rounded with r = 55 where the
 /// round of the foot reaches over it): the body keeps what lies below the sheet, the boss goes with the spandrel.
 ///
-/// Addition: a lane gives way to a path also where another face has given up its edge (`passed`, which this face adds
+/// A lane gives way to a path also where another face has given up its edge (`passed`, which this face adds
 /// the edges of its gaps to): the tip of a face in the wedge of a blend, beside the faces that border its strip. And
 /// where pieces meet in a mitre beyond their contact curves, of several paths those on the face itself come first: the
 /// extension of a neighbouring round runs around the continuation of a face inside its contact range, and would take it

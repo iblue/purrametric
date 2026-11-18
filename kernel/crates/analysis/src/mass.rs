@@ -530,7 +530,7 @@ fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result
 
 /// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)
 /// for an integral over the area of the face), as [`face_integral`] takes it: its triangles and the corrections of
-/// its sides on lanes, the target shared equally by them. Addition: the integral of another quantity of the surface
+/// its sides on lanes, the target shared equally by them. The integral of another quantity of the surface
 /// than the point and the area vector (the curvature, from the second derivatives) needs the same region and sides.
 pub(crate) fn face_density_integral<T: Integrand>(
     face: FaceRef<'_>,

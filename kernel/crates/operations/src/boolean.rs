@@ -90,7 +90,7 @@ pub struct BooleanResult {
     /// side by side on one surface, and at their vertices edges may continue each other on one curve, for
     /// [`crate::OperationsWorld::merge_faces_along`].
     ///
-    /// Addition: the boolean does not merge (see the module), so it tells the feature where to look.
+    /// The boolean does not merge (see the module), so it tells the feature where to look.
     pub edges: Vec<EdgeId>,
 }
 
@@ -117,12 +117,12 @@ pub enum BooleanError {
     /// A ring edge of an operand that the other operand cuts has a curve that does not repeat over its range
     /// ([`pm_topology::EdgeRef::repeats_over_range`]): a seam at the start of its range, across which its pieces
     /// cannot run. A topology without seams needs a ring edge on a curve that runs on; the creator of the edge broke
-    /// that. Addition to the documentation, which assumes it.
+    /// that.
     SeamedRing(EdgeId),
     /// The cuts do not decide the piece of this face: they bound a piece of it without area, a region of it lies
     /// inside the other operand at one seam and outside at another (also at the two sides of a cut that ends inside
     /// the face, which is a contact only if both sides say the same), or the result leaves the shell open there.
-    /// Addition to the documentation: what the intersections give for operands that touch within their tolerances
+    /// What the intersections give for operands that touch within their tolerances
     /// need not be consistent.
     Unresolved(FaceId),
 }

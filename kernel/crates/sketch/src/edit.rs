@@ -87,7 +87,7 @@ pub enum SketchEdit {
         /// The entity.
         entity: SketchRef,
     },
-    /// Replace `remove` by `keep` everywhere and delete `remove`. Addition: the origin always stays; merging another
+    /// Replace `remove` by `keep` everywhere and delete `remove`. The origin always stays; merging another
     /// point with it keeps the origin, whichever of the two is `keep`.
     MergePoints {
         /// The point that stays.

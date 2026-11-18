@@ -52,7 +52,7 @@ impl FaceIndex {
         FaceIndex::of_faces(body.world(), body.faces().map(|f| f.id()).collect())
     }
 
-    /// The index over the faces of `shell`, as [`FaceIndex::new`] over those of a body. Addition: the orientation of
+    /// The index over the faces of `shell`, as [`FaceIndex::new`] over those of a body. The orientation of
     /// a single shell is decided against its faces alone ([`crate::FaceAlgorithmsShellRef::points_outward`]).
     ///
     /// # Cost

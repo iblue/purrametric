@@ -487,7 +487,7 @@ pub trait OperationsWorld {
     /// Afterwards every edge has in this face as many lanes as it has sides in the face: two where both sides belong
     /// to the face, also in the same piece (a slit after `join_loops`, `insert_slit` or `insert_free_slit`).
     ///
-    /// Addition: the slit, for a chain that ends inside the face, e.g. a tangential piece of a boolean that is
+    /// The slit, for a chain that ends inside the face, e.g. a tangential piece of a boolean that is
     /// imprinted because a transversal one ends at one of its ends, while its other end lies inside this face (the
     /// flat end of a cylinder touching another along a line that ends at the rim of the other's end); the topology
     /// keeps an edge ending inside a face as a slit. The same for a chain that lies inside the face with both ends,

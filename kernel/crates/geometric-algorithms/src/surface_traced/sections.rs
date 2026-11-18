@@ -69,7 +69,7 @@ pub(super) type SectionsWay = Result<Option<Sections>, IntersectionError>;
 /// for a smooth d. On X itself, where the proof holds, every point has one nearest centre at the distance r, and d is
 /// smooth about it.
 ///
-/// Addition: the implicit way keeps to [`Surface::implicit`], whose signed distance is a distance near the whole
+/// The implicit way keeps to [`Surface::implicit`], whose signed distance is a distance near the whole
 /// surface; a spindle torus enters it by its parametrization in the general way.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Distance<'s> {

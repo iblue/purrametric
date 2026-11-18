@@ -35,7 +35,7 @@
 //!   sketch, the `CAP_VERTEX` of an extrude, the world origin (`qCreatedBy(makeId("Origin.pointOp"))`), and the edges
 //!   and the entities of sketches that give it a line or a curve.
 //!
-//! Decisions for the frame of a sketch: the coordinates of the program are those of CADFS's frame, which
+//! The frame of a sketch: the coordinates of the program are those of CADFS's frame, which
 //! the translation turns into the kernel's frame on the same plane ([`reference_turn`]). Both frames have the
 //! projection of the world origin as their origin and the normal of the face; they differ in the x axis on tilted
 //! planes.
@@ -688,7 +688,7 @@ impl Builder<'_> {
     /// the query `query` names; empty if the sketch imprints no face, the query names no edge or several, or the face
     /// of the sketch does not have it.
     ///
-    /// Addition: a vertex of an imprint edge where an entity crosses an edge of the face (`INTERSECT` of the edge and
+    /// A vertex of an imprint edge where an entity crosses an edge of the face (`INTERSECT` of the edge and
     /// the entity) is a point of the sketch once the face is imprinted, and tells the piece of the entity as a vertex
     /// between two entities does.
     fn projected_entity(&self, id: &str, query: &Expr) -> Option<Name> {
