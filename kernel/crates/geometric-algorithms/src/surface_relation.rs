@@ -1008,6 +1008,18 @@ fn joints(
 /// cutting the pair into pairs of boxes at the caller, whose branches would have to be joined again where they cross
 /// from box to box.
 ///
+/// Known limit, slow where it is met: a band along whose rim the fold runs just outside it, the rim at a slant to the
+/// cross sections (the round of r = 13.8 over a hole whose contact curve passes 0.05 from the axis of the hole: the
+/// rim of its band moves across the blend by 0.007 rad per unit along it, and the cross sections run back at once
+/// beyond it). A box that holds a stretch of that rim holds the surface beside the band at one of its ends, beyond
+/// the fold and so beyond the plane of the joint: by 1.3·10⁻⁵ at 0.2 from the joint with the band in 64 parts along
+/// its piece, more farther from it, and in proportion to the length of the box, so that no number of boxes within
+/// reason lets every one lie on its side. The joint is then not proven alone, and the search decides the pair in 7
+/// to 9 s by halving its way along the touch. What would prove it: the band as the surface between its two rims
+/// given as curves, its least height over the plane taken along the rims and, across each cross section, over the
+/// arc between them (at an end of the arc or at the lowest point of its circle), with no box that reaches beside the
+/// band.
+///
 /// # Cost
 /// Per joint and region that of [`near_its_side`]; per pair of parts no joint decides that of [`apart`], at most nine
 /// pairs for two joints.

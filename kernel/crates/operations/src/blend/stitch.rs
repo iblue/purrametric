@@ -3174,6 +3174,30 @@ fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
 /// Not through a piece trimmed at its apex, however short: the chain does not turn the bands beside it into each other
 /// but folds back, and they cut each other below the apex in a sharp edge ([`super::trace::TracedPiece::apex`]).
 ///
+/// Decision: the exclusion stays as an optimisation of the cut of two pieces, whose answer it no longer replaces. The
+/// intersection of two closely joined pieces finds the cross circle of their joint, at which both end, and nothing
+/// inside both: with that cut computed for every such pair, each model of the 580 part tests is the same to the bit,
+/// and their features take 46 s in place of 28.5 s (measured on 18 November 2026). The joint is proven alone from the
+/// plane of its cross section, over the bands of both pieces in parts along their edges
+/// ([`super::trace::TracedPiece::tight_band_parts`]), without a search.
+///
+/// Known to be slow without the exclusion, and the place to look first should the cut of two pieces of one chain
+/// ever be slow where the exclusion does not reach (pieces joined through one longer than its strip width): the
+/// round of r = 13.8 over a hole near its axis that keeps the rim of the hole, 16 s in place of 0.13 s, 7 and 9 s for
+/// its two joints. Its contact curve passes 0.05 from the axis of the hole, and a fold of the blend runs just outside
+/// the face along that curve: beyond it the cross sections run back, across the plane of a joint. The band is asked
+/// about in boxes, and the contact curve crosses them at a slant, so that every box at that rim holds a rest of the
+/// folded surface on the wrong side of the plane, with 64 parts as with 8; the rest falls only in proportion to the
+/// number of parts, and some 20 000 would be needed. The proof then fails, the pair goes to the search, and the
+/// search halves its way along the touch at the joint, for which it has no measure but boxes. What would carry the
+/// proof there: the band between its two contact curves themselves, its height over the plane measured along the
+/// curves and across the arcs between them, in place of boxes.
+///
+/// The exclusion also leaves out, before that cut, the crossings of the cuts of one piece and the faces with the
+/// other piece ([`cut_pieces`]). Computed for closely joined pieces, such a cut meets the neighbour at the joint where
+/// it ends, and the crossing becomes a second point there that is grouped with its end: 9 of the 580 part tests then
+/// differ in the bits of a vertex, none in a figure of a body.
+///
 /// # Cost
 /// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
 fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
