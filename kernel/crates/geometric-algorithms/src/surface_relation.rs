@@ -68,8 +68,8 @@ use pm_geometry::{
     ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact, is_sliver,
-    larger_exact, largest_tolerance, part_bounds, same_parameter, smaller_exact, sqrt,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
+    is_sliver, larger_exact, larger_tolerance, part_bounds, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -719,6 +719,37 @@ struct Section {
     plane: Option<Frame>,
 }
 
+impl Section {
+    /// The least and the greatest height of the cross section over [t0, t1] of its curve above the plane z = 0 of the
+    /// frame into which `inverse` maps the world: of a segment the heights of its ends, between which it is linear; of
+    /// a circle those of the whole circle, the height of its centre less and more its radius times the slope of its
+    /// plane against that plane, which bound every arc of it.
+    ///
+    /// # Cost
+    /// Three maps of a point or a vector, or two evaluations of a line.
+    fn heights(&self, inverse: &Transform, (t0, t1): (f64, f64)) -> (f64, f64) {
+        match &self.curve {
+            Curve::Circle(circle) => {
+                let frame = circle.frame();
+                let centre = inverse.apply_point(frame.origin()).z;
+                let (x, y) = (inverse.apply_vector(frame.x()).z, inverse.apply_vector(frame.y()).z);
+                let swing = circle.radius() * sqrt(x * x + y * y);
+                (centre - swing, centre + swing)
+            }
+            curve => {
+                let (a, b) = (
+                    inverse.apply_point(curve.eval(t0)).z,
+                    inverse.apply_point(curve.eval(t1)).z,
+                );
+                (
+                    smaller_exact(a, b, "heights of the ends of a segment, the lower of which bounds it"),
+                    larger_exact(a, b, "heights of the ends of a segment, the higher of which bounds it"),
+                )
+            }
+        }
+    }
+}
+
 impl<'s> Canal<'s> {
     /// The surface as a surface of cross sections, in every way it is one: a blend by its cross sections, a cylinder
     /// by its circles, a torus by the circles of its tube, a cone by its rulings, a plane by the lines of either
@@ -821,13 +852,14 @@ struct Joint {
     at: [f64; 2],
     /// The map from the world into the frame of the plane of the cross section, the plane z = 0 there.
     inverse: Transform,
-    /// The tolerance of the joint ([`joint_tolerance`]).
-    within: f64,
+    /// The least and the greatest height over that plane of the piece of the cross section of the first and of the
+    /// second surface that the joint holds ([`Section::heights`]): how far each reaches beyond either side of it.
+    heights: [(f64, f64); 2],
 }
 
 /// The joints of the surfaces of cross sections `first` (the surface a) and `second` (the surface b): per end of the
 /// region of the first and end of the region of the second whose cross sections are one curve within the tolerance of
-/// the joint ([`joint_tolerance`], the linear resolution unless the caller knows the joint with a larger one;
+/// the joint ([`joint_tolerance`]: the one the caller knows it with, otherwise the linear resolution;
 /// [`GeometricAlgorithmsCurve::parameter_map`]), the arc of the circle or the piece of the segment that both ranges
 /// hold, as a branch with that tolerance as its deviation, its curve that of `first`. Two circles touch along it,
 /// because the normal of each surface is radial in the plane of its cross section; along a segment the surfaces touch
@@ -880,10 +912,11 @@ fn joints(
                 (va.0 * on_first.scale, va.1 * on_first.scale),
                 (vb.0 * on_second.scale, vb.1 * on_second.scale),
             );
-            let within = joint_tolerance((first, ua), (second, ub), known);
-            let Some((alpha, beta)) = on_first
-                .curve
-                .parameter_map(ta.0, ta.1, &on_second.curve, tb.0, tb.1, within)
+            let (within, measured_again) = joint_tolerance((first, ua), (second, ub), known);
+            let Some((alpha, beta)) =
+                on_first
+                    .curve
+                    .parameter_map(ta.0, ta.1, &on_second.curve, tb.0, tb.1, measured_again)
             else {
                 continue;
             };
@@ -918,11 +951,22 @@ fn joints(
                 deviation: within,
                 ..Raw::exact(on_first.curve.clone(), pcurve_a, pcurve_b, (t0, t1), false, contact)
             };
+            let inverse = plane.to_world().inverse();
+            // The piece of the cross section of the second that the joint holds, in the parameter of its own curve.
+            let (s0, s1) = ((t0 - beta) / alpha, (t1 - beta) / alpha);
+            let on_its_own = (
+                smaller_exact(s0, s1, "the mapped ends of a range, the lower"),
+                larger_exact(s0, s1, "the mapped ends of a range, the higher"),
+            );
+            let heights = [
+                on_first.heights(&inverse, (t0, t1)),
+                on_second.heights(&inverse, on_its_own),
+            ];
             found.push(Joint {
                 branch,
                 at: [ua, ub],
-                inverse: plane.to_world().inverse(),
-                within,
+                inverse,
+                heights,
             });
             // This end of the first region lies at that joint.
             break;
@@ -966,7 +1010,17 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
         let stretch = |i: usize| {
             let (canal, uv) = sides[i];
             let along = (canal.around.other(), joint.at[i]);
-            near_its_side(canal.surface, uv, along, &joint.inverse, (tol, joint.within))
+            near_its_side(
+                canal.surface,
+                uv,
+                along,
+                &joint.inverse,
+                Sides {
+                    tol,
+                    own: joint.heights[i],
+                    other: joint.heights[1 - i],
+                },
+            )
         };
         let (Some((above_a, reach_a, inner_a)), Some((above_b, reach_b, inner_b))) = (stretch(0), stretch(1)) else {
             return false;
@@ -1047,9 +1101,11 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
 }
 
 /// The tolerance of the joint of the cross section at `ua` of `first` (the surface a) with the one at `ub` of
-/// `second` (the surface b), how far apart both may lie and be one curve: the largest deviation of the tangential
-/// branches of `known` that run along both cross sections, each curve in its parameter plane on the line of its cross
-/// section at both ends of the branch, within the parameter resolution; the linear resolution without one.
+/// `second` (the surface b), how far apart both may lie and be one curve, and the tolerance with which the map of
+/// their parameters measures it. The first is the largest tolerance of the tangential branches of `known` that run
+/// along both cross sections (each curve in its parameter plane on the line of its cross section at both ends of the
+/// branch, within the parameter resolution), the second that and the linear resolution; both the linear resolution
+/// without such a branch.
 ///
 /// Decision: the tolerance of a joint comes from whoever built it, as the deviation of the branch it knows there, and
 /// the relation proves with it. Two pieces of a round whose supports are tangent to each other only within the
@@ -1060,25 +1116,35 @@ fn joints_are_all(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, jo
 /// the relation's own within which two cross sections are one curve, e.g. the largest tolerance of an edge; the
 /// intersection would then call surfaces joined that lie a hundred tolerances of the call apart, on no one's word.
 ///
+/// Decision: the map measures a tolerance its creator measured once more, by the points it pairs, and two
+/// measurements of one distance agree up to the linear resolution, not to the bit. Two cross circles of the rounds of
+/// a hollow torus, known with 4.1460779·10⁻⁵, lay 4.1460773·10⁻⁵ apart by their feet and a rounding more by the paired
+/// points, and the joint was not found. The deviation of the branch stays what the creator gave.
+///
 /// # Cost
 /// Per known branch four evaluations of a curve in a parameter plane.
-fn joint_tolerance((first, ua): (Canal<'_>, f64), (second, ub): (Canal<'_>, f64), known: &[IntersectionBranch]) -> f64 {
+fn joint_tolerance(
+    (first, ua): (Canal<'_>, f64),
+    (second, ub): (Canal<'_>, f64),
+    known: &[IntersectionBranch],
+) -> (f64, f64) {
     let along = |canal: Canal<'_>, pcurve: &PCurve, k: &IntersectionBranch, at: f64| {
         let axis = canal.around.other().index();
         [k.t0, k.t1]
             .into_iter()
             .all(|t| same_parameter(pcurve.eval(t).component(axis), at))
     };
-    largest_tolerance(
-        known
-            .iter()
-            .filter(|k| {
-                k.contact == Contact::Tangential
-                    && along(first, &k.pcurve_a, k, ua)
-                    && along(second, &k.pcurve_b, k, ub)
-            })
-            .map(|k| k.deviation),
-    )
+    let known_with = known
+        .iter()
+        .filter(|k| {
+            k.contact == Contact::Tangential && along(first, &k.pcurve_a, k, ua) && along(second, &k.pcurve_b, k, ub)
+        })
+        .map(IntersectionBranch::tolerance)
+        .reduce(larger_tolerance);
+    match known_with {
+        Some(within) => (within, within + LINEAR_RESOLUTION),
+        None => (LINEAR_RESOLUTION, LINEAR_RESOLUTION),
+    }
 }
 
 /// The piece in the parameter of the first cross section that both ranges hold, `vb` mapped to the first by
@@ -1102,6 +1168,18 @@ fn common_arc(va: (f64, f64), vb: (f64, f64), alpha: f64, beta: f64, period: Opt
         "the ends of two ranges, the earlier of which bounds both",
     );
     (compare_exact(t0, t1, "the ends of the common arc") == Ordering::Less).then_some((t0, t1))
+}
+
+/// What the side of a region at a joint is asked with ([`on_its_side`]).
+#[derive(Clone, Copy, Debug)]
+struct Sides {
+    /// The tolerance of the intersection.
+    tol: f64,
+    /// The least and the greatest height over the plane of the joint of the cross section of the region asked
+    /// ([`Joint`]).
+    own: (f64, f64),
+    /// Those of the cross section of the other region.
+    other: (f64, f64),
 }
 
 /// The stretch of the region `uv` of `surface` next to its end at the cross section `joint` of the parameter `along`
@@ -1128,7 +1206,7 @@ fn near_its_side(
     uv: Box2,
     (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
-    tolerances: (f64, f64),
+    sides: Sides,
 ) -> Option<(bool, f64, f64)> {
     let axis = along.index();
     let (lo, hi) = (uv.min.component(axis), uv.max.component(axis));
@@ -1139,7 +1217,7 @@ fn near_its_side(
     let mut inner = if at_min { hi } else { lo };
     for _ in 0..=MAX_NEAR_HALVINGS {
         let near = if at_min { (lo, inner) } else { (inner, hi) };
-        if let Some((above, reach)) = on_its_side(surface, over(near), (along, joint), inverse, tolerances)
+        if let Some((above, reach)) = on_its_side(surface, over(near), (along, joint), inverse, sides)
             && compare_exact(
                 reach,
                 MAX_LOCAL_TOL,
@@ -1184,8 +1262,17 @@ fn apart(part: (Canal<'_>, Box2), other: (Canal<'_>, Box2), tol: f64) -> bool {
 /// the derivative is missing.
 ///
 /// Why this suffices for [`joints_are_all`]: two points of the surfaces within the tolerance of each other have
-/// heights over the plane that differ by at most it, and with each surface on its closed side both lie within `tol` +
-/// `slack` of the plane, so in the slivers: within their reaches of the circle.
+/// heights over the plane that differ by at most it, and with each surface on its side up to its slack, a point of
+/// one lies within the tolerance and the slack of the other of the plane, so in its sliver: within its reach of the
+/// circle.
+///
+/// Decision: the slack of a region is what its own cross section reaches beyond its side of the plane at the joint
+/// ([`Sides`]), not one allowance for both. The plane is that of the cross section of the first region, which lies in
+/// it; the cross section of the second lies as far beside it as the two lie apart, nothing where they are one circle
+/// and the tolerance of the joint where its creator knows them apart. With one allowance of the linear resolution a
+/// joint known with 4.1·10⁻⁵ was found and not shown alone, the second region reaching that far beyond its side; with
+/// the tolerance of the joint as the allowance of both, the slivers of every joint known within the linear resolution
+/// grew with it, and two of them were no longer shown alone.
 ///
 /// Decision: strip by strip across the band. How fast a round leaves the plane of a cross section differs across its
 /// band: on the side of its edge towards which the edge bends, its cross sections part slowly, and where the band
@@ -1201,7 +1288,7 @@ fn on_its_side(
     uv: Box2,
     (along, joint): (ParameterAxis, f64),
     inverse: &Transform,
-    tolerances: (f64, f64),
+    sides: Sides,
 ) -> Option<(bool, f64)> {
     let local = surface.transformed(inverse);
     let around = along.other().index();
@@ -1209,7 +1296,7 @@ fn on_its_side(
     let mut found: Option<(bool, f64)> = None;
     for w in bounds.windows(2) {
         let strip = Box2::new(uv.min.with_component(around, w[0]), uv.max.with_component(around, w[1]));
-        let (above, reach) = strip_on_its_side(&local, strip, (along, joint), tolerances)?;
+        let (above, reach) = strip_on_its_side(&local, strip, (along, joint), sides)?;
         found = match found {
             None => Some((above, reach)),
             Some((side, _)) if side != above => return None,
@@ -1227,12 +1314,14 @@ fn on_its_side(
 }
 
 /// [`on_its_side`] of one strip of a region, `local` the surface placed in the frame of the plane. Halving the stretch
-/// towards the joint, every piece lies on the side of the first, or on the plane within `slack` (the circle of the
-/// other surface lies on this one within it); the pieces farther than `tol` + `slack` from the plane are beyond the
-/// slab in which the other surface can come within the tolerance, and the stretch from the first piece that is not (or
-/// after [`MAX_SIDE_HALVINGS`] halvings) to the joint is the sliver, whose points lie within its length times the bound
-/// of the derivative along the cross sections at the joint. Empty where a piece lies on the other side, or the bound
-/// is missing.
+/// towards the joint, every piece lies on the side of the first, or beyond the plane by no more than the cross section
+/// of the region itself reaches beyond it at the joint and the linear resolution (its slack). The pieces farther from
+/// the plane than the tolerance and the slack of the other region are beyond the slab in which the other surface can
+/// come within the tolerance, and the stretch from the first piece that is not to the joint is the sliver, whose
+/// points lie within its length times the bound of the derivative along the cross sections at the joint. Where every
+/// piece is beyond the slab, down to the joint after [`MAX_SIDE_HALVINGS`] halvings (the cross section of the strip
+/// stands off the plane on its side, as on the half of two tilted cross circles where they gape), the strip has no
+/// sliver and its reach is 0. Empty where a piece lies beyond its slack on the other side, or the bound is missing.
 ///
 /// # Cost
 /// Per halving a box of the surface over a piece, and a bound of the derivative over the sliver.
@@ -1240,7 +1329,7 @@ fn strip_on_its_side(
     local: &Surface,
     uv: Box2,
     (along, joint): (ParameterAxis, f64),
-    (tol, slack): (f64, f64),
+    Sides { tol, own, other }: Sides,
 ) -> Option<(bool, f64)> {
     let axis = along.index();
     let at_min = compare_exact(
@@ -1265,30 +1354,37 @@ fn strip_on_its_side(
         0.0,
         "the middle of a box against the plane, far from it",
     ) != Ordering::Less;
+    // How far the cross section of a region reaches beyond its side of the plane, and the linear resolution for how
+    // its surface follows it.
+    let beyond = |(lowest, highest): (f64, f64), above: bool| {
+        let reaches = if above { -lowest } else { highest };
+        larger_exact(
+            reaches,
+            0.0,
+            "a height beyond a side of the plane, none where it lies on the side",
+        ) + LINEAR_RESOLUTION
+    };
+    let (slack, slab) = (beyond(own, above), tol + beyond(other, !above));
     for _ in 0..MAX_SIDE_HALVINGS {
         let half = stretch / 2.0;
         let depth = least(local.bounding_box(piece(half, stretch)), above);
         if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
             return None;
         }
-        if compare_exact(
-            depth,
-            tol + slack,
-            "a box rounded outward against the slab it must clear",
-        ) != Ordering::Greater
-        {
+        if compare_exact(depth, slab, "a box rounded outward against the slab it must clear") != Ordering::Greater {
             break;
         }
         stretch = half;
     }
     let sliver = piece(0.0, stretch);
-    if compare_exact(
-        least(local.bounding_box(sliver), above),
-        -slack,
-        "a box rounded outward against its side of the plane",
-    ) == Ordering::Less
-    {
+    let depth = least(local.bounding_box(sliver), above);
+    if compare_exact(depth, -slack, "a box rounded outward against its side of the plane") == Ordering::Less {
         return None;
+    }
+    if compare_exact(depth, slab, "a box rounded outward against the slab it must clear") == Ordering::Greater {
+        // No piece lies in the slab, down to the joint: the cross section of the strip itself stands off the plane
+        // on its side by more than the other surface can come near. The strip has no sliver.
+        return Some((above, 0.0));
     }
     let speed = local.derivative_bounds(sliver)?.component(axis);
     Some((above, stretch * speed))
@@ -1585,6 +1681,15 @@ mod tests {
             let off = rim.eval(on_b.x, on_b.y).dist(p);
             assert!(off <= JOINT_TOLERANCE, "on the second at {t}: {off}");
         }
+        // Known with exactly how far the circles lie apart, twice the tilt at the radius 1: the joint all the same.
+        // The map of the parameters measures that distance a second time and agrees with it up to the resolution,
+        // and the second round is allowed beyond its side of the plane by what its circle reaches beyond it.
+        let gap = 2.0 * pm_numerics::sin(TILT);
+        let exact = [known_joint([0.0, 0.0], Contact::Tangential, gap)];
+        let r = related(&straight, &rim, &region, &exact, TOL);
+        assert!(r.complete);
+        assert_eq!(r.branches.len(), 1);
+        assert_eq!(r.branches[0].deviation, gap);
         // The tolerance is that of the joint alone: a branch that does not hold the circles, one along other cross
         // sections, and one along which the surfaces cut across leave the pair as without it.
         for other in [
@@ -1595,6 +1700,112 @@ mod tests {
         ] {
             assert!(related(&straight, &rim, &region, &[other], TOL).branches.is_empty());
         }
+    }
+
+    #[test]
+    fn a_strip_whose_cross_section_stands_off_the_plane_of_a_joint_has_no_sliver() {
+        // The tilted joint pair: where the circles reach farthest from the line they turn about, that of the rim
+        // round stands off the plane of the cross section of the straight round on its own side, by more than the
+        // straight round can come near. Those strips of its band hold no point in the slab and have no sliver, the
+        // others one as ever; tilted the other way the circle dips beyond the plane there and every strip has one.
+        // Either way the joint is all the regions hold.
+        let gap = 2.0 * pm_numerics::sin(TILT);
+        let known = [known_joint([0.0, 0.0], Contact::Tangential, gap)];
+        let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
+        let along = (pm_geometry::ParameterAxis::U, 0.0);
+        let mut without_a_sliver = [0, 0];
+        for (way, tilt) in [TILT, -TILT].into_iter().enumerate() {
+            let (straight, rim) = tilted_joint_pair(tilt);
+            let r = related(&straight, &rim, &region, &known, TOL);
+            assert!(r.complete, "tilted by {tilt}");
+            assert_eq!(r.branches.len(), 1);
+            // The plane of the cross section of the straight round at its start, across its edge.
+            let across = Vec3::new(pm_numerics::sin(tilt), -pm_numerics::cos(tilt), 0.0);
+            let inverse = frame(Vec3::new(5.0, 0.0, 3.0), across).to_world().inverse();
+            let circle = super::Section {
+                curve: Curve::Circle(Circle::new(frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y), 1.0)),
+                scale: 1.0,
+                plane: None,
+            };
+            let own = circle.heights(&inverse, (0.0, TAU));
+            let sides = super::Sides {
+                tol: TOL,
+                own,
+                other: (0.0, 0.0),
+            };
+            let local = rim.transformed(&inverse);
+            let bounds: Vec<f64> = pm_numerics::part_bounds(-1.6, 1.6, super::SIDE_STRIPS).collect();
+            for w in bounds.windows(2) {
+                let strip = Box2::new(Vec2::new(0.0, w[0]), Vec2::new(FRAC_PI_2, w[1]));
+                let (above, reach) = super::strip_on_its_side(&local, strip, along, sides)
+                    .expect("the strip lies on its side within what its circle reaches beyond it");
+                // The general case, by samples: the least height of the strip on its side of the plane.
+                let mut least = f64::MAX;
+                for i in 0..=64 {
+                    for j in 0..=8 {
+                        let (u, v) = (
+                            FRAC_PI_2 * f64::from(i * i) / 4096.0,
+                            w[0] + (w[1] - w[0]) * f64::from(j) / 8.0,
+                        );
+                        let z = local.eval(u, v).z;
+                        least = least.min(if above { z } else { -z });
+                    }
+                }
+                // The slab the straight round can come into: the tolerance, and the resolution its surface follows
+                // its circle within.
+                let slab = TOL + LINEAR_RESOLUTION;
+                if reach == 0.0 {
+                    without_a_sliver[way] += 1;
+                    assert!(
+                        least > slab,
+                        "a strip without a sliver that comes to {least} of the plane"
+                    );
+                } else {
+                    assert!(least <= slab, "a sliver of a strip that stays {least} off the plane");
+                    assert!(reach < 10.0 * TOL, "{reach}");
+                }
+            }
+        }
+        assert!(
+            without_a_sliver[0] >= 1,
+            "tilted one way the circle stands off the plane"
+        );
+        assert_eq!(without_a_sliver[1], 0, "tilted the other way it dips beyond the plane");
+    }
+
+    #[test]
+    fn the_heights_of_a_cross_section_over_a_plane_bound_those_of_its_points() {
+        // A circle tilted against the plane z = 1 and lifted off it, and a segment across it: the heights the cross
+        // section gives hold those of its points (the general case, by samples), a circle's to the bit of the
+        // extremes of its whole turn, a segment's at its ends.
+        let over = frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z).to_world().inverse();
+        let tilted = Frame::new(Vec3::new(0.3, -0.2, 1.05), Vec3::new(0.1, 0.2, 1.0), Vec3::X).expect("not parallel");
+        let circle = super::Section {
+            curve: Curve::Circle(Circle::new(tilted, 2.0)),
+            scale: 1.0,
+            plane: Some(tilted),
+        };
+        let (lowest, highest) = circle.heights(&over, (0.3, 1.1));
+        let sampled: Vec<f64> = (0..=720)
+            .map(|k| circle.curve.eval(TAU * f64::from(k) / 720.0).z - 1.0)
+            .collect();
+        let (least, most) = sampled
+            .iter()
+            .fold((f64::MAX, f64::MIN), |(lo, hi), &z| (lo.min(z), hi.max(z)));
+        assert!(lowest <= least && least - lowest < 1e-4, "{lowest} against {least}");
+        assert!(highest >= most && highest - most < 1e-4, "{highest} against {most}");
+        let segment = super::Section {
+            curve: Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.5), Vec3::new(0.6, 0.0, 0.8))),
+            scale: 1.0,
+            plane: None,
+        };
+        let (lowest, highest) = segment.heights(&over, (-1.0, 2.0));
+        assert!(
+            (lowest - (-1.3)).abs() < 1e-12 && (highest - 1.1).abs() < 1e-12,
+            "{lowest}, {highest}"
+        );
+        // The other way round along the segment: the same heights.
+        assert_eq!(segment.heights(&over, (2.0, -1.0)), (lowest, highest));
     }
 
     #[test]
@@ -1849,11 +2060,15 @@ mod tests {
         let plane_of_the_joint = frame(centre, Vec3::Y).to_world().inverse();
         let band = Box2::new(Vec2::new(0.0, -FRAC_PI_4), Vec2::new(FRAC_PI_2, FRAC_PI_4));
         let along = (pm_geometry::ParameterAxis::U, 0.0);
-        let tolerances = (TOL, LINEAR_RESOLUTION);
-        let (above, at_once) = super::strip_on_its_side(&rim.transformed(&plane_of_the_joint), band, along, tolerances)
+        let sides = super::Sides {
+            tol: TOL,
+            own: (0.0, 0.0),
+            other: (0.0, 0.0),
+        };
+        let (above, at_once) = super::strip_on_its_side(&rim.transformed(&plane_of_the_joint), band, along, sides)
             .expect("the band lies on its side of the plane");
         let (side, by_strips) =
-            super::on_its_side(&rim, band, along, &plane_of_the_joint, tolerances).expect("so does every strip");
+            super::on_its_side(&rim, band, along, &plane_of_the_joint, sides).expect("so does every strip");
         assert_eq!(above, side);
         assert!(at_once > pm_numerics::MAX_LOCAL_TOL, "{at_once}");
         assert!(by_strips <= pm_numerics::MAX_LOCAL_TOL / 2.0, "{by_strips}");
@@ -1875,10 +2090,10 @@ mod tests {
         // one sliver within a fifth.
         let (_, slim) = joint_pair();
         let plane_of_the_joint = frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y).to_world().inverse();
-        let (_, at_once) = super::strip_on_its_side(&slim.transformed(&plane_of_the_joint), band, along, tolerances)
+        let (_, at_once) = super::strip_on_its_side(&slim.transformed(&plane_of_the_joint), band, along, sides)
             .expect("the band lies on its side of the plane");
         let (_, by_strips) =
-            super::on_its_side(&slim, band, along, &plane_of_the_joint, tolerances).expect("so does every strip");
+            super::on_its_side(&slim, band, along, &plane_of_the_joint, sides).expect("so does every strip");
         assert!(
             by_strips <= at_once && at_once <= 1.2 * by_strips,
             "{by_strips} against {at_once}"
@@ -1899,7 +2114,11 @@ mod tests {
             region.uv_b,
             (pm_geometry::ParameterAxis::U, 0.0),
             &plane_of_the_joint,
-            (TOL, LINEAR_RESOLUTION),
+            super::Sides {
+                tol: TOL,
+                own: (0.0, 0.0),
+                other: (0.0, 0.0),
+            },
         );
         assert!(whole.is_none(), "the rim round crosses the plane beyond a half turn");
         let r = related(&straight, &rim, &region, &[], TOL);
