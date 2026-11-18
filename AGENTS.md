@@ -16,6 +16,8 @@ Wir implementieren und verbessern. Wir prüfen Performance und Robustheit und ve
 
 **Sei mutig.** Wenn klar ist, dass die Architektur oder die Idee schwach ist, sich herauskristallisiert, dass etwas nicht trägt oder eine Sammlung von Sonderlösungen wird, refactore. Reiß es ggf. raus und bau es komplett neu. Das benötigt im Einzelfall Fingerspitzengefühl und eine gute Abwägung. Wenn du dir nicht sicher bist, was richtig wäre, berichte deine Bedenken und stoppe.
 
+**Keine weitere Sonderregel.** Prüfe vor jedem Fix, was er dem Code hinzufügen würde. Wäre es eine weitere Fallunterscheidung in einer bestehenden Entscheidung, eine weitere Regel in einer Kette von Regeln, deren Vorrang aus der Reihenfolge im Code kommt, oder ein Schwellwert oder eine Konstante, die mit einem einzelnen Teil, Test oder Bug Report begründet ist, dann fehlt das Prinzip. Bau den Fix nicht. Halte an und berichte: welche Entscheidung betroffen ist, welche Regeln es dort schon gibt, welche eine Regel sie ersetzen würde und was der Umbau kostet. Dieses Anhalten ist die erwartete Arbeit, kein Abbruch; es geht jeder Anweisung vor, weiterzumachen, auch einem Wakeup. Ein grüner Test ist kein Ziel: Ein Fix ist fertig, wenn er aus einer Regel folgt, die auch die Fälle erklärt, die es schon gab.
+
 **DRY:** Bevor eine Funktion geschrieben wird, wird die gesucht, die es schon tut. Reicht sie nicht, wird sie an ihrem Ort erweitert. Zwei Implementierungen desselben Algorithmus sind ein Fehler der Architektur. Eine Umwandlung findet an genau einer Stelle statt. Um schnell zu prüfen, welche Funktionen schon existieren und wie sie funktionieren, kannst du die Inline-Doku verwenden, sie sollte üblicherweise bereits gebaut sein. Siehe [doc/doku-schreiben.md](doc/doku-schreiben.md).
 
 **Ort einer Funktion:** Eine Operation auf einem Typ ist eine Methode dieses Typs (bzw. seiner Extension) in dessen Crate. Ein freier oder privater Helper ist nur zulässig, wenn er ein Konzept seines eigenen Moduls betrifft. Rechnet er nur mit Typen tieferer Crates (z. B. `Vec3` → `f64` für den Winkel zwischen zwei Richtungen), gehört er öffentlich in das tiefste Crate, das diese Typen kennt; vorher wird dort und im ganzen Kernel nach einer bestehenden Fassung gesucht.
@@ -59,6 +61,10 @@ Kommunikation auf Deutsch. Englische Fachausdrücke werden nicht eingedeutscht, 
 
 Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Projekt gehören in diese Datei.
 
+**Pläne:** Ein Plan beginnt mit dem Ziel und dem Prinzip, nach dem gebaut wird; darunter stehen die offenen Punkte. Messungen und Verlauf stehen am Ende oder in der Commit-Message. Fortschritt wird am Prinzip gemessen, nicht an der Zahl der Tests, die noch scheitern.
+
+**Weitermachen:** Wer nach einer Unterbrechung, einer Zusammenfassung des Kontexts oder einem Wakeup weitermacht, liest zuerst Ziel und Prinzip im Plan und prüft den nächsten offenen Punkt dagegen. Folgt er aus dem Prinzip, geht es weiter. Wäre er eine weitere Sonderregel, gilt „Keine weitere Sonderregel“. Hat der Anwender zuletzt gesagt, dass gewartet wird, wird gewartet.
+
 `pgrep -f` immer mit einer eckigen Klammer im Muster aufrufen, z. B. `pgrep -f "[h]f download"` statt `pgrep -f "hf download"`. Ohne Klammer findet das Muster auch die eigene Befehlszeile (etwa die einer Warteschleife), und das Warten endet nie.
 
 # Architektur
@@ -69,7 +75,9 @@ Keine Memories anlegen, außer ich bitte ausdrücklich darum. Regeln für das Pr
 
 **Kosten:** Jede Entscheidung über Datenlayout oder Algorithmus nennt ihre Kosten (Komplexität, Speicher pro Objekt, Allokationen) für eine realistische World (wie sie das Modul `arena` in `pm-arena` beschreibt). Innere Schleifen kommen ohne Allokation und ohne dynamischen Aufruf aus.
 
-**Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet.
+**Prinzip vor Fällen:** Eine Entscheidung mit mehr als zwei Fällen (z. B. wo eine Kontaktkurve endet und was einen Blend kappt) hat eine allgemeine Regel, aus der die Fälle folgen, und eine vollständige Tabelle der Fälle. Beides steht in einem Markdown unter `doc/`, bevor Code dazu entsteht oder erweitert wird, und der Anwender nimmt es ab. Der Code setzt die Regel um: Er sammelt die Kandidaten und entscheidet nach der einen Regel. Der Vorrang zwischen Fällen ergibt sich nie aus der Reihenfolge im Code.
+
+**Spezialfälle:** Ein Spezialfall ist eine Optimierung: Er liefert innerhalb der Toleranz dasselbe wie der allgemeine Fall und wird dagegen getestet. Fälle ohne allgemeinen Fall sind keine Spezialfälle, sondern ein fehlendes Prinzip.
 
 **DRY** Dies ist ein großes Projekt. Um keine Dinge mehrfach zu machen, ist immer zu überprüfen, ob die Funktionalität schon vorhanden ist.
 
