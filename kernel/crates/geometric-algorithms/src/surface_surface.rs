@@ -122,7 +122,7 @@ fn intersect_within(
 ) -> Result<SurfaceIntersection, IntersectionError> {
     // What the surfaces know of each other: all the region holds where a rule proves it, otherwise known branches for
     // the closed forms and the search.
-    let related = related(a, b, region, tol);
+    let related = related(a, b, region, &hints.known, tol);
     if related.complete {
         pm_trace::Trace::step(pm_trace::Module::GeometricAlgorithms, "ssi.related", || {
             (

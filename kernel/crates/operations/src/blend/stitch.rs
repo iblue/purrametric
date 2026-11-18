@@ -3172,16 +3172,7 @@ fn outside_its_piece(traced: &Traced, cut: &SewCut) -> bool {
 /// # Cost
 /// A search over the pieces joined at cross curves, a handful; per short piece the length of its edge over its range.
 fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
-    let sheet = &traced.sheet;
-    let crosses = |p: usize| -> BTreeSet<usize> {
-        sheet.pieces[p]
-            .loops
-            .iter()
-            .flatten()
-            .map(|u| u.curve)
-            .filter(|&c| matches!(sheet.curves[c].kind, SheetCurveKind::Cross))
-            .collect()
-    };
+    let crosses = |p: usize| traced.sheet.cross_curves(p);
     let short = |p: usize| {
         let piece = &traced.pieces[p];
         let (a, b) = piece.range;
@@ -3232,7 +3223,15 @@ fn joined_closely(world: &World, traced: &Traced, i: usize, j: usize) -> bool {
 /// blend surface, which lies on its line u = const within the accuracy of the fit (a tenth of the linear resolution),
 /// so that a procedural blend gives the circle as well. The parameter v of both is the angle from the shoulder, and the
 /// circle of one maps onto that of the other affinely (a turn, perhaps reversed) wherever both lie on each other within
-/// the linear resolution, the deviation of the branch.
+/// the tolerance of the joint, the deviation of the branch: the largest tolerance of the cross curves both pieces
+/// share in the sheet, the linear resolution where they share none.
+///
+/// Decision: the tolerance of the cross curve, not the linear resolution. The sheet measured how far the cross curve
+/// of a joint lies from both pieces; where their supports are tangent to each other only within the angular
+/// tolerance, the two cross circles are tilted against each other (2.4·10⁻⁵ at the last corner edge of a plate beside
+/// a round rolled on), and the joint is that curve with that tolerance. The intersection takes the tolerance of the
+/// joint from this branch and proves with it that the pieces meet nowhere else; within the linear resolution the
+/// circles were two, no branch was known, and the search of the wedge between them ran into its limit of pairs.
 ///
 /// Which pieces share a ball, by their ends ([`PieceEnd`]), and why only joints give a circle: two blends of one radius
 /// touch along a whole circle only where they share a ball and their cross sections through its centre lie in one
@@ -3296,6 +3295,14 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
     let (own_a, own_b) = (sections(i, a), sections(j, b));
     let of_a: Vec<_> = own_a.iter().copied().chain(through(a, &own_b, b)).collect();
     let of_b: Vec<_> = own_b.iter().copied().chain(through(b, &own_a, a)).collect();
+    // How far apart the cross circles of both may lie at a joint: the tolerance of the cross curves both share.
+    let sheet = &traced.sheet;
+    let within = largest_tolerance(
+        sheet
+            .cross_curves(i)
+            .intersection(&sheet.cross_curves(j))
+            .map(|&c| sheet.curves[c].tol),
+    );
     let mut known = Vec::new();
     for (ua, (t0, t1)) in of_a {
         let Some(circle) = a.blended.cross_circle(ua).map(Curve::Circle) else {
@@ -3305,7 +3312,7 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
             let Some((alpha, beta)) = b
                 .blended
                 .cross_circle(ub)
-                .and_then(|other| Curve::Circle(other).parameter_map(s0, s1, &circle, t0, t1, LINEAR_RESOLUTION))
+                .and_then(|other| Curve::Circle(other).parameter_map(s0, s1, &circle, t0, t1, within))
             else {
                 continue;
             };
@@ -3319,7 +3326,7 @@ fn common_cross_sections(traced: &Traced, i: usize, j: usize) -> Vec<Intersectio
                 t1,
                 ends: BranchEnds::Closed,
                 contact: Contact::Tangential,
-                deviation: LINEAR_RESOLUTION,
+                deviation: within,
             });
         }
     }

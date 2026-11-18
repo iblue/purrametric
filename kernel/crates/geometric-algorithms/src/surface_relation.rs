@@ -11,8 +11,10 @@
 //!   twin faces of a surface that comes back at another place with another value. On a twin the curve in the
 //!   parameter plane of the other surface is fitted to the contact curve.
 //! - **Two rounds at a joint.** Two rounds whose regions both end at a cross section, where both cross sections are
-//!   one circle within the linear resolution (the pieces of a chain on both sides of a joint), touch along the arc of
-//!   that circle that both regions hold. A round is the fitted blend surface, or the cylinder or the torus that the
+//!   one circle within the tolerance of the joint (the pieces of a chain on both sides of a joint), touch along the
+//!   arc of that circle that both regions hold. The tolerance of a joint is the linear resolution, or the deviation
+//!   of a tangential branch along both cross sections that the caller knows ([`joint_tolerance`]): whoever built the
+//!   joint measured how far its cross sections lie apart. A round is the fitted blend surface, or the cylinder or the torus that the
 //!   round of a straight or a circular edge is ([`Canal`]); one of the two is a blend surface, two analytic ones have
 //!   their closed form. Two chamfers do the same along the segment they share, the fitted blend of a chamfer or the
 //!   plane or the cone that the chamfer of a straight or a circular edge is, where their normals are parallel there.
@@ -31,7 +33,7 @@
 //!   ([`Implicit::distance_over`]), except a strip along the contact curve in which the zone of the touch lies
 //!   ([`contact_strip`]). The meeting points within the strip are those of the touch along the contact curve.
 //! - Two rounds at a joint: each region lies on its own closed side of the plane of the shared circle (within the
-//!   accuracy of the circle), the two on opposite sides, and farther than the tolerance from it except a sliver at the
+//!   tolerance of the joint), the two on opposite sides, and farther than the tolerance from it except a sliver at the
 //!   joint whose points lie within its reach of the circle (its length times the bound of the derivative along u).
 //!   Two points within the tolerance of each other then both lie within the tolerance of the plane, so in the slivers,
 //!   within their reaches of the circle: the touch along it ([`on_its_side`]). The reaches are together at most
@@ -63,8 +65,8 @@ use pm_geometry::{
     ParameterAxis, SupportSide, Surface, SurfaceCurve, SurfaceEval, representative_from,
 };
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact,
-    is_sliver, larger_exact, smaller_exact, sqrt,
+    Box2, Box3, Comparison, MAX_LOCAL_TOL, Transform, Vec2, classify, compare_exact, equal_exact, is_sliver,
+    larger_exact, largest_tolerance, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::curve_distance::is_longer_than;
@@ -220,7 +222,9 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 
 /// The relations of `a` and `b` within `region` (see the module): the contact curves of a round on its support and
 /// the arcs of the circles two rounds share at a joint, cut to the region, and whether the rules prove them all.
-/// Without a relation, empty and not complete.
+/// Without a relation, empty and not complete. `known` are the branches the caller knows (the known branches of its
+/// hints): a tangential one along the cross sections at which both regions end gives the tolerance of that joint
+/// ([`joint_tolerance`]).
 ///
 /// # Preconditions
 /// As for [`crate::GeometricAlgorithmsSurface::intersect`]; `tol` > 0.
@@ -232,7 +236,13 @@ pub(crate) fn released(mut result: SurfaceIntersection, given: usize) -> Surface
 /// with a signed distance at most [`MAX_CELLS`] boxes of the blend and enclosures of the distance. For two rounds, one
 /// of them a blend: four circles of their cross sections, a map of their parameters per pair, and per region at most
 /// [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative. Nothing for a pair without a blend.
-pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64) -> Related {
+pub(crate) fn related(
+    a: &Surface,
+    b: &Surface,
+    region: &SearchRegion,
+    known: &[IntersectionBranch],
+    tol: f64,
+) -> Related {
     let mut related = Related::default();
     let mut all = true;
     for blend_is_a in [true, false] {
@@ -273,7 +283,7 @@ pub(crate) fn related(a: &Surface, b: &Surface, region: &SearchRegion, tol: f64)
         let found = Canal::views(a)
             .into_iter()
             .flat_map(|first| Canal::views(b).into_iter().map(move |second| (first, second)))
-            .find_map(|(first, second)| joint(first, second, region, tol));
+            .find_map(|(first, second)| joint(first, second, region, known, tol));
         if let Some((branch, alone)) = found {
             all &= alone;
             related.branches.push(branch);
@@ -784,9 +794,10 @@ impl<'s> Canal<'s> {
 
 /// The piece of the cross section that the surfaces of cross sections `first` (the surface a) and `second` (the
 /// surface b) share at a joint, with whether it is all the region holds: where the region of each ends at a cross
-/// section and both cross sections are one curve within the linear resolution
-/// ([`GeometricAlgorithmsCurve::parameter_map`]), the arc of the circle or the piece of the segment that both ranges
-/// hold, as a tangential branch, its curve that of `first`. Two circles touch along it, because the normal of each
+/// section and both cross sections are one curve within the tolerance of the joint ([`joint_tolerance`], the linear
+/// resolution unless the caller knows the joint with a larger one; [`GeometricAlgorithmsCurve::parameter_map`]), the
+/// arc of the circle or the piece of the segment that both ranges hold, as a tangential branch with that tolerance as
+/// its deviation, its curve that of `first`. Two circles touch along it, because the normal of each
 /// surface is radial in the plane of its cross section; along a segment the surfaces touch where their normals are
 /// parallel at its middle by the rule for directions, and a segment along which they cut across is none of the
 /// relation. All, where the stretches of both regions next to the joint lie on opposite sides of the plane of the
@@ -796,7 +807,13 @@ impl<'s> Canal<'s> {
 /// # Cost
 /// Per pair of ends, the cross sections of both and a map of their parameters; for a joint, per region at most
 /// [`MAX_NEAR_HALVINGS`] + 1 times [`MAX_SIDE_HALVINGS`] boxes and bounds of the derivative.
-fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -> Option<(Raw, bool)> {
+fn joint(
+    first: Canal<'_>,
+    second: Canal<'_>,
+    region: &SearchRegion,
+    known: &[IntersectionBranch],
+    tol: f64,
+) -> Option<(Raw, bool)> {
     let (va, vb) = (first.around(region.uv_a), second.around(region.uv_b));
     for ua in first.ends(region.uv_a) {
         let Some(on_first) = first.section(ua) else {
@@ -818,10 +835,10 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
                 (va.0 * on_first.scale, va.1 * on_first.scale),
                 (vb.0 * on_second.scale, vb.1 * on_second.scale),
             );
-            let Some((alpha, beta)) =
-                on_first
-                    .curve
-                    .parameter_map(ta.0, ta.1, &on_second.curve, tb.0, tb.1, LINEAR_RESOLUTION)
+            let within = joint_tolerance((first, ua), (second, ub), known);
+            let Some((alpha, beta)) = on_first
+                .curve
+                .parameter_map(ta.0, ta.1, &on_second.curve, tb.0, tb.1, within)
             else {
                 continue;
             };
@@ -849,7 +866,7 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
             };
             let [pcurve_a, pcurve_b] = pcurves;
             let branch = Raw {
-                deviation: LINEAR_RESOLUTION,
+                deviation: within,
                 ..Raw::exact(
                     on_first.curve.clone(),
                     pcurve_a,
@@ -861,13 +878,7 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
             };
             let inverse = plane.to_world().inverse();
             let side = |canal: Canal<'_>, uv: Box2, at: f64| {
-                near_its_side(
-                    canal.surface,
-                    uv,
-                    (canal.around.other(), at),
-                    &inverse,
-                    (tol, LINEAR_RESOLUTION),
-                )
+                near_its_side(canal.surface, uv, (canal.around.other(), at), &inverse, (tol, within))
             };
             let sides = side(first, region.uv_a, ua).zip(side(second, region.uv_b, ub));
             let alone = sides.is_some_and(|((sa, ra, far_a), (sb, rb, far_b))| {
@@ -884,6 +895,41 @@ fn joint(first: Canal<'_>, second: Canal<'_>, region: &SearchRegion, tol: f64) -
         }
     }
     None
+}
+
+/// The tolerance of the joint of the cross section at `ua` of `first` (the surface a) with the one at `ub` of
+/// `second` (the surface b), how far apart both may lie and be one curve: the largest deviation of the tangential
+/// branches of `known` that run along both cross sections, each curve in its parameter plane on the line of its cross
+/// section at both ends of the branch, within the parameter resolution; the linear resolution without one.
+///
+/// Decision: the tolerance of a joint comes from whoever built it, as the deviation of the branch it knows there, and
+/// the relation proves with it. Two pieces of a round whose supports are tangent to each other only within the
+/// angular tolerance end at cross circles tilted against each other (4.7·10⁻⁶ rad at the last corner edge of a plate
+/// beside a round rolled on, 2.4·10⁻⁵ apart, the tolerance of the cross curve both pieces share in their sheet). On
+/// one half of the circle the surfaces overlap in a wedge and on the other they gape, within that tolerance: no cut the
+/// search can decide (it ran into the limit of its pairs), but the joint its creator measured. Rejected: a bound of
+/// the relation's own within which two cross sections are one curve, e.g. the largest tolerance of an edge; the
+/// intersection would then call surfaces joined that lie a hundred tolerances of the call apart, on no one's word.
+///
+/// # Cost
+/// Per known branch four evaluations of a curve in a parameter plane.
+fn joint_tolerance((first, ua): (Canal<'_>, f64), (second, ub): (Canal<'_>, f64), known: &[IntersectionBranch]) -> f64 {
+    let along = |canal: Canal<'_>, pcurve: &PCurve, k: &IntersectionBranch, at: f64| {
+        let axis = canal.around.other().index();
+        [k.t0, k.t1]
+            .into_iter()
+            .all(|t| same_parameter(pcurve.eval(t).component(axis), at))
+    };
+    largest_tolerance(
+        known
+            .iter()
+            .filter(|k| {
+                k.contact == Contact::Tangential
+                    && along(first, &k.pcurve_a, k, ua)
+                    && along(second, &k.pcurve_b, k, ub)
+            })
+            .map(|k| k.deviation),
+    )
 }
 
 /// The piece in the parameter of the first cross section that both ranges hold, `vb` mapped to the first by
@@ -1145,7 +1191,7 @@ mod tests {
     fn a_round_touches_its_plane_support_along_its_contact_curve_alone() {
         let (round, top) = (box_blend(), box_top());
         let region = box_region();
-        let r = related(&round, &top, &region, TOL);
+        let r = related(&round, &top, &region, &[], TOL);
         assert!(r.complete, "the rule proves the touch all the region holds");
         assert_eq!(r.branches.len(), 1);
         let branch = &r.branches[0];
@@ -1158,7 +1204,7 @@ mod tests {
         }
         same_as_the_search(&round, &top, &region, &r.branches);
         // Either way round.
-        let swapped = related(&top, &round, &region.swapped(), TOL);
+        let swapped = related(&top, &round, &region.swapped(), &[], TOL);
         assert!(swapped.complete && swapped.branches.len() == 1);
         let s = &swapped.branches[0];
         assert!((s.pcurve_a.eval(5.0) - branch.pcurve_b.eval(5.0)).length() < 1e-12);
@@ -1171,7 +1217,7 @@ mod tests {
             Frame::new(Vec3::new(3.0, -1.0, 10.0), -Vec3::Z, Vec3::Y).expect("a frame"),
         ));
         let (round, region) = (box_blend(), box_region());
-        let r = related(&round, &twin, &region, TOL);
+        let r = related(&round, &twin, &region, &[], TOL);
         assert!(r.complete && r.branches.len() == 1);
         same_as_the_search(&round, &twin, &region, &r.branches);
     }
@@ -1181,7 +1227,7 @@ mod tests {
         // The plane z = 10 + 3 τ is another set of points: no relation.
         let (round, region) = (box_blend(), box_region());
         let lifted = plane(Vec3::new(0.0, 0.0, 10.0 + 3.0 * TOL), Vec3::Z);
-        let r = related(&round, &lifted, &region, TOL);
+        let r = related(&round, &lifted, &region, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete);
     }
 
@@ -1196,7 +1242,7 @@ mod tests {
             uv_a: Box2::new(Vec2::new(end - 2.0, -1.2), Vec2::new(end + 2.0, 1.2)),
             ..box_region()
         };
-        let r = related(&round, &top, &region, TOL);
+        let r = related(&round, &top, &region, &[], TOL);
         assert!(!r.complete, "the region reaches beyond the contact curve");
     }
 
@@ -1211,7 +1257,7 @@ mod tests {
             uv_b: Box2::new(Vec2::new(0.0, -10.0), Vec2::new(TAU, 10.0)),
             space: Box3::new(Vec3::new(-8.0, -8.0, -8.0), Vec3::new(8.0, 8.0, 8.0)),
         };
-        let r = related(&round, &mantle, &region, TOL);
+        let r = related(&round, &mantle, &region, &[], TOL);
         assert!(!r.complete && r.branches.len() == 1);
         same_as_the_search(&round, &mantle, &region, &r.branches);
     }
@@ -1220,6 +1266,14 @@ mod tests {
     /// quarter, and the round of the edge of the plane x = 5 that continues the mantle at u = 0 along −y, over [0, 5]:
     /// both cross sections at u = 0 are the circle of radius 1 about (4, 0, 2) in the plane y = 0.
     fn joint_pair() -> (Surface, Surface) {
+        tilted_joint_pair(0.0)
+    }
+
+    /// [`joint_pair`] with the wall of the straight round turned about the line x = 5, y = 0 by `tilt`: tangent to
+    /// the mantle there only within that angle, as two supports are that a tolerance joins. The cross section of the
+    /// straight round at u = 0 is then tilted by `tilt` against that of the rim round, and their circles of radius 1
+    /// lie up to twice `tilt` apart, where they reach two radii from that line.
+    fn tilted_joint_pair(tilt: f64) -> (Surface, Surface) {
         let round = |left: &Surface, right: &Surface, edge: Curve, (t0, t1): (f64, f64)| {
             let seed = edge.eval(t0);
             let at = |s: &Surface| s.uv_of(seed, Vec2::ZERO).expect("an analytic support");
@@ -1238,12 +1292,30 @@ mod tests {
         let top = plane(Vec3::new(0.0, 0.0, 3.0), Vec3::Z);
         let mantle = Surface::Cylinder(Cylinder::new(frame(Vec3::ZERO, Vec3::Z), 5.0));
         let rim = Curve::Circle(Circle::new(frame(Vec3::new(0.0, 0.0, 3.0), Vec3::Z), 5.0));
-        let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::X);
-        let edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), -Vec3::Y));
+        let (sin, cos) = (pm_numerics::sin(tilt), pm_numerics::cos(tilt));
+        let wall = plane(Vec3::new(5.0, 0.0, 0.0), Vec3::new(cos, sin, 0.0));
+        let edge = Curve::Line(Line::new(Vec3::new(5.0, 0.0, 3.0), Vec3::new(sin, -cos, 0.0)));
         (
             round(&top, &wall, edge, (0.0, 5.0)),
             round(&mantle, &top, rim, (0.0, FRAC_PI_2)),
         )
+    }
+
+    /// A tangential branch along the cross sections at u = 0 of both rounds of a joint pair with the deviation
+    /// `deviation`, as the creator of a joint knows it: only where its curves in the parameter planes run and what
+    /// it deviates by count for the tolerance of the joint.
+    fn known_joint(at: [f64; 2], contact: Contact, deviation: f64) -> IntersectionBranch {
+        let line = |u: f64| PCurve::Line2(pm_geometry::Line2::new(Vec2::new(u, 0.0), Vec2::new(0.0, 1.0)));
+        IntersectionBranch {
+            curve: Curve::Circle(Circle::new(frame(Vec3::new(4.0, 0.0, 2.0), Vec3::Y), 1.0)),
+            pcurve_a: line(at[0]),
+            pcurve_b: line(at[1]),
+            t0: -1.0,
+            t1: 1.0,
+            ends: BranchEnds::Closed,
+            contact,
+            deviation,
+        }
     }
 
     /// The region of the bands of [`joint_pair`] over u in `straight` and `rim`.
@@ -1259,7 +1331,7 @@ mod tests {
     fn two_rounds_touch_along_the_circle_they_share_at_their_joint_alone() {
         let (straight, rim) = joint_pair();
         let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
-        let r = related(&straight, &rim, &region, TOL);
+        let r = related(&straight, &rim, &region, &[], TOL);
         assert!(r.complete, "each band lies on its side of the plane y = 0");
         assert_eq!(r.branches.len(), 1);
         let branch = &r.branches[0];
@@ -1270,6 +1342,72 @@ mod tests {
         // The arc of both bands, each band's range of v about its middle.
         assert!(branch.t1 - branch.t0 > 3.0);
         same_as_the_search(&straight, &rim, &region, &r.branches);
+    }
+
+    /// The tilt of the joint of the tests: three linear resolutions as an angle, so that the cross circles lie up to
+    /// six of them apart, two curves within the linear resolution.
+    const TILT: f64 = 3.0 * LINEAR_RESOLUTION;
+
+    /// The tolerance a creator knows that joint with: eight linear resolutions, which hold the circles.
+    const JOINT_TOLERANCE: f64 = 8.0 * LINEAR_RESOLUTION;
+
+    #[test]
+    fn two_rounds_whose_cross_circles_are_tilted_are_joined_within_the_tolerance_their_creator_knows() {
+        let (straight, rim) = tilted_joint_pair(TILT);
+        let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
+        // Within the linear resolution the circles are two: no joint, as for any two surfaces.
+        assert!(related(&straight, &rim, &region, &[], TOL).branches.is_empty());
+        // A branch the caller knows along both cross sections with a tolerance that holds them: the joint, with that
+        // tolerance, and all the region holds.
+        let known = [known_joint([0.0, 0.0], Contact::Tangential, JOINT_TOLERANCE)];
+        let r = related(&straight, &rim, &region, &known, TOL);
+        assert!(r.complete, "each band lies on its side of the plane of the joint");
+        assert_eq!(r.branches.len(), 1);
+        let branch = &r.branches[0];
+        assert_eq!(branch.contact, Contact::Tangential);
+        assert_eq!(branch.deviation, JOINT_TOLERANCE);
+        assert!(branch.t1 - branch.t0 > 3.0);
+        for k in 0..=8 {
+            let t = branch.t0 + (branch.t1 - branch.t0) * f64::from(k) / 8.0;
+            let (p, on_a, on_b) = (branch.curve.eval(t), branch.pcurve_a.eval(t), branch.pcurve_b.eval(t));
+            assert!(
+                straight.eval(on_a.x, on_a.y).dist(p) <= LINEAR_RESOLUTION,
+                "on the first at {t}"
+            );
+            let off = rim.eval(on_b.x, on_b.y).dist(p);
+            assert!(off <= JOINT_TOLERANCE, "on the second at {t}: {off}");
+        }
+        // The tolerance is that of the joint alone: a branch that does not hold the circles, one along other cross
+        // sections, and one along which the surfaces cut across leave the pair as without it.
+        for other in [
+            known_joint([0.0, 0.0], Contact::Tangential, LINEAR_RESOLUTION),
+            known_joint([1.0, 0.0], Contact::Tangential, JOINT_TOLERANCE),
+            known_joint([0.0, 1.0], Contact::Tangential, JOINT_TOLERANCE),
+            known_joint([0.0, 0.0], Contact::Transversal, JOINT_TOLERANCE),
+        ] {
+            assert!(related(&straight, &rim, &region, &[other], TOL).branches.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_joint_known_within_the_linear_resolution_is_the_joint_the_relation_finds_alone() {
+        // The special case: the circles of both rounds are one, and a branch the caller knows there with the linear
+        // resolution changes nothing of what the relation gives without it.
+        let (straight, rim) = joint_pair();
+        let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
+        let alone = related(&straight, &rim, &region, &[], TOL);
+        let known = [known_joint([0.0, 0.0], Contact::Tangential, LINEAR_RESOLUTION)];
+        let with = related(&straight, &rim, &region, &known, TOL);
+        assert_eq!(with.complete, alone.complete);
+        assert_eq!(with.branches.len(), 1);
+        let (a, b) = (&alone.branches[0], &with.branches[0]);
+        assert_eq!((a.t0, a.t1, a.deviation), (b.t0, b.t1, b.deviation));
+        assert_eq!(a.curve, b.curve);
+        // With a larger tolerance the same joint carries it.
+        let wide = [known_joint([0.0, 0.0], Contact::Tangential, JOINT_TOLERANCE)];
+        let wider = related(&straight, &rim, &region, &wide, TOL);
+        assert!(wider.complete);
+        assert_eq!(wider.branches[0].deviation, JOINT_TOLERANCE);
     }
 
     #[test]
@@ -1294,7 +1432,7 @@ mod tests {
         .expect("a cross section everywhere");
         let along = Surface::Blend(Arc::new(along.extended(-3.0, 8.0)));
         let region = joint_region((0.0, 5.0), (0.0, FRAC_PI_2));
-        let r = related(&along, &rim, &region, TOL);
+        let r = related(&along, &rim, &region, &[], TOL);
         assert_eq!(r.branches.len(), 1, "the circle both share");
         assert!(!r.complete, "both bands lie on one side of the circle");
     }
@@ -1304,7 +1442,7 @@ mod tests {
         let (straight, rim) = joint_pair();
         // The straight band reaches a tenth beyond the joint: its end there is another cross section.
         let region = joint_region((-0.1, 5.0), (0.0, FRAC_PI_2));
-        let r = related(&straight, &rim, &region, TOL);
+        let r = related(&straight, &rim, &region, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete);
     }
 
@@ -1362,7 +1500,7 @@ mod tests {
             (&torus, &straight, on_torus, on_straight),
         ] {
             let region = SearchRegion { uv_a, uv_b, space };
-            let r = related(a, b, &region, TOL);
+            let r = related(a, b, &region, &[], TOL);
             assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
             assert_eq!(r.branches.len(), 1, "{a} against {b}");
             is_the_shared_circle(&r.branches[0]);
@@ -1378,7 +1516,7 @@ mod tests {
             }
         }
         // The same circle as between the two fitted rounds, the general case of the joint.
-        let fitted = related(&straight, &rim, &joint_region((0.0, 5.0), (0.0, FRAC_PI_2)), TOL);
+        let fitted = related(&straight, &rim, &joint_region((0.0, 5.0), (0.0, FRAC_PI_2)), &[], TOL);
         is_the_shared_circle(&fitted.branches[0]);
     }
 
@@ -1399,7 +1537,7 @@ mod tests {
             (TOL, LINEAR_RESOLUTION),
         );
         assert!(whole.is_none(), "the rim round crosses the plane beyond a half turn");
-        let r = related(&straight, &rim, &region, TOL);
+        let r = related(&straight, &rim, &region, &[], TOL);
         assert!(
             r.complete,
             "the stretch next to the joint lies on its side, the rest far away"
@@ -1508,7 +1646,7 @@ mod tests {
             (&cone_of_rim, &straight, on_cone, on_straight),
         ] {
             let region = SearchRegion { uv_a, uv_b, space };
-            let r = related(a, b, &region, TOL);
+            let r = related(a, b, &region, &[], TOL);
             assert_eq!(r.branches.len(), 1, "{a} against {b}");
             is_the_shared_chord(&r.branches[0]);
             assert!(r.complete, "{a} against {b}: each lies on its side of the plane y = 0");
@@ -1541,7 +1679,7 @@ mod tests {
             uv_b: on_rim,
             space,
         };
-        let r = related(&across, &rim, &region, TOL);
+        let r = related(&across, &rim, &region, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete, "{:?}", r.branches);
         // The round of the straight edge ends at the same place as the chamfer of the rim begins: a circle and a chord.
         let region = SearchRegion {
@@ -1549,7 +1687,7 @@ mod tests {
             uv_b: on_rim,
             space,
         };
-        let r = related(&straight_round, &rim, &region, TOL);
+        let r = related(&straight_round, &rim, &region, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete, "{:?}", r.branches);
     }
 
@@ -1566,14 +1704,14 @@ mod tests {
             uv_b: on_rim,
             space,
         };
-        let r = related(&cylinder, &rim, &past, TOL);
+        let r = related(&cylinder, &rim, &past, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete);
         let analytic = SearchRegion {
             uv_a: Box2::new(Vec2::new(u.0, 0.0), Vec2::new(u.1, 5.0)),
             uv_b: Box2::new(Vec2::new(0.0, v.0), Vec2::new(FRAC_PI_2, v.1)),
             space,
         };
-        let r = related(&cylinder, &torus, &analytic, TOL);
+        let r = related(&cylinder, &torus, &analytic, &[], TOL);
         assert!(r.branches.is_empty() && !r.complete);
     }
 

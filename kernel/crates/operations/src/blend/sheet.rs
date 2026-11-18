@@ -8,6 +8,7 @@
 //! internals of the tracing.
 
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use pm_face_algorithms::ExtendedEdge;
 use pm_geometric_algorithms::prelude::*;
@@ -35,6 +36,27 @@ pub(super) struct Sheet {
     pub blended: Vec<EdgeId>,
     /// The faces the blends touch along their contact curves, each once, ascending.
     pub supports: Vec<FaceId>,
+}
+
+impl Sheet {
+    /// The cross curves in the loops of the piece `piece`, as indices into the curves of the sheet: the curves along
+    /// which it is joined to its neighbours in its chain ([`SheetCurveKind::Cross`]). Two pieces that share one are
+    /// joined there.
+    ///
+    /// # Preconditions
+    /// `piece` is a piece of the sheet.
+    ///
+    /// # Cost
+    /// O(curves in the loops of the piece), one set.
+    pub(super) fn cross_curves(&self, piece: usize) -> BTreeSet<usize> {
+        self.pieces[piece]
+            .loops
+            .iter()
+            .flatten()
+            .map(|u| u.curve)
+            .filter(|&c| matches!(self.curves[c].kind, SheetCurveKind::Cross))
+            .collect()
+    }
 }
 
 /// A piece of the sheet: the blend surface of an edge or a corner face, with its loops.
