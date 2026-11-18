@@ -183,11 +183,11 @@
         "Classifications": 312,
         "CurveEvaluations": 10248,
         "CurveSurfaceIntersections": 288,
-        "IsolationParts": 57576,
+        "IsolationParts": 53612,
         "LeafCopies": 136,
         "Projections": 1512,
-        "RootSteps": 2172,
-        "SurfaceEvaluations": 5580,
+        "RootSteps": 2016,
+        "SurfaceEvaluations": 5532,
         "SurfaceIntersections": 120
       }
     }

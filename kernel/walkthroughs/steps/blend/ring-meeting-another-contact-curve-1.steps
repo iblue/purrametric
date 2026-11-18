@@ -1182,38 +1182,25 @@ ssi.skip | start at [55.057740407193975, 15.959363105677777, 18.535533905932738]
 ssi.singular | 0 candidates, classified as []
 ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
 ssi.no-closed-form | cylinder r=5 x torus R=25 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=25 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.5707963267948968, y: -58.40417119233687 }, max: Vec2 { x: 1.570796326794897, y: -3.7445164604519037 } }
+ssi.region | a = cylinder r=5, b = torus R=25 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974483, y: -58.40417119233687 }, max: Vec2 { x: 0.7853981633974486, y: -3.7445164604519037 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 4.441e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.913e-14, sin θ = 0.1248
-ssi.guide | ahead: 24 nodes, step width 0.000 .. 0.503, ended by Singular(7.862403283320928, Vec3 { x: 9.757183217492544, y: -23.017458303709805, z: 19.99999999855467 })
-ssi.guide | behind: 8 nodes, step width 0.500 .. 0.501, ended by Boundary(-3.9284330344759133, None)
-ssi.branch | branch 0: nurbs degree 5 with 96 points over [-3.9284, 7.8624], closed: false, seed 0.000000000000019131948672901813 from its start
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.921e-14, sin θ = 0.1248
+ssi.guide | ahead: 24 nodes, step width 0.000 .. 0.503, ended by Singular(7.862403158038427, Vec3 { x: 9.757183258593136, y: -23.017458422058866, z: 19.999999998551665 })
+ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.branch | branch 0: nurbs degree 5 with 72 points over [0.0000, 7.8624], closed: false, seed 0.000000000000019214237003936263 from its start
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 ssi.classify | λ₁ = 0.02734, λ₂ = -0.02734, λ₁·λ₂ < 0, w₁ = 0.0270, w₂ = 0.0270, gap 1.75e-14: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 8 nodes, step width 0.000 .. 0.016, ended by Singular(0.019126643773406605, Vec3 { x: 9.757143896646284, y: -23.01734439461117, z: 20.0 })
-ssi.guide | behind: 8 nodes, step width 0.502 .. 0.503, ended by Boundary(-3.915992730556361, None)
-ssi.guide | ahead: 4 nodes, step width 2.169 .. 5.013, ended by Boundary(10.155716785384374, None)
-ssi.guide | behind: 8 nodes, step width 0.000 .. 0.010, ended by Singular(-0.019126598024950068, Vec3 { x: 9.757143896646284, y: -23.01734439461117, z: 20.0 })
-ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(3.400473017413243, None)
-ssi.guide | behind: 8 nodes, step width 0.000 .. 0.010, ended by Singular(-0.019126598025231405, Vec3 { x: 9.757143896646284, y: -23.01734439461117, z: 20.0 })
 ssi.singular | 3 candidates, classified as [Junction]
-ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.assemble | 1 branches, points [Junction, Junction]
 ssi.no-closed-form | cylinder r=5 x torus R=20 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=20 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.5707963267948968, y: -58.40417119233687 }, max: Vec2 { x: 1.570796326794897, y: -3.7445164604519037 } }
-ssi.clean | 3 start points, 2 after merging those within the tolerance
-num.newton | 2 unknowns, target 8.38e-9
-0: |r| = 4.287e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 4.441e-15, sin θ = 0.8379
-ssi.guide | ahead: 6 nodes, step width 1.258 .. 3.941, ended by Boundary(10.300537726586702, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: nurbs degree 5 with 24 points over [0.0000, 10.3005], closed: false, seed 0.000000000000004440892098500626 from its start
-ssi.skip | start at [15.344346376000674, -17.845794757606747, 18.535533905932738] lies on a branch already traced
+ssi.region | a = cylinder r=5, b = torus R=20 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974483, y: -58.40417119233687 }, max: Vec2 { x: 0.7853981633974486, y: -3.7445164604519037 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.assemble | 0 branches, points []
 ssi.no-closed-form | cylinder r=5 x torus R=12.5 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=12.5 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.5707963267948968, y: -58.40417119233687 }, max: Vec2 { x: 1.570796326794897, y: -3.7445164604519037 } }
+ssi.region | a = cylinder r=5, b = torus R=12.5 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974483, y: -58.40417119233687 }, max: Vec2 { x: 0.7853981633974486, y: -3.7445164604519037 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 num.newton | 2 unknowns, target 4.84e-9
 0: |r| = 7.323e-15
@@ -1222,50 +1209,31 @@ ssi.guide | ahead: 10 nodes, step width 0.000 .. 2.385, ended by Singular(7.6386
 ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.branch | branch 0: nurbs degree 5 with 30 points over [0.0000, 7.6386], closed: false, seed 0.00000000000000732410687763558 from its start
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
-ssi.classify | λ₁ = 0.12000, λ₂ = -0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 2.14e-14: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 3 nodes, step width 0.000 .. 0.009, ended by Singular(0.009128709516453526, Vec3 { x: 51.98623710174172, y: -11.60986033229896, z: 20.0 })
-ssi.guide | behind: 10 nodes, step width 0.459 .. 2.334, ended by Boundary(-8.226169817813789, None)
-ssi.guide | ahead: 8 nodes, step width 0.544 .. 0.559, ended by Boundary(4.124547440286029, None)
-ssi.guide | behind: 5 nodes, step width 0.000 .. 0.009, ended by Singular(-0.009128713419520176, Vec3 { x: 51.98623710174172, y: -11.60986033229896, z: 20.0 })
-ssi.guide | ahead: 8 nodes, step width 0.519 .. 0.555, ended by Boundary(4.070997960334829, None)
-ssi.guide | behind: 5 nodes, step width 0.000 .. 0.009, ended by Singular(-0.009128713420415265, Vec3 { x: 51.98623710174172, y: -11.60986033229896, z: 20.0 })
+ssi.classify | λ₁ = 0.12000, λ₂ = -0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 2.13e-14: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 3 candidates, classified as [Junction]
-ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
+ssi.assemble | 1 branches, points [Junction, Junction]
 ssi.closed-form | torus R=10 r=5 x torus R=12.5 r=5: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Junction]
 ssi.no-closed-form | cylinder r=5 x torus R=25 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=25 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.570796326794897, y: -58.404171192336925 }, max: Vec2 { x: 1.5707963267948968, y: -3.7445164604519285 } }
+ssi.region | a = cylinder r=5, b = torus R=25 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974486, y: -58.404171192336925 }, max: Vec2 { x: 0.7853981633974483, y: -3.7445164604519285 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 1.25e-9
 0: |r| = 1.776e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ = 0.1248
-ssi.guide | ahead: 8 nodes, step width 0.500 .. 0.501, ended by Boundary(3.9284330344759097, None)
-ssi.guide | behind: 24 nodes, step width 0.000 .. 0.503, ended by Singular(-7.862403284453599, Vec3 { x: 9.757183217470418, y: 23.017458302519188, z: 19.9999999985547 })
-ssi.branch | branch 0: nurbs degree 5 with 96 points over [-7.8624, 3.9284], closed: false, seed 0.0000000000000017763568394002505 from its start
+ssi.seed | pulled onto both surfaces along n_a × n_b, moved 2.512e-15, sin θ = 0.1248
+ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
+ssi.guide | behind: 25 nodes, step width 0.000 .. 0.503, ended by Singular(-7.862520206836692, Vec3 { x: 9.757145049342492, y: 23.01734778549628, z: 19.999999999998725 })
+ssi.branch | branch 0: nurbs degree 5 with 75 points over [-7.8625, 0.0000], closed: false, seed 0.0000000000000025121479338940403 from its start
 ssi.classify | λ₁ = -0.02734, λ₂ = 0.02734, λ₁·λ₂ < 0, w₁ = 0.0270, w₂ = 0.0270, gap 3.55e-15: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 8 nodes, step width 0.000 .. 0.010, ended by Singular(0.019126598025553845, Vec3 { x: 9.757143896646284, y: 23.01734439461117, z: 20.0 })
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(-3.400473017413187, None)
-ssi.guide | ahead: 8 nodes, step width 0.000 .. 0.010, ended by Singular(0.01912659802495108, Vec3 { x: 9.757143896646284, y: 23.01734439461117, z: 20.0 })
-ssi.guide | behind: 4 nodes, step width 2.169 .. 5.013, ended by Boundary(-10.155716785374855, None)
-ssi.guide | ahead: 8 nodes, step width 0.502 .. 0.503, ended by Boundary(3.9159927305563618, None)
-ssi.guide | behind: 7 nodes, step width 0.000 .. 0.016, ended by Singular(-0.0191266437720893, Vec3 { x: 9.757143896646284, y: 23.01734439461117, z: 20.0 })
 ssi.singular | 3 candidates, classified as [Junction]
-ssi.assemble | 5 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.assemble | 1 branches, points [Junction, Junction]
 ssi.no-closed-form | cylinder r=5 x torus R=20 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=20 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.570796326794897, y: -58.404171192336925 }, max: Vec2 { x: 1.5707963267948968, y: -3.7445164604519285 } }
-ssi.clean | 3 start points, 2 after merging those within the tolerance
-num.newton | 2 unknowns, target 9.99e-9
-0: |r| = 3.553e-15
-ssi.seed | pulled onto both surfaces along n_a × n_b, moved 3.553e-15, sin θ = 0.9988
-ssi.guide | ahead: 4 nodes, step width 2.052 .. 3.485, ended by Boundary(10.300542814713872, None)
-ssi.guide | behind: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
-ssi.branch | branch 0: nurbs degree 5 with 21 points over [0.0000, 10.3005], closed: false, seed 0.000000000000003552713678800501 from its start
-ssi.skip | start at [5.837089106103443, 21.608180959240087, 19.395765956936213] lies on a branch already traced
+ssi.region | a = cylinder r=5, b = torus R=20 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974486, y: -58.404171192336925 }, max: Vec2 { x: 0.7853981633974483, y: -3.7445164604519285 } }
+ssi.clean | 0 start points, 0 after merging those within the tolerance
 ssi.singular | 0 candidates, classified as []
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.assemble | 0 branches, points []
 ssi.no-closed-form | cylinder r=5 x torus R=12.5 r=5: no closed form applies to this position
-ssi.region | a = cylinder r=5, b = torus R=12.5 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -1.570796326794897, y: -58.404171192336925 }, max: Vec2 { x: 1.5707963267948968, y: -3.7445164604519285 } }
+ssi.region | a = cylinder r=5, b = torus R=12.5 r=5, way: the tubes: start points in closed form, range of the subdivided side Box2 { min: Vec2 { x: -0.7853981633974486, y: -58.404171192336925 }, max: Vec2 { x: 0.7853981633974483, y: -3.7445164604519285 } }
 ssi.clean | 2 start points, 2 after merging those within the tolerance
 ssi.seed | no seed: sin θ = 0.0000, the surfaces do not cut across here or the point lies in a zone of touch
 num.newton | 2 unknowns, target 4.84e-9
@@ -1274,17 +1242,11 @@ ssi.seed | pulled onto both surfaces along n_a × n_b, moved 1.776e-15, sin θ =
 ssi.guide | ahead: 1 nodes, step width inf .. 0.000, ended by Boundary(0.0, None)
 ssi.guide | behind: 10 nodes, step width 0.000 .. 2.385, ended by Singular(-7.6386253959092345, Vec3 { x: 51.98627759763069, y: 11.609862680097168, z: 19.999999999983544 })
 ssi.branch | branch 0: nurbs degree 5 with 30 points over [-7.6386, 0.0000], closed: false, seed 0.0000000000000017763568394002505 from its start
-ssi.classify | λ₁ = 0.12000, λ₂ = -0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 1.52e-14: Junction, Q indefinite: two branches cross, four half directions
-ssi.guide | ahead: 5 nodes, step width 0.000 .. 0.009, ended by Singular(0.009128713420412327, Vec3 { x: 51.98623710174172, y: 11.609860332298961, z: 20.0 })
-ssi.guide | behind: 8 nodes, step width 0.519 .. 0.555, ended by Boundary(-4.070997960334774, None)
-ssi.guide | ahead: 5 nodes, step width 0.000 .. 0.009, ended by Singular(0.00912871341951732, Vec3 { x: 51.98623710174172, y: 11.609860332298961, z: 20.0 })
-ssi.guide | behind: 8 nodes, step width 0.544 .. 0.559, ended by Boundary(-4.124547440286034, None)
-ssi.guide | ahead: 10 nodes, step width 0.459 .. 2.334, ended by Boundary(8.226169817813778, None)
-ssi.guide | behind: 3 nodes, step width 0.000 .. 0.009, ended by Singular(-0.009128709521591408, Vec3 { x: 51.98623710174172, y: 11.609860332298961, z: 20.0 })
+ssi.classify | λ₁ = -0.12000, λ₂ = 0.12000, λ₁·λ₂ < 0, w₁ = 0.0129, w₂ = 0.0129, gap 1.43e-14: Junction, Q indefinite: two branches cross, four half directions
 ssi.singular | 3 candidates, classified as [Junction]
-ssi.assemble | 4 branches, points [Junction, Junction, Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | torus R=25 r=5 x torus R=20 r=5: a closed form applies, 1 branches, 0 regions
-ssi.assemble | 1 branches, points [Boundary(None), Boundary(None)]
+ssi.assemble | 1 branches, points [Junction, Junction]
+ssi.closed-form | torus R=25 r=5 x torus R=20 r=5: a closed form applies, 0 branches, 0 regions
+ssi.assemble | 0 branches, points []
 blend.C2 | 7 cuts: piece 0 x Face(FaceId(6)), piece 2 x Face(FaceId(6)), piece 0 x Piece(3), piece 0 x Piece(5), piece 1 x Piece(5), piece 2 x Piece(3), piece 2 x Piece(5); 39 points
 blend.C3 | 39 points in 22 groups
 blend.C4 | 10 strips: [FaceId(2), FaceId(5), FaceId(7), FaceId(8), FaceId(22), FaceId(40), FaceId(41), FaceId(42), FaceId(43), FaceId(45)]

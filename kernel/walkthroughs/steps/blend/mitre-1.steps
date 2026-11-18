@@ -39,14 +39,14 @@ ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches, 0 reg
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
 ssi.closed-form | cylinder r=2 x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 4 branches, 0 regions
-ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 4 branches, 0 regions
-ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 4 branches, 0 regions
-ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
-ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 4 branches, 0 regions
-ssi.assemble | 5 branches, points [Junction, Junction, Junction, Boundary(None), Boundary(None), Boundary(None), Boundary(None)]
+ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Junction]
+ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Junction]
+ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Junction]
+ssi.closed-form | cylinder r=2 x cylinder r=2: a closed form applies, 1 branches, 0 regions
+ssi.assemble | 1 branches, points [Junction, Junction, Junction]
 blend.C2 | 12 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(6)), piece 1 x Face(FaceId(3)), piece 1 x Face(FaceId(5)), piece 2 x Face(FaceId(4)), piece 2 x Face(FaceId(6)), piece 3 x Face(FaceId(3)), piece 3 x Face(FaceId(5)), piece 0 x Piece(1), piece 0 x Piece(3), piece 1 x Piece(2), piece 2 x Piece(3); 72 points
 blend.C3 | 72 points in 32 groups
 blend.C4 | 12 strips: [FaceId(2), FaceId(12), FaceId(13), FaceId(14), FaceId(32), FaceId(33), FaceId(34), FaceId(35), FaceId(36), FaceId(37), FaceId(38), FaceId(39)]

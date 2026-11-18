@@ -2654,35 +2654,34 @@ fn cut_pieces(
                     });
                 }
             }
-            // Decision: no cut where the boxes of the tight bands of both ([`TracedPiece::tight_band`]) miss each
-            // other by more than twice the largest local tolerance, after the crossings of stage 2 above, which ask
-            // the cuts of each piece with the faces, not the cut of both. A cut stays only if the middle of its branch
-            // lies inside both pieces, so inside both tight bands, and its points there on the two surfaces lie within
-            // its deviation of its curve, at most the largest local tolerance for every cut that becomes an edge
-            // ([`cut_edge`] fails beyond it). The margin of the bands only lets the half branches of a crossing on the
-            // rims leave the region away from the crossing; it adds no place where a cut can stay. In the suite the
-            // boxes of the bands meet for 3 978 pairs per run, those of the tight bands miss for 453 of them, whose
-            // searches cost 349 ms with 6 calls over 20 ms and kept no cut (the round of an edge of a rounded cut
-            // spindle across the rounds of its cut: two pairs of 52 to 63 ms each). Rejected: the search over the
-            // tight bands where no point of the table lies between the pieces, where a cut that stays can only be
-            // closed (another 312 ms in the suite): the table does not hold every meeting of the rims, and at the
-            // chamfers of a grid of holes that reach each other exactly, whose contact circles touch on the top face
-            // without a corner, the touch came to lie on the bound of the region, and the chamfers took three times
-            // the evaluations of curves.
+            // Decision: the cut over the tight bands of both ([`TracedPiece::tight_band`]), after the crossings of
+            // stage 2 above, which ask the cuts of each piece with the faces, not the cut of both; and no cut where
+            // the boxes of the tight bands miss each other by more than twice the largest local tolerance. A cut stays
+            // only if the middle of its branch lies inside both pieces, so inside both tight bands, and its points
+            // there on the two surfaces lie within its deviation of its curve, at most the largest local tolerance for
+            // every cut that becomes an edge ([`cut_edge`] fails beyond it). A branch that reaches a rim ends at the
+            // bound of the region, at the point of the table there where the table holds one. In the suite the boxes
+            // of the bands meet for 3 978 pairs per run, those of the tight bands miss for 453 of them.
+            //
+            // Rejected: the bands with their margin beyond the contact curves ([`TracedPiece::band`]), which let the
+            // half branches of a crossing on the rims leave the region a quarter of a band away from the crossing. No
+            // cut can stay in the margin, and the search followed every branch into it: there two blends of one chain
+            // fold over the plane of their joint and two blends on a common support touch again, questions of second
+            // order asked for nothing. Over the 580 parts of the suite the margin cost 1 066 627 evaluations of
+            // surfaces, 69 573 pairs of the subdivision and 26 005 steps of the march more, and left 550 starts more
+            // without convergence. The tight bands cost more where a touch of both surfaces comes to lie on the bound
+            // of the region: at the chamfers of a grid of holes that reach each other exactly, whose contact circles
+            // touch on the top face without a corner, the chamfer takes 47 163 evaluations of curves in place of
+            // 9 663, in 9 ms.
             let (ti, tj) = (a.tight_band(), b.tight_band());
-            if !a
-                .blended
-                .surface
-                .bounding_box(ti)
-                .expanded(2.0 * MAX_LOCAL_TOL)
-                .intersects(&b.blended.surface.bounding_box(tj))
-            {
+            let (bi, bj) = (a.blended.surface.bounding_box(ti), b.blended.surface.bounding_box(tj));
+            if !bi.expanded(2.0 * MAX_LOCAL_TOL).intersects(&bj) {
                 continue;
             }
             let search = SearchRegion {
-                uv_a: ri,
-                uv_b: rj,
-                space: si.union(&sj),
+                uv_a: ti,
+                uv_b: tj,
+                space: bi.union(&bj),
             };
             // The corners at which both pieces touch the surface of one face, where contact curves of both end (the
             // meeting of two contact curves on a common support, B6, and the corner of a mitre on it): the pieces touch

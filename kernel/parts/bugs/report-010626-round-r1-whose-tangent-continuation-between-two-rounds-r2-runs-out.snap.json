@@ -6,7 +6,7 @@
     "name": "Fillet 11",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "0a3035be88818162",
+  "hash": "d735ab0319368e6a",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -19,9 +19,9 @@
       "volume": 30573.613877938522,
       "area": 10509.780999266697,
       "centroid": [
-        1.4108290461304892e-10,
-        1.4111753019595462e-16,
-        3.9999999997867417
+        1.4108288697335764e-10,
+        4.939113556858412e-16,
+        3.999999999786742
       ],
       "min": [
         -7.500000000112038,
@@ -288,37 +288,37 @@
       "counters": {
         "BandParts": 432,
         "Classifications": 750,
-        "CurveEvaluations": 117567,
+        "CurveEvaluations": 108190,
         "CurveSurfaceIntersections": 976,
-        "IsolationParts": 10092,
+        "IsolationParts": 6560,
         "LeafCopies": 301,
-        "MarchingSteps": 2892,
-        "NewtonSolves": 11226,
-        "NewtonSteps": 10956,
+        "MarchingSteps": 1924,
+        "NewtonSolves": 8353,
+        "NewtonSteps": 6930,
         "NotConverged": 12,
-        "Projections": 18345,
+        "Projections": 17641,
         "QuadratureIntervals": 2228,
-        "RootSteps": 20250,
+        "RootSteps": 19850,
         "SubdivisionPairs": 600,
-        "SurfaceEvaluations": 85720,
+        "SurfaceEvaluations": 64680,
         "SurfaceIntersections": 200
       }
     },
     {
       "feature": "Fillet 11",
       "counters": {
-        "BlendSections": 794,
+        "BlendSections": 830,
         "Classifications": 23,
-        "CurveEvaluations": 9483,
+        "CurveEvaluations": 9579,
         "CurveSurfaceIntersections": 20,
         "Fits": 16,
         "IsolationParts": 216,
         "LeafCopies": 8,
-        "NewtonSolves": 1716,
-        "NewtonSteps": 1833,
+        "NewtonSolves": 1788,
+        "NewtonSteps": 1673,
         "Projections": 355,
         "RootSteps": 16,
-        "SurfaceEvaluations": 15064,
+        "SurfaceEvaluations": 15048,
         "SurfaceIntersections": 20
       }
     }

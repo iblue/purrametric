@@ -101,9 +101,10 @@
       "feature": "Fillet 1",
       "counters": {
         "Classifications": 17,
-        "CurveEvaluations": 802,
+        "CurveEvaluations": 736,
+        "IsolationParts": 2,
         "LeafCopies": 9,
-        "Projections": 131,
+        "Projections": 96,
         "SurfaceEvaluations": 435,
         "SurfaceIntersections": 2
       }

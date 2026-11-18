@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "260fdb71036e26e8",
+  "hash": "ccf5285a59c80245",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
@@ -13,22 +13,22 @@
       "edges": 28,
       "vertices": 17,
       "genus": 0,
-      "volume": 7771.413647736563,
+      "volume": 7771.413647736556,
       "area": 3941.3980038991313,
       "centroid": [
-        16.930918551492567,
-        0.5864442960143781,
-        3.1750000000000003
+        16.93091855149256,
+        0.5864442960143808,
+        3.175
       ],
       "min": [
         -15.875,
         -19.050000076740986,
-        -1.7053552126000682e-8
+        -8.881784197001252e-16
       ],
       "max": [
         76.20000000000002,
         15.875,
-        6.350000017053552
+        6.3500000000000005
       ],
       "faceNames": [
         "Chamfer 1 · Blend(Edge(Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 5)))",
@@ -109,15 +109,15 @@
       "feature": "Chamfer 1",
       "counters": {
         "Classifications": 159,
-        "CurveEvaluations": 9034,
+        "CurveEvaluations": 8951,
         "CurveSurfaceIntersections": 242,
         "IsolationParts": 2056,
         "LeafCopies": 38,
         "NewtonSolves": 152,
         "NewtonSteps": 88,
-        "Projections": 1877,
+        "Projections": 1871,
         "RootSteps": 88,
-        "SurfaceEvaluations": 2274,
+        "SurfaceEvaluations": 2250,
         "SurfaceIntersections": 34
       }
     }

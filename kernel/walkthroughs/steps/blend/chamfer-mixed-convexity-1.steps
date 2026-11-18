@@ -44,7 +44,7 @@ ssi.assemble | 3 branches, points [Junction, Junction, Boundary(None), Boundary(
 ssi.closed-form | plane x plane: a closed form applies, 1 branches, 0 regions
 ssi.assemble | 1 branches, points [Junction, Boundary(None)]
 blend.C2 | 5 cuts: piece 0 x Face(FaceId(4)), piece 0 x Face(FaceId(21)), piece 1 x Face(FaceId(7)), piece 1 x Face(FaceId(21)), piece 0 x Piece(1); 31 points
-blend.C3 | 31 points in 19 groups
+blend.C3 | 31 points in 18 groups
 blend.C4 | 4 strips: [FaceId(2), FaceId(40), FaceId(42), FaceId(43)]
 blend.C5 | rerouted {FaceId(4), FaceId(7), FaceId(21)}, lost {FaceId(2), FaceId(40), FaceId(42), FaceId(43)}
 blend.C6 | 6 regions, 2 kept

@@ -150,7 +150,7 @@
       "counters": {
         "BlendSections": 1422,
         "Classifications": 123,
-        "CurveEvaluations": 69038,
+        "CurveEvaluations": 69006,
         "CurveSurfaceIntersections": 77,
         "Fits": 84,
         "IsolationParts": 2152,
@@ -159,7 +159,7 @@
         "NewtonSolves": 4815,
         "NewtonSteps": 3943,
         "NotConverged": 33,
-        "Projections": 3761,
+        "Projections": 3745,
         "QuadratureIntervals": 9514,
         "RootSteps": 3643,
         "SubdivisionPairs": 1122,

@@ -280,11 +280,11 @@
         "MarchingSteps": 1200,
         "NewtonSolves": 3180,
         "NewtonSteps": 3116,
-        "Projections": 8868,
+        "Projections": 7636,
         "QuadratureIntervals": 600,
         "RootSteps": 10391,
-        "SubdivisionPairs": 2288,
-        "SurfaceEvaluations": 29868,
+        "SubdivisionPairs": 1056,
+        "SurfaceEvaluations": 28636,
         "SurfaceIntersections": 112
       }
     },
