@@ -130,42 +130,39 @@ Eine Section ist, was das Profil von einem Sketch enthält: seine Regionen, die 
 
 Die Operation ist `loft_sheets`: der Loft des Solids ohne Caps, danach das Aufteilen des Sheets in Bodies nach Shells (`sheet_bodies`), weil die Kette der Außenkonturen und jede Kette von Löchern ohne Caps keine Edge teilen. `LoftError::Reverses` bleibt: Die Side Faces müssen die erste und die letzte Section zu einer Seite verlassen, denn daraus folgt, wo ihre Vorderseite liegt (weg von der umschlossenen Fläche, wie beim Solid).
 
-Eine offene Kette als Section scheitert bis zur nächsten Stufe mit `ParameterError::SectionOpen`.
+#### Offene Sections
 
-#### Offene Sections (Entwurf, noch nicht abgenommen)
-
-Abgenommen ist die Zeile der Tabelle oben und:
+**Prinzip:** Eine offene Kette ist ein Bogen zwischen zwei Connections, die jede Section von sich aus hat: ihre beiden Enden. Der Loft matcht sie mit derselben Regel wie die Bögen eines Loops zwischen zwei Connections (`in_order`: gleich viele Stücke der Reihe nach, sonst nach dem Anteil der Bogenlänge); es fehlt nur der Bogen, der den Loop schließt. Eine Kette aus m Stücken hat deshalb m + 1 Side Edges, die erste und die letzte sind Randkanten.
 
 - **Schwerpunkt:** der Schwerpunkt der Kurve (nach Länge gewichtet) statt der Fläche; er ordnet und richtet nur, wie beim Solid.
-- **Welches Ende der Anfang ist:** Section 0 läuft, wie ihre Kette läuft. Jede weitere läuft so, dass die Summe der Abstände einander entsprechender Enden (relativ zu den Schwerpunkten, quer zum Verlauf) kleiner ist als mit vertauschten Enden; sind beide innerhalb der Toleranz gleich, scheitert der Loft mit `LoftError::EndsAmbiguous`.
-- **Guides und Connections** wirken wie beim Solid; ein Guide trifft jede Kontur einmal.
+- **Welches Ende der Anfang ist:** Section 0 läuft, wie ihre Kette läuft. Jede weitere läuft in der zulässigen Richtung mit den kleinsten Kosten. Zulässig ist eine Richtung, in der die Punkte der Connections und Guides in derselben Reihenfolge entlang der Kette liegen wie in Section 0, die Enden eingeschlossen: Ein Punkt am Anfang bleibt am Anfang, einer am Ende am Ende. Die Kosten sind die Summe der Abstände einander entsprechender Enden zur Section davor (relativ zu den Schwerpunkten, quer zum Verlauf). Ist keine Richtung zulässig, scheitert der Loft mit `LoftError::ConnectionsCross`; sind beide zulässig und ihre Kosten innerhalb der Toleranz gleich, mit `LoftError::EndsAmbiguous`. Eine Connection oder ein Guide durch die Enden löst eine solche Mehrdeutigkeit also auf.
+- **Verlauf:** wie beim Solid. Jede Section liegt sicher jenseits der Mindestgröße vor der Ebene der Section davor (`TooShort`), und ihre Ebene enthält den Verlauf nicht (`SectionAlongLoft`). Ein Loft zwischen Kurven in einer Ebene ist damit nicht abgedeckt.
 
-**Prinzip:** Eine offene Kette ist ein Bogen zwischen zwei Connections, die jede Section von sich aus hat: ihre beiden Enden. Der Loft matcht sie mit derselben Regel wie die Bögen eines Loops zwischen zwei Connections; es fehlt nur der Bogen, der den Loop schließt. Eine Kette aus m Stücken hat deshalb m + 1 Side Edges, die erste und die letzte sind Randkanten.
-
-Daraus folgt, was beim Bauen zu entscheiden ist. Diese Punkte stehen nicht im abgenommenen Entwurf:
-
-| Frage | Vorschlag | Folgt aus |
+| Frage | Regel | Folgt aus |
 |---|---|---|
 | Vorderseite des Sheets | rechts der Kette von Section 0, von der Normalen ihrer Ebene aus gesehen | Prinzip 1: dieselbe Regel wie bei Extrude, Revolve und Sweep einer offenen Kontur |
-| Start | ohne Wirkung, wie bei einem Solid mit Connections: Die Kette beginnt an ihrem Ende | die Enden sind Connections |
-| Connection | Punkte auf der Kette; laufen zwei Connections in einer Section in anderer Reihenfolge als in Section 0, `LoftError::ConnectionsCross` | wie beim Solid |
-| Guide durch die Enden der Sections | die Randkante läuft am Guide entlang | wie ein Guide an einer Connection des Solids |
-| Enden, deren Zuordnung eine Connection oder ein Guide festlegt | diese Zuordnung gilt, die Abstandsregel entscheidet nur, wo nichts festgelegt ist; widersprechen sich zwei Festlegungen, `LoftError::ConnectionsCross` | eine Regel: die Zuordnung der Enden mit den kleinsten Kosten, wobei eine festgelegte Zuordnung nicht verletzt werden darf |
-| Connectors | je Side Edge ohne Guide, die beiden Randkanten ausgenommen: Ihre Punkte sind die Enden und lassen sich nicht verschieben | ein Connector ist eine Side Edge, die der Anwender verschieben kann |
-| Namen der Randkanten | `SideEdge(Punkt…)` nach den Punkten des Sketches an den Enden, je Section einer | Tabelle der Namen in Abschnitt 4 |
+| Start | ohne Wirkung, wie bei einem Solid mit Connections: Die Kette beginnt an ihrem Ende. Er muss ein Eckpunkt seiner Section sein, sonst `StartNotOnSection` | die Enden sind Connections |
+| Connection | Punkte auf der Kette, die sie dort schneiden; die Bögen zwischen Enden und Connections werden einzeln gematcht | wie beim Solid |
+| Guide | trifft jede Kette einmal; ein Guide durch die Enden der Sections führt die Randkante | wie ein Guide an einer Connection des Solids |
+| Connectors | je Side Edge ohne Guide; die beiden Randkanten erscheinen als feste Connectors ohne Griff: Ihre Punkte sind die Enden und lassen sich nicht verschieben | die Vorschau zeigt den Verlauf jeder Side Edge, die der Loft baut |
+| Namen der Randkanten | `SideEdge(Punkte…)` nach den Punkten des Sketches an den Enden, je Section einer; wo die Joints eines Guides die Randkante teilen, dazu die Stücke der Guides wie bei der Side Face daneben | Tabelle der Namen in Abschnitt 4 |
+| offen und geschlossen gemischt | `ParameterError::SectionsOpenAndClosed` | Tabelle oben |
 
-Der Umbau trifft das Matching und den Aufbau des Lofts in `pm-operations`: Eine Section wird ein Sheet oder ein Profil aus Kurven (`CurveProfile`), eine gematchte Kette trägt, ob sie geschlossen ist, und alles, was heute um den Loop herum zählt (Side Edges, glatte Übergänge, die Strecken der Guides zwischen scharfen Side Edges), zählt dann von Ende zu Ende. Das Aufteilen einer Edge an einem Split Point muss auch für freie Edges gelten. Im Feature werden Sections aus offenen Ketten zu `CurveProfile` statt zu Sheets.
+Gebaut ist das im Matching und im Aufbau des Lofts in `pm-operations`: Eine Section ist ein Sheet oder ein Profil aus Kurven (`CurveProfile`), eine gematchte Kette trägt, ob sie geschlossen ist, und alles, was um den Loop herum zählt (Side Edges, glatte Übergänge, die Strecken der Guides zwischen scharfen Side Edges), zählt bei einer offenen Kette von Ende zu Ende. Die Operation ist `loft_curves`, die Side Edges für die Connectors liefert `loft_curve_rails`. Im Feature werden Sections aus offenen Ketten zu `CurveProfile` statt zu Sheets.
+
+Eine Folge der Regel für den Anfang: Zwei Connections, deren Punkte auf einer Section in umgekehrter Reihenfolge liegen, kreuzen sich nicht, sondern drehen die Section um; erst ab drei Connections gibt es eine Reihenfolge, die keine Richtung zulässt.
 
 ## Schnittstellen
 
 | Schicht | Änderung |
 |---|---|
-| `pm-operations` | `ProfileContour`, `CurveProfile`, `curve_profile`, `remove_curve_profile`; `extrude_curves`, `revolve_curves`, `sweep_curves` neben den drei Sweeps für Faces, auf demselben `product`; `loft_sheets` neben `loft`, auf demselben Aufbau; `SweepError::TouchesAxis`; das Aufteilen eines Sheets in Bodies nach Shells, gemeinsam mit dem Boolean |
+| `pm-geometry` | `CurveEval::length_moment`: Länge und erstes Moment eines Bogens, für den Schwerpunkt einer offenen Section |
+| `pm-operations` | `ProfileContour`, `CurveProfile`, `curve_profile`, `remove_curve_profile`; `extrude_curves`, `revolve_curves`, `sweep_curves` neben den drei Sweeps für Faces, auf demselben `product`; `loft_sheets` und `loft_curves` neben `loft`, `loft_curve_rails` neben `loft_rails`, auf demselben Matching und Aufbau; `SweepError::TouchesAxis`, `LoftError::EndsAmbiguous`; das Aufteilen eines Sheets in Bodies nach Shells, gemeinsam mit dem Boolean |
 | `pm-sketch` | `Sketch::contours`: die Konturen aus Regionen und Entities nach der Tabelle oben |
 | `pm-features` | `ProfileResult` in `tool.rs`; Extrude, Revolve, Sweep, Loft bauen nach `result`; Reihenfolge der Referenzen: das Profil, die des Features, Scope |
-| `pm-protocol`, `pm-api` | `FeatureSpec`: `profile` statt `regions`, `result` statt `operation`; neue Fehlercodes |
+| `pm-protocol`, `pm-api` | `FeatureSpec`: `profile` statt `regions`, `result` statt `operation`; neue Fehlercodes; die Connectors eines Lofts melden, ob die Umrisse geschlossen sind (`closed`) und welche Connectors fest sind (`fixed`) |
 | Datei | die Variante `surface` der Operation; das Feld `regions` hält das Profil und behält seinen Namen. Ohne neue Version, ein älterer Kernel lehnt die unbekannte Variante ab |
-| UI | Umschalter Solid/Surface auf den vier Seiten; als Surface nimmt das Feld des Profils Regionen und Kurven, der Abschnitt des Ergebnisses entfällt |
+| UI | Umschalter Solid/Surface auf den vier Seiten; als Surface nimmt das Feld des Profils Regionen und Kurven, der Abschnitt des Ergebnisses entfällt; feste Connectors eines offenen Lofts als Linie ohne Griff |
 
 ## Kosten
 
@@ -183,7 +180,7 @@ Jede Stufe hält main grün.
 
 ## Stand
 
-Stufen 1 bis 4 und 5a sind gebaut: Extrude, Revolve und Sweep bauen Solids oder Sheets aus offenen und geschlossenen Konturen, der Loft aus geschlossenen Sections, vom Kernel bis zur Seite des Features. Offen ist Stufe 5b, der Loft durch offene Sections; ihr Entwurf steht im Abschnitt „Offene Sections“ und ist noch abzunehmen.
+Alle Stufen sind gebaut: Extrude, Revolve, Sweep und Loft bauen Solids oder Sheets aus offenen und geschlossenen Konturen, vom Kernel bis zur Seite des Features.
 
 Was beim Bauen dazukam und aus dem Prinzip folgt, ohne eigene Regel:
 
@@ -200,3 +197,5 @@ Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben 
 - Enden eines Extrude, die ein Sheet beschneiden (siehe Tabelle).
 - Ein Vertex auf der Achse zwischen zwei Edges neben der Achse: bräuchte einen Vertex je Fächer von Faces.
 - STEP-Export von Sheets (`StepWriteError::NotSolid` bleibt).
+- Ein Loft zwischen Kurven, die in einer Ebene liegen (`TooShort`): Der Verlauf des Lofts verlässt die Ebene jeder Section, wie beim Solid.
+- Ein Loft durch geschlossene Ketten von Kurven ohne Fläche als Bezug, z. B. gemischt mit offenen (`SectionsOpenAndClosed`).

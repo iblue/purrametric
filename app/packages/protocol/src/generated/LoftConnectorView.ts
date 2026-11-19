@@ -4,6 +4,7 @@ import type { OutlinePointView } from "./OutlinePointView";
 /**
  * A connector of a loft: where a side edge runs through the sections as the loft matches them, so that the UI can draw
  * it and let the user drag its points along the outlines of the sections; a loft of rings has one, where they begin.
+ * The side edges through the ends of open sections are fixed: drawn, with nothing to drag.
  */
 export type LoftConnectorView = { 
 /**
@@ -13,4 +14,8 @@ points: Array<OutlinePointView>,
 /**
  * The index of the connection of the loft it runs through; none where the matching put it.
  */
-connection: number | null, };
+connection: number | null, 
+/**
+ * It runs through the ends of open sections, where no connection can move it.
+ */
+fixed: boolean, };

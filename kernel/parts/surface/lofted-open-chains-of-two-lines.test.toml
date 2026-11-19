@@ -1,0 +1,15 @@
+description = "Two sides of a rectangle of 20 × 10 on Top and two sides of one of 10 × 5 from the same corner on a plane offset by 10 from Top (Plane 1), each an open chain of two lines, lofted as a surface: two faces of the frustum of loft/frustum-between-two-rectangles, one sheet."
+
+# Checked by hand: the chains run from the common corner along x and then along y, ends over ends. The face between
+# the lines of 20 and 10 on y = 0 is the trapezium (20 + 10)/2 · 10 = 150; the one between the lines of 10 and 5, at
+# x = 20 below and x = 10 above, (10 + 5)/2 · √200. Two faces, the two lines of each chain and the two side edges
+# through their ends as the boundary, one side edge between the faces.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 256.0660171779823

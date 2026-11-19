@@ -1,0 +1,66 @@
+{
+  "test": "surface/lofted-open-chains-of-two-lines",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "9d35f64f1fa952d5",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 7,
+      "vertices": 6,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 256.0660171779823,
+      "centroid": [
+        10.0,
+        5.0,
+        5.000000000000002
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.000000000000004
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 262,
+        "Projections": 4,
+        "QuadratureIntervals": 4,
+        "SurfaceEvaluations": 88
+      }
+    }
+  ]
+}

@@ -17,7 +17,7 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::{Extruded, Lofted, Revolved, SweptAlong};
-use pm_geometry::{CurveEval, PCurve, Surface};
+use pm_geometry::{CurveEval, PCurve, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{Box3, Comparison, Vec2, Vec3, classify, largest_tolerance, smaller_exact};
 use pm_oriented_geometry::prelude::*;
@@ -130,11 +130,24 @@ impl Profile {
     /// The face of a profile read from a sheet.
     ///
     /// # Preconditions
-    /// The profile has a face: it comes from [`face_profile`], as every section of a loft does.
+    /// The profile has a face: it comes from [`face_profile`], as the sections of a loft into a solid do.
     pub(crate) fn face(&self) -> &ProfileFace {
         self.cap
             .as_ref()
             .expect("a profile read from a sheet has the face of the sheet")
+    }
+
+    /// The direction in which the contour of `edge` runs along it: that of its lane in the face of a profile read
+    /// from a sheet.
+    ///
+    /// # Preconditions
+    /// `edge` is an edge of the profile.
+    ///
+    /// # Cost
+    /// O(steps).
+    pub(crate) fn direction_of(&self, edge: EdgeId) -> Direction {
+        let step = self.contours.iter().flatten().find(|step| step.edge == edge);
+        step.expect("the edge is an edge of the profile").direction
     }
 }
 
@@ -235,7 +248,24 @@ pub(crate) fn face_profile(world: &World, body: BodyId) -> Option<Profile> {
 /// # Cost
 /// O(steps · log vertices), a box per edge.
 pub(crate) fn curves_profile(world: &World, curves: &CurveProfile) -> Profile {
-    let contours: Vec<Vec<Step>> = curves.contours.iter().map(|c| c.steps.clone()).collect();
+    let contours = curves.contours.iter().map(|c| c.steps.clone()).collect();
+    contours_profile(world, &curves.plane, contours)
+}
+
+/// The profile of the contours `contours` on `plane`, without a face: e.g. the contours of a profile of curves, or
+/// those of one whose edges were split since it was created.
+///
+/// # Parameters
+/// - `world`: the world of the edges.
+/// - `plane`: the plane of the contours.
+/// - `contours`: per contour its steps in the direction of travel.
+///
+/// # Preconditions
+/// The steps of a contour follow each other at shared vertices, on `plane`.
+///
+/// # Cost
+/// O(steps · log vertices), a box per edge.
+pub(crate) fn contours_profile(world: &World, plane: &Plane, contours: Vec<Vec<Step>>) -> Profile {
     let mut edges = Vec::new();
     let mut vertices: Vec<VertexId> = Vec::new();
     let mut space = Box3::empty();
@@ -249,7 +279,7 @@ pub(crate) fn curves_profile(world: &World, curves: &CurveProfile) -> Profile {
         }
         space = space.union(&edge.curve().bounding_box(edge.t0(), edge.t1()));
     }
-    let frame = curves.plane.frame();
+    let frame = plane.frame();
     Profile {
         cap: None,
         normal: frame.z(),

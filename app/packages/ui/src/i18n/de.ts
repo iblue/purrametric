@@ -417,7 +417,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Querschnitt je Skizze.',
   'loft.contourSectionsHint':
     'Bereiche oder Kurven von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie ' +
-    'durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine geschlossene Kette bilden.',
+    'durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine Kette bilden. Die Querschnitte ' +
+    'sind alle geschlossen oder alle offen.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: einen Eckpunkt eines Querschnitts wählen, an dem die Zuordnung der Querschnitte beginnt.',
@@ -907,8 +908,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.SectionNotConnected':
     'Die Auswahl in {o0} bildet mehr als ein Profil oder mehr als eine Kette, oder sie enthält Bereiche und Kurven. ' +
     'Ein Querschnitt ist ein zusammenhängendes Profil oder eine Kette von Kurven.',
-  'error.Parameter.SectionOpen':
-    'Die in {o0} gewählten Kurven bilden eine offene Kette. Ein Querschnitt aus Kurven ist eine geschlossene Kette.',
+  'error.Parameter.SectionsOpenAndClosed':
+    'Einige Querschnitte sind offene Ketten von Kurven, andere sind geschlossen. Eine Ausformung läuft durch ' +
+    'geschlossene Querschnitte oder durch offene, nicht durch beides.',
   'error.Parameter.StartNotOnSection':
     'Der Start ist kein Punkt eines Querschnitts an einer Ecke seines äußeren Rands. Eine solche Ecke wählen oder keine.',
   'error.Parameter.ConnectionNotOnSection':
@@ -1022,6 +1024,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Loft.TooShort': '{o0} liegt zu nahe an der Ebene des Querschnitts davor.',
   'error.Operation.Loft.PieceTooShort':
     'Die Zuordnung von {o0} zu seinem Nachbarn teilt ihn in ein Stück, das kürzer als die Mindestgröße ist.',
+  'error.Operation.Loft.EndsAmbiguous':
+    'Die offene Kette von {o0} passt in beiden Richtungen zum Querschnitt davor: Ihre Enden liegen von dessen Enden ' +
+    'beide Male gleich weit entfernt. Eine Leitkurve durch die Enden der Querschnitte hinzufügen.',
   'error.Operation.Loft.Reverses.Start':
     'Die Ausformung verlässt den ersten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
   'error.Operation.Loft.Reverses.End':

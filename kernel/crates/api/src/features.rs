@@ -1095,6 +1095,7 @@ fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftCo
             .iter()
             .map(|outline| outline.iter().map(&mut point).collect())
             .collect(),
+        closed: connectors.closed,
         connectors: connectors
             .connectors
             .iter()
@@ -1103,6 +1104,7 @@ fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftCo
                 connection: c
                     .connection
                     .map(|i| u32::try_from(i).expect("a loft has fewer than 2³² connections")),
+                fixed: c.fixed,
             })
             .collect(),
     }

@@ -171,8 +171,8 @@ impl Coded for ParameterError {
             ParameterError::SectionNotConnected { sketch } => {
                 data.segment("SectionNotConnected").objects([sketch]);
             }
-            ParameterError::SectionOpen { sketch } => {
-                data.segment("SectionOpen").objects([sketch]);
+            ParameterError::SectionsOpenAndClosed => {
+                data.segment("SectionsOpenAndClosed");
             }
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
@@ -452,6 +452,9 @@ impl Coded for LoftError {
             }
             LoftError::PieceTooShort(section) => {
                 data.segment("PieceTooShort").number(f64::from(*section));
+            }
+            LoftError::EndsAmbiguous(section) => {
+                data.segment("EndsAmbiguous").number(f64::from(*section));
             }
             LoftError::ConnectionsCross { section, .. } => {
                 data.segment("ConnectionsCross").number(f64::from(*section));

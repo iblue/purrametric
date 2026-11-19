@@ -343,6 +343,29 @@ mod tests {
     }
 
     #[test]
+    fn the_moment_of_an_arc_is_its_centroid_times_its_length() {
+        // A half circle of radius r: its centroid lies 2 r / π from the centre, on its axis of symmetry.
+        let c = circle();
+        let (frame, r) = (*c.frame(), c.radius());
+        let (length, moment) = c.length_moment(0.0, PI).expect("converges");
+        assert!((length - PI * r).abs() < 1e-11);
+        let centroid = moment * (1.0 / length);
+        assert!((centroid - (frame.origin() + frame.y() * (2.0 * r / PI))).length() < 1e-11);
+        // The moments of two arcs add up to that of both; a full turn has its centroid at the centre.
+        let (first, m0) = c.length_moment(0.0, 1.0).expect("converges");
+        let (second, m1) = c.length_moment(1.0, PI).expect("converges");
+        assert!((first + second - length).abs() < 1e-11);
+        assert!((m0 + m1 - moment).length() < 1e-10);
+        let (around, full) = c.length_moment(0.0, 2.0 * PI).expect("converges");
+        assert!((full * (1.0 / around) - frame.origin()).length() < 1e-11);
+        // A range of one point has neither.
+        assert_eq!(
+            c.length_moment(1.0, 1.0).expect("nothing to integrate"),
+            (0.0, Vec3::ZERO)
+        );
+    }
+
+    #[test]
     fn transformed_keeps_the_parameter() {
         check_curve_transform(&circle(), &motion(), 1.5);
         check_curve_transform(&circle(), &reflection(), -0.5);

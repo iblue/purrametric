@@ -404,7 +404,7 @@ export const en = {
     'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
   'loft.contourSectionsHint':
     'Pick regions or curves of two or more sketches, in the order the loft runs through them: one section per ' +
-    'sketch, its regions or curves that form a closed chain.',
+    'sketch, its regions or curves that form one chain. The sections are all closed or all open.',
   'loft.start': 'Start',
   'loft.startHint': 'Optional: pick a corner point of a section where the matching of the sections begins.',
   'loft.connections': 'Connections',
@@ -873,7 +873,9 @@ export const en = {
   'error.Parameter.SectionNotConnected':
     'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
     'one connected profile or one chain of curves.',
-  'error.Parameter.SectionOpen': 'The curves chosen in {o0} form an open chain. A section of curves is a closed chain.',
+  'error.Parameter.SectionsOpenAndClosed':
+    'Some sections are open chains of curves and others are closed. A loft runs through closed sections or through ' +
+    'open ones, not both.',
   'error.Parameter.StartNotOnSection':
     'The start is no point of a section at a corner of its outer boundary. Pick such a corner, or none.',
   'error.Parameter.ConnectionNotOnSection':
@@ -977,6 +979,9 @@ export const en = {
   'error.Operation.Loft.TooShort': '{o0} lies too close to the plane of the section before it.',
   'error.Operation.Loft.PieceTooShort':
     'Matching {o0} to its neighbour splits it into a piece shorter than the minimum size.',
+  'error.Operation.Loft.EndsAmbiguous':
+    'The open chain of {o0} fits the section before either way round: its ends lie as far from those of that ' +
+    'section both ways. Add a guide through the ends of the sections.',
   'error.Operation.Loft.Reverses.Start':
     'The loft leaves the first section to both sides; the body would fold onto itself.',
   'error.Operation.Loft.Reverses.End':

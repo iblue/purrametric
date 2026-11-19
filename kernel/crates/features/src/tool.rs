@@ -616,7 +616,7 @@ fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
 
 /// The contours of a sketch carried into space by `place`, segment by segment with the name of the entity at each, an
 /// open one with the names of the points at its ends.
-fn profile_contours(contours: &[SketchContour], place: &Transform) -> Vec<ProfileContour> {
+pub(crate) fn profile_contours(contours: &[SketchContour], place: &Transform) -> Vec<ProfileContour> {
     contours
         .iter()
         .map(|c| ProfileContour {

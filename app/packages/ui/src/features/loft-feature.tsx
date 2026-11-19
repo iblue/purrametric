@@ -3,7 +3,7 @@
 // connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
 // the side of the loft follows; and what it builds: a solid from the regions of the sections, with what happens to it
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from their contours, where a
-// section is its regions or a closed chain of curves.
+// section is its regions or a chain of its curves, all sections closed or all open.
 import type { NameId } from '@purrametric/protocol';
 
 import { command, inModel } from '../commands/command';
@@ -42,7 +42,7 @@ export const MIN_LOFT_PROFILE = 2;
 
 /**
  * The fields of the sections: the regions of sketches in the order the loft runs through them, and for sheets also
- * curves, which form a closed chain per sketch.
+ * curves, which form one chain per sketch.
  */
 const SECTIONS = profileFields<LoftSpec>({
   solid: { label: 'loft.sections', hint: 'loft.sectionsHint' },

@@ -1044,6 +1044,7 @@ pub struct OutlinePointView {
 
 /// A connector of a loft: where a side edge runs through the sections as the loft matches them, so that the UI can draw
 /// it and let the user drag its points along the outlines of the sections; a loft of rings has one, where they begin.
+/// The side edges through the ends of open sections are fixed: drawn, with nothing to drag.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -1052,6 +1053,8 @@ pub struct LoftConnectorView {
     pub points: Vec<OutlinePointView>,
     /// The index of the connection of the loft it runs through; none where the matching put it.
     pub connection: Option<u32>,
+    /// It runs through the ends of open sections, where no connection can move it.
+    pub fixed: bool,
 }
 
 /// The connectors of a loft and the outlines of its sections they slide along.
@@ -1059,12 +1062,14 @@ pub struct LoftConnectorView {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct LoftConnectorsView {
-    /// Per section, in the order of the sections, the outer loop of its profile as a polyline once around in the
-    /// direction of the loop, its last point the first again: per entity of the loop its samples from its start to its
-    /// end, two at every corner, whose fractions grow or fall monotonically, so that the UI may interpolate the fraction
-    /// between two neighbours of one entity.
+    /// Per section, in the order of the sections, its contour as a polyline in its direction: the outer loop of its
+    /// profile once around, its last point the first again, or its open chain from end to end. Per entity its samples
+    /// from its start to its end, two at every corner, whose fractions grow or fall monotonically, so that the UI may
+    /// interpolate the fraction between two neighbours of one entity.
     pub outlines: Vec<Vec<OutlinePointView>>,
-    /// The connectors, around the loft from where its matching begins.
+    /// The contours of the sections are loops; open chains otherwise, whose outlines end where the chains end.
+    pub closed: bool,
+    /// The connectors, around the loft from where its matching begins, or along it from the start of open sections.
     pub connectors: Vec<LoftConnectorView>,
 }
 

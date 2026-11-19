@@ -13,6 +13,7 @@ use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, Sket
 use pm_topology::{BodyKind, Closedness};
 
 use crate::prelude::*;
+use crate::surface_tests::polyline;
 use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
 use crate::{
     BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OperationError,
@@ -330,7 +331,7 @@ fn the_holes_of_the_sections_loft_into_a_sheet_of_their_own() {
 }
 
 #[test]
-fn a_curve_is_no_profile_of_a_solid_and_a_section_of_curves_is_one_closed_chain() {
+fn a_curve_is_no_profile_of_a_solid_and_the_sections_of_a_surface_are_all_open_or_all_closed() {
     let mut part = Part::new(Arc::new(Collect::default()));
     let (bottom, _) = square_at(&mut part, 0.0, 4.0, 0.0);
     let (top, above) = square_at(&mut part, 1.0, 2.0, 10.0);
@@ -355,9 +356,9 @@ fn a_curve_is_no_profile_of_a_solid_and_a_section_of_curves_is_one_closed_chain(
     );
     let at = part.features().len() - 1;
     part.remove(at);
-    let error = loft_as(&mut part, open, None, ProfileResult::Surface).expect_err("an open chain");
+    let error = loft_as(&mut part, open, None, ProfileResult::Surface).expect_err("an open chain to a region");
     assert!(
-        matches!(&error, FeatureError::Parameter(ParameterError::SectionOpen { sketch: s }) if *s == sketch),
+        matches!(&error, FeatureError::Parameter(ParameterError::SectionsOpenAndClosed)),
         "{error:?}"
     );
     let at = part.features().len() - 1;
@@ -367,6 +368,134 @@ fn a_curve_is_no_profile_of_a_solid_and_a_section_of_curves_is_one_closed_chain(
         matches!(&error, FeatureError::Parameter(ParameterError::SectionNotConnected { sketch: s }) if *s == sketch),
         "{error:?}"
     );
+}
+
+/// A part with an open chain on Top and one 10 above it, through `below` and `above`; the indices of the two sketches
+/// and the names their edits created (the points, then the lines, see [`polyline`]).
+fn two_chains(below: &[(f64, f64)], above: &[(f64, f64)]) -> (Part, [usize; 2], [Vec<Vec<Name>>; 2]) {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, first) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &polyline(below));
+    let plane = above_top(&mut part, 10.0);
+    let (top, second) = sketch_on(&mut part, plane, &polyline(above));
+    (part, [bottom, top], [first, second])
+}
+
+/// The references to the lines of the chain of `corners` corners sketched at `at` with the names `names`.
+fn chain_references(part: &Part, at: usize, names: &[Vec<Name>], corners: usize) -> Vec<Reference> {
+    (corners..2 * corners - 1)
+        .map(|line| reference(part, at, &names[line][0]))
+        .collect()
+}
+
+/// An L of two lines of length 4 from the origin, and one of two lines of length 2 from (1, 1): three sides of the
+/// squares of [`two_squares`] without their left and top sides.
+const BELOW: [(f64, f64); 3] = [(0.0, 0.0), (4.0, 0.0), (4.0, 4.0)];
+const ABOVE: [(f64, f64); 3] = [(1.0, 1.0), (3.0, 1.0), (3.0, 3.0)];
+
+#[test]
+fn open_chains_loft_into_a_sheet_whose_boundary_is_named_after_their_lines_and_the_points_at_their_ends() {
+    let (mut part, [bottom, top], [first, second]) = two_chains(&BELOW, &ABOVE);
+    let mut profile = chain_references(&part, bottom, &first, 3);
+    profile.extend(chain_references(&part, top, &second, 3));
+    let at = loft_as(&mut part, profile, None, ProfileResult::Surface).expect("the surface regenerates");
+    let areas = sheet_areas(&part, at);
+    assert_eq!(areas.len(), 1);
+    assert_close(areas[0], walls_area() / 2.0);
+    let feature = part.features()[at].name().clone();
+    let created = |role: Token, sources: &[&Name]| {
+        Name::created(feature.clone(), role, sources.iter().map(|&n| n.clone()).collect())
+    };
+    let sorted = |mut names: Vec<Name>| {
+        names.sort();
+        names
+    };
+    // The points are edits 0 to 2, the lines edits 3 and 4.
+    let (p, q) = (|i: usize| &first[i][0], |i: usize| &second[i][0]);
+    assert_eq!(
+        faces_with_role(&part, at, Token::Side),
+        sorted(vec![
+            created(Token::Side, &[p(3), q(3)]),
+            created(Token::Side, &[p(4), q(4)])
+        ])
+    );
+    assert_eq!(
+        edges_with_role(&part, at, Token::StartEdge),
+        sorted(vec![
+            created(Token::StartEdge, &[p(3)]),
+            created(Token::StartEdge, &[p(4)])
+        ])
+    );
+    assert_eq!(
+        edges_with_role(&part, at, Token::EndEdge),
+        sorted(vec![created(Token::EndEdge, &[q(3)]), created(Token::EndEdge, &[q(4)])])
+    );
+    assert_eq!(
+        edges_with_role(&part, at, Token::SideEdge),
+        sorted(vec![
+            created(Token::SideEdge, &[p(0), q(0)]),
+            created(Token::SideEdge, &[p(2), q(2)])
+        ]),
+        "the side edges through the ends of the chains, after the points there"
+    );
+}
+
+#[test]
+fn an_open_section_runs_the_way_of_the_first_however_it_is_drawn_and_chosen() {
+    let reversed: Vec<(f64, f64)> = ABOVE.iter().rev().copied().collect();
+    let (mut part, [bottom, top], [first, second]) = two_chains(&BELOW, &reversed);
+    let mut profile = chain_references(&part, bottom, &first, 3);
+    let mut above = chain_references(&part, top, &second, 3);
+    above.reverse();
+    profile.extend(above);
+    let at = loft_as(&mut part, profile, None, ProfileResult::Surface).expect("the surface regenerates");
+    let areas = sheet_areas(&part, at);
+    assert_eq!(areas.len(), 1);
+    assert_close(areas[0], walls_area() / 2.0);
+    // The side edges join the ends that lie over each other: the first point below to the last one drawn above.
+    let feature = part.features()[at].name().clone();
+    let ends = Name::created(
+        feature,
+        Token::SideEdge,
+        vec![first[0][0].clone(), second[2][0].clone()],
+    );
+    assert!(edges_with_role(&part, at, Token::SideEdge).contains(&ends));
+}
+
+#[test]
+fn the_side_edges_at_the_ends_of_open_sections_are_fixed_connectors_on_open_outlines() {
+    let (mut part, [bottom, top], [first, second]) = two_chains(&BELOW, &ABOVE);
+    let mut profile = chain_references(&part, bottom, &first, 3);
+    profile.extend(chain_references(&part, top, &second, 3));
+    let at = loft_as(&mut part, profile, None, ProfileResult::Surface).expect("the surface regenerates");
+    let connectors = connectors_of(&part, at);
+    let fixed: Vec<bool> = connectors.connectors.iter().map(|c| c.fixed).collect();
+    assert_eq!(fixed, vec![true, false, true], "the ends, and the corner between them");
+    assert!(!connectors.closed);
+    let lower: Vec<Vec3> = connectors.connectors.iter().map(|c| c.points[0].position).collect();
+    let corners = BELOW.map(|(x, y)| Vec3::new(x, y, 0.0));
+    for (point, corner) in lower.iter().zip(corners) {
+        assert!(point.dist(corner) < 1e-12, "{point:?} at {corner:?}");
+    }
+    for (outline, chain) in connectors.outlines.iter().zip([BELOW, ABOVE]) {
+        let (start, end) = (outline[0].position, outline[outline.len() - 1].position);
+        let at = |(x, y): (f64, f64)| Vec3::new(x, y, start.z);
+        assert!(start.dist(at(chain[0])) < 1e-12 && end.dist(at(chain[2])) < 1e-12);
+    }
+}
+
+#[test]
+fn open_sections_whose_ends_match_either_way_name_the_sketch_of_the_section() {
+    // A line along x below and one along y above, both about the z axis.
+    let (mut part, [bottom, top], [first, second]) = two_chains(&[(-1.0, 0.0), (1.0, 0.0)], &[(0.0, -1.0), (0.0, 1.0)]);
+    let sketch = part.features()[top].name().clone();
+    let mut profile = chain_references(&part, bottom, &first, 2);
+    profile.extend(chain_references(&part, top, &second, 2));
+    let error = loft_as(&mut part, profile, None, ProfileResult::Surface).expect_err("either way");
+    let FeatureError::Operation(failure) = &error else {
+        panic!("{error:?}");
+    };
+    assert_eq!(failure.error, OperationError::Loft(LoftError::EndsAmbiguous(1)));
+    assert_eq!(failure.objects, vec![sketch]);
 }
 
 #[test]
@@ -786,6 +915,7 @@ fn the_connectors_run_where_the_loft_puts_its_side_edges_and_name_their_connecti
         }
     }
     // Per section four lines from end to end: two points each, the fractions along the loop.
+    assert!(connectors.closed && connectors.connectors.iter().all(|c| !c.fixed));
     assert_eq!(connectors.outlines.len(), 2);
     for (outline, lines) in connectors.outlines.iter().zip([&below, &above]) {
         assert_eq!(outline.len(), 8);

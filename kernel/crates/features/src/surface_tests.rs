@@ -29,7 +29,7 @@ fn new_part() -> Part {
 }
 
 /// The edits of the open polyline through `corners`: its points (edits 0 to n − 1) and its lines (edits n to 2 n − 2).
-fn polyline(corners: &[(f64, f64)]) -> Vec<SketchEdit> {
+pub(crate) fn polyline(corners: &[(f64, f64)]) -> Vec<SketchEdit> {
     let n = corners.len();
     let mut edits: Vec<SketchEdit> = corners
         .iter()

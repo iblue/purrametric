@@ -1,9 +1,10 @@
 // The connectors of a loft in the 3D view while its page is open. With the preview the kernel tells where the side
-// edges of the loft run through its sections (the connectors) and the outer boundary of each section as a polyline. A
+// edges of the loft run through its sections (the connectors) and the outline of each section as a polyline. A
 // connector shows as a line through its points with a knob at each. Dragging a knob slides it along the outline of its
 // section, snapping to the corners: the connector becomes a connection of the loft, or its connection moves, and the
-// kernel matches the sections through it. The UI computes only on the screen: the point of the outline nearest to the
-// pointer, and the fraction of its entity between two samples of it.
+// kernel matches the sections through it. A fixed connector, a side edge through the ends of open sections, shows as
+// its line alone: it has no knobs and nothing drags it. The UI computes only on the screen: the point of the outline
+// nearest to the pointer, and the fraction of its entity between two samples of it.
 import type {
   LoftConnectionSpec,
   LoftConnectorView,
@@ -58,8 +59,9 @@ export function pageConnectors(state: Pick<AppState, 'mode'>): Revived<LoftConne
 }
 
 /**
- * The indices of the connectors the view shows: every one with `all`; else those of the connections, and without any
- * the first, a knob that turns the matching of the sections.
+ * The indices of the connectors the view shows, in their order: every one with `all`; else the fixed ones, which show
+ * where the boundary of the loft runs, and of the others those of the connections, and without any the first of them,
+ * a knob that turns the matching of the sections.
  *
  * # Preconditions
  * None.
@@ -69,8 +71,10 @@ export function shownConnectors(connectors: readonly Connector[], all: boolean):
   if (all) {
     return indices;
   }
-  const connected = indices.filter((index) => connectors[index]?.connection !== null);
-  return connected.length > 0 || connectors.length === 0 ? connected : [0];
+  const movable = indices.filter((index) => connectors[index]?.fixed === false);
+  const connected = movable.filter((index) => connectors[index]?.connection !== null);
+  const first = connected.length > 0 ? connected : movable.slice(0, 1);
+  return indices.filter((index) => connectors[index]?.fixed === true || first.includes(index));
 }
 
 /** A knob of a connector: its point on one section. */
@@ -88,7 +92,7 @@ export function sameKnob(a: ConnectorKnob | null, b: ConnectorKnob | null): bool
 
 /**
  * The knob of a shown connector under the pointer at `at` (within `KNOB_HIT_PX`), the nearest of several (the first
- * at equal distance); none if none.
+ * at equal distance); none if none. A fixed connector has no knobs.
  *
  * # Preconditions
  * `shown` holds indices of `connectors`.
@@ -99,9 +103,9 @@ export function knobAt(
   shown: readonly number[],
   at: ScreenPoint,
 ): ConnectorKnob | null {
-  const knobs = shown.flatMap((connector) =>
-    (connectors[connector]?.points ?? []).map((_, section) => ({ connector, section })),
-  );
+  const knobs = shown
+    .filter((connector) => connectors[connector]?.fixed === false)
+    .flatMap((connector) => (connectors[connector]?.points ?? []).map((_, section) => ({ connector, section })));
   const position = (knob: ConnectorKnob) => connectors[knob.connector]?.points[knob.section]?.position ?? null;
   return (
     nearestOnScreen(knobs, at, KNOB_HIT_PX, (knob) => {
@@ -117,11 +121,17 @@ export interface SlidPoint {
   readonly screen: ScreenPoint;
 }
 
-/** Whether the point `index` of `outline` is an end of its entity: a neighbour around the outline is of another one. */
-function isCorner(outline: readonly OutlinePoint[], index: number): boolean {
+/**
+ * Whether the point `index` of `outline` is an end of its entity: a neighbour along the outline is of another one, or
+ * the outline ends there. Around a closed outline the neighbour of either end is the other's.
+ */
+function isCorner(outline: readonly OutlinePoint[], index: number, closed: boolean): boolean {
   const entity = outline[index]?.entity;
   const count = outline.length;
-  // The outline runs once around, its last point the first again: the neighbour of either end is the other's.
+  if (!closed && (index === 0 || index === count - 1)) {
+    return true;
+  }
+  // A closed outline runs once around, its last point the first again.
   const before = outline[index === 0 ? count - 2 : index - 1]?.entity;
   const after = outline[index === count - 1 ? 1 : index + 1]?.entity;
   return before !== entity || after !== entity;
@@ -134,8 +144,8 @@ function isCorner(outline: readonly OutlinePoint[], index: number): boolean {
  * the nearer of them. None if no part of the outline lies in front of the camera.
  *
  * # Preconditions
- * `outline` runs once around, its last point the first again, with fractions that grow or fall monotonically along an
- * entity (see `LoftConnectorsView`).
+ * `outline` runs once around if `closed`, its last point the first again, else from end to end of an open chain, with
+ * fractions that grow or fall monotonically along an entity (see `LoftConnectorsView`).
  *
  * # Cost
  * O(points) projections, one allocation per point.
@@ -143,10 +153,11 @@ function isCorner(outline: readonly OutlinePoint[], index: number): boolean {
 export function slidTo(
   view: Pick<Viewer, 'project'>,
   outline: readonly OutlinePoint[],
+  closed: boolean,
   at: ScreenPoint,
 ): SlidPoint | null {
   const screen = outline.map((point) => view.project(point.position));
-  const corners = outline.map((_, index) => index).filter((index) => isCorner(outline, index));
+  const corners = outline.map((_, index) => index).filter((index) => isCorner(outline, index, closed));
   const corner = nearestOnScreen(corners, at, KNOB_HIT_PX, (index) => screen[index] ?? null);
   const cornerPoint = corner === null ? undefined : outline[corner.item];
   const cornerScreen = corner === null ? null : (screen[corner.item] ?? null);
@@ -204,6 +215,7 @@ export function movedConnections(
 
 /**
  * Draws a connector: the line through its points from the first section to the last, and a knob at each, in `color`.
+ * A fixed connector is its line alone.
  *
  * # Preconditions
  * None.
@@ -218,6 +230,9 @@ export function paintConnector(overlay: OverlayContext, connector: Connector, co
   context.lineJoin = 'round';
   strokeScreenPath(context, points);
   context.restore();
+  if (connector.fixed) {
+    return;
+  }
   for (const point of points) {
     if (point !== null) {
       paintKnob(context, point, color);
@@ -234,6 +249,8 @@ interface KnobDrag {
   readonly knob: ConnectorKnob;
   readonly connector: Connector;
   readonly outline: readonly OutlinePoint[];
+  /** Whether the outline runs once around. */
+  readonly closed: boolean;
   readonly connection: number | null;
   readonly slid: SlidPoint | null;
 }
@@ -317,7 +334,8 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
       if (knob === null || connector === undefined || outline === undefined) {
         return false;
       }
-      drag = { knob, connector, outline, connection: connector.connection, slid: null };
+      const { closed } = found.connectors;
+      drag = { knob, connector, outline, closed, connection: connector.connection, slid: null };
       app.actions.setDragging(true);
       setHovered(knob);
       return true;
@@ -329,7 +347,7 @@ export function connectorsController({ app, ui, viewer }: HandlesDependencies): 
         setHovered(knob);
         return knob !== null;
       }
-      const slid = slidTo(viewer, drag.outline, input.screen);
+      const slid = slidTo(viewer, drag.outline, drag.closed, input.screen);
       if (slid !== null) {
         slide(drag, slid);
       }

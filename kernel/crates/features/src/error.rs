@@ -147,11 +147,9 @@ pub enum ParameterError {
         /// The sketch.
         sketch: Name,
     },
-    /// Loft as a surface: the curves chosen in this sketch form an open chain; a section of curves is a closed chain.
-    SectionOpen {
-        /// The sketch.
-        sketch: Name,
-    },
+    /// Loft as a surface: some sections are open chains of curves and others closed contours. A loft runs through
+    /// loops or from end to end, not both.
+    SectionsOpenAndClosed,
     /// Loft: the start is no point of a sketch of a section at a corner of the outer loop of its profile.
     StartNotOnSection,
     /// Loft: a point of this connection lies on no entity of the outer loop of the profile of its section (an entity

@@ -23,7 +23,7 @@ use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
 
 /// Names the faces after their cell, as the feature does, a side face after the edges of its piece and its place
 /// among the side faces; edges and vertices implicit.
-fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
+pub(crate) fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
     let feature = name(Token::Loft, 1);
     let mut sides = 0;
     move |world, cell| match cell {
@@ -107,7 +107,7 @@ fn area_of(points: &[Vec3]) -> f64 {
 }
 
 /// The square of side `side` about the origin at the height `z`, counterclockwise from its lower left corner.
-fn square_of(side: f64, z: f64) -> ProfileLoop {
+pub(crate) fn square_of(side: f64, z: f64) -> ProfileLoop {
     let h = side / 2.0;
     polygon(&[(-h, -h), (h, -h), (h, h), (-h, h)], z)
 }
@@ -606,7 +606,7 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
                     assert_eq!(w.body(sheet).faces().next().map(|f| f.id()), Some(face));
                     Some(name(Token::Start, cells.len() as u32))
                 }
-                LoftCell::Rail(vertices, part) => {
+                LoftCell::Rail(vertices, part, _) => {
                     assert_eq!(vertices.len(), 2, "one vertex per section");
                     assert_eq!(part, 0, "no joints, one edge per side edge");
                     None

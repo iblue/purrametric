@@ -7,13 +7,17 @@ import type { OutlinePointView } from "./OutlinePointView";
  */
 export type LoftConnectorsView = { 
 /**
- * Per section, in the order of the sections, the outer loop of its profile as a polyline once around in the
- * direction of the loop, its last point the first again: per entity of the loop its samples from its start to its
- * end, two at every corner, whose fractions grow or fall monotonically, so that the UI may interpolate the fraction
- * between two neighbours of one entity.
+ * Per section, in the order of the sections, its contour as a polyline in its direction: the outer loop of its
+ * profile once around, its last point the first again, or its open chain from end to end. Per entity its samples
+ * from its start to its end, two at every corner, whose fractions grow or fall monotonically, so that the UI may
+ * interpolate the fraction between two neighbours of one entity.
  */
 outlines: Array<Array<OutlinePointView>>, 
 /**
- * The connectors, around the loft from where its matching begins.
+ * The contours of the sections are loops; open chains otherwise, whose outlines end where the chains end.
+ */
+closed: boolean, 
+/**
+ * The connectors, around the loft from where its matching begins, or along it from the start of open sections.
  */
 connectors: Array<LoftConnectorView>, };

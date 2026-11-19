@@ -1325,6 +1325,65 @@ pub trait CurveEval {
         Ok(length)
     }
 
+    /// The arc length over [t0, t1] and the first moment of the arc about the origin, ∫ C·|C′| dt: the centroid of the
+    /// arc by its length times that length, which sums over the curves of a chain. By the quadrature per span of |C′|
+    /// and of (C − C(start of the span))·|C′| over the chord of the span, a length like the first, so that one target
+    /// serves all four: that of [`CurveEval::quadrature_length`].
+    ///
+    /// # Returns
+    /// The length and the moment; both 0 for a range whose spans are points.
+    ///
+    /// # Preconditions
+    /// The range is finite.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if the quadrature does not reach its target on a span.
+    ///
+    /// # Cost
+    /// One allocation for the spans, an evaluation of the point and of the derivative per node of the quadrature.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A segment of length 4 from (1, 0, 0) along x: its centroid is its middle (3, 0, 0).
+    /// let line = Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::X);
+    /// let (length, moment) = line.length_moment(0.0, 4.0).expect("converges");
+    /// assert!((length - 4.0).abs() < 1e-12);
+    /// assert!((moment * (1.0 / length) - Vec3::new(3.0, 0.0, 0.0)).length() < 1e-12);
+    /// ```
+    fn length_moment(&self, t0: f64, t1: f64) -> Result<(f64, Vec3), SolveError> {
+        let spans = self.spans(t0, t1);
+        let (mut length, mut moment) = (0.0, Vec3::ZERO);
+        for w in spans.windows(2) {
+            let from = self.eval(w[0]);
+            let chord = from.dist(self.eval(w[1]));
+            if compare_exact(
+                chord,
+                0.0,
+                "a length as computed: only a span whose ends are one point is skipped, a short one has the floor",
+            ) == Ordering::Equal
+            {
+                continue;
+            }
+            let weighted = |t: f64| {
+                let speed = self.derivative(t).length();
+                let offset = (self.eval(t) - from) * (speed / chord);
+                [speed, offset.x, offset.y, offset.z]
+            };
+            let target = larger_exact(
+                PARAMETER_RESOLUTION * chord,
+                MODEL_SPACING,
+                "a target and its floor, the larger of which the quadrature meets; a tie changes nothing",
+            );
+            let [arc, x, y, z] = Quadrature::integrate(weighted, w[0], w[1], target)?;
+            length += arc;
+            moment = moment + from * arc + Vec3::new(x, y, z) * chord;
+        }
+        Ok((length, moment))
+    }
+
     /// The image under `t` with the same parametrization.
     ///
     /// # Preconditions

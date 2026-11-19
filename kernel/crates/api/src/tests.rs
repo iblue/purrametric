@@ -4511,7 +4511,14 @@ fn the_revision_of_a_sketch_changes_with_its_history_and_not_with_a_preview() {
 /// A rectangle on Top and the same 10 above it, in a sketch of its own on a construction plane; the regions of both and
 /// the sketch above.
 fn two_rectangles(ui: &mut Ui) -> (NameId, NameId, SketchView) {
-    let (bottom, _) = rectangle_on_top(ui);
+    let (bottom, _, drawn) = two_rectangle_sketches(ui);
+    (bottom, drawn.regions[0].name, drawn)
+}
+
+/// As [`two_rectangles`], with the sketch of the first rectangle too: its region, its sketch as drawn and that of
+/// the second.
+fn two_rectangle_sketches(ui: &mut Ui) -> (NameId, SketchView, SketchView) {
+    let (bottom, below) = rectangle_on_top(ui);
     let top = PlaneChoice::Base { plane: BasePlane::Top };
     let (planed, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
@@ -4537,7 +4544,7 @@ fn two_rectangles(ui: &mut Ui) -> (NameId, NameId, SketchView) {
         ops: rectangle(10.0, 5.0),
     }));
     ui.send(RequestBody::FinishSketch { quality: None });
-    (bottom, drawn.regions[0].name, drawn)
+    (bottom, below, drawn)
 }
 
 #[test]
@@ -4620,6 +4627,57 @@ fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
 }
 
 #[test]
+fn a_loft_through_open_chains_builds_a_sheet_and_previews_fixed_connectors_at_their_ends() {
+    let mut ui = Ui::new();
+    let (_, below, above) = two_rectangle_sketches(&mut ui);
+    // Two lines of each rectangle that share a corner: an open chain per sketch.
+    let chain = |sketch: &SketchView| [sketch.entities[0].name, sketch.entities[1].name];
+    let loft = FeatureSpec::Loft {
+        profile: chain(&below).into_iter().chain(chain(&above)).collect(),
+        start: None,
+        connections: vec![],
+        guides: vec![],
+        result: ProfileResult::Surface,
+    };
+    let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    let connectors = connectors.expect("a loft has connectors");
+    let fixed: Vec<bool> = connectors.connectors.iter().map(|c| c.fixed).collect();
+    assert_eq!(
+        fixed,
+        vec![true, false, true],
+        "the ends of the chains, and the corner between"
+    );
+    assert!(!connectors.closed);
+    for outline in &connectors.outlines {
+        assert_eq!(outline.len(), 4, "two lines from end to end");
+        assert_ne!(outline[0].position, outline[3].position, "an open outline");
+    }
+    ui.send(RequestBody::EndPreview);
+    let (lofted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }));
+    assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(lofted.features[3].spec, loft);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert!(!views[0].bodies[0].solid, "a sheet");
+    assert_eq!(views[0].bodies[0].faces.len(), 2);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    assert_eq!(opened.features[3].spec, loft, "the same names in the same session");
+    assert_eq!(views[0].bodies[0].faces.len(), 2);
+}
+
+#[test]
 fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_file() {
     let mut ui = Ui::new();
     let (bottom, top, _) = two_rectangles(&mut ui);
@@ -4640,6 +4698,7 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
     };
     let connectors = connectors.expect("a loft has connectors");
     assert_eq!(connectors.connectors.len(), 4, "one per corner");
+    assert!(connectors.closed && connectors.connectors.iter().all(|c| !c.fixed));
     assert_eq!(connectors.outlines.len(), 2);
     for outline in &connectors.outlines {
         assert_eq!(outline.len(), 8, "four lines from end to end");

@@ -15,8 +15,8 @@
 //! [`OperationsWorld::sweep`] sweep it into a solid; [`OperationsWorld::curve_profile`] puts the curves of a profile
 //! into the world, and [`OperationsWorld::extrude_curves`], [`OperationsWorld::revolve_curves`] and
 //! [`OperationsWorld::sweep_curves`] sweep them into sheets; [`OperationsWorld::loft`] lofts a stack of planar sheets
-//! into a solid and [`OperationsWorld::loft_sheets`] their contours into sheets, and the boolean unites, subtracts and
-//! intersects
+//! into a solid, [`OperationsWorld::loft_sheets`] their contours into sheets and [`OperationsWorld::loft_curves`] a
+//! stack of open contours into a sheet, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
@@ -839,6 +839,140 @@ pub trait OperationsWorld {
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<Vec<BodyId>, LoftError>;
 
+    /// A new sheet in the same world, named `body`: the loft through the open contours of the profiles of curves
+    /// `sections`, one side face per matched piece through all sections, the surfaces as for
+    /// [`OperationsWorld::loft`].
+    ///
+    /// An open contour is an arc between two connections every section has of its own, its ends: ends are matched to
+    /// ends, and what lies between as the arcs of a loop between two connections are, in order where two sections
+    /// have as many pieces, else by the fractions of their arc length. So a contour of m pieces gives m side faces
+    /// between m + 1 side edges, the first and the last of which are boundary edges of the sheet, as the copies of the
+    /// edges of the first and the last section are.
+    ///
+    /// 1. **Sections:** per profile its contour and the centroid of its curves by their length, which takes the place
+    ///    of the centroid of an area: it gives the course of the loft and what the ends are measured from.
+    /// 2. **Direction:** section 0 runs as its contour runs. Every further section runs in the admissible direction
+    ///    of the least cost. A direction is admissible if the points of the connections and guides lie along the
+    ///    contour in the order they have in section 0, a point at the start of the contour there at its start and one
+    ///    at its end at its end. The cost is the sum of the distances of the two ends from the matching ends of the
+    ///    section before, each relative to the centroid of its section, across the course of the loft.
+    /// 3. **Connections and guides** cut every contour at their points, and the arcs between the ends and those
+    ///    points are matched one by one; a guide through the ends of the sections leads the boundary edge there.
+    /// 4. **Facing:** the front of the sheet lies to the right of the contour of section 0, seen from the normal of
+    ///    its plane, as the side faces of [`OperationsWorld::extrude_curves`] do.
+    ///
+    /// # Parameters
+    /// - `sections`: the profiles of the sections in the order of the loft, at least two, each of one open contour.
+    /// - `connections`: points of the contours matched to each other, a point per section; empty for none.
+    /// - `guides`: curves that meet every contour once, which the side of the loft follows; empty for none.
+    /// - `body`: the name of the new sheet.
+    /// - `name`: called with the world and the cell an object arises from; returns its name. The IDs are those of
+    ///   the edges and vertices of the profiles after splitting.
+    ///
+    /// # Returns
+    /// The sheet, of one shell.
+    ///
+    /// Postcondition: the edges of the profiles are split at the split points, and the contour of every profile holds
+    /// its pieces in the direction of the loft, also where the loft fails after the matching; the profiles stay the
+    /// caller's to remove ([`OperationsWorld::remove_curve_profile`]).
+    ///
+    /// # Preconditions
+    /// The profiles live in this world, each with one open contour; every connection has a point per section on an
+    /// edge of its contour; the callback names every side face, otherwise [`pm_errors::BugKind::Unnamed`].
+    ///
+    /// # Errors
+    /// Those of [`OperationsWorld::loft`] that do not concern loops or caps, also [`LoftError::Reverses`] (the side
+    /// faces must leave the planes of the first and the last section to one side, which says where the front lies);
+    /// [`LoftError::EndsAmbiguous`] where a section runs either way at the same cost;
+    /// [`LoftError::ConnectionsCross`] where neither direction of a section is admissible.
+    ///
+    /// # Cost
+    /// As [`OperationsWorld::loft`] for one chain without caps; per edge of a section the quadrature of its length.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{CurveProfile, LoftCell, ProfileContour, ProfileSegment};
+    /// use pm_topology::{BodyKind, Direction, World};
+    ///
+    /// # fn named(token: Token, n: u32) -> Name {
+    /// #     Name::numbered(None, token, n)
+    /// # }
+    /// // A line of the length `length` along x from the z axis at the height `z`, as a profile of curves.
+    /// # fn line(world: &mut World, length: f64, z: f64) -> CurveProfile {
+    /// #     let from = Vec3::new(0.0, 0.0, z);
+    /// #     let contour = ProfileContour {
+    /// #         segments: vec![ProfileSegment {
+    /// #             curve: Curve::Line(Line::new(from, Vec3::X)),
+    /// #             t0: 0.0,
+    /// #             t1: length,
+    /// #             direction: Direction::Along,
+    /// #             name: named(Token::Line, 1),
+    /// #         }],
+    /// #         corners: vec![from, from + Vec3::X * length],
+    /// #         ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 2)]),
+    /// #     };
+    /// #     let plane = Plane::new(Frame::new(from, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// #     world.curve_profile(plane, &[contour]).expect("the corners match")
+    /// # }
+    /// let mut world = World::new();
+    /// let mut sections = [line(&mut world, 4.0, 0.0), line(&mut world, 2.0, 3.0)];
+    ///
+    /// let loft = named(Token::Loft, 1);
+    /// let sheet = world
+    ///     .loft_curves(&mut sections, &[], &[], named(Token::Body, 1), |_, cell| match cell {
+    ///         LoftCell::Side(..) => Some(Name::created(loft.clone(), Token::Side, vec![])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("two lines one above the other");
+    /// for section in sections {
+    ///     world.remove_curve_profile(section);
+    /// }
+    ///
+    /// // The trapezium between the lines of 4 and of 2, 3 apart: (4 + 2) / 2 · 3.
+    /// let trapezium = world.body(sheet);
+    /// assert_eq!((trapezium.kind(), trapezium.faces().count(), trapezium.edges().count()), (BodyKind::Sheet, 1, 4));
+    /// assert!((trapezium.area(1e-9).expect("converges") - 9.0).abs() < 1e-9);
+    /// ```
+    fn loft_curves(
+        &mut self,
+        sections: &mut [CurveProfile],
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<BodyId, LoftError>;
+
+    /// Where the side edges of the loft through the open contours `sections` would run, without building or changing
+    /// anything: as [`OperationsWorld::loft_rails`] for [`OperationsWorld::loft_curves`]. The side edges through the
+    /// ends of the contours come first and last and are fixed ([`LoftRail::fixed`]): no connection moves them.
+    ///
+    /// # Parameters
+    /// As [`OperationsWorld::loft_curves`], without the names.
+    ///
+    /// # Returns
+    /// Per side edge, from the start of the contours to their end, its point on every section, on the curves as they
+    /// are.
+    ///
+    /// # Preconditions
+    /// As [`OperationsWorld::loft_curves`].
+    ///
+    /// # Errors
+    /// The errors of the matching of [`OperationsWorld::loft_curves`].
+    ///
+    /// # Cost
+    /// The matching of the loft, without the splits; O(pieces × sections) for the result.
+    fn loft_curve_rails(
+        &self,
+        sections: &[CurveProfile],
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+    ) -> Result<Vec<LoftRail>, LoftError>;
+
     /// Where the side edges of the outer loop of the loft through `sections` would run, without building or changing
     /// anything: per matched piece of the outer loop, per section in the order of the loft, the point where the piece
     /// begins, on the sheet as it is (a vertex, or a parameter inside an edge where the loft would split it), and the
@@ -1321,7 +1455,27 @@ impl OperationsWorld for World {
         connections: &[SheetConnection],
         guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError> {
-        loft::rails(self, sections, start, connections, guides)
+        loft::rails(self, loft::Sections::Sheets(sections), start, connections, guides)
+    }
+
+    fn loft_curves(
+        &mut self,
+        sections: &mut [CurveProfile],
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<BodyId, LoftError> {
+        loft::loft_curves(self, sections, connections, guides, body, name)
+    }
+
+    fn loft_curve_rails(
+        &self,
+        sections: &[CurveProfile],
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+    ) -> Result<Vec<LoftRail>, LoftError> {
+        loft::rails(self, loft::Sections::Curves(sections), None, connections, guides)
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {
