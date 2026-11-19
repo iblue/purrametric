@@ -1,0 +1,60 @@
+{
+  "test": "surface/swept-contour-of-a-circle-along-a-line-and-an-arc",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "a09eb026495688dc",
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 3,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 64707.293044456,
+      "centroid": [
+        0.0,
+        36.09466951830205,
+        100.41851393546722
+      ],
+      "min": [
+        -45.73307265597374,
+        -45.73307265597374,
+        0.0
+      ],
+      "max": [
+        45.73307265597374,
+        117.92241169257784,
+        200.83702787093443
+      ],
+      "faceNames": [
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Arc 1)",
+        "Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 3
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 154,
+        "SurfaceEvaluations": 132
+      }
+    }
+  ]
+}

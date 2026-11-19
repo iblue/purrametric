@@ -21,8 +21,9 @@
 //! algorithm.
 //!
 //! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
-//! removed from or intersected with the bodies of a scope), the boolean feature, the fillet, the chamfer, the hole
-//! with its cosmetic thread, the construction plane and the mirror of bodies.
+//! removed from or intersected with the bodies of a scope; Extrude, Revolve and Sweep also as a surface, sheets from
+//! the contours of regions and curves), the boolean feature, the fillet, the chamfer, the hole with its cosmetic
+//! thread, the construction plane and the mirror of bodies.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod appearance;
@@ -78,7 +79,7 @@ pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
-pub use tool::{THROUGH_ALL_MARGIN, ToolOperation};
+pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {
@@ -109,6 +110,8 @@ mod loft_tests;
 mod mirror_tests;
 #[cfg(test)]
 mod plane_tests;
+#[cfg(test)]
+mod surface_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -19,10 +19,10 @@ const EDITING: HeldMode = {
   kind: 'editFeature',
   spec: {
     type: 'extrude',
-    regions: [2],
+    profile: [2],
     extent: { type: 'symmetric', length: 4 },
     flip: false,
-    operation: { type: 'newBody' },
+    result: { type: 'solid', operation: { type: 'newBody' } },
   },
   target: null,
   awaiting: [],
@@ -61,7 +61,7 @@ describe('renamedHeld', () => {
   it('replaces every name of the mode, the draft and the selection', () => {
     const held = heldNames({ ...EDITING, target: 1 }, [3], TABLE, REGION_NAMES);
     const renamed = renamedHeld(held, (id) => id + 10, REGION_NAMES);
-    expect(renamed.mode).toMatchObject({ kind: 'editFeature', target: 11, spec: { regions: [12] }, preview: false });
+    expect(renamed.mode).toMatchObject({ kind: 'editFeature', target: 11, spec: { profile: [12] }, preview: false });
     expect(renamed.selection).toEqual([13]);
     expect(
       renamedHeld(heldNames({ kind: 'sketch', feature: 1 }, [], TABLE, REGION_NAMES), (id) => id + 10, REGION_NAMES)

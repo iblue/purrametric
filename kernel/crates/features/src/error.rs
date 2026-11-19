@@ -55,8 +55,8 @@ pub enum FeatureError {
 /// Only the variants of the features that exist are present.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParameterError {
-    /// Extrude: the resolved regions lie in more than one sketch. The sketches, sorted by name.
-    RegionsFromDifferentSketches(Vec<Name>),
+    /// The resolved regions and curves of a profile lie in more than one sketch. The sketches, sorted by name.
+    ProfileFromDifferentSketches(Vec<Name>),
     /// Extrude with an end up to a vertex: the vertex or the point of a sketch lies behind the sketch, not on the side
     /// the extrusion goes to.
     EndOnWrongSide {
@@ -105,6 +105,12 @@ pub enum ParameterError {
         /// side.
         distance: f64,
     },
+    /// Extrude as a surface: an end at which the sheet would have to be cut where it meets a face or bodies (up to
+    /// the next body, up to a body, up to a face on a plane tilted against the sketch or on a curved surface). A sheet
+    /// ends where its profile arrives after a length.
+    EndTrimsSurface,
+    /// Sweep as a surface: a sheet along a path of several segments runs through itself.
+    SurfaceCrossesItself,
     /// Extrude: a blind or symmetric length not above 0.
     LengthNotPositive {
         /// The length.
@@ -359,6 +365,8 @@ pub struct OperationFailure {
 pub enum OperationKind {
     /// The planar sheet of a profile.
     PlanarSheet,
+    /// The curves of a profile in the world, and their removal.
+    CurveProfile,
     /// A sheet of one face on a surface, e.g. on the plane an extrusion ends at, which cuts its tool there.
     SurfaceSheet,
     /// The extrusion of a sheet.

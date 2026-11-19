@@ -1,0 +1,13 @@
+description = "The bottom and the right line of the rectangle revolved by a quarter turn about its left line as a surface: a quarter of a disc and of a cylinder."
+
+# Checked by hand: a quarter of the disc π · 20² and of the wall 2π · 20 · 10, 200π; the disc between two radii
+# and an arc, the wall between that arc, two lines and the arc of its top, five vertices with the one on the axis.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 2
+edges = 6
+vertices = 5
+genus = 0
+area = 628.3185307179587

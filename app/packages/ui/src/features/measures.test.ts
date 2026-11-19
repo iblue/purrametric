@@ -15,12 +15,25 @@ const TWIST: FeatureParameter = { type: 'twist' };
 
 /** An extrusion of region 5 with `extent`. */
 function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
-  return { type: 'extrude', regions: [5], extent, flip: false, operation: { type: 'newBody' } };
+  return {
+    type: 'extrude',
+    profile: [5],
+    extent,
+    flip: false,
+    result: { type: 'solid', operation: { type: 'newBody' } },
+  };
 }
 
 /** A revolution of region 5 about line 6 with `extent`. */
 function revolution(extent: SpecOf<'revolve'>['extent']): SpecOf<'revolve'> {
-  return { type: 'revolve', regions: [5], axis: 6, extent, flip: false, operation: { type: 'newBody' } };
+  return {
+    type: 'revolve',
+    profile: [5],
+    axis: 6,
+    extent,
+    flip: false,
+    result: { type: 'solid', operation: { type: 'newBody' } },
+  };
 }
 
 describe('the lengths of an extrusion', () => {
@@ -78,7 +91,13 @@ describe('the angles of a revolution', () => {
 
 describe('the twist of a sweep', () => {
   it('is an angle of any sign, the one number of a sweep', () => {
-    const sweep: SpecOf<'sweep'> = { type: 'sweep', regions: [5], path: [6], twist: 1, operation: { type: 'newBody' } };
+    const sweep: SpecOf<'sweep'> = {
+      type: 'sweep',
+      profile: [5],
+      path: [6],
+      twist: 1,
+      result: { type: 'solid', operation: { type: 'newBody' } },
+    };
     expect(SWEEP_MEASURES.unit(TWIST)).toBe('angle');
     expect(SWEEP_MEASURES.range(TWIST)).toBe('any');
     expect(SWEEP_MEASURES.value(sweep, TWIST)).toBe(1);

@@ -117,8 +117,8 @@ impl Coded for FeatureError {
 impl Coded for ParameterError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
-            ParameterError::RegionsFromDifferentSketches(sketches) => {
-                data.segment("RegionsFromDifferentSketches").objects(sketches);
+            ParameterError::ProfileFromDifferentSketches(sketches) => {
+                data.segment("ProfileFromDifferentSketches").objects(sketches);
             }
             ParameterError::EndInSketchPlane { vertex } => {
                 data.segment("EndInSketchPlane").objects([vertex]);
@@ -128,6 +128,12 @@ impl Coded for ParameterError {
             }
             ParameterError::EndPlaneAlongDirection => {
                 data.segment("EndPlaneAlongDirection");
+            }
+            ParameterError::EndTrimsSurface => {
+                data.segment("EndTrimsSurface");
+            }
+            ParameterError::SurfaceCrossesItself => {
+                data.segment("SurfaceCrossesItself");
             }
             ParameterError::EndPlaneNotAhead { distance } => {
                 data.segment("EndPlaneNotAhead").number(*distance);

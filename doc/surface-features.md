@@ -35,14 +35,14 @@ So bleiben die Zellen (`SweepCell`) und die Callbacks für Namen dieselben wie b
 
 ### 3. Ein Feature, eine Ergebnisart
 
-Jedes der vier Features hat die Regionen wie bisher und statt `operation` ein `result`:
+Jedes der vier Features hat ein Profil, eine Liste von Referenzen in der Reihenfolge der Auswahl, und statt `operation` ein `result`:
 
-| `ProfileResult` | Profil | Ergebnis |
-|---|---|---|
-| `Solid(ToolOperation)` | die Flächen der Regionen (benachbarte vereinigt, wie bisher) | ein Tool pro Profil; `NewBody`, `Add`, `Remove`, `Intersect` wie bisher |
-| `Surface { curves }` | die Konturen: die Loops der Profile der Regionen (Außenkontur und Löcher) und die Ketten der Kurven | ein Sheet pro zusammenhängendem Stück, immer neue Bodies |
+| `ProfileResult` | Referenzen des Profils | Bewegt wird | Ergebnis |
+|---|---|---|---|
+| `Solid(ToolOperation)` | Regionen | ihre Flächen (benachbarte vereinigt, wie bisher) | ein Tool pro Profil; `NewBody`, `Add`, `Remove`, `Intersect` wie bisher |
+| `Surface` | Regionen und Kurven (Entities eines Sketches) | die Konturen: die Loops der Profile der Regionen (Außenkontur und Löcher) und die Ketten der Kurven | ein Sheet pro zusammenhängendem Stück, immer neue Bodies |
 
-Kurven gibt es nur im Fall `Surface`; ein Solid aus Kurven ist nicht darstellbar. Ein Surface hat kein Scope: Sheets mit anderen Bodies zu verbinden oder zu beschneiden sind eigene Werkzeuge (Knit, Trim), keine Ergebnisart.
+Eine Kurve umschließt keine Fläche: Im Profil eines Solids scheitert sie als Referenz der falschen Art (`ReferenceError::WrongKind`), es braucht dafür keine eigene Regel. Ein Surface hat kein Scope: Sheets mit anderen Bodies zu verbinden oder zu beschneiden sind eigene Werkzeuge (Knit, Trim), keine Ergebnisart. Die Reihenfolge des Profils zählt nur für den Loft, der sie als Reihenfolge seiner Sections liest; deshalb ist das Profil eine Liste und nicht eine Liste von Regionen neben einer Liste von Kurven.
 
 So entsteht eine Kontur:
 
@@ -131,9 +131,9 @@ Die Schnittstelle des Lofts für Konturen (wie Start, Connections und Connectors
 |---|---|
 | `pm-operations` | `ProfileContour`, `CurveProfile`, `curve_profile`, `remove_curve_profile`; `extrude_curves`, `revolve_curves`, `sweep_curves` neben den drei Sweeps für Faces, auf demselben `product`; `SweepError::TouchesAxis`; das Aufteilen eines Sheets in Bodies nach Shells, gemeinsam mit dem Boolean |
 | `pm-sketch` | `Sketch::contours`: die Konturen aus Regionen und Entities nach der Tabelle oben |
-| `pm-features` | `ProfileResult` in `tool.rs`; Extrude, Revolve, Sweep, Loft bauen nach `result`; Reihenfolge der Referenzen: Regionen, Kurven, die des Features, Scope |
-| `pm-protocol`, `pm-api` | `FeatureSpec`: `result` statt `operation`; neue Fehlercodes |
-| Datei | `curves` (fehlt = leer) und die Variante `surface` der Operation; ohne neue Version, ein älterer Kernel lehnt die unbekannte Variante ab |
+| `pm-features` | `ProfileResult` in `tool.rs`; Extrude, Revolve, Sweep, Loft bauen nach `result`; Reihenfolge der Referenzen: das Profil, die des Features, Scope |
+| `pm-protocol`, `pm-api` | `FeatureSpec`: `profile` statt `regions`, `result` statt `operation`; neue Fehlercodes |
+| Datei | die Variante `surface` der Operation; das Feld `regions` hält das Profil und behält seinen Namen. Ohne neue Version, ein älterer Kernel lehnt die unbekannte Variante ab |
 | UI | Umschalter Solid/Surface auf den vier Seiten; als Surface nimmt das Feld des Profils Regionen und Kurven, der Abschnitt des Ergebnisses entfällt |
 
 ## Kosten
@@ -149,6 +149,18 @@ Wie der Solid: O(Objekte des Profils × Segmente des Pfads). Pro Segment einer K
 5. **Loft:** erst geschlossene Sections, dann offene; Feature, Protokoll und UI ziehen nach.
 
 Jede Stufe hält main grün.
+
+## Stand
+
+Stufen 1 bis 4 sind gebaut: Extrude, Revolve und Sweep bauen Solids oder Sheets, vom Kernel bis zur Seite des Features. Offen ist Stufe 5, der Loft.
+
+Was beim Bauen dazukam und aus dem Prinzip folgt, ohne eigene Regel:
+
+- Side Faces auf derselben Fläche verschmelzen wie beim Solid (`merge_swept`), z. B. Boden und Decke eines Quadrats entlang einer Line und eines Bogens in derselben Ebene; die verschmolzene Face trägt beide Namen.
+- Bei einer halben Umdrehung liegen die Kopien einer radialen Line am Anfang und am Ende auf einer Geraden; sie werden zu einer Edge mit beiden Namen.
+- Der Fehler für ein Profil aus mehreren Sketches heißt jetzt `ProfileFromDifferentSketches` (vorher `RegionsFromDifferentSketches`), weil er auch Kurven betrifft.
+
+Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben den Regionen des Features. Zwei Listen verlieren aber die Reihenfolge, in der Regionen und Kurven gewählt wurden, und der Loft liest sie als Reihenfolge seiner Sections. Gebaut ist deshalb eine Liste `profile` und `Surface` ohne Daten (siehe Abschnitt 3).
 
 ## Nicht in diesem Umbau
 

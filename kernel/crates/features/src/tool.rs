@@ -1,7 +1,11 @@
-//! What the features that sweep regions of a sketch into tool bodies share (Extrude, Revolve, Sweep, and Loft through
-//! the regions of several sketches): resolving the regions and the scope, building the tool of a profile (carrying it
-//! into space as a planar sheet, sweeping that, naming the cells of the sweep, translating its failures), and what
-//! happens to the tools by the result kind.
+//! What the features that sweep the profile of a sketch share (Extrude, Revolve, Sweep, and Loft through the profiles of
+//! several sketches): what they build from it ([`ProfileResult`]), resolving the regions, the curves and the scope,
+//! building the tool of a profile (carrying it into space as a planar sheet, sweeping that, naming the cells of the
+//! sweep, translating its failures) or the sheets of its contours, and what happens to the tools by the result kind.
+//!
+//! **The dimension of the profile.** The areas of regions are swept into solids, the tools; contours, the boundaries
+//! of regions and the chains of curves, into sheets. The side faces carry the same names either way
+//! (`Extrude 3 · Side(…)`), so a reference to one survives switching between a solid and a surface.
 //!
 //! **One feature with a result kind instead of a cut of its own.** The kind of the feature is part of the name of
 //! every face it creates (`Extrude 3 · Side(…)`). Were a cut a feature of its own, every reference to its faces would
@@ -13,8 +17,8 @@ use pm_geometry::{CurveEval, Frame, Line, Plane};
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{Box3, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Transform, Vec3};
 use pm_operations::prelude::*;
-use pm_operations::{BoolOp, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
-use pm_sketch::{SketchLoop, SketchProfile};
+use pm_operations::{BoolOp, ProfileContour, ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
+use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, BodyKind, Direction, World};
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
@@ -96,6 +100,71 @@ impl ToolOperation {
             ToolOperation::Add(_) => add(ctx, targets, tools),
             ToolOperation::Remove(_) => remove(ctx, targets, &bodies),
             ToolOperation::Intersect(_) => intersect(ctx, targets, &bodies),
+        }
+    }
+}
+
+/// What a feature builds from its profile: the dimension of what it sweeps decides the kind of its bodies.
+///
+/// | Result | References of the profile | Swept | Bodies |
+/// |---|---|---|---|
+/// | `Solid` | regions | their areas, neighbouring ones joined | a solid per profile, the tools, and what `ToolOperation` makes of them |
+/// | `Surface` | regions and curves (entities of a sketch) | the contours: the loops of the profiles of the regions, and the chains of the curves | a sheet per connected piece, each a new body |
+///
+/// The profile of a feature is one list of references in the order the user chose them, which a loft reads as the
+/// order of its sections. A curve bounds no area: in the profile of a solid it fails as a reference of the wrong kind.
+/// A surface has no scope: joining sheets with other bodies or trimming them are tools of their own.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProfileResult {
+    /// Solids from the areas of the regions, and what happens to them.
+    Solid(ToolOperation),
+    /// Sheets from the contours of the regions and the curves.
+    Surface,
+}
+
+impl ProfileResult {
+    /// The references of the scope of a solid ([`ToolOperation::scope`]); empty for a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::ProfileResult;
+    ///
+    /// // The sheets of a surface are new bodies: there is no scope.
+    /// assert!(ProfileResult::Surface.scope().is_empty());
+    /// ```
+    pub fn scope(&self) -> &[Reference] {
+        match self {
+            ProfileResult::Solid(operation) => operation.scope(),
+            ProfileResult::Surface => &[],
+        }
+    }
+
+    /// The references of the scope, writable.
+    pub(crate) fn scope_mut(&mut self) -> &mut [Reference] {
+        match self {
+            ProfileResult::Solid(operation) => operation.scope_mut(),
+            ProfileResult::Surface => &mut [],
+        }
+    }
+
+    /// The kinds of objects the references of the profile may name: regions for a solid, regions and entities of a
+    /// sketch for a surface.
+    pub(crate) fn profile_kinds(&self) -> &'static [EntityKind] {
+        match self {
+            ProfileResult::Solid(_) => &[EntityKind::Region],
+            ProfileResult::Surface => &[EntityKind::Region, EntityKind::SketchEntity],
+        }
+    }
+
+    /// The bodies of the scope of a solid ([`ToolOperation::resolve_scope`], the first reference of the scope at
+    /// `first`); empty for a surface.
+    ///
+    /// # Errors
+    /// Those of [`ToolOperation::resolve_scope`].
+    pub(crate) fn resolve_scope(&self, ctx: &mut Regeneration<'_>, first: usize) -> Result<Vec<BodyId>, FeatureError> {
+        match self {
+            ProfileResult::Solid(operation) => operation.resolve_scope(ctx, first),
+            ProfileResult::Surface => Ok(Vec::new()),
         }
     }
 }
@@ -183,6 +252,19 @@ impl<'a> ToolMotion<'a> {
             ToolMotion::Extrude(_) | ToolMotion::Revolve(..) => None,
         }
     }
+
+    /// The last joint of the path of the motion, where it has ends: 1 for an extrusion and for a turn, each one
+    /// segment (a full turn has no joints, and none of its cells is one), the number of segments for an open path;
+    /// none for a closed path.
+    fn last_joint(self) -> Option<u32> {
+        match self {
+            ToolMotion::Extrude(_) | ToolMotion::Revolve(..) => Some(1),
+            ToolMotion::Path(path, _) if path.chain.is_closed() => None,
+            ToolMotion::Path(path, _) => {
+                Some(u32::try_from(path.chain.pieces().len()).expect("a path has fewer than 2³² segments"))
+            }
+        }
+    }
 }
 
 /// The tool of one profile: the loops of `profile` carried from the sketch into space by `place`, swept on `plane` by
@@ -205,7 +287,7 @@ pub(crate) fn swept_tool(
     let feature = ctx.feature().clone();
     let cap = ctx.created(Token::Start, profile.regions.clone());
     let names = motion.path_names();
-    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, world, cell);
+    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, None, world, cell);
     let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
     let marker = marker(ctx, solid, &profile.regions);
     Ok(Tool {
@@ -260,6 +342,55 @@ pub(crate) fn swept_body(
     Ok(solid)
 }
 
+/// The sheets of the contours `contours` of a sketch: carried into space by `place`, their curves put into the world on
+/// `plane` ([`OperationsWorld::curve_profile`]) and swept by `motion` into new bodies named `Body()` of the feature, one
+/// per connected piece; the cells named by [`cell_name`] with the boundary of a sheet, the side faces on one surface
+/// merged into one face with both names ([`Regeneration::merge_swept`]), the curves removed again. Edges and vertices
+/// [`cell_name`] leaves implicit are named after their faces at the end of the feature, and the sheets, which all carry
+/// the same name, are told apart there.
+///
+/// # Preconditions
+/// The contours lie in the plane that `place` carries onto `plane`.
+///
+/// # Errors
+/// [`FeatureError::Operation`] with the error of the sweep ([`sweep_failure`]), its objects named by the edges of the
+/// profile.
+///
+/// # Cost
+/// Per segment of the contours a vertex and an edge of the profile, and the sweep: O(segments × segments of the path)
+/// objects, plus O(faces of the world) to tell the sheets apart.
+pub(crate) fn swept_sheets(
+    ctx: &mut Regeneration<'_>,
+    contours: &[SketchContour],
+    place: &Transform,
+    plane: Plane,
+    motion: ToolMotion<'_>,
+) -> Result<Vec<BodyId>, FeatureError> {
+    let contours = profile_contours(contours, place);
+    let profile = ctx
+        .operation(OperationKind::CurveProfile, |world| {
+            world.curve_profile(plane, &contours)
+        })
+        .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
+    let feature = ctx.feature().clone();
+    let body = ctx.created(Token::Body, Vec::new());
+    let (kind, names, boundary) = (motion.kind(), motion.path_names(), motion.last_joint());
+    let name = |world: &World, cell| cell_name(&feature, &[], names, boundary, world, cell);
+    let swept = ctx.operation(kind, |world| match motion {
+        ToolMotion::Extrude(vector) => world.extrude_curves(&profile, vector, body, name),
+        ToolMotion::Revolve(axis, angle) => world.revolve_curves(&profile, axis, angle, body, name),
+        ToolMotion::Path(path, _) => world.sweep_curves(&profile, path, body, name),
+    });
+    // A failure names the edges of the profile, which live until it is translated.
+    let swept = swept.map_err(|error| sweep_failure(ctx.state().world(), kind, error, names));
+    ctx.operation(OperationKind::CurveProfile, |world| world.remove_curve_profile(profile));
+    let sheets = swept?;
+    for &sheet in &sheets {
+        ctx.merge_swept(sheet);
+    }
+    Ok(sheets)
+}
+
 /// The marker of the tool `solid` of the regions `regions` (see [`Tool::marker`]): the name `Start(regions)` of its cap
 /// at the start, or the name of its first face if it has no caps, as after a full turn or along a closed path.
 ///
@@ -275,23 +406,83 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
     }
 }
 
-/// The index of the sketch of the regions referenced at `indices` and the names of the regions hit.
+/// The profile of a feature as its references resolve: the regions and the curves, all of one sketch.
+///
+/// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the same order; a
+/// profile of a solid has no curves. Established by [`resolve_profile`].
+#[derive(Clone, Debug)]
+pub(crate) struct ProfileNames {
+    /// The index of the sketch in the state.
+    pub(crate) sketch: u32,
+    /// The names of the regions.
+    pub(crate) regions: Vec<Name>,
+    /// The names of the curves.
+    pub(crate) curves: Vec<Name>,
+    /// The curves as entities of the sketch.
+    pub(crate) entities: Vec<EntityId>,
+}
+
+impl ProfileNames {
+    /// The names of the regions and the curves, e.g. for the box of the profile ([`profile_box`]).
+    pub(crate) fn all(&self) -> Vec<Name> {
+        self.regions.iter().chain(&self.curves).cloned().collect()
+    }
+}
+
+/// The profile of a feature that builds `result`: the references at `indices`, each resolved with [`Need::Many`] to
+/// regions or, for a surface, to regions or entities of a sketch ([`ProfileResult::profile_kinds`]), all of one sketch.
+///
+/// # Preconditions
+/// At least one reference at `indices`.
 ///
 /// # Errors
-/// [`FeatureError::Reference`] for a reference that does not resolve; [`ParameterError::RegionsFromDifferentSketches`]
-/// if the regions lie in more than one sketch.
-pub(crate) fn resolve_regions(
+/// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for a
+/// curve in the profile of a solid; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
+/// more than one sketch.
+///
+/// # Cost
+/// The resolutions.
+pub(crate) fn resolve_profile(
     ctx: &mut Regeneration<'_>,
     indices: std::ops::Range<usize>,
-) -> Result<(u32, Vec<Name>), FeatureError> {
-    let mut groups = resolve_in_sketches(ctx, indices, EntityKind::Region)?;
-    if groups.len() == 1 {
-        return Ok(groups.remove(0));
+    result: &ProfileResult,
+) -> Result<ProfileNames, FeatureError> {
+    let mut regions: Vec<Name> = Vec::new();
+    let mut entities: Vec<(u32, EntityId, Name)> = Vec::new();
+    let mut sketches: Vec<u32> = Vec::new();
+    for index in indices {
+        for hit in ctx.resolve_among(index, result.profile_kinds(), Need::Many)?.hits {
+            let name = ctx.input().name_of(hit);
+            let sketch = match hit {
+                Located::Region(sketch, _) => {
+                    regions.push(name);
+                    sketch
+                }
+                Located::SketchEntity(sketch, entity) => {
+                    if !entities.iter().any(|&(s, e, _)| (s, e) == (sketch, entity)) {
+                        entities.push((sketch, entity, name));
+                    }
+                    sketch
+                }
+                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
+            };
+            if !sketches.contains(&sketch) {
+                sketches.push(sketch);
+            }
+        }
     }
-    let sketches = groups.into_iter().map(|(sketch, _)| sketch).collect();
-    Err(FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(
-        sketch_names(ctx, sketches),
-    )))
+    let [sketch] = sketches[..] else {
+        assert!(!sketches.is_empty(), "a profile has at least one region or curve");
+        return Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
+            sketch_names(ctx, sketches),
+        )));
+    };
+    Ok(ProfileNames {
+        sketch,
+        regions,
+        curves: entities.iter().map(|(.., name)| name.clone()).collect(),
+        entities: entities.iter().map(|&(_, entity, _)| entity).collect(),
+    })
 }
 
 /// The hits of references in one sketch: the index of the sketch in the state and the names of the hits, in the order
@@ -331,38 +522,38 @@ pub(crate) fn resolve_in_sketches(
     Ok(groups)
 }
 
-/// The middle of the profile of the regions `regions` (named in `state`) of the sketch in `frame`, in space: the centre
-/// of the box of their outer loops in the plane of the sketch. Where the length or the angle of a feature that sweeps
-/// the regions is measured from ([`crate::ParameterLocation`]). It need not lie inside a region (e.g. a ring), only
-/// within the profile's extent.
+/// The middle of the profile of the regions and curves `profile` (named in `state`) of the sketch in `frame`, in space:
+/// the centre of their box in the plane of the sketch ([`profile_box`]). Where the length or the angle of a feature that
+/// sweeps the profile is measured from ([`crate::ParameterLocation`]). It need not lie inside a region (e.g. a ring) or
+/// on a curve, only within the profile's extent.
 ///
 /// # Preconditions
-/// At least one region; every name is that of a region of the sketch in `frame`.
+/// At least one name; every name is that of a region or an entity of the sketch in `frame`.
 ///
 /// # Cost
-/// A lookup per region and a box per segment of its outer loop.
-pub(crate) fn profile_center(state: &State, frame: &Frame, regions: &[Name]) -> Vec3 {
-    let bounds = regions_box(state, regions, &frame.to_world().inverse());
-    assert!(!bounds.is_empty(), "a profile has at least one region");
+/// A lookup per name, a box per segment of the outer loop of a region and one per entity.
+pub(crate) fn profile_center(state: &State, frame: &Frame, profile: &[Name]) -> Vec3 {
+    let bounds = profile_box(state, profile, &frame.to_world().inverse());
+    assert!(!bounds.is_empty(), "a profile has at least one region or curve");
     let center = bounds.center();
     frame.to_world().apply_point(Vec3::new(center.x, center.y, 0.0))
 }
 
-/// The box of the outer loops of the regions `regions` (named in `state`) in the coordinates `into` (a transform from
-/// the world into them): the union of the boxes of the regions, carried from their sketch into the world first. The box
-/// of every segment is taken in those coordinates, so along each of their axes it bounds the profile as closely as the
-/// boxes of the curves do (exactly for lines and arcs); e.g. the extent of a profile along a direction in its plane is
-/// that along the x axis of a frame with that x axis.
+/// The box of the regions and curves `profile` (named in `state`) in the coordinates `into` (a transform from the world
+/// into them): the union of the boxes of the outer loops of the regions and of the entities, carried from their sketch
+/// into the world first. The box of every segment is taken in those coordinates, so along each of their axes it bounds
+/// the profile as closely as the boxes of the curves do (exactly for lines and arcs); e.g. the extent of a profile
+/// along a direction in its plane is that along the x axis of a frame with that x axis.
 ///
 /// # Preconditions
-/// Every name is that of a region in `state`.
+/// Every name is that of a region or an entity of a sketch in `state`.
 ///
 /// # Cost
-/// A lookup per region and a box per segment of its outer loop.
-pub(crate) fn regions_box(state: &State, regions: &[Name], into: &Transform) -> Box3 {
-    regions.iter().fold(Box3::empty(), |b, name| {
-        let region = state.locate(name).expect("a resolved region is in the state");
-        b.union(&state.box_of(region, into).expect("a region has a box"))
+/// A lookup per name, a box per segment of the outer loop of a region and one per entity.
+pub(crate) fn profile_box(state: &State, profile: &[Name], into: &Transform) -> Box3 {
+    profile.iter().fold(Box3::empty(), |b, name| {
+        let object = state.locate(name).expect("a resolved region or entity is in the state");
+        b.union(&state.box_of(object, into).expect("a region and an entity have a box"))
     })
 }
 
@@ -376,28 +567,42 @@ pub(crate) fn sketch_names(ctx: &Regeneration<'_>, sketches: Vec<u32>) -> Vec<Na
     names
 }
 
+/// The segment `s` of a sketch carried into space by `place`, with the name of its entity.
+fn profile_segment(s: &SketchSegment, place: &Transform) -> ProfileSegment {
+    ProfileSegment {
+        curve: s.curve.transformed(place),
+        t0: s.t0,
+        t1: s.t1,
+        direction: if s.reversed {
+            Direction::Against
+        } else {
+            Direction::Along
+        },
+        name: s.entity.clone(),
+    }
+}
+
 /// The loops of a profile carried from the sketch into space by `place`, segment by segment with the name of the
 /// entity at each.
 fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
     loops
         .iter()
         .map(|l| ProfileLoop {
-            segments: l
-                .segments
-                .iter()
-                .map(|s| ProfileSegment {
-                    curve: s.curve.transformed(place),
-                    t0: s.t0,
-                    t1: s.t1,
-                    direction: if s.reversed {
-                        Direction::Against
-                    } else {
-                        Direction::Along
-                    },
-                    name: s.entity.clone(),
-                })
-                .collect(),
+            segments: l.segments.iter().map(|s| profile_segment(s, place)).collect(),
             corners: l.corners.iter().map(|&c| place.apply_point(c)).collect(),
+        })
+        .collect()
+}
+
+/// The contours of a sketch carried into space by `place`, segment by segment with the name of the entity at each, an
+/// open one with the names of the points at its ends.
+fn profile_contours(contours: &[SketchContour], place: &Transform) -> Vec<ProfileContour> {
+    contours
+        .iter()
+        .map(|c| ProfileContour {
+            segments: c.segments.iter().map(|s| profile_segment(s, place)).collect(),
+            corners: c.corners.iter().map(|&p| place.apply_point(p)).collect(),
+            ends: c.ends.clone(),
         })
         .collect()
 }
@@ -426,31 +631,55 @@ fn sheet(ctx: &mut Regeneration<'_>, loops: &[ProfileLoop], plane: Plane, face: 
     .unwrap_or_else(|e| impossible(OperationError::Profile(e)))
 }
 
-/// The name of a cell of the sweep of a profile with the regions `regions`: a side face after the entity of its edge
-/// (the edges of the sheet carry the names of their entities) and, along a path of entities, the entity of its
-/// segment (`path`, by segment); the caps after the regions; edges and vertices stay implicit.
-fn cell_name(feature: &Name, regions: &[Name], path: Option<&[Name]>, world: &World, cell: SweepCell) -> Option<Name> {
+/// The name of a cell of the sweep of a profile with the regions `regions`:
+///
+/// | Cell | Name |
+/// |---|---|
+/// | side face | `Side(entity)` after the entity of its edge (the edges of a profile carry the names of their entities) and, along a path of entities (`path`, by segment), the entity of its segment |
+/// | cap | `Start(regions)`, `End(regions)` |
+/// | copy of an edge at an end of the path of a profile of curves | `StartEdge(entity)` at the first joint, `EndEdge(entity)` at the last one (`boundary`): the boundary of the sheet, where a solid has its caps |
+/// | side edge of a vertex that carries a name, the end of an open contour | `SideEdge(point)`, with the entity of the segment along a path: the boundary of the sheet beside the contour |
+/// | every other edge and every vertex | implicit |
+///
+/// `boundary` is the last joint of an open path for a profile of curves ([`ToolMotion::last_joint`]), none for a
+/// profile with a face, whose copies lie between a side face and a cap.
+fn cell_name(
+    feature: &Name,
+    regions: &[Name],
+    path: Option<&[Name]>,
+    boundary: Option<u32>,
+    world: &World,
+    cell: SweepCell,
+) -> Option<Name> {
     let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
+    let entity = |edge| {
+        let name = world.edge(edge).name();
+        name.expect("the edges of a profile carry the names of their entities")
+            .clone()
+    };
+    let along = |source: Name, segment: u32| {
+        let of_segment = path.map(|path| path[segment as usize].clone());
+        std::iter::once(source).chain(of_segment).collect::<Vec<Name>>()
+    };
     match cell {
-        SweepCell::Side(edge, segment) => {
-            let entity = world
-                .edge(edge)
-                .name()
-                .expect("the edges of a sheet carry the names of their entities");
-            let mut sources = vec![entity.clone()];
-            if let Some(path) = path {
-                sources.push(path[segment as usize].clone());
-            }
-            created(Token::Side, sources)
-        }
+        SweepCell::Side(edge, segment) => created(Token::Side, along(entity(edge), segment)),
         SweepCell::Cap(_, SweepEnd::Start) => created(Token::Start, regions.to_vec()),
         SweepCell::Cap(_, SweepEnd::End) => created(Token::End, regions.to_vec()),
-        SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
+        SweepCell::EdgeCopy(edge, joint) => match boundary {
+            Some(_) if joint == 0 => created(Token::StartEdge, vec![entity(edge)]),
+            Some(last) if joint == last => created(Token::EndEdge, vec![entity(edge)]),
+            Some(_) | None => None,
+        },
+        SweepCell::Rail(vertex, segment) => {
+            let point = world.vertex(vertex).name()?;
+            created(Token::SideEdge, along(point.clone(), segment))
+        }
+        SweepCell::VertexCopy(..) => None,
     }
 }
 
-/// The failure of a feature from a failed sweep `operation` of the sheet `sheet`: the objects the error names, as
-/// names (an edge of the sheet by the name of its entity, a segment of the path by `path`, the joint between two
+/// The failure of a feature from a failed sweep `operation` of a profile in `world`: the objects the error names, as
+/// names (an edge of the profile by the name of its entity, a segment of the path by `path`, the joint between two
 /// segments by both).
 fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, path: Option<&[Name]>) -> FeatureError {
     let segment = |k: u32| path.map(|p| p[k as usize].clone());

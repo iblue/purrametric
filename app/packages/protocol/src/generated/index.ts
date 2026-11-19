@@ -113,6 +113,7 @@ export * from './PointChoice';
 export * from './PointKindSnapshot';
 export * from './PointSnapshot';
 export * from './ProfilePointSpec';
+export * from './ProfileResult';
 export * from './ProtocolVersion';
 export * from './RegionView';
 export * from './Reply';

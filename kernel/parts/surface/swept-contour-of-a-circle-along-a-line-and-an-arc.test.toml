@@ -1,0 +1,13 @@
+description = "A circle swept along a line and an arc as a surface: a tube of two faces open at both ends."
+
+# Checked by hand: the solid of bugs/circle-swept-along-a-line-and-an-arc without its two discs, 2π·r·79.693 +
+# 2π·r·R·θ = 2 V / r with its volume V; the cylinder and the band of the torus between three circles.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 2
+edges = 3
+vertices = 0
+genus = 0
+area = 64707.293044456

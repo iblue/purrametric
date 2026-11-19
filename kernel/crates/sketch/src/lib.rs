@@ -1,5 +1,5 @@
 //! Sketches: points, entities and constraints in a plane, the solver that satisfies the constraints, and the regions
-//! and profiles the entities bound.
+//! and profiles the entities bound, the paths and contours they form.
 //!
 //! The sketch depends only on what it needs (geometric algorithms, geometry, numerics, names, arena, trace), not on
 //! topology or any layer above, so it can be compiled on its own and run e.g. as WebAssembly in the front end while
@@ -39,6 +39,7 @@
 mod analysis;
 mod constraint;
 mod content;
+mod contours;
 mod curve;
 mod cut;
 mod derivation;
@@ -74,6 +75,7 @@ mod regions_tests;
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
+pub use contours::SketchContour;
 pub use curve::EntityCurve;
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};

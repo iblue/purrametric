@@ -1,11 +1,12 @@
-// The sweep feature: regions of a sketch swept along a path of lines, arcs and ellipses of one sketch, which begins in
-// the plane of the regions, the angle by which the profile twists about the path on the way (a field and a mark to
-// drag in the 3D view), and what happens to the bodies (a new body, added to, removed from or intersected with bodies
-// of a scope).
+// The sweep feature: the profile of a sketch swept along a path of lines, arcs and ellipses of one sketch, which begins
+// in the plane of the profile, the angle by which the profile twists about the path on the way (a field and a mark to
+// drag in the 3D view), and what it builds: solids from regions, with what happens to them (a new body, added to,
+// removed from or intersected with bodies of a scope), or sheets from the contours of regions and curves.
 import type { NameId } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
+import { useUiContext } from '../context';
 import { MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
@@ -17,13 +18,15 @@ import {
   type SpecOf,
 } from './feature-module';
 import {
-  newOperation,
-  operationComplete,
+  newResult,
   OperationSection,
-  RegionsSection,
-  regionsField,
+  profileComplete,
+  profileFields,
+  profileOperation,
+  ProfileSection,
   scopeField,
   selectedRegions,
+  withResultKind,
 } from './tool-body';
 
 type SweepSpec = SpecOf<'sweep'>;
@@ -76,9 +79,12 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
   withValue: (spec, parameter, twist) => (parameter.type === 'twist' ? { ...spec, twist } : spec),
 };
 
-const REGIONS: SelectionField<'sweep'> = regionsField();
+const PROFILE = profileFields<SweepSpec>();
 
-const SCOPE: SelectionField<'sweep'> = scopeField();
+/** Where a sweep holds the operation of its solids. */
+const OPERATION = profileOperation<SweepSpec>();
+
+const SCOPE: SelectionField<'sweep'> = scopeField(OPERATION);
 
 /** The field of the path: lines, arcs and ellipses of a sketch, in any order; the kernel chains them. */
 const PATH: SelectionField<'sweep'> = nameListField(
@@ -91,13 +97,13 @@ const PATH: SelectionField<'sweep'> = nameListField(
 
 /** Whether the parameters describe a sweep the kernel can build. */
 function complete(spec: SweepSpec): boolean {
-  return spec.regions.length > 0 && spec.path.length > 0 && operationComplete(spec.operation);
+  return profileComplete(spec) && spec.path.length > 0;
 }
 
 /**
  * The parameters of a new sweep: the selected regions, the selected curves of sketches that can be part of a path (see
- * `isPathCurve`) as the path, no twist, and added to every body of the part, or a new body if it has none (see
- * `newOperation`).
+ * `isPathCurve`) as the path, no twist, and solids added to every body of the part, or a new body if it has none (see
+ * `newResult`).
  *
  * # Preconditions
  * None.
@@ -105,18 +111,23 @@ function complete(spec: SweepSpec): boolean {
 export function newSweep(state: AppState): SweepSpec {
   return {
     type: 'sweep',
-    regions: selectedRegions(state),
+    profile: selectedRegions(state),
     path: state.selection.filter((name) => isPathCurve(state, name)),
     twist: DEFAULT_SWEEP_TWIST,
-    operation: newOperation(state),
+    result: newResult(state),
   };
 }
 
 function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
+  const { app } = useUiContext();
   const props = { spec, awaiting, change };
   return (
     <>
-      <RegionsSection {...props} field={REGIONS} />
+      <ProfileSection
+        {...props}
+        fields={PROFILE}
+        changeKind={(kind) => change(withResultKind(spec, kind, app.store.getState()))}
+      />
       <Section title="sweep.path" icon="sweep">
         <SelectionBox field={PATH} spec={spec} change={change} />
         <MeasureField
@@ -127,7 +138,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
           change={(twist) => change({ ...spec, twist })}
         />
       </Section>
-      <OperationSection {...props} scope={SCOPE} />
+      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
     </>
   );
 }
@@ -137,7 +148,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   kind: 'sweep',
   icon: 'sweep',
   label: 'token.Sweep',
-  fields: () => [REGIONS, PATH, SCOPE],
+  fields: (spec) => [PROFILE[spec.result.type], PATH, SCOPE],
   previewable: complete,
   previewModes: true,
   complete,

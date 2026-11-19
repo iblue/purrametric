@@ -1,0 +1,13 @@
+description = "The 20 × 10 rectangle on Top extruded blind by 10 as a surface: the four sides of the box without its caps, one sheet."
+
+# Checked by hand: the sides of the box of extrude/blind/box, 2 · (20 + 10) · 10; four faces, the four edges of the
+# rectangle at the start and at the end and four side edges.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 600.0

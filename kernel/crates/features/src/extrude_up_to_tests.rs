@@ -16,7 +16,7 @@ use crate::tests::{Collect, body_reference, circle, created, extrude_into, heigh
 use crate::tests::{rectangle, sketch_on, slanted_prism};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, ParameterError, Part, PlaneChoice,
-    PlaneDefinition, PlaneFeature, RevolveExtent, RevolveFeature, ToolOperation,
+    PlaneDefinition, PlaneFeature, ProfileResult, RevolveExtent, RevolveFeature, ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -467,7 +467,7 @@ fn an_end_up_to_a_cone_over_its_apex_is_refused() {
         axis,
         RevolveExtent::OneSide(std::f64::consts::TAU),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(cone).expect("the cone regenerates");
     let slanted = Name::numbered(Some(part.features()[profile].name().clone()), Token::Line, 2);
@@ -542,7 +542,7 @@ fn a_boss_down_to_a_dome_ends_on_the_sphere_also_over_its_pole() {
         axis,
         RevolveExtent::OneSide(std::f64::consts::TAU),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(ball).expect("the ball regenerates");
     let sphere = face_of(&part, ball, Token::Side);
@@ -904,7 +904,7 @@ fn the_references_of_the_ends_follow_the_regions_and_precede_the_scope() {
             second: EndCondition::UpToBody(body.clone()),
         },
         false,
-        ToolOperation::Add(vec![scope.clone()]),
+        ProfileResult::Solid(ToolOperation::Add(vec![scope.clone()])),
     );
     assert_eq!(feature.references(), vec![&region, &face, &body, &scope]);
     feature.set_reference(2, scope.clone());
@@ -919,7 +919,7 @@ fn the_references_of_the_ends_follow_the_regions_and_precede_the_scope() {
         vec![region.clone()],
         ends,
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     );
     assert_eq!(
         feature.references(),

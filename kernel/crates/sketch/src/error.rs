@@ -44,7 +44,8 @@ pub enum SketchError {
     },
     /// `regions`: end and intersection points lie so close that they are neither one point nor apart. Sorted.
     Crowded(Vec<Name>),
-    /// `profiles`: a piece of the boundary is shorter than the minimum size. The entities of the short pieces, sorted.
+    /// `profiles` and `contours`: a piece of a boundary or of a chain is shorter than the minimum size. The entities of
+    /// the short pieces, sorted.
     BelowMinimumSize(Vec<Name>),
     /// `path`: the chosen entities form no single chain: they branch at a point, fall apart, or a closed entity is
     /// chosen together with others. The chosen entities, sorted.

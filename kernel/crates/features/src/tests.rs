@@ -21,7 +21,8 @@ use crate::prelude::*;
 use crate::{
     BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
     FeatureError, FeatureParameter, Located, Need, ParameterError, ParameterGeometry, ParameterLocation, Part,
-    PlaneChoice, ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, State, ToolOperation,
+    PlaneChoice, ProfileResult, ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, State,
+    ToolOperation,
 };
 use pm_analysis::prelude::*;
 
@@ -135,7 +136,7 @@ pub(crate) fn extrude(name: Name, regions: Vec<Reference>, length: f64) -> Featu
         regions,
         ExtrudeExtent::OneSide(EndCondition::Blind(length)),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     ))
 }
 
@@ -451,7 +452,7 @@ fn regions_of_two_sketches_fail() {
     let sketches: Vec<Name> = [1, 2].map(|n| Name::numbered(None, Token::Sketch, n)).to_vec();
     assert!(matches!(
         error,
-        FeatureError::Parameter(ParameterError::RegionsFromDifferentSketches(s)) if s == sketches
+        FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(s)) if s == sketches
     ));
 }
 
@@ -666,7 +667,7 @@ fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
         .map(|f| match f {
             Feature::Extrude(e) => {
                 let regions = e
-                    .regions()
+                    .profile()
                     .iter()
                     .map(|r| Reference::restore(r.kind(), r.name().clone()))
                     .collect();
@@ -675,7 +676,7 @@ fn a_restored_part_regenerates_the_same_model_and_draws_new_numbers() {
                     regions,
                     e.extent().clone(),
                     e.flip(),
-                    e.operation().clone(),
+                    e.result().clone(),
                 ))
             }
             other => other.clone(),
@@ -755,7 +756,13 @@ pub(crate) fn extrude_with(
 ) -> Result<usize, FeatureError> {
     let region = region_reference(part, sketch, 0);
     let name = part.new_feature_name(Token::Extrude);
-    let feature = ExtrudeFeature::new(name, vec![region], extent, flip, ToolOperation::NewBody);
+    let feature = ExtrudeFeature::new(
+        name,
+        vec![region],
+        extent,
+        flip,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
     let at = part.insert(Feature::Extrude(feature));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -1432,7 +1439,7 @@ fn a_face_with_a_hyperbola_among_its_edges_is_refused_naming_that_edge() {
         axis,
         RevolveExtent::OneSide(TAU),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(cone).expect("the cone regenerates");
     // Everything at x < 3 cut away: the cut face lies in x = 3, parallel to the axis, 3 from it.
@@ -1556,7 +1563,11 @@ pub(crate) fn extrude_into(
     let regions = regions.iter().map(|&r| region_reference(part, sketch, r)).collect();
     let name = part.new_feature_name(Token::Extrude);
     let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
-        name, regions, extent, flip, operation,
+        name,
+        regions,
+        extent,
+        flip,
+        ProfileResult::Solid(operation),
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }

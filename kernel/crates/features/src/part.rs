@@ -389,7 +389,7 @@ impl Part {
     ///
     /// use pm_features::{
     ///     BasePlane, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part, PlaneChoice,
-    ///     SketchFeature, ToolOperation,
+    ///     ProfileResult, SketchFeature, ToolOperation,
     /// };
     /// use pm_naming::{EntityKind, Name, Reference, Token};
     /// use pm_sketch::Sketch;
@@ -408,7 +408,8 @@ impl Part {
     /// let region = Reference::restore(EntityKind::Region, Name::created(sketch, Token::Region, vec![]));
     /// let blind = ExtrudeExtent::OneSide(EndCondition::Blind(5.0));
     /// let name = Name::numbered(None, Token::Extrude, 1);
-    /// let extrusion = ExtrudeFeature::new(name, vec![region], blind, false, ToolOperation::NewBody);
+    /// let result = ProfileResult::Solid(ToolOperation::NewBody);
+    /// let extrusion = ExtrudeFeature::new(name, vec![region], blind, false, result);
     /// part.insert(Feature::Extrude(extrusion));
     /// // The extrusion at index 1 consumes the sketch at index 0; nothing consumes the extrusion.
     /// assert_eq!(part.consumers(), [Some(1), None]);

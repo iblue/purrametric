@@ -372,8 +372,22 @@ describe('Shell', () => {
     fireEvent.click(within(operations).getByRole('radio', { name: t('toolBody.operation.remove') }));
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
-      operation: { type: 'remove', scope: [14] },
+      result: { type: 'solid', operation: { type: 'remove', scope: [14] } },
     });
+  });
+
+  it('builds sheets instead of solids by the icon of the profile, which takes the operation away', async () => {
+    const { app } = renderShell();
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    const builds = await screen.findByRole('radiogroup', { name: t('toolBody.result') });
+    expect(within(builds).getByRole('radio', { checked: true }).getAttribute('aria-label')).toBe(
+      t('toolBody.result.solid'),
+    );
+    fireEvent.click(within(builds).getByRole('radio', { name: t('toolBody.result.surface') }));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ result: { type: 'surface' } });
+    await waitFor(() => expect(screen.queryByRole('radiogroup', { name: t('toolBody.operation') })).toBeNull());
+    expect(screen.getByRole('listbox', { name: t('toolBody.contours') })).not.toBeNull();
   });
 
   it('takes a length on a feature page as an expression with units, as a dimension', async () => {
@@ -1901,10 +1915,10 @@ describe('Shell after a reload', () => {
           kind: 'editFeature',
           spec: {
             type: 'extrude',
-            regions: [12],
+            profile: [12],
             extent: { type: 'oneSide', end: { type: 'blind', length: 7 } },
             flip: false,
-            operation: { type: 'newBody' },
+            result: { type: 'solid', operation: { type: 'newBody' } },
           },
           target: null,
           awaiting: [],
@@ -1920,7 +1934,7 @@ describe('Shell after a reload', () => {
     expect(transport.requestsOf('resync')).toEqual([{ type: 'resync', nodes: HELD_NODES, names: [12] }]);
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
-      regions: [12],
+      profile: [12],
       extent: { end: { length: 7 } },
     });
     expect(getByRole('listbox', { name: 'Bereiche' }).classList).toContain('active');

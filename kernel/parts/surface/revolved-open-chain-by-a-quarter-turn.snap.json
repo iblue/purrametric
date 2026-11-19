@@ -1,0 +1,55 @@
+{
+  "test": "surface/revolved-open-chain-by-a-quarter-turn",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "959127eb9b531282",
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 2,
+      "edges": 6,
+      "vertices": 5,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 628.3185307179583,
+      "centroid": [
+        10.0,
+        5.0,
+        10.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        20.0
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Line 1)",
+        "Revolve 1 · Side(Sketch 1 / Line 2)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 98,
+        "Projections": 1,
+        "SurfaceEvaluations": 77
+      }
+    }
+  ]
+}

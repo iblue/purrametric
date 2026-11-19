@@ -1,10 +1,12 @@
-// The revolve feature: regions of a sketch turned about an axis (a line of a sketch or a straight edge), with how far
-// (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what happens to the bodies (a
-// new body, added to, removed from or intersected with bodies of a scope).
+// The revolve feature: the profile of a sketch turned about an axis (a line of a sketch or a straight edge), with how
+// far (one side, symmetric, or two sides, each by an angle), the direction of the turn, and what it builds: solids from
+// regions, with what happens to them (a new body, added to, removed from or intersected with bodies of a scope), or
+// sheets from the contours of regions and curves.
 import type { FeatureParameter, NameId, Revived, RevolveExtent } from '@purrametric/protocol';
 import { inputView, type AppState, viewObjects } from '@purrametric/store';
 
 import { command, inModel } from '../commands/command';
+import { useUiContext } from '../context';
 import { ChoiceField, type ChoiceOption, DirectionToggle, MeasureField, Section, SelectionBox } from './fields';
 import {
   type FeatureMeasures,
@@ -16,13 +18,15 @@ import {
   type SpecOf,
 } from './feature-module';
 import {
-  newOperation,
-  operationComplete,
+  newResult,
   OperationSection,
-  RegionsSection,
-  regionsField,
+  profileComplete,
+  profileFields,
+  profileOperation,
+  ProfileSection,
   scopeField,
   selectedRegions,
+  withResultKind,
 } from './tool-body';
 
 type RevolveSpec = SpecOf<'revolve'>;
@@ -137,9 +141,12 @@ export function isAxis(state: AppState, name: NameId): boolean {
   return object !== undefined && object.kind !== 'face' && object.kind !== 'vertex' && object.curve === 'line';
 }
 
-const REGIONS: SelectionField<'revolve'> = regionsField();
+const PROFILE = profileFields<RevolveSpec>();
 
-const SCOPE: SelectionField<'revolve'> = scopeField();
+/** Where a revolution holds the operation of its solids. */
+const OPERATION = profileOperation<RevolveSpec>();
+
+const SCOPE: SelectionField<'revolve'> = scopeField(OPERATION);
 
 /** The field of the axis: one line, which a new pick replaces. */
 const AXIS: SelectionField<'revolve'> = optionalNameField(
@@ -151,13 +158,13 @@ const AXIS: SelectionField<'revolve'> = optionalNameField(
 
 /** Whether the parameters describe a revolution the kernel can build. */
 function complete(spec: RevolveSpec): boolean {
-  return spec.regions.length > 0 && spec.axis !== null && validExtent(spec.extent) && operationComplete(spec.operation);
+  return profileComplete(spec) && spec.axis !== null && validExtent(spec.extent);
 }
 
 /**
  * The parameters of a new revolution: the selected regions, the first selected line as the axis (none if no line is
- * selected), a full turn to one side, and added to every body of the part, or a new body if it has none (see
- * `newOperation`).
+ * selected), a full turn to one side, and solids added to every body of the part, or a new body if it has none (see
+ * `newResult`).
  *
  * # Preconditions
  * None.
@@ -165,22 +172,27 @@ function complete(spec: RevolveSpec): boolean {
 export function newRevolve(state: AppState): RevolveSpec {
   return {
     type: 'revolve',
-    regions: selectedRegions(state),
+    profile: selectedRegions(state),
     axis: state.selection.find((name) => isAxis(state, name)) ?? null,
     extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
     flip: false,
-    operation: newOperation(state),
+    result: newResult(state),
   };
 }
 
 function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
+  const { app } = useUiContext();
   const { extent } = spec;
   const props = { spec, awaiting, change };
   // The button that reverses the turn stands in front of the first angle; a symmetric extent has no turn to reverse.
   const direction = <DirectionToggle pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />;
   return (
     <>
-      <RegionsSection {...props} field={REGIONS} />
+      <ProfileSection
+        {...props}
+        fields={PROFILE}
+        changeKind={(kind) => change(withResultKind(spec, kind, app.store.getState()))}
+      />
       <Section title="revolve.axis" icon="revolve">
         <SelectionBox field={AXIS} spec={spec} change={change} />
       </Section>
@@ -226,7 +238,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
           </>
         )}
       </Section>
-      <OperationSection {...props} scope={SCOPE} />
+      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
     </>
   );
 }
@@ -236,7 +248,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   kind: 'revolve',
   icon: 'revolve',
   label: 'token.Revolve',
-  fields: () => [REGIONS, AXIS, SCOPE],
+  fields: (spec) => [PROFILE[spec.result.type], AXIS, SCOPE],
   previewable: complete,
   previewModes: true,
   complete,

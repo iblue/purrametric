@@ -355,6 +355,11 @@ export const en = {
   'toolBody.regionsSection': 'Profile',
   'toolBody.regions': 'Regions',
   'toolBody.regionsHint': 'Pick regions of a sketch.',
+  'toolBody.contours': 'Regions and curves',
+  'toolBody.contoursHint': 'Pick regions or curves of a sketch. A region gives its outline, curves that meet a chain.',
+  'toolBody.result': 'Builds',
+  'toolBody.result.solid': 'Solid',
+  'toolBody.result.surface': 'Surface',
   'extent.label': 'End condition',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Two directions',
@@ -829,8 +834,13 @@ export const en = {
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
   'warning.Sweep.SelfIntersecting':
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
-  'error.Parameter.RegionsFromDifferentSketches':
-    'The regions lie in more than one sketch ({objects}). Choose regions of one sketch.',
+  'error.Parameter.ProfileFromDifferentSketches':
+    'The profile lies in more than one sketch ({objects}). Choose regions and curves of one sketch.',
+  'error.Parameter.EndTrimsSurface':
+    'A surface cannot end at this face or body yet: it would have to be cut there. Give a length, or end it at a ' +
+    'vertex or a plane parallel to the sketch.',
+  'error.Parameter.SurfaceCrossesItself':
+    'The surface runs through itself along the path. Shorten the profile or widen the bends of the path.',
   'error.Parameter.EndOnWrongSide':
     '{o0} does not lie on the side the extrusion goes to (distance {n0} mm). Reverse the direction.',
   'error.Parameter.EndInSketchPlane': '{o0} lies in the plane of the sketch: there is no length to extrude.',

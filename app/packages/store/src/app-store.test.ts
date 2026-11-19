@@ -382,10 +382,10 @@ async function started(
 function extrusion(length: number) {
   return {
     type: 'extrude' as const,
-    regions: [5],
+    profile: [5],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length } },
     flip: false,
-    operation: { type: 'newBody' as const },
+    result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 }
 
@@ -633,10 +633,10 @@ describe('createApp', () => {
     const { app } = await started();
     const spec = {
       type: 'extrude' as const,
-      regions: [5],
+      profile: [5],
       extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 0 } },
       flip: false,
-      operation: { type: 'newBody' as const },
+      result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
     };
     app.actions.beginFeature(spec, null, true);
     await settle();
@@ -950,10 +950,10 @@ describe('restore', () => {
       kind: 'editFeature',
       spec: {
         type: 'extrude',
-        regions: [7],
+        profile: [7],
         extent: { type: 'symmetric', length: 3 },
         flip: false,
-        operation: { type: 'newBody' },
+        result: { type: 'solid', operation: { type: 'newBody' } },
       },
       target: null,
       awaiting: [],
@@ -977,7 +977,7 @@ describe('restore', () => {
     await app.actions.restore(HELD);
     expect(transport.requestsOf('resync')).toEqual([{ type: 'resync', nodes: HELD.nodes, names: [7, 8] }]);
     const { mode, selection } = app.store.getState();
-    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ regions: [1007] });
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ profile: [1007] });
     expect(selection).toEqual([1008]);
   });
 

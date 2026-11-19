@@ -11,7 +11,7 @@ use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
     FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, LoftConnectionSpec, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    RevolveExtent, Thread, ThreadExtent, ToolOperation,
+    ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -212,12 +212,14 @@ fn rectangle(width: f64, height: f64) -> Vec<SketchOp> {
 
 fn blind(regions: Vec<NameId>, length: f64) -> FeatureSpec {
     FeatureSpec::Extrude {
-        regions,
+        profile: regions,
         extent: ExtrudeExtent::OneSide {
             end: EndCondition::Blind { length },
         },
         flip: false,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     }
 }
 
@@ -1022,6 +1024,99 @@ fn a_saved_part_opens_with_the_same_features_and_names() {
             number: 2
         }
     );
+}
+
+/// An extrusion blind by `length` as a surface: the contours of the regions and the chains of the curves of `profile`.
+fn surface(profile: Vec<NameId>, length: f64) -> FeatureSpec {
+    FeatureSpec::Extrude {
+        profile,
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::Blind { length },
+        },
+        flip: false,
+        result: ProfileResult::Surface,
+    }
+}
+
+#[test]
+fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    // The contour of the region: its four sides without caps, one sheet.
+    let (extruded, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(extruded.features[1].status, FeatureStatus::Ok);
+    assert_eq!(extruded.features[1].spec, surface(vec![region], 10.0));
+    assert_eq!(
+        extruded.features[0].consumed_by,
+        Some(extruded.features[1].name),
+        "a surface consumes the sketch of its profile"
+    );
+    let main = &views[0];
+    assert_eq!(main.bodies.len(), 1);
+    assert!(!main.bodies[0].solid, "a sheet");
+    assert_eq!(main.bodies[0].faces.len(), 4);
+    // Two lines of the rectangle that share a corner, as curves alone: an open chain, a second sheet of two faces.
+    let curves = vec![drawn.entities[0].name, drawn.entities[1].name];
+    let (both, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(curves.clone(), 4.0),
+        },
+        quality: None,
+    }));
+    assert_eq!(both.features[2].status, FeatureStatus::Ok);
+    assert_eq!(both.features[2].spec, surface(curves.clone(), 4.0));
+    let bodies = &views[0].bodies;
+    assert_eq!(bodies.len(), 2);
+    assert!(bodies.iter().all(|body| !body.solid));
+    let mut faces: Vec<usize> = bodies.iter().map(|body| body.faces.len()).collect();
+    faces.sort_unstable();
+    assert_eq!(faces, vec![2, 4]);
+    // A profile without a region and a curve is no feature.
+    let empty = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(Vec::new(), 4.0),
+        },
+        quality: None,
+    });
+    assert!(matches!(empty, RequestError::BadRequest { .. }), "{empty:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""operation":"surface""#), "{content}");
+    let (before, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, opened_views) = part(ui.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert_eq!(opened.features, before.features, "the same names in the same session");
+    assert_eq!(opened_views[0].bodies, views[0].bodies);
+    // A curve bounds no area: as the profile of a solid it is a reference of the wrong kind, and the feature fails.
+    let (solid, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: opened.features[2].name,
+            spec: FeatureSpec::Extrude {
+                profile: curves,
+                extent: ExtrudeExtent::OneSide {
+                    end: EndCondition::Blind { length: 4.0 },
+                },
+                flip: false,
+                result: ProfileResult::Solid {
+                    operation: ToolOperation::NewBody,
+                },
+            },
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &solid.features[2].status else {
+        panic!("a solid of curves fails, got {:?}", solid.features[2].status);
+    };
+    assert_eq!(error.code, "Reference.WrongKind");
 }
 
 #[test]
@@ -1852,13 +1947,15 @@ fn a_region_picked_before_the_sketch_gained_regions_extrudes() {
 /// An extrusion of `region` blind by 10 on one side and up to `vertex` on the other.
 fn two_sides(region: NameId, vertex: NameId) -> FeatureSpec {
     FeatureSpec::Extrude {
-        regions: vec![region],
+        profile: vec![region],
         extent: ExtrudeExtent::TwoSides {
             first: EndCondition::Blind { length: 10.0 },
             second: EndCondition::UpToVertex { vertex },
         },
         flip: false,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     }
 }
 
@@ -2061,7 +2158,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
     use pm_features::prelude::*;
     use pm_features::{
         BasePlane as Plane, BooleanFeature, BooleanSpec, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, Part,
-        PlaneChoice as Placement, SketchFeature, ToolOperation,
+        PlaneChoice as Placement, ProfileResult, SketchFeature, ToolOperation,
     };
     use pm_naming::{Name, NameBody, Reference, Token};
     use pm_numerics::Vec3;
@@ -2112,7 +2209,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
             vec![region],
             ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
             false,
-            ToolOperation::NewBody,
+            ProfileResult::Solid(ToolOperation::NewBody),
         )));
         kernel.regenerate(at).expect("regenerates");
         let state = kernel.current();
@@ -2570,10 +2667,12 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
     let (region, _, views) = block(&mut ui, 10.0);
     let body = views[0].bodies[0].name;
     let remove = |scope: Vec<NameId>| FeatureSpec::Extrude {
-        regions: vec![region],
+        profile: vec![region],
         extent: ExtrudeExtent::Symmetric { length: 4.0 },
         flip: false,
-        operation: ToolOperation::Remove { scope },
+        result: ProfileResult::Solid {
+            operation: ToolOperation::Remove { scope },
+        },
     };
     let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
@@ -2603,12 +2702,14 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let through = |flip: bool| FeatureSpec::Extrude {
-        regions: vec![region],
+        profile: vec![region],
         extent: ExtrudeExtent::OneSide {
             end: EndCondition::ThroughAll,
         },
         flip,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
         let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
@@ -2669,10 +2770,12 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     let mut ui = Ui::new();
     let (region, _) = rectangle_on_top(&mut ui);
     let up_to = |end: EndCondition| FeatureSpec::Extrude {
-        regions: vec![region],
+        profile: vec![region],
         extent: ExtrudeExtent::OneSide { end },
         flip: false,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let failed = |ui: &mut Ui, spec: FeatureSpec, at: usize| {
         let (preview, _, parameters) = previewed(ui.send(RequestBody::Preview {
@@ -2758,14 +2861,16 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
         .find(|&f| ui.text(f).starts_with("Extrude 1 · End("))
         .expect("the top of the block");
     let spec = FeatureSpec::Extrude {
-        regions: vec![region],
+        profile: vec![region],
         extent: ExtrudeExtent::OneSide {
             end: EndCondition::UpToFace {
                 face: PlaneChoice::On { reference: top },
             },
         },
         flip: false,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let (built, _) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: spec.clone() },
@@ -2998,13 +3103,15 @@ fn line_at_x(drawn: &SketchView, x: f64) -> NameId {
 /// A full turn of `region` about `axis` into a new body.
 fn full_turn(region: NameId, axis: Option<NameId>) -> FeatureSpec {
     FeatureSpec::Revolve {
-        regions: vec![region],
+        profile: vec![region],
         axis,
         extent: RevolveExtent::OneSide {
             angle: 2.0 * std::f64::consts::PI,
         },
         flip: false,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     }
 }
 
@@ -3357,10 +3464,12 @@ fn swept_through_the_file(twist: f64) {
     }));
     ui.send(RequestBody::FinishSketch { quality: None });
     let sweep = FeatureSpec::Sweep {
-        regions: vec![region],
+        profile: vec![region],
         path: vec![path.entities[0].name],
         twist,
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let (swept, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: sweep.clone() },
@@ -3391,14 +3500,16 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     let extrude = FeatureEdit::Replace {
         feature: n(1),
         spec: FeatureSpec::Extrude {
-            regions: vec![n(2), n(3)],
+            profile: vec![n(2), n(3)],
             extent: ExtrudeExtent::TwoSides {
                 first: EndCondition::UpToVertex { vertex: n(4) },
                 second: EndCondition::Blind { length: 5.0 },
             },
             flip: false,
-            operation: ToolOperation::Remove {
-                scope: vec![n(5), n(2)],
+            result: ProfileResult::Solid {
+                operation: ToolOperation::Remove {
+                    scope: vec![n(5), n(2)],
+                },
             },
         },
     };
@@ -3409,7 +3520,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     );
     let up_to = FeatureEdit::Insert {
         spec: FeatureSpec::Extrude {
-            regions: vec![n(2)],
+            profile: vec![n(2)],
             extent: ExtrudeExtent::TwoSides {
                 first: EndCondition::UpToFace {
                     face: PlaneChoice::On { reference: n(10) },
@@ -3417,7 +3528,9 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 second: EndCondition::UpToBody { body: n(11) },
             },
             flip: false,
-            operation: ToolOperation::NewBody,
+            result: ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            },
         },
     };
     assert_eq!(
@@ -3562,12 +3675,14 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
     let (_, second) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Extrude {
-                regions: vec![region],
+                profile: vec![region],
                 extent: ExtrudeExtent::OneSide {
                     end: EndCondition::Blind { length: 5.0 },
                 },
                 flip: true,
-                operation: ToolOperation::NewBody,
+                result: ProfileResult::Solid {
+                    operation: ToolOperation::NewBody,
+                },
             },
         },
         quality: None,

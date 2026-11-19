@@ -22,21 +22,21 @@ pub enum FeatureSpec {
         /// Turn the normal: the sketch looks at its plane from the other side.
         flip: bool,
     },
-    /// Regions of a planar sketch extruded perpendicular to its plane.
+    /// The profile of a planar sketch extruded perpendicular to its plane.
     Extrude {
-        /// The regions, all of one sketch.
-        regions: Vec<NameId>,
+        /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+        profile: Vec<NameId>,
         /// How far.
         extent: ExtrudeExtent,
         /// Extrude against the sketch's normal instead of along it.
         flip: bool,
-        /// What happens to the extruded bodies.
-        operation: ToolOperation,
+        /// What the extrusion builds.
+        result: ProfileResult,
     },
-    /// Regions of a planar sketch turned about an axis in its plane.
+    /// The profile of a planar sketch turned about an axis in its plane.
     Revolve {
-        /// The regions, all of one sketch.
-        regions: Vec<NameId>,
+        /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+        profile: Vec<NameId>,
         /// The axis: a line of a sketch or a straight edge. None while a draft awaits it, as the regions of a draft may be
         /// empty; the kernel builds no revolution without one.
         axis: Option<NameId>,
@@ -44,20 +44,20 @@ pub enum FeatureSpec {
         extent: RevolveExtent,
         /// Turn the other way: clockwise instead of counterclockwise looking against the axis.
         flip: bool,
-        /// What happens to the revolved bodies.
-        operation: ToolOperation,
+        /// What the revolution builds.
+        result: ProfileResult,
     },
-    /// Regions of a planar sketch swept along a path of lines, arcs and ellipses, twisted about it.
+    /// The profile of a planar sketch swept along a path of lines, arcs and ellipses, twisted about it.
     Sweep {
-        /// The regions, all of one sketch.
-        regions: Vec<NameId>,
+        /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
+        profile: Vec<NameId>,
         /// The entities of the path, all of one sketch, forming one chain.
         path: Vec<NameId>,
         /// The angle in radians by which the profile turns about the path from its start to its end, of any size;
         /// positive counterclockwise looking against the direction of travel.
         twist: f64,
-        /// What happens to the swept bodies.
-        operation: ToolOperation,
+        /// What the sweep builds.
+        result: ProfileResult,
     },
     /// Regions of planar sketches lofted through their sections, one section per sketch.
     Loft {
@@ -389,6 +389,43 @@ pub enum EndCondition {
     ThroughAll,
 }
 
+/// What an extrusion, a revolution or a sweep builds from its profile: the dimension of what it sweeps decides the
+/// kind of its bodies.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum ProfileResult {
+    /// Solids from the areas of the regions of the profile, and what happens to them. A curve in the profile bounds
+    /// no area and fails the feature.
+    Solid {
+        /// What happens to the solids.
+        operation: ToolOperation,
+    },
+    /// Sheets from the contours of the profile, each a new body: the boundaries of its regions, and its curves, which
+    /// form chains where they share a point.
+    Surface,
+}
+
+impl ProfileResult {
+    /// The bodies of the scope of a solid ([`ToolOperation::scope`]); none for a surface, whose sheets are new bodies.
+    ///
+    /// # Returns
+    /// The names of the bodies.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::feature::ProfileResult;
+    ///
+    /// assert!(ProfileResult::Surface.scope().is_empty());
+    /// ```
+    pub fn scope(&self) -> &[NameId] {
+        match self {
+            ProfileResult::Solid { operation } => operation.scope(),
+            ProfileResult::Surface => &[],
+        }
+    }
+}
+
 /// What happens to the bodies an extrusion, a revolution, a sweep or a loft makes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -711,11 +748,13 @@ mod tests {
     #[test]
     fn a_revolution_without_its_axis_carries_none_on_the_wire() {
         let spec = FeatureSpec::Revolve {
-            regions: vec![NameId(1)],
+            profile: vec![NameId(1)],
             axis: None,
             extent: RevolveExtent::Symmetric { angle: 1.0 },
             flip: false,
-            operation: ToolOperation::NewBody,
+            result: ProfileResult::Solid {
+                operation: ToolOperation::NewBody,
+            },
         };
         let json = serde_json::to_string(&spec).expect("serializes");
         assert!(json.contains(r#""axis":null"#), "{json}");

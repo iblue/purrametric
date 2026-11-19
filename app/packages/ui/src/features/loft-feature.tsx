@@ -27,6 +27,7 @@ import {
   regionsField,
   scopeField,
   selectedRegions,
+  toolOperation,
 } from './tool-body';
 import type { AppState } from '@purrametric/store';
 
@@ -41,7 +42,10 @@ export const MIN_LOFT_REGIONS = 2;
 /** The field of the sections: regions of sketches in the order the loft runs through them. */
 const SECTIONS: SelectionField<'loft'> = regionsField({ label: 'loft.sections', hint: 'loft.sectionsHint' });
 
-const SCOPE: SelectionField<'loft'> = scopeField();
+/** Where a loft holds its operation: it builds solids alone. */
+const OPERATION = toolOperation<SpecOf<'loft'>>();
+
+const SCOPE: SelectionField<'loft'> = scopeField(OPERATION);
 
 /** The field of the start: one point of a sketch, which a new pick replaces; none for the kernel's default. */
 const START: SelectionField<'loft'> = optionalNameField(
@@ -157,7 +161,7 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
         <SelectionBox field={GUIDES} spec={spec} change={change} />
       </Section>
       <ConnectionsSection spec={spec} change={change} />
-      <OperationSection {...props} scope={SCOPE} />
+      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
     </>
   );
 }

@@ -169,10 +169,10 @@ fn a_chosen_edge_is_rounded_again_after_a_new_length() {
     };
     let longer = crate::ExtrudeFeature::new(
         extrude.header().name().clone(),
-        extrude.regions().to_vec(),
+        extrude.profile().to_vec(),
         ExtrudeExtent::OneSide(EndCondition::Blind(8.0)),
         false,
-        extrude.operation().clone(),
+        extrude.result().clone(),
     );
     block.part.replace(1, Feature::Extrude(longer));
     block.part.regenerate(1).expect("the part regenerates");

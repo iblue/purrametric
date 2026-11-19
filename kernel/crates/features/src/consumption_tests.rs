@@ -10,8 +10,8 @@ use pm_sketch::Sketch;
 use crate::tests::Collect;
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, LoftFeature, MirrorFeature, Part, PlaneChoice, PlaneDefinition, PlaneFeature, RevolveExtent,
-    RevolveFeature, STANDARD_DRILL_POINT_ANGLE, SketchFeature, SweepFeature, ToolOperation,
+    HoleStart, LoftFeature, MirrorFeature, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult,
+    RevolveExtent, RevolveFeature, STANDARD_DRILL_POINT_ANGLE, SketchFeature, SweepFeature, ToolOperation,
 };
 
 /// The feature named `kind` `k`, e.g. Sketch 2.
@@ -76,7 +76,7 @@ fn extrusion(k: u32, regions: Vec<Reference>) -> Feature {
         regions,
         ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     ))
 }
 
@@ -116,7 +116,7 @@ fn a_tool_feature_consumes_the_sketches_of_its_profiles_and_paths() {
         entity(3, Token::Line, 1),
         RevolveExtent::OneSide(1.0),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     ));
     assert_eq!(
         revolution.consumes(),
@@ -128,7 +128,7 @@ fn a_tool_feature_consumes_the_sketches_of_its_profiles_and_paths() {
         vec![region(1, 1)],
         vec![entity(2, Token::Line, 1), entity(2, Token::Arc, 1)],
         0.0,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     ));
     assert_eq!(sweep.consumes(), [feature(Token::Sketch, 1), feature(Token::Sketch, 2)]);
     let edge = Reference::restore(

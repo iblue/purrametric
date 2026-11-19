@@ -14,12 +14,12 @@ use crate::prelude::*;
 use crate::tests::{Collect, created, distance_to_role, failure, locations_at, rectangle};
 use crate::{
     BasePlane, Feature, FeatureError, FeatureParameter, FeatureWarning, OperationError, ParameterError, Part,
-    PlaneChoice, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
+    PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ToolOperation,
 };
 use pm_operations::SweepError;
 
 /// A sketch on `plane` from `edits`, inserted and regenerated; the names each edit created.
-fn sketch_on(part: &mut Part, plane: BasePlane, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
+pub(crate) fn sketch_on(part: &mut Part, plane: BasePlane, edits: &[SketchEdit]) -> Vec<Vec<Name>> {
     let name = part.new_feature_name(Token::Sketch);
     let (sketch, names) = Sketch::new(name.clone(), plane.frame(false))
         .edit(edits)
@@ -35,13 +35,13 @@ fn sketch_on(part: &mut Part, plane: BasePlane, edits: &[SketchEdit]) -> Vec<Vec
 }
 
 /// A reference to the object named `name` in the state after the last feature.
-fn reference(part: &Part, name: &Name) -> Reference {
+pub(crate) fn reference(part: &Part, name: &Name) -> Reference {
     let state = part.state_after(part.features().len() - 1).expect("computed");
     Reference::new(state, name.clone()).expect("the object exists")
 }
 
 /// The reference to region `region` of the last sketch.
-fn region(part: &Part, region: usize) -> Reference {
+pub(crate) fn region(part: &Part, region: usize) -> Reference {
     let state = part.state_after(part.features().len() - 1).expect("computed");
     let name = state.sketches().last().expect("a sketch").regions[region].name.clone();
     reference(part, &name)
@@ -49,7 +49,7 @@ fn region(part: &Part, region: usize) -> Reference {
 
 /// The edits of a rectangle with its lower left corner at (x, y) (those of [`rectangle`], edits 0–14) and a
 /// construction line along the y axis of the sketch from (0, 0) to (0, 1) (edits 15–17, the line at 17).
-fn rectangle_and_axis(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
+pub(crate) fn rectangle_and_axis(x: f64, y: f64, width: f64, height: f64) -> Vec<SketchEdit> {
     let mut edits = rectangle(x, y, width, height);
     edits.push(SketchEdit::AddPoint { position: Vec3::ZERO });
     edits.push(SketchEdit::AddPoint {
@@ -77,7 +77,7 @@ fn revolved(x: f64, width: f64, extent: RevolveExtent, flip: bool) -> (Part, Vec
         reference(&part, &names[17][0]),
         extent,
         flip,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     );
     part.insert(Feature::Revolve(feature));
     (part, names)
@@ -199,7 +199,7 @@ fn a_revolved_cut_removes_a_groove() {
         reference(&part, &groove[17][0]),
         RevolveExtent::OneSide(TAU),
         false,
-        ToolOperation::Remove(vec![tube]),
+        ProfileResult::Solid(ToolOperation::Remove(vec![tube])),
     );
     let at = part.insert(Feature::Revolve(feature));
     part.regenerate(at).expect("the cut regenerates");
@@ -252,7 +252,7 @@ fn failures_of_the_revolution() {
         reference(&part, &names[16][0]),
         RevolveExtent::OneSide(1.0),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     );
     part.insert(Feature::Revolve(feature));
     let (_, error) = failure(&mut part, 1);
@@ -264,7 +264,7 @@ fn failures_of_the_revolution() {
 
 /// The edits of a path on Top: a line from `start` along +y by 10, then a quarter arc of radius 5 to the right,
 /// tangent to it (edits 0–4 points, 5 the line, 6 the arc); without the arc if `bend` is false.
-fn path(start: Vec3, bend: bool) -> Vec<SketchEdit> {
+pub(crate) fn path(start: Vec3, bend: bool) -> Vec<SketchEdit> {
     let half = sqrt(0.5);
     let mut edits: Vec<SketchEdit> = [
         start,
@@ -328,7 +328,7 @@ fn sweep_square_at(
         vec![profile.clone()],
         entities,
         twist,
-        operation,
+        ProfileResult::Solid(operation),
     );
     part.insert(Feature::Sweep(feature));
     (profile, names)
@@ -359,7 +359,7 @@ fn distant_ring() -> (Part, Reference) {
         reference(&part, &names[17][0]),
         RevolveExtent::OneSide(TAU),
         false,
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     );
     let at = part.insert(Feature::Revolve(feature));
     part.regenerate(at).expect("the ring regenerates");
@@ -392,7 +392,7 @@ fn a_revolved_tool_that_stays_apart_is_found_with_and_without_caps() {
             reference(&part, &names[17][0]),
             RevolveExtent::OneSide(angle),
             false,
-            ToolOperation::Add(vec![ring]),
+            ProfileResult::Solid(ToolOperation::Add(vec![ring])),
         );
         part.insert(Feature::Revolve(feature));
         assert_no_contact(&mut part, &profile);
@@ -480,7 +480,7 @@ fn a_path_through_the_plane_of_the_profile_is_swept_on_both_sides_of_it() {
 
 /// The edits of a path on Top that runs into itself: a line from the origin along +y by 10, then an arc of radius 5
 /// tangent to it to the right, by 330° around, which ends across the line (edits 0–3 points, 4 the line, 5 the arc).
-fn path_into_itself() -> Vec<SketchEdit> {
+pub(crate) fn path_into_itself() -> Vec<SketchEdit> {
     let on_arc = |degrees: f64| {
         let (s, c) = pm_numerics::sin_cos(degrees.to_radians());
         Vec3::new(5.0 + 5.0 * c, 10.0 + 5.0 * s, 0.0)
@@ -792,7 +792,7 @@ fn two_squares_twisted_alike_side_by_side_unite_into_one_body_without_their_comm
 
 /// The edits of the circle of radius `radius` about (`radius`, 0) on Top, through the square at the origin on Front; it
 /// starts on the far side, in the plane of the square as well (edit 1 the circle).
-fn circle_through_square(radius: f64) -> Vec<SketchEdit> {
+pub(crate) fn circle_through_square(radius: f64) -> Vec<SketchEdit> {
     vec![
         SketchEdit::AddPoint {
             position: Vec3::new(radius, 0.0, 0.0),

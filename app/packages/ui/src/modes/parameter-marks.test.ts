@@ -155,10 +155,10 @@ describe('the marks of the open page', () => {
   const second: Revived<ParameterView> = { parameter: { type: 'second' }, geometry: alongX(0).geometry };
   const spec = {
     type: 'extrude' as const,
-    regions: [5],
+    profile: [5],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } },
     flip: false,
-    operation: { type: 'newBody' as const },
+    result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
   const editing = (parameters: readonly Revived<ParameterView>[]): Mode => ({
     kind: 'editFeature',

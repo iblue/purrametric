@@ -10,9 +10,10 @@ use pm_features::{
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftConnection, LoftConnectors, LoftFeature,
     MirrorFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
-    PointChoice as KernelPoint, ProfilePoint, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    SketchFeature, State, SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -22,7 +23,7 @@ use pm_protocol::feature::{
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
     HoleShape, HoleStart, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -170,7 +171,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             flip: f.flip(),
         },
         Feature::Extrude(f) => FeatureSpec::Extrude {
-            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
             extent: match f.extent() {
                 KernelExtent::OneSide(end) => ExtrudeExtent::OneSide {
                     end: end_view(end, names),
@@ -182,10 +183,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelExtent::Symmetric(length) => ExtrudeExtent::Symmetric { length: *length },
             },
             flip: f.flip(),
-            operation: operation_view(f.operation(), names),
+            result: result_view(f.result(), names),
         },
         Feature::Revolve(f) => FeatureSpec::Revolve {
-            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
             axis: Some(names.id(f.axis().name())),
             extent: match *f.extent() {
                 KernelRevolveExtent::OneSide(angle) => RevolveExtent::OneSide { angle },
@@ -193,13 +194,13 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelRevolveExtent::Symmetric(angle) => RevolveExtent::Symmetric { angle },
             },
             flip: f.flip(),
-            operation: operation_view(f.operation(), names),
+            result: result_view(f.result(), names),
         },
         Feature::Sweep(f) => FeatureSpec::Sweep {
-            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
             path: f.path().iter().map(|r| names.id(r.name())).collect(),
             twist: f.twist(),
-            operation: operation_view(f.operation(), names),
+            result: result_view(f.result(), names),
         },
         Feature::Loft(f) => FeatureSpec::Loft {
             regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
@@ -487,6 +488,16 @@ fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
     }
 }
 
+/// The wire form of what a feature builds from its profile.
+fn result_view(result: &KernelResult, names: &mut NameTable) -> ProfileResult {
+    match result {
+        KernelResult::Solid(operation) => ProfileResult::Solid {
+            operation: operation_view(operation, names),
+        },
+        KernelResult::Surface => ProfileResult::Surface,
+    }
+}
+
 /// The wire form of the result kind of a feature with tools.
 fn operation_view(operation: &KernelOperation, names: &mut NameTable) -> ToolOperation {
     let mut scope = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
@@ -562,12 +573,18 @@ pub fn build_feature(
             Ok(Feature::Sketch(SketchFeature::new(name, placement, *flip, sketch)))
         }
         FeatureSpec::Extrude {
-            regions,
+            profile,
             extent,
             flip,
-            operation,
+            result,
         } => {
-            let regions = references(regions, "an extrusion extrudes at least one region", input, names)?;
+            let profile = references(
+                profile,
+                "an extrusion extrudes at least one region or curve",
+                input,
+                names,
+            )?;
+            let result = kernel_result(result, input, names)?;
             let mut end = |end: &EndCondition| -> Result<KernelEnd, Refusal> {
                 Ok(match end {
                     EndCondition::Blind { length } => KernelEnd::Blind(*length),
@@ -586,19 +603,19 @@ pub fn build_feature(
                 },
                 ExtrudeExtent::Symmetric { length } => KernelExtent::Symmetric(*length),
             };
-            let operation = kernel_operation(operation, input, names)?;
             Ok(Feature::Extrude(ExtrudeFeature::new(
-                name, regions, extent, *flip, operation,
+                name, profile, extent, *flip, result,
             )))
         }
         FeatureSpec::Revolve {
-            regions,
+            profile,
             axis,
             extent,
             flip,
-            operation,
+            result,
         } => {
-            let regions = references(regions, "a revolution turns at least one region", input, names)?;
+            let profile = references(profile, "a revolution turns at least one region or curve", input, names)?;
+            let result = kernel_result(result, input, names)?;
             let axis = axis.ok_or_else(|| Refusal::BadRequest("a revolution turns about an axis".to_string()))?;
             let axis = reference(axis, input, names)?;
             let extent = match *extent {
@@ -606,23 +623,20 @@ pub fn build_feature(
                 RevolveExtent::TwoSides { first, second } => KernelRevolveExtent::TwoSides { first, second },
                 RevolveExtent::Symmetric { angle } => KernelRevolveExtent::Symmetric(angle),
             };
-            let operation = kernel_operation(operation, input, names)?;
             Ok(Feature::Revolve(RevolveFeature::new(
-                name, regions, axis, extent, *flip, operation,
+                name, profile, axis, extent, *flip, result,
             )))
         }
         FeatureSpec::Sweep {
-            regions,
+            profile,
             path,
             twist,
-            operation,
+            result,
         } => {
-            let regions = references(regions, "a sweep sweeps at least one region", input, names)?;
+            let profile = references(profile, "a sweep sweeps at least one region or curve", input, names)?;
+            let result = kernel_result(result, input, names)?;
             let path = references(path, "a sweep follows a path of at least one entity", input, names)?;
-            let operation = kernel_operation(operation, input, names)?;
-            Ok(Feature::Sweep(SweepFeature::new(
-                name, regions, path, *twist, operation,
-            )))
+            Ok(Feature::Sweep(SweepFeature::new(name, profile, path, *twist, result)))
         }
         FeatureSpec::Loft {
             regions,
@@ -892,6 +906,17 @@ fn kernel_operation(
     })
 }
 
+/// What a feature builds from its profile, from its wire form: a solid with the references of its scope, or a surface.
+///
+/// # Errors
+/// Those of [`kernel_operation`].
+fn kernel_result(result: &ProfileResult, input: &mut Input<'_>, names: &NameTable) -> Result<KernelResult, Refusal> {
+    Ok(match result {
+        ProfileResult::Solid { operation } => KernelResult::Solid(kernel_operation(operation, input, names)?),
+        ProfileResult::Surface => KernelResult::Surface,
+    })
+}
+
 /// The references to the objects named `ids` in `input`, at least one.
 ///
 /// # Errors
@@ -956,39 +981,33 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Sketch { .. }) => {}
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
         Some(FeatureSpec::Extrude {
-            regions,
+            profile,
             extent,
-            operation,
+            result,
             ..
         }) => {
-            found.extend(regions);
+            found.extend(profile);
             let ends = match extent {
                 ExtrudeExtent::OneSide { end } => vec![end],
                 ExtrudeExtent::TwoSides { first, second } => vec![first, second],
                 ExtrudeExtent::Symmetric { .. } => vec![],
             };
             found.extend(ends.into_iter().filter_map(EndCondition::reference));
-            found.extend(operation.scope());
+            found.extend(result.scope());
         }
         Some(FeatureSpec::Revolve {
-            regions,
-            axis,
-            operation,
-            ..
+            profile, axis, result, ..
         }) => {
-            found.extend(regions);
+            found.extend(profile);
             found.extend(*axis);
-            found.extend(operation.scope());
+            found.extend(result.scope());
         }
         Some(FeatureSpec::Sweep {
-            regions,
-            path,
-            operation,
-            ..
+            profile, path, result, ..
         }) => {
-            found.extend(regions);
+            found.extend(profile);
             found.extend(path);
-            found.extend(operation.scope());
+            found.extend(result.scope());
         }
         Some(FeatureSpec::Loft {
             regions,

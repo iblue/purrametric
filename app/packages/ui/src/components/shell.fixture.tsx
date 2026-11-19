@@ -119,10 +119,10 @@ const FEATURES: readonly FeatureView[] = [
     name: 11,
     spec: {
       type: 'extrude',
-      regions: [12],
+      profile: [12],
       extent: { type: 'oneSide', end: { type: 'blind', length: 5 } },
       flip: false,
-      operation: { type: 'newBody' },
+      result: { type: 'solid', operation: { type: 'newBody' } },
     },
     suppressed: false,
     hidden: false,

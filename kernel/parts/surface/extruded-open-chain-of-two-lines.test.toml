@@ -1,0 +1,13 @@
+description = "Two lines of the rectangle that share a corner, extruded blind by 10 as a surface: an open chain, one sheet of two faces with side edges at its ends."
+
+# Checked by hand: (20 + 10) · 10; two faces, each with an edge at the start and at the end, and three side edges, one
+# at the corner and one at each end of the chain.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 2
+edges = 7
+vertices = 6
+genus = 0
+area = 300.0

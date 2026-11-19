@@ -11,6 +11,7 @@ import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
+import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Thread } from "./Thread";
 import type { ToolOperation } from "./ToolOperation";
@@ -28,9 +29,9 @@ placement: PlaneChoice,
  */
 flip: boolean, } | { "type": "extrude", 
 /**
- * The regions, all of one sketch.
+ * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */
-regions: Array<NameId>, 
+profile: Array<NameId>, 
 /**
  * How far.
  */
@@ -40,13 +41,13 @@ extent: ExtrudeExtent,
  */
 flip: boolean, 
 /**
- * What happens to the extruded bodies.
+ * What the extrusion builds.
  */
-operation: ToolOperation, } | { "type": "revolve", 
+result: ProfileResult, } | { "type": "revolve", 
 /**
- * The regions, all of one sketch.
+ * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */
-regions: Array<NameId>, 
+profile: Array<NameId>, 
 /**
  * The axis: a line of a sketch or a straight edge. None while a draft awaits it, as the regions of a draft may be
  * empty; the kernel builds no revolution without one.
@@ -61,13 +62,13 @@ extent: RevolveExtent,
  */
 flip: boolean, 
 /**
- * What happens to the revolved bodies.
+ * What the revolution builds.
  */
-operation: ToolOperation, } | { "type": "sweep", 
+result: ProfileResult, } | { "type": "sweep", 
 /**
- * The regions, all of one sketch.
+ * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */
-regions: Array<NameId>, 
+profile: Array<NameId>, 
 /**
  * The entities of the path, all of one sketch, forming one chain.
  */
@@ -78,9 +79,9 @@ path: Array<NameId>,
  */
 twist: number, 
 /**
- * What happens to the swept bodies.
+ * What the sweep builds.
  */
-operation: ToolOperation, } | { "type": "loft", 
+result: ProfileResult, } | { "type": "loft", 
 /**
  * The regions, grouped by sketch into sections; the sections follow the order in which their sketches are
  * first hit, the order of the choice.

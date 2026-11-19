@@ -365,6 +365,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'toolBody.regionsSection': 'Profil',
   'toolBody.regions': 'Bereiche',
   'toolBody.regionsHint': 'Bereiche einer Skizze wählen.',
+  'toolBody.contours': 'Bereiche und Kurven',
+  'toolBody.contoursHint':
+    'Bereiche oder Kurven einer Skizze wählen. Ein Bereich liefert seinen Umriss, zusammentreffende Kurven eine Kette.',
+  'toolBody.result': 'Erzeugt',
+  'toolBody.result.solid': 'Volumenkörper',
+  'toolBody.result.surface': 'Fläche',
   'extent.label': 'Endbedingung',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Zwei Richtungen',
@@ -859,8 +865,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
   'warning.Sweep.SelfIntersecting':
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
-  'error.Parameter.RegionsFromDifferentSketches':
-    'Die Bereiche liegen in mehr als einer Skizze ({objects}). Bereiche einer Skizze wählen.',
+  'error.Parameter.ProfileFromDifferentSketches':
+    'Das Profil liegt in mehr als einer Skizze ({objects}). Bereiche und Kurven einer Skizze wählen.',
+  'error.Parameter.EndTrimsSurface':
+    'Eine Fläche kann noch nicht an dieser Fläche oder diesem Körper enden: Sie müsste dort beschnitten werden. ' +
+    'Eine Länge angeben oder an einem Eckpunkt oder einer Ebene parallel zur Skizze enden.',
+  'error.Parameter.SurfaceCrossesItself':
+    'Die Fläche läuft entlang des Pfads durch sich selbst. Das Profil kürzen oder die Bögen des Pfads weiten.',
   'error.Parameter.EndOnWrongSide':
     '{o0} liegt nicht auf der Seite, in die extrudiert wird (Abstand {n0} mm). Die Richtung umkehren.',
   'error.Parameter.EndInSketchPlane': '{o0} liegt in der Ebene der Skizze: Es gibt keine Länge zum Extrudieren.',

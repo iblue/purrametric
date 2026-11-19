@@ -19,7 +19,9 @@ import {
   endKind,
   extentKind,
   newExtrude,
+  optionsFor,
   withExtentKind,
+  withExtrudeResult,
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
 import { MIN_LOFT_REGIONS, newLoft } from './loft-feature';
@@ -32,7 +34,15 @@ import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
 import { newSketch } from './sketch-feature';
 import { DEFAULT_SWEEP_TWIST, isPathCurve, newSweep } from './sweep-feature';
-import { newOperation, operationComplete, operationOf, selectedRegions, withOperationKind } from './tool-body';
+import {
+  newOperation,
+  operationComplete,
+  operationOf,
+  selectedCurves,
+  selectedRegions,
+  withOperationKind,
+  withResultKind,
+} from './tool-body';
 
 /** The German texts. */
 function t(key: MessageKey, params?: MessageParams): string {
@@ -175,30 +185,34 @@ describe('the extent kind of the extrude page', () => {
 describe('the feature modules', () => {
   const extrusion = {
     type: 'extrude' as const,
-    regions: [] as number[],
+    profile: [] as number[],
     extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
     flip: false,
-    operation: { type: 'newBody' as const },
+    result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 
   it('preview an extrusion only with regions and a scope where one is needed', () => {
     expect(FEATURES.extrude.previewable(extrusion)).toBe(false);
-    expect(FEATURES.extrude.previewable({ ...extrusion, regions: [1] })).toBe(true);
-    expect(FEATURES.extrude.complete({ ...extrusion, regions: [1], operation: { type: 'remove', scope: [] } })).toBe(
-      false,
-    );
+    expect(FEATURES.extrude.previewable({ ...extrusion, profile: [1] })).toBe(true);
+    expect(
+      FEATURES.extrude.complete({
+        ...extrusion,
+        profile: [1],
+        result: { type: 'solid', operation: { type: 'remove', scope: [] } },
+      }),
+    ).toBe(false);
   });
 
   it('preview and complete an extrusion through all, which has no length to check', () => {
     const cut = {
       ...extrusion,
-      regions: [1],
+      profile: [1],
       extent: {
         type: 'twoSides' as const,
         first: { type: 'throughAll' as const },
         second: { type: 'throughAll' as const },
       },
-      operation: { type: 'remove' as const, scope: [2] },
+      result: { type: 'solid' as const, operation: { type: 'remove' as const, scope: [2] } },
     };
     expect(FEATURES.extrude.previewable(cut)).toBe(true);
     expect(FEATURES.extrude.complete(cut)).toBe(true);
@@ -217,8 +231,8 @@ describe('the feature modules', () => {
       specNames: SPEC_NAMES,
     }).store.getState();
     const once = regions?.pick(extrusion, hit, state);
-    expect(once?.regions).toEqual([5]);
-    expect(once && regions?.pick(once, hit, state)?.regions).toEqual([]);
+    expect(once?.profile).toEqual([5]);
+    expect(once && regions?.pick(once, hit, state)?.profile).toEqual([]);
     expect(regions?.pick(extrusion, { kind: 'edge', name: 6 }, state)).toBeNull();
   });
 
@@ -453,10 +467,10 @@ describe('newExtrude', () => {
   it('extrudes the selected regions one side blind by the default length, added to every body of the part', () => {
     expect(newExtrude(stateWithFaces([6, 1]))).toEqual({
       type: 'extrude',
-      regions: [6],
+      profile: [6],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
-      operation: { type: 'add', scope: [9] },
+      result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
 });
@@ -485,15 +499,131 @@ describe('the result of a feature with a tool body', () => {
   });
 });
 
+describe('a feature that builds sheets', () => {
+  const surface = {
+    type: 'extrude' as const,
+    profile: [] as number[],
+    extent: { type: 'oneSide' as const, end: { type: 'blind' as const, length: 10 } },
+    flip: false,
+    result: { type: 'surface' as const },
+  };
+  const solid = { ...surface, result: { type: 'solid' as const, operation: { type: 'newBody' as const } } };
+
+  it('is complete with a region or a curve, without a scope', () => {
+    expect(FEATURES.extrude.complete(surface)).toBe(false);
+    expect(FEATURES.extrude.complete({ ...surface, profile: [6] })).toBe(true);
+    expect(FEATURES.extrude.complete({ ...surface, profile: [7] })).toBe(true);
+    expect(FEATURES.extrude.previewable({ ...surface, profile: [7] })).toBe(true);
+  });
+
+  it('takes regions and curves of sketches into its profile in the order picked, where solids take regions alone', () => {
+    const state = stateWithFaces([]);
+    const [profile] = FEATURES.extrude.fields(surface);
+    expect(profile?.kinds).toEqual(['region', 'sketchCurve']);
+    const withCurve = profile?.pick(surface, { kind: 'sketchCurve', name: 7 }, state);
+    expect(withCurve?.profile).toEqual([7]);
+    const withBoth = withCurve && profile?.pick(withCurve, { kind: 'region', name: 6 }, state);
+    expect(withBoth?.profile).toEqual([7, 6]);
+    expect(withBoth && profile?.items(withBoth)).toEqual([
+      { kind: 'name', name: 7 },
+      { kind: 'name', name: 6 },
+    ]);
+    expect(withBoth && profile?.remove(withBoth, { kind: 'name', name: 7 }).profile).toEqual([6]);
+    expect(withCurve && profile?.pick(withCurve, { kind: 'sketchCurve', name: 7 }, state)?.profile).toEqual([]);
+    expect(profile?.pick(surface, { kind: 'edge', name: 5 }, state)).toBeNull();
+    // The field of solids has the same id, so that it stays active, and takes no curve.
+    const [regions] = FEATURES.extrude.fields(solid);
+    expect(regions?.id).toBe(profile?.id);
+    expect(regions?.kinds).toEqual(['region']);
+    expect(regions?.pick(solid, { kind: 'sketchCurve', name: 7 }, state)).toBeNull();
+  });
+
+  it('has no scope: its sheets are new bodies', () => {
+    const state = stateWithFaces([]);
+    const scope = FEATURES.extrude.fields(surface).find((field) => field.id === 'scope');
+    expect(scope?.items(surface)).toEqual([]);
+    expect(scope?.pick(surface, { kind: 'face', name: 1 }, state)).toBeNull();
+  });
+
+  it('becomes solids of its regions with the operation of a new feature, and sheets of the same profile', () => {
+    const state = stateWithFaces([]);
+    const sheets = { ...surface, profile: [7, 6, 8] };
+    expect(withResultKind(sheets, 'surface', state)).toBe(sheets);
+    expect(withResultKind(sheets, 'solid', state)).toEqual({
+      ...sheets,
+      profile: [6],
+      result: { type: 'solid', operation: { type: 'add', scope: [9] } },
+    });
+    const solids = { ...solid, profile: [6] };
+    expect(withResultKind(solids, 'surface', state)).toEqual({ ...solids, result: { type: 'surface' } });
+  });
+
+  it('ends at a length: an end up to the next body or up to a body becomes blind, and the page offers neither', () => {
+    const state = stateWithFaces([]);
+    const cutting = {
+      ...solid,
+      profile: [6],
+      extent: {
+        type: 'twoSides' as const,
+        first: { type: 'upToNext' as const },
+        second: { type: 'upToBody' as const, body: 9 },
+      },
+    };
+    const blind = { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH };
+    expect(withExtrudeResult(cutting, 'surface', state)).toEqual({
+      ...cutting,
+      result: { type: 'surface' },
+      extent: { type: 'twoSides', first: blind, second: blind },
+    });
+    const kept = {
+      ...cutting,
+      extent: {
+        type: 'twoSides' as const,
+        first: { type: 'upToVertex' as const, vertex: 4 },
+        second: { type: 'throughAll' as const },
+      },
+    };
+    expect(withExtrudeResult(kept, 'surface', state).extent).toEqual(kept.extent);
+    expect(withExtrudeResult(cutting, 'solid', state)).toEqual(cutting);
+    const options = [
+      { value: 'blind' as const, label: 'extent.blind' as const },
+      { value: 'upToNext' as const, label: 'extrude.extent.upToNext' as const },
+      { value: 'upToBody' as const, label: 'extrude.extent.upToBody' as const },
+      { value: 'upToFace' as const, label: 'extrude.extent.upToFace' as const },
+    ];
+    expect(optionsFor(options, 'solid')).toEqual(options);
+    expect(optionsFor(options, 'surface').map((option) => option.value)).toEqual(['blind', 'upToFace']);
+  });
+
+  it('starts from selected curves of sketches where no region is selected', () => {
+    expect(selectedCurves(stateWithFaces([7, 1, 6, 8]))).toEqual([7, 8]);
+    expect(newExtrude(stateWithFaces([7, 1]))).toEqual({
+      type: 'extrude',
+      profile: [7],
+      extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
+      flip: false,
+      result: { type: 'surface' },
+    });
+    const withRegion = newExtrude(stateWithFaces([7, 6]));
+    expect([withRegion.profile, withRegion.result.type]).toEqual([[6], 'solid']);
+  });
+
+  it('holds its regions and curves as its names', () => {
+    const spec = { ...surface, profile: [1, 2, 3] };
+    expect(SPEC_NAMES.names(spec)).toEqual([1, 2, 3]);
+    expect(SPEC_NAMES.renamed(spec, (id) => id + 100)).toEqual({ ...spec, profile: [101, 102, 103] });
+  });
+});
+
 describe('newRevolve', () => {
   it('turns the selected regions a full turn about the selected line, added to every body of the part', () => {
     expect(newRevolve(stateWithFaces([6, 1, 7]))).toEqual({
       type: 'revolve',
-      regions: [6],
+      profile: [6],
       axis: 7,
       extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
       flip: false,
-      operation: { type: 'add', scope: [9] },
+      result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
 
@@ -528,7 +658,7 @@ describe('the axis of a revolution', () => {
     const spec = newRevolve(stateWithFaces([6, 7]));
     expect(FEATURES.revolve.complete(spec)).toBe(true);
     expect(FEATURES.revolve.complete({ ...spec, axis: null })).toBe(false);
-    expect(FEATURES.revolve.complete({ ...spec, regions: [] })).toBe(false);
+    expect(FEATURES.revolve.complete({ ...spec, profile: [] })).toBe(false);
     expect(FEATURES.revolve.complete({ ...spec, extent: { type: 'twoSides', first: 1, second: 0 } })).toBe(false);
   });
 });
@@ -549,10 +679,10 @@ describe('newSweep', () => {
   it('sweeps the selected regions along the selected lines, arcs and ellipses without a twist, added to every body of the part', () => {
     expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'sweep',
-      regions: [6],
+      profile: [6],
       path: [8, 10, 7],
       twist: DEFAULT_SWEEP_TWIST,
-      operation: { type: 'add', scope: [9] },
+      result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
 
@@ -565,8 +695,8 @@ describe('newSweep', () => {
     expect(picked?.path).toEqual([8]);
     expect(path?.pick(spec, { kind: 'sketchCurve', name: 10 }, state)?.path).toEqual([10]);
     expect(path?.pick(spec, { kind: 'edge', name: 5 }, state)).toBeNull();
-    expect(FEATURES.sweep.complete({ ...spec, regions: [6] })).toBe(false);
-    expect(picked && FEATURES.sweep.complete({ ...picked, regions: [6] })).toBe(true);
+    expect(FEATURES.sweep.complete({ ...spec, profile: [6] })).toBe(false);
+    expect(picked && FEATURES.sweep.complete({ ...picked, profile: [6] })).toBe(true);
   });
 });
 
@@ -916,28 +1046,28 @@ describe('SPEC_NAMES', () => {
   it('reads and replaces the regions, the vertices of both ends and the scope of an extrusion', () => {
     const spec = {
       type: 'extrude',
-      regions: [1, 2],
+      profile: [1, 2],
       extent: { type: 'twoSides', first: { type: 'upToVertex', vertex: 3 }, second: { type: 'upToVertex', vertex: 4 } },
       flip: true,
-      operation: { type: 'add', scope: [5] },
+      result: { type: 'solid', operation: { type: 'add', scope: [5] } },
     } as const;
     expect(SPEC_NAMES.names(spec).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
     expect(SPEC_NAMES.renamed(spec, plus)).toEqual({
       ...spec,
-      regions: [101, 102],
+      profile: [101, 102],
       extent: {
         type: 'twoSides',
         first: { type: 'upToVertex', vertex: 103 },
         second: { type: 'upToVertex', vertex: 104 },
       },
-      operation: { type: 'add', scope: [105] },
+      result: { type: 'solid', operation: { type: 'add', scope: [105] } },
     });
     const blind = {
       ...spec,
       extent: { type: 'oneSide', end: { type: 'blind', length: 2 } },
-      operation: { type: 'newBody' },
+      result: { type: 'solid', operation: { type: 'newBody' } },
     } as const;
-    expect(SPEC_NAMES.renamed(blind, plus)).toEqual({ ...blind, regions: [101, 102] });
+    expect(SPEC_NAMES.renamed(blind, plus)).toEqual({ ...blind, profile: [101, 102] });
     const upTo = {
       ...blind,
       extent: {
@@ -949,7 +1079,7 @@ describe('SPEC_NAMES', () => {
     expect(SPEC_NAMES.names(upTo).toSorted((a, b) => a - b)).toEqual([1, 2, 6, 7]);
     expect(SPEC_NAMES.renamed(upTo, plus)).toEqual({
       ...upTo,
-      regions: [101, 102],
+      profile: [101, 102],
       extent: {
         type: 'twoSides',
         first: { type: 'upToFace', face: { type: 'on', reference: 106 } },
@@ -966,22 +1096,28 @@ describe('SPEC_NAMES', () => {
   it('reads and replaces the regions, the axis and the scope of a revolution, and the path of a sweep', () => {
     const revolve = {
       type: 'revolve',
-      regions: [1],
+      profile: [1],
       axis: 2,
       extent: { type: 'symmetric', angle: 1 },
       flip: false,
-      operation: { type: 'add', scope: [3] },
+      result: { type: 'solid', operation: { type: 'add', scope: [3] } },
     } as const;
     expect(SPEC_NAMES.names(revolve)).toEqual([1, 2, 3]);
     expect(SPEC_NAMES.renamed(revolve, plus)).toEqual({
       ...revolve,
-      regions: [101],
+      profile: [101],
       axis: 102,
-      operation: { type: 'add', scope: [103] },
+      result: { type: 'solid', operation: { type: 'add', scope: [103] } },
     });
-    const sweep = { type: 'sweep', regions: [1], path: [4, 5], twist: 0.5, operation: { type: 'newBody' } } as const;
+    const sweep = {
+      type: 'sweep',
+      profile: [1],
+      path: [4, 5],
+      twist: 0.5,
+      result: { type: 'solid', operation: { type: 'newBody' } },
+    } as const;
     expect(SPEC_NAMES.names(sweep)).toEqual([1, 4, 5]);
-    expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, regions: [101], path: [104, 105] });
+    expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, profile: [101], path: [104, 105] });
     const loft = {
       type: 'loft',
       regions: [1, 2],

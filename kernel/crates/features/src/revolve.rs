@@ -1,6 +1,7 @@
-//! The revolve feature: chosen regions of a planar sketch turned about an axis in its plane, one tool body per
-//! profile, which becomes a body of its own or is united with, subtracted from or intersected with the bodies of a
-//! scope ([`ToolOperation`]); a revolved cut is a revolve with `Remove`.
+//! The revolve feature: the profile of a planar sketch turned about an axis in its plane. As a solid, the chosen
+//! regions give one tool body per profile, which becomes a body of its own or is united with, subtracted from or
+//! intersected with the bodies of a scope ([`crate::ToolOperation`]), a revolved cut being a revolve with `Remove`; as
+//! a surface, the contours of the chosen regions and curves give sheets ([`ProfileResult`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -17,7 +18,7 @@ use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
-use crate::tool::{ToolMotion, ToolOperation, profile_center, resolve_regions, swept_tool};
+use crate::tool::{ProfileNames, ProfileResult, ToolMotion, profile_center, resolve_profile, swept_sheets, swept_tool};
 
 /// How far a revolution turns, in rad.
 #[derive(Clone, Debug, PartialEq)]
@@ -35,20 +36,20 @@ pub enum RevolveExtent {
     Symmetric(f64),
 }
 
-/// Regions of a planar sketch turned about an axis in its plane.
+/// The profile of a planar sketch turned about an axis in its plane.
 ///
 /// Angles are finished numbers in rad: expressions with variables of the part are evaluated by the application
 /// before it regenerates the feature.
 ///
-/// Invariant: at least one region reference. Established by [`RevolveFeature::new`].
+/// Invariant: at least one reference of the profile. Established by [`RevolveFeature::new`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct RevolveFeature {
     header: FeatureHeader,
-    regions: Vec<Reference>,
+    profile: Vec<Reference>,
     axis: Reference,
     extent: RevolveExtent,
     flip: bool,
-    operation: ToolOperation,
+    result: ProfileResult,
 }
 
 impl RevolveFeature {
@@ -56,25 +57,27 @@ impl RevolveFeature {
     /// construction line of the same sketch) or a straight edge; the turn goes counterclockwise looking against its
     /// direction (from the start to the end of the line, along the edge), the other way with `flip`.
     ///
+    /// `profile` holds the references to the regions and, for a surface, to the curves ([`ProfileResult`]).
+    ///
     /// # Preconditions
-    /// At least one region. Every angle is finite; this is checked when the feature regenerates, so that a violation
-    /// is a bug caught at the boundary of the feature.
+    /// At least one reference of the profile. Every angle is finite; this is checked when the feature regenerates,
+    /// so that a violation is a bug caught at the boundary of the feature.
     pub fn new(
         name: pm_naming::Name,
-        regions: Vec<Reference>,
+        profile: Vec<Reference>,
         axis: Reference,
         extent: RevolveExtent,
         flip: bool,
-        operation: ToolOperation,
+        result: ProfileResult,
     ) -> RevolveFeature {
-        assert!(!regions.is_empty(), "a revolution turns at least one region");
+        assert!(!profile.is_empty(), "a revolution turns at least one region or curve");
         RevolveFeature {
             header: FeatureHeader::new(name),
-            regions,
+            profile,
             axis,
             extent,
             flip,
-            operation,
+            result,
         }
     }
 
@@ -88,9 +91,10 @@ impl RevolveFeature {
         &mut self.header
     }
 
-    /// The references to the regions, each resolved with [`Need::Many`].
-    pub fn regions(&self) -> &[Reference] {
-        &self.regions
+    /// The references of the profile, each resolved with [`Need::Many`]: to regions, and for a surface also to
+    /// curves, entities of the sketch.
+    pub fn profile(&self) -> &[Reference] {
+        &self.profile
     }
 
     /// The reference to the axis, resolved with [`Need::One`].
@@ -108,17 +112,17 @@ impl RevolveFeature {
         self.flip
     }
 
-    /// What happens to the tool bodies.
-    pub fn operation(&self) -> &ToolOperation {
-        &self.operation
+    /// What the revolution builds: solids and what happens to them, or sheets.
+    pub fn result(&self) -> &ProfileResult {
+        &self.result
     }
 
-    /// The references in this order: the regions, the axis, then the scope of the operation.
+    /// The references in this order: the profile, the axis, then the scope of a solid.
     pub fn references(&self) -> Vec<&Reference> {
-        self.regions
+        self.profile
             .iter()
             .chain([&self.axis])
-            .chain(self.operation.scope())
+            .chain(self.result.scope())
             .collect()
     }
 
@@ -128,10 +132,10 @@ impl RevolveFeature {
     /// `index` is below the number of references.
     pub fn set_reference(&mut self, index: usize, reference: Reference) {
         let references: Vec<&mut Reference> = self
-            .regions
+            .profile
             .iter_mut()
             .chain([&mut self.axis])
-            .chain(self.operation.scope_mut())
+            .chain(self.result.scope_mut())
             .collect();
         *references
             .into_iter()
@@ -141,50 +145,81 @@ impl RevolveFeature {
 
     /// Regenerates the revolution:
     ///
-    /// 1. **Regions:** every reference resolved with [`Need::Many`]; all hits must be regions of the same sketch.
-    /// 2. **Scope:** as for the extrusion ([`ToolOperation::resolve_scope`]).
+    /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
+    ///    all hits must lie in the same sketch.
+    /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
     /// 3. **Axis:** resolved with [`Need::One`] to an entity of a sketch or an edge; its curve must be a line, the
     ///    axis runs along it (reversed with `flip`).
     /// 4. **Angles:** the start a and the total angle w from the extent: `OneSide(angle)` 0 and angle,
     ///    `TwoSides(first, second)` −second and first + second, `Symmetric(angle)` −angle / 2 and angle. Every angle
     ///    must be above 0; a total within the angular resolution of a full turn is one (exactly 2π: no caps), above it
     ///    the feature fails.
-    /// 5. **Profiles:** neighbouring regions joined into one profile.
-    /// 6. **Tools, per profile:** the loops carried from the sketch into space and turned by a about the axis, a
-    ///    planar sheet from them, the sheet revolved by w ([`swept_tool`]). The faces are named `Side(entity)`,
-    ///    `Start(regions)` and `End(regions)`; an entity on the axis gives no face.
-    /// 7. **Result** by the operation ([`ToolOperation::apply`]).
+    /// 5. **Profiles** of a solid: neighbouring regions joined into one profile. **Contours** of a surface
+    ///    ([`pm_sketch::Sketch::contours`]): the loops of those profiles, and the chosen curves chained where they share
+    ///    a point.
+    /// 6. **Tools** of a solid, per profile: the loops carried from the sketch into space and turned by a about the
+    ///    axis, a planar sheet from them, the sheet revolved by w ([`swept_tool`]). The faces are named `Side(entity)`,
+    ///    `Start(regions)` and `End(regions)`; an entity on the axis gives no face. **Sheets** of a surface: the
+    ///    contours carried and turned the same way, their curves revolved by w ([`swept_sheets`]), a sheet per
+    ///    connected piece, each a new body: an entity on the axis gives nothing, and a contour falls into the pieces
+    ///    beside it, e.g. a half circle closed by a line on the axis gives the sphere alone. The faces are named
+    ///    `Side(entity)`, the edges at the start and the end of a turn that is not full `StartEdge(entity)` and
+    ///    `EndEdge(entity)`, the edges beside an open contour `SideEdge(point)`.
+    /// 7. **Result** of a solid by the operation ([`crate::ToolOperation`]).
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a region, the axis (also [`crate::ReferenceError::WrongKind`] for anything but
-    /// an entity or an edge) or a body of the scope; [`ParameterError::RegionsFromDifferentSketches`];
+    /// [`FeatureError::Reference`] for a reference of the profile (a curve in the profile of a solid is of the wrong
+    /// kind), the axis (also [`crate::ReferenceError::WrongKind`] for anything but an entity or an edge) or a body of
+    /// the scope; [`ParameterError::ProfileFromDifferentSketches`];
     /// [`ParameterError::AxisNotStraight`]; [`ParameterError::AngleNotPositive`];
-    /// [`ParameterError::AngleAboveFullTurn`]; [`FeatureError::Sketch`] if no profile can be formed or the entity of
-    /// the axis gives no curve; [`FeatureError::Operation`] with the errors of the revolution a valid feature can
-    /// cause ([`pm_operations::SweepError::AxisNotInPlane`], [`pm_operations::SweepError::CrossesAxis`],
-    /// [`pm_operations::SweepError::TooShort`], [`pm_operations::SweepError::Unsupported`]) or of a boolean; those of
-    /// [`ToolOperation::apply`].
+    /// [`ParameterError::AngleAboveFullTurn`]; [`FeatureError::Sketch`] if no profile or contour can be formed or the
+    /// entity of the axis gives no curve; [`FeatureError::Operation`] with the errors of the revolution a valid
+    /// feature can cause ([`pm_operations::SweepError::AxisNotInPlane`], [`pm_operations::SweepError::CrossesAxis`],
+    /// [`pm_operations::SweepError::TooShort`], [`pm_operations::SweepError::Unsupported`], and for a surface
+    /// [`pm_operations::SweepError::TouchesAxis`]) or of a boolean; those of the operation of a solid.
     ///
     /// # Cost
     /// The profiles of the sketch, per profile segment a transformed curve, a vertex, an edge and a lane of the sheet,
     /// and the revolution, O(segments) objects; then the booleans as for the extrusion.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
-        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
-        let targets = self.operation.resolve_scope(ctx, self.regions.len() + 1)?;
+        let profile = self.resolve_profile(ctx)?;
+        let targets = self.result.resolve_scope(ctx, self.axis_index() + 1)?;
         let axis = self.resolve_axis(ctx)?;
         let (start, angle) = self.angles()?;
-        let entry = ctx.input().sketch_at(sketch);
-        let profiles = entry.sketch.profiles(&regions).map_err(FeatureError::Sketch)?;
+        let entry = ctx.input().sketch_at(profile.sketch);
         let frame = *entry.sketch.frame();
         let turn = Transform::from_rotation_about(axis.origin(), axis.direction(), start);
         let place = frame.to_world().then(&turn);
         let plane = Plane::new(frame.transformed(&turn));
         let motion = ToolMotion::Revolve(&axis, angle);
-        let tools = profiles
-            .iter()
-            .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.operation.apply(ctx, &targets, &tools)
+        match &self.result {
+            ProfileResult::Solid(operation) => {
+                let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
+                let tools = profiles
+                    .iter()
+                    .map(|profile| swept_tool(ctx, profile, &place, plane, motion))
+                    .collect::<Result<Vec<_>, _>>()?;
+                operation.apply(ctx, &targets, &tools)
+            }
+            ProfileResult::Surface => {
+                let contours = entry
+                    .sketch
+                    .contours(&profile.regions, &profile.entities)
+                    .map_err(FeatureError::Sketch)?;
+                swept_sheets(ctx, &contours, &place, plane, motion)?;
+                Ok(())
+            }
+        }
+    }
+
+    /// The regions and the curves of the profile, all of one sketch ([`resolve_profile`]).
+    fn resolve_profile(&self, ctx: &mut Regeneration<'_>) -> Result<ProfileNames, FeatureError> {
+        resolve_profile(ctx, 0..self.profile.len(), &self.result)
+    }
+
+    /// The index of the reference to the axis in the order of [`RevolveFeature::references`].
+    fn axis_index(&self) -> usize {
+        self.profile.len()
     }
 
     /// Where the angles of the extent lie in `ctx`'s input ([`crate::Feature::parameter_locations`]): each on the circle
@@ -198,16 +233,17 @@ impl RevolveFeature {
     /// Each location is the circle of [`ParameterGeometry::angular`].
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a region or the axis; [`ParameterError::RegionsFromDifferentSketches`];
+    /// [`FeatureError::Reference`] for the profile or the axis; [`ParameterError::ProfileFromDifferentSketches`];
     /// [`ParameterError::AxisNotStraight`]; [`FeatureError::Sketch`] if the entity of the axis gives no curve.
     ///
     /// # Cost
-    /// The resolution of the regions and the axis, and a box per segment of the outer loops of the regions.
+    /// The resolution of the profile and the axis, a box per segment of the outer loops of the regions and one per
+    /// curve.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
-        let (sketch, regions) = resolve_regions(ctx, 0..self.regions.len())?;
+        let profile = self.resolve_profile(ctx)?;
         let axis = self.resolve_axis(ctx)?;
-        let frame = *ctx.input().sketch_at(sketch).sketch.frame();
-        let middle = profile_center(ctx.input(), &frame, &regions);
+        let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
+        let middle = profile_center(ctx.input(), &frame, &profile.all());
         let (t, _) = Curve::Line(axis).project(middle, f64::NEG_INFINITY, f64::INFINITY);
         let center = axis.eval(t);
         if middle.coincides(center, LINEAR_RESOLUTION) {
@@ -231,7 +267,7 @@ impl RevolveFeature {
 
     /// The axis in space, along its line, reversed with `flip`.
     fn resolve_axis(&self, ctx: &mut Regeneration<'_>) -> Result<Line, FeatureError> {
-        let index = self.regions.len();
+        let index = self.axis_index();
         let kind = self.axis.kind();
         if !matches!(kind, EntityKind::SketchEntity | EntityKind::Edge) {
             return Err(FeatureError::Reference(index, crate::ReferenceError::WrongKind));

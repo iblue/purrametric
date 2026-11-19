@@ -67,7 +67,8 @@ use pm_features::{
     AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent,
     ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftConnection,
     LoftFeature, Need, Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, ProfilePoint, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, ToolOperation,
+    PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State,
+    ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -3898,7 +3899,8 @@ impl Sweep {
     fn feature(&self, name: Name, regions: Vec<Reference>, operation: ToolOperation) -> Feature {
         match self {
             Sweep::Extrude { extent, flip } => {
-                Feature::Extrude(ExtrudeFeature::new(name, regions, extent.clone(), *flip, operation))
+                let result = ProfileResult::Solid(operation);
+                Feature::Extrude(ExtrudeFeature::new(name, regions, extent.clone(), *flip, result))
             }
             Sweep::Revolve { axis, extent, flip } => Feature::Revolve(RevolveFeature::new(
                 name,
@@ -3906,7 +3908,7 @@ impl Sweep {
                 axis.clone(),
                 extent.clone(),
                 *flip,
-                operation,
+                ProfileResult::Solid(operation),
             )),
             Sweep::Loft {
                 start,
@@ -8068,7 +8070,11 @@ mod tests {
             let Feature::Revolve(feature) = &translation.part.features()[1] else {
                 panic!("the second feature is the revolve");
             };
-            assert_eq!(feature.operation(), &ToolOperation::NewBody, "{more}");
+            assert_eq!(
+                feature.result(),
+                &ProfileResult::Solid(ToolOperation::NewBody),
+                "{more}"
+            );
         }
         // The axis runs along +x: one direction turns the rectangle up from Top, the opposite direction down, and
         // the symmetric revolve to both sides alike.

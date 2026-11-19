@@ -66,11 +66,11 @@ impl FeatureHeader {
 pub enum Feature {
     /// A sketch in a plane.
     Sketch(SketchFeature),
-    /// Regions of a sketch extruded.
+    /// The profile of a sketch extruded, into solids or sheets.
     Extrude(ExtrudeFeature),
-    /// Regions of a sketch turned about an axis.
+    /// The profile of a sketch turned about an axis, into solids or sheets.
     Revolve(RevolveFeature),
-    /// Regions of a sketch swept along a path.
+    /// The profile of a sketch swept along a path, into solids or sheets.
     Sweep(SweepFeature),
     /// Regions of sketches lofted through their sections.
     Loft(LoftFeature),
@@ -258,8 +258,8 @@ impl Feature {
     /// once the feature uses them.
     ///
     /// - A sketch consumes the construction plane it lies on.
-    /// - An extrusion and a revolution consume the sketches of their regions.
-    /// - A sweep consumes the sketches of its regions and of its path.
+    /// - An extrusion and a revolution consume the sketches of their profile, its regions and the curves of a surface.
+    /// - A sweep consumes the sketches of its profile and of its path.
     /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
     /// - A hole consumes the sketches of its points.
     ///
@@ -279,7 +279,7 @@ impl Feature {
     ///
     /// # Examples
     /// ```
-    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, ToolOperation};
+    /// use pm_features::{EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, ProfileResult, ToolOperation};
     /// use pm_naming::{EntityKind, Name, Reference, Token};
     ///
     /// let sketch = Name::numbered(None, Token::Sketch, 1);
@@ -289,7 +289,7 @@ impl Feature {
     ///     vec![region],
     ///     ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
     ///     false,
-    ///     ToolOperation::NewBody,
+    ///     ProfileResult::Solid(ToolOperation::NewBody),
     /// ));
     /// // The region lies in Sketch 1, so the extrusion consumes it.
     /// assert_eq!(extrusion.consumes(), vec![sketch]);
@@ -305,9 +305,9 @@ impl Feature {
                     .map(|r| vec![r.name().clone()])
                     .unwrap_or_default();
             }
-            Feature::Extrude(f) => f.regions().iter().collect(),
-            Feature::Revolve(f) => f.regions().iter().collect(),
-            Feature::Sweep(f) => f.regions().iter().chain(f.path()).collect(),
+            Feature::Extrude(f) => f.profile().iter().collect(),
+            Feature::Revolve(f) => f.profile().iter().collect(),
+            Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.regions().iter().chain(f.guides()).collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::Boolean(_) | Feature::Fillet(_) | Feature::Chamfer(_) | Feature::Plane(_) | Feature::Mirror(_) => {

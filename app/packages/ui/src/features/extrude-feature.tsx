@@ -1,8 +1,9 @@
-// The extrude feature: regions of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
+// The extrude feature: the profile of a sketch extruded perpendicular to its plane, with how far (blind, up to the next
 // body, a face, a body or a vertex, through all on one or both sides, symmetric, or two sides), the direction, and what
-// happens to the bodies (a new body, added to, removed from or intersected with bodies of a scope). Cutting is an
-// extrusion that removes, chosen as its operation: there is neither a feature nor a command of its own, so that
-// references to the extrusion's faces survive switching between adding and removing.
+// it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
+// bodies of a scope), or sheets from the contours of regions and curves. Cutting is an extrusion that removes, chosen
+// as its operation, and a surface is an extrusion that builds sheets: there is neither a feature nor a command of
+// their own, so that references to the extrusion's faces survive switching between them.
 import type { EndCondition, ExtrudeExtent, FeatureParameter, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 import type { ReactNode } from 'react';
@@ -23,13 +24,17 @@ import {
 } from './feature-module';
 import { pickedChoice, pickedPoint } from './plane-choice';
 import {
-  newOperation,
-  operationComplete,
+  newResult,
   OperationSection,
-  RegionsSection,
-  regionsField,
+  profileComplete,
+  profileFields,
+  profileOperation,
+  ProfileSection,
+  type ResultKind,
   scopeField,
+  selectedCurves,
   selectedRegions,
+  withResultKind,
 } from './tool-body';
 
 type ExtrudeSpec = SpecOf<'extrude'>;
@@ -78,6 +83,31 @@ const EXTENT_OPTIONS: readonly ChoiceOption<ExtentKind>[] = [
   { value: 'symmetric', label: 'extent.symmetric' },
   { value: 'twoSides', label: 'extent.twoSides' },
 ];
+
+/**
+ * The kinds of end at which the kernel cuts the extruded body where it meets bodies. A sheet has no such end: it ends
+ * where its profile arrives after a length, so the page does not offer them while the extrusion builds sheets.
+ */
+const CUTTING_ENDS: ReadonlySet<ExtentKind> = new Set<ExtentKind>(['upToNext', 'upToBody']);
+
+/** Whether an end of the kind `kind` cuts the extruded body at bodies (see `CUTTING_ENDS`). */
+function cuts(kind: ExtentKind): boolean {
+  return CUTTING_ENDS.has(kind);
+}
+
+/**
+ * The options of `options` an extrusion that builds `result` can take: all for solids, those that are no cutting ends
+ * for sheets.
+ *
+ * # Preconditions
+ * None.
+ */
+export function optionsFor<T extends ExtentKind>(
+  options: readonly ChoiceOption<T>[],
+  result: ResultKind,
+): readonly ChoiceOption<T>[] {
+  return result === 'surface' ? options.filter((option) => !cuts(option.value)) : options;
+}
 
 /** An end through all: the kernel derives its length from the bodies the extrusion acts on. */
 const THROUGH_ALL: End = { type: 'throughAll' };
@@ -250,9 +280,12 @@ export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
   },
 };
 
-const REGIONS: SelectionField<'extrude'> = regionsField();
+const PROFILE = profileFields<ExtrudeSpec>();
 
-const SCOPE: SelectionField<'extrude'> = scopeField();
+/** Where an extrusion holds the operation of its solids. */
+const OPERATION = profileOperation<ExtrudeSpec>();
+
+const SCOPE: SelectionField<'extrude'> = scopeField(OPERATION);
 
 /** The texts of the fields of an end up to an object, by its kind: the label per end, and the hint. */
 const END_FIELD_TEXTS: {
@@ -401,24 +434,53 @@ function validExtent(extent: Extent): boolean {
 
 /** Whether the parameters describe an extrusion the kernel can build. */
 function complete(spec: ExtrudeSpec): boolean {
-  return spec.regions.length > 0 && validExtent(spec.extent) && operationComplete(spec.operation);
+  return profileComplete(spec) && validExtent(spec.extent);
 }
 
 /**
- * The parameters of a new extrusion: the selected regions, one side blind by the default length, and added to every
- * body of the part, or a new body if it has none (see `newOperation`).
+ * The parameters of a new extrusion: the selected regions, one side blind by the default length, and solids added to
+ * every body of the part, or a new body if it has none (see `newResult`). With curves of sketches selected and no
+ * region, the extrusion builds sheets of those curves: curves alone bound no area to make a solid of.
  *
  * # Preconditions
  * None.
  */
 export function newExtrude(state: AppState): ExtrudeSpec {
+  const regions = selectedRegions(state);
+  const curves = selectedCurves(state);
+  const sheets = regions.length === 0 && curves.length > 0;
   return {
     type: 'extrude',
-    regions: selectedRegions(state),
+    profile: sheets ? curves : regions,
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
-    operation: newOperation(state),
+    result: sheets ? { type: 'surface' } : newResult(state),
   };
+}
+
+/**
+ * The parameters after the user chose what the extrusion builds: the result of the other kind (see `withResultKind`),
+ * and for sheets every cutting end (see `CUTTING_ENDS`) blind by a length the extent has.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withExtrudeResult(spec: ExtrudeSpec, kind: ResultKind, state: AppState): ExtrudeSpec {
+  const next = withResultKind(spec, kind, state);
+  if (kind !== 'surface') {
+    return next;
+  }
+  const blind: End = { type: 'blind', length: lengthOf(spec.extent) };
+  const kept = (end: End): End => (cuts(end.type) ? blind : end);
+  const { extent } = spec;
+  switch (extent.type) {
+    case 'oneSide':
+      return { ...next, extent: { type: 'oneSide', end: kept(extent.end) } };
+    case 'twoSides':
+      return { ...next, extent: { type: 'twoSides', first: kept(extent.first), second: kept(extent.second) } };
+    case 'symmetric':
+      return next;
+  }
 }
 
 /** Properties of the editor of one end. */
@@ -447,7 +509,7 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
         <ChoiceField
           label={slot === 'first' ? 'extrude.firstEnd' : 'extrude.secondEnd'}
           value={kind}
-          options={END_OPTIONS}
+          options={optionsFor(END_OPTIONS, spec.result.type)}
           change={(next) => {
             if (next === 'blind') {
               const blind: End = { type: 'blind', length: lengthOf(spec.extent) };
@@ -506,7 +568,7 @@ export function directionShown(kind: ExtentKind): boolean {
 }
 
 function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
-  const { ui } = useUiContext();
+  const { app, ui } = useUiContext();
   const { extent } = spec;
   const kind = extentKind(extent, awaiting);
   const props = { spec, awaiting, change };
@@ -514,12 +576,23 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
   const direction = <DirectionToggle pressed={spec.flip} change={(flip) => change({ ...spec, flip })} />;
   return (
     <>
-      <RegionsSection {...props} field={REGIONS} />
+      <ProfileSection
+        {...props}
+        fields={PROFILE}
+        changeKind={(result) => {
+          // An end up to a body that the draft still awaits is no end of a sheet either.
+          const cutting = new Set(END_SLOTS.map((slot) => endFieldId(slot, 'upToBody')));
+          change(
+            withExtrudeResult(spec, result, app.store.getState()),
+            result === 'surface' ? awaiting.filter((id) => !cutting.has(id)) : awaiting,
+          );
+        }}
+      />
       <Section title="extrude.extentSection" icon="extrude">
         <ChoiceField
           label="extent.label"
           value={kind}
-          options={EXTENT_OPTIONS}
+          options={optionsFor(EXTENT_OPTIONS, spec.result.type)}
           leading={directionShown(kind) && !atLength ? direction : undefined}
           change={(next) => {
             if (isPicked(next)) {
@@ -547,7 +620,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           </>
         )}
       </Section>
-      <OperationSection {...props} scope={SCOPE} />
+      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
     </>
   );
 }
@@ -557,7 +630,11 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   kind: 'extrude',
   icon: 'extrude',
   label: 'token.Extrude',
-  fields: () => [REGIONS, ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])), SCOPE],
+  fields: (spec) => [
+    PROFILE[spec.result.type],
+    ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])),
+    SCOPE,
+  ],
   previewable: complete,
   previewModes: true,
   complete,

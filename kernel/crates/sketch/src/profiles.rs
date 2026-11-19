@@ -171,29 +171,7 @@ impl Sketch {
             let mut holes = loops;
             holes.sort_by(|a, b| first_point(a).total_cmp(&first_point(b)));
             let loops: Vec<SketchLoop> = outer.into_iter().chain(holes).collect();
-            let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
-            let mut short: Vec<Name> = loops
-                .iter()
-                .flat_map(|l| &l.segments)
-                // A length handed to the kernel: within the linear resolution of the minimum size it does not surely
-                // reach it, and fails as below it.
-                .filter(|s| {
-                    let length = s
-                        .curve
-                        .length(s.t0, s.t1)
-                        .expect("lines and circles have their length in closed form");
-                    match compare_with_tolerance(length, minimum, LINEAR_RESOLUTION) {
-                        Comparison::Less | Comparison::Within => true,
-                        Comparison::Greater => false,
-                    }
-                })
-                .map(|s| s.entity.clone())
-                .collect();
-            if !short.is_empty() {
-                short.sort();
-                short.dedup();
-                return Err(SketchError::BelowMinimumSize(short));
-            }
+            below_minimum_size(loops.iter().flat_map(|l| &l.segments))?;
             let mut names: Vec<Name> = members.iter().map(|&m| all[chosen[m]].name.clone()).collect();
             names.sort();
             profiles.push(SketchProfile { loops, regions: names });
@@ -201,6 +179,37 @@ impl Sketch {
         profiles.sort_by(|a, b| a.regions[0].cmp(&b.regions[0]));
         Ok(profiles)
     }
+}
+
+/// Step 7: checks that every one of `segments` is surely longer than the minimum size, [`MIN_FEATURE_FACTOR`] times the
+/// linear resolution: a length within the linear resolution of it does not surely reach it, and fails as below it.
+///
+/// # Errors
+/// [`SketchError::BelowMinimumSize`] with the entities of the short segments, sorted, each once.
+///
+/// # Cost
+/// A length per segment.
+pub(crate) fn below_minimum_size<'a>(segments: impl Iterator<Item = &'a SketchSegment>) -> Result<(), SketchError> {
+    let minimum = MIN_FEATURE_FACTOR * LINEAR_RESOLUTION;
+    let mut short: Vec<Name> = segments
+        .filter(|s| {
+            let length = s
+                .curve
+                .length(s.t0, s.t1)
+                .expect("lines and circles have their length in closed form");
+            match compare_with_tolerance(length, minimum, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        })
+        .map(|s| s.entity.clone())
+        .collect();
+    if short.is_empty() {
+        return Ok(());
+    }
+    short.sort();
+    short.dedup();
+    Err(SketchError::BelowMinimumSize(short))
 }
 
 /// Step 4: the loops the pieces form at their corners.

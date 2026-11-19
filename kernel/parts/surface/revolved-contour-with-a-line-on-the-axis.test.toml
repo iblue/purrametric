@@ -1,0 +1,13 @@
+description = "The rectangle revolved a full turn about its left line as a surface: the line on the axis leaves nothing, the three others close a can."
+
+# Checked by hand: the floor and the lid π · 20² each and the wall 2π · 20 · 10, 1200π; a closed sheet of three
+# faces between two circles, without a vertex.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+area = 3769.9111843077517
