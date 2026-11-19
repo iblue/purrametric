@@ -45,6 +45,7 @@ mod mirror;
 mod namer;
 mod parameter;
 mod part;
+mod planar_surface;
 mod plane_choice;
 mod plane_feature;
 mod reference;
@@ -77,6 +78,7 @@ pub use mirror::MirrorFeature;
 pub use namer::Namer;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
+pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
@@ -120,6 +122,8 @@ mod hole_tests;
 mod loft_tests;
 #[cfg(test)]
 mod mirror_tests;
+#[cfg(test)]
+mod planar_tests;
 #[cfg(test)]
 mod plane_tests;
 #[cfg(test)]

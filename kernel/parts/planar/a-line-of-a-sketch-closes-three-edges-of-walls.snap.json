@@ -1,0 +1,96 @@
+{
+  "test": "planar/a-line-of-a-sketch-closes-three-edges-of-walls",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "412807f248f9a419",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 3,
+      "edges": 10,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 400.00000000000034,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)"
+      ]
+    },
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 200.00000000000017,
+      "centroid": [
+        10.0,
+        5.0,
+        0.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        0.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 2 / Line 1, Extrude 1 · StartEdge(Sketch 1 / Line 1), Extrude 1 · StartEdge(Sketch 1 / Line 2), Extrude 1 · StartEdge(Sketch 1 / Line 3))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 6
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 147,
+        "Projections": 4,
+        "SurfaceEvaluations": 132
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {}
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 88,
+        "SurfaceEvaluations": 44
+      }
+    }
+  ]
+}

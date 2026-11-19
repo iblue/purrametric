@@ -13,7 +13,7 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BooleanError, ExtendError, LoftError, ProfileError, SweepError};
+use pm_operations::{BlendError, BooleanError, ExtendError, LoftError, PlanarError, ProfileError, SweepError};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -401,6 +401,8 @@ pub enum OperationKind {
     DeleteFaces,
     /// Moving boundary edges of sheets outward.
     ExtendEdges,
+    /// Planar faces bounded by curves.
+    PlanarFaces,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -423,6 +425,8 @@ pub enum OperationError {
     LineCrossings(LineCrossingError),
     /// Extending a sheet at boundary edges.
     Extend(ExtendError),
+    /// Planar faces bounded by curves.
+    Planar(PlanarError),
 }
 
 /// The result of a feature does not keep the minimum size.

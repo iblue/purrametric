@@ -28,6 +28,7 @@ import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
+import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
@@ -975,6 +976,7 @@ describe('the registry of features', () => {
       'loft',
       'boolean',
       'mirror',
+      'planarSurface',
       'trimSurface',
       'extendSurface',
       'deleteFace',
@@ -1533,6 +1535,43 @@ describe('the mirror feature', () => {
       bodies: [109],
     });
     expect(SPEC_NAMES.names({ ...mirror, plane: DEFAULT_PLANE_CHOICE })).toEqual([9]);
+  });
+});
+
+describe('the planar surface feature', () => {
+  // 6 is a region, 7 and 8 are curves of a sketch, 5 is an edge, 1 a face.
+  const planar = { type: 'planarSurface' as const, boundary: [7, 5] };
+
+  it('starts from the selected regions, curves of sketches and edges, in the order selected', () => {
+    expect(newPlanarSurface(stateWithFaces([5, 1, 6, 8]))).toEqual({ type: 'planarSurface', boundary: [5, 6, 8] });
+    expect(newPlanarSurface(stateWithFaces([1])).boundary).toEqual([]);
+  });
+
+  it('is complete with something that bounds, stands on the Surfaces tab alone and shows the result in full', () => {
+    expect(FEATURES.planarSurface.complete(planar)).toBe(true);
+    expect(FEATURES.planarSurface.previewable(planar)).toBe(true);
+    expect(FEATURES.planarSurface.complete({ ...planar, boundary: [] })).toBe(false);
+    expect(FEATURES.planarSurface.defaultPreview(planar)).toBe('full');
+    expect(FEATURES.planarSurface.tabs).toEqual(['surfaces']);
+    expect(FEATURE_TOOLBAR).not.toContain('planarSurface');
+  });
+
+  it('picks regions, curves of sketches and edges into one boundary, each toggled by a pick, and no face', () => {
+    const state = stateWithFaces([]);
+    const empty = { ...planar, boundary: [] };
+    const [boundary] = FEATURES.planarSurface.fields(empty);
+    expect(boundary?.kinds).toEqual(['region', 'sketchCurve', 'edge']);
+    const line = boundary?.pick(empty, { kind: 'sketchCurve', name: 7 }, state);
+    const both = line && boundary?.pick(line, { kind: 'edge', name: 5 }, state);
+    expect(both).toEqual(planar);
+    expect(both && boundary?.pick(both, { kind: 'region', name: 6 }, state)?.boundary).toEqual([7, 5, 6]);
+    expect(both && boundary?.pick(both, { kind: 'sketchCurve', name: 7 }, state)?.boundary).toEqual([5]);
+    expect(boundary?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names(planar)).toEqual([7, 5]);
+    expect(SPEC_NAMES.renamed(planar, (name) => name + 100)).toEqual({ ...planar, boundary: [107, 105] });
   });
 });
 

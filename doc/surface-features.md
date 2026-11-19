@@ -193,6 +193,10 @@ Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch u
 | Boolean | ja | schneidet einen Solid mit einem Sheet, ein Sheet mit einem Solid und ein Sheet mit einem Sheet; keine Vereinigung mit einem Sheet (`SheetOperands`) | Subtrahieren |
 | Trim Surface | nur dort | trimmt Sheets an Bodies oder einer Ebene | |
 | Extend Surface | nur dort | schiebt Randkanten von Sheets entlang ihrer Fläche nach außen | |
+| Planar Surface | nur dort | baut aus geschlossenen Kurven in einer Ebene eine ebene Face | |
+| Knit (noch nicht gebaut) | nur dort | näht Sheets an gemeinsamen Randkanten zusammen; geschlossen wird daraus ein Solid | |
+| Offset Surface (noch nicht gebaut) | nur dort | baut aus Faces ein Sheet im Abstand | |
+| Thicken (noch nicht gebaut) | nur dort | macht aus einem Sheet einen Solid der Dicke | |
 | Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
 | Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
 | Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
@@ -325,6 +329,141 @@ Die Reports, an denen frühere Fassungen scheiterten, sind Regressionstests unte
 
 **Nicht gebaut:** die lineare Verlängerung (tangential, als neue Face), die Enden „bis Punkt“ und „bis Fläche“, das Verkürzen (negativer Abstand), das Mitnehmen tangential anschließender Kanten (Propagate), ein Maß zum Ziehen in der 3D-Ansicht. Und: Eine Randkante aus einem Schnitt merkt sich die Fläche nicht, die sie geschnitten hat; bis sie das tut, hat sie auf einer gekrümmten Fläche keine Definition jenseits ihres Endes (`EdgeEnds`).
 
+### Planar Surface
+
+Ein eigenes Feature, nur auf dem Tab „Flächen“: Aus Kurven, die in einer Ebene liegen und sich schließen, wird eine ebene Face.
+
+**Regel:** Gewählt wird die Grenze, nicht die Fläche. Die gewählten Kurven werden an gemeinsamen Endpunkten zu Ketten verbunden, gleich woher sie stammen; jede geschlossene Kette ist ein Loop. Alle Loops liegen in einer Ebene. Ein Loop, der in keinem anderen liegt, ist die Außenkontur einer Face; die Loops direkt in ihm sind ihre Löcher; ein Loop in einem Loch ist wieder eine Außenkontur. Jede Face ist ein eigenes Sheet.
+
+Was gewählt werden kann:
+
+| Gewählt | Trägt zur Grenze bei |
+|---|---|
+| Region eines Sketches | ihre Loops (Außenkontur und Löcher), wie im Profil eines Surface |
+| Kurve eines Sketches (Entity) | die ganze Entity |
+| Edge eines Bodies (Solid oder Sheet) | die Kurve der Edge zwischen ihren Vertices |
+
+Kurven aus Sketch und Body dürfen gemischt werden: Eine Kette darf aus Edges eines Bodies und einer Linie eines Sketches bestehen, die sie schließt. Ein offener Sketch allein schließt nichts; er zählt nur zusammen mit den Edges, die ihn schließen.
+
+| Lage | Ergebnis |
+|---|---|
+| eine geschlossene Kette in einer Ebene | eine Face, ein Sheet |
+| geschlossene Ketten ineinander | die äußere mit denen direkt in ihr als Löchern; eine Kette in einem Loch ist eine weitere Face |
+| geschlossene Ketten nebeneinander | je Kette eine Face, je Face ein Sheet desselben Namens |
+| eine Kette bleibt offen (ein Ende ohne Anschluss) | Fehler `NotClosed` mit der Kurve am offenen Ende |
+| drei Kurven an einem Punkt | Fehler `NotAChain`, wie bei `Sketch::paths` |
+| zwei Kurven kreuzen oder berühren sich oder liegen aufeinander, anderswo als an einem gemeinsamen Ende | Fehler `Crosses` mit beiden; wer die Stücke bis zu den Schnittpunkten will, wählt die Regionen des Sketches |
+| eine Kette umschließt keine Fläche | Fehler `NoArea` |
+| eine Kurve liegt nicht in der Ebene | Fehler `NotPlanar` mit der Kurve |
+| alle Kurven liegen auf einer Geraden | Fehler `NoPlane`: Sie legen keine Ebene fest |
+
+**Die Ebene** ist die des ersten gewählten Sketches. Sind nur Edges gewählt, ist es die Ebene durch sie: ihr Ursprung im ersten Punkt der ersten Kurve, ihre x-Achse zum entferntesten Punkt der Kurven, ihre Normale so, dass der Punkt, der am weitesten neben dieser Geraden liegt, auf der Seite der y-Achse liegt. Jede Kurve muss innerhalb ihrer Toleranz in der Ebene liegen (die Toleranz ihrer Edge, die lineare Auflösung für die Kurve eines Sketches).
+
+**Die Enden:** Zwei Enden sind eine Ecke, wenn sie innerhalb der Summe der Toleranzen ihrer Kurven liegen, höchstens der größten Toleranz, die ein Vertex halten kann. Der Vertex bekommt den Abstand der beiden Enden als Toleranz.
+
+**Die Orientierung:** Die Normale der Face ist die der Ebene des ersten gewählten Sketches. Sind nur Edges gewählt, läuft der Loop der neuen Face entgegen der Lane der ersten gewählten Edge: Die neue Face setzt den Body dort mit gleicher Orientierung fort, wie ein Deckel.
+
+**Das Ergebnis** ist immer ein neuer Body. Die Face wird nicht an die Bodies genäht, deren Edges gewählt wurden; das ist Knit.
+
+**Namen:** der Body `Body()`, die Face `Face(Quellen der Außenkontur)`, jede Edge `Copy(Quelle)` nach der Entity des Sketches oder der Edge des Bodies, aus der sie stammt; die Vertices sind implizit. Die Edge trägt nicht den Namen der Quelle selbst: Zwei lebende Edges hätten sonst denselben Namen.
+
+**Im Kernel:** `OperationsWorld::planar_faces(side, loops, curves, name)` bekommt die Loops der Regionen (`Sketch::profiles`, schon geschlossen, mit ihren Ecken) und die losen Kurven, und entscheidet alles, bevor es die World ändert: die Ebene, die Ketten, die Kreuzungen (jedes Paar von Kurven, deren Boxen sich treffen, einmal geschnitten), die Laufrichtung jedes Loops am Vorzeichen seiner Fläche und die Schachtelung mit Strahlen von Punkten des inneren Loops. Die letzten beiden sind Geometrie einer Ebene und stehen in `pm-geometric-algorithms` (`PlanarLoop::signed_area`, `winding`, `probes`); die Regionen des Sketches nehmen dieselben Funktionen, statt eigener. Eine Kurve, die beweisbar in der Ebene liegt (`in_plane`), bekommt dort ihre exakte Kurve, jede andere einen Fit, dessen Abweichung in die Toleranz der Edge eingeht.
+
+**Stand:** gebaut. Das Feature `PlanarSurfaceFeature` (Token `PlanarSurface`) hält die Referenzen der Grenze in der Reihenfolge der Auswahl; im Protokoll `FeatureSpec::PlanarSurface { boundary }`, in der Datei `planarSurface`. Es verbraucht die Sketches seiner Regionen und Kurven. Die Fehler der Operation kommen als `Operation.Planar.*` mit den Quellen als Objekten. Die Seite steht nur auf dem Tab „Flächen“ und hat ein Feld für die Grenze (Regionen, Kurven von Sketches, Edges); die Vorschau ist „Full“, weil ein neuer Body entsteht. Part-Tests unter `kernel/parts/planar/`: die Region eines Rechtecks, der Deckel auf dem Rand von vier Wänden, die Platte mit Loch aus Kurven, die Linie eines Sketches zusammen mit drei Edges.
+
+**Nicht gebaut:** Eine einzelne Kurve, die sich selbst kreuzt, wird nicht erkannt: Geschnitten wird jede Kurve nur mit den anderen.
+
+### Knit
+
+**Abgenommen, noch nicht gebaut.** Ein eigenes Feature, nur auf dem Tab „Flächen“: Sheets werden entlang ihrer gemeinsamen Randkanten zu einem Sheet vernäht; ist das Ergebnis geschlossen, kann es ein Solid werden.
+
+**Regel:** Knit näht, was aufeinander liegt. Keine Face geht verloren und keine entsteht: Zwei Randkanten auf derselben Kurve werden eine Edge mit zwei Faces. Das Ergebnis ist ein Body: Jedes gewählte Sheet hängt danach mit den anderen zusammen. Eine Shell ohne Randkante schließt ein Volumen ein und kann ein Solid werden; ihre Normalen zeigen dann nach außen.
+
+| Lage zweier Randkanten | Ergebnis |
+|---|---|
+| dieselbe Kurve über dieselbe Länge, innerhalb der Summe ihrer Toleranzen | eine Edge; ihre Vertices fallen zusammen |
+| dieselbe Kurve, aber eine endet mitten auf der anderen | beide werden an den Vertices der anderen geteilt; das gemeinsame Stück wird eine Edge, der Rest bleibt Rand |
+| sie berühren sich nur in einem Punkt | die Vertices fallen zusammen, keine Edge wird vernäht |
+| drei oder mehr Randkanten auf einer Kurve | Fehler `NonManifold`: Eine Edge hat höchstens zwei Faces |
+| weiter auseinander als die Toleranz | sie bleiben Rand |
+
+| Lage der Sheets | Ergebnis |
+|---|---|
+| alle hängen über gemeinsame Randkanten zusammen | ein Sheet mit dem Namen des ersten gewählten; die anderen gehen in ihm auf |
+| eines teilt mit keinem anderen eine Randkante | Fehler `Apart` mit diesem Sheet; nichts wird vernäht |
+| eines kreuzt ein anderes im Inneren einer Face, oder ein Rand endet im Inneren einer Face | Fehler `Crosses`: Das ist Trim, nicht Knit |
+| die Faces an einer vernähten Edge sind entgegengesetzt orientiert | das später gewählte Sheet wird umgedreht; lässt sich die Shell nicht einheitlich orientieren (ein Möbiusband), Fehler `NotOrientable` |
+| das Ergebnis ist geschlossen, verlangt ist ein Solid | ein Solid; die Normalen zeigen nach außen |
+| das Ergebnis hat noch einen Rand, verlangt ist ein Solid | Fehler `NotClosed` mit den Randkanten |
+| ein einzelnes Sheet, das schon geschlossen ist, verlangt ist ein Solid | ein Solid |
+
+**Das Ergebnis** wählt der Anwender: `Sheet` (nur vernähen) oder `Solid` (vernähen und schließen). `Solid` scheitert, statt stillschweigend ein Sheet zu liefern.
+
+**Die Toleranz** ist die Summe der Toleranzen der beiden Kanten, wie überall im Kernel. Was dieser Kernel selbst baut (Planar Surface an den Edges eines Bodies, Trim, Extend), liegt nach Konstruktion aufeinander.
+
+**Im Kernel:** Die Anordnung (`arrangement`) findet schon, wo Teilnehmer aufeinander liegen, teilt Edges an den Vertices der anderen und verbindet Gegenstücke (`join`). Knit ist die Anordnung mit einem Teilnehmer je Sheet und der Auswahl „alles bleibt“. Der Boolean lässt die Vereinigung mit einem Sheet weiter nicht zu (`SheetOperands`): Nähen ist kein Boolean, weil nichts klassifiziert und nichts verworfen wird.
+
+**Nicht geplant in diesem Schritt:** eine einstellbare Toleranz für Lücken in importierter Geometrie, das Verschmelzen von Faces auf derselben Fläche (`merge_faces_along` gibt es; die Faces behalten hier ihre Namen), mehrere geschlossene Shells ineinander (Hohlraum).
+
+### Offset Surface und Thicken
+
+**Abgenommen, noch nicht gebaut.** Zwei Features auf einer Operation: Der **Skin** eines Verbunds von Faces ist sein Offset um einen Abstand d entlang der Normalen der Faces (d > 0 zur Vorderseite, d < 0 nach hinten). Offset Surface baut einen Skin als neues Sheet; Thicken baut den Solid zwischen zwei Skins eines Sheets.
+
+**Regel des Skins: Der Offset behält die Topologie und ersetzt die Geometrie.**
+
+1. **Jede Face liegt auf dem Offset ihrer Fläche,** der Fläche der Punkte S(u, v) + d · n(u, v). Er hat die Parameter der Fläche, sodass ein Punkt der Face und sein Bild dieselben Parameter haben (bis auf eine feste Verschiebung, z. B. entlang der Achse eines Kegels).
+2. **Jede Edge liegt dort, wo sich die Offsets ihrer Faces treffen.**
+3. **Jeder Vertex liegt dort, wo sich seine Edges treffen.**
+
+Was nicht aufgeht, scheitert; die Topologie ändert sich nie (keine Face verschwindet, keine entsteht).
+
+| Edge | Neue Kurve |
+|---|---|
+| Randkante (eine Face) | ihr Bild: die Kurve mit derselben Kurve in der Parameterebene auf dem Offset der Fläche |
+| glatte Edge zwischen zwei Faces (ihre Normalen stimmen entlang der Edge überein) | ihr Bild; es ist auf beiden Offsets dasselbe |
+| scharfe Edge | die Schnittkurve der beiden Offset-Flächen: Zur konvexen Seite wachsen die Faces bis zu ihr (Gehrung), zur konkaven werden sie an ihr gekürzt |
+
+„Glatt“ heißt wie beim Verlängern: Die Normalen weichen um weniger ab, als einen Punkt im Abstand d um die lineare Auflösung verschiebt.
+
+| Vertex | Neuer Punkt |
+|---|---|
+| alle seine Faces haben dort dieselbe Normale (eine Face, oder nur glatte Edges) | sein Bild P + d · n |
+| sonst | der gemeinsame Punkt seiner neuen Edges: Das Paar, das sich am steilsten trifft, bestimmt ihn; jede weitere Edge muss durch ihn laufen |
+
+Eine Edge, die an ihrem Vertex über ihr altes Ende hinaus muss (die Randkanten am Ende einer Falte zur konvexen Seite), läuft auf ihrer Kurve weiter; die Suche nach dem Treffpunkt ist die des Verlängerns (eine Reichweite, die wächst, bis sich die Kurven treffen oder eine endet).
+
+| Lage | Fehler |
+|---|---|
+| der Abstand erreicht einen Krümmungsmittelpunkt der Fläche: ein Zylinder vom Radius 20 um 25 nach innen, der Brennabstand einer Freiformfläche | `SurfaceEnds` mit der Face |
+| eine Face oder Edge behielte keine Ausdehnung oder kehrte sich um: die mittlere von drei Wänden, 20 breit, um 12 von beiden Seiten gekürzt | `Collapses` mit der Edge |
+| die neuen Edges eines Vertex treffen sich nicht in einem Punkt: Dort müsste eine Edge oder Face entstehen | `VertexSplits` mit dem Vertex |
+| zwei Offset-Flächen einer scharfen Edge schneiden sich nicht bei der Edge, oder ihre Schnittkurve lässt sich nicht bestimmen | `EdgeLost` mit der Edge |
+
+**Der Offset einer Fläche:** Ebene, Zylinder, Kegel, Kugel und Torus haben einen Offset derselben Art (exakt). Jede andere Fläche (NURBS, Extrusion, Sweep, Loft, Blend) bekommt einen Fit: ein NURBS mit den Parametern der Fläche, das S + d · n über dem Bereich der Face in der Parameterebene (um die Reichweite vergrößert) innerhalb der Genauigkeit eines Fits trifft; seine Abweichung geht in die Toleranz der Edges ein. Das ist der allgemeine Fall, die analytischen sind Optimierungen und werden gegen ihn getestet.
+
+**Regel des Thicken: Der Solid zwischen zwei Skins eines Sheets,** dem Skin um +`front` und dem um −`behind` (ein Skin um 0 ist das Sheet selbst), **geschlossen durch eine Seitenfläche je Randkante:** die Regelfläche, die die Normale der Face entlang der Kante überstreicht, C(t) + s · n(t).
+
+| Wo | Was entsteht |
+|---|---|
+| Face des Sheets | zwei Faces, eine je Skin; die hintere ist umgekehrt orientiert. Bei einem Skin um 0 ist es die Face des Sheets selbst unter ihrem Namen |
+| Randkante | eine Seitenfläche zwischen ihren beiden Bildern |
+| Vertex des Rands | eine Kante zwischen seinen beiden Bildern: die Strecke zwischen ihnen. Sie liegt auf beiden angrenzenden Seitenflächen, sonst scheitert der Thicken (`SidesDoNotClose`) |
+| Edge im Inneren, Vertex im Inneren | nichts Eigenes: Sie kommen in beiden Skins vor |
+
+Seitenflächen, die nebeneinander auf einer Fläche liegen (die beiden Enden einer Falte in einer Ebene), verschmelzen wie bei jedem Feature (`merge_faces_along`).
+
+**Die Seitenfläche** ist als allgemeiner Fall ein Fit der Regelfläche. Optimierungen, jede gegen die Regelfläche gemessen und nur genommen, wenn sie sie trifft: die Ebene (eine Gerade auf einer ebenen Face; ein Kreis oder eine Mantellinie eines Zylinders), die Extrusion der Kante entlang der Normalen (jede Kante einer ebenen Face) und die Rotationsfläche (ein Kreis, mit dem sich die Normale dreht: Kegel, Zylinder, Ebene).
+
+**Das Sheet wird verbraucht:** Der Solid tritt an seine Stelle und trägt seinen Namen. Die Faces eines Skins um 0 behalten ihre Namen; die Faces der anderen Skins, die Seitenflächen und alle neuen Edges und Vertices bekommen ihre Namen am Ende des Features.
+
+| Seite | `front` | `behind` |
+|---|---|---|
+| Vorderseite (`front`) | t | 0 |
+| Rückseite (`behind`) | 0 | t |
+| beide (`both`) | t | t |
+
+**Nicht gebaut:** ein Offset, der die Topologie ändert (eine Face verschwindet, an einem Vertex entsteht eine Edge), gekrümmte Kanten zwischen zwei Seitenflächen am Ende einer Falte, der Offset eines ganzen Solids (Shell) und das Vereinigen des Thicken mit vorhandenen Solids (dafür gibt es den Boolean).
+
 ## Kosten
 
 Wie der Solid: O(Objekte des Profils × Segmente des Pfads). Pro Segment einer Kontur kommen ein Vertex und eine Edge des Profils hinzu, die das Feature wieder entfernt; die Caps und ihre Lanes entfallen. Das Aufteilen in Bodies kostet einen Durchlauf über die Faces der World pro Aufruf.
@@ -354,7 +493,7 @@ Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben 
 
 ## Nicht in diesem Umbau
 
-- Knit, Thicken, Cut With Surface, Planar Surface: eigene Features auf dieser Grundlage.
+- Knit, Thicken, Cut With Surface: eigene Features auf dieser Grundlage. Planar Surface ist gebaut, Knit sowie Offset Surface und Thicken sind abgenommen (siehe oben).
 - Enden eines Extrude, die ein Sheet beschneiden (siehe Tabelle).
 - Ein Vertex auf der Achse zwischen zwei Edges neben der Achse: bräuchte einen Vertex je Fächer von Faces.
 - STEP-Export von Sheets (`StepWriteError::NotSolid` bleibt).

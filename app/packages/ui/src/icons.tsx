@@ -617,6 +617,11 @@ const BODIES = {
     `<path d="M4 20L17 12.5L17 6.5L4 14Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M4 14L17 6.5L17 2.5L4 10Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M20.5 8.5L20.5 3M18.7 4.8L20.5 3L22.3 4.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  planarSurface:
+    `<path d="M12 6.5L21 11.7L12 16.9L3 11.7Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 9.6L15.6 11.7L12 13.8L8.4 11.7Z" fill="${GREY_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3 11.7L3 15.2M21 11.7L21 15.2M12 16.9L12 20.4" stroke="${INK}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.4 1.2"/>`,
   sheetBody:
     `<path d="M10.7 6.25L11.05 5.75L2.39 10.75L2.04 11.25Z" fill="${ACCENT_MID}" stroke="${ACCENT_MID}"` +
     ` stroke-width="0.3"/>` +

@@ -33,6 +33,7 @@ mod import;
 mod imprint;
 mod loft;
 mod merge;
+mod planar;
 mod product;
 mod profile;
 mod sheet;
@@ -49,6 +50,7 @@ pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
+pub use planar::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
@@ -95,6 +97,110 @@ pub trait OperationsWorld {
         face: Name,
         body: Name,
     ) -> Result<BodyId, ProfileError>;
+
+    /// Planar faces bounded by curves that close in one plane, each face a sheet of its own; returns the sheets.
+    ///
+    /// What is given is the boundary, not the area. The loose curves `curves` are joined at their common ends into
+    /// chains, wherever they come from, and every closed chain is a loop, as the loops `loops` already are. A loop
+    /// that lies in no other one is the outer contour of a face; the loops directly inside it are its holes; a loop
+    /// inside a hole is an outer contour again.
+    ///
+    /// | The curves | Result |
+    /// |---|---|
+    /// | one closed chain | one face, one sheet |
+    /// | closed chains inside each other | the outer one with those directly inside it as holes; a chain inside a hole bounds a further face |
+    /// | closed chains beside each other | a face per chain, a sheet per face |
+    /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
+    /// | more than two curves at a point | [`PlanarError::NotAChain`] |
+    /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
+    /// | a curve off the plane, or curves on one line | [`PlanarError::NotPlanar`] |
+    ///
+    /// 1. The plane is the one of `side`, or the plane through the curves: its origin at the first point of the first
+    ///    curve, its x axis towards the point of the curves farthest from it.
+    /// 2. Two ends of loose curves are one corner where they lie within the sum of the tolerances of their curves, at
+    ///    most the largest tolerance a vertex holds; the vertex there gets the distance between them as its tolerance.
+    /// 3. Every pair of curves whose boxes meet is intersected once: they may meet only where they follow each other
+    ///    in a loop.
+    /// 4. Every loop is turned by the sign of its area ([`pm_geometric_algorithms::PlanarLoop::signed_area`]), and
+    ///    which loop lies inside which is decided by rays from points of the inner one
+    ///    ([`pm_geometric_algorithms::PlanarLoop::winding`]).
+    /// 5. The faces face along the normal of the plane of `side`, or so that the loop through a curve runs against a
+    ///    direction along it ([`PlanarSide::Against`]): against the lane of an edge the new face then continues the
+    ///    face of that lane.
+    /// 6. Per outer contour a sheet named by `name` with one face on the plane, `Outward`; a vertex per corner and an
+    ///    edge per curve with the curve itself, its range, the larger of its tolerance and of what it lies off the
+    ///    plane, and the name `name` gives for its source. A curve that lies provably in the plane has its exact
+    ///    curve in the parameter plane, any other one a fit.
+    ///
+    /// A single curve that crosses itself is not found: it is intersected with the other curves only.
+    ///
+    /// # Parameters
+    /// - `side`: the plane with its normal, or the lane the faces continue.
+    /// - `loops`: closed loops known as such, with their corners, e.g. the loops of the regions of a sketch; in
+    ///   either direction.
+    /// - `curves`: curves still to be joined, e.g. curves of sketches and edges of bodies.
+    /// - `name`: the name of each sheet, face and edge ([`PlanarCell`]).
+    ///
+    /// # Returns
+    /// The sheets, in the order of the first curve of the outer contour of each: the loops in their order, then the
+    /// chains by the curve of the smallest index.
+    ///
+    /// # Preconditions
+    /// At least one loop or curve; every range has t0 < t1; the loops are valid as for
+    /// [`OperationsWorld::planar_sheet`]; the index of [`PlanarSide::Against`] is that of a loose curve.
+    ///
+    /// # Errors
+    /// [`PlanarError`]; the world is unchanged after an error.
+    ///
+    /// # Cost
+    /// O(n²) for n curves: comparisons of ends and of boxes, an intersection per pair of curves whose boxes meet, and
+    /// per pair of loops a few rays; a vertex, an edge and a lane per curve.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{LINEAR_RESOLUTION, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{BoundaryCurve, PlanarCell, PlanarSide};
+    /// use pm_topology::World;
+    ///
+    /// // The four sides of a rectangle of 4 by 3 at the height 5, given in no order.
+    /// let corners = [(0.0, 0.0), (4.0, 0.0), (4.0, 3.0), (0.0, 3.0)].map(|(x, y)| Vec3::new(x, y, 5.0));
+    /// let named = |token, n: usize| Name::numbered(None, token, n as u32);
+    /// let side = |from: usize, to: usize| {
+    ///     let d = corners[to] - corners[from];
+    ///     BoundaryCurve {
+    ///         curve: Curve::Line(Line::new(corners[from], d * (1.0 / d.length()))),
+    ///         t0: 0.0,
+    ///         t1: d.length(),
+    ///         tol: LINEAR_RESOLUTION,
+    ///         source: named(Token::Line, from + 1),
+    ///     }
+    /// };
+    /// let curves = [side(2, 3), side(0, 1), side(3, 0), side(1, 2)];
+    /// let frame = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+    ///
+    /// let mut world = World::new();
+    /// let sheets = world
+    ///     .planar_faces(PlanarSide::Plane(Plane::new(frame)), &[], &curves, |cell| match cell {
+    ///         PlanarCell::Body => named(Token::Body, 1),
+    ///         PlanarCell::Face(_) => named(Token::Face, 1),
+    ///         PlanarCell::Edge(source) => Name::created(named(Token::Fill, 1), Token::Copy, vec![source.clone()]),
+    ///     })
+    ///     .expect("the sides close");
+    /// assert_eq!(sheets.len(), 1);
+    /// let area = world.body(sheets[0]).area(1e-9).expect("converges");
+    /// assert!((area - 12.0).abs() < 1e-9);
+    /// ```
+    fn planar_faces(
+        &mut self,
+        side: PlanarSide,
+        loops: &[ProfileLoop],
+        curves: &[BoundaryCurve],
+        name: impl FnMut(PlanarCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, PlanarError>;
 
     /// A sheet body of one face on `surface`, `facing` as given, bounded by the polygons `loops` in its parameter
     /// plane, with the names `face` and `body`; returns its ID. The first loop is the outer boundary, counterclockwise
@@ -1521,6 +1627,16 @@ impl OperationsWorld for World {
         profile::planar_sheet(self, plane, loops, face, body)
     }
 
+    fn planar_faces(
+        &mut self,
+        side: PlanarSide,
+        loops: &[ProfileLoop],
+        curves: &[BoundaryCurve],
+        name: impl FnMut(PlanarCell<'_>) -> Name,
+    ) -> Result<Vec<BodyId>, PlanarError> {
+        planar::planar_faces(self, side, loops, curves, name)
+    }
+
     fn surface_sheet(
         &mut self,
         surface: Surface,
@@ -1735,6 +1851,8 @@ mod curve_sweep_tests;
 mod delete_tests;
 #[cfg(test)]
 mod extend_tests;
+#[cfg(test)]
+mod planar_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

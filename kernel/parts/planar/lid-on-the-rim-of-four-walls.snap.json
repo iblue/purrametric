@@ -1,0 +1,92 @@
+{
+  "test": "planar/lid-on-the-rim-of-four-walls",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "1ec3cd0df1c67799",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 600.0000000000005,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)"
+      ]
+    },
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 200.00000000000017,
+      "centroid": [
+        10.000000000000004,
+        5.000000000000001,
+        10.0
+      ],
+      "min": [
+        -4.000000000000003,
+        -8.000000000000005,
+        10.0
+      ],
+      "max": [
+        24.00000000000001,
+        18.000000000000007,
+        10.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Extrude 1 · EndEdge(Sketch 1 / Line 1), Extrude 1 · EndEdge(Sketch 1 / Line 2), Extrude 1 · EndEdge(Sketch 1 / Line 3), Extrude 1 · EndEdge(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 232,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    }
+  ]
+}

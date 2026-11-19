@@ -30,8 +30,8 @@ use pm_features::{
     AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
     ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtendSurfaceFeature,
     ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
+    HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlanarSurfaceFeature,
+    PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
     RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
     ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
@@ -446,6 +446,11 @@ enum FeatureFile {
         suppressed: bool,
         edges: Vec<ReferenceFile>,
         distance: f64,
+    },
+    PlanarSurface {
+        name: NameIndex,
+        suppressed: bool,
+        boundary: Vec<ReferenceFile>,
     },
     Hole {
         name: NameIndex,
@@ -1543,6 +1548,11 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             edges: f.edges().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
         },
+        Feature::PlanarSurface(f) => FeatureFile::PlanarSurface {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            boundary: f.boundary().iter().map(|r| reference(r, table)).collect(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2563,6 +2573,18 @@ impl NameReader<'_> {
                 let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
                 Feature::ExtendSurface(ExtendSurfaceFeature::new(self.at(*name)?, edges, *distance))
             }
+            FeatureFile::PlanarSurface { name, boundary, .. } => {
+                if boundary.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a planar surface feature without a boundary".to_string(),
+                    ));
+                }
+                let boundary = boundary
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Feature::PlanarSurface(PlanarSurfaceFeature::new(self.at(*name)?, boundary))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2622,6 +2644,7 @@ impl NameReader<'_> {
         | FeatureFile::DeleteBody { suppressed, .. }
         | FeatureFile::TrimSurface { suppressed, .. }
         | FeatureFile::ExtendSurface { suppressed, .. }
+        | FeatureFile::PlanarSurface { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

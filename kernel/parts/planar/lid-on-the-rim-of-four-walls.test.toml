@@ -1,0 +1,23 @@
+description = "Four walls over a rectangle of 20 by 10, 10 high, and a planar surface bounded by the four edges of their upper rim: a lid as a body of its own, facing up as the walls face outward."
+
+# Checked by hand: the walls stay as they are, four faces of 20 · 10 and 10 · 10 twice each (600), with four edges at
+# the ground, four at the rim and four between them. The lid is a body of its own, 20 · 10 = 200, with a copy of
+# each of the four edges of the rim; nothing is joined.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 600.0000000000005
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 200.00000000000017

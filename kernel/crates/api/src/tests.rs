@@ -3253,6 +3253,77 @@ fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
+    // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high: an open box.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let rim: Vec<NameId> = edges_of(&views[0])
+        .iter()
+        .filter(|(edge, faces)| *faces == 1 && ui.text(*edge).contains("EndEdge("))
+        .map(|(edge, _)| *edge)
+        .collect();
+    assert_eq!(rim.len(), 4);
+    let planar = |boundary: Vec<NameId>| FeatureSpec::PlanarSurface { boundary };
+
+    // The four edges of the upper rim bound a lid: a body of its own with one face.
+    let spec = planar(rim.clone());
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "PlanarSurface 1");
+    assert_eq!(views[0].bodies.len(), 2, "the walls stay as they are");
+    let lid = &views[0].bodies[1];
+    assert!(!lid.solid);
+    assert_eq!(lid.faces.len(), 1);
+
+    // The region of the sketch bounds a face as well; three edges of the rim do not, and the failure names one.
+    let (previewed_part, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: planar(vec![region]),
+        },
+        quality: None,
+    }));
+    assert_eq!(previewed_part.features[3].status, FeatureStatus::Ok);
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: planar(rim[..3].to_vec()),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[3].status else {
+        panic!("{:?}", failed.features[3].status);
+    };
+    assert_eq!(error.code, "Operation.Planar.NotClosed");
+    assert_eq!(error.objects.len(), 1);
+    assert!(rim[..3].contains(&error.objects[0]));
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: planar(Vec::new()),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"planarSurface""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

@@ -176,6 +176,8 @@ export const en = {
   'tip.deleteFace': 'Remove faces from their bodies. What remains of a body is a surface.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
+  'tip.planarSurface':
+    'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
@@ -559,6 +561,10 @@ export const en = {
   'extendSurface.edges': 'Edges to extend',
   'extendSurface.edgesHint': 'Pick boundary edges of surface bodies. Each moves outward along its surface.',
   'extendSurface.distance': 'Distance',
+  'planarSurface.section': 'Planar surface',
+  'planarSurface.boundary': 'Boundary',
+  'planarSurface.boundaryHint':
+    'Pick regions or curves of sketches and edges of bodies that close in one plane. Curves of a sketch and edges may close a loop together.',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -845,6 +851,7 @@ export const en = {
   'token.Tip': 'Tip',
   'token.DeleteBody': 'Delete body',
   'token.ExtendSurface': 'Extend surface',
+  'token.PlanarSurface': 'Planar surface',
   'token.TrimSurface': 'Trim surface',
   'role.Side': 'Side face',
   'role.Start': 'Start face',
@@ -1101,6 +1108,13 @@ export const en = {
     '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
+  'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',
+  'error.Operation.Planar.Crosses':
+    '{objects} cross, touch or lie on each other. The curves of a boundary meet only at their ends.',
+  'error.Operation.Planar.NoArea': 'The loop through {o0} encloses no area.',
+  'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
+  'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',

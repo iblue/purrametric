@@ -210,4 +210,8 @@ edges: Array<NameId>,
 /**
  * How far they move, in mm, measured along the surface; above 0.
  */
-distance: number, };
+distance: number, } | { "type": "planarSurface", 
+/**
+ * What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
+ */
+boundary: Array<NameId>, };

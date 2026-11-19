@@ -1,0 +1,53 @@
+{
+  "test": "planar/region-of-a-rectangle",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "f42b9f4cd1fab795",
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 200.00000000000017,
+      "centroid": [
+        10.0,
+        5.0,
+        0.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        0.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 124,
+        "SurfaceEvaluations": 44
+      }
+    }
+  ]
+}

@@ -45,12 +45,13 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
-use pm_geometric_algorithms::{DistanceCheck, Polygon, Triangulation};
-use pm_geometry::{Curve, CurveEval, Line};
+use pm_geometric_algorithms::{
+    CONTAINMENT_PROBE_DEPTH, DistanceCheck, PlanarLoop, PlanarPiece, Polygon, RAY_OVERSHOOT_FACTOR, Triangulation,
+};
+use pm_geometry::CurveEval;
 use pm_naming::{Bound, Evidence, Link, LinkKind, Name, RegionSide, SplitGroup, Token};
 use pm_numerics::{
-    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_exact, compare_with_tolerance,
-    larger_exact, part_bound,
+    Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Vec3, compare_exact, larger_exact, part_bound,
 };
 
 use crate::area_sense;
@@ -62,29 +63,10 @@ use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
 use crate::sketch::Sketch;
 
-/// Factor of the overshoot of the ray of the containment test beyond the box of the candidate, in linear
-/// resolutions: twice the tolerance of the intersection, so that no crossing within the tolerance lies at the end of
-/// the ray.
-const RAY_OVERSHOOT_FACTOR: f64 = 2.0;
-
 /// The number of steps by which [`Region::interior_points`] shrinks its move into the region, each by a factor of 4:
 /// from a quarter of the diagonal of the box of the region down to 4⁻¹² ≈ 6·10⁻⁸ of it, which reaches into a region of
 /// a metre that is 6·10⁻⁵ mm wide, below the minimum size of a feature at the linear resolution.
 const INTERIOR_OFFSET_STEPS: u32 = 12;
-
-/// Depth of the dyadic refinement of the points at which step 9 tests containment: at depth k every edge of the
-/// negative cycle offers the points at the odd multiples of 2^−k of its parameter range, depth 1 being its middle.
-/// Depth 6 tries 63 points per edge.
-///
-/// The middles alone do not suffice: a cycle of one edge (a circle) has a single middle, and it lies on the height of
-/// the circle's center, where a node of a concentric arc ending on a tangent line lies, too. A ray decides wherever
-/// its height avoids the nodes and turning points of the candidate by the linear resolution; these are finitely many
-/// heights, and every negative cycle bounds an area, so it has a non-horizontal edge whose points at distinct dyadic
-/// parameters lie at distinct heights. Each degenerate height excludes at most one point per monotone piece of the
-/// edge, so the search fails only if the candidate has a node or turning point at the height of every one of the 63
-/// points. The coincidences of a symmetric construction hit the middle (depth 1) or the quarters (depth 2); six
-/// depths leave a wide margin, and their cost arises only in the degenerate case.
-const CONTAINMENT_PROBE_DEPTH: u32 = 6;
 
 /// A region of a planar sketch: a connected area bounded by its entities.
 ///
@@ -232,7 +214,12 @@ impl Region {
         if self.loops[0].segments.iter().any(shared) {
             return false;
         }
-        for p in probes(&self.loops[0]) {
+        let own = pieces(&self.loops[0]);
+        let ring = PlanarLoop {
+            pieces: &own,
+            corners: &self.loops[0].corners,
+        };
+        for p in ring.probes() {
             if !other.bounding_box.contains(p) {
                 return false;
             }
@@ -583,7 +570,12 @@ fn cycles(arrangement: &Arrangement) -> Result<Vec<Cycle>, SketchError> {
 /// The cycles belong to different components, which do not intersect; a ray from one of the tried points decides
 /// (see [`CONTAINMENT_PROBE_DEPTH`]).
 fn contains(outer: &Cycle, inner: &Cycle) -> bool {
-    for p in probes(&inner.lane) {
+    let own = pieces(&inner.lane);
+    let cycle = PlanarLoop {
+        pieces: &own,
+        corners: &inner.lane.corners,
+    };
+    for p in cycle.probes() {
         if !outer.bounding_box.contains(p) {
             // The box surely contains the outer cycle; a point of the other component outside it lies outside.
             return false;
@@ -601,27 +593,27 @@ fn contains(outer: &Cycle, inner: &Cycle) -> bool {
     )
 }
 
-/// The points at which step 9 tests the containment of the loop `lane`, in the order they are tried: depth by depth
-/// up to [`CONTAINMENT_PROBE_DEPTH`], at depth k for every segment in order the points at the parameters t0 + i/2^k ·
-/// (t1 − t0) for odd i. Depth 1 gives the middles of the edges; no point repeats.
+/// The pieces of the loop `lane` as a loop of curves in a plane ([`PlanarLoop`]), in its direction of travel: what the
+/// containment tests ask for the points they try ([`PlanarLoop::probes`]) and for the winding of the loop
+/// ([`PlanarLoop::winding`]).
 ///
 /// # Cost
-/// One evaluation per point, lazily: a decision at the first middle evaluates one point.
-fn probes(lane: &SketchLoop) -> impl Iterator<Item = Vec3> + '_ {
-    (1..=CONTAINMENT_PROBE_DEPTH).flat_map(move |depth| {
-        let parts = 1_usize << depth;
-        lane.segments.iter().flat_map(move |segment| {
-            (1..parts).step_by(2).map(move |i| {
-                let t = part_bound(segment.t0, segment.t1, parts, i);
-                segment.curve.eval(t)
-            })
+/// O(segments), one allocation.
+fn pieces(lane: &SketchLoop) -> Vec<PlanarPiece<'_>> {
+    lane.segments
+        .iter()
+        .map(|segment| PlanarPiece {
+            curve: &segment.curve,
+            t0: segment.t0,
+            t1: segment.t1,
+            reversed: segment.reversed,
         })
-    })
+        .collect()
 }
 
 /// The winding number of the loop `lane` within `bounding_box` around `p` from a ray towards +x; empty if the ray
 /// does not decide (it meets a node, touches or runs along an edge, or crosses one within the linear resolution of
-/// `p`).
+/// `p`); see [`PlanarLoop::winding`], which counts the crossings.
 fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
     let beyond = larger_exact(
         bounding_box.max.x - p.x,
@@ -629,38 +621,10 @@ fn winding(p: Vec3, lane: &SketchLoop, bounding_box: &Box3) -> Option<i32> {
         "a reach of a ray is not negative: a box that ends before the point leaves only the overshoot, a tie as well",
     );
     let reach = beyond + RAY_OVERSHOOT_FACTOR * LINEAR_RESOLUTION;
-    let ray = Curve::Line(Line::new(p, Vec3::X));
-    let mut sum = 0;
-    for segment in &lane.segments {
-        let x = ray
-            .intersect_curve(&segment.curve, 0.0, reach, segment.t0, segment.t1, LINEAR_RESOLUTION)
-            .ok()?;
-        if !x.overlaps.is_empty() {
-            return None;
-        }
-        for hit in &x.points {
-            let at_corner = lane
-                .corners
-                .iter()
-                .any(|c| c.coincides(hit.position, LINEAR_RESOLUTION));
-            // A crossing within the linear resolution of the point (the ray starts there, so never before it).
-            let at_point = match compare_with_tolerance(hit.t, 0.0, LINEAR_RESOLUTION) {
-                Comparison::Less | Comparison::Within => true,
-                Comparison::Greater => false,
-            };
-            if hit.contact == pm_geometric_algorithms::Contact::Tangential || at_point || at_corner {
-                return None;
-            }
-            // Upwards or downwards: the direction of the segment against the ray, the length of the ray as the lever.
-            // A segment along the ray within the resolution does not decide.
-            let direction = segment.curve.derivative(hit.s).normalized()?;
-            let direction = if segment.reversed { -direction } else { direction };
-            match direction.side_within(Vec3::Y, reach, LINEAR_RESOLUTION) {
-                Comparison::Greater => sum += 1,
-                Comparison::Less => sum -= 1,
-                Comparison::Within => return None,
-            }
-        }
-    }
-    Some(sum)
+    let own = pieces(lane);
+    let ring = PlanarLoop {
+        pieces: &own,
+        corners: &lane.corners,
+    };
+    ring.winding(p, Vec3::X, Vec3::Z, reach)
 }

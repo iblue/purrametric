@@ -604,7 +604,7 @@ fn profile_segment(s: &SketchSegment, place: &Transform) -> ProfileSegment {
 
 /// The loops of a profile carried from the sketch into space by `place`, segment by segment with the name of the
 /// entity at each.
-fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
+pub(crate) fn profile_loops(loops: &[SketchLoop], place: &Transform) -> Vec<ProfileLoop> {
     loops
         .iter()
         .map(|l| ProfileLoop {

@@ -1,0 +1,12 @@
+description = "The region of a rectangle of 20 by 10 on Top as a planar surface: one sheet of one face, facing up."
+
+# Checked by hand: the rectangle has four sides and four corners and the area 20 · 10 = 200.
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 200.00000000000017

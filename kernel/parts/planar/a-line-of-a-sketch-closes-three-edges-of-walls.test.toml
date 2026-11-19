@@ -1,0 +1,23 @@
+description = "Three walls over a U on Top, 10 high, and the line of a second sketch that closes their three edges at the ground: curves of a sketch and edges of a body bound one face together."
+
+# Checked by hand: three walls of 10 · 10, 20 · 10 and 10 · 10 (400) with three edges at the ground, three at the rim
+# and four upright. The face is bounded by the three edges at the ground and the line from (20, 10) to (0, 10): the
+# rectangle of 20 · 10 = 200, a body of its own with four edges.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 3
+edges = 10
+vertices = 8
+genus = 0
+area = 400.00000000000034
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 200.00000000000017

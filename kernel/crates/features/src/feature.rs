@@ -16,6 +16,7 @@ use crate::hole::HoleFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
 use crate::parameter::ParameterLocation;
+use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
@@ -98,6 +99,8 @@ pub enum Feature {
     TrimSurface(TrimSurfaceFeature),
     /// Boundary edges of sheets moved outward by a distance.
     ExtendSurface(ExtendSurfaceFeature),
+    /// Planar faces bounded by curves that close in one plane.
+    PlanarSurface(PlanarSurfaceFeature),
 }
 
 impl Feature {
@@ -119,6 +122,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.header(),
             Feature::TrimSurface(f) => f.header(),
             Feature::ExtendSurface(f) => f.header(),
+            Feature::PlanarSurface(f) => f.header(),
         }
     }
 
@@ -145,6 +149,7 @@ impl Feature {
             Feature::DeleteBody(_) => Token::DeleteBody,
             Feature::TrimSurface(_) => Token::TrimSurface,
             Feature::ExtendSurface(_) => Token::ExtendSurface,
+            Feature::PlanarSurface(_) => Token::PlanarSurface,
         }
     }
 
@@ -171,6 +176,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.header_mut(),
             Feature::TrimSurface(f) => f.header_mut(),
             Feature::ExtendSurface(f) => f.header_mut(),
+            Feature::PlanarSurface(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -199,7 +205,8 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
-            | Feature::ExtendSurface(_) => false,
+            | Feature::ExtendSurface(_)
+            | Feature::PlanarSurface(_) => false,
         }
     }
 
@@ -249,6 +256,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.references(),
             Feature::TrimSurface(f) => f.references(),
             Feature::ExtendSurface(f) => f.references(),
+            Feature::PlanarSurface(f) => f.references(),
         }
     }
 
@@ -274,6 +282,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.set_reference(index, reference),
             Feature::TrimSurface(f) => f.set_reference(index, reference),
             Feature::ExtendSurface(f) => f.set_reference(index, reference),
+            Feature::PlanarSurface(f) => f.set_reference(index, reference),
         }
     }
 
@@ -298,6 +307,7 @@ impl Feature {
     /// - A sweep consumes the sketches of its profile and of its path.
     /// - A loft consumes the sketches of its sections and of the guides drawn in sketches.
     /// - A hole consumes the sketches of its points.
+    /// - A planar surface consumes the sketches of the regions and curves of its boundary.
     ///
     /// Nothing else consumes: a reference that says where or how far (the axis of a revolution, the end of an
     /// extrusion, the plane of a mirror, the base of a construction plane, the source of a derivation) leaves its
@@ -346,6 +356,7 @@ impl Feature {
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
+            Feature::PlanarSurface(f) => f.boundary().iter().collect(),
             Feature::Boolean(_)
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
@@ -393,6 +404,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.regenerate(ctx),
             Feature::TrimSurface(f) => f.regenerate(ctx),
             Feature::ExtendSurface(f) => f.regenerate(ctx),
+            Feature::PlanarSurface(f) => f.regenerate(ctx),
         }
     }
 
@@ -429,7 +441,8 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
-            | Feature::ExtendSurface(_) => Ok(Vec::new()),
+            | Feature::ExtendSurface(_)
+            | Feature::PlanarSurface(_) => Ok(Vec::new()),
         }
     }
 

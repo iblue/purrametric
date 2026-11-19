@@ -183,6 +183,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace': 'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
   'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
+  'tip.planarSurface':
+    'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
@@ -572,6 +574,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
+  'planarSurface.section': 'Ebene Fläche',
+  'planarSurface.boundary': 'Grenze',
+  'planarSurface.boundaryHint':
+    'Regionen oder Kurven von Skizzen und Kanten von Körpern wählen, die sich in einer Ebene schließen. Kurven einer Skizze und Kanten dürfen eine Kette gemeinsam schließen.',
   'extendSurface.section': 'Fläche verlängern',
   'extendSurface.edges': 'Zu verlängernde Kanten',
   'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen. Jede wandert entlang ihrer Fläche nach außen.',
@@ -877,6 +883,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Tip': 'Spitze',
   'token.DeleteBody': 'Körper löschen',
   'token.ExtendSurface': 'Fläche verlängern',
+  'token.PlanarSurface': 'Ebene Fläche',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',
@@ -1152,6 +1159,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht ' +
     'hat.',
+  'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
+  'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
+  'error.Operation.Planar.Crosses':
+    '{objects} kreuzen oder berühren sich oder liegen aufeinander. Die Kurven einer Grenze treffen sich nur an ihren Enden.',
+  'error.Operation.Planar.NoArea': 'Die Kette durch {o0} umschließt keine Fläche.',
+  'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
+  'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',

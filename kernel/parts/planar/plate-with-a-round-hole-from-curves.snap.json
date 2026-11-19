@@ -1,0 +1,55 @@
+{
+  "test": "planar/plate-with-a-round-hole-from-curves",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "bb817cea69370093",
+  "bodies": [
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 5,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 721.4601836602553,
+      "centroid": [
+        20.0,
+        10.0,
+        0.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        40.0,
+        20.0,
+        0.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Sketch 1 / Line 1, Sketch 1 / Line 2, Sketch 1 / Line 3, Sketch 1 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 50,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 200,
+        "Projections": 2,
+        "SurfaceEvaluations": 77
+      }
+    }
+  ]
+}

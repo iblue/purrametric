@@ -162,6 +162,12 @@ pub enum FeatureSpec {
         /// How far they move, in mm, measured along the surface; above 0.
         distance: f64,
     },
+    /// Planar faces bounded by curves that close in one plane: regions and curves of sketches and edges of bodies,
+    /// also mixed. Every face is a new surface body; nothing is joined to the bodies whose edges are named.
+    PlanarSurface {
+        /// What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
+        boundary: Vec<NameId>,
+    },
 }
 
 /// What a trim surface feature trims at.

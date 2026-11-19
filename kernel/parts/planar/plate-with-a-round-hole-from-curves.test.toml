@@ -1,0 +1,13 @@
+description = "The four lines of a rectangle of 40 by 20 and a circle of radius 5 inside it, chosen as curves: the chains are nested, and the circle is a hole of the plate."
+
+# Checked by hand: one face with two loops, the four lines and the circle as a ring edge without a vertex: five edges,
+# four vertices, and the area 40 · 20 − π · 5² = 721.4601836602552.
+
+[[bodies]]
+name = "PlanarSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 5
+vertices = 4
+genus = 0
+area = 721.4601836602553

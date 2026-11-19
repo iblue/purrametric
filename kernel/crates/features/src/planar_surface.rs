@@ -1,0 +1,228 @@
+//! The planar surface feature: planar faces bounded by curves that close in one plane
+//! ([`OperationsWorld::planar_faces`]). What is chosen is the boundary: regions and curves of sketches and edges of
+//! bodies, also mixed. Every face is a new sheet; nothing is joined to the bodies whose edges were chosen.
+//!
+//! | Chosen | Adds to the boundary |
+//! |---|---|
+//! | a region of a sketch | the loops of the profile of the chosen regions of its sketch, adjacent ones united |
+//! | a curve of a sketch | the whole entity |
+//! | an edge of a body | the curve of the edge between its vertices, with its tolerance |
+
+use pm_geometry::Plane;
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::LINEAR_RESOLUTION;
+use pm_operations::prelude::*;
+use pm_operations::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide, ProfileLoop};
+use pm_sketch::SketchError;
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind};
+use crate::feature::FeatureHeader;
+use crate::reference::{Located, Need};
+use crate::regeneration::Regeneration;
+use crate::tool::profile_loops;
+
+/// Planar faces bounded by chosen curves.
+///
+/// Invariant: at least one reference. Established by [`PlanarSurfaceFeature::new`].
+///
+/// # Cost
+/// The header and a pointer per reference: about 50 bytes plus 8 per reference.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlanarSurfaceFeature {
+    header: FeatureHeader,
+    boundary: Vec<Reference>,
+}
+
+impl PlanarSurfaceFeature {
+    /// The kinds a reference of the boundary resolves to: regions and curves of sketches and edges of bodies.
+    pub const KINDS: [EntityKind; 3] = [EntityKind::Region, EntityKind::SketchEntity, EntityKind::Edge];
+
+    /// The feature named `name` (e.g. PlanarSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `boundary`: references to the regions and curves of sketches and to the edges of bodies that bound the
+    ///   faces, in the order they were chosen: the first of them tells which way the faces face.
+    ///
+    /// # Returns
+    /// The feature; nothing is resolved or checked before it regenerates.
+    ///
+    /// # Preconditions
+    /// At least one reference.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::PlanarSurfaceFeature;
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::PlanarSurface, 1);
+    /// let region = Reference::restore(EntityKind::Region, Name::numbered(None, Token::Region, 1));
+    /// let planar = PlanarSurfaceFeature::new(name.clone(), vec![region.clone()]);
+    /// assert_eq!(planar.header().name(), &name);
+    /// assert_eq!(planar.boundary(), &[region][..]);
+    /// ```
+    pub fn new(name: Name, boundary: Vec<Reference>) -> PlanarSurfaceFeature {
+        assert!(
+            !boundary.is_empty(),
+            "a planar surface is bounded by at least one curve"
+        );
+        PlanarSurfaceFeature {
+            header: FeatureHeader::new(name),
+            boundary,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The writing access to the header.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The references to what bounds the faces, each resolved with [`Need::Many`] to one of
+    /// [`PlanarSurfaceFeature::KINDS`].
+    pub fn boundary(&self) -> &[Reference] {
+        &self.boundary
+    }
+
+    /// The references: the boundary.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.boundary.iter().collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`PlanarSurfaceFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        *self
+            .boundary
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("the planar surface feature has no reference at {index}")) = reference;
+    }
+
+    /// Regenerates the feature:
+    ///
+    /// 1. **Resolving:** every reference with [`Need::Many`] to regions and curves of sketches and to edges, double
+    ///    hits removed.
+    /// 2. **The boundary:** per sketch the loops of the profiles of its chosen regions
+    ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole, and every
+    ///    chosen edge with its curve, its range and its tolerance, as curves still to be joined.
+    /// 3. **The side:** the faces lie in the plane of the first chosen sketch and face along its normal. With edges
+    ///    alone they lie in the plane through them, and the loop of the new face runs against the first lane of the
+    ///    first chosen edge: the face continues the face of that lane, like a lid.
+    /// 4. **The faces** ([`OperationsWorld::planar_faces`]): the curves are joined into loops, the loops nested, and
+    ///    every outer contour becomes a sheet `Body()` of one face `Face(sources of its outer contour)`; every edge is
+    ///    `Copy(source)`.
+    /// 5. **Naming** at the end of the feature, as for every feature: the vertices, and what tells same-named sheets,
+    ///    faces and edges apart.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a reference that does not resolve; [`FeatureError::Sketch`] for a chosen point
+    /// entity ([`SketchError::WrongEntityKind`]), an entity without a valid curve and the errors of the profiles of
+    /// the regions; [`FeatureError::Operation`] with the error of the operation and the curves it names: a chain
+    /// that stays open, more than two curves at a point, curves that cross, a loop without an area, a curve off the
+    /// plane or curves on one line.
+    ///
+    /// # Cost
+    /// The resolutions, the profiles of the regions, and the operation: O(n²) for n curves.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let mut hits: Vec<Located> = Vec::new();
+        for index in 0..self.boundary.len() {
+            for hit in ctx.resolve_among(index, &Self::KINDS, Need::Many)?.hits {
+                if !hits.contains(&hit) {
+                    hits.push(hit);
+                }
+            }
+        }
+        // The plane of the first chosen sketch, where one is chosen; otherwise the first lane of the first chosen edge
+        // tells the side.
+        let first_sketch = hits.iter().find_map(|hit| match hit {
+            Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => Some(*sketch),
+            _ => None,
+        });
+        // The regions per sketch, in the order the sketches are first hit; the loose curves in the order chosen.
+        let mut regions: Vec<(u32, Vec<Name>)> = Vec::new();
+        let mut curves: Vec<BoundaryCurve> = Vec::new();
+        let mut against: Option<PlanarSide> = None;
+        let state = ctx.input();
+        for &hit in &hits {
+            let source = state.name_of(hit);
+            match hit {
+                Located::Region(sketch, _) => match regions.iter_mut().find(|(s, _)| *s == sketch) {
+                    Some((_, names)) => names.push(source),
+                    None => regions.push((sketch, vec![source])),
+                },
+                Located::SketchEntity(..) => {
+                    let (curve, t0, t1) = state
+                        .curve_of(hit)?
+                        .ok_or_else(|| FeatureError::Sketch(SketchError::WrongEntityKind(source.clone())))?;
+                    curves.push(BoundaryCurve {
+                        curve,
+                        t0,
+                        t1,
+                        tol: LINEAR_RESOLUTION,
+                        source,
+                    });
+                }
+                Located::Edge(edge) => {
+                    let edge = state.world().edge(edge);
+                    if against.is_none() {
+                        let lane = edge.lanes().next().expect("an edge of a body has a lane");
+                        against = Some(PlanarSide::Against {
+                            curve: curves.len(),
+                            direction: lane.direction(),
+                        });
+                    }
+                    curves.push(BoundaryCurve {
+                        curve: edge.curve().clone(),
+                        t0: edge.t0(),
+                        t1: edge.t1(),
+                        tol: edge.tolerance(),
+                        source,
+                    });
+                }
+                _ => panic!("a reference of the boundary resolves to a region, a curve of a sketch or an edge"),
+            }
+        }
+        let side = match first_sketch {
+            Some(sketch) => PlanarSide::Plane(Plane::new(*state.sketch_at(sketch).sketch.frame())),
+            None => against.expect("without a sketch the boundary has an edge, whose lane tells the side"),
+        };
+        let mut loops: Vec<ProfileLoop> = Vec::new();
+        for (sketch, names) in &regions {
+            let entry = state.sketch_at(*sketch);
+            let place = entry.sketch.frame().to_world();
+            for profile in entry.sketch.profiles(names).map_err(FeatureError::Sketch)? {
+                loops.extend(profile_loops(&profile.loops, &place));
+            }
+        }
+        let feature = ctx.feature().clone();
+        let name = |cell: PlanarCell<'_>| match cell {
+            PlanarCell::Body => Name::created(feature.clone(), Token::Body, Vec::new()),
+            PlanarCell::Face(sources) => Name::created(feature.clone(), Token::Face, sources.to_vec()),
+            PlanarCell::Edge(source) => Name::created(feature.clone(), Token::Copy, vec![source.clone()]),
+        };
+        ctx.operation(OperationKind::PlanarFaces, |world| {
+            world.planar_faces(side, &loops, &curves, name)
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            let objects = match &error {
+                PlanarError::NotClosed(source) | PlanarError::NoArea(source) => vec![source.clone()],
+                PlanarError::NotAChain(sources) => sources.clone(),
+                PlanarError::Crosses(first, second) => vec![first.clone(), second.clone()],
+                PlanarError::NotPlanar(source) => source.iter().cloned().collect(),
+            };
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::PlanarFaces,
+                error: OperationError::Planar(error),
+                objects,
+                position: None,
+            })
+        })
+    }
+}

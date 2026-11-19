@@ -45,6 +45,7 @@ mod lying_tests;
 mod march;
 mod offset;
 mod patch_tree;
+mod planar_loop;
 mod plane_crossing;
 mod result;
 mod sample;
@@ -71,6 +72,7 @@ pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft,
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
 pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
+pub use planar_loop::{CONTAINMENT_PROBE_DEPTH, PlanarLoop, PlanarPiece, RAY_OVERSHOOT_FACTOR};
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
     CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
@@ -89,7 +91,7 @@ use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box2, Box3, Comparison, LINEAR_RESOLUTION, TARGET_DIVISOR, TENTH, Vec2, Vec3, classify, compare_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, SolveError, TARGET_DIVISOR, TENTH, Vec2, Vec3, classify, compare_exact,
 };
 
 /// Start values per span (per direction of a span area) for the search of the smallest or largest distance.
@@ -237,6 +239,40 @@ pub trait GeometricAlgorithmsCurve {
     /// assert!(shift > 6.3e-10 && shift < 6.5e-10);
     /// ```
     fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)>;
+
+    /// ½ ∫ C × C′ dt over [t0, t1] for any curve: the closed form where the curve has one
+    /// ([`Curve::area_vector`]: a line, a circle, an ellipse), otherwise the integral by adaptive quadrature over the
+    /// spans of the curve. Projected onto a direction it is the area the ray from the origin sweeps along the curve
+    /// seen along that direction; summed over a closed loop, the area the loop encloses ([`PlanarLoop::signed_area`]).
+    ///
+    /// # Parameters
+    /// - `t0`, `t1`: the range of the curve.
+    /// - `target`: the accuracy of each component in mm², for a curve without a closed form.
+    ///
+    /// # Returns
+    /// The vector, in mm².
+    ///
+    /// # Preconditions
+    /// t0 ≤ t1, both finite, within the domain of the curve; `target` > 0.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] where the quadrature of a span does not converge.
+    ///
+    /// # Cost
+    /// O(1) with a closed form; otherwise 15 evaluations of the first derivative per subinterval of the quadrature.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Curve, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // From (2, 0, 0) to (2, 3, 0): the triangle with the origin has the area 3, seen from +z.
+    /// let line = Curve::Line(Line::new(Vec3::new(2.0, 0.0, 0.0), Vec3::Y));
+    /// let swept = line.area_vector_over(0.0, 3.0, 1e-9).expect("a closed form");
+    /// assert!((swept.dot(Vec3::Z) - 3.0).abs() < 1e-12);
+    /// ```
+    fn area_vector_over(&self, t0: f64, t1: f64, target: f64) -> Result<Vec3, SolveError>;
 
     /// The curve in the parameter plane of `surface` on which the curve lies, over [t0, t1], with the same parameter,
     /// where it has no closed form (e.g. an ellipse on a cylinder): the inverse of the surface at the points of the
@@ -1438,6 +1474,10 @@ impl GeometricAlgorithmsCurve for Curve {
 
     fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)> {
         create::in_plane(self, plane, t0, t1)
+    }
+
+    fn area_vector_over(&self, t0: f64, t1: f64, target: f64) -> Result<Vec3, SolveError> {
+        planar_loop::area_vector_over(self, t0, t1, target)
     }
 
     fn project(&self, point: Vec3, t0: f64, t1: f64) -> (f64, f64) {
