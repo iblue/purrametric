@@ -1,7 +1,7 @@
-// Surfaces as a user meets them, against the real kernel: the loft of a part switched on its page from a solid to a
-// surface and back, which keeps its side faces and loses or gains its caps; and a loft through open chains of curves
-// picked in the 3D view, whose preview shows the side edges at the ends of the chains as fixed connectors. Every step
-// is checked against what the kernel reported.
+// Surfaces as a user meets them, against the real kernel: the loft and the extrusion of a part switched on their pages
+// between a solid and a surface, which keeps the side faces and loses or gains the caps; and a loft through open
+// chains of curves picked in the 3D view, whose preview shows the side edges at the ends of the chains as fixed
+// connectors. Every step is checked against what the kernel reported.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -18,6 +18,10 @@ const FRUSTUM_SIDES = 4;
 const CHAIN_FACES = 2;
 /** The lines of a chain picked in each sketch: two sides of its rectangle that share a corner. */
 const CHAIN_LINES = 2;
+/** The faces of the box an extruded rectangle makes: two caps and four sides. */
+const BOX_FACES = 6;
+/** The faces of the extruded contour of a rectangle: its four sides. */
+const BOX_SIDES = 4;
 
 /** Whether each body of the main view is a solid. */
 async function solids(page: Page): Promise<readonly boolean[]> {
@@ -119,4 +123,41 @@ test('a loft is switched to a surface and back, and lofted through open chains o
   await expect.poll(async () => (await snapshot(page)).faces).toBe(CHAIN_FACES);
   expect(await solids(page)).toEqual([false]);
   expect((await snapshot(page)).features.at(-1)).toMatchObject({ type: 'loft', status: 'ok' });
+});
+
+test('an extrusion is switched between a surface and a solid, which offers the ends that cut', async ({
+  page,
+  kernel,
+}) => {
+  await page.goto(appUrl(kernel));
+  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  const content = await readFile(
+    new URL('../../kernel/parts/surface/extruded-contour-of-a-region.part.json', import.meta.url),
+  );
+  await openFile(page, { name: 'surface.purr', mimeType: 'application/json', buffer: content });
+  await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_SIDES);
+  expect(await solids(page)).toEqual([false]);
+
+  // A surface ends at a length: its page offers no end that would have to cut the sheet at bodies.
+  const extrusion = page.getByRole('treeitem', { name: 'Extrude 1', exact: true });
+  await extrusion.dblclick();
+  const ends = page.getByLabel('End condition', { exact: true }).locator('option');
+  expect(await ends.allTextContents()).toContain('Up to face');
+  expect(await ends.allTextContents()).not.toContain('Up to next');
+
+  // Switched to a solid: the caps close the box, and the cutting ends are offered.
+  await page.getByRole('radio', { name: 'Solid', exact: true }).click();
+  expect(await ends.allTextContents()).toContain('Up to next');
+  await previewShown(page);
+  await accept(page);
+  await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_FACES);
+  expect(await solids(page)).toEqual([true]);
+
+  // And back to a surface.
+  await extrusion.dblclick();
+  await page.getByRole('radio', { name: 'Surface', exact: true }).click();
+  await previewShown(page);
+  await accept(page);
+  await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_SIDES);
+  expect(await solids(page)).toEqual([false]);
 });
