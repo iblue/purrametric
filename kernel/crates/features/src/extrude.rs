@@ -16,13 +16,13 @@ use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Transform, Vec2, Vec3, classify, compare_exact,
     compare_parameters, smaller_exact,
 };
-use pm_operations::BoolOp;
 use pm_operations::prelude::*;
+use pm_operations::{BoolOp, BooleanError};
 use pm_oriented_geometry::prelude::*;
 use pm_sketch::SketchProfile;
 use pm_topology::{BodyId, BodyKind, FaceId, Facing};
 
-use crate::error::{FeatureError, OperationKind, ParameterError};
+use crate::error::{FeatureError, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::plane_choice::{ChosenPlane, PlaneChoice, PointChoice};
@@ -49,16 +49,17 @@ pub enum EndCondition {
     /// lie ahead of the whole profile on the side. The face need not be planar here; [`PlaneChoice`] asks for a planar
     /// face only where a plane is needed ([`PlaneChoice::chosen`]).
     UpToFace(PlaneChoice),
-    /// At the faces of the solids of the part the profile meets next: along each line from the profile in the
-    /// direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a solid starts inside
-    /// the material on the side into it, and the side ends where it leaves the material; a sketch outside ends where
-    /// it enters a solid. Every solid of the state before the feature counts, whichever the operation changes, as
-    /// CADFS counts the next body of the whole part. Where part of the profile meets no face, a new
-    /// body or a union has no end there and fails; a cut or an intersection goes on where the profile meets one,
-    /// since beside the part there is no material to change.
+    /// At the faces of the bodies of the part the profile meets next, solids and sheets: along each line from the
+    /// profile in the direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a
+    /// solid starts inside the material on the side into it, and the side ends where it leaves the material; a sketch
+    /// outside ends where it enters a solid or meets a sheet. Every body of the state before the feature counts,
+    /// whichever the operation changes, as CADFS counts the next body of the whole part. Where part of
+    /// the profile meets no face, a new body or a union has no end there and fails; a cut or an intersection goes on
+    /// where the profile meets one, since beside the part there is no material to change. A sheet ends the side only
+    /// where it reaches across the whole piece of the tool it meets: beside its rim the tool has no end.
     UpToNext,
-    /// At the faces of one solid the profile meets next, as [`EndCondition::UpToNext`] with only this body, resolved
-    /// with [`Need::Many`] (the pieces of a body split later count together).
+    /// At the faces of one body the profile meets next, a solid or a sheet, as [`EndCondition::UpToNext`] with only
+    /// this body, resolved with [`Need::Many`] (the pieces of a body split later count together).
     UpToBody(Reference),
     /// Through every body the extrusion can reach: at the plane parallel to the sketch at the distance of the diagonal
     /// of the box of every body of the state before the feature and the regions of the feature, plus
@@ -266,9 +267,9 @@ impl ExtrudeFeature {
     ///      whichever side it lies. `Symmetric(length)` is length / 2 on each side.
     ///    - **A tilted plane** of an end up to a face: it must lie ahead of the whole profile. The tool of the side
     ///      reaches [`THROUGH_ALL_MARGIN`] beyond it where it lies farthest.
-    ///    - **Bodies** of an end up to the next body (every solid of the state before the feature) or up to a body:
-    ///      the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of their box. Without a body ahead
-    ///      the side has no end.
+    ///    - **Bodies** of an end up to the next body (every body of the state before the feature, solid or sheet) or
+    ///      up to a body: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of their box. Without
+    ///      a body ahead the side has no end.
     /// 6. **Tools, per profile.** The special case, where both sides end at lengths: the loops carried from the sketch
     ///    into space and moved by a · n, a planar sheet from them on the moved plane of the sketch, the sheet extruded
     ///    by (b − a) · n ([`swept_tool`]), with a and b the distances of start and end along n, a < b. The faces are
@@ -302,14 +303,15 @@ impl ExtrudeFeature {
     /// [`FeatureError::Reference`] for a reference of the profile (a curve in the profile of a solid is of the wrong
     /// kind), a vertex, a face or plane, a body of an end or of the scope;
     /// [`ParameterError::ProfileFromDifferentSketches`]; [`ParameterError::EmptyScope`]; [`ParameterError::NotSolid`]
-    /// for a sheet in the scope or as the body of an end; [`FeatureError::Sketch`] if no profile or contour can be
+    /// for a sheet in the scope; [`FeatureError::Sketch`] if no profile or contour can be
     /// formed; [`ParameterError::EndTrimsSurface`] for a surface with an end that is no length;
     /// [`ParameterError::LengthNotPositive`] for a blind or symmetric length not above 0;
     /// [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and [`ParameterError::EndInSketchPlane`] for
     /// one in its plane; [`ParameterError::EndFaceUnsupported`] for an end up to a curved face whose region cannot be
     /// bounded, [`ParameterError::EndPlaneAlongDirection`] for a plane along the direction and
     /// [`ParameterError::EndPlaneNotAhead`] for one not ahead of the profile; [`ParameterError::EndNotReached`] for an
-    /// end up to the next body or a body that the profile, or part of it, does not reach;
+    /// end up to the next body or a body that the profile, or part of it, does not reach, also beside the rim of a
+    /// sheet;
     /// [`ParameterError::NoBodyToGoThrough`] for an end through all of a new body in a part without bodies,
     /// [`ParameterError::BodiesBehindSketch`] for one side through all, or two, that find nothing to go through;
     /// [`FeatureError::Operation`] with [`pm_operations::SweepError::TooShort`] if the height lies below the minimum
@@ -515,10 +517,10 @@ enum SideEnd {
         /// How far the tool of the side reaches: beyond the sheet.
         reach: f64,
     },
-    /// At the faces of the solids `bodies` the profile meets next: the tool of the side reaches `reach`, beyond all of
-    /// them, and is cut by their faces.
+    /// At the faces of `bodies` the profile meets next: the tool of the side reaches `reach`, beyond all of them, and
+    /// is cut by their faces.
     Bodies {
-        /// The solids, at least one.
+        /// The bodies, solids and sheets, at least one.
         bodies: Vec<BodyId>,
         /// How far the tool of the side reaches.
         reach: f64,
@@ -533,8 +535,8 @@ enum SideEnd {
 enum Unreached {
     /// The side has no end there: [`ParameterError::EndNotReached`].
     Fails,
-    /// The piece is left out: it lies outside every solid of the part, and the operation changes material only inside
-    /// the bodies of its scope.
+    /// The piece is left out: it meets no body of the part, and the operation changes material only inside the
+    /// bodies of its scope.
     LeftOut,
 }
 
@@ -589,8 +591,7 @@ struct Ahead<'a> {
 ///
 /// # Errors
 /// [`ParameterError::LengthNotPositive`]; those of [`vertex_length`], [`face_end`], [`bodies_end`] and
-/// [`through_all_length`]; [`FeatureError::Reference`] for the reference of the end; [`ParameterError::NotSolid`] for
-/// the body of an end up to a body that is a sheet.
+/// [`through_all_length`]; [`FeatureError::Reference`] for the reference of the end.
 fn side_end(
     ctx: &mut Regeneration<'_>,
     end: &EndCondition,
@@ -604,29 +605,17 @@ fn side_end(
         EndCondition::UpToVertex(_) => vertex_length(ctx, reference, ahead.frame, side).map(SideEnd::Length),
         EndCondition::UpToFace(choice) => face_end(ctx, choice, reference, ahead, side),
         EndCondition::UpToNext => {
-            let world = ctx.input().world();
-            let solids: Vec<BodyId> = ctx
-                .input()
-                .bodies()
-                .iter()
-                .copied()
-                .filter(|&b| world.body(b).kind() == BodyKind::Solid)
-                .collect();
-            // Every solid ends the side, so a piece that meets none lies outside all of them.
+            let bodies = ctx.input().bodies().to_vec();
+            // Every body ends the side, so a piece that meets none lies outside all of them.
             let unreached = if ahead.inside {
                 Unreached::LeftOut
             } else {
                 Unreached::Fails
             };
-            bodies_end(ctx, solids, unreached, ahead, side)
+            bodies_end(ctx, bodies, unreached, ahead, side)
         }
         EndCondition::UpToBody(_) => {
             let bodies = ctx.resolve_bodies(reference..reference + 1)?;
-            for (name, body) in &bodies {
-                if ctx.input().world().body(*body).kind() != BodyKind::Solid {
-                    return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-                }
-            }
             // A piece that meets this body may still lie in another one, where the user did not say to stop.
             let bodies = bodies.into_iter().map(|(_, b)| b).collect();
             bodies_end(ctx, bodies, Unreached::Fails, ahead, side)
@@ -826,7 +815,8 @@ const END_REGION_MARGIN: f64 = 0.25;
 /// 1. **Lines:** from the points of the polygons of every loop of the regions ([`pm_sketch::SketchLoop::polygon`],
 ///    within [`END_SAMPLE_CHORD`] of the diagonal of the profile and [`END_SAMPLE_ANGLE`]), the lines along `side`
 ///    intersected with the surface ([`GeometricAlgorithmsCurve::intersect_surface`]) up to the far side of the box of
-///    the face and the profile along the side, plus the diagonal of that box; per line the first crossing that does
+///    the face and the profile along the side, plus the diagonal of that box, over the parameters of the face grown
+///    by that length as a step of the parameters at its middle; per line the first crossing that does
 ///    not lie behind the sketch by more than the linear resolution: one at the sketch, where the surface meets its
 ///    plane (where a cylinder touches a plane tangent to it, the rim of a cone flush with the sketch), ends the line
 ///    there. Where the boundary of the profile crosses first, its inside crosses in between, as long as no line
@@ -864,7 +854,19 @@ fn surface_end(ctx: &Regeneration<'_>, face: FaceId, ahead: &Ahead<'_>, side: Ve
     let both = profile.union(&target.bounding_box(&Transform::IDENTITY));
     let sketch = ahead.frame.origin().dot(side);
     let length = both.extent_along(side).1 - sketch + both.diagonal();
-    let search = surface.principal_region(target.uv_box().expanded(length));
+    // A step of a parameter that moves the surface by less than the linear resolution per unit marks a pole, where no
+    // step of the parameter covers a length.
+    let step = |uv: Vec2, length: f64| {
+        let d = surface.derivatives(uv.x, uv.y, 1);
+        let along = |rate: f64| match classify(rate, LINEAR_RESOLUTION) {
+            Comparison::Greater => Ok(length / rate),
+            Comparison::Within | Comparison::Less => Err(unsupported()),
+        };
+        Ok::<Vec2, FeatureError>(Vec2::new(along(d.at(1, 0).length())?, along(d.at(0, 1).length())?))
+    };
+    let of_face = target.uv_box();
+    let far = step(of_face.center(), length)?;
+    let search = surface.principal_region(Box2::new(of_face.min - far, of_face.max + far));
     let chord = END_SAMPLE_CHORD * profile.diagonal();
     let mut crossings: Vec<(Vec2, Vec3)> = Vec::new();
     for name in ahead.profile {
@@ -906,15 +908,8 @@ fn surface_end(ctx: &Regeneration<'_>, face: FaceId, ahead: &Ahead<'_>, side: Ve
     let hit = Box2::from_points(crossings.iter().map(|&(uv, _)| uv));
     let reach_in_space = Box3::from_points(crossings.iter().map(|&(_, p)| p));
     let grow = END_REGION_MARGIN * reach_in_space.diagonal() + THROUGH_ALL_MARGIN;
-    let middle = hit.center();
-    let d = surface.derivatives(middle.x, middle.y, 1);
-    // A step of a parameter that moves the surface by less than the linear resolution per unit marks a pole, where the
-    // region cannot grow by a length.
-    let step = |rate: f64| match classify(rate, LINEAR_RESOLUTION) {
-        Comparison::Greater => Ok(grow / rate),
-        Comparison::Within | Comparison::Less => Err(unsupported()),
-    };
-    let (du, dv) = (step(d.at(1, 0).length())?, step(d.at(0, 1).length())?);
+    let margin = step(hit.center(), grow)?;
+    let (du, dv) = (margin.x, margin.y);
     let (pu, pv) = surface.periods();
     let within_period = |width: f64, margin: f64, period: Option<f64>| match period {
         None => Ok(margin),
@@ -974,9 +969,9 @@ fn without_poles_along(surface: &Surface, side: Vec3) -> Surface {
     }
 }
 
-/// The end of a side up to the faces of `bodies` (solids), on the side along `side` from the sketch of `ahead`, with
-/// `unreached` for the pieces that meet none: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side
-/// of their box, so that its far cap lies apart from every face of them by more than any two tolerances.
+/// The end of a side up to the faces of `bodies` (solids and sheets), on the side along `side` from the sketch of
+/// `ahead`, with `unreached` for the pieces that meet none: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond
+/// the far side of their box, so that its far cap lies apart from every face of them by more than any two tolerances.
 ///
 /// # Errors
 /// [`ParameterError::EndNotReached`] with the regions of `ahead` if there is no body, or the far side of their box
@@ -1238,22 +1233,31 @@ fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
         .any(|f| f.lies_in_plane(plane) == Some(Orientation::Same))
 }
 
-/// The tool `tool` of one side cut where the profile meets the faces of `bodies` next, solids or a sheet on the surface
-/// of an end up to a face: the tool is cut by the faces of every body whose box meets its box, into the pieces outside
-/// all of them (one subtraction of copies of them all) and those inside each (one intersection per body, with a copy of
-/// it); for a sheet, which has no inside, the pieces in front of it and behind it. Of these pieces remain those with a face in the
-/// plane where the tool starts facing back ([`Cut::start`]): along every line from the profile the piece it starts in ends at
-/// the first face of a body it meets, the end of the side. The faces of the copies are named as the end of the side
-/// first, so that the pieces carry that name where they end. A remaining piece with a face in the plane of the far cap
-/// ([`Cut::far`]) met no face along part of the profile: the side fails, or the piece is left out as `unreached` says,
-/// if other pieces meet faces. `bodies` stay as they are.
+/// The tool `tool` of one side cut where the profile meets the faces of `bodies` next, solids and sheets (the bodies
+/// of an end up to bodies, or the sheet on the surface of an end up to a face). The bodies whose box meets the box of
+/// the tool cut it into pieces, and of the pieces remain those with a face in the plane where the tool starts, facing
+/// back ([`Cut::start`]): along every line from the profile the piece it starts in ends at the first face of a body
+/// it meets, the end of the side.
+///
+/// 1. **Solids** cut the tool into the pieces outside all of them (one subtraction of copies of them all) and those
+///    inside each (one intersection per solid, with a copy of it).
+/// 2. **Sheets** cut what remains one by one ([`cut_by_sheet`]): a sheet has no inside, so it cuts a piece into the
+///    part in front of it and the part behind. A sheet whose rim lies in a piece does not divide it; it waits until
+///    the other sheets have cut, since the part with its rim may lie beyond one of them. A sheet that divides nothing
+///    when no other sheet cuts any more leaves the tool without an end beside its rim.
+///
+/// The faces of the copies are named as the end of the side first, so that the pieces carry that name where they end.
+/// A remaining piece with a face in the plane of the far cap ([`Cut::far`]) met no face along part of the profile: the
+/// side fails, or the piece is left out as `unreached` says, if other pieces meet faces. `bodies` stay as they are.
 ///
 /// # Errors
-/// [`ParameterError::EndNotReached`] with the regions of the profile; the errors of the booleans.
+/// [`ParameterError::EndNotReached`] with the regions of the profile, also for a sheet that does not divide what
+/// remains of the tool; the errors of the booleans.
 ///
 /// # Cost
-/// The boxes of the tool and of the bodies; for k bodies whose boxes meet it k + 1 copies of the tool and 2k copies of
-/// bodies, k + 1 booleans, and per piece a pass over its faces with the extent of every planar one.
+/// The boxes of the tool and of the bodies; for k solids whose boxes meet it k + 1 copies of the tool and 2k copies of
+/// solids, k + 1 booleans; per sheet and remaining piece a copy of both and two booleans, once more for a sheet that
+/// waits; and per piece a pass over its faces with the extent of every planar one.
 fn cut_at_bodies(
     ctx: &mut Regeneration<'_>,
     tool: BodyId,
@@ -1273,15 +1277,17 @@ fn cut_at_bodies(
                 .intersects(&reach)
         })
         .collect();
+    let is_sheet = |ctx: &Regeneration<'_>, b: BodyId| ctx.state().world().body(b).kind() == BodyKind::Sheet;
+    let (sheets, solids): (Vec<BodyId>, Vec<BodyId>) = meeting.into_iter().partition(|&b| is_sheet(ctx, b));
     let mut pieces = Vec::new();
-    if meeting.is_empty() {
+    if solids.is_empty() {
         pieces.push(tool);
     } else {
         let outside = ctx.state_mut().world_mut().copy_body(tool);
-        let copies: Vec<BodyId> = meeting.iter().map(|&b| named_copy(ctx, b, &at.name)).collect();
+        let copies: Vec<BodyId> = solids.iter().map(|&b| named_copy(ctx, b, &at.name)).collect();
         pieces.extend(ctx.boolean(outside, &copies, BoolOp::Subtract)?.bodies);
-        for (i, &b) in meeting.iter().enumerate() {
-            let inside = if i + 1 == meeting.len() {
+        for (i, &b) in solids.iter().enumerate() {
+            let inside = if i + 1 == solids.len() {
                 tool
             } else {
                 ctx.state_mut().world_mut().copy_body(tool)
@@ -1291,16 +1297,38 @@ fn cut_at_bodies(
         }
     }
     let (start, far) = (at.start(), at.far());
-    let (kept, dropped): (Vec<BodyId>, Vec<BodyId>) = pieces.into_iter().partition(|&p| touches(ctx, p, &start));
-    for piece in dropped {
-        ctx.state_mut().world_mut().remove_body(piece);
+    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(at.regions.to_vec()));
+    let mut kept = starting(ctx, pieces, &start);
+    let mut waiting = sheets;
+    while !waiting.is_empty() {
+        let mut undivided = Vec::new();
+        for &sheet in &waiting {
+            let mut cut = Vec::new();
+            let mut divided = true;
+            for piece in kept {
+                match cut_by_sheet(ctx, piece, sheet, &at.name)? {
+                    Some(parts) => cut.extend(parts),
+                    None => {
+                        divided = false;
+                        cut.push(piece);
+                    }
+                }
+            }
+            kept = starting(ctx, cut, &start);
+            if !divided {
+                undivided.push(sheet);
+            }
+        }
+        if undivided.len() == waiting.len() {
+            return Err(not_reached());
+        }
+        waiting = undivided;
     }
     assert!(
         !kept.is_empty(),
         "every point of the cap of the tool at the sketch lies on a piece, inside a body or outside all"
     );
     let (open, ended): (Vec<BodyId>, Vec<BodyId>) = kept.into_iter().partition(|&p| touches(ctx, p, &far));
-    let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(at.regions.to_vec()));
     if ended.is_empty() {
         return Err(not_reached());
     }
@@ -1315,6 +1343,63 @@ fn cut_at_bodies(
         }
     }
     Ok(ended)
+}
+
+/// Of `pieces` those with a face in the plane `start` where the tool starts, facing back; the others are removed.
+///
+/// # Cost
+/// Per piece a pass over its faces with the extent of every planar one.
+fn starting(ctx: &mut Regeneration<'_>, pieces: Vec<BodyId>, start: &Plane) -> Vec<BodyId> {
+    let (kept, dropped): (Vec<BodyId>, Vec<BodyId>) = pieces.into_iter().partition(|&p| touches(ctx, p, start));
+    for piece in dropped {
+        ctx.state_mut().world_mut().remove_body(piece);
+    }
+    kept
+}
+
+/// The piece `piece` of a tool cut by the sheet `sheet` into the part in front of it (a subtraction of a copy of the
+/// sheet from a copy of the piece) and the part behind it (an intersection of the piece with another copy), the faces
+/// of the copies named `name`. A sheet that does not meet the piece leaves it whole, on the side it lies on.
+///
+/// # Returns
+/// The parts, which replace the piece; none if the rim of the sheet lies in the piece, which the sheet does not
+/// divide then ([`BooleanError::NotDividing`]): the piece stays as it is.
+///
+/// # Errors
+/// The other errors of the booleans.
+///
+/// # Cost
+/// A copy of the piece, two of the sheet and two booleans.
+fn cut_by_sheet(
+    ctx: &mut Regeneration<'_>,
+    piece: BodyId,
+    sheet: BodyId,
+    name: &Name,
+) -> Result<Option<Vec<BodyId>>, FeatureError> {
+    let in_front = ctx.state_mut().world_mut().copy_body(piece);
+    let copy = named_copy(ctx, sheet, name);
+    let mut parts = match ctx.boolean(in_front, &[copy], BoolOp::Subtract) {
+        Ok(done) => done.bodies,
+        Err(FeatureError::Operation(failure)) if not_dividing(&failure.error) => {
+            // The boolean checks the rim before it changes anything: both copies are whole, and of no use.
+            let world = ctx.state_mut().world_mut();
+            world.remove_body(in_front);
+            world.remove_body(copy);
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let copy = named_copy(ctx, sheet, name);
+    parts.extend(ctx.boolean(piece, &[copy], BoolOp::Intersect)?.bodies);
+    Ok(Some(parts))
+}
+
+/// True if `error` is that of a boolean whose sheet tool does not divide its target ([`BooleanError::NotDividing`]).
+fn not_dividing(error: &OperationError) -> bool {
+    match error {
+        OperationError::Boolean(boolean) => matches!(**boolean, BooleanError::NotDividing(_)),
+        _ => false,
+    }
 }
 
 /// A copy of `body` in the world of the state, every face of it named `name`: a body that ends a side, whose faces

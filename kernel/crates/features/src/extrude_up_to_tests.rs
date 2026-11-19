@@ -1,7 +1,7 @@
 //! Tests of the ends of an extrusion up to a face, up to the next body and up to a body: where a side ends against a
 //! blind side of the same length (the special case against the general one), a slanted cap on a tilted plane, a cut
-//! from a face through a wall into a cavity, a boss added up to a body, two sides of which one ends at a body against
-//! one prism, the references of the ends, and the failures.
+//! from a face through a wall into a cavity, a boss added up to a body, an end at a sheet as at a solid, two sides of
+//! which one ends at a body against one prism, the references of the ends, and the failures.
 
 use std::f64::consts::PI;
 use std::sync::Arc;
@@ -12,8 +12,10 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, sqrt};
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, SketchEdit};
 
 use crate::prelude::*;
+use crate::surface_tests::polyline;
 use crate::tests::{Collect, body_reference, circle, created, extrude_into, heights_of_last, locations_at, near};
 use crate::tests::{rectangle, sketch_on, slanted_prism};
+use crate::tool_tests::{reference, sketch_on as sketch_with_names};
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, ParameterError, Part, PlaneChoice,
     PlaneDefinition, PlaneFeature, ProfileResult, RevolveExtent, RevolveFeature, ToolOperation,
@@ -818,6 +820,99 @@ fn an_end_up_to_next_fails_where_the_profile_or_part_of_it_meets_no_body() {
         matches!(error, FeatureError::Parameter(ParameterError::EndNotReached(_))),
         "{error:?}"
     );
+}
+
+/// A sheet in the plane y = `y` over x ∈ [`x0`, `x1`] and z ∈ [0, 5]: a line on Top extruded by 5 as a surface; the
+/// index of the extrusion.
+fn wall_sheet(part: &mut Part, (x0, x1): (f64, f64), y: f64) -> usize {
+    let names = sketch_with_names(part, BasePlane::Top, &polyline(&[(x0, y), (x1, y)]));
+    let line = vec![reference(part, &names[2][0])];
+    let name = part.new_feature_name(Token::Extrude);
+    let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
+        name,
+        line,
+        one_side(EndCondition::Blind(5.0)),
+        false,
+        ProfileResult::Surface,
+    )));
+    part.regenerate(at).expect("the sheet extrudes");
+    at
+}
+
+/// A rectangle on Front (y = 0), x ∈ [`x0`, `x0` + 3], z ∈ [1, 3], extruded as a new body along +y (Front's normal is
+/// −y, so flipped) up to `end`; the volume of the body, or the error.
+fn bar_up_to(part: &mut Part, x0: f64, end: EndCondition) -> Result<f64, FeatureError> {
+    let sketch = sketch_on(part, PlaneChoice::Base(BasePlane::Front), &rectangle(x0, 1.0, 3.0, 2.0));
+    let at = extrude_into(part, sketch, &[0], one_side(end), true, ToolOperation::NewBody)?;
+    Ok(volume_of(part, at))
+}
+
+#[test]
+fn an_end_up_to_next_and_up_to_a_body_stop_at_a_sheet_as_at_a_solid() {
+    // The sheet at y = 10 ends the bar of 3 by 2 from y = 0 as a blind length of 10 does, its end named End.
+    let mut part = new_part();
+    let sheet = wall_sheet(&mut part, (0.0, 20.0), 10.0);
+    let front = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Front),
+        &rectangle(2.0, 1.0, 3.0, 2.0),
+    );
+    let next = one_side(EndCondition::UpToNext);
+    let at = extrude_into(&mut part, front, &[0], next, true, ToolOperation::NewBody).expect("up to the sheet");
+    let (faces, volume) = (faces_of(&part, at), volume_of(&part, at));
+    assert!(close(volume, 60.0), "{volume}");
+    let blind = one_side(EndCondition::Blind(10.0));
+    let at = extrude_again(&mut part, front, blind, true, ToolOperation::NewBody).expect("extrudes");
+    assert_eq!(faces, faces_of(&part, at), "the faces of a blind extrusion as long");
+    let to_sheet = one_side(EndCondition::UpToBody(body_of(&part, sheet)));
+    let at = extrude_again(&mut part, front, to_sheet, true, ToolOperation::NewBody).expect("up to the sheet");
+    assert!(close(volume_of(&part, at), 60.0));
+    assert_eq!(faces, faces_of(&part, at));
+}
+
+#[test]
+fn of_a_solid_and_a_sheet_the_first_ahead_ends_up_to_next_and_up_to_a_body_passes_the_other() {
+    // The body C over y ∈ [5, 15], x ∈ [0, 10], with a sheet before it at y = 3 or behind it at y = 18.
+    for (y, next, to_sheet) in [(3.0, 18.0, 18.0), (18.0, 30.0, 108.0)] {
+        let mut part = new_part();
+        block(&mut part, (0.0, 5.0, 10.0, 10.0), 5.0);
+        let sheet = wall_sheet(&mut part, (0.0, 20.0), y);
+        let body = body_of(&part, sheet);
+        let marker = part.features().len();
+        let volume = bar_up_to(&mut part, 2.0, EndCondition::UpToNext).expect("up to next");
+        assert!(close(volume, next), "the sheet at {y}: {volume} up to next");
+        part.set_rollback(marker);
+        // Up to the sheet the bar runs through C where C lies before it: the user said to stop at the sheet.
+        let volume = bar_up_to(&mut part, 2.0, EndCondition::UpToBody(body)).expect("up to the sheet");
+        assert!(close(volume, to_sheet), "the sheet at {y}: {volume} up to it");
+    }
+}
+
+#[test]
+fn a_sheet_ends_a_side_only_where_it_reaches_across_the_tool() {
+    let not_reached = |result: Result<f64, FeatureError>| matches!(&result, Err(FeatureError::Parameter(ParameterError::EndNotReached(regions))) if regions.len() == 1);
+    // The sheet ends at x = 20, inside the bar over x ∈ [18, 21]: beside its rim the bar has no end.
+    let mut part = new_part();
+    wall_sheet(&mut part, (0.0, 20.0), 10.0);
+    assert!(not_reached(bar_up_to(&mut part, 18.0, EndCondition::UpToNext)));
+
+    // A narrow sheet behind a wide one does not matter, whichever was built first: the bar ends at the wide one.
+    for narrow_first in [true, false] {
+        let mut part = new_part();
+        let walls = [((3.0, 4.0), 14.0), ((0.0, 20.0), 10.0)];
+        let order = if narrow_first { [0, 1] } else { [1, 0] };
+        for i in order {
+            wall_sheet(&mut part, walls[i].0, walls[i].1);
+        }
+        let volume = bar_up_to(&mut part, 2.0, EndCondition::UpToNext).expect("up to the wide sheet");
+        assert!(close(volume, 60.0), "the narrow sheet first: {narrow_first}: {volume}");
+    }
+
+    // A narrow sheet before the wide one divides nothing: the bar passes it on both sides.
+    let mut part = new_part();
+    wall_sheet(&mut part, (3.0, 4.0), 6.0);
+    wall_sheet(&mut part, (0.0, 20.0), 10.0);
+    assert!(not_reached(bar_up_to(&mut part, 2.0, EndCondition::UpToNext)));
 }
 
 #[test]

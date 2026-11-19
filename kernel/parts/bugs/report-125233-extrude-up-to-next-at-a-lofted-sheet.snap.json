@@ -1,0 +1,118 @@
+{
+  "test": "bugs/report-125233-extrude-up-to-next-at-a-lofted-sheet",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "69ec3b5ed46d38dc",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 2426.8372232828933,
+      "centroid": [
+        5.174727989356085,
+        6.428389849651847,
+        15.0
+      ],
+      "min": [
+        -10.34945597871217,
+        -59.09967630139054,
+        0.0
+      ],
+      "max": [
+        20.69891195742434,
+        71.95645600069423,
+        30.0
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Arc 1, Sketch 3 / Line 1)"
+      ]
+    },
+    {
+      "name": "Extrude 3 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 3,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 1899.7151743865236,
+      "area": 884.894198234982,
+      "centroid": [
+        5.996809667609186,
+        5.359819760489209,
+        12.440076910243436
+      ],
+      "min": [
+        0.0,
+        -4.890825243056424,
+        5.963982440610666
+      ],
+      "max": [
+        16.58398037563018,
+        16.737278528734514,
+        20.502119875494465
+      ],
+      "faceNames": [
+        "Extrude 3 · End(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 1 Left)›)",
+        "Extrude 3 · Side(Sketch 4 / Circle 1)",
+        "Extrude 3 · Start(Sketch 4 · Region() ‹Sketch 4: Twin, Bounded(Sketch 4 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {}
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 235,
+        "Projections": 2,
+        "QuadratureIntervals": 3,
+        "SurfaceEvaluations": 52
+      }
+    },
+    {
+      "feature": "Sketch 4",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 3",
+      "counters": {
+        "CandidatePairs": 6,
+        "Classifications": 8,
+        "CurveEvaluations": 14365,
+        "CurveSurfaceIntersections": 4,
+        "FaceIntersections": 4,
+        "Fits": 2,
+        "MarchingSteps": 248,
+        "NewtonSolves": 508,
+        "NewtonSteps": 562,
+        "Projections": 362,
+        "QuadratureIntervals": 63,
+        "RootSteps": 446,
+        "SubdivisionPairs": 88,
+        "SurfaceEvaluations": 6052,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

@@ -1,0 +1,30 @@
+description = "An open arc on Top and a line 30 above it lofted into a sheet, and a circle on Right extruded as a new body along +x up to the face of the sheet, a loft surface whose parameter across the sections runs from 0 to 1: the cylinder ends on it as up to next (bug report 2026-11-19 12:52)."
+
+# Checked by hand: the sheet is ruled between the arc of radius 48.083 about (−27.384, 3.563) from 55.28° to −55.28°
+# on z = 0 and the line from (0, 32.433) to (0, −19.576) on z = 30, start to start, both affine in their parameter. The
+# cylinder of radius 7.268 about the line through (y, z) = (5.371, 13.233) along +x starts in the plane x = 0 and ends
+# on the sheet: its volume is the integral over the disc of the x of the sheet above each point, by the midpoint rule
+# on 400 × 400 points in polar coordinates 1899.71523. Three faces: the cap in the sketch, the side, and the end on the
+# sheet.
+# The end is cut by a sheet on the surface of the face instead of by the body: the same body within the tolerance of
+# the cut.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 2426.8372232828933
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 3
+edges = 2
+vertices = 0
+genus = 0
+volume = 1899.7151743988652
+area = 884.894198245112
+centroid = [5.996809667693464, 5.359819760487311, 12.440076910248784]

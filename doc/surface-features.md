@@ -87,6 +87,21 @@ Ein Sheet endet dort, wo sein Profil nach der Länge ankommt. Ein Ende, das den 
 
 Die UI bietet `UpToNext` und `UpToBody` für ein Surface nicht an. `UpToFace` bleibt wählbar, weil erst der Kernel weiß, ob die Fläche parallel liegt.
 
+### Extrude: ein Solid endet an einem Sheet
+
+Die Spalte „Solid“ oben gilt, gleich ob die Bodies am Ende Solids oder Sheets sind. **Regel:** Die Bodies des Endes zerschneiden das Tool; es bleiben die Stücke, die am Sketch beginnen, und sie enden an der ersten Face, die sie treffen.
+
+| Body am Ende | zerschneidet ein Stück in | Folge |
+|---|---|---|
+| Solid | den Teil außerhalb und den Teil innerhalb | wie bisher |
+| Sheet, das quer durch das ganze Stück reicht | den Teil vor ihm und den Teil hinter ihm | das Stück endet am Sheet |
+| Sheet, dessen Rand im Stück liegt | nichts | neben dem Rand hat das Tool kein Ende: `ParameterError::EndNotReached` |
+| Sheet, das das Stück nicht trifft | nichts, das Stück bleibt ganz | ohne Wirkung |
+
+Solids schneiden zuerst, dann jedes Sheet einzeln. Ein Sheet, dessen Rand im verbliebenen Stück liegt, wartet, bis die anderen Sheets geschnitten haben: Der Teil mit seinem Rand kann hinter einem von ihnen liegen. Das Ergebnis hängt so nicht von der Reihenfolge ab, in der die Sheets gebaut wurden. `UpToNext` zählt alle Bodies des Zustands vor dem Feature, `UpToBody` den gewählten, Solid oder Sheet.
+
+`UpToFace` auf eine gekrümmte Face schneidet das Tool an einem Sheet auf der Fläche der Face, die so weit verlängert wird, wie das Profil sie braucht. Die Fläche wird dafür über die Parameter der Face gesucht, vergrößert um die Reichweite des Tools als Schritt der Parameter (Länge durch die Geschwindigkeit der Fläche in der Mitte der Face). Parameter sind nicht überall Längen: Eine Loft-Fläche läuft quer zu ihren Sections von 0 bis 1.
+
 ### Revolve und Sweep: das Profil an der Achse
 
 | Lage | Solid | Surface |
