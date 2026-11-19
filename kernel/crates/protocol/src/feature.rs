@@ -59,11 +59,12 @@ pub enum FeatureSpec {
         /// What the sweep builds.
         result: ProfileResult,
     },
-    /// Regions of planar sketches lofted through their sections, one section per sketch.
+    /// The profiles of planar sketches lofted through their sections, one section per sketch.
     Loft {
-        /// The regions, grouped by sketch into sections; the sections follow the order in which their sketches are
-        /// first hit, the order of the choice.
-        regions: Vec<NameId>,
+        /// The profile, grouped by sketch into sections: per sketch its regions, which form one profile, or for a
+        /// surface its curves, entities of the sketch that form one closed chain. The sections follow the order in
+        /// which their sketches are first hit, the order of the choice.
+        profile: Vec<NameId>,
         /// A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
         /// sections begins; none for the default, the start of the outer loop of the first section with corners.
         /// Without effect where there are connections.
@@ -74,8 +75,8 @@ pub enum FeatureSpec {
         /// The guides: each an entity of a sketch or an edge that meets the outer loop of every section once, which
         /// the side of the loft follows; empty for none.
         guides: Vec<NameId>,
-        /// What happens to the lofted body.
-        operation: ToolOperation,
+        /// What the loft builds.
+        result: ProfileResult,
     },
     /// Bodies united, subtracted or intersected.
     Boolean {

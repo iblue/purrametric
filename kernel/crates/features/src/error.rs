@@ -139,10 +139,16 @@ pub enum ParameterError {
         /// The distance of the nearest of them from the plane, in mm.
         distance: f64,
     },
-    /// Loft: the regions lie in fewer than two sketches. A loft takes one section per sketch and needs two at least.
+    /// Loft: the profile lies in fewer than two sketches. A loft takes one section per sketch and needs two at least.
     TooFewSections,
-    /// Loft: the regions chosen in this sketch form more than one profile; a section is one connected profile.
+    /// Loft: the regions chosen in this sketch form more than one profile, its curves more than one chain, or it has
+    /// both regions and curves; a section is one connected profile or one chain.
     SectionNotConnected {
+        /// The sketch.
+        sketch: Name,
+    },
+    /// Loft as a surface: the curves chosen in this sketch form an open chain; a section of curves is a closed chain.
+    SectionOpen {
         /// The sketch.
         sketch: Name,
     },

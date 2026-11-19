@@ -406,10 +406,10 @@ pub(crate) fn marker(ctx: &Regeneration<'_>, solid: BodyId, regions: &[Name]) ->
     }
 }
 
-/// The profile of a feature as its references resolve: the regions and the curves, all of one sketch.
+/// What the profile of a feature holds of one sketch, as its references resolve: the regions and the curves.
 ///
 /// Invariant: at least one region or curve; `curves` and `entities` hold the same entities, in the same order; a
-/// profile of a solid has no curves. Established by [`resolve_profile`].
+/// profile of a solid has no curves. Established by [`resolve_profiles`].
 #[derive(Clone, Debug)]
 pub(crate) struct ProfileNames {
     /// The index of the sketch in the state.
@@ -429,15 +429,63 @@ impl ProfileNames {
     }
 }
 
-/// The profile of a feature that builds `result`: the references at `indices`, each resolved with [`Need::Many`] to
-/// regions or, for a surface, to regions or entities of a sketch ([`ProfileResult::profile_kinds`]), all of one sketch.
+/// The profile of a feature that builds `result`, per sketch: the references at `indices`, each resolved with
+/// [`Need::Many`] to regions or, for a surface, to regions or entities of a sketch
+/// ([`ProfileResult::profile_kinds`]), grouped by sketch in the order the sketches are first hit, which is the order
+/// of the choice. One group for a profile that is swept; one group per section for a loft.
+///
+/// # Errors
+/// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for a
+/// curve in the profile of a solid.
+///
+/// # Cost
+/// The resolutions, plus O(hits × sketches) to group them.
+pub(crate) fn resolve_profiles(
+    ctx: &mut Regeneration<'_>,
+    indices: std::ops::Range<usize>,
+    result: &ProfileResult,
+) -> Result<Vec<ProfileNames>, FeatureError> {
+    let mut groups: Vec<ProfileNames> = Vec::new();
+    for index in indices {
+        for hit in ctx.resolve_among(index, result.profile_kinds(), Need::Many)?.hits {
+            let sketch = match hit {
+                Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => sketch,
+                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
+            };
+            let at = match groups.iter().position(|group| group.sketch == sketch) {
+                Some(at) => at,
+                None => {
+                    groups.push(ProfileNames {
+                        sketch,
+                        regions: Vec::new(),
+                        curves: Vec::new(),
+                        entities: Vec::new(),
+                    });
+                    groups.len() - 1
+                }
+            };
+            let (name, group) = (ctx.input().name_of(hit), &mut groups[at]);
+            match hit {
+                Located::Region(..) => group.regions.push(name),
+                Located::SketchEntity(_, entity) if !group.entities.contains(&entity) => {
+                    group.entities.push(entity);
+                    group.curves.push(name);
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(groups)
+}
+
+/// The profile of a feature that sweeps it and builds `result`: the references at `indices`
+/// ([`resolve_profiles`]), all of one sketch.
 ///
 /// # Preconditions
 /// At least one reference at `indices`.
 ///
 /// # Errors
-/// [`FeatureError::Reference`] for a reference that does not resolve, with [`crate::ReferenceError::WrongKind`] for a
-/// curve in the profile of a solid; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
+/// Those of [`resolve_profiles`]; [`ParameterError::ProfileFromDifferentSketches`] if the regions and curves lie in
 /// more than one sketch.
 ///
 /// # Cost
@@ -447,42 +495,15 @@ pub(crate) fn resolve_profile(
     indices: std::ops::Range<usize>,
     result: &ProfileResult,
 ) -> Result<ProfileNames, FeatureError> {
-    let mut regions: Vec<Name> = Vec::new();
-    let mut entities: Vec<(u32, EntityId, Name)> = Vec::new();
-    let mut sketches: Vec<u32> = Vec::new();
-    for index in indices {
-        for hit in ctx.resolve_among(index, result.profile_kinds(), Need::Many)?.hits {
-            let name = ctx.input().name_of(hit);
-            let sketch = match hit {
-                Located::Region(sketch, _) => {
-                    regions.push(name);
-                    sketch
-                }
-                Located::SketchEntity(sketch, entity) => {
-                    if !entities.iter().any(|&(s, e, _)| (s, e) == (sketch, entity)) {
-                        entities.push((sketch, entity, name));
-                    }
-                    sketch
-                }
-                _ => panic!("a reference to a region or an entity resolves to objects of a sketch"),
-            };
-            if !sketches.contains(&sketch) {
-                sketches.push(sketch);
-            }
-        }
+    let mut groups = resolve_profiles(ctx, indices, result)?;
+    if groups.len() == 1 {
+        return Ok(groups.remove(0));
     }
-    let [sketch] = sketches[..] else {
-        assert!(!sketches.is_empty(), "a profile has at least one region or curve");
-        return Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
-            sketch_names(ctx, sketches),
-        )));
-    };
-    Ok(ProfileNames {
-        sketch,
-        regions,
-        curves: entities.iter().map(|(.., name)| name.clone()).collect(),
-        entities: entities.iter().map(|&(_, entity, _)| entity).collect(),
-    })
+    assert!(!groups.is_empty(), "a profile has at least one region or curve");
+    let sketches = groups.iter().map(|group| group.sketch).collect();
+    Err(FeatureError::Parameter(ParameterError::ProfileFromDifferentSketches(
+        sketch_names(ctx, sketches),
+    )))
 }
 
 /// The hits of references in one sketch: the index of the sketch in the state and the names of the hits, in the order
@@ -491,8 +512,7 @@ pub(crate) type SketchHits = (u32, Vec<Name>);
 
 /// The objects of kind `kind` (regions or entities) the references at `indices` resolve to, each with [`Need::Many`],
 /// grouped by sketch: per sketch, in the order the sketches are first hit, its index and the names of its hits in the
-/// order of the references. One group for the regions of an extrusion; one group per section for a loft, whose
-/// sections follow the order in which the user chose them.
+/// order of the references, e.g. the entities of the path of a sweep.
 ///
 /// # Errors
 /// [`FeatureError::Reference`] for a reference that does not resolve.

@@ -1,5 +1,5 @@
-// What the features that sweep the profile of a sketch share on their pages (Extrude, Revolve, Sweep, Loft): the field
-// of the regions, what the feature builds from its profile (solids from the areas of the regions, or sheets from the
+// What the features that build from the profile of a sketch share on their pages (Extrude, Revolve, Sweep, Loft): the
+// field of the profile, what the feature builds from it (solids from the areas of the regions, or sheets from the
 // contours of regions and curves), and for solids the result kind with its scope (a new body, or added to, removed
 // from or intersected with bodies). The kernel shares the same among them.
 import type { NameId, ProfileResult, Revived, ToolOperation } from '@purrametric/protocol';
@@ -13,15 +13,9 @@ import { nameListField, pickedBody, type SpecField } from './feature-module';
 type Operation = Revived<ToolOperation>;
 type Result = Revived<ProfileResult>;
 
-/** What the parameters of a feature that builds solids alone have: the regions of the profile, and the operation. */
-export interface ToolSpec {
-  readonly regions: readonly NameId[];
-  readonly operation: Operation;
-}
-
 /**
- * What the parameters of a feature that sweeps a profile into solids or into sheets have: the profile in the order
- * chosen (regions, and for sheets also curves of a sketch), and what it builds from it.
+ * What the parameters of a feature that builds solids or sheets from a profile have: the profile in the order chosen
+ * (regions, and for sheets also curves of a sketch), and what it builds from it.
  */
 export interface ProfileSpec {
   readonly profile: readonly NameId[];
@@ -46,41 +40,9 @@ const RESULT_OPTIONS: readonly IconChoiceOption<ResultKind>[] = [
   { value: 'surface', label: 'toolBody.result.surface', icon: 'sheetBody' },
 ];
 
-/**
- * How parameters of type `S` hold the operation of the solids they build: the loft holds it itself, a feature that
- * builds solids or sheets holds it in its result, and has none while it builds sheets.
- */
-export interface OperationAccess<S> {
-  /** The operation, or none where the parameters build no solids. */
-  get(spec: S): Operation | null;
-  /** The parameters with the operation set; they build solids then. */
-  set(spec: S, operation: Operation): S;
-}
-
-/**
- * The operation of a feature that builds solids alone.
- *
- * # Preconditions
- * None.
- */
-export function toolOperation<S extends ToolSpec>(): OperationAccess<S> {
-  return {
-    get: (spec) => spec.operation,
-    set: (spec, operation) => ({ ...spec, operation }),
-  };
-}
-
-/**
- * The operation of a feature that builds solids or sheets: that of its solids, none for sheets.
- *
- * # Preconditions
- * None.
- */
-export function profileOperation<S extends ProfileSpec>(): OperationAccess<S> {
-  return {
-    get: (spec) => (spec.result.type === 'solid' ? spec.result.operation : null),
-    set: (spec, operation) => ({ ...spec, result: { type: 'solid', operation } }),
-  };
+/** The operation of the solids the parameters build, none while they build sheets. */
+function solidOperation(spec: ProfileSpec): Operation | null {
+  return spec.result.type === 'solid' ? spec.result.operation : null;
 }
 
 /** The scope of an operation, empty for a new body. */
@@ -191,34 +153,26 @@ export function profileComplete(spec: ProfileSpec): boolean {
   return spec.profile.length > 0 && (spec.result.type === 'surface' || operationComplete(spec.result.operation));
 }
 
-/** The texts of the field of the regions: its label and what to pick. */
-export interface RegionsTexts {
+/** The texts of a field of the profile: its label and what to pick. */
+export interface FieldTexts {
   readonly label: MessageKey;
   readonly hint: MessageKey;
 }
 
-/** The texts of the regions of one profile, which most features with a tool body take. */
-const PROFILE_TEXTS: RegionsTexts = { label: 'toolBody.regions', hint: 'toolBody.regionsHint' };
+/** The texts of the fields of the profile, per kind of result. */
+export interface ProfileTexts {
+  readonly solid: FieldTexts;
+  readonly surface: FieldTexts;
+}
+
+/** The texts of one profile that is swept, which most features take. */
+const PROFILE_TEXTS: ProfileTexts = {
+  solid: { label: 'toolBody.regions', hint: 'toolBody.regionsHint' },
+  surface: { label: 'toolBody.contours', hint: 'toolBody.contoursHint' },
+};
 
 /** The id of the field of the profile, the same whatever the feature builds, so that it stays the active field. */
 const PROFILE_FIELD = 'regions';
-
-/**
- * The field of the regions of a feature with a tool body, labelled by `texts`: by default the regions of one profile;
- * a feature that reads them otherwise says so (e.g. the sections of a loft, one per sketch).
- *
- * # Preconditions
- * None.
- */
-export function regionsField<S extends { readonly regions: readonly NameId[] }>(
-  texts: RegionsTexts = PROFILE_TEXTS,
-): SpecField<S> {
-  return nameListField(
-    { id: PROFILE_FIELD, label: texts.label, hint: texts.hint, kinds: ['region'] },
-    (spec) => spec.regions,
-    (spec, regions) => ({ ...spec, regions }),
-  );
-}
 
 /**
  * The fields of the profile of a feature that builds solids or sheets, one per kind of result: regions for solids,
@@ -231,27 +185,19 @@ export interface ProfileFields<S> {
 }
 
 /**
- * The fields of the profile of a feature that builds solids or sheets.
+ * The fields of the profile of a feature that builds solids or sheets, labelled by `texts`: by default one profile; a
+ * feature that reads the profile otherwise says so (e.g. the sections of a loft, one per sketch).
  *
  * # Preconditions
  * None.
  */
-export function profileFields<S extends ProfileSpec>(): ProfileFields<S> {
+export function profileFields<S extends ProfileSpec>(texts: ProfileTexts = PROFILE_TEXTS): ProfileFields<S> {
   const profile = (spec: S): readonly NameId[] => spec.profile;
   const withProfile = (spec: S, names: readonly NameId[]): S => ({ ...spec, profile: names });
   return {
-    solid: nameListField(
-      { id: PROFILE_FIELD, label: PROFILE_TEXTS.label, hint: PROFILE_TEXTS.hint, kinds: ['region'] },
-      profile,
-      withProfile,
-    ),
+    solid: nameListField({ id: PROFILE_FIELD, ...texts.solid, kinds: ['region'] }, profile, withProfile),
     surface: nameListField(
-      {
-        id: PROFILE_FIELD,
-        label: 'toolBody.contours',
-        hint: 'toolBody.contoursHint',
-        kinds: ['region', 'sketchCurve'],
-      },
+      { id: PROFILE_FIELD, ...texts.surface, kinds: ['region', 'sketchCurve'] },
       profile,
       withProfile,
     ),
@@ -259,26 +205,31 @@ export function profileFields<S extends ProfileSpec>(): ProfileFields<S> {
 }
 
 /**
- * The field of the bodies a feature with a tool body acts on, picked by their faces; `access` says where the
- * parameters hold the operation.
+ * The field of the bodies the solids of a feature act on, picked by their faces; it takes nothing while the feature
+ * builds sheets or a new body.
  *
  * # Preconditions
  * None.
  */
-export function scopeField<S>(access: OperationAccess<S>): SpecField<S> {
+export function scopeField<S extends ProfileSpec>(): SpecField<S> {
   const scoped = (spec: S): Operation | null => {
-    const operation = access.get(spec);
+    const operation = solidOperation(spec);
     return operation === null || operation.type === 'newBody' ? null : operation;
   };
   return nameListField(
     { id: 'scope', label: 'toolBody.scope', hint: 'toolBody.scopeHint', kinds: ['face'] },
-    (spec) => scopeOf(access.get(spec)),
+    (spec) => scopeOf(solidOperation(spec)),
     (spec, scope) => {
       const operation = scoped(spec);
-      return operation === null ? spec : access.set(spec, operationOf(operation.type, scope));
+      return operation === null ? spec : withOperation(spec, operationOf(operation.type, scope));
     },
     (hit, spec, state) => (scoped(spec) === null ? null : pickedBody(hit, state)),
   );
+}
+
+/** The parameters with the operation of their solids set; they build solids then. */
+function withOperation<S extends ProfileSpec>(spec: S, operation: Operation): S {
+  return { ...spec, result: { type: 'solid', operation } };
 }
 
 /** Properties of a section of a feature with a tool body. */
@@ -287,38 +238,29 @@ interface ToolSectionProps<S> {
   readonly change: (spec: S) => void;
 }
 
-/** Properties of the section of the regions. */
-interface RegionsSectionProps<S> extends ToolSectionProps<S> {
-  /** The field of the regions, the module's own, so that the page and the module share one. */
-  readonly field: SpecField<S>;
-  /** The title of the section; by default the profile. */
-  readonly title?: MessageKey;
-}
-
-/** The section of the regions that form the profile, or what the feature makes of them (`title`). */
-export function RegionsSection<S>({ spec, change, field, title = 'toolBody.regionsSection' }: RegionsSectionProps<S>) {
-  return (
-    <Section title={title} icon="sketch">
-      <SelectionBox field={field} spec={spec} change={change} />
-    </Section>
-  );
-}
-
 /** Properties of the section of the profile of a feature that builds solids or sheets. */
 interface ProfileSectionProps<S extends ProfileSpec> extends ToolSectionProps<S> {
   /** The fields of the profile, the module's own. */
   readonly fields: ProfileFields<S>;
   /** Changes what the feature builds; the page decides what else of its parameters follows the kind. */
   readonly changeKind: (kind: ResultKind) => void;
+  /** The title of the section; by default the profile. */
+  readonly title?: MessageKey;
 }
 
 /**
- * The section of the profile: whether the feature builds solids or sheets, chosen by icon, and the regions, or for
- * sheets the regions and curves, that form the profile.
+ * The section of the profile, or of what the feature makes of it (`title`): whether the feature builds solids or
+ * sheets, chosen by icon, and the regions, or for sheets the regions and curves, that form the profile.
  */
-export function ProfileSection<S extends ProfileSpec>({ spec, change, fields, changeKind }: ProfileSectionProps<S>) {
+export function ProfileSection<S extends ProfileSpec>({
+  spec,
+  change,
+  fields,
+  changeKind,
+  title = 'toolBody.regionsSection',
+}: ProfileSectionProps<S>) {
   return (
-    <Section title="toolBody.regionsSection" icon="sketch">
+    <Section title={title} icon="sketch">
       <IconChoiceField label="toolBody.result" value={spec.result.type} options={RESULT_OPTIONS} change={changeKind} />
       <SelectionBox field={fields[spec.result.type]} spec={spec} change={change} />
     </Section>
@@ -329,17 +271,15 @@ export function ProfileSection<S extends ProfileSpec>({ spec, change, fields, ch
 interface OperationSectionProps<S> extends ToolSectionProps<S> {
   /** The field of the scope, the module's own, so that the page and the module share one. */
   readonly scope: SpecField<S>;
-  /** Where the parameters hold the operation. */
-  readonly access: OperationAccess<S>;
 }
 
 /**
  * The section of the result of solids: the operation chosen by icon, and the bodies it acts on. Nothing while the
  * parameters build sheets, which are always new bodies.
  */
-export function OperationSection<S>({ spec, change, scope, access }: OperationSectionProps<S>) {
+export function OperationSection<S extends ProfileSpec>({ spec, change, scope }: OperationSectionProps<S>) {
   const { app } = useUiContext();
-  const operation = access.get(spec);
+  const operation = solidOperation(spec);
   if (operation === null) {
     return null;
   }
@@ -349,7 +289,9 @@ export function OperationSection<S>({ spec, change, scope, access }: OperationSe
         label="toolBody.operation"
         value={operation.type}
         options={OPERATION_OPTIONS}
-        change={(kind) => change(access.set(spec, withOperationKind(operation, kind, bodyNames(app.store.getState()))))}
+        change={(kind) =>
+          change(withOperation(spec, withOperationKind(operation, kind, bodyNames(app.store.getState()))))
+        }
       />
       {operation.type !== 'newBody' && <SelectionBox field={scope} spec={spec} change={change} />}
     </Section>

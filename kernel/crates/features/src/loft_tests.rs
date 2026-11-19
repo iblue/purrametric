@@ -10,13 +10,14 @@ use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{Vec3, cos, sin, sqrt};
 use pm_operations::LoftError;
 use pm_sketch::{ArcEntity, EntityGeometry, LineEntity, PointEntity, Sketch, SketchEdit};
+use pm_topology::{BodyKind, Closedness};
 
 use crate::prelude::*;
 use crate::tests::{Collect, circle, created, extrude, rectangle, region_reference};
 use crate::{
     BasePlane, Feature, FeatureError, LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OperationError,
-    OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfilePoint, SketchFeature,
-    ToolOperation,
+    OperationKind, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfilePoint, ProfileResult,
+    ReferenceError, SketchFeature, ToolOperation,
 };
 
 /// Inserts a sketch on `placement` from `edits` and regenerates it; its index and the names each edit created.
@@ -71,14 +72,24 @@ fn loft(
     start: Option<Reference>,
     operation: ToolOperation,
 ) -> Result<usize, FeatureError> {
+    loft_as(part, regions, start, ProfileResult::Solid(operation))
+}
+
+/// Inserts the loft of `profile` from `start` that builds `result` and regenerates from it; its index or the failure.
+fn loft_as(
+    part: &mut Part,
+    profile: Vec<Reference>,
+    start: Option<Reference>,
+    result: ProfileResult,
+) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Loft);
     let at = part.insert(Feature::Loft(LoftFeature::new(
         name,
-        regions,
+        profile,
         start,
         Vec::new(),
         Vec::new(),
-        operation,
+        result,
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -99,17 +110,19 @@ fn volumes(part: &Part, at: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The names of the faces after the feature at `at` that it created in the role `role`.
+/// The names of the faces after the feature at `at` that it created in the role `role`, sorted.
 fn faces_with_role(part: &Part, at: usize, role: Token) -> Vec<Name> {
     let state = part.state_after(at).expect("computed");
     let feature = part.features()[at].name();
-    state
+    let mut names: Vec<Name> = state
         .world()
         .faces()
         .iter()
         .map(|(_, f)| f.name().clone())
         .filter(|n| matches!(n.body(), NameBody::Created { creator, role: r, .. } if creator == feature && *r == role))
-        .collect()
+        .collect();
+    names.sort();
+    names
 }
 
 /// The volume of the frustum of a pyramid of height `h` between the areas `a` and `b`.
@@ -161,6 +174,199 @@ fn two_squares_loft_into_a_frustum_named_after_the_sections() {
             side.to_text()
         );
     }
+}
+
+/// The names of the edges of the bodies after the feature at `at` created in the role `role`, sorted.
+fn edges_with_role(part: &Part, at: usize, role: Token) -> Vec<Name> {
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let mut names: Vec<Name> = state
+        .bodies()
+        .iter()
+        .flat_map(|&b| world.body(b).edges())
+        .map(|e| e.name().expect("named at the end of the feature").clone())
+        .filter(|n| matches!(n.body(), NameBody::Created { role: r, .. } if *r == role))
+        .collect();
+    names.sort();
+    names
+}
+
+/// The names `feature` creates in the role `role` from each of the lines of a rectangle with the names `names` (edits
+/// 4 to 7) alone, sorted.
+fn from_lines(feature: &Name, role: Token, names: &[Vec<Name>]) -> Vec<Name> {
+    let mut created: Vec<Name> = names[4..8]
+        .iter()
+        .map(|line| Name::created(feature.clone(), role, vec![line[0].clone()]))
+        .collect();
+    created.sort();
+    created
+}
+
+/// The areas of the sheets after the feature at `at`, in the order of the bodies; asserts that every body is an open
+/// sheet.
+fn sheet_areas(part: &Part, at: usize) -> Vec<f64> {
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            let body = world.body(b);
+            assert_eq!(body.kind(), BodyKind::Sheet);
+            assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Open);
+            body.area(1e-9).expect("converges")
+        })
+        .collect()
+}
+
+/// The area of the four trapezia between the squares of [`two_squares`]: the sides 4 and 2, 10 apart and 1 inward,
+/// so of the slant height √(10² + 1²).
+fn walls_area() -> f64 {
+    4.0 * (4.0 + 2.0) / 2.0 * sqrt(101.0)
+}
+
+#[test]
+fn a_loft_as_a_surface_is_the_side_faces_of_its_solid_with_a_named_boundary() {
+    let (mut solid, bottom, top) = two_squares();
+    let regions = vec![region_reference(&solid, bottom, 0), region_reference(&solid, top, 0)];
+    let lofted = loft(&mut solid, regions, None, ToolOperation::NewBody).expect("the solid regenerates");
+    let sides = faces_with_role(&solid, lofted, Token::Side);
+    assert_eq!(sides.len(), 4);
+
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, below) = square_at(&mut part, 0.0, 4.0, 0.0);
+    let (top, above) = square_at(&mut part, 1.0, 2.0, 10.0);
+    let regions = vec![region_reference(&part, bottom, 0), region_reference(&part, top, 0)];
+    let at = loft_as(&mut part, regions, None, ProfileResult::Surface).expect("the surface regenerates");
+    let areas = sheet_areas(&part, at);
+    assert_eq!(areas.len(), 1, "one sheet of the four walls");
+    assert_close(areas[0], walls_area());
+    // The same feature, so the same names: the faces of the sheet are the side faces of the solid.
+    assert_eq!(faces_with_role(&part, at, Token::Side), sides);
+    assert!(faces_with_role(&part, at, Token::Start).is_empty() && faces_with_role(&part, at, Token::End).is_empty());
+    let feature = part.features()[at].name().clone();
+    assert_eq!(
+        edges_with_role(&part, at, Token::StartEdge),
+        from_lines(&feature, Token::StartEdge, &below)
+    );
+    assert_eq!(
+        edges_with_role(&part, at, Token::EndEdge),
+        from_lines(&feature, Token::EndEdge, &above)
+    );
+}
+
+/// The references of a section of the square sketched at `at` with the names `names`: its four lines, a closed chain
+/// (`curves`), or its region.
+fn square_section(part: &Part, at: usize, names: &[Vec<Name>], curves: bool) -> Vec<Reference> {
+    if curves {
+        // Not in the order of the chain: the chain orders them.
+        [6, 4, 7, 5]
+            .iter()
+            .map(|&line| reference(part, at, &names[line][0]))
+            .collect()
+    } else {
+        vec![region_reference(part, at, 0)]
+    }
+}
+
+#[test]
+fn a_section_of_a_closed_chain_of_curves_lofts_as_the_region_it_bounds() {
+    let lofted = |curves_below: bool, curves_above: bool| {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        let (bottom, below) = square_at(&mut part, 0.0, 4.0, 0.0);
+        let (top, above) = square_at(&mut part, 1.0, 2.0, 10.0);
+        let mut profile = square_section(&part, bottom, &below, curves_below);
+        profile.extend(square_section(&part, top, &above, curves_above));
+        let at = loft_as(&mut part, profile, None, ProfileResult::Surface).expect("the surface regenerates");
+        (
+            faces_with_role(&part, at, Token::Side),
+            edges_with_role(&part, at, Token::StartEdge),
+            edges_with_role(&part, at, Token::EndEdge),
+            sheet_areas(&part, at),
+        )
+    };
+    let (sides, start, end, areas) = lofted(false, false);
+    assert_eq!((sides.len(), start.len(), end.len(), areas.len()), (4, 4, 4, 1));
+    for (below, above) in [(true, true), (true, false), (false, true)] {
+        let (chain_sides, chain_start, chain_end, chain_areas) = lofted(below, above);
+        assert_eq!((&chain_sides, &chain_start, &chain_end), (&sides, &start, &end));
+        assert_close(chain_areas[0], areas[0]);
+    }
+}
+
+/// A sketch on `placement` of the square [x, x + side]² with a circle of radius `r` about its centre; its index and
+/// the reference to its region between the two, the one with a hole.
+fn square_with_hole(part: &mut Part, placement: PlaneChoice, x: f64, side: f64, r: f64) -> (usize, Reference) {
+    let centre = x + side / 2.0;
+    let (at, _) = sketch_of_batches(
+        part,
+        placement,
+        &[rectangle(x, x, side, side), circle(centre, centre, r)],
+    );
+    let state = part.state_after(at).expect("computed");
+    let regions = &state.sketches().last().expect("the sketch").regions;
+    let ring = regions
+        .iter()
+        .find(|r| r.loops.len() == 2)
+        .expect("the region with the hole");
+    (at, reference(part, at, &ring.name))
+}
+
+#[test]
+fn the_holes_of_the_sections_loft_into_a_sheet_of_their_own() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (_, below) = square_with_hole(&mut part, PlaneChoice::Base(BasePlane::Top), 0.0, 4.0, 1.0);
+    let plane = above_top(&mut part, 10.0);
+    let (_, above) = square_with_hole(&mut part, plane, 1.0, 2.0, 0.5);
+    let at = loft_as(&mut part, vec![below, above], None, ProfileResult::Surface).expect("the surface regenerates");
+    let areas = sheet_areas(&part, at);
+    assert_eq!(areas.len(), 2, "the walls and the wall of the hole share no edge");
+    assert_close(areas[0], walls_area());
+    // The frustum of a cone between the radii 1 and 0.5, 10 apart: π · (r₀ + r₁) · √(h² + (r₀ − r₁)²).
+    assert_close(areas[1], PI * 1.5 * sqrt(100.25));
+    let state = part.state_after(at).expect("computed");
+    let names: Vec<&Name> = state.bodies().iter().map(|&b| state.world().body(b).name()).collect();
+    assert_ne!(names[0], names[1], "the sheets are told apart");
+}
+
+#[test]
+fn a_curve_is_no_profile_of_a_solid_and_a_section_of_curves_is_one_closed_chain() {
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, _) = square_at(&mut part, 0.0, 4.0, 0.0);
+    let (top, above) = square_at(&mut part, 1.0, 2.0, 10.0);
+    let sketch = part.features()[top].name().clone();
+    let region = region_reference(&part, bottom, 0);
+    let lines = |lines: &[usize]| -> Vec<Reference> {
+        lines
+            .iter()
+            .map(|&line| reference(&part, top, &above[line][0]))
+            .collect()
+    };
+    let profile =
+        |section: Vec<Reference>| -> Vec<Reference> { std::iter::once(region.clone()).chain(section).collect() };
+    let (closed, open) = (profile(lines(&[4, 5, 6, 7])), profile(lines(&[4, 5, 6])));
+    let mut mixed = profile(lines(&[4, 5, 6, 7]));
+    mixed.push(region_reference(&part, top, 0));
+
+    let error = loft(&mut part, closed, None, ToolOperation::NewBody).expect_err("a curve in the profile of a solid");
+    assert!(
+        matches!(&error, FeatureError::Reference(1, ReferenceError::WrongKind)),
+        "{error:?}"
+    );
+    let at = part.features().len() - 1;
+    part.remove(at);
+    let error = loft_as(&mut part, open, None, ProfileResult::Surface).expect_err("an open chain");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::SectionOpen { sketch: s }) if *s == sketch),
+        "{error:?}"
+    );
+    let at = part.features().len() - 1;
+    part.remove(at);
+    let error = loft_as(&mut part, mixed, None, ProfileResult::Surface).expect_err("a region and curves");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::SectionNotConnected { sketch: s }) if *s == sketch),
+        "{error:?}"
+    );
 }
 
 #[test]
@@ -243,11 +449,11 @@ fn a_reference_to_a_cap_survives_switching_the_result_kind() {
     let scope = vec![Reference::new(state, body).expect("the block exists")];
     let added = LoftFeature::new(
         new_body.header().name().clone(),
-        new_body.regions().to_vec(),
+        new_body.profile().to_vec(),
         None,
         Vec::new(),
         Vec::new(),
-        ToolOperation::Add(scope),
+        ProfileResult::Solid(ToolOperation::Add(scope)),
     );
     part.replace(at, Feature::Loft(added));
     part.regenerate(at).expect("the union regenerates");
@@ -409,7 +615,14 @@ fn a_connection_a_corner_on_twists_two_squares() {
         ],
     };
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, regions, None, vec![twist], Vec::new(), ToolOperation::NewBody);
+    let feature = LoftFeature::new(
+        name,
+        regions,
+        None,
+        vec![twist],
+        Vec::new(),
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
     let at = part.insert(Feature::Loft(feature));
     part.regenerate(at).expect("the loft regenerates");
     // The rulings from each corner to the next one above: their midpoints make a square of half the area, so
@@ -434,7 +647,7 @@ fn a_connection_inside_the_lines_where_the_rules_match_keeps_the_shape() {
         None,
         vec![middle],
         Vec::new(),
-        ToolOperation::NewBody,
+        ProfileResult::Solid(ToolOperation::NewBody),
     )));
     part.regenerate(at).expect("the loft regenerates");
     assert_close(volumes(&part, at)[0], 160.0);
@@ -479,7 +692,7 @@ fn a_connection_off_the_outer_loop_of_its_section_fails() {
             None,
             connections,
             Vec::new(),
-            ToolOperation::NewBody,
+            ProfileResult::Solid(ToolOperation::NewBody),
         );
         let at = part.insert(Feature::Loft(feature));
         let error = part.regenerate(at).map_err(|f| f.error).expect_err("off its section");
@@ -501,7 +714,14 @@ fn connections_that_cross_name_the_sketch_of_the_section() {
     };
     let connections = vec![connect(0, 0), connect(1, 3), connect(2, 1)];
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, regions, None, connections, Vec::new(), ToolOperation::NewBody);
+    let feature = LoftFeature::new(
+        name,
+        regions,
+        None,
+        connections,
+        Vec::new(),
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
     let at = part.insert(Feature::Loft(feature));
     let error = part.regenerate(at).map_err(|f| f.error).expect_err("crossing");
     let FeatureError::Operation(failure) = error else {
@@ -584,7 +804,14 @@ fn the_connectors_run_where_the_loft_puts_its_side_edges_and_name_their_connecti
         ],
     };
     let name = part.features()[at].name().clone();
-    let feature = LoftFeature::new(name, regions, None, vec![twist], Vec::new(), ToolOperation::NewBody);
+    let feature = LoftFeature::new(
+        name,
+        regions,
+        None,
+        vec![twist],
+        Vec::new(),
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
     part.replace(at, Feature::Loft(feature));
     part.regenerate(at).expect("the loft regenerates");
     let connectors = connectors_of(&part, at);
@@ -627,7 +854,7 @@ fn a_connector_taken_as_a_connection_keeps_the_loft() {
             None,
             vec![connection],
             Vec::new(),
-            ToolOperation::NewBody,
+            ProfileResult::Solid(ToolOperation::NewBody),
         );
         part.replace(at, Feature::Loft(feature));
         part.regenerate(at).expect("the loft regenerates");
@@ -639,7 +866,14 @@ fn a_connector_taken_as_a_connection_keeps_the_loft() {
 /// failure.
 fn guided_loft(part: &mut Part, regions: Vec<Reference>, guides: Vec<Reference>) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Loft);
-    let feature = LoftFeature::new(name, regions, None, Vec::new(), guides, ToolOperation::NewBody);
+    let feature = LoftFeature::new(
+        name,
+        regions,
+        None,
+        Vec::new(),
+        guides,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
     let at = part.insert(Feature::Loft(feature));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }

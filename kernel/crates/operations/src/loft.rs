@@ -1,5 +1,6 @@
 //! The loft through planar sections: a solid from a stack of planar sheets, one per section, with two caps and one
-//! side face per matched piece through all sections ([`crate::OperationsWorld::loft`]). This module holds the matching
+//! side face per matched piece through all sections ([`crate::OperationsWorld::loft`]), or the side faces alone as
+//! sheets ([`crate::OperationsWorld::loft_sheets`]). This module holds the matching
 //! of the sections, steps 1 to 7 below: which piece of each section runs into which piece of the next, and where a
 //! section is split so that every section has as many pieces as the richest one. The surfaces, their checks and the
 //! cells of the result, steps 8 to 10, are built from it in [`build`].
@@ -1666,7 +1667,7 @@ fn split(world: &mut World, plans: &[ChainPlan]) -> Vec<MatchedLoop> {
 
 mod build;
 
-pub(crate) use build::loft;
+pub(crate) use build::{loft, loft_sheets};
 
 #[cfg(test)]
 mod operation_tests;

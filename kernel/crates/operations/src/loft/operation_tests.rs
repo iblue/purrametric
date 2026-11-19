@@ -13,7 +13,7 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, cos, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Closedness, Direction, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
 
 use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, square, vertex_at};
 use super::{LoftCell, LoftError, SheetConnection, SheetGuide};
@@ -316,6 +316,130 @@ fn a_tube_with_a_hole_lofts_its_hole_too() {
     let (_, volume, faces) = lofted(&mut world, &[a, b], None);
     assert_volume(volume, 28.0 - PI * 3.0 * (1.0 + 0.5 + 0.25) / 3.0);
     assert_eq!(faces, 7);
+}
+
+/// The side faces of `bodies`, every face but the caps the namer names: each by its name, its surface and its facing,
+/// sorted by name.
+fn side_faces(world: &World, bodies: &[BodyId]) -> Vec<(Name, Surface, Facing)> {
+    let feature = name(Token::Loft, 1);
+    let caps = [Token::Start, Token::End].map(|role| Name::created(feature.clone(), role, vec![]));
+    let mut sides: Vec<(Name, Surface, Facing)> = bodies
+        .iter()
+        .flat_map(|&b| world.body(b).faces())
+        .filter(|f| !caps.contains(f.name()))
+        .map(|f| (f.name().clone(), f.surface().clone(), f.facing()))
+        .collect();
+    sides.sort_by(|a, b| a.0.cmp(&b.0));
+    sides
+}
+
+/// Lofts the sections `sections` makes in a world into a solid and, in another world, into sheets, and asserts that
+/// the faces of the sheets are the side faces of the solid: the same names, surfaces and facings. Returns the world of
+/// the sheets and the sheets, checked as sheets of one shell each.
+fn sheets_against_solid(sections: impl Fn(&mut World) -> Vec<BodyId>) -> (World, Vec<BodyId>) {
+    let mut of_solid = World::new();
+    let bodies = sections(&mut of_solid);
+    let (solid, ..) = lofted(&mut of_solid, &bodies, None);
+    let expected = side_faces(&of_solid, &[solid]);
+
+    let mut world = World::new();
+    let bodies = sections(&mut world);
+    let sheets = world
+        .loft_sheets(&bodies, None, &[], &[], name(Token::Body, 2), namer())
+        .expect("the sheets of the sections");
+    for &b in &bodies {
+        world.remove_body(b);
+    }
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_edges_and_vertices(&mut world);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+    assert_eq!(side_faces(&world, &sheets), expected);
+    for &sheet in &sheets {
+        let body = world.body(sheet);
+        assert_eq!((body.kind(), body.data().shells().len()), (BodyKind::Sheet, 1));
+    }
+    (world, sheets)
+}
+
+#[test]
+fn the_sheets_of_a_loft_are_the_side_faces_of_its_solid_without_caps() {
+    let (world, sheets) = sheets_against_solid(|world| {
+        vec![
+            sheet(world, &[square_of(4.0, 0.0)], 0.0, false),
+            sheet(world, &[square_of(2.0, 3.0)], 3.0, false),
+        ]
+    });
+    assert_eq!(sheets.len(), 1);
+    let body = world.body(sheets[0]);
+    assert_eq!(
+        (body.faces().count(), body.edges().count(), body.vertices().count()),
+        (4, 12, 8)
+    );
+    assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Open);
+    let boundary = body.edges().filter(|e| e.data().lane_count() == 1).count();
+    assert_eq!(boundary, 8, "the copies of both squares");
+    // Four trapezia between the sides 4 and 2, their slant height √(3² + 1²).
+    let area = body.area(1e-10).expect("converges");
+    assert!((area - 4.0 * 3.0 * sqrt(10.0)).abs() < 1e-8, "{area}");
+    // A section read upside down and one of another shape are the solid's as well.
+    sheets_against_solid(|world| {
+        let upside_down = polygon(&[(-1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)], 3.0);
+        vec![
+            sheet(world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false),
+            sheet(world, &[upside_down], 3.0, true),
+        ]
+    });
+}
+
+#[test]
+fn the_contours_of_a_section_with_a_hole_loft_into_a_sheet_each() {
+    let (world, sheets) = sheets_against_solid(|world| {
+        let hole = |z: f64, r: f64| circle(Vec3::new(0.0, 0.0, z), r, Direction::Against);
+        vec![
+            sheet(world, &[square_of(4.0, 0.0), hole(0.0, 1.0)], 0.0, false),
+            sheet(world, &[square_of(2.0, 3.0), hole(3.0, 0.5)], 3.0, false),
+        ]
+    });
+    assert_eq!(sheets.len(), 2, "the walls and the wall of the hole share no edge");
+    let faces: Vec<usize> = sheets.iter().map(|&s| world.body(s).faces().count()).collect();
+    assert_eq!(faces, vec![4, 1]);
+    assert_eq!(world.body(sheets[0]).name(), world.body(sheets[1]).name());
+    // The cone of the hole between the radii 1 and 0.5 over the height 3 faces its axis, away from the area.
+    let cone = world.body(sheets[1]).faces().next().expect("a face");
+    let uv = cone.uv_box().center();
+    let at = cone.surface().eval(uv.x, uv.y);
+    assert!(cone.normal(uv).dot(Vec3::new(-at.x, -at.y, 0.0)) > 0.0);
+}
+
+#[test]
+fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+    let b = sheet(&mut world, &[square(4.0)], 4.0, false);
+    let mut cells = Vec::new();
+    world
+        .loft_sheets(&[a, b], None, &[], &[], name(Token::Body, 2), |_, cell| {
+            cells.push(format!("{cell:?}"));
+            match cell {
+                LoftCell::Side(..) => Some(name(Token::Side, cells.len() as u32)),
+                LoftCell::Cap(..) => panic!("sheets have no caps"),
+                _ => None,
+            }
+        })
+        .expect("a loft");
+    let count = |kind: &str| cells.iter().filter(|c| c.starts_with(kind)).count();
+    assert_eq!(
+        (count("Side"), count("Rail"), count("EdgeCopy"), count("VertexCopy")),
+        (4, 4, 8, 8)
+    );
+    assert_eq!(cells.len(), 24, "every cell of the solid but its two caps");
+    // Two sections in one plane are too short for sheets as for a solid.
+    let c = sheet(&mut world, &[square(4.0)], 4.0, false);
+    assert_eq!(
+        world.loft_sheets(&[b, c], None, &[], &[], name(Token::Body, 3), namer()),
+        Err(LoftError::TooShort(1))
+    );
 }
 
 #[test]

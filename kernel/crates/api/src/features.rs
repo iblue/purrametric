@@ -203,7 +203,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             result: result_view(f.result(), names),
         },
         Feature::Loft(f) => FeatureSpec::Loft {
-            regions: f.regions().iter().map(|r| names.id(r.name())).collect(),
+            profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
             start: f.start().map(|r| names.id(r.name())),
             connections: f
                 .connections()
@@ -220,7 +220,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| names.id(r.name())).collect(),
-            operation: operation_view(f.operation(), names),
+            result: result_view(f.result(), names),
         },
         Feature::Boolean(f) => {
             let mut ids = |refs: &[Reference]| refs.iter().map(|r| names.id(r.name())).collect();
@@ -639,13 +639,13 @@ pub fn build_feature(
             Ok(Feature::Sweep(SweepFeature::new(name, profile, path, *twist, result)))
         }
         FeatureSpec::Loft {
-            regions,
+            profile,
             start,
             connections,
             guides,
-            operation,
+            result,
         } => {
-            let regions = references(regions, "a loft lofts at least one region", input, names)?;
+            let profile = references(profile, "a loft lofts at least one region or curve", input, names)?;
             let start = start.map(|start| reference(start, input, names)).transpose()?;
             let connections = connections
                 .iter()
@@ -667,14 +667,14 @@ pub fn build_feature(
                 .iter()
                 .map(|&g| reference(g, input, names))
                 .collect::<Result<_, Refusal>>()?;
-            let operation = kernel_operation(operation, input, names)?;
+            let result = kernel_result(result, input, names)?;
             Ok(Feature::Loft(LoftFeature::new(
                 name,
-                regions,
+                profile,
                 start,
                 connections,
                 guides,
-                operation,
+                result,
             )))
         }
         FeatureSpec::Boolean { operation } => {
@@ -1010,17 +1010,17 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(result.scope());
         }
         Some(FeatureSpec::Loft {
-            regions,
+            profile,
             start,
             connections,
             guides,
-            operation,
+            result,
         }) => {
-            found.extend(regions);
+            found.extend(profile);
             found.extend(*start);
             found.extend(connections.iter().flat_map(|c| c.points.iter().map(|p| p.entity)));
             found.extend(guides);
-            found.extend(operation.scope());
+            found.extend(result.scope());
         }
         Some(FeatureSpec::Boolean { operation }) => match operation {
             BooleanOperation::Unite { bodies } | BooleanOperation::Intersect { bodies } => found.extend(bodies),

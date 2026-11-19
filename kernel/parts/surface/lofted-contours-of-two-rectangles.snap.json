@@ -1,0 +1,67 @@
+{
+  "test": "surface/lofted-contours-of-two-rectangles",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "504da6d808aa8b1b",
+  "bodies": [
+    {
+      "name": "Loft 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 498.77111549046657,
+      "centroid": [
+        10.0,
+        5.0,
+        5.000000000000003
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.000000000000005
+      ],
+      "faceNames": [
+        "Loft 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1)",
+        "Loft 1 · Side(Sketch 1 / Line 2, Sketch 2 / Line 2)",
+        "Loft 1 · Side(Sketch 1 / Line 3, Sketch 2 / Line 3)",
+        "Loft 1 · Side(Sketch 1 / Line 4, Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Loft 1",
+      "counters": {
+        "CurveEvaluations": 340,
+        "QuadratureIntervals": 8,
+        "SurfaceEvaluations": 178
+      }
+    }
+  ]
+}

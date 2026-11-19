@@ -1,0 +1,13 @@
+description = "The loft of surface/lofted-contours-of-two-rectangles with its first section chosen as the four lines of the rectangle, a closed chain, and the second as its region: the same sheet."
+
+# Checked by hand: a closed chain of curves is the loop of the region it bounds, so the sheet is that of
+# surface/lofted-contours-of-two-rectangles: the same cells and the same area.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 498.77111549046657

@@ -4551,11 +4551,13 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
         .expect("a corner of the rectangle")
         .name;
     let loft = FeatureSpec::Loft {
-        regions: vec![bottom, top],
+        profile: vec![bottom, top],
         start: Some(corner),
         connections: vec![],
         guides: vec![],
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let (lofted, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: loft.clone() },
@@ -4576,12 +4578,45 @@ fn a_loft_between_two_sketches_survives_the_file_with_its_start() {
     };
     let (opened, views) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
-    let FeatureSpec::Loft { regions, start, .. } = &opened.features[3].spec else {
+    let FeatureSpec::Loft { profile, start, .. } = &opened.features[3].spec else {
         panic!("a loft")
     };
-    assert_eq!(regions.len(), 2);
+    assert_eq!(profile.len(), 2);
     assert!(start.is_some(), "the start is saved");
     assert_eq!(views[0].bodies[0].faces.len(), 6);
+}
+
+#[test]
+fn a_loft_as_a_surface_builds_a_sheet_without_caps_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (bottom, top, _) = two_rectangles(&mut ui);
+    let loft = FeatureSpec::Loft {
+        profile: vec![bottom, top],
+        start: None,
+        connections: vec![],
+        guides: vec![],
+        result: ProfileResult::Surface,
+    };
+    let (lofted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: loft.clone() },
+        quality: None,
+    }));
+    assert_eq!(lofted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(lofted.features[3].spec, loft);
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(
+        views[0].bodies[0].faces.len(),
+        4,
+        "the four sides of the prism, no caps"
+    );
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (opened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[3].status, FeatureStatus::Ok);
+    assert_eq!(opened.features[3].spec, loft, "the same names in the same session");
+    assert_eq!(views[0].bodies[0].faces.len(), 4);
 }
 
 #[test]
@@ -4589,11 +4624,13 @@ fn a_loft_preview_shows_its_connectors_and_a_connection_from_them_survives_the_f
     let mut ui = Ui::new();
     let (bottom, top, _) = two_rectangles(&mut ui);
     let mut loft = FeatureSpec::Loft {
-        regions: vec![bottom, top],
+        profile: vec![bottom, top],
         start: None,
         connections: vec![],
         guides: vec![],
-        operation: ToolOperation::NewBody,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
     };
     let ReplyBody::Previewed { connectors, .. } = ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert { spec: loft.clone() },

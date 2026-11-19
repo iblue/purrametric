@@ -9,7 +9,8 @@
 //! 9. **Cells:** the copies of the vertices and edges of the first and the last section, a side edge per matched vertex
 //!    (smooth where every section is smooth there, no guide runs and the map of its stretch misses no anchor, along the
 //!    guide where one does), the caps from the faces of the first and the last section, a side face per piece, all
-//!    through the rules of the product ([`add_cap`], [`add_side`]).
+//!    through the rules of the product ([`add_cap`], [`add_side`]). A loft of the contours of its sections
+//!    ([`loft_sheets`]) has the same cells without the caps, and is a sheet per chain of loops.
 //! 10. **Penetration:** a result that runs through itself fails.
 //!
 //! The orientation follows the rules of the sweep with the derivative S_v of the loft surface at the first section in
@@ -44,7 +45,7 @@ use super::{
     match_sections,
 };
 use crate::SweepEnd;
-use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, side_facing};
+use crate::product::{SideLoops, SidePiece, Swept, add_cap, add_side, is_smooth, sheet_bodies, side_facing};
 use crate::unnamed;
 
 /// The largest slope of the map of a section at a smooth vertex relative to the secant of its piece: 2, the most the
@@ -624,6 +625,51 @@ pub(crate) fn loft(
     connections: &[SheetConnection],
     guides: &[SheetGuide],
     body: Name,
+    name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+) -> Result<BodyId, LoftError> {
+    let target = Target {
+        kind: BodyKind::Solid,
+        name: body,
+    };
+    lofted(world, bodies, start, connections, guides, target, name)
+}
+
+/// See [`crate::OperationsWorld::loft_sheets`].
+pub(crate) fn loft_sheets(
+    world: &mut World,
+    bodies: &[BodyId],
+    start: Option<VertexId>,
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+    body: Name,
+    name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+) -> Result<Vec<BodyId>, LoftError> {
+    let target = Target {
+        kind: BodyKind::Sheet,
+        name: body,
+    };
+    let sheet = lofted(world, bodies, start, connections, guides, target, name)?;
+    Ok(sheet_bodies(world, sheet))
+}
+
+/// The body a loft builds.
+struct Target {
+    /// A solid, with the faces of the first and the last section as its caps, or a sheet of one shell of the side
+    /// faces alone, whose pieces the caller makes bodies of ([`sheet_bodies`]).
+    kind: BodyKind,
+    /// Its name.
+    name: Name,
+}
+
+/// The loft through the sections `bodies` as the one body `target`. The other parameters as for
+/// [`crate::OperationsWorld::loft`].
+fn lofted(
+    world: &mut World,
+    bodies: &[BodyId],
+    start: Option<VertexId>,
+    connections: &[SheetConnection],
+    guides: &[SheetGuide],
+    target: Target,
     mut name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     Trace::span(Span::Loft, Module::Operations, || {
@@ -769,7 +815,7 @@ pub(crate) fn loft(
             smooth: &smooth,
             guided: &guided,
         };
-        build(world, &matching, rails, &sides, (up, end_up), body, &mut name)
+        build(world, &matching, rails, &sides, (up, end_up), target, &mut name)
     })
 }
 
@@ -800,7 +846,7 @@ struct Copies {
 
 /// Creates the cells of the loft (see the module): asks the names of all faces before anything is created, then the
 /// body, the copies, the side edges with the vertices where joints cut them, the edges across the pieces at the
-/// joints, the caps and the side faces, and checks that the result does not run through itself.
+/// joints, the caps of a solid and the side faces, and checks that the result does not run through itself.
 ///
 /// # Parameters
 /// - `world`: the world of the sheets and the result.
@@ -808,7 +854,7 @@ struct Copies {
 /// - `rails`: which side edges are smooth and which run along a guide.
 /// - `sides`: the parts of the matched pieces with their surfaces, chain by chain, piece by piece, part by part.
 /// - `up`, `end_up`: the side faces leave the first and the last section to the side of its normal.
-/// - `body`: the name of the result.
+/// - `target`: the body to build: a solid, with caps, or a sheet, without, and its name.
 /// - `name`: the callback of the feature.
 ///
 /// # Errors
@@ -819,19 +865,22 @@ fn build(
     rails: RailKinds<'_>,
     sides: &[Side],
     (up, end_up): (bool, bool),
-    body: Name,
+    target: Target,
     name: &mut impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
 ) -> Result<BodyId, LoftError> {
     let sections = &matching.sections;
     let n = sections.len();
     let ends = [(SweepEnd::Start, &sections[0]), (SweepEnd::End, &sections[n - 1])];
     let mut face_name = |world: &World, cell: LoftCell<'_>| name(world, cell).unwrap_or_else(|| unnamed(cell));
-    let caps = ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face().face, end)));
+    let caps = match target.kind {
+        BodyKind::Solid => Some(ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face().face, end)))),
+        BodyKind::Sheet => None,
+    };
     let side_names: Vec<Name> = sides
         .iter()
         .map(|side| face_name(world, LoftCell::Side(&side.edges, &side.guide_pieces)))
         .collect();
-    let result = world.add_body(BodyKind::Solid, body);
+    let result = world.add_body(target.kind, target.name);
     let shell = world.add_shell(result);
     let mut copies = Copies::default();
     for (end, s) in ends {
@@ -868,7 +917,7 @@ fn build(
         joints,
         up,
     };
-    for ((end, s), cap) in ends.into_iter().zip(caps) {
+    for ((end, s), cap) in ends.into_iter().zip(caps.into_iter().flatten()) {
         let reversed = match end {
             SweepEnd::Start => up,
             SweepEnd::End => !end_up,

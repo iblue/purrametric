@@ -1156,7 +1156,14 @@ describe('Viewport', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'loft', regions: [12, 12], start: null, connections: [], guides: [], operation: { type: 'newBody' } },
+        {
+          type: 'loft',
+          profile: [12, 12],
+          start: null,
+          connections: [],
+          guides: [],
+          result: { type: 'solid', operation: { type: 'newBody' } },
+        },
         null,
         true,
       ),
@@ -1208,7 +1215,7 @@ describe('Viewport', () => {
     );
     // The regions stay as they were: the press took no pick.
     const { mode } = app.store.getState();
-    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'loft' && mode.draft.spec.regions).toEqual([12, 12]);
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'loft' && mode.draft.spec.profile).toEqual([12, 12]);
     const all = screen.getByRole('checkbox', { name: t('loft.allConnectors') });
     fireEvent.click(all);
     expect(all).toHaveProperty('checked', true);
@@ -1237,7 +1244,14 @@ describe('Viewport', () => {
     await row(feature('Extrude', 1));
     act(() =>
       app.actions.beginFeature(
-        { type: 'loft', regions: [12, 12], start: null, connections: [], guides: [], operation: { type: 'newBody' } },
+        {
+          type: 'loft',
+          profile: [12, 12],
+          start: null,
+          connections: [],
+          guides: [],
+          result: { type: 'solid', operation: { type: 'newBody' } },
+        },
         null,
         true,
       ),

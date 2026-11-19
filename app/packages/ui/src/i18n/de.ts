@@ -415,6 +415,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'loft.sectionsHint':
     'Bereiche von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie durchläuft: ein ' +
     'Querschnitt je Skizze.',
+  'loft.contourSectionsHint':
+    'Bereiche oder Kurven von zwei oder mehr Skizzen wählen, in der Reihenfolge, in der die Ausformung sie ' +
+    'durchläuft: ein Querschnitt je Skizze, seine Bereiche oder Kurven, die eine geschlossene Kette bilden.',
   'loft.start': 'Start',
   'loft.startHint':
     'Optional: einen Eckpunkt eines Querschnitts wählen, an dem die Zuordnung der Querschnitte beginnt.',
@@ -900,9 +903,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.PathFromDifferentSketches':
     'Der Pfad liegt in mehr als einer Skizze ({objects}). Linien und Bögen einer Skizze wählen.',
   'error.Parameter.TooFewSections':
-    'Eine Ausformung braucht Bereiche von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
+    'Eine Ausformung braucht Bereiche oder Kurven von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
   'error.Parameter.SectionNotConnected':
-    'Die in {o0} gewählten Bereiche bilden mehr als ein Profil. Ein Querschnitt ist ein zusammenhängendes Profil.',
+    'Die Auswahl in {o0} bildet mehr als ein Profil oder mehr als eine Kette, oder sie enthält Bereiche und Kurven. ' +
+    'Ein Querschnitt ist ein zusammenhängendes Profil oder eine Kette von Kurven.',
+  'error.Parameter.SectionOpen':
+    'Die in {o0} gewählten Kurven bilden eine offene Kette. Ein Querschnitt aus Kurven ist eine geschlossene Kette.',
   'error.Parameter.StartNotOnSection':
     'Der Start ist kein Punkt eines Querschnitts an einer Ecke seines äußeren Rands. Eine solche Ecke wählen oder keine.',
   'error.Parameter.ConnectionNotOnSection':

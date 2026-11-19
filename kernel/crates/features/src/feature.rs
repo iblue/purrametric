@@ -308,7 +308,7 @@ impl Feature {
             Feature::Extrude(f) => f.profile().iter().collect(),
             Feature::Revolve(f) => f.profile().iter().collect(),
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
-            Feature::Loft(f) => f.regions().iter().chain(f.guides()).collect(),
+            Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
             Feature::Boolean(_) | Feature::Fillet(_) | Feature::Chamfer(_) | Feature::Plane(_) | Feature::Mirror(_) => {
                 Vec::new()

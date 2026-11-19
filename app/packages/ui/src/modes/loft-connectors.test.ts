@@ -199,7 +199,14 @@ describe('the connectors of the open page', () => {
       target: null,
       spec:
         type === 'loft'
-          ? { type, regions: [1, 2], start: null, connections: [], guides: [], operation: { type: 'newBody' } }
+          ? {
+              type,
+              profile: [1, 2],
+              start: null,
+              connections: [],
+              guides: [],
+              result: { type: 'solid', operation: { type: 'newBody' } },
+            }
           : { type, profile: [1], path: [2], twist: 0, result: { type: 'solid', operation: { type: 'newBody' } } },
       awaiting: [],
       previewable: true,

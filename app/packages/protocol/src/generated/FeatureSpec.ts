@@ -14,7 +14,6 @@ import type { PlaneDefinition } from "./PlaneDefinition";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Thread } from "./Thread";
-import type { ToolOperation } from "./ToolOperation";
 
 /**
  * The parameters of a feature.
@@ -83,10 +82,11 @@ twist: number,
  */
 result: ProfileResult, } | { "type": "loft", 
 /**
- * The regions, grouped by sketch into sections; the sections follow the order in which their sketches are
- * first hit, the order of the choice.
+ * The profile, grouped by sketch into sections: per sketch its regions, which form one profile, or for a
+ * surface its curves, entities of the sketch that form one closed chain. The sections follow the order in
+ * which their sketches are first hit, the order of the choice.
  */
-regions: Array<NameId>, 
+profile: Array<NameId>, 
 /**
  * A point of a sketch of a section at a corner of the outer loop of its profile, where the matching of the
  * sections begins; none for the default, the start of the outer loop of the first section with corners.
@@ -104,9 +104,9 @@ connections: Array<LoftConnectionSpec>,
  */
 guides: Array<NameId>, 
 /**
- * What happens to the lofted body.
+ * What the loft builds.
  */
-operation: ToolOperation, } | { "type": "boolean", 
+result: ProfileResult, } | { "type": "boolean", 
 /**
  * What happens to which bodies.
  */

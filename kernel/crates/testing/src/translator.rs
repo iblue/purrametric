@@ -3920,7 +3920,7 @@ impl Sweep {
                 start.clone(),
                 connections.clone(),
                 guides.clone(),
-                operation,
+                ProfileResult::Solid(operation),
             )),
         }
     }

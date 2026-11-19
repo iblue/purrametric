@@ -22,7 +22,6 @@ import {
   OperationSection,
   profileComplete,
   profileFields,
-  profileOperation,
   ProfileSection,
   scopeField,
   selectedRegions,
@@ -81,10 +80,7 @@ export const SWEEP_MEASURES: FeatureMeasures<SweepSpec> = {
 
 const PROFILE = profileFields<SweepSpec>();
 
-/** Where a sweep holds the operation of its solids. */
-const OPERATION = profileOperation<SweepSpec>();
-
-const SCOPE: SelectionField<'sweep'> = scopeField(OPERATION);
+const SCOPE: SelectionField<'sweep'> = scopeField<SweepSpec>();
 
 /** The field of the path: lines, arcs and ellipses of a sketch, in any order; the kernel chains them. */
 const PATH: SelectionField<'sweep'> = nameListField(
@@ -138,7 +134,7 @@ function SweepPage({ spec, awaiting, change }: FeaturePageProps<'sweep'>) {
           change={(twist) => change({ ...spec, twist })}
         />
       </Section>
-      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
+      <OperationSection {...props} scope={SCOPE} />
     </>
   );
 }

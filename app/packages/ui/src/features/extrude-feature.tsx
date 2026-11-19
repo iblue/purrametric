@@ -28,7 +28,6 @@ import {
   OperationSection,
   profileComplete,
   profileFields,
-  profileOperation,
   ProfileSection,
   type ResultKind,
   scopeField,
@@ -282,10 +281,7 @@ export const EXTRUDE_MEASURES: FeatureMeasures<ExtrudeSpec> = {
 
 const PROFILE = profileFields<ExtrudeSpec>();
 
-/** Where an extrusion holds the operation of its solids. */
-const OPERATION = profileOperation<ExtrudeSpec>();
-
-const SCOPE: SelectionField<'extrude'> = scopeField(OPERATION);
+const SCOPE: SelectionField<'extrude'> = scopeField<ExtrudeSpec>();
 
 /** The texts of the fields of an end up to an object, by its kind: the label per end, and the hint. */
 const END_FIELD_TEXTS: {
@@ -620,7 +616,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           </>
         )}
       </Section>
-      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
+      <OperationSection {...props} scope={SCOPE} />
     </>
   );
 }

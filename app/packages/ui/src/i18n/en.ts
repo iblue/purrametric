@@ -402,6 +402,9 @@ export const en = {
   'loft.sections': 'Sections',
   'loft.sectionsHint':
     'Pick regions of two or more sketches, in the order the loft runs through them: one section per sketch.',
+  'loft.contourSectionsHint':
+    'Pick regions or curves of two or more sketches, in the order the loft runs through them: one section per ' +
+    'sketch, its regions or curves that form a closed chain.',
   'loft.start': 'Start',
   'loft.startHint': 'Optional: pick a corner point of a section where the matching of the sections begins.',
   'loft.connections': 'Connections',
@@ -866,9 +869,11 @@ export const en = {
   'error.Parameter.AxisNotStraight': '{o0} is not straight. Choose a line or a straight edge as the axis.',
   'error.Parameter.PathFromDifferentSketches':
     'The path lies in more than one sketch ({objects}). Choose lines and arcs of one sketch.',
-  'error.Parameter.TooFewSections': 'A loft needs regions of at least two sketches, one section per sketch.',
+  'error.Parameter.TooFewSections': 'A loft needs regions or curves of at least two sketches, one section per sketch.',
   'error.Parameter.SectionNotConnected':
-    'The regions chosen in {o0} form more than one profile. A section is one connected profile.',
+    'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
+    'one connected profile or one chain of curves.',
+  'error.Parameter.SectionOpen': 'The curves chosen in {o0} form an open chain. A section of curves is a closed chain.',
   'error.Parameter.StartNotOnSection':
     'The start is no point of a section at a corner of its outer boundary. Pick such a corner, or none.',
   'error.Parameter.ConnectionNotOnSection':

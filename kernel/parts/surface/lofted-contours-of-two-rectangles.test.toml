@@ -1,0 +1,14 @@
+description = "A rectangle of 20 × 10 on Top and one of 10 × 5 from the same corner on a plane offset by 10 from Top (Plane 1), lofted as a surface: the four sides of the frustum of loft/frustum-between-two-rectangles without its caps, one sheet."
+
+# Checked by hand: the sides of the frustum of loft/frustum-between-two-rectangles, its area less the caps 200 and 50:
+# on y = 0 and x = 0 (20 + 10)/2 · 10 = 150 and (10 + 5)/2 · 10 = 75, the slanted ones (10 + 5)/2 · √200 and
+# (20 + 10)/2 · √125. Four faces, the four lines of each rectangle as the boundary and four side edges.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 498.77111549046657

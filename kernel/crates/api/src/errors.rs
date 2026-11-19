@@ -171,6 +171,9 @@ impl Coded for ParameterError {
             ParameterError::SectionNotConnected { sketch } => {
                 data.segment("SectionNotConnected").objects([sketch]);
             }
+            ParameterError::SectionOpen { sketch } => {
+                data.segment("SectionOpen").objects([sketch]);
+            }
             ParameterError::StartNotOnSection => {
                 data.segment("StartNotOnSection");
             }

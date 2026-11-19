@@ -24,7 +24,7 @@ import {
   withExtrudeResult,
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
-import { MIN_LOFT_REGIONS, newLoft } from './loft-feature';
+import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
@@ -704,11 +704,11 @@ describe('newLoft', () => {
   it('lofts the selected regions in the order selected without a start, connections or guides, added to every body', () => {
     expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
       type: 'loft',
-      regions: [6],
+      profile: [6],
       start: null,
       connections: [],
       guides: [],
-      operation: { type: 'add', scope: [9] },
+      result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
 
@@ -716,7 +716,7 @@ describe('newLoft', () => {
     const state = stateWithFaces([]);
     const spec = {
       ...newLoft(state),
-      regions: [6, 9],
+      profile: [6, 9],
       connections: [
         {
           points: [
@@ -774,15 +774,17 @@ describe('newLoft', () => {
       { kind: 'name', name: 14 },
       { kind: 'name', name: 15 },
     ]);
-    expect(curve && FEATURES.loft.complete({ ...curve, regions: [6, 9] })).toBe(true);
+    expect(curve && FEATURES.loft.complete({ ...curve, profile: [6, 9] })).toBe(true);
   });
 
   it('is complete with two regions at least and a scope where the operation needs one', () => {
-    const spec = { ...newLoft(stateWithFaces([])), regions: [6, 9] };
-    expect(MIN_LOFT_REGIONS).toBe(2);
+    const spec = { ...newLoft(stateWithFaces([])), profile: [6, 9] };
+    expect(MIN_LOFT_PROFILE).toBe(2);
     expect(FEATURES.loft.complete(spec)).toBe(true);
-    expect(FEATURES.loft.complete({ ...spec, regions: [6] })).toBe(false);
-    expect(FEATURES.loft.complete({ ...spec, operation: { type: 'add', scope: [] } })).toBe(false);
+    expect(FEATURES.loft.complete({ ...spec, profile: [6] })).toBe(false);
+    expect(FEATURES.loft.complete({ ...spec, result: { type: 'solid', operation: { type: 'add', scope: [] } } })).toBe(
+      false,
+    );
     expect(FEATURES.loft.fields(spec).map((field) => field.label)).toEqual([
       'loft.sections',
       'loft.start',
@@ -790,6 +792,24 @@ describe('newLoft', () => {
       'toolBody.scope',
       'loft.connections',
     ]);
+  });
+
+  it('builds sheets of sections of regions or curves, without an operation, and drops the curves for a solid', () => {
+    const state = stateWithFaces([]);
+    const solid = { ...newLoft(state), profile: [6] };
+    const surface = withResultKind(solid, 'surface', state);
+    expect(surface.result).toEqual({ type: 'surface' });
+    const sections = FEATURES.loft.fields(surface).find((field) => field.id === 'regions');
+    expect(sections?.kinds).toEqual(['region', 'sketchCurve']);
+    expect(sections?.hint).toBe('loft.contourSectionsHint');
+    expect(FEATURES.loft.fields(solid).find((field) => field.id === 'regions')?.kinds).toEqual(['region']);
+    const withCurve = sections?.pick(surface, { kind: 'sketchCurve', name: 14 }, state);
+    expect(withCurve?.profile).toEqual([6, 14]);
+    expect(withCurve && FEATURES.loft.complete(withCurve)).toBe(true);
+    // A scope takes no pick while the loft builds sheets.
+    const scope = FEATURES.loft.fields(surface).find((field) => field.id === 'scope');
+    expect(scope?.pick(surface, { kind: 'face', name: 10 }, state)).toBeNull();
+    expect(withCurve && withResultKind(withCurve, 'solid', state)).toEqual(solid);
   });
 });
 
@@ -1120,26 +1140,26 @@ describe('SPEC_NAMES', () => {
     expect(SPEC_NAMES.renamed(sweep, plus)).toEqual({ ...sweep, profile: [101], path: [104, 105] });
     const loft = {
       type: 'loft',
-      regions: [1, 2],
+      profile: [1, 2],
       start: 4,
       connections: [],
       guides: [7],
-      operation: { type: 'remove', scope: [3] },
+      result: { type: 'solid', operation: { type: 'remove', scope: [3] } },
     } as const;
     expect(SPEC_NAMES.names(loft)).toEqual([1, 2, 4, 7, 3]);
     expect(SPEC_NAMES.renamed(loft, plus)).toEqual({
       ...loft,
-      regions: [101, 102],
+      profile: [101, 102],
       start: 104,
       guides: [107],
-      operation: { type: 'remove', scope: [103] },
+      result: { type: 'solid', operation: { type: 'remove', scope: [103] } },
     });
     const withoutStart = { ...loft, start: null };
     expect(SPEC_NAMES.renamed(withoutStart, plus)).toEqual({
       ...withoutStart,
-      regions: [101, 102],
+      profile: [101, 102],
       guides: [107],
-      operation: { type: 'remove', scope: [103] },
+      result: { type: 'solid', operation: { type: 'remove', scope: [103] } },
     });
     const connected = {
       ...loft,

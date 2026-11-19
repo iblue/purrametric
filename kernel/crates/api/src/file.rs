@@ -370,6 +370,7 @@ enum FeatureFile {
     Loft {
         name: NameIndex,
         suppressed: bool,
+        /// The profile, as for an extrusion.
         regions: Vec<ReferenceFile>,
         /// The point where the matching begins; not written where the loft has none.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -838,9 +839,8 @@ enum EndFile {
 }
 
 /// What an extrusion, a revolution, a sweep or a loft builds: what happens to its tool bodies, the others than a new
-/// body with the references of their scope; or a surface, whose sheets are new bodies, for an extrusion, a revolution
-/// and a sweep. `Surface` was added without a new version of the format: a file with it is one an older kernel cannot
-/// misread, it refuses the unknown variant.
+/// body with the references of their scope; or a surface, whose sheets are new bodies. `Surface` was added without a
+/// new version of the format: a file with it is one an older kernel cannot misread, it refuses the unknown variant.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 enum OperationFile {
@@ -1370,7 +1370,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Loft(f) => FeatureFile::Loft {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
-            regions: f.regions().iter().map(|r| reference(r, table)).collect(),
+            regions: f.profile().iter().map(|r| reference(r, table)).collect(),
             start: f.start().map(|r| reference(r, table)),
             connections: f
                 .connections()
@@ -1387,7 +1387,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
-            operation: operation_file(f.operation(), table),
+            operation: result_file(f.result(), table),
         },
         Feature::Boolean(f) => {
             let mut list = |refs: &[Reference]| refs.iter().map(|r| reference(r, table)).collect::<Vec<_>>();
@@ -2173,25 +2173,6 @@ impl NameReader<'_> {
         })
     }
 
-    /// The result kind of a feature with tools.
-    ///
-    /// # Errors
-    /// [`Refusal::BadRequest`] for a surface: the feature builds solids only.
-    fn operation(&self, operation: &OperationFile) -> Result<ToolOperation, Refusal> {
-        let scope = |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
-        Ok(match operation {
-            OperationFile::NewBody => ToolOperation::NewBody,
-            OperationFile::Add(refs) => ToolOperation::Add(scope(refs)?),
-            OperationFile::Remove(refs) => ToolOperation::Remove(scope(refs)?),
-            OperationFile::Intersect(refs) => ToolOperation::Intersect(scope(refs)?),
-            OperationFile::Surface => {
-                return Err(Refusal::BadRequest(
-                    "a surface of a feature that builds solids only".to_string(),
-                ));
-            }
-        })
-    }
-
     /// The profile of a feature and what it builds from it: a surface, or a solid with its operation. `feature` names
     /// the feature in a refusal, e.g. "an extrusion".
     ///
@@ -2206,9 +2187,13 @@ impl NameReader<'_> {
         if profile.is_empty() {
             return Err(Refusal::BadRequest(format!("{feature} without a profile")));
         }
+        let scope = |refs: &[ReferenceFile]| refs.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>();
         let result = match operation {
+            OperationFile::NewBody => ProfileResult::Solid(ToolOperation::NewBody),
+            OperationFile::Add(refs) => ProfileResult::Solid(ToolOperation::Add(scope(refs)?)),
+            OperationFile::Remove(refs) => ProfileResult::Solid(ToolOperation::Remove(scope(refs)?)),
+            OperationFile::Intersect(refs) => ProfileResult::Solid(ToolOperation::Intersect(scope(refs)?)),
             OperationFile::Surface => ProfileResult::Surface,
-            solid => ProfileResult::Solid(self.operation(solid)?),
         };
         let profile = profile.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
         Ok((profile, result))
@@ -2312,10 +2297,7 @@ impl NameReader<'_> {
                 operation,
                 ..
             } => {
-                if regions.is_empty() {
-                    return Err(Refusal::BadRequest("a loft without regions".to_string()));
-                }
-                let regions = regions.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let (profile, result) = self.profile(regions, operation, "a loft")?;
                 let start = start.as_ref().map(|r| self.reference(r)).transpose()?;
                 let connections = connections
                     .iter()
@@ -2334,14 +2316,13 @@ impl NameReader<'_> {
                     })
                     .collect::<Result<_, Refusal>>()?;
                 let guides = guides.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
-                let operation = self.operation(operation)?;
                 Feature::Loft(LoftFeature::new(
                     self.at(*name)?,
-                    regions,
+                    profile,
                     start,
                     connections,
                     guides,
-                    operation,
+                    result,
                 ))
             }
             FeatureFile::Boolean { name, spec, .. } => {

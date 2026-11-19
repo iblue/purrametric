@@ -18,14 +18,14 @@ const FRUSTUM_FACES = 6;
 /** The sections of the loft: a rectangle on Top and one on the plane above it. */
 const SECTIONS = 2;
 
-/** What the open page holds of the regions and the start of the loft; none if no loft is open. */
-async function draftLoft(page: Page): Promise<{ readonly regions: readonly number[]; readonly start: number | null }> {
+/** What the open page holds of the profile and the start of the loft; none if no loft is open. */
+async function draftLoft(page: Page): Promise<{ readonly profile: readonly number[]; readonly start: number | null }> {
   return page.evaluate(() => {
     const { mode } = window.purrametric?.store.getState() ?? {};
     if (mode?.kind !== 'editFeature' || mode.draft.spec.type !== 'loft') {
       throw new Error('the page of a loft is open');
     }
-    return { regions: mode.draft.spec.regions, start: mode.draft.spec.start };
+    return { profile: mode.draft.spec.profile, start: mode.draft.spec.start };
   });
 }
 
@@ -90,7 +90,7 @@ test('a loft between two sketches is opened, built again from picked regions, un
   // Opened on its page with its sections and its start.
   await page.getByRole('treeitem', { name: 'Loft 1', exact: true }).dblclick();
   const opened = await draftLoft(page);
-  expect(opened.regions).toHaveLength(SECTIONS);
+  expect(opened.profile).toHaveLength(SECTIONS);
   expect(opened.start).not.toBeNull();
   await previewShown(page);
   // Its connectors come with the preview, one per corner of the rectangles, none of them a connection.
@@ -113,7 +113,7 @@ test('a loft between two sketches is opened, built again from picked regions, un
   if (bottom === undefined || top === undefined) throw new Error('two regions');
   await clickRegion(page, bottom);
   await clickRegion(page, top);
-  expect(await draftLoft(page)).toEqual({ regions: [bottom, top], start: null });
+  expect(await draftLoft(page)).toEqual({ profile: [bottom, top], start: null });
   await previewShown(page);
   await page.locator('.pm-ok').click();
   await expect.poll(async () => (await snapshot(page)).mode).toBe('model');

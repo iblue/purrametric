@@ -15,7 +15,8 @@
 //! [`OperationsWorld::sweep`] sweep it into a solid; [`OperationsWorld::curve_profile`] puts the curves of a profile
 //! into the world, and [`OperationsWorld::extrude_curves`], [`OperationsWorld::revolve_curves`] and
 //! [`OperationsWorld::sweep_curves`] sweep them into sheets; [`OperationsWorld::loft`] lofts a stack of planar sheets
-//! into a solid, and the boolean unites, subtracts and intersects
+//! into a solid and [`OperationsWorld::loft_sheets`] their contours into sheets, and the boolean unites, subtracts and
+//! intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
@@ -711,7 +712,8 @@ pub trait OperationsWorld {
     /// #         .collect();
     /// #     let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
     /// #     let square = [ProfileLoop { segments, corners: corners.to_vec() }];
-    /// #     world.planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1)).expect("a valid profile")
+    /// #     let sheet = world.planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1));
+    /// #     sheet.expect("a valid profile")
     /// # }
     /// let mut world = World::new();
     /// let (below, above) = (square(&mut world, 4.0, 0.0), square(&mut world, 2.0, 3.0));
@@ -746,6 +748,96 @@ pub trait OperationsWorld {
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError>;
+
+    /// New sheets in the same world, each named `body`: the loft through the contours of the planar sheets `sections`,
+    /// the side faces of [`OperationsWorld::loft`] without its caps. The sections are matched as for the solid, by the
+    /// areas their contours bound, so every side face is the side face of the solid, on the same surface and with the
+    /// same facing: away from the areas of the sections. The copies of the edges of the first and the last section are
+    /// the boundary of the sheets. The chain of the outer contours and every chain of holes share no edge without the
+    /// caps: each is a sheet of its own.
+    ///
+    /// # Parameters
+    /// As [`OperationsWorld::loft`]; `body` is the name of every new sheet, and `name` is never asked for a cap
+    /// ([`LoftCell::Cap`]).
+    ///
+    /// # Returns
+    /// The sheets, the one of the outer contours first, then one per chain of holes in the order of their first
+    /// faces.
+    ///
+    /// Postcondition: as for [`OperationsWorld::loft`], the edges of the sections are split at the split points.
+    ///
+    /// # Preconditions
+    /// As [`OperationsWorld::loft`]; the callback names every side face.
+    ///
+    /// # Errors
+    /// Those of [`OperationsWorld::loft`], also [`LoftError::Reverses`]: the side faces must leave the first and the
+    /// last section to one side, which says where their front lies.
+    ///
+    /// # Cost
+    /// As [`OperationsWorld::loft`] without the caps, plus O(faces of the world) to tell the sheets apart.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{LoftCell, ProfileLoop, ProfileSegment};
+    /// use pm_topology::{BodyId, BodyKind, Closedness, Direction, World};
+    ///
+    /// # fn named(token: Token, n: u32) -> Name {
+    /// #     Name::numbered(None, token, n)
+    /// # }
+    /// // The square of side `side` about the z axis at the height `z`, as a planar sheet.
+    /// # fn square(world: &mut World, side: f64, z: f64) -> BodyId {
+    /// #     let h = side / 2.0;
+    /// #     let corners = [(-h, -h), (h, -h), (h, h), (-h, h)].map(|(x, y)| Vec3::new(x, y, z));
+    /// #     let segments = (0..4)
+    /// #         .map(|i| {
+    /// #             let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #             ProfileSegment {
+    /// #                 curve: Curve::Line(Line::new(a, (b - a) * (1.0 / side))),
+    /// #                 t0: 0.0,
+    /// #                 t1: side,
+    /// #                 direction: Direction::Along,
+    /// #                 name: named(Token::Line, i as u32 + 1),
+    /// #             }
+    /// #         })
+    /// #         .collect();
+    /// #     let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel"));
+    /// #     let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// #     let sheet = world.planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1));
+    /// #     sheet.expect("a valid profile")
+    /// # }
+    /// let mut world = World::new();
+    /// let (below, above) = (square(&mut world, 4.0, 0.0), square(&mut world, 4.0, 3.0));
+    ///
+    /// let loft = Name::numbered(None, Token::Loft, 1);
+    /// let sheets = world
+    ///     .loft_sheets(&[below, above], None, &[], &[], named(Token::Body, 2), |_, cell| match cell {
+    ///         LoftCell::Side(..) => Some(Name::created(loft.clone(), Token::Side, vec![])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("two squares one above the other");
+    /// world.remove_body(below);
+    /// world.remove_body(above);
+    ///
+    /// // The four walls of a box of 4 × 4 × 3, open at both ends: 4 · 4 · 3.
+    /// let walls = world.body(sheets[0]);
+    /// assert_eq!((sheets.len(), walls.kind(), walls.faces().count()), (1, BodyKind::Sheet, 4));
+    /// assert_eq!(walls.outer_shell().expect("a shell").closedness(), Closedness::Open);
+    /// assert!((walls.area(1e-9).expect("converges") - 48.0).abs() < 1e-6);
+    /// ```
+    fn loft_sheets(
+        &mut self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, LoftError>;
 
     /// Where the side edges of the outer loop of the loft through `sections` would run, without building or changing
     /// anything: per matched piece of the outer loop, per section in the order of the loft, the point where the piece
@@ -1208,6 +1300,18 @@ impl OperationsWorld for World {
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
         loft::loft(self, sections, start, connections, guides, body, name)
+    }
+
+    fn loft_sheets(
+        &mut self,
+        sections: &[BodyId],
+        start: Option<VertexId>,
+        connections: &[SheetConnection],
+        guides: &[SheetGuide],
+        body: Name,
+        name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, LoftError> {
+        loft::loft_sheets(self, sections, start, connections, guides, body, name)
     }
 
     fn loft_rails(

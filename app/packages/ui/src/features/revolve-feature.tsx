@@ -22,7 +22,6 @@ import {
   OperationSection,
   profileComplete,
   profileFields,
-  profileOperation,
   ProfileSection,
   scopeField,
   selectedRegions,
@@ -143,10 +142,7 @@ export function isAxis(state: AppState, name: NameId): boolean {
 
 const PROFILE = profileFields<RevolveSpec>();
 
-/** Where a revolution holds the operation of its solids. */
-const OPERATION = profileOperation<RevolveSpec>();
-
-const SCOPE: SelectionField<'revolve'> = scopeField(OPERATION);
+const SCOPE: SelectionField<'revolve'> = scopeField<RevolveSpec>();
 
 /** The field of the axis: one line, which a new pick replaces. */
 const AXIS: SelectionField<'revolve'> = optionalNameField(
@@ -238,7 +234,7 @@ function RevolvePage({ spec, awaiting, change }: FeaturePageProps<'revolve'>) {
           </>
         )}
       </Section>
-      <OperationSection {...props} scope={SCOPE} access={OPERATION} />
+      <OperationSection {...props} scope={SCOPE} />
     </>
   );
 }
