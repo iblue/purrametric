@@ -35,10 +35,17 @@
 //! |---|---|---|---|
 //! | solid | sheet | the part in front of the sheet, closed by the pieces of the sheet in it | the part behind, alike |
 //! | sheet | solid | the pieces of the sheet outside the solid: with a hole or trimmed | the pieces inside |
+//! | sheet | sheet | the pieces of the target in front of the tool: trimmed | the pieces behind it |
+//!
+//! A sheet target keeps no face of its tool, solid or sheet: it has no volume a face of the tool could close. A piece
+//! of it that lies on a sheet tool counts as behind the tool where both face the same way and as in front of it where
+//! they face each other, as the table of the selection has it for every operand.
 //!
 //! A sheet tool has to divide the target: where its rim lies in the target, the target has no side there
-//! ([`BooleanError::NotDividing`]). A union with a sheet and two sheets are no boolean of the kernel
-//! ([`BooleanError::SheetOperands`]): the union of a solid and a sheet is no solid, and joining sheets is stitching.
+//! ([`BooleanError::NotDividing`]). In a solid that is a rim inside the material or a chain of cut edges that ends in a
+//! face; in a sheet, which has no material, the chain that ends in a face. A union with a sheet is no boolean of the
+//! kernel ([`BooleanError::SheetOperands`]): the union of a solid and a sheet is no solid, and joining sheets is
+//! stitching.
 
 mod assemble;
 mod regions;
@@ -110,7 +117,7 @@ pub enum BooleanError {
     /// An intersection of a pair failed: it does not converge, two surfaces lie on each other without edges at the
     /// rim, they touch along an unknown curve, or the pair needs a curve the geometry does not have yet.
     IntersectionFailed(CandidatePair, IntersectionError),
-    /// A sheet in a combination the boolean does not join: in a union, or against another sheet.
+    /// A sheet in a union, which the boolean does not join.
     SheetOperands(BodyId),
     /// The sheet tool does not divide the target: its rim lies in the target, so the target has no side there.
     NotDividing(BodyId),
@@ -154,7 +161,7 @@ pub(crate) const TOOL: ParticipantId = ParticipantId(1);
 ///
 /// Invariant: `bodies` holds the `targets` bodies of the target, then the tools; `origin` names for every face the
 /// index of its body in `bodies`; `participants` holds exactly the faces of the target and of the tools, in this
-/// order, all imprinted but the faces of a solid tool of a sheet target, which the boolean drops whatever they are.
+/// order, all imprinted but the faces of the tool of a sheet target, which the boolean drops whatever they are.
 /// Established by [`Operands::new`].
 #[derive(Clone, Debug)]
 pub(crate) struct Operands {
@@ -258,7 +265,7 @@ pub(crate) fn boolean(
         }
     }
     for &tool in tools {
-        if (sheet(tool) || sheet(target)) && (op == BoolOp::Unite || sheet(tool) == sheet(target)) {
+        if (sheet(tool) || sheet(target)) && op == BoolOp::Unite {
             return Err(BooleanError::SheetOperands(if sheet(tool) { tool } else { target }));
         }
     }
@@ -377,7 +384,9 @@ fn step(
     progress: &mut Progress<'_>,
 ) -> Result<(), BooleanError> {
     let tool = round.tools[0];
-    if world.body(tool).kind() == BodyKind::Sheet && rim_inside(world, bodies, tool) {
+    // A sheet target has no material a rim could lie in: there the chain that ends in a face tells (below).
+    let solid_target = !bodies.iter().any(|&b| world.body(b).kind() == BodyKind::Sheet);
+    if world.body(tool).kind() == BodyKind::Sheet && solid_target && rim_inside(world, bodies, tool) {
         return Err(BooleanError::NotDividing(tool));
     }
     let (operands, table) = loop {
@@ -401,8 +410,8 @@ fn step(
     };
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
     // A chain of cut edges that ends in a face of the target, against a sheet tool: the rim of the sheet crosses the
-    // target, so the sheet does not divide it. Against a solid the chains close, and a loose end is a bug of the
-    // imprinting.
+    // target, solid or sheet, so the sheet does not divide it. Against a solid tool the chains close, and a loose end
+    // is a bug of the imprinting.
     if operands.sheets[TOOL.0]
         && stamping
             .imprints_of(TARGET)

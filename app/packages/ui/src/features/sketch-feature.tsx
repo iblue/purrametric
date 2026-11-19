@@ -15,6 +15,7 @@ import {
   openPage,
   type PickedObject,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import { hideCommands, selectedOfKind } from './hiding';
 import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
@@ -104,7 +105,7 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['sketch'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
   placement: {
     command: 'sketch',

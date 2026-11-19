@@ -16,6 +16,7 @@ import {
   openPage,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import {
   newResult,
@@ -167,7 +168,7 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['sweep'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

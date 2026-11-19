@@ -16,6 +16,7 @@ import {
   optionalNameField,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import {
   newResult,
@@ -267,7 +268,7 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['revolve'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

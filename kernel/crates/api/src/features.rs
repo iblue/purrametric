@@ -13,7 +13,8 @@ use pm_features::{
     PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature,
     Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
+    TrimSurfaceFeature, TrimTool as KernelTrimTool,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -23,7 +24,8 @@ use pm_protocol::feature::{
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
     HoleShape, HoleStart, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
+    TrimTool,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -277,6 +279,21 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::DeleteBody(f) => FeatureSpec::DeleteBody {
             bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
+        },
+        Feature::TrimSurface(f) => FeatureSpec::TrimSurface {
+            targets: f.targets().iter().map(|r| names.id(r.name())).collect(),
+            tool: match f.tool() {
+                KernelTrimTool::Bodies(bodies) => TrimTool::Bodies {
+                    bodies: bodies.iter().map(|r| names.id(r.name())).collect(),
+                },
+                KernelTrimTool::Plane(plane) => TrimTool::Plane {
+                    plane: choice_view(plane, names),
+                },
+            },
+            keep: match f.keep() {
+                KernelTrimKeep::Front => TrimKeep::Front,
+                KernelTrimKeep::Behind => TrimKeep::Behind,
+            },
         },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
@@ -549,6 +566,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::DeleteFace { .. } => Token::DeleteFace,
         FeatureSpec::DeleteBody { .. } => Token::DeleteBody,
+        FeatureSpec::TrimSurface { .. } => Token::TrimSurface,
     }
 }
 
@@ -759,6 +777,23 @@ pub fn build_feature(
         FeatureSpec::DeleteBody { bodies } => {
             let bodies = references(bodies, "a delete body feature removes at least one body", input, names)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
+        }
+        FeatureSpec::TrimSurface { targets, tool, keep } => {
+            let targets = references(targets, "a trim surface feature trims at least one sheet", input, names)?;
+            let tool = match tool {
+                TrimTool::Bodies { bodies } => KernelTrimTool::Bodies(references(
+                    bodies,
+                    "a trim surface feature trims at one body at least",
+                    input,
+                    names,
+                )?),
+                TrimTool::Plane { plane } => KernelTrimTool::Plane(kernel_choice(plane, input, names)?),
+            };
+            let keep = match keep {
+                TrimKeep::Front => KernelTrimKeep::Front,
+                TrimKeep::Behind => KernelTrimKeep::Behind,
+            };
+            Ok(Feature::TrimSurface(TrimSurfaceFeature::new(name, targets, tool, keep)))
         }
         FeatureSpec::Hole {
             locations,
@@ -1051,6 +1086,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::DeleteFace { faces }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
+        Some(FeatureSpec::TrimSurface { targets, tool, .. }) => {
+            found.extend(tool.references());
+            found.extend(targets);
+        }
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();

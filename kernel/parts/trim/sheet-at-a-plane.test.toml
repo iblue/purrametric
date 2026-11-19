@@ -1,0 +1,13 @@
+description = "A sheet in the plane y = 0 over x from −15 to 15 and z from 0 to 10, trimmed at a plane 5 beyond Right: what lies behind the plane remains."
+
+# Checked by hand: the plane at x = 5 faces +x, so behind it lies the wall from x = −15 to 5, 20 · 10. The flat sheet
+# the feature trims with is no body of the part.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 200.00000000000017

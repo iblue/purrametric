@@ -877,15 +877,17 @@ pub trait FaceAlgorithmsBodyRef {
     /// where the sheet divides the space around `p` (a point beyond its rim gets the side of the face it is tried
     /// against).
     ///
+    /// # Returns
+    /// The side; none where the sheet has none at `p`: every face is degenerate, e.g. for a point in the plane of a
+    /// flat sheet beyond its rim, from which every segment to the sheet runs along it. A sheet bounds no region, so
+    /// unlike for a solid that is an answer and no bug.
+    ///
     /// # Preconditions
     /// The body is a sheet.
     ///
-    /// # Errors
-    /// None; if every face is degenerate it is a bug ([`pm_errors::BugKind::Inconsistent`]).
-    ///
     /// # Cost
     /// As [`FaceAlgorithmsBodyRef::classify`].
-    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3;
+    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Option<Containment3>;
 
     /// Where `line` crosses the boundary of the solid over `range`, in the order of the parameter (then of the faces),
     /// each crossing entering, leaving or undecided. An undecided crossing (on the boundary of a face, grazing, or as
@@ -1140,7 +1142,7 @@ impl FaceAlgorithmsBodyRef for BodyRef<'_> {
         }
     }
 
-    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Containment3 {
+    fn side(self, p: Vec3, index: Option<&FaceIndex>) -> Option<Containment3> {
         match index {
             Some(index) => body::side(self, p, index),
             None => body::side(self, p, &FaceIndex::new(self)),

@@ -2591,14 +2591,16 @@ fn a_point_lies_in_front_of_behind_or_on_a_sheet() {
     let s = world.body(sheet);
     for index in [None, Some(&index)] {
         // In front: the side the normal points to.
-        assert_eq!(s.side(Vec3::new(0.5, 0.5, 1.0), index), Containment3::Outside);
-        assert_eq!(s.side(Vec3::new(0.2, 0.7, -2.0), index), Containment3::Inside);
+        assert_eq!(s.side(Vec3::new(0.5, 0.5, 1.0), index), Some(Containment3::Outside));
+        assert_eq!(s.side(Vec3::new(0.2, 0.7, -2.0), index), Some(Containment3::Inside));
         assert!(matches!(
             s.side(Vec3::new(0.5, 0.5, 0.0), index),
-            Containment3::OnFace(..)
+            Some(Containment3::OnFace(..))
         ));
         // Beyond the rim the side of the face it is tried against: a sheet has no box that would bound it.
-        assert_eq!(s.side(Vec3::new(5.0, 5.0, -1.0), index), Containment3::Inside);
+        assert_eq!(s.side(Vec3::new(5.0, 5.0, -1.0), index), Some(Containment3::Inside));
+        // In its plane beyond the rim the sheet has no side: every segment to it runs along it.
+        assert_eq!(s.side(Vec3::new(5.0, 5.0, 0.0), index), None);
     }
 }
 

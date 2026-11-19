@@ -11,6 +11,7 @@ import {
   nameListField,
   openPage,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 
 type DeleteFaceSpec = SpecOf<'deleteFace'>;
@@ -69,7 +70,7 @@ export const DELETE_FACE_FEATURE: FeatureModule<'deleteFace'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['deleteFace'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

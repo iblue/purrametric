@@ -183,14 +183,15 @@ Eine Folge der Regel für den Anfang: Zwei Connections, deren Punkte auf einer S
 
 Der Command Toolbar hat neben „Features“ einen Tab „Flächen“ (Surfaces). **Regel:** Der Tab, auf dem der Anwender zuletzt gearbeitet hat (`featureTab`), sagt, was ein neues Feature baut: auf „Features“ Solids, auf „Flächen“ Sheets. Das gilt auch, während ein anderer Tab vorn ist (Sketch, Evaluate), und nach einem Sketch kehrt der Command Toolbar auf diesen Tab zurück.
 
-Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch und Plane, auf denen sie aufbauen. Welche das sind, sagt jedes Feature-Modul selbst (`FeatureModule.surfaces`); geprüft ist es gegen den Kernel:
+Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch und Plane, auf denen sie aufbauen. Welche das sind, sagt jedes Feature-Modul selbst (`FeatureModule.tabs`: die Tabs, die seine Commands führen; ein Feature, das nur mit Sheets arbeitet, steht nur auf „Flächen“); geprüft ist es gegen den Kernel:
 
 | Feature | Auf dem Tab | Mit Sheets | Neu auf dem Tab „Flächen“ |
 |---|---|---|---|
 | Sketch, Plane | ja | Grundlage; eine Plane liegt auch auf der planaren Face eines Sheets | wie auf „Features“ |
 | Extrude, Revolve, Sweep, Loft | ja | bauen Sheets | Ergebnis „Fläche“; das Profil nimmt aus der Auswahl Regionen und Kurven, die kein anderes Feld nimmt (Achse, Pfad) |
 | Mirror | ja | spiegelt Sheets, vereinigt sie aber nicht mit ihrem Bild (`NotSolid`) | ohne Vereinigen |
-| Boolean | ja | schneidet einen Solid mit einem Sheet und ein Sheet mit einem Solid; keine Vereinigung und kein Boolean zweier Sheets (`SheetOperands`) | Subtrahieren |
+| Boolean | ja | schneidet einen Solid mit einem Sheet, ein Sheet mit einem Solid und ein Sheet mit einem Sheet; keine Vereinigung mit einem Sheet (`SheetOperands`) | Subtrahieren |
+| Trim Surface | nur dort | trimmt Sheets an Bodies oder einer Ebene | |
 | Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
 | Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
 | Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
@@ -214,6 +215,36 @@ Edges, die nur die gelöschten Faces benutzt haben, gehen mit; Edges zwischen ei
 **Delete Body** entfernt die gewählten Bodies, Solids oder Sheets, mit allem, was zu ihnen gehört. Die übrigen Bodies bleiben, wie sie sind; ein Part darf ohne Body zurückbleiben.
 
 Beide Seiten öffnen mit der Vorschau „Full“: Sie nehmen nur weg, ein Ghost über der Eingabe hätte nichts zu zeigen. Nicht gebaut sind die Varianten, die das Loch wieder schließen (Delete and Patch, Delete and Fill).
+
+### Trim Surface
+
+Ein eigenes Feature, nur auf dem Tab „Flächen“. Es baut nichts Neues: Die Stücke behalten die Namen ihrer Faces, und das Werkzeug bleibt, wie es ist.
+
+**Regel:** Ein Sheet hat kein Inneres; an seiner Stelle steht die Seite hinter ihm, von der seine Normalen wegzeigen. Damit ist Trimmen der Boolean, den der Kernel schon hat: Vom Sheet bleibt, was vor dem Werkzeug liegt (`Subtract`), oder was hinter ihm liegt (`Intersect`). Keine Face des Werkzeugs geht in das Ergebnis ein, denn ein Sheet hat kein Volumen, das sie schließen könnte.
+
+| Werkzeug | „Vor dem Werkzeug“ (`front`) | „Hinter dem Werkzeug“ (`behind`) |
+|---|---|---|
+| Sheet | die Stücke auf der Seite, zu der seine Normalen zeigen | die Stücke auf der anderen Seite |
+| Ebene (Base Plane, planare Face, Plane) | die Stücke auf der Seite ihrer Normalen | die Stücke auf der anderen Seite |
+| Solid | die Stücke außerhalb | die Stücke innerhalb |
+
+Die Ebene ist kein eigener Fall: Das Feature trimmt mit einem ebenen Sheet in ihr, das über die Box des Ziels auf jeder Seite um deren Diagonale hinausreicht.
+
+Was ein Werkzeug mit dem Ziel macht, folgt aus derselben Regel:
+
+| Lage des Werkzeugs zum Ziel | Ergebnis |
+|---|---|
+| schneidet es von Rand zu Rand oder in einer geschlossenen Kurve | die Stücke der gewählten Seite; liegen sie getrennt, je Stück ein Sheet desselben Namens |
+| endet im Ziel: Sein Rand liegt in einer Face, die Schnittkette endet dort | Fehler `NotDividing`: Das Ziel hat dort keine Seite |
+| liegt auf dem Ziel und ist kleiner als es | Fehler `NotDividing`: Was vom Ziel übrig wäre, liegt in der Fläche des Werkzeugs jenseits seines Rands |
+| trifft das Ziel nicht, berührt nur seinen Rand oder liegt auf dem ganzen Ziel | Fehler `NothingTrimmed`: Das Sheet bliebe ganz oder ginge ganz |
+| Ziel ist ein Solid | Fehler `NotSheet` |
+
+Ein Stück des Ziels, das auf einem Sheet als Werkzeug liegt, zählt wie bei jedem Boolean: hinter dem Werkzeug, wo beide gleich orientiert sind, davor, wo sie einander zugewandt sind.
+
+**Im Kernel:** `boolean` lässt ein Sheet als Werkzeug eines Sheets zu (vorher `SheetOperands`; der Fehler bleibt für die Vereinigung). Ob ein Sheet als Werkzeug ein Sheet teilt, sagt die Schnittkette, die in einer Face endet; ein Rand „im Material“ wie beim Solid gibt es nicht. `FaceAlgorithmsBodyRef::side` meldet „keine Seite“ für einen Punkt in der Fläche eines Sheets jenseits seines Rands, statt das als Bug zu werten. Das Feature ist `TrimSurfaceFeature` mit `targets`, `tool` (`Bodies` oder `Plane`) und `keep`; ob getrimmt wurde, liest es an einer neuen Edge unter denen, die der Boolean meldet.
+
+**Nicht gebaut:** das gegenseitige Trimmen mehrerer Flächen mit Zusammenfügen (dazu fehlt Knit), ein Sketch als Werkzeug (heute: seine Kurven als Fläche extrudieren und daran trimmen) und die Wahl einzelner Stücke durch Anklicken; wer von mehreren Stücken einer Seite eines nicht will, löscht es mit Delete Body.
 
 ## Kosten
 
@@ -244,7 +275,7 @@ Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben 
 
 ## Nicht in diesem Umbau
 
-- Trim, Knit, Thicken, Cut With Surface, Planar Surface: eigene Features auf dieser Grundlage.
+- Knit, Thicken, Cut With Surface, Planar Surface: eigene Features auf dieser Grundlage.
 - Enden eines Extrude, die ein Sheet beschneiden (siehe Tabelle).
 - Ein Vertex auf der Achse zwischen zwei Edges neben der Achse: bräuchte einen Vertex je Fächer von Faces.
 - STEP-Export von Sheets (`StepWriteError::NotSolid` bleibt).

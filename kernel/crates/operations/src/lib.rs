@@ -1072,7 +1072,8 @@ pub trait OperationsWorld {
     /// Unites, subtracts or intersects the solids `tools` with the solid `target`, all in this world; or trims with
     /// sheets (see the module of the boolean): a sheet tool subtracted from a solid leaves what lies in front of it,
     /// intersected what lies behind it; a solid subtracted from a sheet target leaves the pieces of the sheet outside
-    /// it, intersected those inside. The tools are
+    /// it, intersected those inside; a sheet subtracted from a sheet target leaves the pieces of the target in front
+    /// of it, intersected those behind it, and a sheet target keeps no face of its tool. The tools are
     /// processed one after the other in their order, each against all bodies the previous one left; for a union or a
     /// subtraction of solids, consecutive tools whose boxes lie apart are processed together, as one step with the
     /// same result (a pattern of holes). Per step: the
@@ -1092,7 +1093,7 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// [`BooleanError::OpenOperand`] for a solid operand with an open shell; [`BooleanError::SheetOperands`] for a
-    /// union with a sheet or two sheets; [`BooleanError::NotDividing`] for a sheet tool whose rim lies in the target;
+    /// union with a sheet; [`BooleanError::NotDividing`] for a sheet tool whose rim lies in the target;
     /// [`BooleanError::ToleranceExceeded`] and
     /// [`BooleanError::BelowMinimumSize`] from grouping the points; [`BooleanError::IntersectionFailed`] for a pair
     /// whose intersection fails or is not supported yet; [`BooleanError::NotManifold`] and [`BooleanError::Touching`]

@@ -14,6 +14,7 @@ import {
   pickedBody,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import { type ResultKind, tabResultKind } from './tool-body';
 
@@ -162,7 +163,7 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['boolean'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

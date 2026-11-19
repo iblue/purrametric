@@ -448,6 +448,7 @@ describe('Shell', () => {
           'Loft',
           'Boolean',
           'Mirror',
+          'TrimSurface',
           'DeleteFace',
           'DeleteBody',
         ] as const

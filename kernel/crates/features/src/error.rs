@@ -200,6 +200,13 @@ pub enum ParameterError {
         /// The body.
         body: Name,
     },
+    /// Trim surface: a resolved body to trim is a solid, and only a sheet is trimmed.
+    NotSheet {
+        /// The body.
+        body: Name,
+    },
+    /// Trim surface: no tool cuts these sheets, which would stay whole or go as a whole. The sheets, sorted.
+    NothingTrimmed(Vec<Name>),
     /// Extrude with `Add`: a tool touches no body of the scope, or only in an edge or a point, and would stay a body
     /// of its own. The regions of the profiles whose tools stay separate, sorted.
     NoContact(Vec<Name>),

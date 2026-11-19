@@ -14,6 +14,8 @@ import type { PlaneDefinition } from "./PlaneDefinition";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Thread } from "./Thread";
+import type { TrimKeep } from "./TrimKeep";
+import type { TrimTool } from "./TrimTool";
 
 /**
  * The parameters of a feature.
@@ -188,4 +190,16 @@ faces: Array<NameId>, } | { "type": "deleteBody",
 /**
  * The bodies to remove, solids or sheets; at least one.
  */
-bodies: Array<NameId>, };
+bodies: Array<NameId>, } | { "type": "trimSurface", 
+/**
+ * The sheets to trim; at least one.
+ */
+targets: Array<NameId>, 
+/**
+ * What they are trimmed at.
+ */
+tool: TrimTool, 
+/**
+ * Which pieces of them remain.
+ */
+keep: TrimKeep, };

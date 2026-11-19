@@ -21,6 +21,7 @@ import {
   type PickedItem,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import { pickedChoice, pickedPoint } from './plane-choice';
 import {
@@ -648,7 +649,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['extrude'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

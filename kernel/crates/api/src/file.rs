@@ -32,7 +32,7 @@ use pm_features::{
     Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LoftConnection,
     LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature,
     PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -433,6 +433,13 @@ enum FeatureFile {
         suppressed: bool,
         bodies: Vec<ReferenceFile>,
     },
+    TrimSurface {
+        name: NameIndex,
+        suppressed: bool,
+        targets: Vec<ReferenceFile>,
+        tool: TrimToolFile,
+        keep: TrimKeepFile,
+    },
     Hole {
         name: NameIndex,
         suppressed: bool,
@@ -605,6 +612,27 @@ impl OverflowFile {
     fn is_default(&self) -> bool {
         *self == OverflowFile::default()
     }
+}
+
+/// What a trim surface feature trims at.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum TrimToolFile {
+    Bodies { bodies: Vec<ReferenceFile> },
+    Plane { plane: PlaneChoiceFile },
+}
+
+/// Which pieces of a trimmed sheet remain.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum TrimKeepFile {
+    Front,
+    Behind,
 }
 
 /// What a boolean feature does with which bodies.
@@ -1484,6 +1512,23 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+        },
+        Feature::TrimSurface(f) => FeatureFile::TrimSurface {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            targets: f.targets().iter().map(|r| reference(r, table)).collect(),
+            tool: match f.tool() {
+                TrimTool::Bodies(bodies) => TrimToolFile::Bodies {
+                    bodies: bodies.iter().map(|r| reference(r, table)).collect(),
+                },
+                TrimTool::Plane(plane) => TrimToolFile::Plane {
+                    plane: choice_file(plane, table),
+                },
+            },
+            keep: match f.keep() {
+                TrimKeep::Front => TrimKeepFile::Front,
+                TrimKeep::Behind => TrimKeepFile::Behind,
+            },
         },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
@@ -2463,6 +2508,37 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::DeleteBody(DeleteBodyFeature::new(self.at(*name)?, bodies))
             }
+            FeatureFile::TrimSurface {
+                name,
+                targets,
+                tool,
+                keep,
+                ..
+            } => {
+                let all = |references: &[ReferenceFile]| {
+                    references
+                        .iter()
+                        .map(|r| self.reference(r))
+                        .collect::<Result<Vec<_>, _>>()
+                };
+                if targets.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a trim surface feature without a sheet".to_string(),
+                    ));
+                }
+                let tool = match tool {
+                    TrimToolFile::Bodies { bodies } if bodies.is_empty() => {
+                        return Err(Refusal::BadRequest("a trim surface feature without a tool".to_string()));
+                    }
+                    TrimToolFile::Bodies { bodies } => TrimTool::Bodies(all(bodies)?),
+                    TrimToolFile::Plane { plane } => TrimTool::Plane(self.choice(plane)?),
+                };
+                let keep = match keep {
+                    TrimKeepFile::Front => TrimKeep::Front,
+                    TrimKeepFile::Behind => TrimKeep::Behind,
+                };
+                Feature::TrimSurface(TrimSurfaceFeature::new(self.at(*name)?, all(targets)?, tool, keep))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2520,6 +2596,7 @@ impl NameReader<'_> {
         | FeatureFile::Mirror { suppressed, .. }
         | FeatureFile::DeleteFace { suppressed, .. }
         | FeatureFile::DeleteBody { suppressed, .. }
+        | FeatureFile::TrimSurface { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

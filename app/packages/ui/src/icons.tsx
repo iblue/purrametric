@@ -607,6 +607,12 @@ const BODIES = {
     ` stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${OUTLINE}"` +
     ` stroke-dasharray="1.4 1.2"/>`,
+  trimSurface:
+    `<path d="M12 7L17.2 10L8.54 15L3.34 12Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.2 10L17.2 4.5L8.54 9.5L8.54 15Z" fill="${GREY_MID}" fill-opacity="0.75" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.2 10L20.66 12L12 17L8.54 15Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
   sheetBody:
     `<path d="M10.7 6.25L11.05 5.75L2.39 10.75L2.04 11.25Z" fill="${ACCENT_MID}" stroke="${ACCENT_MID}"` +
     ` stroke-width="0.3"/>` +

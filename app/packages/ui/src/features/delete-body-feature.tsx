@@ -13,6 +13,7 @@ import {
   openPage,
   pickedBody,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 
 type DeleteBodySpec = SpecOf<'deleteBody'>;
@@ -73,7 +74,7 @@ export const DELETE_BODY_FEATURE: FeatureModule<'deleteBody'> = {
   ],
   defaultPreview: fullPreview,
   toolbar: ['deleteBody'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

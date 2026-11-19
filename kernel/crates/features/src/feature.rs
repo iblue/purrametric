@@ -21,6 +21,7 @@ use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
+use crate::trim_surface::TrimSurfaceFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
 ///
@@ -92,6 +93,8 @@ pub enum Feature {
     DeleteFace(DeleteFaceFeature),
     /// Bodies removed from the part.
     DeleteBody(DeleteBodyFeature),
+    /// Sheets trimmed at a tool, a body or a plane.
+    TrimSurface(TrimSurfaceFeature),
 }
 
 impl Feature {
@@ -111,6 +114,7 @@ impl Feature {
             Feature::Mirror(f) => f.header(),
             Feature::DeleteFace(f) => f.header(),
             Feature::DeleteBody(f) => f.header(),
+            Feature::TrimSurface(f) => f.header(),
         }
     }
 
@@ -135,6 +139,7 @@ impl Feature {
             Feature::Mirror(_) => Token::Mirror,
             Feature::DeleteFace(_) => Token::DeleteFace,
             Feature::DeleteBody(_) => Token::DeleteBody,
+            Feature::TrimSurface(_) => Token::TrimSurface,
         }
     }
 
@@ -159,6 +164,7 @@ impl Feature {
             Feature::Mirror(f) => f.header_mut(),
             Feature::DeleteFace(f) => f.header_mut(),
             Feature::DeleteBody(f) => f.header_mut(),
+            Feature::TrimSurface(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -185,7 +191,8 @@ impl Feature {
             | Feature::Hole(_)
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
-            | Feature::DeleteBody(_) => false,
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_) => false,
         }
     }
 
@@ -233,6 +240,7 @@ impl Feature {
             Feature::Mirror(f) => f.references(),
             Feature::DeleteFace(f) => f.references(),
             Feature::DeleteBody(f) => f.references(),
+            Feature::TrimSurface(f) => f.references(),
         }
     }
 
@@ -256,6 +264,7 @@ impl Feature {
             Feature::Mirror(f) => f.set_reference(index, reference),
             Feature::DeleteFace(f) => f.set_reference(index, reference),
             Feature::DeleteBody(f) => f.set_reference(index, reference),
+            Feature::TrimSurface(f) => f.set_reference(index, reference),
         }
     }
 
@@ -334,7 +343,8 @@ impl Feature {
             | Feature::Plane(_)
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
-            | Feature::DeleteBody(_) => Vec::new(),
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
             .into_iter()
@@ -371,6 +381,7 @@ impl Feature {
             Feature::Mirror(f) => f.regenerate(ctx),
             Feature::DeleteFace(f) => f.regenerate(ctx),
             Feature::DeleteBody(f) => f.regenerate(ctx),
+            Feature::TrimSurface(f) => f.regenerate(ctx),
         }
     }
 
@@ -405,7 +416,8 @@ impl Feature {
             | Feature::Boolean(_)
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
-            | Feature::DeleteBody(_) => Ok(Vec::new()),
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_) => Ok(Vec::new()),
         }
     }
 

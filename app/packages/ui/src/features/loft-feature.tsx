@@ -19,6 +19,7 @@ import {
   optionalNameField,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import {
   newResult,
@@ -204,7 +205,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   ],
   defaultPreview: profilePreview,
   toolbar: ['loft'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

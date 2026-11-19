@@ -20,7 +20,7 @@ import type { Command } from '../commands/command';
 import type { ExpressionUnit, ValueRange } from './expression';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
-import type { UiState } from '../ui-store';
+import type { FeatureTab, UiState } from '../ui-store';
 
 /** The kinds of features. */
 export type FeatureKind = Spec['type'];
@@ -111,6 +111,15 @@ export interface FeaturePageProps<K extends FeatureKind> {
   readonly change: (spec: SpecOf<K>, awaiting?: readonly string[]) => void;
 }
 
+/** The tabs of a feature that works with solids and with sheets. */
+export const ON_BOTH_TABS: readonly FeatureTab[] = ['features', 'surfaces'];
+
+/** The tab of a feature that works with solids only. */
+export const ON_FEATURES_TAB: readonly FeatureTab[] = ['features'];
+
+/** The tab of a feature that works with sheets only. */
+export const ON_SURFACES_TAB: readonly FeatureTab[] = ['surfaces'];
+
 /** A feature in the UI. */
 export interface FeatureModule<K extends FeatureKind> {
   readonly kind: K;
@@ -143,13 +152,14 @@ export interface FeatureModule<K extends FeatureKind> {
    * `fullPreview`).
    */
   defaultPreview(spec: SpecOf<K>): PreviewMode;
-  /** The ids of its commands on the tabs of features of the command toolbar, in order. */
+  /** The ids of its commands on the tabs of the command toolbar that list them (see `tabs`), in order. */
   readonly toolbar: readonly string[];
   /**
-   * Whether the Surfaces tab lists its commands as well: the feature builds sheets, acts on them, or is what they
-   * are built on (a sketch, a plane).
+   * The tabs of features of the command toolbar that list its commands: the Features tab for what builds or changes
+   * solids, the Surfaces tab for what builds sheets, acts on them, or is what they are built on (a sketch, a plane).
+   * See `ON_BOTH_TABS`, `ON_FEATURES_TAB` and `ON_SURFACES_TAB`.
    */
-  readonly surfaces: boolean;
+  readonly tabs: readonly FeatureTab[];
   /** The ids of its commands in the context menu of a feature in the tree; the menu shows the enabled ones. */
   readonly treeMenu: readonly string[];
   /** How a feature of the kind is placed on an object of the model, or none if it is not placed on one. */

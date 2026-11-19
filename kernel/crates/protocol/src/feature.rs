@@ -145,6 +145,54 @@ pub enum FeatureSpec {
         /// The bodies to remove, solids or sheets; at least one.
         bodies: Vec<NameId>,
     },
+    /// Sheets trimmed at a tool, of which the pieces on one side of the tool remain. The tool stays as it is.
+    TrimSurface {
+        /// The sheets to trim; at least one.
+        targets: Vec<NameId>,
+        /// What they are trimmed at.
+        tool: TrimTool,
+        /// Which pieces of them remain.
+        keep: TrimKeep,
+    },
+}
+
+/// What a trim surface feature trims at.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum TrimTool {
+    /// Bodies of the part: a sheet, in front of which lies the side its normals point to, or a solid, in front of
+    /// which lies its outside.
+    Bodies {
+        /// The bodies; at least one.
+        bodies: Vec<NameId>,
+    },
+    /// A plane, in front of which lies the side its normal points to.
+    Plane {
+        /// The plane: a base plane, a planar face or a construction plane.
+        plane: PlaneChoice,
+    },
+}
+
+impl TrimTool {
+    /// The objects the tool refers to: its bodies, or the face or construction plane of its plane.
+    pub fn references(&self) -> Vec<NameId> {
+        match self {
+            TrimTool::Bodies { bodies } => bodies.clone(),
+            TrimTool::Plane { plane } => plane.reference().into_iter().collect(),
+        }
+    }
+}
+
+/// Which pieces of a trimmed sheet remain.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum TrimKeep {
+    /// The pieces in front of the tool: on the side the normals of a sheet or a plane point to, outside a solid.
+    Front,
+    /// The pieces behind the tool.
+    Behind,
 }
 
 /// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.

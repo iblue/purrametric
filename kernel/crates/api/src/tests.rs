@@ -11,7 +11,7 @@ use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
     FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, LoftConnectionSpec, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation,
+    ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3068,6 +3068,101 @@ fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
     assert_eq!(reopened.features[3].spec, delete_body);
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert!(views[0].bodies.is_empty());
+}
+
+#[test]
+fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
+    // The block 20 × 10 × 10 without a face is a sheet; a plane 5 beyond Right cuts it across.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
+    part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::DeleteFace { faces: vec![face] },
+        },
+        quality: None,
+    }));
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Offset {
+                    base: PlaneChoice::Base {
+                        plane: BasePlane::Right,
+                    },
+                    distance: 5.0,
+                    reverse: false,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let plane = with_plane.features[3].name;
+    let trim = |targets: Vec<NameId>, keep: TrimKeep| FeatureSpec::TrimSurface {
+        targets,
+        tool: TrimTool::Plane {
+            plane: PlaneChoice::On { reference: plane },
+        },
+        keep,
+    };
+    let spec = trim(vec![body], TrimKeep::Front);
+    let (trimmed, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(trimmed.features[4].status, FeatureStatus::Ok);
+    assert_eq!(trimmed.features[4].spec, spec);
+    assert_eq!(ui.text(trimmed.features[4].name), "TrimSurface 1");
+    assert_eq!(
+        views[0].bodies.len(),
+        1,
+        "the sheet in the plane is no body of the part"
+    );
+    assert_eq!(views[0].bodies[0].name, body, "the body stays the body it was");
+    assert!(!views[0].bodies[0].solid);
+
+    // A sheet is not its own tool, and the feature names it.
+    let (beside, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::TrimSurface {
+                targets: vec![body],
+                tool: TrimTool::Bodies { bodies: vec![body] },
+                keep: TrimKeep::Behind,
+            },
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &beside.features[5].status else {
+        panic!("a sheet is not its own tool: {:?}", beside.features[5].status);
+    };
+    assert_eq!(error.code, "Parameter.BodyInBothRoles");
+    assert_eq!(error.objects, vec![body]);
+
+    // Without a sheet or without a tool it is no feature.
+    for spec in [
+        trim(Vec::new(), TrimKeep::Front),
+        FeatureSpec::TrimSurface {
+            targets: vec![body],
+            tool: TrimTool::Bodies { bodies: Vec::new() },
+            keep: TrimKeep::Front,
+        },
+    ] {
+        let refused = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        });
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"trimSurface""#) && content.contains(r#""keep":"front""#));
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 5);
+    assert_eq!(reopened.features[4].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(!views[0].bodies[0].solid);
 }
 
 #[test]

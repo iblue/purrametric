@@ -8,8 +8,8 @@
 //! | `Intersect` | inside | inside | kept once (the target's) | removed |
 //!
 //! A sheet counts as described in the module of the boolean: behind it is its inside, so the table holds for a sheet
-//! tool. A sheet target keeps no face of its solid tool, which has no faces to cap a sheet with, and every connected
-//! piece of a sheet becomes a body of its own (a sheet has one shell).
+//! tool. A sheet target keeps no face of its tool, solid or sheet, which has no faces to cap a sheet with, and every
+//! connected piece of a sheet becomes a body of its own (a sheet has one shell).
 //!
 //! A pair that would get more than two lanes stays apart, and so do groups at which no joined edge ends; whether such a
 //! touch is allowed decides the body the sides end in.

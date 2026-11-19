@@ -15,7 +15,8 @@
 //!
 //! **Against a sheet** inside means behind it (see the module of the boolean): the seams decide the same way, a region
 //! without one by the side of the sheet at its inner point. A region of the target that is inside at one seam and
-//! outside at another reaches around the rim of the sheet: the sheet does not divide the target.
+//! outside at another reaches around the rim of the sheet, and one whose inner points lie in the surface of the sheet
+//! beyond its rim has no side of it at all: the sheet does not divide the target.
 
 use std::cell::OnceCell;
 use std::cmp::Ordering;
@@ -68,7 +69,8 @@ impl Class {
 /// Phase 6, see the module.
 ///
 /// # Errors
-/// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool.
+/// [`BooleanError::NotDividing`] if a region of the target lies on both sides of a sheet tool, or in its surface
+/// beyond its rim, where the sheet has no side.
 pub(crate) fn classify(
     world: &World,
     ops: &Operands,
@@ -105,7 +107,7 @@ pub(crate) fn classify(
         }
         let regions = sets.groups_of(&faces);
         if ops.sheets[0] && side == 1 {
-            // The faces of the solid tool of a sheet target all go; nothing decides about them.
+            // The faces of the tool of a sheet target all go; nothing decides about them.
             for region in regions.iter() {
                 for &f in region {
                     of_face.insert(f, (side, Class::Outside));
@@ -116,13 +118,15 @@ pub(crate) fn classify(
         let others = OnceCell::new();
         let sheet = ops.sheets[1 - side].then(|| ops.tools()[0]);
         for region in regions.iter() {
-            let class = match region_class(world, region, &counterparts, &on) {
-                Ok(Some(class)) => class,
-                Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))),
-                Err(()) => match sheet {
-                    Some(tool) => return Err(BooleanError::NotDividing(tool)),
-                    None => return Err(BooleanError::Unresolved(region[0])),
-                },
+            let decided = match region_class(world, region, &counterparts, &on) {
+                Ok(Some(class)) => Ok(class),
+                Ok(None) => by_point(world, region, others.get_or_init(|| other_indices(world, ops, side))).ok_or(()),
+                Err(()) => Err(()),
+            };
+            let class = match (decided, sheet) {
+                (Ok(class), _) => class,
+                (Err(()), Some(tool)) => return Err(BooleanError::NotDividing(tool)),
+                (Err(()), None) => return Err(BooleanError::Unresolved(region[0])),
             };
             for &f in region {
                 of_face.insert(f, (side, class));
@@ -368,8 +372,11 @@ fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology
 }
 
 /// The class of a region without a deciding seam: the point in body of the other operand at the inner point of its
-/// first face (by ID) for which it is not on the boundary; against a sheet its side.
-fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, FaceIndex)]) -> Class {
+/// first face (by ID) for which it is not on the boundary; against a sheet its side. Empty for a region no face of
+/// which has a side of the sheet at its inner point: it lies in the surface of the sheet beyond its rim, where the
+/// sheet divides nothing.
+fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, FaceIndex)]) -> Option<Class> {
+    let mut sideless = false;
     for &f in region {
         let face = world.face(f);
         let x = face.point(face.inner_point());
@@ -379,17 +386,21 @@ fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, Fa
             let class = if b.kind() == BodyKind::Sheet {
                 b.side(x, Some(index))
             } else {
-                b.classify(x, Some(index))
+                Some(b.classify(x, Some(index)))
             };
             match class {
-                Containment3::Inside => return Class::Inside,
-                Containment3::OnFace(..) => on_boundary = true,
-                Containment3::Outside => {}
+                Some(Containment3::Inside) => return Some(Class::Inside),
+                Some(Containment3::OnFace(..)) => on_boundary = true,
+                Some(Containment3::Outside) => {}
+                None => sideless = true,
             }
         }
-        if !on_boundary {
-            return Class::Outside;
+        if !on_boundary && !sideless {
+            return Some(Class::Outside);
         }
+    }
+    if sideless {
+        return None;
     }
     inconsistent(
         face_names(world, region.iter().copied()),

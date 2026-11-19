@@ -13,6 +13,7 @@ import {
   openPage,
   pickedBody,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import { planeChoiceField, startingChoice } from './plane-choice';
 import { type ResultKind, tabResultKind } from './tool-body';
@@ -93,7 +94,7 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['mirror'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: [],
   placement: null,
   open: null,

@@ -54,6 +54,7 @@ mod state;
 mod sweep_feature;
 mod thread;
 mod tool;
+mod trim_surface;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
@@ -84,6 +85,7 @@ pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
 pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
+pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
 pub mod prelude {
@@ -122,3 +124,5 @@ mod surface_tests;
 mod tests;
 #[cfg(test)]
 mod tool_tests;
+#[cfg(test)]
+mod trim_tests;

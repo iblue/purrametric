@@ -30,6 +30,7 @@ import { newDeleteFace } from './delete-face-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
+import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
 import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SURFACE_TOOLBAR } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
@@ -422,10 +423,11 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
 const PLANE = 30;
 
 /**
- * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of body 9,
- * a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, and a construction plane 30, with a selection.
+ * The state of an app whose main view has a planar face 1 with a straight edge 5 and a curved face 2, both of the
+ * solid 9, a sketch 20 with a region 6, a line 7, an arc 8 and an ellipse 10, and a construction plane 30, with a
+ * selection; with `sheet` also the surface body 11 of the planar face 3.
  */
-function stateWithFaces(selection: readonly number[]): AppState {
+function stateWithFaces(selection: readonly number[], sheet = false): AppState {
   const initial = createApp({
     transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
     storage: null,
@@ -440,8 +442,8 @@ function stateWithFaces(selection: readonly number[]): AppState {
   const main = composeView(EMPTY_VIEW, {
     kind: 'Main',
     reset: true,
-    bodies: [{ name: 9, solid: true, faces: [1, 2] }],
-    faces: [{ ...face(1, true), edges: [edge] }, face(2, false)],
+    bodies: [{ name: 9, solid: true, faces: [1, 2] }, ...(sheet ? [{ name: 11, solid: false, faces: [3] }] : [])],
+    faces: [{ ...face(1, true), edges: [edge] }, face(2, false), ...(sheet ? [{ ...face(3, true), body: 11 }] : [])],
     removedFaces: [],
     threads: [],
     looks: [],
@@ -972,9 +974,17 @@ describe('the registry of features', () => {
       'loft',
       'boolean',
       'mirror',
+      'trimSurface',
       'deleteFace',
       'deleteBody',
     ]);
+  });
+
+  it('lists a feature that only works with sheets on the Surfaces tab alone', () => {
+    expect(FEATURES.trimSurface.tabs).toEqual(['surfaces']);
+    expect(FEATURE_TOOLBAR).not.toContain('trimSurface');
+    expect(FEATURES.fillet.tabs).toEqual(['features']);
+    expect(SURFACE_TOOLBAR).not.toContain('fillet');
   });
 
   it('offers a sketch and a plane on a plane or a planar face, a blend on an edge, nothing on a curved face', () => {
@@ -1381,6 +1391,78 @@ describe('the delete features', () => {
     expect(SPEC_NAMES.renamed({ type: 'deleteBody', bodies: [9] }, (name) => name + 100)).toEqual({
       type: 'deleteBody',
       bodies: [109],
+    });
+  });
+});
+
+describe('the trim surface feature', () => {
+  const atBodies = {
+    type: 'trimSurface' as const,
+    targets: [11],
+    tool: { type: 'bodies' as const, bodies: [9] },
+    keep: 'front' as const,
+  };
+  const atPlane = {
+    ...atBodies,
+    tool: { type: 'plane' as const, plane: { type: 'base' as const, plane: 'Right' as const } },
+  };
+
+  it('starts from the surface bodies of the selected faces, at bodies still to pick, keeping the front', () => {
+    // 1 is a face of the solid 9, 3 the face of the surface body 11.
+    expect(newTrimSurface(stateWithFaces([1, 3], true))).toEqual({ ...atBodies, tool: { type: 'bodies', bodies: [] } });
+    expect(newTrimSurface(stateWithFaces([1])).targets).toEqual([]);
+  });
+
+  it('is complete with a surface to trim and a body or a plane to trim it at, and shows the result in full', () => {
+    expect(FEATURES.trimSurface.complete(atBodies)).toBe(true);
+    expect(FEATURES.trimSurface.complete({ ...atBodies, targets: [] })).toBe(false);
+    expect(FEATURES.trimSurface.complete({ ...atBodies, tool: { type: 'bodies', bodies: [] } })).toBe(false);
+    expect(FEATURES.trimSurface.previewable(atPlane)).toBe(true);
+    expect(FEATURES.trimSurface.defaultPreview(atBodies)).toBe('full');
+  });
+
+  it('picks surface bodies to trim and any body to trim at, each by a face', () => {
+    const state = stateWithFaces([], true);
+    const empty = { ...atBodies, targets: [], tool: { type: 'bodies' as const, bodies: [] } };
+    const [targets, tool] = FEATURES.trimSurface.fields(empty);
+    expect(targets?.pick(empty, { kind: 'face', name: 3 }, state)).toEqual({ ...empty, targets: [11] });
+    expect(targets?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
+    expect(pickedSheet({ kind: 'edge', name: 5 }, state)).toBeNull();
+    expect(tool?.pick(empty, { kind: 'face', name: 1 }, state)).toEqual({
+      ...empty,
+      tool: { type: 'bodies', bodies: [9] },
+    });
+    expect(tool?.pick(empty, { kind: 'face', name: 3 }, state)).toEqual({
+      ...empty,
+      tool: { type: 'bodies', bodies: [11] },
+    });
+  });
+
+  it('picks a plane to trim at once the tool is a plane, and forgets the tool of the other kind', () => {
+    const state = stateWithFaces([], true);
+    expect(withToolKind(atBodies, 'bodies')).toBe(atBodies);
+    const plane = withToolKind(atBodies, 'plane');
+    expect(plane.tool).toEqual({ type: 'plane', plane: { type: 'base', plane: 'Top' } });
+    const [, tool] = FEATURES.trimSurface.fields(plane);
+    expect(tool?.pick(plane, { kind: 'basePlane', plane: 'Right' }, state)).toEqual(atPlane);
+    expect(tool?.pick(plane, { kind: 'plane', name: PLANE }, state)?.tool).toEqual({
+      type: 'plane',
+      plane: { type: 'on', reference: PLANE },
+    });
+    expect(withToolKind(atPlane, 'bodies').tool).toEqual({ type: 'bodies', bodies: [] });
+  });
+
+  it('holds its names in its fields, those of the tool of either kind', () => {
+    expect(SPEC_NAMES.names(atBodies)).toEqual([11, 9]);
+    expect(SPEC_NAMES.names({ ...atPlane, tool: { type: 'plane', plane: { type: 'on', reference: PLANE } } })).toEqual([
+      11,
+      PLANE,
+    ]);
+    expect(SPEC_NAMES.names(atPlane)).toEqual([11]);
+    expect(SPEC_NAMES.renamed(atBodies, (name) => name + 100)).toEqual({
+      ...atBodies,
+      targets: [111],
+      tool: { type: 'bodies', bodies: [109] },
     });
   });
 });

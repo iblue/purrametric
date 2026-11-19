@@ -1,0 +1,33 @@
+description = "A sheet in the plane y = 5 over x from −15 to 15 and z from 0 to 10 through a block over [0, 10] × [0, 10] × [0, 20], trimmed at the block: the two pieces outside it remain, the block stays."
+
+# Checked by hand: outside the block lie the wall from x = −15 to 0, 15 · 10, and from x = 10 to 15, 5 · 10: two
+# sheets of the name of the wall, told apart by the trim. The block stays: 10 · 10 · 20, centred at (5, 5, 10).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 50.00000000000004
+
+[[bodies]]
+name = "Extrude 1 · Body() ‹TrimSurface 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 1) ‹TrimSurface 1: Twin, Rank 1›)›"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 150.00000000000003
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2000.0000000000011
+area = 1000.0000000000009
+centroid = [5.0, 5.0, 10.0]

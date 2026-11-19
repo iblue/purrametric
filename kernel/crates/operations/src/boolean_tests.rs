@@ -16,7 +16,7 @@ use pm_geometry::{
 use pm_naming::{Name, Token};
 use pm_numerics::{LINEAR_RESOLUTION, MAX_LOCAL_TOL, Quadrature, Transform, Vec3, asin, sin_cos, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, Facing, LaneSpec, LoopSpec, World};
+use pm_topology::{BodyId, BodyKind, CheckError, CheckScope, Direction, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::prelude::*;
 use crate::tests::segment;
@@ -1168,8 +1168,154 @@ fn a_solid_across_a_sheet_cuts_it_into_two_sheets() {
     assert_eq!(result.bodies.len(), 2);
 }
 
+/// A square sheet of side `size` in the plane of `frame`, centred on its origin, its normal that of the frame.
+fn sheet_in(world: &mut World, n: u32, frame: Frame, size: f64) -> BodyId {
+    let h = size / 2.0;
+    let corners: Vec<Vec3> = [(-h, -h), (h, -h), (h, h), (-h, h)]
+        .iter()
+        .map(|&(x, y)| frame.origin() + frame.x() * x + frame.y() * y)
+        .collect();
+    let loops = [ProfileLoop {
+        segments: (0..4)
+            .map(|i| segment(corners[i], corners[(i + 1) % 4], 10 * n + i as u32))
+            .collect(),
+        corners: corners.clone(),
+    }];
+    world
+        .planar_sheet(Plane::new(frame), &loops, name(Token::Region, n), name(Token::Body, n))
+        .expect("a valid profile")
+}
+
+/// The side of a cylinder of radius `r` about z from z0, `height` up, as a sheet: the cylinder without its ends, its
+/// normals pointing away from the axis.
+fn tube(world: &mut World, n: u32, r: f64, z0: f64, height: f64) -> BodyId {
+    let solid = column(world, n, 0.0, 0.0, r, z0, height);
+    let ends: Vec<FaceId> = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), pm_geometry::Surface::Plane(_)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(world.delete_faces(&ends), vec![solid]);
+    solid
+}
+
 #[test]
-fn sheets_cannot_be_united_or_combined_with_sheets_and_must_divide() {
+fn a_sheet_across_a_sheet_trims_it_on_either_side() {
+    // A square sheet of side 30 at z = 0 and a sheet in the plane x = 5 that reaches beyond it. Subtracted, what lies
+    // in front of the tool remains, the strip from x = 5 to 15 for a normal along +x; intersected, what lies behind.
+    let (front, behind) = (10.0 * 30.0, 20.0 * 30.0);
+    for (normal, op, area) in [
+        (Vec3::X, BoolOp::Subtract, front),
+        (Vec3::X, BoolOp::Intersect, behind),
+        (-Vec3::X, BoolOp::Subtract, behind),
+        (-Vec3::X, BoolOp::Intersect, front),
+    ] {
+        let mut world = World::new();
+        let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+        let frame = Frame::new(Vec3::new(5.0, 0.0, 0.0), normal, Vec3::Y).expect("not parallel");
+        let tool = sheet_in(&mut world, 2, frame, 60.0);
+        let result = run_sheets(&mut world, target, &[tool], op, &[area]);
+        assert_eq!(result.bodies, vec![target], "the target keeps its ID");
+        assert!(world.bodies().try_get(tool).is_none(), "the tool is used up");
+        assert_eq!(world.body(target).faces().count(), 1, "no face of the tool remains");
+    }
+}
+
+#[test]
+fn a_tube_through_a_sheet_cuts_a_hole_or_keeps_the_disc() {
+    // The cut closes in the face: the square of side 30 at z = 0 and the side of a cylinder of radius 5 through it.
+    // In front of the tube lies what is outside it.
+    let disc = PI * 25.0;
+    for (op, area) in [(BoolOp::Subtract, 900.0 - disc), (BoolOp::Intersect, disc)] {
+        let mut world = World::new();
+        let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+        let tool = tube(&mut world, 2, 5.0, -5.0, 10.0);
+        run_sheets(&mut world, target, &[tool], op, &[area]);
+    }
+}
+
+#[test]
+fn a_flat_sheet_trims_a_curved_one() {
+    // The side of a cylinder of radius 5 from z = 0 to 10 and a square sheet at z = 3, its normal up: above it remain
+    // seven of the ten in height, below it three.
+    for (op, height) in [(BoolOp::Subtract, 7.0), (BoolOp::Intersect, 3.0)] {
+        let mut world = World::new();
+        let target = tube(&mut world, 1, 5.0, 0.0, 10.0);
+        let tool = square_sheet(&mut world, 2, 3.0, 30.0, false);
+        run_sheets(&mut world, target, &[tool], op, &[TAU * 5.0 * height]);
+    }
+}
+
+#[test]
+fn a_sheet_cut_twice_falls_into_a_body_per_piece() {
+    // A strip 30 × 4 at z = 0 across a tube of radius 5: outside the tube two pieces remain, each a sheet of its own.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let c = [(-15.0, -2.0), (15.0, -2.0), (15.0, 2.0), (-15.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    let loops = [ProfileLoop {
+        segments: (0..4).map(|i| segment(c[i], c[(i + 1) % 4], i as u32 + 1)).collect(),
+        corners: c.to_vec(),
+    }];
+    let strip = world
+        .planar_sheet(Plane::new(frame), &loops, name(Token::Region, 1), name(Token::Body, 1))
+        .expect("a valid profile");
+    let tool = tube(&mut world, 2, 5.0, -5.0, 10.0);
+    // Of the strip the tube takes what lies between x = ±√(25 − y²): the middle of 40 less the two caps of the circle
+    // beyond y = ±2, each 25 · (π / 2 − asin(2 / 5)) − 2 · √21.
+    let inside = PI * 25.0 - 2.0 * (25.0 * (PI / 2.0 - asin(2.0 / 5.0)) - 2.0 * sqrt(21.0));
+    let piece = (120.0 - inside) / 2.0;
+    let result = run_sheets(&mut world, strip, &[tool], BoolOp::Subtract, &[piece, piece]);
+    assert_eq!(result.bodies.len(), 2);
+    assert!(result.bodies.contains(&strip), "the first piece stays the target");
+}
+
+#[test]
+fn a_sheet_that_ends_in_a_sheet_or_lies_on_it_does_not_divide_it() {
+    let across = Frame::new(Vec3::new(5.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let turned = Frame::new(Vec3::ZERO, -Vec3::Z, Vec3::X).expect("not parallel");
+    // Across the square of side 30 but only 10 wide, so that the cut ends in the face; and lying on its middle, with
+    // either normal, so that what remains of the square lies in the plane of the tool beyond its rim.
+    for frame in [across, flat, turned] {
+        for op in [BoolOp::Subtract, BoolOp::Intersect] {
+            let mut world = World::new();
+            let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+            let tool = sheet_in(&mut world, 2, frame, 10.0);
+            assert_eq!(
+                world.boolean(target, &[tool], op),
+                Err(BooleanError::NotDividing(tool)),
+                "{frame:?} {op:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_sheet_that_does_not_cut_a_sheet_leaves_it_whole_or_takes_all_of_it() {
+    // Beside the square, in the plane x = 50 with its normal along +x: all of the square lies behind it. Lying on all
+    // of the square with the same normal, the square counts as behind too. Neither leaves a cut edge.
+    let beside = Frame::new(Vec3::new(50.0, 0.0, 0.0), Vec3::X, Vec3::Y).expect("not parallel");
+    let on = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    for frame in [beside, on] {
+        let mut world = World::new();
+        let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+        let tool = sheet_in(&mut world, 2, frame, 60.0);
+        let behind = run_sheets(&mut world, target, &[tool], BoolOp::Intersect, &[900.0]);
+        assert_eq!(behind.bodies, vec![target]);
+        let mut world = World::new();
+        let target = square_sheet(&mut world, 1, 0.0, 30.0, false);
+        let tool = sheet_in(&mut world, 2, frame, 60.0);
+        let front = world.boolean(target, &[tool], BoolOp::Subtract).expect("succeeds");
+        assert!(
+            front.bodies.is_empty() && front.edges.is_empty(),
+            "nothing lies in front: {front:?}"
+        );
+    }
+}
+
+#[test]
+fn sheets_cannot_be_united_and_must_divide() {
     let mut world = World::new();
     let target = cube(&mut world);
     let sheet = square_sheet(&mut world, 2, 4.0, 30.0, false);
@@ -1179,7 +1325,7 @@ fn sheets_cannot_be_united_or_combined_with_sheets_and_must_divide() {
     ));
     let other = square_sheet(&mut world, 3, 6.0, 30.0, false);
     assert!(matches!(
-        world.boolean(sheet, &[other], BoolOp::Subtract),
+        world.boolean(sheet, &[other], BoolOp::Unite),
         Err(crate::BooleanError::SheetOperands(_))
     ));
     // A sheet that ends inside the cube: its rim lies in it.

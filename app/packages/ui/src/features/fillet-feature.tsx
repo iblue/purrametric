@@ -15,6 +15,7 @@ import {
   type PickedObject,
   type SelectionField,
   type SpecOf,
+  ON_FEATURES_TAB,
 } from './feature-module';
 
 type FilletSpec = SpecOf<'fillet'>;
@@ -167,7 +168,7 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['fillet'],
-  surfaces: false,
+  tabs: ON_FEATURES_TAB,
   treeMenu: [],
   // Placed on an edge only: a face offers a sketch on it, and its edges are rounded by picking it on the page.
   placement: {

@@ -27,6 +27,7 @@ import {
   type PickedObject,
   type SelectionField,
   type SpecOf,
+  ON_BOTH_TABS,
 } from './feature-module';
 import { hideCommands } from './hiding';
 import {
@@ -697,7 +698,7 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['plane'],
-  surfaces: true,
+  tabs: ON_BOTH_TABS,
   treeMenu: ['hidePlane', 'showPlane'],
   placement: {
     command: 'plane',

@@ -32,6 +32,7 @@ import {
   pickedBody,
   type SelectionField,
   type SpecOf,
+  ON_FEATURES_TAB,
 } from './feature-module';
 import {
   DEFAULT_FIT,
@@ -651,7 +652,7 @@ export const HOLE_FEATURE: FeatureModule<'hole'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['hole'],
-  surfaces: false,
+  tabs: ON_FEATURES_TAB,
   treeMenu: [],
   placement: null,
   open: null,

@@ -25,6 +25,7 @@ import {
   type PickedObject,
   type SelectionField,
   type SpecOf,
+  ON_FEATURES_TAB,
 } from './feature-module';
 
 type ChamferSpec = SpecOf<'chamfer'>;
@@ -309,7 +310,7 @@ export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
   ],
   defaultPreview: ghostPreview,
   toolbar: ['chamfer'],
-  surfaces: false,
+  tabs: ON_FEATURES_TAB,
   treeMenu: [],
   // Placed on an edge only, as the fillet: a face offers a sketch on it, and its edges are cut by picking it on the page.
   placement: {

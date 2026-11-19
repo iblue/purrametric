@@ -240,6 +240,12 @@ impl Coded for ParameterError {
             ParameterError::NotSolid { body } => {
                 data.segment("NotSolid").objects([body]);
             }
+            ParameterError::NotSheet { body } => {
+                data.segment("NotSheet").objects([body]);
+            }
+            ParameterError::NothingTrimmed(sheets) => {
+                data.segment("NothingTrimmed").objects(sheets);
+            }
             ParameterError::NoContact(regions) => {
                 data.segment("NoContact").objects(regions);
             }

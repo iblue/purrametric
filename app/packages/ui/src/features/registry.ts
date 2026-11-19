@@ -6,7 +6,7 @@ import type { App, AppState, Spec, SpecNames } from '@purrametric/store';
 import type { StoreApi } from 'zustand/vanilla';
 
 import { type Command, SEPARATOR } from '../commands/command';
-import type { UiState } from '../ui-store';
+import type { FeatureTab, UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
@@ -28,6 +28,7 @@ import { PLANE_FEATURE } from './plane-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
+import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
 
 /** The module of every kind. */
 export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
@@ -44,6 +45,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   mirror: MIRROR_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
+  trimSurface: TRIM_SURFACE_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -83,6 +85,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.deleteFace, spec);
     case 'deleteBody':
       return apply(FEATURES.deleteBody, spec);
+    case 'trimSurface':
+      return apply(FEATURES.trimSurface, spec);
   }
 }
 
@@ -123,6 +127,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.chamfer,
   FEATURES.hole,
   FEATURES.mirror,
+  FEATURES.trimSurface,
   FEATURES.deleteFace,
   FEATURES.deleteBody,
 ];
@@ -135,14 +140,16 @@ function toolbarOf(modules: readonly AnyFeatureModule[]): readonly string[] {
   return modules.flatMap((module, i) => (i === 0 ? module.toolbar : [SEPARATOR, ...module.toolbar]));
 }
 
-/** The commands of the Features tab of the command toolbar: those of every feature. */
-export const FEATURE_TOOLBAR: readonly string[] = toolbarOf(MODULES);
+/** The commands of the features on a tab of features of the command toolbar (see `FeatureModule.tabs`). */
+function toolbarOn(tab: FeatureTab): readonly string[] {
+  return toolbarOf(MODULES.filter((module) => module.tabs.includes(tab)));
+}
 
-/**
- * The commands of the Surfaces tab of the command toolbar: those of the features that work with sheets (see
- * `FeatureModule.surfaces`).
- */
-export const SURFACE_TOOLBAR: readonly string[] = toolbarOf(MODULES.filter((module) => module.surfaces));
+/** The commands of the Features tab of the command toolbar: those of the features that work with solids. */
+export const FEATURE_TOOLBAR: readonly string[] = toolbarOn('features');
+
+/** The commands of the Surfaces tab of the command toolbar: those of the features that work with sheets. */
+export const SURFACE_TOOLBAR: readonly string[] = toolbarOn('surfaces');
 
 /** The commands the features add to the context menu of a feature in the tree. */
 export const FEATURE_TREE_MENU: readonly string[] = MODULES.flatMap((module) => module.treeMenu);

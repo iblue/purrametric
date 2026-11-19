@@ -1,0 +1,22 @@
+description = "A sheet in the plane y = 0 over x from −15 to 15 and z from 0 to 10, and a sheet across it in the plane x = 5, higher than it: trimmed at the second, the first keeps what lies in front of it."
+
+# Checked by hand: the tool faces +x, so in front of it lies the wall from x = 5 to 15, 10 · 10. The tool is whole,
+# 20 · 12, and the wall keeps its name and its one face.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 100.00000000000009
+
+[[bodies]]
+name = "Extrude 2 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 239.99999999999997
