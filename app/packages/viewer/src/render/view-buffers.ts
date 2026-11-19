@@ -25,6 +25,7 @@ export class ViewBuffers {
   readonly threads: FloatTableTexture;
   /** The values of a face analysis per corner of `faces`, those last uploaded with `uploadValues`. */
   readonly values: CornerValueBuffer;
+  private bodies = 0;
 
   constructor(gl: WebGL2RenderingContext) {
     this.faces = new VertexBuffer(gl, 'corners');
@@ -37,6 +38,11 @@ export class ViewBuffers {
     this.states = new SlotStateTexture(gl);
   }
 
+  /** The number of bodies the uploaded faces belong to (see `ViewGeometry.faceBodies`); 0 before the first upload. */
+  get faceBodies(): number {
+    return this.bodies;
+  }
+
   /**
    * Replaces the geometry; the states are those of `codeOf` (the emphasis code by name) and `rows` (the rows of the
    * looks by slot, see `SlotTable.lookRows`).
@@ -46,6 +52,7 @@ export class ViewBuffers {
    */
   upload(geometry: ViewGeometry, codeOf: (name: NameId) => number, rows: Uint16Array): void {
     this.faces.upload(geometry.corners, geometry.cornerCount);
+    this.bodies = geometry.faceBodies;
     this.edges.upload(geometry.edgeSegments, geometry.edgeSegmentCount);
     this.regions.upload(geometry.regionVertices, geometry.regionVertexCount);
     this.curves.upload(geometry.curveSegments, geometry.curveSegmentCount);

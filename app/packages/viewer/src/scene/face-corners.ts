@@ -1,31 +1,44 @@
 // The vertex data of a face's triangles for the GPU: one record per triangle corner, so that each triangle carries the
-// normals at the middles of its own sides, from which the shaders lay the normal quadratically over it.
+// normals at the middles of its own sides, from which the shaders lay the normal quadratically over it, and the sags of
+// its sides, from which they tell how far the face's surface lies above the flat triangle.
 //
-// The kernel sends indexed meshes; the side normals belong to triangles, not to points, so the records repeat a point
-// once per triangle that has it (about six times the memory of the indexed points).
+// The kernel sends indexed meshes; the side data belong to triangles, not to points, so the records repeat a point
+// once per triangle that has it (about seven times the memory of the indexed points).
 import type { FaceMesh, Revived } from '@purrametric/protocol';
 
 import { check, element } from '../bug';
 
-// The layout of a corner record, in floats: position, the face's normal at the corner, the three side corrections (see
-// [`expandFaceCorners`]) and the slot of the face in its view. Each vector takes three floats, so every offset is the
-// one before plus three.
+// The layout of a corner record, in floats: position, the face's normal at the corner, the three sides (see
+// [`expandFaceCorners`]) and the slot of the face in its view. Position and normal take three floats, a side four.
 
 /** Offset of the corner's position, `x, y, z`, in its record. */
 export const CORNER_POSITION = 0;
 /** Offset of the face's unit normal at the corner, `x, y, z`. */
 export const CORNER_NORMAL = 3;
-/** Offset of the correction of the side from corner 0 to corner 1, `x, y, z`. */
+/** Offset of the side from corner 0 to corner 1: its correction of the normal, `x, y, z`, and its sag. */
 export const CORNER_SIDE_0 = 6;
-/** Offset of the correction of the side from corner 1 to corner 2, `x, y, z`. */
-export const CORNER_SIDE_1 = 9;
-/** Offset of the correction of the side from corner 2 to corner 0, `x, y, z`. */
-export const CORNER_SIDE_2 = 12;
+/** Offset of the side from corner 1 to corner 2, laid out as the first. */
+export const CORNER_SIDE_1 = 10;
+/** Offset of the side from corner 2 to corner 0, laid out as the first. */
+export const CORNER_SIDE_2 = 14;
 /** Offset of the slot of the face in its view, one float that holds an integer. */
-export const CORNER_SLOT = 15;
+export const CORNER_SLOT = 18;
 
 /** Floats per corner record. */
-export const CORNER_STRIDE = 16;
+export const CORNER_STRIDE = 19;
+
+/** Floats per side in a corner record: the correction of the normal and the sag. */
+export const CORNER_SIDE_FLOATS = 4;
+
+/** Offset of the sag in a side of a corner record. */
+export const CORNER_SIDE_SAG = 3;
+
+/**
+ * The divisor of the sag of a chord: a chord of length l over an arc that turns by the angle φ lies l · φ / 8 below
+ * the arc at its middle (to the third order in φ), and l · φ is the chord times the difference of the normals at its
+ * ends.
+ */
+const SAG_DIVISOR = 8;
 
 /** Corners per triangle. */
 export const TRIANGLE_CORNERS = 3;
@@ -34,10 +47,17 @@ export const TRIANGLE_CORNERS = 3;
  * The corner records of a face's triangles, three per triangle in the order of its corners, with the slot left 0 (the
  * view writes it when it assembles its faces).
  *
- * The side corrections of a triangle are the same at its three corners: for each side (corner 0 to 1, 1 to 2, 2 to 0)
- * the face's normal at the side's middle minus the mean of the normals at its ends. A shader that adds four times each
- * correction, weighted by the product of the side's two barycentric coordinates, to the linearly interpolated normal
- * meets the corner normals at the corners and the side normals at the sides' middles.
+ * The side data of a triangle are the same at its three corners, for each side (corner 0 to 1, 1 to 2, 2 to 0):
+ *
+ * - The correction of the normal: the face's normal at the side's middle minus the mean of the normals at its ends. A
+ *   shader that adds four times each correction, weighted by the product of the side's two barycentric coordinates, to
+ *   the linearly interpolated normal meets the corner normals at the corners and the side normals at the sides'
+ *   middles.
+ * - The sag: how far the face's surface lies above the middle of the side along the normal, estimated from the ends
+ *   and their normals as e · (n₁ − n₀) / 8 for the side e from p₀ to p₁ (exact for a circular arc to the third order
+ *   of the angle it turns by, 0 for a flat face). A shader that adds four times each sag, weighted like the
+ *   corrections, gets the height of the surface above the flat triangle: exact for every quadratic surface through
+ *   the corners.
  *
  * # Preconditions
  * The mesh is consistent: `normals` as long as `positions` (three floats per point), three indices per triangle, each
@@ -47,7 +67,7 @@ export const TRIANGLE_CORNERS = 3;
  * Throws `ViewerBug` when the mesh is inconsistent.
  *
  * # Cost
- * O(t) for t triangles; a single allocation of 192·t bytes (three records of `CORNER_STRIDE` floats per triangle).
+ * O(t) for t triangles; a single allocation of 228·t bytes (three records of `CORNER_STRIDE` floats per triangle).
  */
 export function expandFaceCorners(mesh: Revived<FaceMesh>): Float32Array<ArrayBuffer> {
   return expandCorners(mesh, `face ${mesh.face}`);
@@ -78,7 +98,7 @@ export interface CornerSource {
  * Throws `ViewerBug` when the mesh is inconsistent.
  *
  * # Cost
- * O(t) for t triangles; a single allocation of 192·t bytes (three records of `CORNER_STRIDE` floats per triangle).
+ * O(t) for t triangles; a single allocation of 228·t bytes (three records of `CORNER_STRIDE` floats per triangle).
  */
 export function expandCorners(mesh: CornerSource, label: string): Float32Array<ArrayBuffer> {
   const { positions, normals, sideNormals, triangles } = mesh;
@@ -100,14 +120,21 @@ export function expandCorners(mesh: CornerSource, label: string): Float32Array<A
     for (let side = 0; side < TRIANGLE_CORNERS; side++) {
       const start = nth(side, c0, c1, c2);
       const end = nth((side + 1) % TRIANGLE_CORNERS, c0, c1, c2);
-      const sideOffset = CORNER_SIDE_0 + side * 3;
+      const sideOffset = CORNER_SIDE_0 + side * CORNER_SIDE_FLOATS;
+      let turn = 0;
       for (let axis = 0; axis < 3; axis++) {
-        const mean = (element(normals, start * 3 + axis) + element(normals, end * 3 + axis)) / 2;
+        const startNormal = element(normals, start * 3 + axis);
+        const endNormal = element(normals, end * 3 + axis);
+        const mean = (startNormal + endNormal) / 2;
         const correction =
           sideNormals === null ? 0 : element(sideNormals, (t * TRIANGLE_CORNERS + side) * 3 + axis) - mean;
+        turn += (element(positions, end * 3 + axis) - element(positions, start * 3 + axis)) * (endNormal - startNormal);
         for (let corner = 0; corner < TRIANGLE_CORNERS; corner++) {
           out[record + corner * CORNER_STRIDE + sideOffset + axis] = correction;
         }
+      }
+      for (let corner = 0; corner < TRIANGLE_CORNERS; corner++) {
+        out[record + corner * CORNER_STRIDE + sideOffset + CORNER_SIDE_SAG] = turn / SAG_DIVISOR;
       }
     }
     for (let corner = 0; corner < TRIANGLE_CORNERS; corner++) {

@@ -7,6 +7,7 @@ import {
   CORNER_SIDE_0,
   CORNER_SIDE_1,
   CORNER_SIDE_2,
+  CORNER_SIDE_FLOATS,
   CORNER_SLOT,
   CORNER_STRIDE,
 } from '../scene/face-corners';
@@ -30,9 +31,9 @@ import {
 const CORNER_ATTRIBUTES = [
   { location: ATTRIBUTE_POSITION, size: 3, offset: CORNER_POSITION },
   { location: ATTRIBUTE_NORMAL, size: 3, offset: CORNER_NORMAL },
-  { location: ATTRIBUTE_SIDE_0, size: 3, offset: CORNER_SIDE_0 },
-  { location: ATTRIBUTE_SIDE_1, size: 3, offset: CORNER_SIDE_1 },
-  { location: ATTRIBUTE_SIDE_2, size: 3, offset: CORNER_SIDE_2 },
+  { location: ATTRIBUTE_SIDE_0, size: CORNER_SIDE_FLOATS, offset: CORNER_SIDE_0 },
+  { location: ATTRIBUTE_SIDE_1, size: CORNER_SIDE_FLOATS, offset: CORNER_SIDE_1 },
+  { location: ATTRIBUTE_SIDE_2, size: CORNER_SIDE_FLOATS, offset: CORNER_SIDE_2 },
   { location: ATTRIBUTE_SLOT, size: 1, offset: CORNER_SLOT },
 ] as const;
 

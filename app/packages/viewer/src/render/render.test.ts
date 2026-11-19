@@ -61,7 +61,11 @@ import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
 import type { FakeDraw } from '../testing/fake-gl';
 import { fakeGl } from '../testing/fake-gl';
-import { cubeFrame } from '../testing/frames';
+import { cubeFrame, sheetOnCubeFrame } from '../testing/frames';
+import { BODY_NUMBERS } from '../scene/view-geometry';
+import { analysisFragment } from './shaders/analysis';
+import { CAP_NUMBER, FACE_OVERLAP, NO_BODIES, OVERLAP_SHADE, OVERLAP_STRIPE_PIXELS } from './shaders/overlap';
+import { OVERLAP_BODIES_FRAGMENT, OVERLAP_NEAREST_FRAGMENT } from './shaders/overlap-passes';
 
 const PRECISION = 6;
 
@@ -413,15 +417,19 @@ describe('CornerValueBuffer', () => {
 });
 
 /**
- * The fake context of a renderer that drew a cube in the looks of `table` until every program was ready, and the
- * renderer with the frame, the calls of the fake cleared.
+ * The fake context of a renderer that drew a cube in the looks of `table` until every program was ready, but for those
+ * of the fragment sources `pending`, which stay in compilation; and the renderer with the frame, the calls of the fake
+ * cleared.
  */
-function readyRenderer(table: LookTable): {
+function readyRenderer(
+  table: LookTable,
+  pending: readonly string[] = [],
+): {
   fake: ReturnType<typeof fakeGl>;
   renderer: Renderer;
   frame: FrameInput;
 } {
-  const fake = fakeGl({ parallel: true, complete: () => true });
+  const fake = fakeGl({ parallel: true, complete: (fragment) => !pending.includes(fragment) });
   const renderer = new Renderer(fake.gl);
   const frame = { ...cubeFrame(fake.gl), looks: table };
   for (let i = 0; i < 3; i++) {
@@ -462,6 +470,87 @@ describe('glass', () => {
     renderer.draw(frame);
     expect(fake.calls).not.toContain('blitFramebuffer');
     expect(fake.calls).not.toContain('copyTexSubImage2D');
+  });
+});
+
+describe('faces of different bodies that lie on each other', () => {
+  const zebra: FaceAnalysis = {
+    kind: 'zebra',
+    mode: 'reflection',
+    light: [0, 0, 1],
+    stripes: 8,
+    width: 0.5,
+    turned: false,
+  };
+
+  it('are not looked for among the faces of one body', () => {
+    const { fake, renderer, frame } = readyRenderer(new LookTable([]));
+    renderer.draw(frame);
+    expect(fake.used).toContain(SURFACE_FRAGMENT);
+    expect(fake.used).not.toContain(OVERLAP_NEAREST_FRAGMENT);
+    expect(fake.used).not.toContain(OVERLAP_BODIES_FRAGMENT);
+    expect(fake.calls).not.toContain('blendEquation');
+  });
+
+  it('are found in two passes before the faces of two bodies are shaded, at the size of the frame', () => {
+    const { fake, renderer } = readyRenderer(new LookTable([]));
+    const frame = sheetOnCubeFrame(fake.gl);
+    fake.drawn.length = 0;
+    renderer.draw(frame);
+    const nearest = fake.used.indexOf(OVERLAP_NEAREST_FRAGMENT);
+    const bodies = fake.used.indexOf(OVERLAP_BODIES_FRAGMENT);
+    expect(nearest).toBeGreaterThanOrEqual(0);
+    expect(bodies).toBeGreaterThan(nearest);
+    expect(fake.used.indexOf(SURFACE_FRAGMENT)).toBeGreaterThan(bodies);
+    // The pass of the bodies keeps the largest number and the largest negative by blending, and switches it back.
+    expect(count(fake.calls, 'blendEquation')).toBe(2);
+    for (const fragment of [OVERLAP_NEAREST_FRAGMENT, OVERLAP_BODIES_FRAGMENT]) {
+      const draws = fake.drawn.filter(isDrawnBy(fragment));
+      expect(draws).toHaveLength(1);
+      expect(draws[0]?.viewport).toEqual([frame.width, frame.height]);
+    }
+  });
+
+  it('are found for an analysis too', () => {
+    const { fake, renderer } = readyRenderer(new LookTable([]));
+    const frame = { ...sheetOnCubeFrame(fake.gl), analysis: zebra };
+    // The variant of the analysis is compiled when it is first shown.
+    for (let i = 0; i < 3; i++) {
+      renderer.draw(frame);
+    }
+    fake.used.length = 0;
+    renderer.draw(frame);
+    expect(fake.used).toContain(analysisFragment('zebra'));
+    expect(fake.used).toContain(OVERLAP_NEAREST_FRAGMENT);
+    expect(fake.used).toContain(OVERLAP_BODIES_FRAGMENT);
+    expect(fake.used).not.toContain(SURFACE_FRAGMENT);
+  });
+
+  it('are drawn as the depth test leaves them while a pass is being compiled', () => {
+    const { fake, renderer } = readyRenderer(new LookTable([]), [OVERLAP_BODIES_FRAGMENT]);
+    renderer.draw(sheetOnCubeFrame(fake.gl));
+    expect(fake.used).toContain(SURFACE_FRAGMENT);
+    expect(fake.used).not.toContain(OVERLAP_NEAREST_FRAGMENT);
+    expect(fake.calls).not.toContain('blendEquation');
+    expect(renderer.pending).toBe(true);
+  });
+
+  it('take the place of glass in no pass: the glass of two bodies is peeled as that of one', () => {
+    const { fake, renderer, frame } = readyRenderer(new LookTable([look('glass')]));
+    renderer.draw({ ...sheetOnCubeFrame(fake.gl), looks: frame.looks });
+    expect(fake.used).toContain(OVERLAP_NEAREST_FRAGMENT);
+    expect(count(fake.calls, 'blitFramebuffer')).toBe(GLASS_LAYERS);
+  });
+
+  it('show both bodies in stripes of whole device pixels', () => {
+    expect(FACE_OVERLAP).toContain(`const float OVERLAP_SHADE = ${OVERLAP_SHADE};`);
+    expect(OVERLAP_SHADE).toBeGreaterThan(0);
+    expect(OVERLAP_SHADE).toBeLessThan(1);
+    expect(Number.isInteger(OVERLAP_STRIPE_PIXELS)).toBe(true);
+    // Below every number of a body and below the negative of every one, exactly in a 16-bit float.
+    expect(NO_BODIES[0]).toBeLessThan(CAP_NUMBER);
+    expect(NO_BODIES[1]).toBe(-(BODY_NUMBERS + 1));
+    expect(Math.log2(-NO_BODIES[1]) % 1).toBe(0);
   });
 });
 

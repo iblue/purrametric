@@ -109,7 +109,7 @@ export class ViewState {
    *
    * # Cost
    * O(1) for the view shown; else O(f) for its f faces, plus O(t) for the t triangles of the faces with new meshes,
-   * whose corner records (192 bytes per triangle) are the only allocation per face.
+   * whose corner records (228 bytes per triangle) are the only allocation per face.
    */
   set(view: ComposedView): void {
     if (view === this.view) {

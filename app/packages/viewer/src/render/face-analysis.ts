@@ -4,6 +4,8 @@ import type { FaceAnalysis, Vec3 } from '../api';
 import { check } from '../bug';
 import { rotationBlock } from '../math/mat4';
 import { length, scale } from '../math/vec3';
+import type { OverlapTextures, OverlapUniforms } from './face-overlap';
+import { bindOverlap, OVERLAP_UNIFORMS, unbindOverlap } from './face-overlap';
 import type { FaceBuffers, ShadingView } from './face-shading';
 import { FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS } from './shaders/surface';
 import type { Program, ProgramCache } from './gl/program';
@@ -88,7 +90,8 @@ type AnalysisUniforms =
   | 'uNeeded'
   | 'uQuantity'
   | 'uRange'
-  | 'uBands';
+  | 'uBands'
+  | OverlapUniforms;
 
 const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   'uViewProjection',
@@ -112,6 +115,7 @@ const ANALYSIS_UNIFORMS: readonly AnalysisUniforms[] = [
   'uQuantity',
   'uRange',
   'uBands',
+  ...OVERLAP_UNIFORMS,
 ];
 
 /** The faces drawn in an analysis: their buffers and, for a curvature map, their values per corner. */
@@ -142,7 +146,8 @@ export class FaceAnalysisShading {
 
   /**
    * Draws faces in an analysis with its variant `p` (see [`FaceAnalysisShading.program`]) at an opacity, pushed back
-   * as the shaded faces are, so that their edges stay on top.
+   * as the shaded faces are, so that their edges stay on top. With `overlap` (see `FaceShading.findOverlap`), faces of
+   * different bodies that lie on each other are shown in stripes of both; with none, as the depth test leaves them.
    *
    * # Preconditions
    * The analysis is normalized (see [`normalizedAnalysis`]); for a curvature map, `faces.values` holds the values of
@@ -157,6 +162,7 @@ export class FaceAnalysisShading {
     view: ShadingView,
     faces: AnalysedFaces,
     opacity: number,
+    overlap: OverlapTextures | null,
   ): void {
     const gl = this.gl;
     const u = p.uniforms;
@@ -191,6 +197,7 @@ export class FaceAnalysisShading {
     }
     bindTexture(gl, UNIT_SLOT_STATES, gl.TEXTURE_2D, faces.buffers.states.texture);
     gl.uniform1i(u.uSlotStates, UNIT_SLOT_STATES);
+    bindOverlap(gl, u, view, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     if (analysis.kind === 'curvature') {
@@ -199,6 +206,7 @@ export class FaceAnalysisShading {
       faces.buffers.faces.draw(gl.TRIANGLES);
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
+    unbindOverlap(gl);
     unbindTextures(gl, [[UNIT_SLOT_STATES, gl.TEXTURE_2D]]);
   }
 }

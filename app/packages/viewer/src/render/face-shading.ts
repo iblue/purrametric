@@ -16,6 +16,8 @@ import { SPECULAR_LEVELS, StudioLight } from './environment';
 import type { Program, ProgramCache, ProgramRequest } from './gl/program';
 import { ProgramVariants } from './gl/program';
 import { bindTexture, createFramebuffer, createTexture2d, drawFullscreen } from './gl/resources';
+import type { OverlapTextures, OverlapUniforms } from './face-overlap';
+import { bindOverlap, FaceOverlap, OVERLAP_UNIFORMS, unbindOverlap } from './face-overlap';
 import { FloatTableTexture } from './gpu-buffers';
 import { exposureFactor, KEY_RADIUS, keyColor, keyDirection, keyLightWorld, shadowProjection } from './lighting';
 import type { LookTable } from './looks';
@@ -112,7 +114,8 @@ export type SurfaceUniforms =
   | 'uDepthRange'
   | 'uViewSize'
   | 'uSection'
-  | 'uCapColor';
+  | 'uCapColor'
+  | OverlapUniforms;
 
 const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
   'uViewProjection',
@@ -149,6 +152,7 @@ const SURFACE_UNIFORMS: readonly SurfaceUniforms[] = [
   'uViewSize',
   'uSection',
   'uCapColor',
+  ...OVERLAP_UNIFORMS,
 ];
 
 type PlainUniforms =
@@ -513,8 +517,8 @@ export class GlassPass {
 
 /**
  * The shading of the faces: its programs, the studio light, the shadow map, the occlusion, the look table, the passes
- * of glass and of the depth of caps. Invariant: the look table on the GPU is that of the table last given to
- * [`FaceShading.setLooks`].
+ * of glass, of the depth of caps and of the faces that lie on each other. Invariant: the look table on the GPU is that
+ * of the table last given to [`FaceShading.setLooks`].
  */
 export class FaceShading {
   private readonly studio: StudioLight;
@@ -526,6 +530,7 @@ export class FaceShading {
   private readonly image: ProgramRequest<'uImage' | 'uViewport'>;
   private readonly sectionDepth: ProgramRequest<'uPlane' | 'uViewport'>;
   private readonly glass: GlassPass;
+  private readonly overlap: FaceOverlap;
   private readonly lookTexture: FloatTableTexture;
   private table: LookTable | null = null;
   private readonly tints = new Float32Array(FACE_TINT.flat());
@@ -574,6 +579,7 @@ export class FaceShading {
       uniforms: ['uPlane', 'uViewport'],
     });
     this.glass = new GlassPass(gl, this.depth, this.image);
+    this.overlap = new FaceOverlap(gl, programs);
     this.lookTexture = new FloatTableTexture(gl, LOOK_TEXELS);
   }
 
@@ -623,8 +629,24 @@ export class FaceShading {
   }
 
   /**
-   * Draws the faces of `buffers` shaded in `lighting`: the shadow (if on), the occlusion (if on), the opaque faces and
-   * the glass (see [`GlassPass`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the
+   * Finds the faces of `buffers` that lie on each other as `view` sees them, every face counted as opaque, for a pass
+   * that shades them by `FACE_OVERLAP` without telling glass (an analysis); see [`FaceOverlap.prepare`]. Leaves the
+   * default framebuffer bound.
+   *
+   * # Preconditions
+   * As for [`FaceOverlap.prepare`].
+   *
+   * # Cost
+   * For faces of two or more bodies, two draws of the faces without shading.
+   */
+  findOverlap(view: ShadingView, buffers: ViewBuffers): OverlapTextures | null {
+    return this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, null, null);
+  }
+
+  /**
+   * Draws the faces of `buffers` shaded in `lighting`: the shadow (if on), the occlusion (if on), the opaque faces
+   * (those of different bodies that lie on each other in stripes of both, see [`FaceOverlap`]) and the glass (see
+   * [`GlassPass`]). Leaves the default framebuffer bound with the viewport at the drawing buffer, the
    * depth test on (LEQUAL), blending off. Returns the depth of the nearest glass, by which the caps and a restored
    * depth of the faces tell the glass from the opaque faces (see [`FaceShading.capSection`]); none if no glass was
    * drawn.
@@ -633,8 +655,9 @@ export class FaceShading {
    * A look table was given ([`FaceShading.setLooks`]) that holds every row the slot states of the faces refer to.
    *
    * # Cost
-   * Three draws of the faces (shadow, occlusion, shading), a few fullscreen passes; with glass three depth-only draws
-   * of the faces, a copy of the image and [`GLASS_LAYERS`] + 1 draws of the faces with as many copies of the image.
+   * Three draws of the faces (shadow, occlusion, shading), a few fullscreen passes; for faces of two or more bodies
+   * two more draws without shading; with glass three depth-only draws of the faces, a copy of the image and
+   * [`GLASS_LAYERS`] + 1 draws of the faces with as many copies of the image.
    */
   draw(view: ShadingView, buffers: ViewBuffers, faceBounds: Bounds, lighting: Lighting): WebGLTexture | null {
     const gl = this.gl;
@@ -676,8 +699,10 @@ export class FaceShading {
       table.transmissive && transmits(surface.key)
         ? this.glass.prepare(view, buffers, this.lookTexture.texture, null)
         : null;
+    const overlap = this.overlap.prepare(view, buffers, buffers.faceBodies, this.lookTexture.texture, nearGlass, null);
     const shadowInput = { texture: this.shadowMap.texture, matrix: shadow.textureMatrix, texel: shadow.texel };
-    this.bindSurface(s, view, buffers, faceBounds, studio, shadowInput, occlusion, this.lookTexture.texture, lighting);
+    const looks = this.lookTexture.texture;
+    this.bindSurface(s, view, buffers, faceBounds, studio, shadowInput, occlusion, looks, lighting, overlap);
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(FACE_OFFSET_FACTOR, FACE_OFFSET_UNITS);
     drawFaces();
@@ -740,8 +765,9 @@ export class FaceShading {
 
   /**
    * Writes the depth of the faces as the shading left it (the opaque faces and the caps, at the plane of the section;
-   * glass writes none) into the bound framebuffer, e.g. after the ghost cleared it. Nothing while the program is being
-   * compiled.
+   * glass writes none) into the bound framebuffer, e.g. after the ghost cleared it. Where faces of two bodies lie on
+   * each other, it is the depth of the nearer one, which differs from that of the one shown by less than the two
+   * count as apart. Nothing while the program is being compiled.
    *
    * # Preconditions
    * The depth test is on with LEQUAL and depth writes on; `nearGlass` is what [`FaceShading.draw`] returned for these
@@ -761,8 +787,9 @@ export class FaceShading {
 
   /**
    * Sets the uniforms and binds the textures of the physically based shading for the faces of `buffers` in `lighting`,
-   * the opaque pass of glass, their looks in the look table `looks`. Also used for the swatches of looks, with their
-   * own shadow, occlusion, look table and lighting.
+   * the opaque pass of glass, their looks in the look table `looks`; with `overlap` (see [`FaceOverlap.prepare`]) the
+   * faces that lie on each other are shown in stripes. Also used for the swatches of looks, with their own shadow,
+   * occlusion, look table and lighting, and no overlap.
    */
   bindSurface(
     s: Program<SurfaceUniforms>,
@@ -774,6 +801,7 @@ export class FaceShading {
     occlusion: WebGLTexture,
     looks: WebGLTexture,
     lighting: Lighting,
+    overlap: OverlapTextures | null,
   ): void {
     const gl = this.gl;
     const u = s.uniforms;
@@ -829,11 +857,13 @@ export class FaceShading {
     gl.uniform1i(u.uScene, UNIT_SCENE);
     gl.uniform1i(u.uNearGlass, UNIT_NEAR_GLASS);
     gl.uniform1i(u.uBackGlass, UNIT_BACK_GLASS);
+    bindOverlap(gl, u, view, overlap);
   }
 
   /** Unbinds the textures [`FaceShading.bindSurface`] bound, and the depth of the nearest glass. */
   unbindSurface(): void {
     const gl = this.gl;
+    unbindOverlap(gl);
     unbindTextures(gl, [
       [UNIT_NEAR_GLASS, gl.TEXTURE_2D],
       [UNIT_THREADS, gl.TEXTURE_2D],
@@ -886,5 +916,6 @@ export class FaceShading {
     this.shadowMap.dispose();
     this.lookTexture.dispose();
     this.glass.dispose();
+    this.overlap.dispose();
   }
 }

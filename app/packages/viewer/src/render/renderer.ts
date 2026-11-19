@@ -1,12 +1,13 @@
 // One frame of the view, pass by pass: the background, the key light's shadow and the ambient occlusion of the active
 // view's faces, its faces shaded in their looks in the lighting chosen (glass layer by layer over what lies behind it)
-// or coloured by an analysis, the depth of the caps of a section moved to its plane, the base planes, its regions, the
-// ghost of an unapplied change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the
-// sketch curves on top; then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in
-// every pass. The faces of cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread
-// relief of the shaders). The display style decides about faces and edges: shaded with edges draws both, shaded with
-// edges and triangles also the sides of the triangles under the edges, shaded only the emphasized edges, a wireframe
-// no faces (nor their shadow and occlusion) and every edge over everything, emphasized ones on top.
+// or coloured by an analysis (faces of different bodies that lie on each other in stripes of both, see `FaceOverlap`),
+// the depth of the caps of a section moved to its plane, the base planes, its regions, the ghost of an unapplied
+// change, the sides of its triangles, its edges, the marks of analyses, the debug values, and the sketch curves on top;
+// then the swatches of looks asked for, offscreen. A section cuts what belongs to the model in every pass. The faces of
+// cosmetic threads, shaded and in the ghost, show the relief of the thread (see the thread relief of the shaders). The
+// display style decides about faces and edges: shaded with edges draws both, shaded with edges and triangles also the
+// sides of the triangles under the edges, shaded only the emphasized edges, a wireframe no faces (nor their shadow and
+// occlusion) and every edge over everything, emphasized ones on top.
 //
 // Every line goes through one line program (see the line shader); the passes differ only in their depth: edges and
 // borders of base planes are hidden by faces in front of them, the lines of debug values placed freely and the sketch
@@ -392,7 +393,8 @@ export class Renderer {
       let nearGlass: WebGLTexture | null = null;
       if (analysis !== null && analysisProgram !== null) {
         const faces = { buffers: active.buffers, values: active.buffers.values };
-        this.analysis.draw(analysisProgram, analysis, shading, faces, 1);
+        const overlap = this.faces.findOverlap(shading, active.buffers);
+        this.analysis.draw(analysisProgram, analysis, shading, faces, 1, overlap);
       } else {
         nearGlass = this.faces.draw(shading, active.buffers, active.faceBounds, frame.lighting);
       }
@@ -418,11 +420,18 @@ export class Renderer {
         this.drawAnalysisGhost(
           ghost,
           () => {
-            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1);
+            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, 1, null);
           },
           () => {
             const faint = GHOST_ANALYSIS_BEHIND_OPACITY;
-            this.analysis.draw(analysisProgram, analysis, shading, { buffers: ghost, values: ghost.values }, faint);
+            this.analysis.draw(
+              analysisProgram,
+              analysis,
+              shading,
+              { buffers: ghost, values: ghost.values },
+              faint,
+              null,
+            );
           },
           lines,
         );

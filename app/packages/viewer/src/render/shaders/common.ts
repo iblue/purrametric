@@ -21,6 +21,12 @@ export const ATTRIBUTE_VALUES = 7;
  */
 export const SLOT_TEXTURE_WIDTH = 1024;
 
+/**
+ * The steps of the depth buffers (24 bits), in which the constant units of a polygon offset and the slack between two
+ * depths count.
+ */
+export const DEPTH_STEPS = 2 ** 24;
+
 /** The header of every shader: GLSL ES 3.00 with high precision, which the depth and normal computations need. */
 export const HEADER = `#version 300 es
 precision highp float;
@@ -30,13 +36,16 @@ precision highp sampler2D;
 precision highp sampler2DShadow;
 `;
 
-/** The attribute declarations of the vertex shaders, at their fixed locations. */
+/**
+ * The attribute declarations of the vertex shaders, at their fixed locations. A side of a triangle is the correction
+ * of its normal (xyz) and its sag (w), see `expandFaceCorners`.
+ */
 export const ATTRIBUTES = `
 layout(location = ${ATTRIBUTE_POSITION}) in vec3 aPosition;
 layout(location = ${ATTRIBUTE_NORMAL}) in vec3 aNormal;
-layout(location = ${ATTRIBUTE_SIDE_0}) in vec3 aSide0;
-layout(location = ${ATTRIBUTE_SIDE_1}) in vec3 aSide1;
-layout(location = ${ATTRIBUTE_SIDE_2}) in vec3 aSide2;
+layout(location = ${ATTRIBUTE_SIDE_0}) in vec4 aSide0;
+layout(location = ${ATTRIBUTE_SIDE_1}) in vec4 aSide1;
+layout(location = ${ATTRIBUTE_SIDE_2}) in vec4 aSide2;
 layout(location = ${ATTRIBUTE_SLOT}) in float aSlot;
 `;
 

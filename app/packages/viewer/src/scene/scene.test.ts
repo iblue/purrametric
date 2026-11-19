@@ -34,18 +34,23 @@ import {
   CORNER_NORMAL,
   CORNER_POSITION,
   CORNER_SIDE_0,
+  CORNER_SIDE_FLOATS,
+  CORNER_SIDE_SAG,
   CORNER_SLOT,
   CORNER_STRIDE,
   expandFaceCorners,
 } from './face-corners';
 import { Scene } from './scene';
 import {
+  BODY_NUMBERS,
+  bodyNumber,
   assembleTriangleSides,
   assembleViewGeometry,
   type TriangleSides,
   SEGMENT_VERTICES,
   defaultLookRow,
   sameRows,
+  SLOT_BODY_SHIFT,
   SLOT_FLAG_SHEET,
   SLOT_STATE_COMPONENTS,
   SLOT_STATE_FLAGS,
@@ -84,7 +89,7 @@ function quadraticNormal(records: Float32Array, b: Vec3): Vec3 {
   for (let axis = 0; axis < 3; axis++) {
     const linear =
       b[0] * at(0, CORNER_NORMAL, axis) + b[1] * at(1, CORNER_NORMAL, axis) + b[2] * at(2, CORNER_NORMAL, axis);
-    const side = (k: number): number => at(0, CORNER_SIDE_0 + k * 3, axis);
+    const side = (k: number): number => at(0, CORNER_SIDE_0 + k * CORNER_SIDE_FLOATS, axis);
     n.push(linear + 4 * (side(0) * b[0] * b[1] + side(1) * b[1] * b[2] + side(2) * b[2] * b[0]));
   }
   return [n[0] ?? 0, n[1] ?? 0, n[2] ?? 0];
@@ -108,6 +113,64 @@ describe('expandFaceCorners', () => {
     expect(quadraticNormal(records, [0.5, 0.5, 0])).toEqual(near([s, s, 0], PRECISION));
     expect(quadraticNormal(records, [0, 0.5, 0.5])).toEqual(near([s, s, 0], PRECISION));
     expect(quadraticNormal(records, [0.5, 0, 0.5])).toEqual(near([1, 0, 0], PRECISION));
+  });
+
+  it('gives each side the sag of the surface above it, the same at every corner, and none to a straight side', () => {
+    const records = expandFaceCorners(curvedTriangle());
+    const sag = (corner: number, side: number): number =>
+      records[corner * CORNER_STRIDE + CORNER_SIDE_0 + side * CORNER_SIDE_FLOATS + CORNER_SIDE_SAG] ?? Number.NaN;
+    // A chord over a quarter of the unit circle, by the normals at its ends: sin²(45°) / 2.
+    const quarter = Math.sin(Math.PI / 4) ** 2 / 2;
+    for (let corner = 0; corner < 3; corner++) {
+      expect(sag(corner, 0)).toBeCloseTo(quarter, PRECISION);
+      expect(sag(corner, 1)).toBeCloseTo(quarter, PRECISION);
+      // Along the axis of the cylinder the surface is straight.
+      expect(sag(corner, 2)).toBe(0);
+    }
+  });
+
+  it('estimates the sag of a short chord of a circle within a hundredth, signed by the side of the normals', () => {
+    const angle = 0.2;
+    const radius = 5;
+    const end = [Math.cos(angle), Math.sin(angle)] as const;
+    const middle = [Math.cos(angle / 2), Math.sin(angle / 2)] as const;
+    // A chord from angle 0 to `angle` and a point above its start; the normals point out of the cylinder or into it.
+    const mesh = (sign: number): Revived<FaceMesh> => ({
+      ...curvedTriangle(),
+      positions: Float32Array.from([radius, 0, 0, radius * end[0], radius * end[1], 0, radius, 0, 1]),
+      normals: Float32Array.from([sign, 0, 0, sign * end[0], sign * end[1], 0, sign, 0, 0]),
+      sideNormals: Float32Array.from([
+        sign * middle[0],
+        sign * middle[1],
+        0,
+        sign * middle[0],
+        sign * middle[1],
+        0,
+        sign,
+        0,
+        0,
+      ]),
+    });
+    const exact = radius * (1 - Math.cos(angle / 2));
+    const outward = expandFaceCorners(mesh(1))[CORNER_SIDE_0 + CORNER_SIDE_SAG] ?? Number.NaN;
+    expect(Math.abs(outward - exact)).toBeLessThan(exact / 100);
+    // Seen from inside, the surface lies below the chord.
+    expect(expandFaceCorners(mesh(-1))[CORNER_SIDE_0 + CORNER_SIDE_SAG]).toBeCloseTo(-outward, PRECISION);
+  });
+
+  it('gives a flat face no sag', () => {
+    const flat = quadFace({ face: 1, body: 2, edges: [3, 4, 5, 6], vertices: [7, 8, 9, 10] }, [
+      [0, 0, 0],
+      [4, 0, 0],
+      [4, 3, 0],
+      [0, 3, 0],
+    ]);
+    const records = expandFaceCorners(flat);
+    for (let corner = 0; corner < records.length / CORNER_STRIDE; corner++) {
+      for (let side = 0; side < 3; side++) {
+        expect(records[corner * CORNER_STRIDE + CORNER_SIDE_0 + side * CORNER_SIDE_FLOATS + CORNER_SIDE_SAG]).toBe(0);
+      }
+    }
   });
 
   it('rejects an inconsistent mesh', () => {
@@ -203,6 +266,30 @@ describe('assembleViewGeometry', () => {
     expect(geometry.faceBounds).toEqual({ min: [0, 0, 0], max: [10, 10, 10] });
   });
 
+  it('numbers the bodies from 1 in the order of the view, anew after the last number', () => {
+    expect(bodyNumber(0)).toBe(1);
+    expect(bodyNumber(BODY_NUMBERS - 1)).toBe(BODY_NUMBERS);
+    expect(bodyNumber(BODY_NUMBERS)).toBe(1);
+    // Above the flag of a sheet, the largest number still fits the sixteen bits of a state.
+    expect((BODY_NUMBERS << SLOT_BODY_SHIFT) | SLOT_FLAG_SHEET).toBeLessThan(2 ** 16);
+  });
+
+  it('counts the bodies of the faces it shows', () => {
+    const sheet = quadFace({ face: 50, body: 5, edges: [51, 52, 53, 54], vertices: [55, 56, 57, 58] }, [
+      [0, 0, 0],
+      [1, 0, 0],
+      [1, 1, 0],
+      [0, 1, 0],
+    ]);
+    const view = new ViewState();
+    view.set(composedView({ bodies: [box], faces }));
+    expect(assembleViewGeometry(view).faceBodies).toBe(1);
+    view.set(composedView({ bodies: [box, body(5, [50], false)], faces: [...faces, sheet] }));
+    expect(assembleViewGeometry(view).faceBodies).toBe(2);
+    // Of the faces selected, only those of the cube are shown.
+    expect(assembleViewGeometry(view, new Set([10, 11])).faceBodies).toBe(1);
+  });
+
   it('takes each edge and vertex once, though both faces at it send it', () => {
     const view = new ViewState();
     view.set(composedView({ bodies: [box], faces }));
@@ -234,12 +321,17 @@ describe('assembleViewGeometry', () => {
       rows,
     );
     expect(states[SLOT_STATE_LOOK]).toBe(SOLID_LOOK_ROW);
-    expect(states[SLOT_STATE_FLAGS]).toBe(0);
+    // The faces of the first body carry its number above the flags, those of the sheet its number and the flag.
+    expect(states[SLOT_STATE_FLAGS]).toBe(bodyNumber(0) << SLOT_BODY_SHIFT);
     expect(states[6 * SLOT_STATE_COMPONENTS]).toBe(EMPHASIS_HOVER);
     expect(states[6 * SLOT_STATE_COMPONENTS + SLOT_STATE_LOOK]).toBe(SHEET_LOOK_ROW);
-    expect(states[6 * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS]).toBe(SLOT_FLAG_SHEET);
+    expect(states[6 * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS]).toBe(
+      (bodyNumber(1) << SLOT_BODY_SHIFT) | SLOT_FLAG_SHEET,
+    );
+    // An edge belongs to no body.
     expect(states[7 * SLOT_STATE_COMPONENTS]).toBe(EMPHASIS_SELECTED);
     expect(states[7 * SLOT_STATE_COMPONENTS + SLOT_STATE_FLAGS]).toBe(0);
+    expect(geometry.faceBodies).toBe(2);
     expect(() => {
       geometry.slots.writeStates(new Uint16Array(1), () => EMPHASIS_NONE, rows);
     }).toThrow(ViewerBug);

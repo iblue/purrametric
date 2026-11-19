@@ -1,7 +1,7 @@
 // The geometry of one view assembled for drawing and picking: the corner records of all faces in one array, the edges
 // and the sketches' curves as line segments (each edge once, though both its faces send it), the vertices, the
-// sketches' regions, the construction planes, the holes of the cosmetic threads, and the slots by which the GPU looks up
-// each object's emphasis, look and thread.
+// sketches' regions, the construction planes, the holes of the cosmetic threads, and the slots by which the GPU looks
+// up each object's emphasis, look and thread, and the body of each face.
 import type { NameId, PlaneDisplay, Revived } from '@purrametric/protocol';
 
 import type { Vec3 } from '../api';
@@ -22,7 +22,8 @@ export const SLOT_VERTEX_SLOT = 3;
 /**
  * Components per slot of the state data, each an unsigned 16-bit integer: the emphasis code, the row of the look in the
  * look table, the number of the hole of a thread the object lies on (0 for none, else its index in the thread table
- * plus 1), and the flags of the slot (see [`SLOT_FLAG_SHEET`]).
+ * plus 1), and the flags of the slot (see [`SLOT_FLAG_SHEET`]) with the number of the body of a face above them (see
+ * [`SLOT_BODY_SHIFT`]).
  */
 export const SLOT_STATE_COMPONENTS = 4;
 
@@ -37,6 +38,30 @@ export const SLOT_STATE_FLAGS = 3;
 
 /** The flag of a face of a sheet, which a section does not cap: a sheet has no inside. */
 export const SLOT_FLAG_SHEET = 1;
+
+/**
+ * The bit from which the flags component of a face's state holds the number of its body (see [`bodyNumber`]): the one
+ * above the flags.
+ */
+export const SLOT_BODY_SHIFT = 1;
+
+/**
+ * How many numbers the bodies of a view share: those a 16-bit float holds exactly (the integers up to 2¹¹), in which
+ * the passes that find faces lying on each other keep them, but the 0, which stands for the cap of a section.
+ */
+export const BODY_NUMBERS = 2047;
+
+/**
+ * The number of the body at `index` among the bodies of a view, by which the shaders tell the faces of one body from
+ * those of another: 1 … [`BODY_NUMBERS`] in the view's order, beginning anew after the last, so that two bodies share
+ * a number only in a view of more than [`BODY_NUMBERS`] bodies.
+ *
+ * # Preconditions
+ * `index` is a non-negative integer.
+ */
+export function bodyNumber(index: number): number {
+  return 1 + (index % BODY_NUMBERS);
+}
 
 /**
  * The most holes of threads a view holds: the numbers of two bytes but 0, which means none. A view with more draws the
@@ -128,7 +153,7 @@ export class SlotTable {
    * Creates the table of the names in slot order.
    *
    * # Preconditions
-   * The names are distinct, the faces' names come first, and `sheets` and `threads` hold one entry per name.
+   * The names are distinct, the faces' names come first, and `sheets`, `threads` and `bodies` hold one entry per name.
    */
   constructor(
     private readonly names: readonly NameId[],
@@ -138,6 +163,8 @@ export class SlotTable {
     private readonly sheets: Uint8Array,
     /** The number of the hole of a thread per slot (see [`SLOT_STATE_COMPONENTS`]); 0 for objects without one. */
     private readonly threads: Uint16Array,
+    /** The number of the body of a face per slot (see [`bodyNumber`]); 0 for objects that are no faces. */
+    private readonly bodies: Uint16Array,
   ) {}
 
   /** The number of slots. */
@@ -169,7 +196,7 @@ export class SlotTable {
 
   /**
    * Writes the state of every slot into `target`: its emphasis code (from `codeOf`), the row of its look (from `rows`,
-   * see [`SlotTable.lookRows`]), the number of the hole of its thread and its flags.
+   * see [`SlotTable.lookRows`]), the number of the hole of its thread, and its flags with the number of its body.
    *
    * # Preconditions
    * `target` holds at least `count · SLOT_STATE_COMPONENTS` components; `rows` one per slot.
@@ -185,7 +212,8 @@ export class SlotTable {
       target[base] = codeOf(name);
       target[base + SLOT_STATE_LOOK] = element(rows, slot);
       target[base + SLOT_STATE_THREAD] = element(this.threads, slot);
-      target[base + SLOT_STATE_FLAGS] = slot < this.faceCount && element(this.sheets, slot) === 1 ? SLOT_FLAG_SHEET : 0;
+      const sheet = slot < this.faceCount && element(this.sheets, slot) === 1 ? SLOT_FLAG_SHEET : 0;
+      target[base + SLOT_STATE_FLAGS] = (element(this.bodies, slot) << SLOT_BODY_SHIFT) | sheet;
     });
   }
 }
@@ -219,6 +247,8 @@ export interface ViewGeometry {
   /** The points of the sketches, also of construction geometry, which other features may pass through. */
   readonly sketchPoints: readonly PickPoint[];
   readonly slots: SlotTable;
+  /** The number of bodies the faces belong to: faces lie on those of another body only in a view of two or more. */
+  readonly faceBodies: number;
   /** The construction planes, drawn and picked with the base planes (see `PlaneShape`). */
   readonly planes: readonly Revived<PlaneDisplay>[];
   /** The box around the faces, or none without faces. */
@@ -342,15 +372,19 @@ export function writeSegments(out: Float32Array, vertex: number, points: ArrayLi
  *
  * # Cost
  * O(c + e + r) for c corner records, e points of edges and sketch curves and r region triangles: one copy of the
- * corner records (64 bytes per corner), 32 bytes per segment, and a few allocations per object; 48 bytes per hole of a
+ * corner records (76 bytes per corner), 32 bytes per segment, and a few allocations per object; 48 bytes per hole of a
  * thread and a map of their faces.
  */
 export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<NameId>): ViewGeometry {
-  const solid = new Map(view.bodies.map((body) => [body.name, body.solid]));
+  const bodyOf = new Map(
+    view.bodies.map((body, index) => [body.name, { solid: body.solid, number: bodyNumber(index) }]),
+  );
   const { holes: threadHoles, count: threadHoleCount, ofFace: holeOf } = threadTable(view);
   const names: NameId[] = [];
   const sheets: number[] = [];
   const threads: number[] = [];
+  const bodies: number[] = [];
+  const shownBodies = new Set<NameId>();
 
   let cornerFloats = 0;
   for (const entry of view.faces.values()) {
@@ -367,14 +401,17 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
   let offset = 0;
   for (const entry of view.faces.values()) {
     const { mesh } = entry;
-    const isSolid = solid.get(mesh.body);
-    check(isSolid !== undefined, `face ${mesh.face} of body ${mesh.body}, which the view does not list`);
+    const body = bodyOf.get(mesh.body);
+    check(body !== undefined, `face ${mesh.face} of body ${mesh.body}, which the view does not list`);
+    const isSolid = body.solid;
     const faceShown = selected === undefined || selected.has(mesh.face);
     if (faceShown) {
       const slot = names.length;
       names.push(mesh.face);
       sheets.push(isSolid ? 0 : 1);
       threads.push(holeOf.get(mesh.face) ?? 0);
+      bodies.push(body.number);
+      shownBodies.add(mesh.body);
       corners.set(entry.corners, offset);
       for (let record = offset; record < offset + entry.corners.length; record += CORNER_STRIDE) {
         corners[record + CORNER_SLOT] = slot;
@@ -483,7 +520,9 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       faceCount,
       perSlot(sheets, new Uint8Array(names.length)),
       perSlot(threads, new Uint16Array(names.length)),
+      perSlot(bodies, new Uint16Array(names.length)),
     ),
+    faceBodies: shownBodies.size,
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),

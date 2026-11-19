@@ -383,6 +383,8 @@ export class Swatches {
             this.looks.texture,
             // The swatches show the looks in the studio as calibrated, whatever the lighting of the view.
             DEFAULT_LIGHTING,
+            // One sphere: nothing lies on it.
+            null,
           );
           this.sphere.draw(this.gl.TRIANGLES);
           if (nearGlass !== null) {

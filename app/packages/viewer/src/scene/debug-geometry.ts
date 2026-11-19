@@ -127,7 +127,7 @@ function layerOf(
  * Throws `ViewerBug` when a mesh is inconsistent (see `expandCorners`).
  *
  * # Cost
- * O(p + t) for p points of all shapes and t triangles: the corner records (192 bytes per triangle) and segments (32
+ * O(p + t) for p points of all shapes and t triangles: the corner records (228 bytes per triangle) and segments (32
  * bytes per segment) of each value, one pass for the boxes.
  */
 export function assembleDebugGeometry(values: readonly ShownDebugValue[]): DebugGeometry {

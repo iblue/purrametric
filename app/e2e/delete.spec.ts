@@ -29,7 +29,7 @@ async function draft(page: Page): Promise<{ readonly spec: unknown; readonly pre
   });
 }
 
-/** Picks a face of the model the open page builds on: moves the pointer over the view until it hovers one, and clicks. */
+/** Picks a face of the model the open page builds on: moves the pointer over the view until it hovers one, clicks. */
 async function clickAnyFace(page: Page): Promise<void> {
   const found = await page.evaluate(
     ({ reach, pace }) => {

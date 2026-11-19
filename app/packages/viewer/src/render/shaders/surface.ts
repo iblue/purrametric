@@ -6,6 +6,7 @@ import { EMPHASIS_LEVELS } from '../../emphasis';
 import {
   ATTRIBUTE_VALUES,
   ATTRIBUTES,
+  DEPTH_STEPS,
   HEADER,
   MICROFACET,
   OUTPUT,
@@ -17,6 +18,7 @@ import {
   THREAD_RELIEF,
 } from './common';
 import { SMOOTH_GLASS_ROUGHNESS } from '../looks';
+import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
 import { featureDefines, LOOK_NOISE, LOOK_PATTERNS, LOOK_TABLE } from './looks';
 
 /**
@@ -31,7 +33,8 @@ vec3 quadraticNormal(vec3 linear, vec3 side0, vec3 side1, vec3 side2, vec3 b) {
 `;
 
 /**
- * The vertex shader of the faces: world position, normal data and the face's state for the fragments. Its position is
+ * The vertex shader of the faces: world position, normal data, the sags of the triangle's sides (`vSag`, in the order
+ * of the sides) and the face's state for the fragments. Its position is
  * invariant, so that the passes of glass, which compare depths across programs, see the same depths. With `values`
  * it also hands on the values of a face analysis per corner (see `CornerValueBuffer`) as `vValues`.
  */
@@ -48,6 +51,7 @@ out vec3 vBarycentric;
 flat out vec3 vSide0;
 flat out vec3 vSide1;
 flat out vec3 vSide2;
+flat out vec3 vSag;
 flat out uint vEmphasis;
 flat out uint vLook;
 flat out uint vThread;
@@ -58,9 +62,10 @@ void main() {
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
   vWorld = aPosition;
   vNormal = aNormal;
-  vSide0 = aSide0;
-  vSide1 = aSide1;
-  vSide2 = aSide2;
+  vSide0 = aSide0.xyz;
+  vSide1 = aSide1.xyz;
+  vSide2 = aSide2.xyz;
+  vSag = vec3(aSide0.w, aSide1.w, aSide2.w);
   uvec4 state = slotState(aSlot);
   vEmphasis = state.x;
   vLook = state.y;
@@ -83,6 +88,7 @@ in vec3 vBarycentric;
 flat in vec3 vSide0;
 flat in vec3 vSide1;
 flat in vec3 vSide2;
+flat in vec3 vSag;
 flat in uint vEmphasis;
 flat in uint vLook;
 flat in uint vThread;
@@ -106,9 +112,6 @@ export const GLASS_PASS_NEAREST = 2;
  */
 export const FACE_OFFSET_FACTOR = 1;
 export const FACE_OFFSET_UNITS = 1;
-
-/** The steps of the depth buffers (24 bits), in which the constant units of a polygon offset count. */
-export const DEPTH_STEPS = 2 ** 24;
 
 /**
  * Which fragments of the faces are drawn as glass: those of faces whose look transmits light, but for the caps of
@@ -159,6 +162,7 @@ uniform float uTintWeight[EMPHASIS_LEVELS];
 /**
  * The fragment shader of the shaded faces in the variant with the features of `key` (see `featureKey`): the empty
  * key is the plain physically based shading, which draws every look without its pattern, clear coat, flakes and glass.
+ * Opaque faces of different bodies that lie on each other are shown in stripes of both (see `FACE_OVERLAP`).
  *
  * With transmission, the variant draws in passes (see `uGlassPass` and `GlassPass`): the opaque pass leaves the glass
  * out; each peeled pass draws the farthest glass in front of the surface behind (`uBackGlass`) and behind the nearest
@@ -180,6 +184,8 @@ ${SURFACE_INPUTS}
 ${EMPHASIS_TINT}
 ${SECTION}
 ${SECTION_CAP}
+${SURFACE_DEPTH}
+${FACE_OVERLAP}
 uniform float uTintGrazing;
 uniform mat4 uView;
 uniform mat3 uViewRotation;
@@ -389,8 +395,13 @@ void main() {
   vec3 pv = (uView * vec4(vWorld, 1.0)).xyz;
   V = normalize(vec3(-pv.xy, uEyeDistance));
   vec3 ng = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  // Where faces of two bodies lie on each other, the stripe of the pixel shows this fragment or hides it. It is
+  // discarded only at the end, after everything that takes derivatives.
+  float shown = overlapShare(surfaceDepth(vWorld, ng, vSag, vBarycentric), bodyNumber(vFlags));
   bool front = gl_FrontFacing;
 #if defined(LOOK_TRANSMISSION)
+  // Glass takes no part: it lies over the image of what is behind it.
+  if (glass) shown = 1.0;
   // Glass is entered or left by the smooth normal: at silhouettes the winding of the facets alternates.
   if (glass) front = dot(uViewRotation * ng, V) > 0.0;
 #endif
@@ -593,11 +604,12 @@ void main() {
     if (front) through *= mix(1.0, GRAZING_DARKENING, smoothstep(GRAZING_START, GRAZING_END, NoV));
     encoded = encodeSrgb(through);
   } else {
-    encoded = encodeSrgb(toneMapNeutral(color * uExposure));
+    encoded = encodeSrgb(toneMapNeutral(color * (uExposure * shown)));
   }
 #else
-  encoded = encodeSrgb(toneMapNeutral(color * uExposure));
+  encoded = encodeSrgb(toneMapNeutral(color * (uExposure * shown)));
 #endif
+  if (shown == 0.0) discard;
   int e = int(vEmphasis);
   float tint = e == 0 ? 0.0 : uTintWeight[e] + uTintGrazing * (1.0 - NoV) * (1.0 - NoV);
   outColor = vec4(mix(encoded, uTint[e], tint), 1.0);
@@ -742,9 +754,9 @@ void main() {
   vWorld = aPosition;
   mat3 rotation = mat3(uView);
   vNormal = rotation * aNormal;
-  vSide0 = rotation * aSide0;
-  vSide1 = rotation * aSide1;
-  vSide2 = rotation * aSide2;
+  vSide0 = rotation * aSide0.xyz;
+  vSide1 = rotation * aSide1.xyz;
+  vSide2 = rotation * aSide2.xyz;
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }
 `;
@@ -809,9 +821,9 @@ void main() {
   vBarycentric = vec3(corner == 0, corner == 1, corner == 2);
   vWorld = aPosition;
   vNormal = aNormal;
-  vSide0 = aSide0;
-  vSide1 = aSide1;
-  vSide2 = aSide2;
+  vSide0 = aSide0.xyz;
+  vSide1 = aSide1.xyz;
+  vSide2 = aSide2.xyz;
   vThread = slotThread(slotState(aSlot));
   gl_Position = uViewProjection * vec4(aPosition, 1.0);
 }

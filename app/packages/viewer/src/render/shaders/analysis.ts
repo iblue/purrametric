@@ -5,6 +5,7 @@ import { EMPHASIS_LEVELS } from '../../emphasis';
 import { CURVATURE_FLAT_LIMIT, CURVATURE_QUANTITIES } from '../curvature';
 import { CURVATURE_FLAT, CURVATURE_NONE, CURVATURE_RAMP, ZEBRA_DARK, ZEBRA_LIGHT } from '../palette';
 import { HEADER, SECTION, SECTION_CAP } from './common';
+import { FACE_OVERLAP, SURFACE_DEPTH } from './overlap';
 import { faceVertex, QUADRATIC_NORMAL, SURFACE_INPUTS } from './surface';
 
 /** The kinds of face analyses, each a variant of the shader. */
@@ -141,7 +142,8 @@ const COLORING: Readonly<Record<AnalysisKind, string>> = { zebra: ZEBRA, draft: 
 
 /**
  * The fragment shader of an analysis: the colour of `analysisColor` for the quadratic normal (flipped on back faces,
- * but for draft, which judges the face's own normal), the tint of emphasis, at the opacity `uOpacity`.
+ * but for draft, which judges the face's own normal), the tint of emphasis, at the opacity `uOpacity`. Faces of
+ * different bodies that lie on each other are shown in stripes of both (see `FACE_OVERLAP`).
  */
 export function analysisFragment(kind: AnalysisKind): string {
   return `${HEADER}
@@ -149,6 +151,8 @@ ${QUADRATIC_NORMAL}
 ${SURFACE_INPUTS}
 ${SECTION}
 ${SECTION_CAP}
+${SURFACE_DEPTH}
+${FACE_OVERLAP}
 ${COLORING[kind]}
 const int EMPHASIS_LEVELS = ${EMPHASIS_LEVELS};
 uniform vec3 uTint[EMPHASIS_LEVELS];
@@ -163,10 +167,13 @@ void main() {
     return;
   }
   vec3 world = normalize(quadraticNormal(vNormal, vSide0, vSide1, vSide2, vBarycentric));
+  // Hidden fragments are discarded at the end, after everything that takes derivatives.
+  float shown = overlapShare(surfaceDepth(vWorld, world, vSag, vBarycentric), bodyNumber(vFlags));
   vec3 n = normalize(uViewRotation * world);
   if (!gl_FrontFacing) n = -n;
   ${kind === 'draft' ? '' : 'if (!gl_FrontFacing) world = -world;'}
-  vec3 color = analysisColor(world, n);
+  vec3 color = analysisColor(world, n) * shown;
+  if (shown == 0.0) discard;
   int e = int(vEmphasis);
   outColor = vec4(mix(color, uTint[e], e == 0 ? 0.0 : uTintWeight), uOpacity);
 }

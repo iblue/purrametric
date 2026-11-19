@@ -23,6 +23,10 @@ export const UNIT_SCENE = 8;
 export const UNIT_NEAR_GLASS = 9;
 /** The depth of the nearest back face of glass. */
 export const UNIT_BACK_GLASS = 10;
+/** The nearest surface among the faces, by which those lying on each other are found. */
+export const UNIT_OVERLAP_NEAREST = 11;
+/** The first and the last body on the nearest surface. */
+export const UNIT_OVERLAP_BODIES = 12;
 
 /**
  * Unbinds textures from their units and leaves unit 0 active.
