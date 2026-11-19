@@ -641,6 +641,9 @@ export class FaceShading {
     const drawFaces = (): void => {
       buffers.faces.draw(gl.TRIANGLES);
     };
+    // Before the passes below: prefiltering the studio light leaves the viewport and the depth test as it used them,
+    // and the shadow and the occlusion set both for the faces.
+    const studio = this.studio.textures();
     const basis = cameraBasis(view.pose);
     const shadow = shadowProjection(keyLightWorld(basis, keyDirection(lighting)), faceBounds, SHADOW_MAP_SIZE);
     this.shadowMap.render(shadow.viewProjection, view.width, view.height, view.section, lighting.shadows, drawFaces);
@@ -662,7 +665,6 @@ export class FaceShading {
       lighting.ambientOcclusion,
       drawFaces,
     );
-    const studio = this.studio.textures();
     const table = this.table;
     const surface = studio === null || table === null ? null : this.surfaceFor(table.features);
     if (studio === null || table === null || surface === null) {

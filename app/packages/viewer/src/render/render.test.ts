@@ -40,6 +40,7 @@ import {
 } from './palette';
 import type { FrameInput } from './renderer';
 import { drawsTriangleSides, Renderer } from './renderer';
+import { REFLECTANCE_TABLE_FRAGMENT } from './shaders/environment';
 import { BACKGROUND_FRAGMENT } from './shaders/flat';
 import { LINE_FRAGMENT } from './shaders/line';
 import { OCCLUSION_FRAGMENT, OCCLUSION_SAMPLES } from './shaders/occlusion';
@@ -58,6 +59,7 @@ import { CORNER_VALUES } from '../scene/corner-values';
 import { MarkBuffers } from './mark-buffers';
 import { assembleMarks } from '../scene/marks';
 import { ViewerBug } from '../bug';
+import type { FakeDraw } from '../testing/fake-gl';
 import { fakeGl } from '../testing/fake-gl';
 import { cubeFrame } from '../testing/frames';
 
@@ -262,6 +264,9 @@ const count = (calls: readonly string[], name: string): number => calls.filter((
 /** Whether a fragment source is that of a program. */
 const isOf = (fragment: string) => (source: string) => source === fragment;
 
+/** Whether a draw call of the fake context was made with the program of a fragment source. */
+const isDrawnBy = (fragment: string) => (draw: FakeDraw) => draw.fragment === fragment;
+
 describe('Renderer', () => {
   it('asks for no status of a program in the first frame, and draws nothing but the cleared buffer then', () => {
     const fake = fakeGl({ parallel: true, complete: () => true });
@@ -300,6 +305,25 @@ describe('Renderer', () => {
     expect(fake.used.some(isOf(DEPTH_FRAGMENT))).toBe(true);
     expect(fake.used.some(isOf(OCCLUSION_FRAGMENT))).toBe(true);
     expect(renderer.pending).toBe(false);
+  });
+
+  it('draws the faces at the size of the frame in the frame that prefilters the studio light', () => {
+    const fake = fakeGl({ parallel: true, complete: () => true });
+    const renderer = new Renderer(fake.gl);
+    const frame = cubeFrame(fake.gl);
+    renderer.draw(frame);
+    fake.drawn.length = 0;
+    renderer.draw(frame);
+    // The studio light was prefiltered in this frame, at the sizes of its own targets.
+    expect(fake.drawn.some(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toBe(true);
+    const faces = fake.drawn.filter(isDrawnBy(SURFACE_FRAGMENT));
+    expect(faces.length).toBeGreaterThan(0);
+    expect(faces.every((draw) => draw.viewport?.[0] === frame.width && draw.viewport[1] === frame.height)).toBe(true);
+    // The frame after it, with the studio light kept, draws the faces the same way.
+    fake.drawn.length = 0;
+    renderer.draw(frame);
+    expect(fake.drawn.some(isDrawnBy(REFLECTANCE_TABLE_FRAGMENT))).toBe(false);
+    expect(fake.drawn.filter(isDrawnBy(SURFACE_FRAGMENT))).toEqual(faces);
   });
 
   it('shades physically without the shadow while the shadow pass is being compiled', () => {

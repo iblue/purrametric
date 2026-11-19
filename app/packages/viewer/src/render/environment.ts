@@ -99,6 +99,10 @@ export class StudioLight {
    * The prefiltered textures, prefiltered now if the programs were linked since; none while they are being compiled.
    * Leaves the default framebuffer bound; the viewport, depth test, blending and culling are the frame's to set.
    *
+   * # Preconditions
+   * No pass of the frame relies on the viewport, the depth test, the blending or the culling it set before this call:
+   * the prefiltering changes them and does not restore them.
+   *
    * # Errors
    * Throws `ViewerBug` if a target is incomplete.
    *

@@ -23,6 +23,14 @@ export interface FakeGlOptions {
   readonly links?: (fragment: string) => boolean;
 }
 
+/** A draw call of the fake context. */
+export interface FakeDraw {
+  /** The fragment source of the program that was current; empty without one. */
+  readonly fragment: string;
+  /** The width and height of the viewport set last; none before the first `viewport`. */
+  readonly viewport: readonly [number, number] | null;
+}
+
 /** The fake context and what it recorded. */
 export interface FakeGl {
   readonly gl: WebGL2RenderingContext;
@@ -30,6 +38,8 @@ export interface FakeGl {
   readonly calls: string[];
   /** The fragment sources of the programs made current with `useProgram`, in order. */
   readonly used: string[];
+  /** Every draw call in order: the fragment source of the current program and the size of the viewport then. */
+  readonly drawn: FakeDraw[];
   /** The answers to the queries; may be replaced between frames. */
   options: FakeGlOptions;
 }
@@ -55,7 +65,12 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     return value;
   };
   const parallel = { COMPLETION_STATUS_KHR: constant('COMPLETION_STATUS_KHR') };
-  const fake: Omit<FakeGl, 'gl'> = { calls: [], used: [], options };
+  const fake: Omit<FakeGl, 'gl'> = { calls: [], used: [], drawn: [], options };
+  let current = '';
+  let viewport: readonly [number, number] | null = null;
+  const draw = (): void => {
+    fake.drawn.push({ fragment: current, viewport });
+  };
   const methods: Record<string, (...args: never[]) => unknown> = {
     getExtension: (name: string) => {
       if (name === 'KHR_parallel_shader_compile') {
@@ -85,10 +100,18 @@ export function fakeGl(options: FakeGlOptions): FakeGl {
     getShaderInfoLog: () => '',
     getUniformLocation: () => ({}),
     useProgram: (program: FakeProgram | null) => {
+      current = program === null ? '' : fragmentOf(program);
       if (program !== null) {
-        fake.used.push(fragmentOf(program));
+        fake.used.push(current);
       }
     },
+    viewport: (_x: number, _y: number, width: number, height: number) => {
+      viewport = [width, height];
+    },
+    drawArrays: draw,
+    drawElements: draw,
+    drawArraysInstanced: draw,
+    drawElementsInstanced: draw,
     checkFramebufferStatus: () => constant('FRAMEBUFFER_COMPLETE'),
     // The GPU of the fake is done at once: every fence has passed when it is asked.
     fenceSync: () => ({}),
