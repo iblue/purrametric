@@ -202,4 +202,12 @@ tool: TrimTool,
 /**
  * Which pieces of them remain.
  */
-keep: TrimKeep, };
+keep: TrimKeep, } | { "type": "extendSurface", 
+/**
+ * The boundary edges to move; at least one.
+ */
+edges: Array<NameId>, 
+/**
+ * How far they move, in mm, measured along the surface; above 0.
+ */
+distance: number, };

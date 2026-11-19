@@ -1,0 +1,61 @@
+{
+  "test": "extend/straight-edge-of-half-a-cylinder",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "cd88b11710cc67ee",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 364.15926535897887,
+      "centroid": [
+        30.0,
+        2.602872306978932,
+        5.0
+      ],
+      "min": [
+        20.0,
+        -4.794255386042136,
+        0.0
+      ],
+      "max": [
+        40.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Arc 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 65,
+        "SurfaceEvaluations": 60
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 143,
+        "LeafCopies": 4,
+        "NewtonSolves": 2,
+        "NewtonSteps": 6,
+        "SurfaceEvaluations": 447
+      }
+    }
+  ]
+}

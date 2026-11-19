@@ -1,0 +1,63 @@
+{
+  "test": "extend/top-of-a-wall",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "44c44394158a17a4",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 449.9999999999999,
+      "centroid": [
+        0.0,
+        0.0,
+        7.5
+      ],
+      "min": [
+        -15.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        15.0,
+        0.0,
+        15.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {}
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 49,
+        "Projections": 4,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 75,
+        "LeafCopies": 4,
+        "NewtonSolves": 2,
+        "NewtonSteps": 2,
+        "Projections": 4,
+        "SurfaceEvaluations": 319
+      }
+    }
+  ]
+}

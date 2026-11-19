@@ -11,6 +11,7 @@ use crate::derivatives::PCurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::ellipse2::Ellipse2;
 use crate::eval::{PCurveEval, SurfaceEval};
+use crate::frame::Frame2;
 use crate::line2::Line2;
 use crate::nurbs::NurbsCurve2;
 use crate::sinusoid2::Sinusoid2;
@@ -137,6 +138,43 @@ impl PCurve {
         match self {
             PCurve::Line2(_) => true,
             other => other.repeat().is_some_and(|r| same_parameter(r, period)),
+        }
+    }
+
+    /// The curve moved by `shift` in the parameter plane, with the same parameter: its point at t is that of this
+    /// curve plus `shift`. E.g. the curve at a distance from a parameter line of a surface whose parameters measure
+    /// lengths, such as a ruling of a cylinder moved around it.
+    ///
+    /// # Cost
+    /// O(1) for the analytic curves; a copy of the control points of a NURBS, which shares its knots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Line2, PCurve, PCurveEval};
+    /// use pm_numerics::Vec2;
+    ///
+    /// let line = PCurve::Line2(Line2::new(Vec2::new(1.0, 2.0), Vec2::new(0.0, 1.0)));
+    /// let moved = line.translated(Vec2::new(0.5, -2.0));
+    /// assert_eq!(moved.eval(3.0), Vec2::new(1.5, 3.0));
+    /// ```
+    pub fn translated(&self, shift: Vec2) -> PCurve {
+        let moved = |frame: &Frame2| Frame2::new(frame.origin() + shift, frame.x(), frame.y());
+        match self {
+            PCurve::Line2(line) => PCurve::Line2(Line2::new(line.origin() + shift, line.direction())),
+            PCurve::Circle2(circle) => PCurve::Circle2(Circle2::new(moved(circle.frame()), circle.radius())),
+            PCurve::Ellipse2(ellipse) => {
+                PCurve::Ellipse2(Ellipse2::new(moved(ellipse.frame()), ellipse.major(), ellipse.minor()))
+            }
+            PCurve::Sinusoid2(sinusoid) => {
+                let (cos, sin) = sinusoid.wave();
+                PCurve::Sinusoid2(Sinusoid2::new(sinusoid.origin() + shift, sinusoid.rate(), cos, sin))
+            }
+            PCurve::Nurbs2(nurbs) => {
+                let points = nurbs.points().iter().map(|&point| point + shift).collect();
+                let moved = NurbsCurve2::new(nurbs.knots().clone(), points, nurbs.weights().to_vec())
+                    .expect("the knots and weights of a valid curve, with as many points as it has");
+                PCurve::Nurbs2(std::sync::Arc::new(moved))
+            }
         }
     }
 

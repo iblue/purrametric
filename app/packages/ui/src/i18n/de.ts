@@ -182,6 +182,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.mirror': 'Körper an einer Ebene spiegeln, als eigene Körper oder mit ihren Originalen vereinigt.',
   'tip.deleteFace': 'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
+  'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
   'tip.finishSketch': 'Die Skizze schließen; das Bauteil wird mit ihr neu aufgebaut.',
   'tip.cancelSketch': 'Die Skizze schließen und die Änderungen seit dem Öffnen verwerfen.',
@@ -571,6 +572,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
+  'extendSurface.section': 'Fläche verlängern',
+  'extendSurface.edges': 'Zu verlängernde Kanten',
+  'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen. Jede wandert entlang ihrer Fläche nach außen.',
+  'extendSurface.distance': 'Abstand',
   'trimSurface.section': 'Fläche trimmen',
   'trimSurface.targets': 'Zu trimmende Flächen',
   'trimSurface.targetsHint': 'Eine Fläche jedes Flächenkörpers wählen, der getrimmt wird.',
@@ -871,6 +876,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Entry': 'Einlauf',
   'token.Tip': 'Spitze',
   'token.DeleteBody': 'Körper löschen',
+  'token.ExtendSurface': 'Fläche verlängern',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',
@@ -1146,6 +1152,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht ' +
     'hat.',
+  'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
+  'error.Operation.Extend.EdgeEnds':
+    '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',
+  'error.Operation.Extend.NotConverged': 'Die neue Kante von {o0} ließ sich nicht genau genug berechnen.',
+  'error.Operation.Extend.SurfaceEnds': 'Die Fläche von {o0} endet, bevor der Abstand erreicht ist.',
+  'error.Operation.Extend.SidesDoNotMeet':
+    'Die Kanten an den Enden der verlängerten Kante schließen deren neuen Rand nicht ({o0}).',
+  'error.Operation.Extend.CrossesItself': '{o0} würde sich selbst durchdringen: Der Abstand ist zu groß.',
   'error.Operation.LineCrossings.InSurface':
     'Die Achse einer Bohrung verläuft in der Fläche von {o0}; wo sie ins Bauteil eintritt, ist unklar. Den Punkt verschieben.',
   'error.Operation.LineCrossings.IntersectionFailed.NotConverged':

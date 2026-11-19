@@ -43,6 +43,7 @@ mod imported_edge_tests;
 #[cfg(test)]
 mod lying_tests;
 mod march;
+mod offset;
 mod patch_tree;
 mod plane_crossing;
 mod result;
@@ -69,6 +70,7 @@ pub use blend_build::{BLEND_MARCH_HALVINGS, GeometricAlgorithmsBlendSurface, Geo
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
+pub use offset::{Foot, OffsetError, OffsetPoint, Offsets};
 pub use result::{
     BranchEnds, CoincidentRegion, Contact, CurveIntersection, CurveOverlap, CurvePoint, CurveSurfaceIntersection,
     CurveSurfacePoint, CurveSurfaceSection, DistanceCheck, Hints, IntersectionBranch, IntersectionError,
@@ -1010,6 +1012,49 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn has_closed_form_with(&self, other: &Surface) -> bool;
 
+    /// The geodesic of the surface that leaves the point at `from` in the direction `direction`, over the length
+    /// `length`, as a curve in its parameter plane with the arc length in space as its parameter: at s the point
+    /// reached after the length s ([`pm_geometry::Surface::geodesic`]). E.g. the path of an end of an edge that moves
+    /// across the surface by a distance, perpendicular to itself.
+    ///
+    /// The line of the parameter plane from the start to the end where the path is one (on a plane, around or along a
+    /// cylinder), taken where it lies within the accuracy of a fit of the exact path, measured in space; a fit
+    /// otherwise.
+    ///
+    /// # Parameters
+    /// - `from`: the parameters of the start.
+    /// - `direction`: the unit tangent the path leaves in, in the tangent plane at `from`.
+    /// - `length`: the length of the path in mm.
+    ///
+    /// # Returns
+    /// The curve over [0, `length`] and its largest deviation from the exact path at the places it was measured at, in
+    /// space, at most [`pm_numerics::FIT_ACCURACY`].
+    ///
+    /// # Preconditions
+    /// `from` lies in the domain; `direction` is a unit vector in the tangent plane there; `length` > 0.
+    ///
+    /// # Errors
+    /// [`OffsetError::SurfaceEnds`] with the reason where the surface ends before the length;
+    /// [`OffsetError::NotConverged`] where the fit of the path does not reach its accuracy.
+    ///
+    /// # Cost
+    /// A geodesic per place measured, a few dozen; for a fit those of its rounds as well.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, PCurveEval, Surface, SurfaceEval};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // Around a cylinder of radius 2 the path is a line of the parameter plane: 3 mm turn by 1.5 rad.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+    /// let around = cylinder.derivatives(0.0, 1.0, 1).at(1, 0).normalized().expect("regular");
+    /// let (path, _) = cylinder.geodesic_curve(Vec2::new(0.0, 1.0), around, 3.0).expect("the cylinder goes on");
+    /// assert!((path.eval(3.0) - Vec2::new(1.5, 1.0)).length() < 1e-9);
+    /// ```
+    fn geodesic_curve(&self, from: Vec2, direction: Vec3, length: f64) -> Result<(PCurve, f64), OffsetError>;
+
     /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
     /// cross curves: folded where the types allow it, otherwise the procedural
     /// [`BlendSurface`](pm_geometry::BlendSurface) through [`Blended::new`], its first cross section found at `start`
@@ -1226,6 +1271,101 @@ pub trait GeometricAlgorithmsPCurve {
         s1: f64,
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
+
+    /// The curve on `surface` at the distance `distance` from this curve over [t0, t1], measured across the surface:
+    /// its point at t is the end of the geodesic that leaves the point of this curve at t perpendicular to it and runs
+    /// for |`distance`|, to the left of the curve for a positive distance and to its right for a negative one, seen
+    /// against the normal S_u × S_v. E.g. the new boundary of a face that grows on its surface by a distance.
+    ///
+    /// The result has the parameter of this curve. It is this curve moved in the parameter plane where every end is
+    /// the point of the curve plus one shift (a line on a plane, a ruling or a circle of a cylinder, a parallel of a
+    /// sphere), the circle about the same centre where this curve is a circle and the ends lie on one about its
+    /// centre (a circle on a plane), and a fit of the ends otherwise; the first two are taken where they lie within
+    /// the accuracy of a fit of the ends, measured in space.
+    ///
+    /// # Parameters
+    /// - `surface`: the surface in whose parameter plane the curve lies.
+    /// - `t0`, `t1`: the range of the curve.
+    /// - `distance`: the distance in mm, signed by the side.
+    ///
+    /// # Returns
+    /// The curve in the parameter plane of `surface`, over [t0, t1], and its largest deviation from the exact ends at
+    /// the places it was measured at, in space, at most [`pm_numerics::FIT_ACCURACY`]. For a distance of zero this
+    /// curve, exactly.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve lies in the domain of `surface` over [t0, t1] and is regular there.
+    ///
+    /// # Errors
+    /// [`OffsetError::SurfaceEnds`] with the reason where the surface ends before the distance;
+    /// [`OffsetError::NotRegular`] where the ends form no regular curve, e.g. where the distance reaches the centre of
+    /// curvature of the curve on the side it is offset to; [`OffsetError::NotConverged`] where their fit does not
+    /// reach its accuracy.
+    ///
+    /// # Cost
+    /// A geodesic per place ([`pm_geometry::Surface::geodesic`]), [`pm_geometry::FIT_SAMPLES_PER_SPAN`] · 2 places per
+    /// span of the curve; for a fit those of its rounds as well.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle2, Frame, Frame2, PCurve, PCurveEval, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A circle of radius 2 on a plane, run counterclockwise: 0.5 to its right lies the circle of radius 2.5.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let frame = Frame2::new(Vec2::new(1.0, 1.0), Vec2::new(1.0, 0.0), Vec2::new(0.0, 1.0));
+    /// let circle = PCurve::Circle2(Circle2::new(frame, 2.0));
+    /// let (outer, deviation) = circle.offset_on(&plane, 0.0, 1.0, -0.5).expect("the plane goes on");
+    /// assert_eq!(outer, PCurve::Circle2(Circle2::new(frame, 2.5)));
+    /// assert!(deviation < 1e-9 && outer.eval(0.0) == Vec2::new(3.5, 1.0));
+    /// ```
+    fn offset_on(&self, surface: &Surface, t0: f64, t1: f64, distance: f64) -> Result<(PCurve, f64), OffsetError>;
+
+    /// The points and curves at a distance from this curve on `surface`, over [t0, t1] and beyond: the curve is
+    /// continued beyond each end by the path of the surface with its direction and geodesic curvature there. For a
+    /// boundary that moves between two places at two distances ([`Offsets::curve`]), and for the place at which a
+    /// point lies at a distance ([`Offsets::point`]).
+    ///
+    /// # Parameters
+    /// - `surface`: the surface in whose parameter plane the curve lies.
+    /// - `t0`, `t1`: the range of the curve.
+    ///
+    /// # Returns
+    /// The offsets of the curve ([`Offsets`]); nothing is computed beyond the two ends of the range.
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite; the curve lies in the domain of `surface` over [t0, t1].
+    ///
+    /// # Errors
+    /// [`OffsetError::SurfaceEnds`] where the surface has no normal at an end of the range;
+    /// [`OffsetError::NotRegular`] where the curve has no tangent there.
+    ///
+    /// # Cost
+    /// The second derivatives of the curve and of the surface at both ends.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::Foot;
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Line2, PCurve, PCurveEval, Plane, Surface};
+    /// use pm_numerics::{Vec2, Vec3};
+    ///
+    /// // A line along +u on a plane, from u = 0 to 10. Its left is +v.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// let line = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0)));
+    /// let offsets = line.offsets_on(&plane, 0.0, 10.0).expect("regular");
+    ///
+    /// // 2 beyond its end and 3 to its left.
+    /// let point = offsets.point(12.0, 3.0).expect("the plane goes on");
+    /// assert!((point.uv - Vec2::new(12.0, 3.0)).length() < 1e-12);
+    ///
+    /// // From 3 to its left at its start to 5 at a place 2 beyond its end: a line that rises by 2 over 12.
+    /// let (from, to) = (Foot { t: 0.0, distance: 3.0 }, Foot { t: 12.0, distance: 5.0 });
+    /// let (rising, _) = offsets.curve(from, to, false).expect("the plane goes on");
+    /// assert!((rising.eval(6.0) - Vec2::new(6.0, 4.0)).length() < 1e-6);
+    /// ```
+    fn offsets_on<'a>(&'a self, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError>;
 
     /// As [`GeometricAlgorithmsCurve::sample`], with the deviation measured in the parameter plane, e.g. for the
     /// boundaries of the regions of a sketch.
@@ -1480,6 +1620,10 @@ impl GeometricAlgorithmsSurface for Surface {
         surface_surface::has_closed_form_with(self, other)
     }
 
+    fn geodesic_curve(&self, from: Vec2, direction: Vec3, length: f64) -> Result<(PCurve, f64), OffsetError> {
+        offset::geodesic_curve(self, from, direction, length)
+    }
+
     fn blend(
         left: &BlendSupport,
         right: &BlendSupport,
@@ -1537,6 +1681,14 @@ impl GeometricAlgorithmsPCurve for PCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_pcurve(self, other, (t0, t1), (s0, s1), tol)
+    }
+
+    fn offset_on(&self, surface: &Surface, t0: f64, t1: f64, distance: f64) -> Result<(PCurve, f64), OffsetError> {
+        offset::offset_on(self, surface, t0, t1, distance)
+    }
+
+    fn offsets_on<'a>(&'a self, surface: &'a Surface, t0: f64, t1: f64) -> Result<Offsets<'a>, OffsetError> {
+        Offsets::new(self, surface, t0, t1)
     }
 
     fn sample(&self, t0: f64, t1: f64, chord: f64, angle: Option<f64>) -> Vec<f64> {

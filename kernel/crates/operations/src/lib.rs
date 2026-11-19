@@ -28,6 +28,7 @@ mod arrangement;
 mod blend;
 mod boolean;
 mod delete;
+mod extend;
 mod import;
 mod imprint;
 mod loft;
@@ -44,6 +45,7 @@ pub use blend::{
     SewPartner,
 };
 pub use boolean::{BoolOp, BooleanError, BooleanResult};
+pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
@@ -1183,6 +1185,105 @@ pub trait OperationsWorld {
     /// ```
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId>;
 
+    /// Extends a sheet at the boundary edges `edges`: each moves outward across the surface of its face by
+    /// `distance`, and its face grows up to it. No face is created, since every surface is defined on its whole
+    /// natural range.
+    ///
+    /// What moves is the boundary of the sheet. A chosen edge is the only new curve; every edge that ends at an end of
+    /// it grows along its own curve, and its new end is the new vertex there. The distance is measured across the
+    /// surface, along the geodesics that leave the chosen edge perpendicularly:
+    ///
+    /// | What joins a chosen edge at an end | How it grows | The new vertex |
+    /// |---|---|---|
+    /// | an edge between two faces of the sheet | by the distance along its curve, whether one of its faces grows or both | its new end |
+    /// | a boundary edge that is not chosen, at an angle | along its curve until it lies at the distance from the chosen edge | its new end |
+    /// | a chosen boundary edge of the same face, at an angle | not at all: both move | the point at the distance from both |
+    /// | a chosen boundary edge that continues it smoothly | not at all: both move | the end of the geodesic that leaves the old vertex perpendicularly |
+    /// | an edge that continues it smoothly and is not chosen | not at all | the end of that geodesic, which is a new edge; the old vertex stays |
+    /// | nothing: a ring edge | | none; the new ring closes |
+    ///
+    /// Beyond an end of a chosen edge the distance is measured from the path that continues the edge with its
+    /// direction and geodesic curvature there, so a line goes on straight and a circle as that circle. A chosen edge
+    /// moves as a whole, between the places its two new vertices lie opposite, at the distance each has from it: the
+    /// distance given, except at an edge between two faces, which grows by that distance along itself.
+    ///
+    /// An edge between two faces stays their common edge: its new part lies between both where both grow, and is a
+    /// boundary edge of the one that grows otherwise, to which the other is joined when it is extended later, as far
+    /// as both reach. Two faces extended in one call or one after the other by one distance give the same sheet.
+    ///
+    /// An edge grows along its curve as that curve is defined, never along data continued beyond their end. A line, a
+    /// circle or an ellipse goes on as it is. The curve of an edge between two faces whose data end before the new end
+    /// (the curve of an intersection) is joined with more of the intersection of the surfaces of its faces, traced on
+    /// from the end of the data ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]); the edge, its new
+    /// part and a boundary that already lies on that curve then all take the joined curve, so that they are pieces of
+    /// one curve. Any other curve ends with its data, and so does the edge.
+    ///
+    /// A moved edge is a new edge with the name of the chosen one, and so is a boundary edge that grew; a moved vertex
+    /// has the name of the old one. The new edges at vertices that stay, and their ends, are unnamed, so the feature
+    /// names them at its end.
+    ///
+    /// # Parameters
+    /// - `edges`: the boundary edges to move, of any sheets, each once.
+    /// - `distance`: how far they move, in mm, measured along the surface.
+    ///
+    /// # Returns
+    /// The edges that took the place of `edges`, in their order, and every edge of the new boundaries
+    /// ([`Extended`]). The operation merges nothing: an edge between two faces and its new part are two edges on one
+    /// curve, which [`OperationsWorld::merge_faces_along`] joins where both faces lie at both.
+    ///
+    /// # Preconditions
+    /// The edges live in this world, each named once; `distance` > 0 and finite.
+    ///
+    /// # Errors
+    /// [`ExtendError::NotBoundary`] for an edge that has not exactly one face; [`ExtendError::EdgeEnds`] where an edge
+    /// would have to grow beyond the end of its curve and nothing continues it there (a boundary edge with data only,
+    /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
+    /// before the distance (a pole, the fold of a NURBS beyond its knots, the end of the data of a blend surface);
+    /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides
+    /// meet before the distance; [`ExtendError::CrossesItself`] where a moved edge would run back on itself, or a face
+    /// with sides around a periodic surface would reach once around it; [`ExtendError::NotConverged`] where the
+    /// curve of a moved edge cannot be fitted. The world is unchanged after an error.
+    ///
+    /// # Cost
+    /// Per chosen edge its moved curve ([`pm_geometric_algorithms::Offsets::curve`]: a geodesic per place measured,
+    /// and a fit where the curve has no closed form) and per end of it a few steps of Newton with a geodesic each;
+    /// per edge between two faces whose data end, the tracing of its intersection up to the new end, once;
+    /// O(lanes of the loops) for the new boundaries.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{EdgeId, Facing, World};
+    ///
+    /// // A quarter of a cylinder of radius 20, 30 high: the face over a rectangle of its parameter plane.
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let corners = [(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 20.0));
+    /// let sheet = world
+    ///     .surface_sheet(cylinder, &[corners.to_vec()], Facing::Outward, named(Token::Face, 1), named(Token::Body, 1))
+    ///     .expect("corners apart");
+    ///
+    /// // Its upper edge, the arc at the height 30, moved by 10 along the cylinder: the face is 40 high.
+    /// let top: EdgeId = world
+    ///     .body(sheet)
+    ///     .edges()
+    ///     .find(|e| e.vertices().all(|v| (v.point().z - 30.0).abs() < 1e-9))
+    ///     .map(|e| e.id())
+    ///     .expect("the arc at the top");
+    /// world.extend_edges(&[top], 10.0).expect("the cylinder goes on");
+    /// let area = world.body(sheet).area(1e-9).expect("converges");
+    /// assert!((area - 20.0 * FRAC_PI_2 * 40.0).abs() < 1e-6);
+    /// ```
+    fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError>;
+
     /// Merges faces side by side on one surface across `edges` into one face each, and then edges that continue each
     /// other on one curve at a vertex between them alone into one edge each: the cleanup a feature calls after its
     /// booleans with [`BooleanResult::edges`], because merging joins the names of the faces. Faces are merged where
@@ -1529,6 +1630,10 @@ impl OperationsWorld for World {
         delete::delete_faces(self, faces)
     }
 
+    fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
+        extend::extend_edges(self, edges, distance)
+    }
+
     fn loft_rails(
         &self,
         sections: &[BodyId],
@@ -1628,6 +1733,8 @@ mod boolean_tests;
 mod curve_sweep_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod extend_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

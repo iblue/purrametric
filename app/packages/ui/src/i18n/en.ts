@@ -175,6 +175,7 @@ export const en = {
   'tip.mirror': 'Mirror bodies in a plane, as bodies of their own or united with their originals.',
   'tip.deleteFace': 'Remove faces from their bodies. What remains of a body is a surface.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
+  'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
   'tip.finishSketch': 'Close the sketch; the part is rebuilt with it.',
   'tip.cancelSketch': 'Close the sketch and drop the changes made since it was opened.',
@@ -554,6 +555,10 @@ export const en = {
   'deleteBody.section': 'Bodies to delete',
   'deleteBody.bodies': 'Bodies',
   'deleteBody.bodiesHint': 'Pick a face of each body to remove.',
+  'extendSurface.section': 'Extend surface',
+  'extendSurface.edges': 'Edges to extend',
+  'extendSurface.edgesHint': 'Pick boundary edges of surface bodies. Each moves outward along its surface.',
+  'extendSurface.distance': 'Distance',
   'trimSurface.section': 'Trim surface',
   'trimSurface.targets': 'Surfaces to trim',
   'trimSurface.targetsHint': 'Pick a face of each surface body to trim.',
@@ -839,6 +844,7 @@ export const en = {
   'token.Entry': 'Entry',
   'token.Tip': 'Tip',
   'token.DeleteBody': 'Delete body',
+  'token.ExtendSurface': 'Extend surface',
   'token.TrimSurface': 'Trim surface',
   'role.Side': 'Side face',
   'role.Start': 'Start face',
@@ -1095,6 +1101,13 @@ export const en = {
     '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
+  'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
+  'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',
+  'error.Operation.Extend.SurfaceEnds': 'The surface of {o0} ends before the distance is reached.',
+  'error.Operation.Extend.SidesDoNotMeet':
+    'The edges at the ends of the extended edge do not close its new boundary ({o0}).',
+  'error.Operation.Extend.CrossesItself': '{o0} would run through itself: the distance is too large.',
   'error.Operation.LineCrossings.InSurface':
     'The axis of a hole runs in the surface of {o0}, so where it enters the part is unclear. Move the point.',
   'error.Operation.LineCrossings.IntersectionFailed.NotConverged':

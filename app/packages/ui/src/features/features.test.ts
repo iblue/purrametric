@@ -27,6 +27,7 @@ import { nameListField, optionalNameField, type PickedObject, type SpecOf } from
 import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
+import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
@@ -975,6 +976,7 @@ describe('the registry of features', () => {
       'boolean',
       'mirror',
       'trimSurface',
+      'extendSurface',
       'deleteFace',
       'deleteBody',
     ]);
@@ -983,6 +985,8 @@ describe('the registry of features', () => {
   it('lists a feature that only works with sheets on the Surfaces tab alone', () => {
     expect(FEATURES.trimSurface.tabs).toEqual(['surfaces']);
     expect(FEATURE_TOOLBAR).not.toContain('trimSurface');
+    expect(FEATURES.extendSurface.tabs).toEqual(['surfaces']);
+    expect(FEATURE_TOOLBAR).not.toContain('extendSurface');
     expect(FEATURES.fillet.tabs).toEqual(['features']);
     expect(SURFACE_TOOLBAR).not.toContain('fillet');
   });
@@ -1514,5 +1518,37 @@ describe('the mirror feature', () => {
       bodies: [109],
     });
     expect(SPEC_NAMES.names({ ...mirror, plane: DEFAULT_PLANE_CHOICE })).toEqual([9]);
+  });
+});
+
+describe('the extend surface feature', () => {
+  const extension = { type: 'extendSurface' as const, edges: [5], distance: 3 };
+
+  it('starts from the selected edges, moved by the default distance', () => {
+    // 5 is an edge, 1 a face.
+    expect(newExtendSurface(stateWithFaces([1, 5]))).toEqual({ ...extension, distance: DEFAULT_EXTEND_DISTANCE });
+    expect(newExtendSurface(stateWithFaces([1])).edges).toEqual([]);
+  });
+
+  it('is complete with an edge to move and shows the result as a ghost over the input', () => {
+    expect(FEATURES.extendSurface.complete(extension)).toBe(true);
+    expect(FEATURES.extendSurface.previewable(extension)).toBe(true);
+    expect(FEATURES.extendSurface.complete({ ...extension, edges: [] })).toBe(false);
+    expect(FEATURES.extendSurface.defaultPreview(extension)).toBe('ghost');
+  });
+
+  it('picks edges, each toggled by a pick, and nothing else', () => {
+    const state = stateWithFaces([]);
+    const empty = { ...extension, edges: [] };
+    const [edges] = FEATURES.extendSurface.fields(empty);
+    const picked = edges?.pick(empty, { kind: 'edge', name: 5 }, state);
+    expect(picked).toEqual(extension);
+    expect(picked && edges?.pick(picked, { kind: 'edge', name: 5 }, state)).toEqual(empty);
+    expect(edges?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...extension, edges: [5, 7] })).toEqual([5, 7]);
+    expect(SPEC_NAMES.renamed(extension, (name) => name + 100)).toEqual({ ...extension, edges: [105] });
   });
 });

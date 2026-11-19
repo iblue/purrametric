@@ -13,7 +13,7 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BooleanError, LoftError, ProfileError, SweepError};
+use pm_operations::{BlendError, BooleanError, ExtendError, LoftError, ProfileError, SweepError};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -111,7 +111,8 @@ pub enum ParameterError {
     EndTrimsSurface,
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
-    /// Extrude: a blind or symmetric length not above 0.
+    /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
+    /// not above 0.
     LengthNotPositive {
         /// The length.
         length: f64,
@@ -398,6 +399,8 @@ pub enum OperationKind {
     LineCrossings,
     /// Removing faces from their bodies.
     DeleteFaces,
+    /// Moving boundary edges of sheets outward.
+    ExtendEdges,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -418,6 +421,8 @@ pub enum OperationError {
     Blend(Box<BlendError>),
     /// The crossings of a line with a solid.
     LineCrossings(LineCrossingError),
+    /// Extending a sheet at boundary edges.
+    Extend(ExtendError),
 }
 
 /// The result of a feature does not keep the minimum size.

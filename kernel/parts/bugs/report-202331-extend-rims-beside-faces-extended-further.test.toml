@@ -1,0 +1,21 @@
+description = "Three rims are extended by 5 that end at edges between faces extended before by other distances: each face is joined to the boundary its neighbour already has there, as far as both reach."
+
+# Checked by hand: the part of the report of two faces and the round between them (8 faces, 29 edges, 22 vertices, area
+# 32941.0776), then two more features. The fourth extension moves the diameter of an end of the extrusion, 60.578
+# long, by 12: the circle of radius 30.289 at both of its ends grows by 12, an angle of 0.39618, so the diameter moves
+# to the chord at the height h = 11.689 and the half disc gains h · R · cos + R² · angle = 690.077. One end of the
+# diameter joins the boundary the side already has there, the other gets a new edge and a new vertex: 30 edges, 23
+# vertices. The fifth moves the diameter of the start of the sweep (radius 20.530, by 5: 201.289) and the two straight
+# boundaries of its side, 17.509 long each, around the cylinder by 5 (175.09): together 376.38. At every end the new
+# part of the edge between two faces is joined to the old one or to a boundary that is split there, so no edge and no
+# vertex is added. Before, the fifth extension ended in a bug: a face joined to a boundary that begins beyond its own
+# vertex asked for a curve in its parameter plane outside the range of that boundary.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 30
+vertices = 23
+genus = 0
+area = 34007.53533383374

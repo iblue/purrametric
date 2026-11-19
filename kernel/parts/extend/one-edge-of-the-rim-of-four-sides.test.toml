@@ -1,0 +1,13 @@
+description = "The contour of a 20 × 10 rectangle extruded by 10 as a sheet of four sides, one edge of its upper rim moved by 5: that side grows, and above the edges to its neighbours it has edges of its own."
+
+# Checked by hand: the four sides, 2 · (20 + 10) · 10, and the strip above the moved edge, which is 20 long,
+# 20 · 5. Above each of the two edges to its neighbours the side has an edge of its own: 12 + 2 edges, 8 + 2 vertices.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 14
+vertices = 10
+genus = 0
+area = 700.0000000000006

@@ -70,6 +70,7 @@ mod eval;
 mod extrusion;
 mod fit;
 mod frame;
+mod geodesic;
 mod guided_loft_surface;
 mod knots;
 mod line;
@@ -153,6 +154,7 @@ pub use fit::{
     FIT_TRUE_ACCURACY, FitPoint, Place, Progress,
 };
 pub use frame::{AxialSpread, Frame, Frame2};
+pub use geodesic::PathEnd;
 pub use guided_loft_surface::{GuidedLoftSurface, LoftAnchor, LoftGuidance, LoftGuide};
 pub use knots::{
     BASIS_SLOTS, Basis, KnotVector, MAX_NURBS_DEGREE, NurbsError, SPAN_REFERENCE_DEGREE, insert_knot, remove_knot,

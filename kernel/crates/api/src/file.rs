@@ -28,11 +28,12 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
-    ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtrudeExtent, ExtrudeFeature,
-    Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LoftConnection,
-    LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
+    ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtendSurfaceFeature,
+    ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
+    HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
+    RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -439,6 +440,12 @@ enum FeatureFile {
         targets: Vec<ReferenceFile>,
         tool: TrimToolFile,
         keep: TrimKeepFile,
+    },
+    ExtendSurface {
+        name: NameIndex,
+        suppressed: bool,
+        edges: Vec<ReferenceFile>,
+        distance: f64,
     },
     Hole {
         name: NameIndex,
@@ -1530,6 +1537,12 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 TrimKeep::Behind => TrimKeepFile::Behind,
             },
         },
+        Feature::ExtendSurface(f) => FeatureFile::ExtendSurface {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            edges: f.edges().iter().map(|r| reference(r, table)).collect(),
+            distance: f.distance(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2539,6 +2552,17 @@ impl NameReader<'_> {
                 };
                 Feature::TrimSurface(TrimSurfaceFeature::new(self.at(*name)?, all(targets)?, tool, keep))
             }
+            FeatureFile::ExtendSurface {
+                name, edges, distance, ..
+            } => {
+                if edges.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "an extend surface feature without an edge".to_string(),
+                    ));
+                }
+                let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::ExtendSurface(ExtendSurfaceFeature::new(self.at(*name)?, edges, *distance))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2597,6 +2621,7 @@ impl NameReader<'_> {
         | FeatureFile::DeleteFace { suppressed, .. }
         | FeatureFile::DeleteBody { suppressed, .. }
         | FeatureFile::TrimSurface { suppressed, .. }
+        | FeatureFile::ExtendSurface { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

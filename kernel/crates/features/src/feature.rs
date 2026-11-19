@@ -9,6 +9,7 @@ use crate::chamfer::ChamferFeature;
 use crate::delete_body::DeleteBodyFeature;
 use crate::delete_face::DeleteFaceFeature;
 use crate::error::FeatureError;
+use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
@@ -95,6 +96,8 @@ pub enum Feature {
     DeleteBody(DeleteBodyFeature),
     /// Sheets trimmed at a tool, a body or a plane.
     TrimSurface(TrimSurfaceFeature),
+    /// Boundary edges of sheets moved outward by a distance.
+    ExtendSurface(ExtendSurfaceFeature),
 }
 
 impl Feature {
@@ -115,6 +118,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.header(),
             Feature::DeleteBody(f) => f.header(),
             Feature::TrimSurface(f) => f.header(),
+            Feature::ExtendSurface(f) => f.header(),
         }
     }
 
@@ -140,6 +144,7 @@ impl Feature {
             Feature::DeleteFace(_) => Token::DeleteFace,
             Feature::DeleteBody(_) => Token::DeleteBody,
             Feature::TrimSurface(_) => Token::TrimSurface,
+            Feature::ExtendSurface(_) => Token::ExtendSurface,
         }
     }
 
@@ -165,6 +170,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.header_mut(),
             Feature::DeleteBody(f) => f.header_mut(),
             Feature::TrimSurface(f) => f.header_mut(),
+            Feature::ExtendSurface(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -192,7 +198,8 @@ impl Feature {
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
-            | Feature::TrimSurface(_) => false,
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_) => false,
         }
     }
 
@@ -241,6 +248,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.references(),
             Feature::DeleteBody(f) => f.references(),
             Feature::TrimSurface(f) => f.references(),
+            Feature::ExtendSurface(f) => f.references(),
         }
     }
 
@@ -265,6 +273,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.set_reference(index, reference),
             Feature::DeleteBody(f) => f.set_reference(index, reference),
             Feature::TrimSurface(f) => f.set_reference(index, reference),
+            Feature::ExtendSurface(f) => f.set_reference(index, reference),
         }
     }
 
@@ -344,7 +353,8 @@ impl Feature {
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
-            | Feature::TrimSurface(_) => Vec::new(),
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
             .into_iter()
@@ -382,6 +392,7 @@ impl Feature {
             Feature::DeleteFace(f) => f.regenerate(ctx),
             Feature::DeleteBody(f) => f.regenerate(ctx),
             Feature::TrimSurface(f) => f.regenerate(ctx),
+            Feature::ExtendSurface(f) => f.regenerate(ctx),
         }
     }
 
@@ -417,7 +428,8 @@ impl Feature {
             | Feature::Mirror(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
-            | Feature::TrimSurface(_) => Ok(Vec::new()),
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_) => Ok(Vec::new()),
         }
     }
 

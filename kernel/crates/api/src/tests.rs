@@ -3165,6 +3165,93 @@ fn a_sheet_is_trimmed_at_a_plane_by_a_feature_that_survives_the_file() {
     assert!(!views[0].bodies[0].solid);
 }
 
+/// The edges of the faces of a view, each with how many faces have it: one for a boundary edge of a sheet.
+fn edges_of(view: &ModelView) -> Vec<(NameId, usize)> {
+    let mut edges: Vec<(NameId, usize)> = Vec::new();
+    for edge in view.faces.iter().flat_map(|face| face.edges.iter().map(|e| e.edge)) {
+        match edges.iter_mut().find(|(name, _)| *name == edge) {
+            Some((_, faces)) => *faces += 1,
+            None => edges.push((edge, 1)),
+        }
+    }
+    edges
+}
+
+#[test]
+fn a_boundary_edge_is_moved_by_a_feature_that_survives_the_file() {
+    // The contour of the 20 × 10 rectangle as a sheet of four sides, 10 high.
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let edges = edges_of(&views[0]);
+    let top = edges
+        .iter()
+        .find(|(edge, faces)| *faces == 1 && ui.text(*edge).contains("EndEdge("))
+        .expect("an edge of the upper rim")
+        .0;
+    let between = edges
+        .iter()
+        .find(|(_, faces)| *faces == 2)
+        .expect("an edge between two sides")
+        .0;
+    let extend = |edges: Vec<NameId>, distance: f64| FeatureSpec::ExtendSurface { edges, distance };
+    let spec = extend(vec![top], 5.0);
+    let (extended, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(extended.features[2].status, FeatureStatus::Ok);
+    assert_eq!(extended.features[2].spec, spec);
+    assert_eq!(ui.text(extended.features[2].name), "ExtendSurface 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].faces.len(), 4, "the side grows, no face is new");
+    assert!(
+        edges_of(&views[0]).iter().any(|(edge, _)| *edge == top),
+        "the moved edge is the edge it was"
+    );
+
+    // What it cannot do, it says: no distance, and an edge between two faces.
+    for (spec, code, objects) in [
+        (extend(vec![top], 0.0), "Parameter.LengthNotPositive", Vec::new()),
+        (
+            extend(vec![between], 5.0),
+            "Operation.Extend.NotBoundary",
+            vec![between],
+        ),
+    ] {
+        let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &failed.features[3].status else {
+            panic!("{code}: {:?}", failed.features[3].status);
+        };
+        assert_eq!(error.code, code);
+        assert_eq!(error.objects, objects);
+    }
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: extend(Vec::new(), 5.0),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"extendSurface""#) && content.contains(r#""distance":5.0"#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
 #[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();

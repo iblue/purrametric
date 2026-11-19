@@ -613,6 +613,10 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M17.2 10L20.66 12L12 17L8.54 15Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  extendSurface:
+    `<path d="M4 20L17 12.5L17 6.5L4 14Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M4 14L17 6.5L17 2.5L4 10Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.5 8.5L20.5 3M18.7 4.8L20.5 3L22.3 4.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   sheetBody:
     `<path d="M10.7 6.25L11.05 5.75L2.39 10.75L2.04 11.25Z" fill="${ACCENT_MID}" stroke="${ACCENT_MID}"` +
     ` stroke-width="0.3"/>` +

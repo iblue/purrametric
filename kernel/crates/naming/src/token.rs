@@ -153,10 +153,12 @@ pub enum Token {
     DeleteBody = 69,
     /// Feature: sheets trimmed at a tool, a body or a plane.
     TrimSurface = 70,
+    /// Feature: boundary edges of sheets moved outward by a distance.
+    ExtendSurface = 71,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::TrimSurface as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::ExtendSurface as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -231,6 +233,7 @@ impl Token {
         Token::Tip,
         Token::DeleteBody,
         Token::TrimSurface,
+        Token::ExtendSurface,
     ];
 
     /// The stored value.
@@ -326,6 +329,7 @@ impl Token {
             Token::Tip => "Tip",
             Token::DeleteBody => "DeleteBody",
             Token::TrimSurface => "TrimSurface",
+            Token::ExtendSurface => "ExtendSurface",
         }
     }
 }
@@ -401,7 +405,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 70] = [
+    const STORED: [(Token, u16); 71] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -472,6 +476,7 @@ mod tests {
         (Token::Tip, 68),
         (Token::DeleteBody, 69),
         (Token::TrimSurface, 70),
+        (Token::ExtendSurface, 71),
     ];
 
     #[test]

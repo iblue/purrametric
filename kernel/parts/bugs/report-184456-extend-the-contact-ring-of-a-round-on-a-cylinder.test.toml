@@ -1,0 +1,15 @@
+description = "The side of a cylinder of radius 7.27 whose upper boundary is the contact curve of a round that was deleted, a closed curve that is no circle; that ring is extended by 5 along the cylinder."
+
+# Checked by hand: around a cylinder a closed curve turns as much to one side as to the other, so the strip between
+# it and its offset is its length times the distance. The ring is 47.650255 long and the face 368.793930 before:
+# 368.793930 + 5 · 47.650255 = 607.045203. Two ring edges, no vertex. Before, the new ring did not close, and the
+# check at the end of the feature reported a bug.
+
+[[bodies]]
+name = "Extrude 3 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 607.0452027723231

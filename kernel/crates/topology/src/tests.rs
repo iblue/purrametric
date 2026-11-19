@@ -1150,6 +1150,16 @@ fn setters_replace_names_surfaces_curves_and_blends() {
     let other = PCurve::Line2(Line2::new(Vec2::new(3.0, 3.0), Vec2::new(0.0, 1.0)));
     world.lane_mut(lane).set_pcurve(other.clone());
     assert_eq!(world.lane(lane).pcurve(), &other);
+    let edge = world.lane(lane).edge().id();
+    let (t0, t1) = (world.edge(edge).t0(), world.edge(edge).t1());
+    let line = Curve::Line(Line::new(Vec3::new(1.0, 2.0, 3.0), Vec3::X));
+    world.edge_mut(edge).set_curve(line.clone());
+    assert_eq!(world.edge(edge).curve(), &line);
+    assert_eq!(
+        (world.edge(edge).t0(), world.edge(edge).t1()),
+        (t0, t1),
+        "the range stays"
+    );
     world.body_mut(body).set_name(name(78));
     assert_eq!(world.body(body).name(), &name(78));
 }

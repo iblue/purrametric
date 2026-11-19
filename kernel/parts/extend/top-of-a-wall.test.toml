@@ -1,0 +1,13 @@
+description = "A sheet in the plane y = 0 over x from −15 to 15 and z from 0 to 10, its upper edge moved by 5: the wall is 15 high."
+
+# Checked by hand: the wall 30 wide is 15 high, 30 · 15. Its sides ran on along their lines, so it has the four
+# edges and vertices it had, under their names.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 449.9999999999999

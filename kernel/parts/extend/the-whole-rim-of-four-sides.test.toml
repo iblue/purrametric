@@ -1,0 +1,13 @@
+description = "The contour of a 20 × 10 rectangle extruded by 10 as a sheet of four sides, every edge of its upper rim moved by 5: the sheet is 15 high, its sides joined as before."
+
+# Checked by hand: the four sides 15 high, 2 · (20 + 10) · 15. The edges between the sides ran on between them and
+# are one edge each with their new part, so the sheet has the 12 edges and 8 vertices it had.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 900.0000000000007

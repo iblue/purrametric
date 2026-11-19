@@ -25,7 +25,9 @@ use pm_features::{
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BlendUnsupported, BooleanError, LoftError, ProfileError, SweepEnd, SweepError};
+use pm_operations::{
+    BlendError, BlendUnsupported, BooleanError, ExtendError, LoftError, ProfileError, SweepEnd, SweepError,
+};
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::SketchError;
@@ -368,6 +370,16 @@ impl Coded for OperationFailure {
             OperationError::Blend(error) => {
                 data.segment("Blend");
                 error.describe(data);
+            }
+            OperationError::Extend(error) => {
+                data.segment("Extend").segment(match error {
+                    ExtendError::NotBoundary(_) => "NotBoundary",
+                    ExtendError::EdgeEnds(_) => "EdgeEnds",
+                    ExtendError::NotConverged(_) => "NotConverged",
+                    ExtendError::SurfaceEnds(..) => "SurfaceEnds",
+                    ExtendError::SidesDoNotMeet(_) => "SidesDoNotMeet",
+                    ExtendError::CrossesItself(_) => "CrossesItself",
+                });
             }
             OperationError::LineCrossings(error) => {
                 data.segment("LineCrossings");

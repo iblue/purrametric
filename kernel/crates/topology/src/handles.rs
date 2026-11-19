@@ -1292,6 +1292,17 @@ impl<'w> EdgeMut<'w> {
         e.tol = local_tol(Some(tol), e.name.as_ref(), bound);
     }
 
+    /// Replaces the curve by `curve`, the same curve with more of it: the curve of the edge extended across an end of
+    /// its data, the geometry of an edge that grows there. The range, the vertices and the lanes stay as they are;
+    /// whoever replaces the curve gives the lanes their curves on it ([`LaneMut::set_pcurve`]).
+    ///
+    /// # Preconditions
+    /// `curve` is the curve of the edge over its range up to the rounding of its data, at the same parameter. That it
+    /// is, is the caller's geometric decision, which the geometric check verifies.
+    pub fn set_curve(&mut self, curve: Curve) {
+        self.world.edges.get_mut(self.id).curve = curve;
+    }
+
     /// Records that the two faces join tangentially along the edge.
     pub fn set_smooth(&mut self, smooth: bool) {
         self.world.edges.get_mut(self.id).smooth = smooth;

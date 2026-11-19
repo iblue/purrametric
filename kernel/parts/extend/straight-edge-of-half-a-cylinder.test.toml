@@ -1,0 +1,13 @@
+description = "Half a cylinder of radius 10 over an arc from (20, 0) through (30, 10) to (40, 0), 10 high, one of its straight edges moved by 5 around the cylinder."
+
+# Checked by hand: half a cylinder of radius 10 and height 10, π · 10 · 10, and the strip the edge moved over, 5 along
+# the surface and 10 high: 314.159 + 50. The face stays one face on its cylinder.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 1
+edges = 4
+vertices = 4
+genus = 0
+area = 364.1592653589789

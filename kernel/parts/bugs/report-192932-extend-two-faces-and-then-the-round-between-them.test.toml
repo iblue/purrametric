@@ -1,0 +1,15 @@
+description = "Half a cylinder and half a torus with a round of radius 9 between them, as a sheet. The straight boundaries of cylinder and torus are extended by 14, then the two boundaries of the round by 16 and by 14, each in a feature of its own: the contact curves of the round grow along themselves and stay the edges between the round and its neighbours."
+
+# Checked by hand: the eight faces stay one sheet of one shell. Each of the six extended edges gets a new vertex at
+# each end and a new edge between them, which the growth of the contact curves joins to the old ones: 23 + 6 edges and
+# 16 + 6 vertices, none twice on one curve. The area before is 28338.32. Before, the extended faces ended up to 0.6
+# apart along the contact curves, each with a boundary edge of its own there (35 edges).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 29
+vertices = 22
+genus = 0
+area = 32941.07757372772

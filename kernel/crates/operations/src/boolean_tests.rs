@@ -1169,7 +1169,7 @@ fn a_solid_across_a_sheet_cuts_it_into_two_sheets() {
 }
 
 /// A square sheet of side `size` in the plane of `frame`, centred on its origin, its normal that of the frame.
-fn sheet_in(world: &mut World, n: u32, frame: Frame, size: f64) -> BodyId {
+pub(crate) fn sheet_in(world: &mut World, n: u32, frame: Frame, size: f64) -> BodyId {
     let h = size / 2.0;
     let corners: Vec<Vec3> = [(-h, -h), (h, -h), (h, h), (-h, h)]
         .iter()
@@ -1188,7 +1188,7 @@ fn sheet_in(world: &mut World, n: u32, frame: Frame, size: f64) -> BodyId {
 
 /// The side of a cylinder of radius `r` about z from z0, `height` up, as a sheet: the cylinder without its ends, its
 /// normals pointing away from the axis.
-fn tube(world: &mut World, n: u32, r: f64, z0: f64, height: f64) -> BodyId {
+pub(crate) fn tube(world: &mut World, n: u32, r: f64, z0: f64, height: f64) -> BodyId {
     let solid = column(world, n, 0.0, 0.0, r, z0, height);
     let ends: Vec<FaceId> = world
         .body(solid)

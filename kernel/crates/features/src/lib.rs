@@ -34,6 +34,7 @@ mod delete_body;
 mod delete_face;
 mod derive;
 mod error;
+mod extend_surface;
 mod extrude;
 mod feature;
 mod fillet;
@@ -65,6 +66,7 @@ pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
 };
+pub use extend_surface::ExtendSurfaceFeature;
 pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
@@ -104,6 +106,8 @@ mod chamfer_tests;
 mod consumption_tests;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod extend_tests;
 #[cfg(test)]
 mod extrude_tests;
 #[cfg(test)]

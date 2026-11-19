@@ -192,6 +192,7 @@ Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch u
 | Mirror | ja | spiegelt Sheets, vereinigt sie aber nicht mit ihrem Bild (`NotSolid`) | ohne Vereinigen |
 | Boolean | ja | schneidet einen Solid mit einem Sheet, ein Sheet mit einem Solid und ein Sheet mit einem Sheet; keine Vereinigung mit einem Sheet (`SheetOperands`) | Subtrahieren |
 | Trim Surface | nur dort | trimmt Sheets an Bodies oder einer Ebene | |
+| Extend Surface | nur dort | schiebt Randkanten von Sheets entlang ihrer Fläche nach außen | |
 | Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
 | Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
 | Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
@@ -245,6 +246,76 @@ Ein Stück des Ziels, das auf einem Sheet als Werkzeug liegt, zählt wie bei jed
 **Im Kernel:** `boolean` lässt ein Sheet als Werkzeug eines Sheets zu (vorher `SheetOperands`; der Fehler bleibt für die Vereinigung). Ob ein Sheet als Werkzeug ein Sheet teilt, sagt die Schnittkette, die in einer Face endet; ein Rand „im Material“ wie beim Solid gibt es nicht. `FaceAlgorithmsBodyRef::side` meldet „keine Seite“ für einen Punkt in der Fläche eines Sheets jenseits seines Rands, statt das als Bug zu werten. Das Feature ist `TrimSurfaceFeature` mit `targets`, `tool` (`Bodies` oder `Plane`) und `keep`; ob getrimmt wurde, liest es an einer neuen Edge unter denen, die der Boolean meldet.
 
 **Nicht gebaut:** das gegenseitige Trimmen mehrerer Flächen mit Zusammenfügen (dazu fehlt Knit), ein Sketch als Werkzeug (heute: seine Kurven als Fläche extrudieren und daran trimmen) und die Wahl einzelner Stücke durch Anklicken; wer von mehreren Stücken einer Seite eines nicht will, löscht es mit Delete Body.
+
+### Extend Surface
+
+Ein eigenes Feature, nur auf dem Tab „Flächen“: Es schiebt Randkanten eines Sheets um einen Abstand d nach außen.
+
+**Regel: Bewegt wird der Rand des Sheets. Die gewählte Kante wandert; alles, was schon da ist, wächst nach seiner eigenen Definition.**
+
+1. **Jede Face wächst auf ihrer eigenen Fläche.** Jede Fläche ist auf ihrem ganzen natürlichen Bereich definiert (`domain`); es entsteht keine Face.
+2. **Jede Edge, die an einem Ende der gewählten Kante endet, wächst entlang ihrer eigenen Kurve.** Ihr neues Ende ist der neue Vertex. Die Kurve ist ihre Definition, nicht eine Fortsetzung ihrer Daten; nichts wird extrapoliert.
+3. **Die gewählte Kante ist die einzige neue Kurve.** Sie verbindet die neuen Vertices ihrer beiden Enden.
+
+Woher eine Edge ihr weiteres Stück bekommt:
+
+| Kurve der Edge | Ihre Definition | Jenseits ihres Endes |
+|---|---|---|
+| Line, Circle, Ellipse | sie selbst | dieselbe Kurve, nur ihr Bereich wächst; exakt |
+| Kurve auf einer Fläche mit einer Line oder einem Circle in der Parameterebene | sie selbst | ebenso |
+| Schnittkurve einer Edge zwischen zwei Faces | der Schnitt ihrer beiden Flächen | der Schnitt wird vom Ende der Daten aus weiter verfolgt und an die Kurve gefügt (`FaceAlgorithmsEdgeRef::continuation`, `extended_beyond`), wie es der Blend an einer Edge tut |
+| Kontaktkurve eines Blends | der Blend: Stützflächen, Radius, Edge | die Blend-Fläche wird auf ein größeres Fenster erweitert (`BlendSurface::extended`): weitere Stücke ihrer Daten aus derselben Definition, C2 an die vorhandenen gefügt; die vorhandenen bleiben Bit für Bit |
+| Randkante aus einem Schnitt auf einer gekrümmten Fläche, Spline | keine, die über ihre Daten hinausreicht | Fehler `EdgeEnds` |
+
+In diesem Kernel sind die Daten jeder nicht analytischen Kurve ein Fit ihrer Definition. „Nach ihrer Definition wachsen“ heißt deshalb: weitere Daten aus derselben Definition rechnen, nie die vorhandenen Daten über ihr Ende hinaus auswerten oder verlängern. Die Edge behält dabei ihre Kurve und ihren Namen.
+
+Die neuen Vertices folgen je Ende aus dem, was dort anschließt. Keiner wird gesucht: Jeder ist eine Länge auf einer bekannten Kurve oder eine lokale Lösung am alten Vertex.
+
+| Was am Ende der gewählten Kante anschließt | Wie es wächst | Neuer Vertex |
+|---|---|---|
+| eine Edge im Inneren des Sheets (zwischen zwei Faces) | um die Länge d entlang ihrer Kurve, gleich ob eine ihrer Faces wächst oder beide | ihr neues Ende |
+| eine Randkante, nicht gewählt, im Winkel | entlang ihrer Kurve, bis sie den Abstand d von der gewählten Kante hat | ihr neues Ende |
+| eine Randkante, auch gewählt, in derselben Face, im Winkel | gar nicht; beide wandern | der Punkt, der von beiden den Abstand d hat (in der Ebene die Gehrung) |
+| eine Randkante, auch gewählt, glatt anschließend | gar nicht; beide wandern | das Ende der Geodäte vom alten Vertex senkrecht zur Kante, Länge d |
+| eine Kante, nicht gewählt, die glatt anschließt | gar nicht: Sie kann nicht zur Seite wachsen | das Ende dieser Geodäte; sie ist eine neue Kante, der alte Vertex bleibt |
+| nichts: Die Kante ist ein Ring | | keiner; der neue Ring ist geschlossen |
+
+**Die Edge im Inneren bleibt gemeinsam.** Wachsen beide Faces, ist ihr neues Stück die Edge zwischen ihnen. Wächst nur eine, ist es deren Randkante; wächst die andere später, wird sie an dieses Stück genäht, soweit es reicht, statt eine zweite Kante auf derselben Kurve zu bekommen. Ob zwei Faces in einem Feature oder nacheinander verlängert werden, gibt bei gleichem Abstand dasselbe vernähte Sheet.
+
+**Der Abstand von der gewählten Kante** zählt entlang der Geodäten, die sie senkrecht verlassen. Jenseits eines Endes der Kante zählt er von dem Weg aus, der sie dort mit ihrer Richtung und ihrer geodätischen Krümmung fortsetzt: Eine Gerade läuft gerade weiter, ein Kreis als derselbe Kreis, und jede andere Kurve als der Kreis der Fläche, der an ihr Ende passt. Dieser Weg ist nur das Maß für die neue Kante, wo ein Nachbar von der Kante wegläuft; keine Edge wächst entlang ihm.
+
+**Die gewählte Kante wandert als Ganzes.** Ihre neue Kurve läuft zwischen den Stellen der Kante, denen ihre beiden neuen Vertices gegenüberliegen (den Fußpunkten), in dem Abstand, den jeder von ihr hat; dazwischen ändert sich der Abstand im Verhältnis der durchlaufenen Länge der Kante. An einem Rand sind alle Abstände d, und die neue Kurve ist der Versatz der Kante um d, bei Bedarf über ihre Enden hinaus. Nur das neue Ende einer Edge im Inneren hat einen anderen Abstand, weil sie um ihre eigene Länge wächst: Zwischen ihm und dem anderen Ende läuft die neue Kante leicht schräg zum Versatz (bei einer Geraden in der Ebene als Gerade). Für einen Ring ist die neue Kurve geschlossen.
+
+„Glatt“ heißt: Die Tangenten am Vertex weichen um weniger ab, als einen Punkt im Abstand d um die lineare Auflösung verschiebt.
+
+Scheitern, immer als Fehler des Features, nie als halbes Ergebnis:
+
+| Lage | Fehler |
+|---|---|
+| die Kante liegt zwischen zwei Faces | `NotBoundary` |
+| eine Edge, die wachsen müsste, hat jenseits ihres Endes keine Definition: der Rand aus einem Schnitt auf einer gekrümmten Fläche, eine Spline | `EdgeEnds` mit der Edge |
+| eine Randkante erreicht den Abstand nicht (sie läuft neben der gewählten Kante her), oder die neuen Vertices einer Kante überholen einander (die Seiten treffen sich vor dem Abstand) | `SidesDoNotMeet` |
+| die Fläche endet vor dem Abstand: ein Pol, die Faltung eines NURBS jenseits seiner Knoten | `SurfaceEnds` |
+| die neue Kante kreuzt sich selbst (der Abstand ist größer als der Krümmungsradius einer nach außen hohlen Kante), oder die Face läge auf sich selbst (einmal um eine periodische Fläche herum) | `CrossesItself` |
+
+
+Nur so gibt das Verlängern nacheinander dasselbe wie das Verlängern in einem Zug. Und eine freie Seite wächst hier immer, bis sie den Abstand d von der gewählten Kante hat (5,590 im Beispiel), auch wenn am anderen Ende der Kante eine Edge im Inneren liegt; dort wächst sie in diesem Fall um d entlang sich selbst.
+
+**Kosten:** Je Ende einer gewählten Kante eine Länge auf einer Kurve oder ein paar Newton-Schritte mit je einer Geodäte; je gewählter Kante eine Schar von Geodäten und ein Fit, einmal gerechnet. Eine Geodäte wird mit Schrittweitensteuerung integriert (ein Schritt, wo sie in der Parameterebene gerade ist; ein paar Dutzend über eine Blend-Fläche). Analytische Fälle (Gerade oder Kreis in einer Ebene, Mantellinie oder Kreis eines Zylinders) haben die neue Kante in geschlossener Form und sind Optimierungen, gegen den allgemeinen Fall getestet.
+
+**Stand:** Gebaut sind alle Zeilen der Tabelle „Woher eine Edge ihr weiteres Stück bekommt“ bis auf die Kontaktkurve eines Blends.
+
+- Line, Circle und Ellipse wachsen als sie selbst.
+- Eine Edge zwischen zwei Faces auf einer Schnittkurve, deren Daten vor dem neuen Ende aufhören, wächst entlang des weiterverfolgten Schnitts ihrer beiden Flächen (`FaceAlgorithmsEdgeRef::continuation`, `extended_beyond`). Die Edge, ihr neues Stück und eine Grenze, die eine früher verlängerte Face dort schon hat, bekommen alle die gefügte Kurve (`EdgeMut::set_curve`): Die Stücke einer gewachsenen Edge tragen eine Kurve und verschmelzen wieder zu einer Edge. Je Edge und Ende wird der Schnitt einmal verfolgt, auch wenn beide Faces wachsen.
+- Eine Randkante ohne Definition jenseits ihrer Daten scheitert sauber mit `EdgeEnds`.
+
+**Offen, und ein Verstoß gegen die Regel:** die Kontaktkurve eines Blends jenseits ihres Fits. Der Fit der Kontaktkurve reicht nur über den Bereich, den die Verrundung angefordert hat (meist etwas über ihre Enden hinaus), aber er gibt sein Ende nicht an: Ein NURBS gilt als fortgesetzt, solange es niemand mit `EndOfData` begrenzt, und die Kontaktkurven werden nicht begrenzt. Innerhalb des Fits wächst die Edge nach ihrer Definition. Jenseits davon wächst sie heute entlang der Fortsetzung des Fits, also nicht entlang der Kontaktkurve. Die Operation nimmt das nur an, solange das neue Ende innerhalb der linearen Auflösung auf der Stützfläche liegt (im Report `202455` etwa 4 mm weit), und lehnt sonst ab, mit dem unpassenden Fehler `SidesDoNotMeet`. Der nächste Schritt: Die Kontaktkurven enden mit ihren Daten (`EndOfData`), und eine Kontakt-Edge bekommt ihr weiteres Stück aus dem Blend (`contact_pcurves` über ein größeres Fenster; `BlendSurface::extended`, wo auch dessen Daten enden), gefügt wie bei der Schnittkurve.
+
+Die Reports, an denen frühere Fassungen scheiterten, sind Regressionstests unter `kernel/parts/bugs/`: `report-184355` (die Schnittkante quer über einen Blend wandert in den Ausschnitt zurück, der Nachbar läuft an einem Ende weg), `report-184456` (ein Ring ohne geschlossene Form; die Fläche wächst um Länge mal Abstand, 47,650255 · 5), `report-192932` (zwei Faces und dann der Blend zwischen ihnen, nacheinander verlängert: vernäht, 29 statt 35 Edges, 24 / 250 / 67 ms statt 18 / 5 664 / 1 536 ms), `report-202331` (Ränder neben Faces, die schon weiter verlängert sind: Jede Face wird an die Grenze genäht, die der Nachbar dort hat) und `report-202455` (der Rand neben einer Schnittkurve, deren Daten am Rand enden: Die Edge wächst entlang des weiterverfolgten Schnitts). Die Flächen der letzten beiden sind Feature für Feature von Hand nachgerechnet (Halbscheibe, deren Durchmesser zwischen zwei wachsenden Kreisbögen wandert: h · R · cos(d / R) + R · d mit h = R · sin(d / R)). Dazu verlängert ein Test jede Randkante jedes Sheets aller Part-Tests einzeln um 1 und um 5 als Feature: Jede Verlängerung besteht die Prüfung am Ende des Features oder wird sauber abgelehnt.
+
+**Schnittstellen:** `Surface::path` (ein Weg konstanter geodätischer Krümmung mit seiner Auffächerung, die Geodäte als Sonderfall), `Offsets` (die Punkte und Kurven im Abstand von einer Kurve auf einer Fläche, zwischen zwei Fußpunkten). `OperationsWorld::extend_edges(edges, distance)` plant alle neuen Grenzen, bevor es die World ändert. Das Feature `ExtendSurfaceFeature` (Token `ExtendSurface`) hält die Referenzen auf die Kanten und den Abstand; im Protokoll `FeatureSpec::ExtendSurface { edges, distance }`, in der Datei `extendSurface`. Die Fehler der Operation kommen als `Operation.Extend.*` mit der Kante oder der Face als Objekt, ein Abstand ≤ 0 als `Parameter.LengthNotPositive`. Die Seite steht nur auf dem Tab „Flächen“: ein Feld für die Kanten und der Abstand; die Vorschau liegt als Ghost über der Eingabe.
+
+**Nicht gebaut:** die lineare Verlängerung (tangential, als neue Face), die Enden „bis Punkt“ und „bis Fläche“, das Verkürzen (negativer Abstand), das Mitnehmen tangential anschließender Kanten (Propagate), ein Maß zum Ziehen in der 3D-Ansicht. Und: Eine Randkante aus einem Schnitt merkt sich die Fläche nicht, die sie geschnitten hat; bis sie das tut, hat sie auf einer gekrümmten Fläche keine Definition jenseits ihres Endes (`EdgeEnds`).
 
 ## Kosten
 

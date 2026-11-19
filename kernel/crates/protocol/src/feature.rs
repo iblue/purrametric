@@ -154,6 +154,14 @@ pub enum FeatureSpec {
         /// Which pieces of them remain.
         keep: TrimKeep,
     },
+    /// Boundary edges of sheets moved outward across the surfaces of their faces, which grow up to them. What joins a
+    /// moved edge at its ends runs on along its own curve up to it.
+    ExtendSurface {
+        /// The boundary edges to move; at least one.
+        edges: Vec<NameId>,
+        /// How far they move, in mm, measured along the surface; above 0.
+        distance: f64,
+    },
 }
 
 /// What a trim surface feature trims at.

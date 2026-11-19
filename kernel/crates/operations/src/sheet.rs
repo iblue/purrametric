@@ -197,12 +197,12 @@ fn coincident(points: &[Vec<Vec3>], along: &[Vec<bool>]) -> Result<(), SheetErro
 
 /// A side of a polygon as an edge: its curve over [t0, t1], the direction in which the loop runs through it, and its
 /// curve in the parameter plane with the parameter of the curve.
-struct Side {
-    curve: Curve,
-    t0: f64,
-    t1: f64,
-    direction: Direction,
-    pcurve: PCurve,
+pub(crate) struct Side {
+    pub(crate) curve: Curve,
+    pub(crate) t0: f64,
+    pub(crate) t1: f64,
+    pub(crate) direction: Direction,
+    pub(crate) pcurve: PCurve,
 }
 
 impl Side {
@@ -211,7 +211,7 @@ impl Side {
     /// parameter plane is the line of constant v or u with the same parameter; a line or a circle on the analytic
     /// surfaces. Every other side is the line from `a` to `b` in the parameter plane with the arc length in (u, v) as
     /// its parameter, in space its image: on a plane a line, otherwise a curve on the surface.
-    fn between(surface: &Surface, a: Vec2, b: Vec2) -> Side {
+    pub(crate) fn between(surface: &Surface, a: Vec2, b: Vec2) -> Side {
         // Coordinates of corners as given: a side of constant v or u is given with equal coordinates.
         let equal = |x: f64, y: f64| {
             compare_exact(

@@ -5,12 +5,12 @@ use pm_features::prelude::*;
 use pm_features::{
     AngleFrom as KernelAngleFrom, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, DeleteBodyFeature, DeleteFaceFeature,
-    EndCondition as KernelEnd, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature, FeatureFailure,
-    FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature,
-    HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, LoftConnection,
-    LoftConnectors, LoftFeature, MirrorFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
-    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
+    EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature,
+    FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart,
+    LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, OutlinePoint, Overflow as KernelOverflow,
+    ParameterGeometry, ParameterLocation, Part, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition,
+    PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
     ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature,
     Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
@@ -295,6 +295,10 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelTrimKeep::Behind => TrimKeep::Behind,
             },
         },
+        Feature::ExtendSurface(f) => FeatureSpec::ExtendSurface {
+            edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
+            distance: f.distance(),
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -567,6 +571,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::DeleteFace { .. } => Token::DeleteFace,
         FeatureSpec::DeleteBody { .. } => Token::DeleteBody,
         FeatureSpec::TrimSurface { .. } => Token::TrimSurface,
+        FeatureSpec::ExtendSurface { .. } => Token::ExtendSurface,
     }
 }
 
@@ -794,6 +799,12 @@ pub fn build_feature(
                 TrimKeep::Behind => KernelTrimKeep::Behind,
             };
             Ok(Feature::TrimSurface(TrimSurfaceFeature::new(name, targets, tool, keep)))
+        }
+        FeatureSpec::ExtendSurface { edges, distance } => {
+            let edges = references(edges, "an extend surface feature moves at least one edge", input, names)?;
+            Ok(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+                name, edges, *distance,
+            )))
         }
         FeatureSpec::Hole {
             locations,
@@ -1090,6 +1101,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(tool.references());
             found.extend(targets);
         }
+        Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();

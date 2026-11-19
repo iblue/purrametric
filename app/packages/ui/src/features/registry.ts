@@ -11,6 +11,7 @@ import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
+import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
   type FeatureKind,
@@ -46,6 +47,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
+  extendSurface: EXTEND_SURFACE_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -87,6 +89,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.deleteBody, spec);
     case 'trimSurface':
       return apply(FEATURES.trimSurface, spec);
+    case 'extendSurface':
+      return apply(FEATURES.extendSurface, spec);
   }
 }
 
@@ -128,6 +132,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.hole,
   FEATURES.mirror,
   FEATURES.trimSurface,
+  FEATURES.extendSurface,
   FEATURES.deleteFace,
   FEATURES.deleteBody,
 ];
