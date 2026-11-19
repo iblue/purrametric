@@ -120,10 +120,19 @@ const MODULES: readonly AnyFeatureModule[] = [
 /** The commands of every feature. */
 export const FEATURE_COMMANDS: readonly Command[] = MODULES.flatMap((module) => module.commands);
 
-/** The commands of the Features tab of the command toolbar: each feature's group, separated. */
-export const FEATURE_TOOLBAR: readonly string[] = MODULES.flatMap((module, i) =>
-  i === 0 ? module.toolbar : [SEPARATOR, ...module.toolbar],
-);
+/** The commands of `modules` on a tab of the command toolbar: each feature's group, separated. */
+function toolbarOf(modules: readonly AnyFeatureModule[]): readonly string[] {
+  return modules.flatMap((module, i) => (i === 0 ? module.toolbar : [SEPARATOR, ...module.toolbar]));
+}
+
+/** The commands of the Features tab of the command toolbar: those of every feature. */
+export const FEATURE_TOOLBAR: readonly string[] = toolbarOf(MODULES);
+
+/**
+ * The commands of the Surfaces tab of the command toolbar: those of the features that work with sheets (see
+ * `FeatureModule.surfaces`).
+ */
+export const SURFACE_TOOLBAR: readonly string[] = toolbarOf(MODULES.filter((module) => module.surfaces));
 
 /** The commands the features add to the context menu of a feature in the tree. */
 export const FEATURE_TREE_MENU: readonly string[] = MODULES.flatMap((module) => module.treeMenu);

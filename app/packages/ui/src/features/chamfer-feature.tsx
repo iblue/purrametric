@@ -20,6 +20,7 @@ import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
+  ghostPreview,
   openPage,
   type PickedObject,
   type SelectionField,
@@ -306,7 +307,9 @@ export const CHAMFER_FEATURE: FeatureModule<'chamfer'> = {
         openPage(app, ui, CHAMFER_FEATURE, newChamfer(state, uiState.menu?.target ?? null), null),
     }),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['chamfer'],
+  surfaces: false,
   treeMenu: [],
   // Placed on an edge only, as the fillet: a face offers a sketch on it, and its edges are cut by picking it on the page.
   placement: {

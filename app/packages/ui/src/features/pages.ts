@@ -1,6 +1,6 @@
 // Opening a feature's page and changing its draft, with the module of the feature's kind deciding about the preview
 // and the first active selection field.
-import type { App, FeatureDraft, Mode, Spec } from '@purrametric/store';
+import type { App, FeatureDraft, Mode, PreviewMode, Spec } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';
 
@@ -8,15 +8,27 @@ import type { UiState } from '../ui-store';
 import type { PickedObject } from './feature-module';
 import { withFeature } from './registry';
 
+/** The display mode of a page for the parameters `spec`, by the module of their kind. */
+function defaultPreview(spec: Spec): PreviewMode {
+  return withFeature(spec, (module, typed) => module.defaultPreview(typed));
+}
+
 /**
  * Changes the draft of the open page, and the fields it awaits if `awaiting` is given, and previews it if the module
- * can.
+ * can. Where the change gives the parameters another display mode (see `FeatureModule.defaultPreview`), e.g. sheets
+ * instead of solids, the page takes that mode; a mode the user chose stays while the change keeps the default.
  *
  * # Preconditions
  * A page is open with a draft of the same kind.
  */
 export function changeDraft(app: App, spec: Spec, awaiting?: readonly string[]): void {
+  const { mode } = app.store.getState();
+  const before = mode.kind === 'editFeature' ? defaultPreview(mode.draft.spec) : null;
   withFeature(spec, (module, typed) => app.actions.updateDraft(typed, module.previewable(typed), awaiting));
+  const now = defaultPreview(spec);
+  if (before !== null && before !== now) {
+    app.actions.setPreviewMode(now);
+  }
 }
 
 /**

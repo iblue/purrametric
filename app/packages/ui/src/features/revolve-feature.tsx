@@ -24,7 +24,10 @@ import {
   profileFields,
   ProfileSection,
   scopeField,
-  selectedRegions,
+  profilePreview,
+  type ResultKind,
+  selectedProfile,
+  tabResultKind,
   withResultKind,
 } from './tool-body';
 
@@ -158,21 +161,22 @@ function complete(spec: RevolveSpec): boolean {
 }
 
 /**
- * The parameters of a new revolution: the selected regions, the first selected line as the axis (none if no line is
- * selected), a full turn to one side, and solids added to every body of the part, or a new body if it has none (see
- * `newResult`).
+ * The parameters of a new revolution that builds `kind`: the first selected line as the axis (none if no line is
+ * selected), what else the selection holds for its profile (see `selectedProfile`), a full turn to one side, and
+ * sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
  */
-export function newRevolve(state: AppState): RevolveSpec {
+export function newRevolve(state: AppState, kind: ResultKind): RevolveSpec {
+  const axis = state.selection.find((name) => isAxis(state, name)) ?? null;
   return {
     type: 'revolve',
-    profile: selectedRegions(state),
-    axis: state.selection.find((name) => isAxis(state, name)) ?? null,
+    profile: selectedProfile(state, kind, axis === null ? [] : [axis]),
+    axis,
     extent: { type: 'oneSide', angle: DEFAULT_REVOLVE_ANGLE },
     flip: false,
-    result: newResult(state),
+    result: newResult(state, kind),
   };
 }
 
@@ -257,10 +261,13 @@ export const REVOLVE_FEATURE: FeatureModule<'revolve'> = {
       label: 'token.Revolve',
       tip: 'tip.revolve',
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, REVOLVE_FEATURE, newRevolve(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, REVOLVE_FEATURE, newRevolve(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: profilePreview,
   toolbar: ['revolve'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

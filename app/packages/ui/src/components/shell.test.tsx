@@ -376,18 +376,94 @@ describe('Shell', () => {
     });
   });
 
-  it('builds sheets instead of solids by the icon of the profile, which takes the operation away', async () => {
+  it('builds sheets instead of solids by the list of the profile, which takes the operation away', async () => {
     const { app } = renderShell();
     fireEvent.doubleClick(await row(feature('Extrude', 1)));
-    const builds = await screen.findByRole('radiogroup', { name: t('toolBody.result') });
-    expect(within(builds).getByRole('radio', { checked: true }).getAttribute('aria-label')).toBe(
+    const builds = await screen.findByRole('combobox', { name: t('toolBody.result') });
+    expect(builds.textContent).toBe(t('toolBody.result.solid'));
+    fireEvent.click(builds);
+    const kinds = screen.getAllByRole('option').filter((option) => option.closest('.pm-select') !== null);
+    expect(kinds.map((option) => option.textContent)).toEqual([
       t('toolBody.result.solid'),
-    );
-    fireEvent.click(within(builds).getByRole('radio', { name: t('toolBody.result.surface') }));
+      t('toolBody.result.surface'),
+    ]);
+    expect(kinds.every((option) => option.querySelector('svg') !== null)).toBe(true);
+    fireEvent.pointerDown(screen.getByRole('option', { name: t('toolBody.result.surface') }));
     const { mode } = app.store.getState();
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({ result: { type: 'surface' } });
     await waitFor(() => expect(screen.queryByRole('radiogroup', { name: t('toolBody.operation') })).toBeNull());
     expect(screen.getByRole('listbox', { name: t('toolBody.contours') })).not.toBeNull();
+    expect(builds.textContent).toBe(t('toolBody.result.surface'));
+  });
+
+  it('shows a draft of sheets in full and one of solids as a ghost, until the user chooses a mode for what it builds', async () => {
+    const { app } = renderShell();
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft : null;
+    };
+    const build = (kind: 'toolBody.result.solid' | 'toolBody.result.surface') => {
+      fireEvent.click(screen.getByRole('combobox', { name: t('toolBody.result') }));
+      fireEvent.pointerDown(screen.getByRole('option', { name: t(kind) }));
+    };
+    fireEvent.doubleClick(await row(feature('Extrude', 1)));
+    await screen.findByRole('combobox', { name: t('toolBody.result') });
+    expect(draft()?.previewMode).toBe('ghost');
+    build('toolBody.result.surface');
+    expect(draft()?.previewMode).toBe('full');
+    // A mode the user chooses stays while the draft builds the same; another kind brings its own mode.
+    fireEvent.click(screen.getByRole('combobox', { name: t('preview.label') }));
+    fireEvent.pointerDown(screen.getByRole('option', { name: t('preview.none') }));
+    expect(draft()?.previewMode).toBe('none');
+    const length = screen.getByRole('textbox', { name: (name) => name.startsWith(t('extrude.length')) });
+    fireEvent.change(length, { target: { value: '7' } });
+    expect(draft()?.previewMode).toBe('none');
+    build('toolBody.result.solid');
+    expect(draft()?.previewMode).toBe('ghost');
+  });
+
+  it('lists on the Surfaces tab the features that work with sheets, which start there as sheets shown in full', async () => {
+    const { app } = renderShell();
+    await row(feature('Extrude', 1));
+    const draft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' ? mode.draft : null;
+    };
+    const cancel = () =>
+      fireEvent.click(screen.getAllByRole('button', { name: t('common.cancel') })[0] ?? document.body);
+    // On the Features tab an extrusion starts as a solid, shown as a ghost.
+    fireEvent.click(screen.getByRole('button', { name: t('token.Extrude') }));
+    expect(draft()).toMatchObject({ spec: { type: 'extrude', result: { type: 'solid' } }, previewMode: 'ghost' });
+    cancel();
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.surfaces') }));
+    const tools = within(screen.getByRole('toolbar', { name: t('tab.surfaces') }));
+    expect(tools.getAllByRole('button').map((button) => button.textContent)).toEqual(
+      (['Sketch', 'Plane', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Boolean', 'Mirror'] as const).map((token) =>
+        t(`token.${token}`),
+      ),
+    );
+    fireEvent.click(tools.getByRole('button', { name: t('token.Extrude') }));
+    expect(draft()).toMatchObject({ spec: { type: 'extrude', result: { type: 'surface' } }, previewMode: 'full' });
+    expect(screen.getByRole('combobox', { name: t('toolBody.result') }).textContent).toBe(t('toolBody.result.surface'));
+    cancel();
+    // A mirror keeps its image apart there, and a boolean subtracts: the kernel unites no sheet.
+    fireEvent.click(tools.getByRole('button', { name: t('token.Mirror') }));
+    expect(draft()?.spec).toMatchObject({ type: 'mirror', merge: false });
+    cancel();
+    fireEvent.click(tools.getByRole('button', { name: t('token.Boolean') }));
+    expect(draft()?.spec).toMatchObject({ type: 'boolean', operation: { type: 'subtract' } });
+  });
+
+  it('returns to the Surfaces tab when a sketch opened from it closes', async () => {
+    const { transport } = renderShell();
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('tab', { name: t('tab.surfaces') }));
+    fireEvent.doubleClick(await row(feature('Sketch', 1)));
+    await screen.findByText(t('sketch.status.full'), { selector: '.pm-note' });
+    expect(screen.getByRole('tab', { name: t('tab.sketch'), selected: true })).toBeDefined();
+    fireEvent.click(screen.getAllByRole('button', { name: t('command.finishSketch') })[0] ?? document.body);
+    await waitFor(() => expect(transport.requestsOf('finishSketch')).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole('tab', { name: t('tab.surfaces'), selected: true })).toBeDefined());
   });
 
   it('takes a length on a feature page as an expression with units, as a dimension', async () => {
@@ -1921,6 +1997,7 @@ describe('Shell after a reload', () => {
       originShown: false,
       displayStyle: 'wireframe',
       commandTab: 'features',
+      featureTab: 'features',
       debugColumn: 'debugger',
       evaluateTool: null,
       activeField: 'regions',
@@ -1978,6 +2055,7 @@ describe('Shell after a reload', () => {
       originShown: true,
       displayStyle: 'shadedWithEdges',
       commandTab: 'sketch',
+      featureTab: 'features',
       debugColumn: 'debugger',
       evaluateTool: null,
       activeField: null,
@@ -2004,6 +2082,7 @@ describe('Shell after a reload', () => {
       originShown: true,
       displayStyle: 'shadedWithEdges',
       commandTab: 'evaluate',
+      featureTab: 'features',
       debugColumn: 'debugger',
       evaluateTool: null,
       activeField: null,
@@ -2022,6 +2101,7 @@ describe('Shell after a reload', () => {
       originShown: true,
       displayStyle: 'shadedWithEdges',
       commandTab: 'debug',
+      featureTab: 'features',
       debugColumn: 'debugger',
       evaluateTool: null,
       activeField: null,

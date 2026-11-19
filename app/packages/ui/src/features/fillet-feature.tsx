@@ -10,6 +10,7 @@ import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
+  ghostPreview,
   openPage,
   type PickedObject,
   type SelectionField,
@@ -164,7 +165,9 @@ export const FILLET_FEATURE: FeatureModule<'fillet'> = {
         openPage(app, ui, FILLET_FEATURE, newFillet(state, uiState.menu?.target ?? null), null),
     }),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['fillet'],
+  surfaces: false,
   treeMenu: [],
   // Placed on an edge only: a face offers a sketch on it, and its edges are rounded by picking it on the page.
   placement: {

@@ -27,7 +27,10 @@ import {
   profileFields,
   ProfileSection,
   scopeField,
-  selectedRegions,
+  profilePreview,
+  type ResultKind,
+  selectedProfile,
+  tabResultKind,
   withResultKind,
 } from './tool-body';
 import type { AppState } from '@purrametric/store';
@@ -98,21 +101,21 @@ function complete(spec: LoftSpec): boolean {
 }
 
 /**
- * The parameters of a new loft: the selected regions as the sections in the order they were selected, no start, no
- * connections, no guides, and a solid added to every body of the part, or a new body if it has none (see
- * `newResult`).
+ * The parameters of a new loft that builds `kind`: what the selection holds for its sections in the order selected
+ * (see `selectedProfile`), no start, no connections, no guides, and sheets, or a solid added to every body of the
+ * part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
  */
-export function newLoft(state: AppState): LoftSpec {
+export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
   return {
     type: 'loft',
-    profile: selectedRegions(state),
+    profile: selectedProfile(state, kind),
     start: null,
     connections: [],
     guides: [],
-    result: newResult(state),
+    result: newResult(state, kind),
   };
 }
 
@@ -195,10 +198,13 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
       label: 'token.Loft',
       tip: 'tip.loft',
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, LOFT_FEATURE, newLoft(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, LOFT_FEATURE, newLoft(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: profilePreview,
   toolbar: ['loft'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

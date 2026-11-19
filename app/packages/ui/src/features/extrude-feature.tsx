@@ -31,8 +31,9 @@ import {
   ProfileSection,
   type ResultKind,
   scopeField,
-  selectedCurves,
-  selectedRegions,
+  profilePreview,
+  selectedProfile,
+  tabResultKind,
   withResultKind,
 } from './tool-body';
 
@@ -434,23 +435,20 @@ function complete(spec: ExtrudeSpec): boolean {
 }
 
 /**
- * The parameters of a new extrusion: the selected regions, one side blind by the default length, and solids added to
- * every body of the part, or a new body if it has none (see `newResult`). With curves of sketches selected and no
- * region, the extrusion builds sheets of those curves: curves alone bound no area to make a solid of.
+ * The parameters of a new extrusion that builds `kind`: what the selection holds for its profile (see
+ * `selectedProfile`), one side blind by the default length, and sheets, or solids added to every body of the part, or
+ * a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
  */
-export function newExtrude(state: AppState): ExtrudeSpec {
-  const regions = selectedRegions(state);
-  const curves = selectedCurves(state);
-  const sheets = regions.length === 0 && curves.length > 0;
+export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
   return {
     type: 'extrude',
-    profile: sheets ? curves : regions,
+    profile: selectedProfile(state, kind),
     extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
     flip: false,
-    result: sheets ? { type: 'surface' } : newResult(state),
+    result: newResult(state, kind),
   };
 }
 
@@ -644,10 +642,13 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
       tip: 'tip.extrude',
       shortcut: key('e'),
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, EXTRUDE_FEATURE, newExtrude(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: profilePreview,
   toolbar: ['extrude'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

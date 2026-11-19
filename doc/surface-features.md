@@ -162,7 +162,24 @@ Eine Folge der Regel für den Anfang: Zwei Connections, deren Punkte auf einer S
 | `pm-features` | `ProfileResult` in `tool.rs`; Extrude, Revolve, Sweep, Loft bauen nach `result`; Reihenfolge der Referenzen: das Profil, die des Features, Scope |
 | `pm-protocol`, `pm-api` | `FeatureSpec`: `profile` statt `regions`, `result` statt `operation`; neue Fehlercodes; die Connectors eines Lofts melden, ob die Umrisse geschlossen sind (`closed`) und welche Connectors fest sind (`fixed`) |
 | Datei | die Variante `surface` der Operation; das Feld `regions` hält das Profil und behält seinen Namen. Ohne neue Version, ein älterer Kernel lehnt die unbekannte Variante ab |
-| UI | Umschalter Solid/Surface auf den vier Seiten; als Surface nimmt das Feld des Profils Regionen und Kurven, der Abschnitt des Ergebnisses entfällt; feste Connectors eines offenen Lofts als Linie ohne Griff |
+| UI | Auswahl Solid/Surface auf den vier Seiten als Liste mit Icon und Text; als Surface nimmt das Feld des Profils Regionen und Kurven, der Abschnitt des Ergebnisses entfällt; feste Connectors eines offenen Lofts als Linie ohne Griff; der Tab „Flächen“ (siehe unten) |
+
+### Der Tab „Flächen“
+
+Der Command Toolbar hat neben „Features“ einen Tab „Flächen“ (Surfaces). **Regel:** Der Tab, auf dem der Anwender zuletzt gearbeitet hat (`featureTab`), sagt, was ein neues Feature baut: auf „Features“ Solids, auf „Flächen“ Sheets. Das gilt auch, während ein anderer Tab vorn ist (Sketch, Evaluate), und nach einem Sketch kehrt der Command Toolbar auf diesen Tab zurück.
+
+Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch und Plane, auf denen sie aufbauen. Welche das sind, sagt jedes Feature-Modul selbst (`FeatureModule.surfaces`); geprüft ist es gegen den Kernel:
+
+| Feature | Auf dem Tab | Mit Sheets | Neu auf dem Tab „Flächen“ |
+|---|---|---|---|
+| Sketch, Plane | ja | Grundlage; eine Plane liegt auch auf der planaren Face eines Sheets | wie auf „Features“ |
+| Extrude, Revolve, Sweep, Loft | ja | bauen Sheets | Ergebnis „Fläche“; das Profil nimmt aus der Auswahl Regionen und Kurven, die kein anderes Feld nimmt (Achse, Pfad) |
+| Mirror | ja | spiegelt Sheets, vereinigt sie aber nicht mit ihrem Bild (`NotSolid`) | ohne Vereinigen |
+| Boolean | ja | schneidet einen Solid mit einem Sheet und ein Sheet mit einem Solid; keine Vereinigung und kein Boolean zweier Sheets (`SheetOperands`) | Subtrahieren |
+| Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
+| Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
+
+**Vorschau:** Eine Seite öffnet in dem Anzeigemodus, den ihr Modul für die Parameter nennt (`FeatureModule.defaultPreview`): „Ghost“ für alles, was Bodies der Eingabe ändert, „Full“ für Parameter, die Sheets bauen, denn Sheets sind neue Bodies und ändern keinen der Eingabe. Wechselt eine Änderung der Parameter diesen Modus (Solid ↔ Surface), übernimmt die Seite ihn; ein vom Anwender gewählter Modus bleibt, solange die Änderung den Standard nicht wechselt.
 
 ## Kosten
 

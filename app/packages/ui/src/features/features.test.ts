@@ -38,8 +38,8 @@ import {
   newOperation,
   operationComplete,
   operationOf,
-  selectedCurves,
-  selectedRegions,
+  selectedProfile,
+  tabResultKind,
   withOperationKind,
   withResultKind,
 } from './tool-body';
@@ -465,7 +465,7 @@ function stateWithFaces(selection: readonly number[]): AppState {
 
 describe('newExtrude', () => {
   it('extrudes the selected regions one side blind by the default length, added to every body of the part', () => {
-    expect(newExtrude(stateWithFaces([6, 1]))).toEqual({
+    expect(newExtrude(stateWithFaces([6, 1]), 'solid')).toEqual({
       type: 'extrude',
       profile: [6],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
@@ -490,7 +490,7 @@ describe('the result of a feature with a tool body', () => {
   it('of a new feature adds to every body of the part, and its profile is the selected regions', () => {
     const state = stateWithFaces([7, 6, 1]);
     expect(newOperation(state)).toEqual({ type: 'add', scope: [9] });
-    expect(selectedRegions(state)).toEqual([6]);
+    expect(selectedProfile(state, 'solid')).toEqual([6]);
   });
 
   it('of a new feature is a new body on a part without bodies', () => {
@@ -595,17 +595,42 @@ describe('a feature that builds sheets', () => {
     expect(optionsFor(options, 'surface').map((option) => option.value)).toEqual(['blind', 'upToFace']);
   });
 
-  it('starts from selected curves of sketches where no region is selected', () => {
-    expect(selectedCurves(stateWithFaces([7, 1, 6, 8]))).toEqual([7, 8]);
-    expect(newExtrude(stateWithFaces([7, 1]))).toEqual({
+  it('builds sheets of the selected regions and curves where new features build sheets, solids of regions else', () => {
+    // 6 is a region, 7 and 8 are curves of a sketch, 1 is a face.
+    const state = stateWithFaces([7, 1, 6, 8]);
+    expect(selectedProfile(state, 'surface')).toEqual([7, 6, 8]);
+    expect(selectedProfile(state, 'surface', [8])).toEqual([7, 6]);
+    expect(selectedProfile(state, 'solid')).toEqual([6]);
+    expect(newExtrude(state, 'surface')).toEqual({
       type: 'extrude',
-      profile: [7],
+      profile: [7, 6, 8],
       extent: { type: 'oneSide', end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH } },
       flip: false,
       result: { type: 'surface' },
     });
-    const withRegion = newExtrude(stateWithFaces([7, 6]));
-    expect([withRegion.profile, withRegion.result.type]).toEqual([[6], 'solid']);
+    // Curves alone are no profile of a solid: the page opens without one.
+    const ofCurves = newExtrude(stateWithFaces([7, 1]), 'solid');
+    expect([ofCurves.profile, ofCurves.result.type]).toEqual([[], 'solid']);
+  });
+
+  it('builds what the tab of features the user works on says, and shows sheets in full', () => {
+    expect(tabResultKind({ featureTab: 'features' })).toBe('solid');
+    expect(tabResultKind({ featureTab: 'surfaces' })).toBe('surface');
+    const state = stateWithFaces([6]);
+    expect(FEATURES.extrude.defaultPreview(newExtrude(state, 'solid'))).toBe('ghost');
+    expect(FEATURES.extrude.defaultPreview(newExtrude(state, 'surface'))).toBe('full');
+    expect(FEATURES.loft.defaultPreview(newLoft(state, 'surface'))).toBe('full');
+    expect(FEATURES.revolve.defaultPreview(newRevolve(state, 'surface'))).toBe('full');
+    expect(FEATURES.sweep.defaultPreview(newSweep(state, 'surface'))).toBe('full');
+    expect(FEATURES.mirror.defaultPreview(newMirror(state, 'surface'))).toBe('ghost');
+  });
+
+  it('takes the first selected line as the axis of a revolution and the other curves as the profile of sheets', () => {
+    // 7 is a line of a sketch, 8 another curve: the line is the axis, whatever the revolution builds.
+    const sheets = newRevolve(stateWithFaces([7, 8, 6]), 'surface');
+    expect([sheets.axis, sheets.profile, sheets.result.type]).toEqual([7, [8, 6], 'surface']);
+    const solids = newRevolve(stateWithFaces([7, 8, 6]), 'solid');
+    expect([solids.axis, solids.profile, solids.result.type]).toEqual([7, [6], 'solid']);
   });
 
   it('holds its regions and curves as its names', () => {
@@ -617,7 +642,7 @@ describe('a feature that builds sheets', () => {
 
 describe('newRevolve', () => {
   it('turns the selected regions a full turn about the selected line, added to every body of the part', () => {
-    expect(newRevolve(stateWithFaces([6, 1, 7]))).toEqual({
+    expect(newRevolve(stateWithFaces([6, 1, 7]), 'solid')).toEqual({
       type: 'revolve',
       profile: [6],
       axis: 7,
@@ -628,7 +653,7 @@ describe('newRevolve', () => {
   });
 
   it('awaits the axis if no line is selected', () => {
-    expect(newRevolve(stateWithFaces([6, 8])).axis).toBeNull();
+    expect(newRevolve(stateWithFaces([6, 8]), 'solid').axis).toBeNull();
   });
 });
 
@@ -644,7 +669,7 @@ describe('the axis of a revolution', () => {
 
   it('is replaced by a new pick, removed by picking it again, and refuses what is no line', () => {
     const state = stateWithFaces([]);
-    const spec = newRevolve(stateWithFaces([6]));
+    const spec = newRevolve(stateWithFaces([6]), 'solid');
     const axis = FEATURES.revolve.fields(spec).find((field) => field.id === 'axis');
     const picked = axis?.pick(spec, { kind: 'sketchCurve', name: 7 }, state);
     expect(picked?.axis).toBe(7);
@@ -655,7 +680,7 @@ describe('the axis of a revolution', () => {
   });
 
   it('completes the revolution, with its regions and positive angles', () => {
-    const spec = newRevolve(stateWithFaces([6, 7]));
+    const spec = newRevolve(stateWithFaces([6, 7]), 'solid');
     expect(FEATURES.revolve.complete(spec)).toBe(true);
     expect(FEATURES.revolve.complete({ ...spec, axis: null })).toBe(false);
     expect(FEATURES.revolve.complete({ ...spec, profile: [] })).toBe(false);
@@ -677,7 +702,7 @@ describe('the extent of a revolution', () => {
 
 describe('newSweep', () => {
   it('sweeps the selected regions along the selected lines, arcs and ellipses without a twist, added to every body of the part', () => {
-    expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
+    expect(newSweep(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'sweep',
       profile: [6],
       path: [8, 10, 7],
@@ -689,7 +714,7 @@ describe('newSweep', () => {
   it('takes lines, arcs and ellipses of sketches into the path, no edge and no face', () => {
     const state = stateWithFaces([]);
     expect([7, 8, 5, 10, 1].map((name) => isPathCurve(state, name))).toEqual([true, true, false, true, false]);
-    const spec = newSweep(state);
+    const spec = newSweep(state, 'solid');
     const path = FEATURES.sweep.fields(spec).find((field) => field.id === 'path');
     const picked = path?.pick(spec, { kind: 'sketchCurve', name: 8 }, state);
     expect(picked?.path).toEqual([8]);
@@ -702,7 +727,7 @@ describe('newSweep', () => {
 
 describe('newLoft', () => {
   it('lofts the selected regions in the order selected without a start, connections or guides, added to every body', () => {
-    expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]))).toEqual({
+    expect(newLoft(stateWithFaces([8, 6, 5, 10, 7]), 'solid')).toEqual({
       type: 'loft',
       profile: [6],
       start: null,
@@ -715,7 +740,7 @@ describe('newLoft', () => {
   it('holds the entities of its connections in a field that takes no pick and drops a connection with an entity', () => {
     const state = stateWithFaces([]);
     const spec = {
-      ...newLoft(state),
+      ...newLoft(state, 'solid'),
       profile: [6, 9],
       connections: [
         {
@@ -746,7 +771,7 @@ describe('newLoft', () => {
 
   it('takes one point of a sketch as its start, which a new pick replaces and the same pick clears', () => {
     const state = stateWithFaces([]);
-    const spec = newLoft(state);
+    const spec = newLoft(state, 'solid');
     const start = FEATURES.loft.fields(spec).find((field) => field.id === 'start');
     const picked = start?.pick(spec, { kind: 'sketchPoint', name: 12 }, state);
     expect(picked?.start).toBe(12);
@@ -759,7 +784,7 @@ describe('newLoft', () => {
 
   it('takes curves of sketches and edges as guides, a pick toggling one, and no point', () => {
     const state = stateWithFaces([]);
-    const spec = newLoft(state);
+    const spec = newLoft(state, 'solid');
     const guides = FEATURES.loft.fields(spec).find((field) => field.id === 'guides');
     expect(guides?.kinds).toEqual(['sketchCurve', 'edge']);
     const curve = guides?.pick(spec, { kind: 'sketchCurve', name: 14 }, state);
@@ -778,7 +803,7 @@ describe('newLoft', () => {
   });
 
   it('is complete with two regions at least and a scope where the operation needs one', () => {
-    const spec = { ...newLoft(stateWithFaces([])), profile: [6, 9] };
+    const spec = { ...newLoft(stateWithFaces([]), 'solid'), profile: [6, 9] };
     expect(MIN_LOFT_PROFILE).toBe(2);
     expect(FEATURES.loft.complete(spec)).toBe(true);
     expect(FEATURES.loft.complete({ ...spec, profile: [6] })).toBe(false);
@@ -796,7 +821,7 @@ describe('newLoft', () => {
 
   it('builds sheets of sections of regions or curves, without an operation, and drops the curves for a solid', () => {
     const state = stateWithFaces([]);
-    const solid = { ...newLoft(state), profile: [6] };
+    const solid = { ...newLoft(state, 'solid'), profile: [6] };
     const surface = withResultKind(solid, 'surface', state);
     expect(surface.result).toEqual({ type: 'surface' });
     const sections = FEATURES.loft.fields(surface).find((field) => field.id === 'regions');
@@ -1303,15 +1328,19 @@ describe('the mirror feature', () => {
   const mirror = { type: 'mirror' as const, plane: { type: 'on' as const, reference: 1 }, bodies: [9], merge: true };
 
   it('starts in the selected planar face with the body of that face, united with its image', () => {
-    expect(newMirror(stateWithFaces([1]))).toEqual(mirror);
+    expect(newMirror(stateWithFaces([1]), 'solid')).toEqual(mirror);
+  });
+
+  it('keeps the image a body of its own where new features build sheets, which the kernel does not unite', () => {
+    expect(newMirror(stateWithFaces([1]), 'surface')).toEqual({ ...mirror, merge: false });
   });
 
   it('starts in the default plane with the one body of the part where nothing is selected', () => {
-    expect(newMirror(stateWithFaces([]))).toEqual({ ...mirror, plane: DEFAULT_PLANE_CHOICE });
+    expect(newMirror(stateWithFaces([]), 'solid')).toEqual({ ...mirror, plane: DEFAULT_PLANE_CHOICE });
   });
 
   it('starts in a selected construction plane, which is no body', () => {
-    expect(newMirror(stateWithFaces([PLANE]))).toEqual({ ...mirror, plane: { type: 'on', reference: PLANE } });
+    expect(newMirror(stateWithFaces([PLANE]), 'solid')).toEqual({ ...mirror, plane: { type: 'on', reference: PLANE } });
   });
 
   it('is complete with a body', () => {

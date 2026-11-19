@@ -8,7 +8,14 @@ import type { StoreApi } from 'zustand/vanilla';
 import { command, inModel, key } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { CheckField, SelectionBox, Section } from './fields';
-import { type FeatureModule, type FeaturePageProps, openPage, type PickedObject, type SpecOf } from './feature-module';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  ghostPreview,
+  openPage,
+  type PickedObject,
+  type SpecOf,
+} from './feature-module';
 import { hideCommands, selectedOfKind } from './hiding';
 import { canStandOn, planeChoiceField, startingChoice } from './plane-choice';
 
@@ -95,7 +102,9 @@ export const SKETCH_FEATURE: FeatureModule<'sketch'> = {
       { id: 'showSketch', label: 'command.showSketch', tip: 'tip.showSketch' },
     ),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['sketch'],
+  surfaces: true,
   treeMenu: ['editSketch', 'hideSketch', 'showSketch'],
   placement: {
     command: 'sketch',

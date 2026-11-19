@@ -19,7 +19,31 @@ import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
 import type { SketchToolId } from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
-export type CommandTab = 'features' | 'sketch' | 'evaluate' | 'debug';
+export type CommandTab = 'features' | 'surfaces' | 'sketch' | 'evaluate' | 'debug';
+
+/**
+ * The tabs whose commands start features: Features, where a new feature builds solids, and Surfaces, where it builds
+ * sheets.
+ */
+export type FeatureTab = 'features' | 'surfaces';
+
+/** Whether a tab is one whose commands start features. */
+export function isFeatureTab(tab: CommandTab): tab is FeatureTab {
+  return tab === 'features' || tab === 'surfaces';
+}
+
+/**
+ * The change of the UI's state that brings the tab `tab` forward: a tab of features is also the one the user works
+ * on from then on (see `UiState.featureTab`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function withCommandTab(
+  tab: CommandTab,
+): Pick<UiState, 'commandTab'> | Pick<UiState, 'commandTab' | 'featureTab'> {
+  return isFeatureTab(tab) ? { commandTab: tab, featureTab: tab } : { commandTab: tab };
+}
 
 /** A dimension being typed: what it applies to, and where its editor shows. */
 export interface DimensionEditing {
@@ -80,6 +104,11 @@ export type DebugColumn = 'debugger' | 'tests';
 export interface UiState {
   readonly locale: Locale;
   readonly commandTab: CommandTab;
+  /**
+   * The tab of features the user chose last: what a new feature builds by default (solids on Features, sheets on
+   * Surfaces), also while another tab is in front, and where the command toolbar returns when a sketch closes.
+   */
+  readonly featureTab: FeatureTab;
   /** The sketcher's tool. */
   readonly sketchTool: SketchToolId;
   /** Whether the drawing tools create construction geometry. */
@@ -220,6 +249,7 @@ export interface ViewMemory {
   readonly originShown: boolean;
   readonly displayStyle: DisplayStyle;
   readonly commandTab: CommandTab;
+  readonly featureTab: FeatureTab;
   readonly debugColumn: DebugColumn;
   readonly evaluateTool: EvaluateTool | null;
   /** The selection field of the open page that took picks, or none. */
@@ -357,6 +387,7 @@ export function createUiStore(
   return createStore<UiState>()(() => ({
     locale,
     commandTab: recalled?.commandTab ?? 'features',
+    featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
     construction: false,
     gridShown: false,

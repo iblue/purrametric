@@ -87,6 +87,7 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
     !('camera' in view && 'basePlanesShown' in view && 'originShown' in view && 'displayStyle' in view) ||
     !(
       'commandTab' in view &&
+      'featureTab' in view &&
       'debugColumn' in view &&
       'evaluateTool' in view &&
       'activeField' in view &&
@@ -101,6 +102,7 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
     originShown,
     displayStyle,
     commandTab,
+    featureTab,
     debugColumn,
     evaluateTool,
     activeField,
@@ -114,13 +116,29 @@ export function recallView(storage: Preferences | null): ViewMemory | null {
       displayStyle === 'shadedWithEdgesAndTriangles' ||
       displayStyle === 'shaded' ||
       displayStyle === 'wireframe') &&
-    (commandTab === 'features' || commandTab === 'sketch' || commandTab === 'evaluate' || commandTab === 'debug') &&
+    (commandTab === 'features' ||
+      commandTab === 'surfaces' ||
+      commandTab === 'sketch' ||
+      commandTab === 'evaluate' ||
+      commandTab === 'debug') &&
+    (featureTab === 'features' || featureTab === 'surfaces') &&
     (debugColumn === 'debugger' || debugColumn === 'tests') &&
     (evaluateTool === null || isEvaluateTool(evaluateTool)) &&
     (activeField === null || typeof activeField === 'string') &&
     (held === null || isHeld(held));
   return valid
-    ? { camera, basePlanesShown, originShown, displayStyle, commandTab, debugColumn, evaluateTool, activeField, held }
+    ? {
+        camera,
+        basePlanesShown,
+        originShown,
+        displayStyle,
+        commandTab,
+        featureTab,
+        debugColumn,
+        evaluateTool,
+        activeField,
+        held,
+      }
     : null;
 }
 
@@ -132,6 +150,7 @@ export function currentView(ui: UiState, app: App): ViewMemory {
     originShown: ui.originShown,
     displayStyle: ui.displayStyle,
     commandTab: ui.commandTab,
+    featureTab: ui.featureTab,
     debugColumn: ui.debugColumn,
     evaluateTool: ui.evaluateTool,
     activeField: ui.activeField,

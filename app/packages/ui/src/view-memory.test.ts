@@ -23,6 +23,7 @@ const VIEW: ViewMemory = {
   originShown: true,
   displayStyle: 'wireframe',
   commandTab: 'debug',
+  featureTab: 'features',
   debugColumn: 'tests',
   evaluateTool: 'xray',
   activeField: 'regions',
@@ -53,12 +54,23 @@ describe('view memory', () => {
     }
   });
 
+  it('recalls the tab in front and the tab of features the user worked on', () => {
+    const kept = storage();
+    for (const commandTab of ['features', 'surfaces', 'sketch', 'evaluate', 'debug'] as const) {
+      for (const featureTab of ['features', 'surfaces'] as const) {
+        keepView(kept, { ...VIEW, commandTab, featureTab });
+        expect(recallView(kept)).toMatchObject({ commandTab, featureTab });
+      }
+    }
+  });
+
   it('recalls nothing of what is no view', () => {
     const kept = storage();
     for (const broken of [
       'not json',
       '{}',
       JSON.stringify({ protocol: PROTOCOL_VERSION, view: { ...VIEW, commandTab: 'other' } }),
+      JSON.stringify({ protocol: PROTOCOL_VERSION, view: { ...VIEW, featureTab: 'sketch' } }),
       JSON.stringify({ protocol: PROTOCOL_VERSION, view: { ...VIEW, displayStyle: 'hiddenLine' } }),
       JSON.stringify({
         protocol: PROTOCOL_VERSION,

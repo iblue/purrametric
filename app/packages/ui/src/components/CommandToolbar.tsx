@@ -1,16 +1,17 @@
-// The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open; the
-// debug tab is there where a debugger of the kernel is.
+// The command toolbar: a bar of command buttons under tabs. The sketch tab comes forward while a sketch is open, and
+// the tab of features the user worked on returns when it closes; the debug tab is there where a debugger of the
+// kernel is.
 import { useEffect, useRef } from 'react';
 
 import { SEPARATOR } from '../commands/command';
 import { COMMAND_TABS } from '../commands/registry';
 import { useAppState, useUi, useUiContext } from '../context';
-import type { CommandTab } from '../ui-store';
+import { type CommandTab, withCommandTab } from '../ui-store';
 import { CommandButton } from './CommandButton';
 import { useCommandContext } from './use-commands';
 
 /** The tabs without a debugger. */
-const TABS: readonly CommandTab[] = ['features', 'sketch', 'evaluate'];
+const TABS: readonly CommandTab[] = ['features', 'surfaces', 'sketch', 'evaluate'];
 
 /** The tabs with a debugger. */
 const DEBUG_TABS: readonly CommandTab[] = [...TABS, 'debug'];
@@ -32,7 +33,7 @@ export function CommandToolbar() {
     }
     sketchingBefore.current = sketching;
     if (!restoringSketch) {
-      ui.setState({ commandTab: sketching ? 'sketch' : 'features' });
+      ui.setState(withCommandTab(sketching ? 'sketch' : ui.getState().featureTab));
     }
   }, [sketching, restoringSketch, ui]);
   const tab = uiState.commandTab;
@@ -55,7 +56,7 @@ export function CommandToolbar() {
             role="tab"
             aria-selected={candidate === tab}
             className={`cm-tab${candidate === tab ? ' active' : ''}`}
-            onClick={() => ui.setState({ commandTab: candidate })}
+            onClick={() => ui.setState(withCommandTab(candidate))}
           >
             {t(`tab.${candidate}`)}
           </button>

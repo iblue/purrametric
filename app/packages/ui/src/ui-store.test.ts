@@ -5,10 +5,12 @@ import {
   DEFAULT_PANELS,
   initialLocale,
   initialPanelSizes,
+  isFeatureTab,
   LOCALE_KEY,
   PANEL_KEYS,
   type Preferences,
   resizePanel,
+  withCommandTab,
 } from './ui-store';
 
 /** Preferences in memory. */
@@ -22,6 +24,29 @@ class MemoryPreferences implements Preferences {
     return true;
   }
 }
+
+describe('the tabs of the command toolbar', () => {
+  it('start on Features, where new features build solids', () => {
+    const { commandTab, featureTab } = createUiStore('en').getState();
+    expect([commandTab, featureTab]).toEqual(['features', 'features']);
+  });
+
+  it('keep the tab of features the user chose last while another tab is in front', () => {
+    const ui = createUiStore('en');
+    expect((['features', 'surfaces', 'sketch', 'evaluate', 'debug'] as const).filter(isFeatureTab)).toEqual([
+      'features',
+      'surfaces',
+    ]);
+    ui.setState(withCommandTab('surfaces'));
+    expect(ui.getState()).toMatchObject({ commandTab: 'surfaces', featureTab: 'surfaces' });
+    ui.setState(withCommandTab('sketch'));
+    expect(ui.getState()).toMatchObject({ commandTab: 'sketch', featureTab: 'surfaces' });
+    ui.setState(withCommandTab('evaluate'));
+    expect(ui.getState()).toMatchObject({ commandTab: 'evaluate', featureTab: 'surfaces' });
+    ui.setState(withCommandTab('features'));
+    expect(ui.getState()).toMatchObject({ commandTab: 'features', featureTab: 'features' });
+  });
+});
 
 describe('panel sizes', () => {
   it('start from the style without stored sizes, and from a stored positive size', () => {

@@ -69,6 +69,20 @@ describe('the boolean feature', () => {
       now: () => 0,
       specNames: SPEC_NAMES,
     }).store.getState();
-    expect(newBoolean(state)).toEqual({ type: 'boolean', operation: { type: 'unite', bodies: [] } });
+    expect(newBoolean(state, 'solid')).toEqual({ type: 'boolean', operation: { type: 'unite', bodies: [] } });
+  });
+
+  it('starts as a subtraction where new features build sheets, which no union takes', () => {
+    const state = createApp({
+      transport: new ScriptedTransport(() => ({ kind: 'transport', failure: 'unreachable' })),
+      storage: null,
+      library: memoryLibrary(() => 0),
+      now: () => 0,
+      specNames: SPEC_NAMES,
+    }).store.getState();
+    expect(newBoolean(state, 'surface')).toEqual({
+      type: 'boolean',
+      operation: { type: 'subtract', targets: [], tools: [], keepTools: false },
+    });
   });
 });

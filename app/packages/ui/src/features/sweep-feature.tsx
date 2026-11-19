@@ -24,7 +24,10 @@ import {
   profileFields,
   ProfileSection,
   scopeField,
-  selectedRegions,
+  profilePreview,
+  type ResultKind,
+  selectedProfile,
+  tabResultKind,
   withResultKind,
 } from './tool-body';
 
@@ -97,20 +100,21 @@ function complete(spec: SweepSpec): boolean {
 }
 
 /**
- * The parameters of a new sweep: the selected regions, the selected curves of sketches that can be part of a path (see
- * `isPathCurve`) as the path, no twist, and solids added to every body of the part, or a new body if it has none (see
- * `newResult`).
+ * The parameters of a new sweep that builds `kind`: the selected curves of sketches that can be part of a path (see
+ * `isPathCurve`) as the path, what else the selection holds for its profile (see `selectedProfile`), no twist, and
+ * sheets, or solids added to every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
  */
-export function newSweep(state: AppState): SweepSpec {
+export function newSweep(state: AppState, kind: ResultKind): SweepSpec {
+  const path = state.selection.filter((name) => isPathCurve(state, name));
   return {
     type: 'sweep',
-    profile: selectedRegions(state),
-    path: state.selection.filter((name) => isPathCurve(state, name)),
+    profile: selectedProfile(state, kind, path),
+    path,
     twist: DEFAULT_SWEEP_TWIST,
-    result: newResult(state),
+    result: newResult(state, kind),
   };
 }
 
@@ -157,10 +161,13 @@ export const SWEEP_FEATURE: FeatureModule<'sweep'> = {
       label: 'token.Sweep',
       tip: 'tip.sweep',
       enabled: inModel,
-      run: ({ app, ui, state }) => openPage(app, ui, SWEEP_FEATURE, newSweep(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, SWEEP_FEATURE, newSweep(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: profilePreview,
   toolbar: ['sweep'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

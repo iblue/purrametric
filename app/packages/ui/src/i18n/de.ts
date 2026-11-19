@@ -14,6 +14,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'common.close': 'Schließen',
 
   'tab.features': 'Features',
+  'tab.surfaces': 'Flächen',
   'tab.sketch': 'Skizze',
   'tab.evaluate': 'Auswerten',
   'tab.debug': 'Debug',
@@ -371,6 +372,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'toolBody.result': 'Erzeugt',
   'toolBody.result.solid': 'Volumenkörper',
   'toolBody.result.surface': 'Fläche',
+  'toolBody.result.solidTip': 'Baut Volumenkörper aus den Flächen der Bereiche.',
+  'toolBody.result.surfaceTip': 'Baut Flächen aus den Umrissen der Bereiche und aus Kurven, ohne Deckel.',
   'extent.label': 'Endbedingung',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Zwei Richtungen',

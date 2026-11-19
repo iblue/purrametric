@@ -8,12 +8,14 @@ import { CheckField, IconChoiceField, type IconChoiceOption, Section, SelectionB
 import {
   type FeatureModule,
   type FeaturePageProps,
+  ghostPreview,
   nameListField,
   openPage,
   pickedBody,
   type SelectionField,
   type SpecOf,
 } from './feature-module';
+import { type ResultKind, tabResultKind } from './tool-body';
 
 type BooleanSpec = SpecOf<'boolean'>;
 type Operation = Revived<BooleanOperation>;
@@ -94,15 +96,18 @@ export function complete(spec: BooleanSpec): boolean {
 }
 
 /**
- * The parameters of a new boolean: a union of the bodies of the selected faces.
+ * The parameters of a new boolean of the bodies of the selected faces: a union where new features build solids
+ * (`kind`); where they build sheets a subtraction of the others from the first (see `operationOf`), since the kernel
+ * unites no sheet, and cuts a solid with a sheet or a sheet with a solid.
  *
  * # Preconditions
  * None.
  */
-export function newBoolean(state: AppState): BooleanSpec {
+export function newBoolean(state: AppState, kind: ResultKind): BooleanSpec {
   const view = inputView(state);
   const bodies = state.selection.map((name) => bodyOfFace(view, name)).filter((body): body is NameId => body !== null);
-  return { type: 'boolean', operation: { type: 'unite', bodies: [...new Set(bodies)] } };
+  const lists = { first: [...new Set(bodies)], tools: [] };
+  return { type: 'boolean', operation: operationOf(kind === 'solid' ? 'unite' : 'subtract', lists, false) };
 }
 
 function BooleanPage({ spec, change }: FeaturePageProps<'boolean'>) {
@@ -151,10 +156,13 @@ export const BOOLEAN_FEATURE: FeatureModule<'boolean'> = {
       label: 'token.Boolean',
       tip: 'tip.boolean',
       enabled: (context) => inModel(context) && hasBody(context.state),
-      run: ({ app, ui, state }) => openPage(app, ui, BOOLEAN_FEATURE, newBoolean(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, BOOLEAN_FEATURE, newBoolean(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['boolean'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

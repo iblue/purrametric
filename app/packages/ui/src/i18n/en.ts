@@ -12,6 +12,7 @@ export const en = {
   'common.close': 'Close',
 
   'tab.features': 'Features',
+  'tab.surfaces': 'Surfaces',
   'tab.sketch': 'Sketch',
   'tab.evaluate': 'Evaluate',
   'tab.debug': 'Debug',
@@ -360,6 +361,8 @@ export const en = {
   'toolBody.result': 'Builds',
   'toolBody.result.solid': 'Solid',
   'toolBody.result.surface': 'Surface',
+  'toolBody.result.solidTip': 'Builds solid bodies from the areas of the regions.',
+  'toolBody.result.surfaceTip': 'Builds surfaces from the outlines of the regions and from curves, without caps.',
   'extent.label': 'End condition',
   'extent.blind': 'Blind',
   'extent.twoSides': 'Two directions',

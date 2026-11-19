@@ -6,7 +6,13 @@ import { type AppState, basePlanesOf, isReady, type Op, selectedFeature, viewObj
 import type { DisplayStyle } from '@purrametric/viewer/api';
 
 import { draftComplete } from '../features/pages';
-import { FEATURE_COMMANDS, FEATURE_TOOLBAR, FEATURE_TREE_MENU, openFeaturePage } from '../features/registry';
+import {
+  FEATURE_COMMANDS,
+  FEATURE_TOOLBAR,
+  FEATURE_TREE_MENU,
+  openFeaturePage,
+  SURFACE_TOOLBAR,
+} from '../features/registry';
 import type { MessageKey } from '../i18n/i18n';
 import type { IconName } from '../icons';
 import { CONSTRAINT_KINDS, type ConstraintKind, constraintOps } from '../modes/sketch/constraints';
@@ -826,6 +832,7 @@ export const COMMAND_TABS: { readonly [T in CommandTab]: readonly string[] } = {
     'xray',
   ],
   features: FEATURE_TOOLBAR,
+  surfaces: SURFACE_TOOLBAR,
   sketch: [
     'finishSketch',
     SEPARATOR,

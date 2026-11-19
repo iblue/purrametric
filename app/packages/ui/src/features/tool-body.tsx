@@ -1,13 +1,22 @@
 // What the features that build from the profile of a sketch share on their pages (Extrude, Revolve, Sweep, Loft): the
 // field of the profile, what the feature builds from it (solids from the areas of the regions, or sheets from the
 // contours of regions and curves), and for solids the result kind with its scope (a new body, or added to, removed
-// from or intersected with bodies). The kernel shares the same among them.
+// from or intersected with bodies). The kernel shares the same among them. What a new feature builds follows the tab
+// of features the user works on: solids on Features, sheets on Surfaces.
 import type { NameId, ProfileResult, Revived, ToolOperation } from '@purrametric/protocol';
-import { inputView, type AppState, bodyNames, sketchOfRegion, viewObjects } from '@purrametric/store';
+import { inputView, type AppState, bodyNames, type PreviewMode, sketchOfRegion, viewObjects } from '@purrametric/store';
 
 import { useUiContext } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { type IconChoiceOption, IconChoiceField, Section, SelectionBox } from './fields';
+import type { UiState } from '../ui-store';
+import {
+  type IconChoiceOption,
+  IconChoiceField,
+  IconSelectField,
+  type IconSelectOption,
+  Section,
+  SelectionBox,
+} from './fields';
 import { nameListField, pickedBody, type SpecField } from './feature-module';
 
 type Operation = Revived<ToolOperation>;
@@ -35,10 +44,32 @@ const OPERATION_OPTIONS: readonly IconChoiceOption<OperationKind>[] = [
   { value: 'intersect', label: 'operation.intersect', icon: 'operationIntersect' },
 ];
 
-const RESULT_OPTIONS: readonly IconChoiceOption<ResultKind>[] = [
-  { value: 'solid', label: 'toolBody.result.solid', icon: 'solidBody' },
-  { value: 'surface', label: 'toolBody.result.surface', icon: 'sheetBody' },
+const RESULT_OPTIONS: readonly IconSelectOption<ResultKind>[] = [
+  { value: 'solid', label: 'toolBody.result.solid', tip: 'toolBody.result.solidTip', icon: 'solidBody' },
+  { value: 'surface', label: 'toolBody.result.surface', tip: 'toolBody.result.surfaceTip', icon: 'sheetBody' },
 ];
+
+/**
+ * What a new feature builds by default: sheets while the user works on the Surfaces tab, solids on the Features tab
+ * (see `UiState.featureTab`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function tabResultKind(ui: Pick<UiState, 'featureTab'>): ResultKind {
+  return ui.featureTab === 'surfaces' ? 'surface' : 'solid';
+}
+
+/**
+ * The display mode of a page for parameters that build `spec.result`: sheets in full, since they are new bodies that
+ * change none of the input; solids as a ghost over the input they are added to or cut from.
+ *
+ * # Preconditions
+ * None.
+ */
+export function profilePreview(spec: ProfileSpec): PreviewMode {
+  return spec.result.type === 'surface' ? 'full' : 'ghost';
+}
 
 /** The operation of the solids the parameters build, none while they build sheets. */
 function solidOperation(spec: ProfileSpec): Operation | null {
@@ -87,13 +118,14 @@ export function newOperation(state: AppState): Operation {
 }
 
 /**
- * What a new feature builds from its profile: solids, with the operation of a new feature (see `newOperation`).
+ * What a new feature builds from its profile: sheets, or solids with the operation of a new feature (see
+ * `newOperation`).
  *
  * # Preconditions
  * None.
  */
-export function newResult(state: AppState): Result {
-  return { type: 'solid', operation: newOperation(state) };
+export function newResult(state: AppState, kind: ResultKind): Result {
+  return kind === 'surface' ? { type: 'surface' } : { type: 'solid', operation: newOperation(state) };
 }
 
 /**
@@ -113,28 +145,25 @@ export function withResultKind<S extends ProfileSpec>(spec: S, kind: ResultKind,
   }
   const view = inputView(state);
   const regions = spec.profile.filter((name) => sketchOfRegion(view, name) !== null);
-  return { ...spec, profile: regions, result: newResult(state) };
+  return { ...spec, profile: regions, result: newResult(state, 'solid') };
 }
 
 /**
- * The selected regions, which a new feature takes as its profile.
+ * What a new feature that builds `kind` takes of the selection as its profile, in the order selected: the regions, and
+ * for sheets also the curves of sketches that no other field of the feature takes (`taken`, e.g. the axis of a
+ * revolution or the path of a sweep).
  *
  * # Preconditions
  * None.
  */
-export function selectedRegions(state: AppState): readonly NameId[] {
-  return state.selection.filter((name) => sketchOfRegion(inputView(state), name) !== null);
-}
-
-/**
- * The selected curves of sketches, which a new feature that builds sheets takes as its profile.
- *
- * # Preconditions
- * None.
- */
-export function selectedCurves(state: AppState): readonly NameId[] {
-  const objects = viewObjects(inputView(state));
-  return state.selection.filter((name) => objects.get(name)?.kind === 'sketchCurve');
+export function selectedProfile(state: AppState, kind: ResultKind, taken: readonly NameId[] = []): readonly NameId[] {
+  const view = inputView(state);
+  const objects = viewObjects(view);
+  return state.selection.filter(
+    (name) =>
+      sketchOfRegion(view, name) !== null ||
+      (kind === 'surface' && objects.get(name)?.kind === 'sketchCurve' && !taken.includes(name)),
+  );
 }
 
 /** Whether the scope of the operation is set where it needs one. */
@@ -250,7 +279,8 @@ interface ProfileSectionProps<S extends ProfileSpec> extends ToolSectionProps<S>
 
 /**
  * The section of the profile, or of what the feature makes of it (`title`): whether the feature builds solids or
- * sheets, chosen by icon, and the regions, or for sheets the regions and curves, that form the profile.
+ * sheets, chosen in a list with an icon and a name per kind, and the regions, or for sheets the regions and curves,
+ * that form the profile.
  */
 export function ProfileSection<S extends ProfileSpec>({
   spec,
@@ -261,7 +291,7 @@ export function ProfileSection<S extends ProfileSpec>({
 }: ProfileSectionProps<S>) {
   return (
     <Section title={title} icon="sketch">
-      <IconChoiceField label="toolBody.result" value={spec.result.type} options={RESULT_OPTIONS} change={changeKind} />
+      <IconSelectField label="toolBody.result" value={spec.result.type} options={RESULT_OPTIONS} change={changeKind} />
       <SelectionBox field={fields[spec.result.type]} spec={spec} change={change} />
     </Section>
   );

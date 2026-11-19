@@ -8,12 +8,14 @@ import { CheckField, Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
+  ghostPreview,
   nameListField,
   openPage,
   pickedBody,
   type SpecOf,
 } from './feature-module';
 import { planeChoiceField, startingChoice } from './plane-choice';
+import { type ResultKind, tabResultKind } from './tool-body';
 
 type MirrorSpec = SpecOf<'mirror'>;
 
@@ -39,21 +41,22 @@ export function complete(spec: MirrorSpec): boolean {
 
 /**
  * The parameters of a new mirror: in the one selected face or construction plane, else in the default plane; of the
- * bodies of the selected faces, or of the one body of the part if nothing of a body is selected; united with their
- * images, as a body mirrored in one of its own faces is meant in most cases. So a selected planar face mirrors its body
- * in that face.
+ * bodies of the selected faces, or of the one body of the part if nothing of a body is selected. So a selected planar
+ * face mirrors its body in that face. Where new features build solids (`kind`), the bodies are united with their
+ * images, as a body mirrored in one of its own faces is meant in most cases; where they build sheets, the images stay
+ * bodies of their own: the kernel unites no sheet with its image.
  *
  * # Preconditions
  * None.
  */
-export function newMirror(state: AppState): MirrorSpec {
+export function newMirror(state: AppState, kind: ResultKind): MirrorSpec {
   const view = inputView(state);
   const selected = state.selection
     .map((name) => bodyOfFace(view, name))
     .filter((body): body is NameId => body !== null);
   const [only] = view.bodies;
   const bodies = selected.length === 0 && view.bodies.length === 1 && only !== undefined ? [only.name] : selected;
-  return { type: 'mirror', plane: startingChoice(state, null), bodies: [...new Set(bodies)], merge: true };
+  return { type: 'mirror', plane: startingChoice(state, null), bodies: [...new Set(bodies)], merge: kind === 'solid' };
 }
 
 function MirrorPage({ spec, change }: FeaturePageProps<'mirror'>) {
@@ -84,10 +87,13 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
       label: 'token.Mirror',
       tip: 'tip.mirror',
       enabled: (context) => inModel(context) && hasBody(context.state),
-      run: ({ app, ui, state }) => openPage(app, ui, MIRROR_FEATURE, newMirror(state), null),
+      run: ({ app, ui, state, uiState }) =>
+        openPage(app, ui, MIRROR_FEATURE, newMirror(state, tabResultKind(uiState)), null),
     }),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['mirror'],
+  surfaces: true,
   treeMenu: [],
   placement: null,
   open: null,

@@ -1,7 +1,8 @@
 // Surfaces as a user meets them, against the real kernel: the loft and the extrusion of a part switched on their pages
-// between a solid and a surface, which keeps the side faces and loses or gains the caps; and a loft through open
-// chains of curves picked in the 3D view, whose preview shows the side edges at the ends of the chains as fixed
-// connectors. Every step is checked against what the kernel reported.
+// between a solid and a surface, which keeps the side faces and loses or gains the caps; and a loft started on the
+// Surfaces tab, where it builds sheets from the start, through open chains of curves picked in the 3D view, whose
+// preview shows the side edges at the ends of the chains as fixed connectors. Every step is checked against what the
+// kernel reported.
 import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
@@ -65,6 +66,20 @@ async function previewShown(page: Page): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
 }
 
+/** Chooses on the open page what its feature builds, in the list with an icon and a name per kind. */
+async function build(page: Page, kind: 'Solid' | 'Surface'): Promise<void> {
+  await page.getByRole('combobox', { name: 'Builds', exact: true }).click();
+  await page.getByRole('option', { name: kind, exact: true }).click();
+}
+
+/** The display mode of the draft of the open page. */
+async function previewMode(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    const { mode } = window.purrametric?.store.getState() ?? {};
+    return mode?.kind === 'editFeature' ? mode.draft.previewMode : null;
+  });
+}
+
 /** Accepts the open page and waits for the model. */
 async function accept(page: Page): Promise<void> {
   await page.locator('.pm-ok').click();
@@ -85,9 +100,12 @@ test('a loft is switched to a surface and back, and lofted through open chains o
   const loft = page.getByRole('treeitem', { name: 'Loft 1', exact: true });
   await loft.dblclick();
   await expect(page.getByRole('radiogroup', { name: 'Operation', exact: true })).toBeVisible();
-  await page.getByRole('radio', { name: 'Surface', exact: true }).click();
+  expect(await previewMode(page)).toBe('ghost');
+  await build(page, 'Surface');
   await expect(page.getByRole('radiogroup', { name: 'Operation', exact: true })).toHaveCount(0);
   expect((await draftLoft(page)).result).toBe('surface');
+  // Sheets change no body of the input: their preview shows them in full.
+  expect(await previewMode(page)).toBe('full');
   await previewShown(page);
   await accept(page);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(FRUSTUM_SIDES);
@@ -96,7 +114,7 @@ test('a loft is switched to a surface and back, and lofted through open chains o
 
   // And back to a solid.
   await loft.dblclick();
-  await page.getByRole('radio', { name: 'Solid', exact: true }).click();
+  await build(page, 'Solid');
   await previewShown(page);
   await accept(page);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(FRUSTUM_FACES);
@@ -106,8 +124,11 @@ test('a loft is switched to a surface and back, and lofted through open chains o
   await loft.click({ button: 'right' });
   await page.getByRole('menuitem', { name: 'Delete feature', exact: true }).click();
   await expect.poll(async () => (await snapshot(page)).faces).toBe(0);
+  // On the Surfaces tab a new loft builds sheets from the start, shown in full.
+  await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
   await page.getByRole('button', { name: 'Loft', exact: true }).click();
-  await page.getByRole('radio', { name: 'Surface', exact: true }).click();
+  expect((await draftLoft(page)).result).toBe('surface');
+  expect(await previewMode(page)).toBe('full');
   const chains = await inputCurves(page, CHAIN_LINES);
   expect(chains.map((chain) => chain.length)).toEqual([CHAIN_LINES, CHAIN_LINES]);
   for (const line of chains.flat()) {
@@ -146,7 +167,7 @@ test('an extrusion is switched between a surface and a solid, which offers the e
   expect(await ends.allTextContents()).not.toContain('Up to next');
 
   // Switched to a solid: the caps close the box, and the cutting ends are offered.
-  await page.getByRole('radio', { name: 'Solid', exact: true }).click();
+  await build(page, 'Solid');
   expect(await ends.allTextContents()).toContain('Up to next');
   await previewShown(page);
   await accept(page);
@@ -155,7 +176,7 @@ test('an extrusion is switched between a surface and a solid, which offers the e
 
   // And back to a surface.
   await extrusion.dblclick();
-  await page.getByRole('radio', { name: 'Surface', exact: true }).click();
+  await build(page, 'Surface');
   await previewShown(page);
   await accept(page);
   await expect.poll(async () => (await snapshot(page)).faces).toBe(BOX_SIDES);

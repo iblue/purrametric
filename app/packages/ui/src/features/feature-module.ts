@@ -3,7 +3,15 @@
 // marks to drag, when it can be previewed, its commands, how it is placed on an object of the model and how an existing
 // one opens. The frame knows no single feature, only the registry.
 import type { BasePlane, FeatureParameter, NameId, Revived } from '@purrametric/protocol';
-import { inputView, type App, type AppState, bodyOfFace, type Spec, toggled } from '@purrametric/store';
+import {
+  inputView,
+  type App,
+  type AppState,
+  bodyOfFace,
+  type PreviewMode,
+  type Spec,
+  toggled,
+} from '@purrametric/store';
 import type { ModelPickKind, PickKind } from '@purrametric/viewer/api';
 import type { ComponentType } from 'react';
 import type { StoreApi } from 'zustand/vanilla';
@@ -128,8 +136,19 @@ export interface FeatureModule<K extends FeatureKind> {
   readonly measures: FeatureMeasures<SpecOf<K>> | null;
   /** Its commands: those that create a feature of the kind, and those that act on one (e.g. hide a sketch). */
   readonly commands: readonly Command[];
-  /** The ids of its commands on the Features tab of the command toolbar, in order. */
+  /**
+   * The display mode a page of the feature opens in for the parameters, and takes again when a change of the
+   * parameters changes it: the proposal as a ghost over the input for most (see `ghostPreview`), in full for
+   * parameters that build sheets, which change no body of the input.
+   */
+  defaultPreview(spec: SpecOf<K>): PreviewMode;
+  /** The ids of its commands on the tabs of features of the command toolbar, in order. */
   readonly toolbar: readonly string[];
+  /**
+   * Whether the Surfaces tab lists its commands as well: the feature builds sheets, acts on them, or is what they
+   * are built on (a sketch, a plane).
+   */
+  readonly surfaces: boolean;
   /** The ids of its commands in the context menu of a feature in the tree; the menu shows the enabled ones. */
   readonly treeMenu: readonly string[];
   /** How a feature of the kind is placed on an object of the model, or none if it is not placed on one. */
@@ -151,7 +170,8 @@ export interface FeaturePlacement<K extends FeatureKind> {
 
 /**
  * Opens the page of a feature of `module`'s kind: a new one (`target` none) or an existing one, with the first
- * selection field active, and previews the draft if the module can.
+ * selection field active and in the display mode of the module for the parameters, and previews the draft if the
+ * module can.
  *
  * # Preconditions
  * No page or sketch is open.
@@ -164,7 +184,18 @@ export function openPage<K extends FeatureKind>(
   target: NameId | null,
 ): void {
   ui.setState({ activeField: module.fields(spec)[0]?.id ?? null });
-  app.actions.beginFeature(spec, target, module.previewable(spec));
+  app.actions.beginFeature(spec, target, module.previewable(spec), [], module.defaultPreview(spec));
+}
+
+/**
+ * The display mode of a feature whose proposal always shows as a ghost over the input (see
+ * `FeatureModule.defaultPreview`).
+ *
+ * # Preconditions
+ * None.
+ */
+export function ghostPreview(): PreviewMode {
+  return 'ghost';
 }
 
 /** The items for a list of names. */

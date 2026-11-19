@@ -21,6 +21,7 @@ import {
   type FeatureMeasures,
   type FeatureModule,
   type FeaturePageProps,
+  ghostPreview,
   openPage,
   type PickedItem,
   type PickedObject,
@@ -694,7 +695,9 @@ export const PLANE_FEATURE: FeatureModule<'plane'> = {
       { id: 'showPlane', label: 'command.showPlane', tip: 'tip.showPlane' },
     ),
   ],
+  defaultPreview: ghostPreview,
   toolbar: ['plane'],
+  surfaces: true,
   treeMenu: ['hidePlane', 'showPlane'],
   placement: {
     command: 'plane',
