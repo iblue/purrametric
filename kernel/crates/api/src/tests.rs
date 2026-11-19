@@ -3011,6 +3011,66 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
 }
 
 #[test]
+fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
+    // The block 20 × 10 × 10 without one of its faces is a sheet of five; deleted as a body, nothing remains.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
+    assert!(views[0].bodies[0].solid);
+    let delete_face = FeatureSpec::DeleteFace { faces: vec![face] };
+    let (opened, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: delete_face.clone(),
+        },
+        quality: None,
+    }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert_eq!(opened.features[2].spec, delete_face);
+    assert_eq!(ui.text(opened.features[2].name), "DeleteFace 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].name, body, "the body stays the body it was");
+    assert!(!views[0].bodies[0].solid, "a sheet");
+    assert_eq!(views[0].bodies[0].faces.len(), 5);
+
+    let delete_body = FeatureSpec::DeleteBody { bodies: vec![body] };
+    let (deleted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: delete_body.clone(),
+        },
+        quality: None,
+    }));
+    assert_eq!(deleted.features[3].status, FeatureStatus::Ok);
+    assert_eq!(deleted.features[3].spec, delete_body);
+    assert_eq!(ui.text(deleted.features[3].name), "DeleteBody 1");
+    assert!(views[0].bodies.is_empty());
+
+    // Neither is a feature without what it deletes.
+    for spec in [
+        FeatureSpec::DeleteFace { faces: vec![] },
+        FeatureSpec::DeleteBody { bodies: vec![] },
+    ] {
+        let refused = ui.refused(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        });
+        assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+    }
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 4);
+    assert_eq!(
+        reopened.features[2].spec, delete_face,
+        "the same names in the same session"
+    );
+    assert_eq!(reopened.features[3].spec, delete_body);
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(views[0].bodies.is_empty());
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

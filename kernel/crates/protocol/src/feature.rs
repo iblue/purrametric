@@ -134,6 +134,17 @@ pub enum FeatureSpec {
         /// solids that touch or overlap their images.
         merge: bool,
     },
+    /// Faces removed from their bodies: a body that loses a face is a sheet of its other faces from then on, one
+    /// sheet per piece where they share no edge any more.
+    DeleteFace {
+        /// The faces to remove, of solids or sheets; at least one.
+        faces: Vec<NameId>,
+    },
+    /// Bodies removed from the part.
+    DeleteBody {
+        /// The bodies to remove, solids or sheets; at least one.
+        bodies: Vec<NameId>,
+    },
 }
 
 /// The plane something stands on: the plane a sketch lies on, or the plane a construction plane is offset from.

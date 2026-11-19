@@ -1,0 +1,114 @@
+//! Tests of deleting faces: the body that remains is a sheet of its other faces, the pieces that share no edge are
+//! sheets of their own, a body without faces is gone, and what the removed faces alone used goes with them.
+
+use pm_naming::{Name, Token};
+use pm_numerics::Vec3;
+use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, FaceId, World};
+
+use crate::prelude::*;
+use crate::tests::{faces_only, name, rectangle, sheet};
+
+/// A box of 4 by 2 by 3 from the origin; its faces named `Start`, `End` and `Side(line)` after the four lines of its
+/// rectangle.
+fn block(world: &mut World) -> BodyId {
+    let profile = sheet(world, &[rectangle(4.0, 2.0)]);
+    let solid = world
+        .extrude(profile, Vec3::new(0.0, 0.0, 3.0), name(Token::Body, 2), faces_only)
+        .expect("a box");
+    world.remove_body(profile);
+    solid
+}
+
+/// The faces of `body` whose name has the role `role`.
+fn faces_with_role(world: &World, body: BodyId, role: Token) -> Vec<FaceId> {
+    let faces = world.body(body).faces();
+    faces
+        .filter(|f| matches!(f.name().body(), pm_naming::NameBody::Created { role: r, .. } if *r == role))
+        .map(|f| f.id())
+        .collect()
+}
+
+/// The faces, edges, vertices and boundary edges (those with one lane) of `body`.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize, usize) {
+    let b = world.body(body);
+    let boundary = b.edges().filter(|e| e.data().lane_count() == 1).count();
+    (b.faces().count(), b.edges().count(), b.vertices().count(), boundary)
+}
+
+/// Asserts that the world is valid and `body` an open sheet of one shell.
+fn assert_open_sheet(world: &World, body: BodyId) {
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let b = world.body(body);
+    assert_eq!((b.kind(), b.data().shells().len()), (BodyKind::Sheet, 1));
+    assert_eq!(b.outer_shell().expect("a shell").closedness(), Closedness::Open);
+}
+
+#[test]
+fn a_solid_without_a_face_is_the_sheet_of_its_other_faces() {
+    let mut world = World::new();
+    let solid = block(&mut world);
+    let edges: Vec<Option<Name>> = world.body(solid).edges().map(|e| e.name().cloned()).collect();
+    let top = faces_with_role(&world, solid, Token::End);
+    assert_eq!(world.delete_faces(&top), vec![solid]);
+    assert_open_sheet(&world, solid);
+    // The five other faces on all twelve edges: the four of the top are the boundary now, with the names they had.
+    assert_eq!(counts(&world, solid), (5, 12, 8, 4));
+    let kept: Vec<Option<Name>> = world.body(solid).edges().map(|e| e.name().cloned()).collect();
+    assert_eq!(kept, edges);
+}
+
+#[test]
+fn faces_that_share_no_edge_any_more_are_sheets_of_their_own() {
+    // Without its four sides the box is its floor and its top, two sheets of one face each.
+    let mut world = World::new();
+    let solid = block(&mut world);
+    let sides = faces_with_role(&world, solid, Token::Side);
+    assert_eq!(sides.len(), 4);
+    let remaining = world.delete_faces(&sides);
+    assert_eq!(remaining.len(), 2);
+    assert_eq!(remaining[0], solid, "the first piece stays the body");
+    for &piece in &remaining {
+        assert_open_sheet(&world, piece);
+        // The side edges went with the sides: a face on its four edges alone.
+        assert_eq!(counts(&world, piece), (1, 4, 4, 4));
+        assert_eq!(world.body(piece).name(), world.body(solid).name());
+    }
+    assert_eq!((world.edges().live(), world.vertices().live()), (8, 8));
+
+    // Without floor and top the four sides stay one sheet, around.
+    let mut world = World::new();
+    let solid = block(&mut world);
+    let caps: Vec<FaceId> = [Token::Start, Token::End]
+        .into_iter()
+        .flat_map(|role| faces_with_role(&world, solid, role))
+        .collect();
+    assert_eq!(world.delete_faces(&caps), vec![solid]);
+    assert_open_sheet(&world, solid);
+    assert_eq!(counts(&world, solid), (4, 12, 8, 8));
+}
+
+#[test]
+fn a_body_without_faces_is_removed_and_faces_of_several_bodies_go_at_once() {
+    let mut world = World::new();
+    let (first, second) = (block(&mut world), block(&mut world));
+    let all: Vec<FaceId> = world.body(first).faces().map(|f| f.id()).collect();
+    let top = faces_with_role(&world, second, Token::End);
+    let faces: Vec<FaceId> = all.into_iter().chain(top).collect();
+    assert_eq!(world.delete_faces(&faces), vec![second]);
+    assert_eq!(world.bodies().live(), 1, "the first body is gone with its last face");
+    assert_open_sheet(&world, second);
+    assert_eq!(counts(&world, second), (5, 12, 8, 4));
+    assert_eq!((world.edges().live(), world.vertices().live()), (12, 8));
+}
+
+#[test]
+fn a_face_of_a_sheet_goes_as_one_of_a_solid() {
+    let mut world = World::new();
+    let solid = block(&mut world);
+    let top = faces_with_role(&world, solid, Token::End);
+    world.delete_faces(&top);
+    let floor = faces_with_role(&world, solid, Token::Start);
+    assert_eq!(world.delete_faces(&floor), vec![solid]);
+    assert_open_sheet(&world, solid);
+    assert_eq!(counts(&world, solid), (4, 12, 8, 8));
+}

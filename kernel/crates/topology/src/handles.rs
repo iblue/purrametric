@@ -1182,6 +1182,25 @@ impl<'w> BodyMut<'w> {
     pub fn set_name(&mut self, name: Name) {
         self.world.bodies.get_mut(self.id).name = name;
     }
+
+    /// Replaces the kind: a solid that lost a face bounds no material and is a sheet from then on, a closed sheet that
+    /// is to bound material a solid. What the kind asks of the shells (one shell for a sheet, closed shells for a
+    /// solid, see [`BodyKind`]) is the caller's to establish before the world is checked, e.g. by regrouping the
+    /// shells and moving every further one into a body of its own.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    /// use pm_topology::{BodyKind, World};
+    ///
+    /// let mut world = World::new();
+    /// let body = world.add_body(BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    /// world.body_mut(body).set_kind(BodyKind::Sheet);
+    /// assert_eq!(world.body(body).kind(), BodyKind::Sheet);
+    /// ```
+    pub fn set_kind(&mut self, kind: BodyKind) {
+        self.world.bodies.get_mut(self.id).kind = kind;
+    }
 }
 
 /// Writing handle of a face.

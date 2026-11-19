@@ -27,6 +27,7 @@ mod align;
 mod arrangement;
 mod blend;
 mod boolean;
+mod delete;
 mod import;
 mod imprint;
 mod loft;
@@ -1106,6 +1107,81 @@ pub trait OperationsWorld {
     /// plus O(faces of the world) for regrouping the shells.
     fn boolean(&mut self, target: BodyId, tools: &[BodyId], op: BoolOp) -> Result<BooleanResult, BooleanError>;
 
+    /// Removes the faces `faces` from their bodies, with the edges and vertices no other face uses. A body without one
+    /// of its faces bounds no material: what remains of it is a sheet, and where its remaining faces fall into pieces
+    /// that share no edge, a sheet per piece. The first piece stays the body, every further one is a new sheet of the
+    /// same name. A body that loses all its faces is removed. The edges the removed faces shared with remaining ones
+    /// stay, as boundary edges of the sheets, with their names.
+    ///
+    /// | Body | Faces removed | What remains |
+    /// |---|---|---|
+    /// | solid or sheet | some, the rest in one piece | the body, a sheet |
+    /// | solid or sheet | some, the rest in several pieces | the body and a new sheet per further piece |
+    /// | solid or sheet | all | nothing: the body is removed |
+    ///
+    /// # Parameters
+    /// - `faces`: the faces to remove, of any bodies.
+    ///
+    /// # Returns
+    /// The sheets that remain of the bodies of `faces`, body by body in the order of their IDs, the pieces of one in
+    /// the order of their smallest face.
+    ///
+    /// # Preconditions
+    /// The faces live in this world, each named once.
+    ///
+    /// # Cost
+    /// Per removed face O(its lanes); per body of them O(faces of the world + lanes of the body) to find its pieces.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
+    /// use pm_topology::{BodyKind, Closedness, Direction, FaceId, World};
+    ///
+    /// # let named = |token, n| Name::numbered(None, token, n);
+    /// # let corners = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
+    /// # let segments = (0..4)
+    /// #     .map(|i| {
+    /// #         let (a, b) = (corners[i], corners[(i + 1) % 4]);
+    /// #         ProfileSegment {
+    /// #             curve: Curve::Line(Line::new(a, (b - a) * 0.5)),
+    /// #             t0: 0.0,
+    /// #             t1: 2.0,
+    /// #             direction: Direction::Along,
+    /// #             name: named(Token::Line, i as u32 + 1),
+    /// #         }
+    /// #     })
+    /// #     .collect();
+    /// # let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// # let square = [ProfileLoop { segments, corners: corners.to_vec() }];
+    /// let mut world = World::new();
+    /// // A cube of edge 2 from a square and an extrusion, its setup hidden here.
+    /// # let sheet = world
+    /// #     .planar_sheet(plane, &square, named(Token::Region, 1), named(Token::Body, 1))
+    /// #     .expect("a valid profile");
+    /// # let cube = world
+    /// #     .extrude(sheet, Vec3::new(0.0, 0.0, 2.0), named(Token::Body, 2), |_, cell| match cell {
+    /// #         SweepCell::Side(..) => Some(named(Token::Side, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::Start) => Some(named(Token::Start, 1)),
+    /// #         SweepCell::Cap(_, SweepEnd::End) => Some(named(Token::End, 1)),
+    /// #         _ => None,
+    /// #     })
+    /// #     .expect("a height of 2");
+    /// # world.remove_body(sheet);
+    /// let top = named(Token::End, 1);
+    /// let lid: Vec<FaceId> = world.body(cube).faces().filter(|f| *f.name() == top).map(|f| f.id()).collect();
+    ///
+    /// // Without its top the cube is an open box: one sheet of five faces, the same body.
+    /// assert_eq!(world.delete_faces(&lid), vec![cube]);
+    /// let open = world.body(cube);
+    /// assert_eq!((open.kind(), open.faces().count()), (BodyKind::Sheet, 5));
+    /// assert_eq!(open.outer_shell().expect("a shell").closedness(), Closedness::Open);
+    /// ```
+    fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId>;
+
     /// Merges faces side by side on one surface across `edges` into one face each, and then edges that continue each
     /// other on one curve at a vertex between them alone into one edge each: the cleanup a feature calls after its
     /// booleans with [`BooleanResult::edges`], because merging joins the names of the faces. Faces are merged where
@@ -1448,6 +1524,10 @@ impl OperationsWorld for World {
         loft::loft_sheets(self, sections, start, connections, guides, body, name)
     }
 
+    fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId> {
+        delete::delete_faces(self, faces)
+    }
+
     fn loft_rails(
         &self,
         sections: &[BodyId],
@@ -1545,6 +1625,8 @@ mod blend_tests;
 mod boolean_tests;
 #[cfg(test)]
 mod curve_sweep_tests;
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

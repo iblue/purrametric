@@ -9,6 +9,8 @@ import { type Command, SEPARATOR } from '../commands/command';
 import type { UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
+import { DELETE_BODY_FEATURE } from './delete-body-feature';
+import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { EXTRUDE_FEATURE } from './extrude-feature';
 import {
   type FeatureKind,
@@ -40,6 +42,8 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   hole: HOLE_FEATURE,
   plane: PLANE_FEATURE,
   mirror: MIRROR_FEATURE,
+  deleteFace: DELETE_FACE_FEATURE,
+  deleteBody: DELETE_BODY_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -75,6 +79,10 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.plane, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
+    case 'deleteFace':
+      return apply(FEATURES.deleteFace, spec);
+    case 'deleteBody':
+      return apply(FEATURES.deleteBody, spec);
   }
 }
 
@@ -115,6 +123,8 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.chamfer,
   FEATURES.hole,
   FEATURES.mirror,
+  FEATURES.deleteFace,
+  FEATURES.deleteBody,
 ];
 
 /** The commands of every feature. */

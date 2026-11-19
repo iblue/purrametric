@@ -149,10 +149,12 @@ pub enum Token {
     Entry = 67,
     /// Role: the cone of the drill point at the bottom of a blind hole.
     Tip = 68,
+    /// Feature: bodies removed from the part.
+    DeleteBody = 69,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Tip as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::DeleteBody as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -225,6 +227,7 @@ impl Token {
         Token::Countersink,
         Token::Entry,
         Token::Tip,
+        Token::DeleteBody,
     ];
 
     /// The stored value.
@@ -318,6 +321,7 @@ impl Token {
             Token::Countersink => "Countersink",
             Token::Entry => "Entry",
             Token::Tip => "Tip",
+            Token::DeleteBody => "DeleteBody",
         }
     }
 }
@@ -393,7 +397,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 68] = [
+    const STORED: [(Token, u16); 69] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -462,6 +466,7 @@ mod tests {
         (Token::Countersink, 66),
         (Token::Entry, 67),
         (Token::Tip, 68),
+        (Token::DeleteBody, 69),
     ];
 
     #[test]

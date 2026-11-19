@@ -198,6 +198,24 @@ fn a_world_is_the_same_version_as_its_unchanged_clone_only() {
 }
 
 #[test]
+fn a_solid_that_loses_a_face_is_a_valid_sheet_once_its_kind_says_so() {
+    let mut world = World::new();
+    let body = cube(&mut world, 1);
+    let face = world.body(body).faces().next().expect("a cube has faces").id();
+    world.remove_face(face);
+    // An open shell is no solid: the check of the topology says so until the kind is that of a sheet.
+    assert!(!world.check_topology(CheckScope::Operation).is_empty());
+    world.body_mut(body).set_kind(BodyKind::Sheet);
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    let sheet = world.body(body);
+    assert_eq!(
+        (sheet.kind(), sheet.faces().count(), sheet.edges().count()),
+        (BodyKind::Sheet, 5, 12)
+    );
+    assert_eq!(sheet.outer_shell().expect("a shell").closedness(), Closedness::Open);
+}
+
+#[test]
 fn face_changes_include_boundary_changes_and_exclude_other_bodies() {
     let mut world = World::new();
     let first = cube(&mut world, 1);

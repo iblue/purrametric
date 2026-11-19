@@ -595,6 +595,18 @@ const BODIES = {
     `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
+  deleteFace:
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M3.34 7L3.34 17L12 22L20.66 17L20.66 7M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
+    ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  deleteBody:
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6"` +
+    ` stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${A}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.4 1.2"/>`,
   sheetBody:
     `<path d="M10.7 6.25L11.05 5.75L2.39 10.75L2.04 11.25Z" fill="${ACCENT_MID}" stroke="${ACCENT_MID}"` +
     ` stroke-width="0.3"/>` +

@@ -25,10 +25,12 @@ import {
 } from './extrude-feature';
 import { nameListField, optionalNameField, type PickedObject, type SpecOf } from './feature-module';
 import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
+import { newDeleteBody } from './delete-body-feature';
+import { newDeleteFace } from './delete-face-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
-import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES } from './registry';
+import { FEATURE_TOOLBAR, FEATURES, fieldBasePlanes, placementCommands, SPEC_NAMES, SURFACE_TOOLBAR } from './registry';
 import { DEFAULT_REVOLVE_ANGLE, isAxis, newRevolve, withExtentKind as withRevolveExtentKind } from './revolve-feature';
 import { canStandOn, DEFAULT_PLANE_CHOICE, startingChoice } from './plane-choice';
 import { DEFAULT_PLANE_DISTANCE, newPlane, PLANE_MEASURES } from './plane-feature';
@@ -953,6 +955,25 @@ describe('the registry of features', () => {
       'hole',
       SEPARATOR,
       'mirror',
+      SEPARATOR,
+      'deleteFace',
+      SEPARATOR,
+      'deleteBody',
+    ]);
+  });
+
+  it('lists on the Surfaces tab the commands of the features that work with sheets', () => {
+    expect(SURFACE_TOOLBAR.filter((id) => id !== SEPARATOR)).toEqual([
+      'sketch',
+      'plane',
+      'extrude',
+      'revolve',
+      'sweep',
+      'loft',
+      'boolean',
+      'mirror',
+      'deleteFace',
+      'deleteBody',
     ]);
   });
 
@@ -1321,6 +1342,46 @@ describe('startingChoice', () => {
     expect(startingChoice(stateWithFaces([1]), null)).toEqual({ type: 'on', reference: 1 });
     expect(startingChoice(stateWithFaces([1]), { kind: 'edge', name: 7 })).toEqual({ type: 'on', reference: 1 });
     expect(startingChoice(stateWithFaces([]), null)).toEqual(DEFAULT_PLANE_CHOICE);
+  });
+});
+
+describe('the delete features', () => {
+  it('start from the selected faces, and from the bodies of the selected faces, each once', () => {
+    // 1 and 2 are faces of the body 9, 6 is a region of a sketch.
+    const state = stateWithFaces([1, 6, 2]);
+    expect(newDeleteFace(state)).toEqual({ type: 'deleteFace', faces: [1, 2] });
+    expect(newDeleteBody(state)).toEqual({ type: 'deleteBody', bodies: [9] });
+    expect(newDeleteFace(stateWithFaces([]))).toEqual({ type: 'deleteFace', faces: [] });
+  });
+
+  it('are complete with something to delete, and show what remains in full', () => {
+    const faces = { type: 'deleteFace' as const, faces: [1] };
+    const bodies = { type: 'deleteBody' as const, bodies: [9] };
+    expect(FEATURES.deleteFace.complete(faces)).toBe(true);
+    expect(FEATURES.deleteFace.complete({ ...faces, faces: [] })).toBe(false);
+    expect(FEATURES.deleteBody.complete(bodies)).toBe(true);
+    expect(FEATURES.deleteBody.previewable({ ...bodies, bodies: [] })).toBe(false);
+    expect(FEATURES.deleteFace.defaultPreview(faces)).toBe('full');
+    expect(FEATURES.deleteBody.defaultPreview(bodies)).toBe('full');
+  });
+
+  it('pick faces, and bodies by a face, a pick toggling one', () => {
+    const state = stateWithFaces([]);
+    const faces = FEATURES.deleteFace.fields({ type: 'deleteFace', faces: [] })[0];
+    const picked = faces?.pick({ type: 'deleteFace', faces: [] }, { kind: 'face', name: 1 }, state);
+    expect(picked).toEqual({ type: 'deleteFace', faces: [1] });
+    expect(picked && faces?.pick(picked, { kind: 'face', name: 1 }, state)).toEqual({ type: 'deleteFace', faces: [] });
+    expect(faces?.pick({ type: 'deleteFace', faces: [] }, { kind: 'edge', name: 3 }, state)).toBeNull();
+    const bodies = FEATURES.deleteBody.fields({ type: 'deleteBody', bodies: [] })[0];
+    expect(bodies?.pick({ type: 'deleteBody', bodies: [] }, { kind: 'face', name: 1 }, state)).toEqual({
+      type: 'deleteBody',
+      bodies: [9],
+    });
+    expect(SPEC_NAMES.names({ type: 'deleteFace', faces: [1, 2] })).toEqual([1, 2]);
+    expect(SPEC_NAMES.renamed({ type: 'deleteBody', bodies: [9] }, (name) => name + 100)).toEqual({
+      type: 'deleteBody',
+      bodies: [109],
+    });
   });
 });
 

@@ -438,9 +438,20 @@ describe('Shell', () => {
     fireEvent.click(screen.getByRole('tab', { name: t('tab.surfaces') }));
     const tools = within(screen.getByRole('toolbar', { name: t('tab.surfaces') }));
     expect(tools.getAllByRole('button').map((button) => button.textContent)).toEqual(
-      (['Sketch', 'Plane', 'Extrude', 'Revolve', 'Sweep', 'Loft', 'Boolean', 'Mirror'] as const).map((token) =>
-        t(`token.${token}`),
-      ),
+      (
+        [
+          'Sketch',
+          'Plane',
+          'Extrude',
+          'Revolve',
+          'Sweep',
+          'Loft',
+          'Boolean',
+          'Mirror',
+          'DeleteFace',
+          'DeleteBody',
+        ] as const
+      ).map((token) => t(`token.${token}`)),
     );
     fireEvent.click(tools.getByRole('button', { name: t('token.Extrude') }));
     expect(draft()).toMatchObject({ spec: { type: 'extrude', result: { type: 'surface' } }, previewMode: 'full' });

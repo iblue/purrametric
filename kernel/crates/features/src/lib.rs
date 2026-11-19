@@ -30,6 +30,8 @@ mod appearance;
 mod blend_targets;
 mod boolean_feature;
 mod chamfer;
+mod delete_body;
+mod delete_face;
 mod derive;
 mod error;
 mod extrude;
@@ -56,6 +58,8 @@ mod tool;
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
+pub use delete_body::DeleteBodyFeature;
+pub use delete_face::DeleteFaceFeature;
 pub use error::{
     BugFile, BugReport, BugSink, CheckError, CheckFailure, FeatureError, FeatureFailure, FeatureWarning, HoleMeasure,
     OperationError, OperationFailure, OperationKind, ParameterError,
@@ -96,6 +100,8 @@ mod appearance_tests;
 mod chamfer_tests;
 #[cfg(test)]
 mod consumption_tests;
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod extrude_tests;
 #[cfg(test)]

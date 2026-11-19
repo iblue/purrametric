@@ -1,0 +1,13 @@
+description = "The 20 × 10 rectangle on Top extruded blind by 10 and its top face deleted: an open box, one sheet of the floor and the four sides."
+
+# Checked by hand: the floor 20 · 10 and the four sides 2 · (20 + 10) · 10, together 800; all twelve edges and eight
+# vertices of the box remain, the four edges of the top as the boundary of the sheet. The body keeps its name.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 12
+vertices = 8
+genus = 0
+area = 800.0000000000008

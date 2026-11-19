@@ -139,7 +139,8 @@ export interface FeatureModule<K extends FeatureKind> {
   /**
    * The display mode a page of the feature opens in for the parameters, and takes again when a change of the
    * parameters changes it: the proposal as a ghost over the input for most (see `ghostPreview`), in full for
-   * parameters that build sheets, which change no body of the input.
+   * parameters that build sheets, which change no body of the input, and for a feature that only takes away (see
+   * `fullPreview`).
    */
   defaultPreview(spec: SpecOf<K>): PreviewMode;
   /** The ids of its commands on the tabs of features of the command toolbar, in order. */
@@ -196,6 +197,17 @@ export function openPage<K extends FeatureKind>(
  */
 export function ghostPreview(): PreviewMode {
   return 'ghost';
+}
+
+/**
+ * The display mode of a feature whose proposal always shows in full (see `FeatureModule.defaultPreview`): one that
+ * only takes away, and so has no new faces a ghost could show over the input.
+ *
+ * # Preconditions
+ * None.
+ */
+export function fullPreview(): PreviewMode {
+  return 'full';
 }
 
 /** The items for a list of names. */

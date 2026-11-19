@@ -6,6 +6,8 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 
 use crate::boolean_feature::BooleanFeature;
 use crate::chamfer::ChamferFeature;
+use crate::delete_body::DeleteBodyFeature;
+use crate::delete_face::DeleteFaceFeature;
 use crate::error::FeatureError;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
@@ -86,6 +88,10 @@ pub enum Feature {
     Plane(PlaneFeature),
     /// Bodies mirrored in a plane.
     Mirror(MirrorFeature),
+    /// Faces removed from their bodies, which leaves sheets.
+    DeleteFace(DeleteFaceFeature),
+    /// Bodies removed from the part.
+    DeleteBody(DeleteBodyFeature),
 }
 
 impl Feature {
@@ -103,6 +109,8 @@ impl Feature {
             Feature::Hole(f) => f.header(),
             Feature::Plane(f) => f.header(),
             Feature::Mirror(f) => f.header(),
+            Feature::DeleteFace(f) => f.header(),
+            Feature::DeleteBody(f) => f.header(),
         }
     }
 
@@ -125,6 +133,8 @@ impl Feature {
             Feature::Hole(_) => Token::Hole,
             Feature::Plane(_) => Token::Plane,
             Feature::Mirror(_) => Token::Mirror,
+            Feature::DeleteFace(_) => Token::DeleteFace,
+            Feature::DeleteBody(_) => Token::DeleteBody,
         }
     }
 
@@ -147,6 +157,8 @@ impl Feature {
             Feature::Hole(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
             Feature::Mirror(f) => f.header_mut(),
+            Feature::DeleteFace(f) => f.header_mut(),
+            Feature::DeleteBody(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -171,7 +183,9 @@ impl Feature {
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
             | Feature::Hole(_)
-            | Feature::Mirror(_) => false,
+            | Feature::Mirror(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_) => false,
         }
     }
 
@@ -217,6 +231,8 @@ impl Feature {
             Feature::Hole(f) => f.references(),
             Feature::Plane(f) => f.references(),
             Feature::Mirror(f) => f.references(),
+            Feature::DeleteFace(f) => f.references(),
+            Feature::DeleteBody(f) => f.references(),
         }
     }
 
@@ -238,6 +254,8 @@ impl Feature {
             Feature::Hole(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
             Feature::Mirror(f) => f.set_reference(index, reference),
+            Feature::DeleteFace(f) => f.set_reference(index, reference),
+            Feature::DeleteBody(f) => f.set_reference(index, reference),
         }
     }
 
@@ -310,9 +328,13 @@ impl Feature {
             Feature::Sweep(f) => f.profile().iter().chain(f.path()).collect(),
             Feature::Loft(f) => f.profile().iter().chain(f.guides()).collect(),
             Feature::Hole(f) => f.locations().iter().collect(),
-            Feature::Boolean(_) | Feature::Fillet(_) | Feature::Chamfer(_) | Feature::Plane(_) | Feature::Mirror(_) => {
-                Vec::new()
-            }
+            Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Plane(_)
+            | Feature::Mirror(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
             .into_iter()
@@ -347,6 +369,8 @@ impl Feature {
             Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
             Feature::Mirror(f) => f.regenerate(ctx),
+            Feature::DeleteFace(f) => f.regenerate(ctx),
+            Feature::DeleteBody(f) => f.regenerate(ctx),
         }
     }
 
@@ -376,7 +400,12 @@ impl Feature {
             Feature::Hole(f) => f.parameter_locations(&mut ctx),
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
-            Feature::Sketch(_) | Feature::Loft(_) | Feature::Boolean(_) | Feature::Mirror(_) => Ok(Vec::new()),
+            Feature::Sketch(_)
+            | Feature::Loft(_)
+            | Feature::Boolean(_)
+            | Feature::Mirror(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_) => Ok(Vec::new()),
         }
     }
 

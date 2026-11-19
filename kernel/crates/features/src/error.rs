@@ -389,6 +389,8 @@ pub enum OperationKind {
     Blend,
     /// The crossings of a line with a solid, where a hole starts at the part.
     LineCrossings,
+    /// Removing faces from their bodies.
+    DeleteFaces,
 }
 
 /// The error of an operation, as the operation reports it.

@@ -37,7 +37,7 @@ pub(crate) fn segment(a: Vec3, b: Vec3, n: u32) -> ProfileSegment {
 }
 
 /// A rectangle of `w` by `h` at the origin, counterclockwise seen from +z.
-fn rectangle(w: f64, h: f64) -> ProfileLoop {
+pub(crate) fn rectangle(w: f64, h: f64) -> ProfileLoop {
     let corners = vec![
         Vec3::ZERO,
         Vec3::new(w, 0.0, 0.0),
@@ -100,7 +100,7 @@ pub(crate) fn name(token: Token, n: u32) -> Name {
 
 /// Names the faces after their cell, a side face after the edge of the profile, as the feature does, and leaves edges
 /// and vertices implicit.
-fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
+pub(crate) fn faces_only(world: &World, cell: SweepCell) -> Option<Name> {
     let feature = name(Token::Extrude, 1);
     match cell {
         SweepCell::Side(e, _) => {

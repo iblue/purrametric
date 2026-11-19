@@ -191,10 +191,29 @@ Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch u
 | Extrude, Revolve, Sweep, Loft | ja | bauen Sheets | Ergebnis „Fläche“; das Profil nimmt aus der Auswahl Regionen und Kurven, die kein anderes Feld nimmt (Achse, Pfad) |
 | Mirror | ja | spiegelt Sheets, vereinigt sie aber nicht mit ihrem Bild (`NotSolid`) | ohne Vereinigen |
 | Boolean | ja | schneidet einen Solid mit einem Sheet und ein Sheet mit einem Solid; keine Vereinigung und kein Boolean zweier Sheets (`SheetOperands`) | Subtrahieren |
+| Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
 | Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
 | Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
 
 **Vorschau:** Eine Seite öffnet in dem Anzeigemodus, den ihr Modul für die Parameter nennt (`FeatureModule.defaultPreview`): „Ghost“ für alles, was Bodies der Eingabe ändert, „Full“ für Parameter, die Sheets bauen, denn Sheets sind neue Bodies und ändern keinen der Eingabe. Wechselt eine Änderung der Parameter diesen Modus (Solid ↔ Surface), übernimmt die Seite ihn; ein vom Anwender gewählter Modus bleibt, solange die Änderung den Standard nicht wechselt.
+
+### Delete Face und Delete Body
+
+Zwei eigene Features, beide auf den Tabs „Features“ und „Flächen“. Sie bauen nichts Neues: Jede Face, Edge und jeder Vertex, die bleiben, behalten ihren Namen.
+
+**Regel für Delete Face:** Ein Body ohne eine seiner Faces umschließt kein Material mehr. Was von ihm bleibt, sind Sheets, eines je zusammenhängendem Stück seiner übrigen Faces.
+
+| Body | Gelöschte Faces | Was bleibt |
+|---|---|---|
+| Solid oder Sheet | einige, der Rest hängt zusammen | der Body, als Sheet, unter seinem Namen |
+| Solid oder Sheet | einige, der Rest zerfällt in Stücke ohne gemeinsame Edge | der Body und je weiterem Stück ein neues Sheet desselben Namens; am Ende des Features werden sie unterschieden |
+| Solid oder Sheet | alle | nichts, der Body ist weg |
+
+Edges, die nur die gelöschten Faces benutzt haben, gehen mit; Edges zwischen einer gelöschten und einer bleibenden Face bleiben als Randkanten des Sheets, unter dem Namen, den sie hatten. Die Operation ist `delete_faces` in `pm-operations`; die Topologie setzt dafür die Art eines Bodies um (`BodyMut::set_kind`).
+
+**Delete Body** entfernt die gewählten Bodies, Solids oder Sheets, mit allem, was zu ihnen gehört. Die übrigen Bodies bleiben, wie sie sind; ein Part darf ohne Body zurückbleiben.
+
+Beide Seiten öffnen mit der Vorschau „Full“: Sie nehmen nur weg, ein Ghost über der Eingabe hätte nichts zu zeigen. Nicht gebaut sind die Varianten, die das Loch wieder schließen (Delete and Patch, Delete and Fill).
 
 ## Kosten
 

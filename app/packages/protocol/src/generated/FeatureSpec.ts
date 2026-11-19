@@ -180,4 +180,12 @@ bodies: Array<NameId>,
  * Unite every body with its image instead of leaving the image a body of its own; the bodies then are
  * solids that touch or overlap their images.
  */
-merge: boolean, };
+merge: boolean, } | { "type": "deleteFace", 
+/**
+ * The faces to remove, of solids or sheets; at least one.
+ */
+faces: Array<NameId>, } | { "type": "deleteBody", 
+/**
+ * The bodies to remove, solids or sheets; at least one.
+ */
+bodies: Array<NameId>, };

@@ -28,11 +28,11 @@ use std::sync::Arc;
 use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
-    ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet,
-    HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
-    Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult,
-    RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation,
+    ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtrudeExtent, ExtrudeFeature,
+    Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, LoftConnection,
+    LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -422,6 +422,16 @@ enum FeatureFile {
         plane: PlaneChoiceFile,
         bodies: Vec<ReferenceFile>,
         merge: bool,
+    },
+    DeleteFace {
+        name: NameIndex,
+        suppressed: bool,
+        faces: Vec<ReferenceFile>,
+    },
+    DeleteBody {
+        name: NameIndex,
+        suppressed: bool,
+        bodies: Vec<ReferenceFile>,
     },
     Hole {
         name: NameIndex,
@@ -1465,6 +1475,16 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
             merge: f.merge(),
         },
+        Feature::DeleteFace(f) => FeatureFile::DeleteFace {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+        },
+        Feature::DeleteBody(f) => FeatureFile::DeleteBody {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+        },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2426,6 +2446,23 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, bodies, *merge))
             }
+            FeatureFile::DeleteFace { name, faces, .. } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest("a delete face feature without a face".to_string()));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::DeleteFace(DeleteFaceFeature::new(self.at(*name)?, faces))
+            }
+            FeatureFile::DeleteBody { name, bodies, .. } => {
+                if bodies.is_empty() {
+                    return Err(Refusal::BadRequest("a delete body feature without a body".to_string()));
+                }
+                let bodies = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Feature::DeleteBody(DeleteBodyFeature::new(self.at(*name)?, bodies))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2481,6 +2518,8 @@ impl NameReader<'_> {
         | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }
         | FeatureFile::Mirror { suppressed, .. }
+        | FeatureFile::DeleteFace { suppressed, .. }
+        | FeatureFile::DeleteBody { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)
