@@ -106,13 +106,15 @@ export function sketchHolds(sketch: Revived<SketchView>, name: NameId): boolean 
 }
 
 /**
- * The bodies of the applied part, by name, in the part's order.
+ * The bodies a feature can act on, by name, in the part's order: those of the model the open page of a feature builds
+ * on (see `inputView`), which holds no body the edited feature or a later one creates; without such a page those of
+ * the applied part.
  *
  * # Cost
  * O(bodies).
  */
-export function bodyNames(state: AppState): readonly NameId[] {
-  return state.views.Main.bodies.map((body) => body.name);
+export function bodyNames(state: Pick<AppState, 'mode' | 'views'>): readonly NameId[] {
+  return inputView(state).bodies.map((body) => body.name);
 }
 
 /** A feature of the part with its position in the feature list. */

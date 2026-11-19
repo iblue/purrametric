@@ -255,6 +255,22 @@ function initial(): AppState {
   }).store.getState();
 }
 
+/** The open page of a feature that builds on the view `reference`. */
+function page(reference: 'Base' | 'Main'): Mode {
+  return {
+    kind: 'editFeature',
+    draft: {
+      target: null,
+      spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' },
+      awaiting: [],
+      previewable: true,
+      previewMode: 'ghost',
+      reference,
+      preview: { status: 'none' },
+    },
+  };
+}
+
 describe('bodyNames and isReady', () => {
   it('lists the bodies of the applied part in its order', () => {
     const bodies = [
@@ -264,6 +280,18 @@ describe('bodyNames and isReady', () => {
     const main = composeView(EMPTY_VIEW, change({ bodies, faces: [mesh(1, 9)] }));
     expect(bodyNames({ ...initial(), views: { ...EMPTY_VIEWS, Main: main } })).toEqual([9, 7]);
     expect(bodyNames(initial())).toEqual([]);
+  });
+
+  it('lists the bodies a feature builds on while its page is open, not those it creates itself', () => {
+    // The part after the edited feature holds the body 9 it created beside the body 7 it builds on.
+    const built = { name: 7, solid: true, faces: [] };
+    const created = { name: 9, solid: true, faces: [1] };
+    const after = composeView(EMPTY_VIEW, change({ bodies: [built, created], faces: [mesh(1, 9)] }));
+    const before = composeView(EMPTY_VIEW, change({ bodies: [built] }));
+    const views = { ...EMPTY_VIEWS, Main: after, Base: before };
+    expect(bodyNames({ mode: page('Base'), views })).toEqual([7]);
+    expect(bodyNames({ mode: page('Main'), views })).toEqual([7, 9]);
+    expect(bodyNames({ mode: { kind: 'model' }, views })).toEqual([7, 9]);
   });
 
   it('is ready once the kernel answered and the part is there', () => {

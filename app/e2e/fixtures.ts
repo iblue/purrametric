@@ -50,6 +50,60 @@ export async function downloadPart(page: Page, file: string): Promise<string> {
   return done.suggestedFilename();
 }
 
+/** How far either side of the middle of the view a scan for an object probes, in pixels. */
+const SCAN_REACH = 320;
+
+/** The distance between two probes of a scan for an area, a region or a face, in pixels. */
+export const AREA_SCAN_STEP = 6;
+
+/**
+ * The distance between two probes of a scan for a curve, in pixels: a curve is hovered only within a few pixels of
+ * it, so the probes lie closer than those for an area.
+ */
+export const CURVE_SCAN_STEP = 2;
+
+/**
+ * Moves the pointer over the view, probe by probe every `step` pixels, until it hovers the object named `name`;
+ * resolves with where.
+ *
+ * # Preconditions
+ * The page runs a development build with a live viewport; the object can be hovered now (a page that takes picks
+ * hovers only what its active field takes).
+ */
+export async function pointAtObject(
+  page: Page,
+  name: number,
+  step = AREA_SCAN_STEP,
+): Promise<{ readonly x: number; readonly y: number }> {
+  const found = await page.evaluate(
+    ({ reach, pace, target }) => {
+      const app = window.purrametric;
+      const overlay = document.querySelector('section.viewport canvas.overlay');
+      if (!app || !(overlay instanceof HTMLCanvasElement)) throw new Error('the live viewport');
+      const bounds = overlay.getBoundingClientRect();
+      for (let dy = -reach; dy <= reach; dy += pace) {
+        for (let dx = -reach; dx <= reach; dx += pace) {
+          const at = { x: bounds.x + bounds.width / 2 + dx, y: bounds.y + bounds.height / 2 + dy };
+          overlay.dispatchEvent(
+            new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: at.x, clientY: at.y }),
+          );
+          if (app.store.getState().hover === target) return at;
+        }
+      }
+      return null;
+    },
+    { reach: SCAN_REACH, pace: step, target: name },
+  );
+  if (found === null) throw new Error(`the object ${name} in the view`);
+  return found;
+}
+
+/** Picks the object named `name` in the view by clicking where the pointer hovers it (see `pointAtObject`). */
+export async function clickObject(page: Page, name: number, step = AREA_SCAN_STEP): Promise<void> {
+  const at = await pointAtObject(page, name, step);
+  await page.mouse.click(at.x, at.y);
+}
+
 /** Moves the captured pointer to the upper or lower quarter of a feature row. */
 export async function moveToFeature(page: Page, index: number, after = false): Promise<void> {
   const bounds = await page.locator(`[data-feature-index="${index}"] .tree-row`).boundingBox();

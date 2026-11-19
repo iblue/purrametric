@@ -6,13 +6,10 @@ import { readFile } from 'node:fs/promises';
 
 import type { Page } from '@playwright/test';
 
-import { appUrl, downloadPart, expect, openFile, snapshot, test } from './fixtures';
+import { appUrl, clickObject, downloadPart, expect, openFile, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
-/** The scan for a region of a sketch: pixels either side of the middle of the view, and between two probes. */
-const SCAN_REACH = 320;
-const SCAN_STEP = 6;
 /** The faces of the frustum: two caps and four planar sides. */
 const FRUSTUM_FACES = 6;
 /** The sections of the loft: a rectangle on Top and one on the plane above it. */
@@ -41,37 +38,6 @@ async function previewedConnectors(page: Page): Promise<readonly (number | null)
 /** Waits for the preview of the open page to show what the draft holds now. */
 async function previewShown(page: Page): Promise<void> {
   await expect.poll(async () => (await snapshot(page)).preview).toBe('shown');
-}
-
-/** Moves the pointer over the view until it hovers the region `region`; returns where. */
-async function pointAtRegion(page: Page, region: number): Promise<{ readonly x: number; readonly y: number }> {
-  const found = await page.evaluate(
-    ({ reach, step, target }) => {
-      const app = window.purrametric;
-      const overlay = document.querySelector('section.viewport canvas.overlay');
-      if (!app || !(overlay instanceof HTMLCanvasElement)) throw new Error('the live viewport');
-      const bounds = overlay.getBoundingClientRect();
-      for (let dy = -reach; dy <= reach; dy += step) {
-        for (let dx = -reach; dx <= reach; dx += step) {
-          const at = { x: bounds.x + bounds.width / 2 + dx, y: bounds.y + bounds.height / 2 + dy };
-          overlay.dispatchEvent(
-            new PointerEvent('pointermove', { bubbles: true, pointerId: 1, clientX: at.x, clientY: at.y }),
-          );
-          if (app.store.getState().hover === target) return at;
-        }
-      }
-      return null;
-    },
-    { reach: SCAN_REACH, step: SCAN_STEP, target: region },
-  );
-  if (found === null) throw new Error(`the region ${region} in the view`);
-  return found;
-}
-
-/** Picks the region `region` in the view by clicking where the pointer hovers it. */
-async function clickRegion(page: Page, region: number): Promise<void> {
-  const at = await pointAtRegion(page, region);
-  await page.mouse.click(at.x, at.y);
 }
 
 test('a loft between two sketches is opened, built again from picked regions, undone and saved', async ({
@@ -108,11 +74,11 @@ test('a loft between two sketches is opened, built again from picked regions, un
 
   // Built again: the regions picked in the 3D view in the order of the sections, the bottom one first.
   await page.getByRole('button', { name: 'Loft', exact: true }).click();
-  expect(await draftLoft(page)).toEqual({ regions: [], start: null });
+  expect(await draftLoft(page)).toEqual({ profile: [], start: null });
   const [bottom, top] = regions;
   if (bottom === undefined || top === undefined) throw new Error('two regions');
-  await clickRegion(page, bottom);
-  await clickRegion(page, top);
+  await clickObject(page, bottom);
+  await clickObject(page, top);
   expect(await draftLoft(page)).toEqual({ profile: [bottom, top], start: null });
   await previewShown(page);
   await page.locator('.pm-ok').click();
