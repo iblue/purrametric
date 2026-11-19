@@ -457,6 +457,10 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
     let objects: Vec<Name> = match error {
         SweepError::TooShort(_) | SweepError::CrossesAxis(_) | SweepError::TwistDoesNotClose => Vec::new(),
         SweepError::Unsupported(edge, _) => world.edge(edge).name().cloned().into_iter().collect(),
+        SweepError::TouchesAxis(a, b) => [a, b]
+            .into_iter()
+            .filter_map(|edge| world.edge(edge).name().cloned())
+            .collect(),
         SweepError::AxisNotInPlane(k)
         | SweepError::UnsupportedPath(k)
         | SweepError::Reverses(k)

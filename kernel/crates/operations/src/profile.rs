@@ -1,5 +1,14 @@
-//! The planar sheet of a profile: loops of pieces of curves with their corners, as the boundary of a region of a
-//! sketch delivers them.
+//! The profiles of a sketch as the operations take them: the planar sheet of loops of pieces of curves with their
+//! corners, as the boundary of a region of a sketch delivers them, and the curves of contours, closed or open, as
+//! vertices and edges without a face.
+//!
+//! | Profile | In the world | Swept into |
+//! |---|---|---|
+//! | loops that bound an area | a sheet of one face ([`planar_sheet`]) | a solid |
+//! | contours, closed or open | vertices and edges in no body ([`curve_profile`]) | sheets |
+//!
+//! Both are made of the same chains: a vertex per corner and an edge per segment between the vertices of its corners
+//! ([`chain`]).
 
 use std::cmp::Ordering;
 
@@ -7,8 +16,10 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Plane, Surface};
 use pm_naming::Name;
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, compare_exact, same_parameter};
-use pm_topology::{BodyId, BodyKind, Direction, Facing, LaneSpec, LoopSpec, VertexId, World};
+use pm_topology::{BodyId, BodyKind, Direction, EdgeId, Facing, LaneSpec, LoopSpec, VertexId, World};
 use pm_trace::{Module, Span, Trace};
+
+use crate::product::Step;
 
 /// A piece of the boundary of a profile: a range of a curve in the plane, run in a direction.
 ///
@@ -40,14 +51,103 @@ pub struct ProfileLoop {
     pub corners: Vec<Vec3>,
 }
 
-/// Why a profile cannot become a sheet.
+/// A contour of a profile of curves: a chain of pieces of curves in a plane, closed or open.
+///
+/// Invariant: a closed contour (`ends` empty) has as many corners as segments, or one segment on a closed curve
+/// without corners, as a [`ProfileLoop`]; an open contour (`ends` given) has one corner more than segments, the last
+/// the point at the end of its last segment. Established by the caller.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProfileContour {
+    /// The segments in the direction of travel. The front of what the contour sweeps lies right of it, seen from the
+    /// side of the normal of the plane: where the outside of a region lies whose boundary runs this way.
+    pub segments: Vec<ProfileSegment>,
+    /// `corners[i]` is the point at the start of `segments[i]` in the direction of travel; an open contour ends with
+    /// the point at the end of its last segment. Empty for a contour of one segment on a closed curve.
+    pub corners: Vec<Vec3>,
+    /// For an open contour the names of the vertices at its start and at its end, e.g. the points of the sketch there,
+    /// after which the edges they sweep are named; empty for a closed contour.
+    pub ends: Option<[Name; 2]>,
+}
+
+/// The curves of a profile in a world: the vertices and edges of its contours on their plane, without faces and in no
+/// body. A sweep makes sheets of them ([`crate::OperationsWorld::extrude_curves`]), as it makes a solid of the sheet of
+/// a profile that bounds an area.
+///
+/// Invariants: no edge has a lane; the steps of a contour follow each other at shared vertices, and a closed contour
+/// returns to its first vertex. Established by [`crate::OperationsWorld::curve_profile`]. A world with edges in no
+/// body is not valid: whoever creates the profile removes it ([`crate::OperationsWorld::remove_curve_profile`]) before
+/// the world is checked, as the sheet of a profile is removed after its sweep.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveProfile {
+    /// The plane of the contours.
+    pub(crate) plane: Plane,
+    /// The contours in the order given.
+    pub(crate) contours: Vec<CurveContour>,
+}
+
+/// A contour of a [`CurveProfile`].
+///
+/// Invariant: at least one step. Established by [`curve_profile`].
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CurveContour {
+    /// The edges in the direction of travel, each with the direction it is run in.
+    pub(crate) steps: Vec<Step>,
+    /// The contour returns to its start.
+    pub(crate) closed: bool,
+}
+
+impl CurveProfile {
+    /// The edges of the profile, contour by contour in the direction of travel, e.g. to name what a failure of a sweep
+    /// refers to before the profile is removed.
+    ///
+    /// # Returns
+    /// The edges, each once.
+    ///
+    /// # Cost
+    /// O(edges), no allocation.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileContour, ProfileSegment};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// // One line from the origin to (2, 0, 0): an open contour of one segment.
+    /// let line = ProfileContour {
+    ///     segments: vec![ProfileSegment {
+    ///         curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///         t0: 0.0,
+    ///         t1: 2.0,
+    ///         direction: Direction::Along,
+    ///         name: named(Token::Line, 1),
+    ///     }],
+    ///     corners: vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)],
+    ///     ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 2)]),
+    /// };
+    /// let mut world = World::new();
+    /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");
+    /// assert_eq!(profile.edges().count(), 1);
+    /// world.remove_curve_profile(profile);
+    /// assert_eq!(world.edges().live(), 0);
+    /// ```
+    pub fn edges(&self) -> impl Iterator<Item = EdgeId> + '_ {
+        self.contours.iter().flat_map(|c| c.steps.iter().map(|s| s.edge))
+    }
+}
+
+/// Why a profile cannot be built.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ProfileError {
     /// The end or the start of a segment lies farther than the linear resolution from its corner.
     GapAtCorner {
-        /// The index of the loop.
+        /// The index of the loop or the contour.
         r#loop: usize,
-        /// The index of the corner in the loop.
+        /// The index of the corner in it.
         corner: usize,
     },
 }
@@ -57,41 +157,93 @@ fn ends(s: &ProfileSegment) -> (Vec3, Vec3) {
     s.direction.ordered(s.curve.eval(s.t0), s.curve.eval(s.t1))
 }
 
-/// Checks that the corners match the ends of the segments and that a loop without corners is one closed segment.
-fn check(loops: &[ProfileLoop]) -> Result<(), ProfileError> {
-    for (l, lp) in loops.iter().enumerate() {
-        let n = lp.segments.len();
-        assert!(n > 0, "a profile loop has segments");
-        if lp.corners.is_empty() {
-            let s = &lp.segments[0];
-            assert!(
-                n == 1 && s.curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p)),
-                "a profile loop without corners is one segment over a whole period"
-            );
-            continue;
+/// Checks the chain number `index` of `segments` with `corners`: that every segment runs over t0 < t1, that a closed
+/// chain without corners is one segment over a whole period, and that the corners match the ends of the segments. A
+/// closed chain has a corner per segment, an open one a further corner at its end.
+///
+/// # Errors
+/// [`ProfileError::GapAtCorner`] for the first corner farther than the linear resolution from the end of a segment
+/// that meets it.
+fn check(index: usize, segments: &[ProfileSegment], corners: &[Vec3], closed: bool) -> Result<(), ProfileError> {
+    let n = segments.len();
+    assert!(n > 0, "a chain of a profile has segments");
+    if corners.is_empty() {
+        let s = &segments[0];
+        assert!(
+            closed && n == 1 && s.curve.period().is_some_and(|p| same_parameter(s.t1 - s.t0, p)),
+            "a chain of a profile without corners is one closed segment over a whole period"
+        );
+        return Ok(());
+    }
+    let expected = if closed { n } else { n + 1 };
+    assert_eq!(
+        corners.len(),
+        expected,
+        "a chain of a profile has a corner per segment, and an open one a further corner at its end"
+    );
+    for (i, s) in segments.iter().enumerate() {
+        assert!(
+            compare_exact(s.t0, s.t1, "the ends of a segment as given, checked as given") == Ordering::Less,
+            "a segment runs over t0 < t1, got [{}, {}]",
+            s.t0,
+            s.t1
+        );
+        let (start, end) = ends(s);
+        if !start.coincides(corners[i], LINEAR_RESOLUTION) {
+            return Err(ProfileError::GapAtCorner {
+                r#loop: index,
+                corner: i,
+            });
         }
-        assert_eq!(lp.corners.len(), n, "a profile loop has a corner per segment");
-        for (i, s) in lp.segments.iter().enumerate() {
-            assert!(
-                compare_exact(s.t0, s.t1, "the ends of a segment as given, checked as given") == Ordering::Less,
-                "a segment runs over t0 < t1, got [{}, {}]",
-                s.t0,
-                s.t1
-            );
-            let (start, end) = ends(s);
-            if !start.coincides(lp.corners[i], LINEAR_RESOLUTION) {
-                return Err(ProfileError::GapAtCorner { r#loop: l, corner: i });
-            }
-            let next = (i + 1) % n;
-            if !end.coincides(lp.corners[next], LINEAR_RESOLUTION) {
-                return Err(ProfileError::GapAtCorner {
-                    r#loop: l,
-                    corner: next,
-                });
-            }
+        let next = (i + 1) % corners.len();
+        if !end.coincides(corners[next], LINEAR_RESOLUTION) {
+            return Err(ProfileError::GapAtCorner {
+                r#loop: index,
+                corner: next,
+            });
         }
     }
     Ok(())
+}
+
+/// The vertices and edges of one checked chain of `segments` with `corners`: a vertex per corner at its point, named
+/// by `corner_name`, and an edge per segment with its curve, range and name between the vertices of its corners,
+/// swapped for a segment run against its curve; a chain without corners gives a ring edge. Returns the edges in the
+/// direction of travel.
+///
+/// # Preconditions
+/// The chain passed [`check`].
+///
+/// # Cost
+/// A vertex and an edge per segment.
+fn chain(
+    world: &mut World,
+    segments: &[ProfileSegment],
+    corners: &[Vec3],
+    corner_name: impl Fn(usize) -> Option<Name>,
+) -> Vec<Step> {
+    let vertices: Vec<VertexId> = corners
+        .iter()
+        .enumerate()
+        .map(|(i, &p)| world.add_vertex(p, None, corner_name(i)))
+        .collect();
+    segments
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let (start, end) = if vertices.is_empty() {
+                (None, None)
+            } else {
+                s.direction
+                    .ordered(Some(vertices[i]), Some(vertices[(i + 1) % vertices.len()]))
+            };
+            let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, None, Some(s.name.clone()));
+            Step {
+                edge,
+                direction: s.direction,
+            }
+        })
+        .collect()
 }
 
 /// See [`crate::OperationsWorld::planar_sheet`].
@@ -103,30 +255,24 @@ pub(crate) fn planar_sheet(
     body: Name,
 ) -> Result<BodyId, ProfileError> {
     Trace::span(Span::PlanarSheet, Module::Operations, || {
-        check(loops)?;
+        for (l, lp) in loops.iter().enumerate() {
+            check(l, &lp.segments, &lp.corners, true)?;
+        }
         let sheet = world.add_body(BodyKind::Sheet, body);
         let shell = world.add_shell(sheet);
         let mut specs = Vec::with_capacity(loops.len());
         for lp in loops {
-            let corners: Vec<VertexId> = lp.corners.iter().map(|&p| world.add_vertex(p, None, None)).collect();
-            let n = lp.segments.len();
-            let lanes = lp
-                .segments
+            let steps = chain(world, &lp.segments, &lp.corners, |_| None);
+            let lanes = steps
                 .iter()
-                .enumerate()
-                .map(|(i, s)| {
-                    let (start, end) = if corners.is_empty() {
-                        (None, None)
-                    } else {
-                        s.direction.ordered(Some(corners[i]), Some(corners[(i + 1) % n]))
-                    };
+                .zip(&lp.segments)
+                .map(|(step, s)| {
                     // Its points move onto the plane by at most the linear resolution, the least tolerance of the
                     // edge, which therefore holds the move.
                     let (pcurve, _shift) = s.curve.on_plane(&plane, s.t0, s.t1);
-                    let edge = world.add_edge(s.curve.clone(), s.t0, s.t1, start, end, None, Some(s.name.clone()));
                     LaneSpec {
-                        edge,
-                        direction: s.direction,
+                        edge: step.edge,
+                        direction: step.direction,
                         pcurve,
                     }
                 })
@@ -136,4 +282,44 @@ pub(crate) fn planar_sheet(
         world.add_face(shell, Surface::Plane(plane), Facing::Outward, face, None, specs);
         Ok(sheet)
     })
+}
+
+/// See [`crate::OperationsWorld::curve_profile`].
+pub(crate) fn curve_profile(
+    world: &mut World,
+    plane: Plane,
+    contours: &[ProfileContour],
+) -> Result<CurveProfile, ProfileError> {
+    assert!(!contours.is_empty(), "a profile of curves has a contour");
+    for (c, contour) in contours.iter().enumerate() {
+        check(c, &contour.segments, &contour.corners, contour.ends.is_none())?;
+    }
+    let contours = contours
+        .iter()
+        .map(|contour| {
+            let last = contour.corners.len().saturating_sub(1);
+            let steps = chain(world, &contour.segments, &contour.corners, |i| {
+                let [start, end] = contour.ends.as_ref()?;
+                if i == 0 {
+                    Some(start.clone())
+                } else if i == last {
+                    Some(end.clone())
+                } else {
+                    None
+                }
+            });
+            CurveContour {
+                steps,
+                closed: contour.ends.is_none(),
+            }
+        })
+        .collect();
+    Ok(CurveProfile { plane, contours })
+}
+
+/// See [`crate::OperationsWorld::remove_curve_profile`].
+pub(crate) fn remove_curve_profile(world: &mut World, profile: CurveProfile) {
+    for edge in profile.edges() {
+        world.remove_edge(edge);
+    }
 }

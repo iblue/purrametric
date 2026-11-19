@@ -1,12 +1,15 @@
 //! What every product of a planar profile with a path shares, the sweep and the loft alike: the profile read from its
-//! sheet (its loops, edges, vertices and plane), the tolerance of the decisions about it, whether its edges join
-//! tangentially at a vertex, the surface an edge sweeps with the curves of its rims and side edges in the parameter
-//! plane, and the rules by which a cap and a side face are built from copies and side edges.
+//! sheet or from its curves (its contours, edges, vertices and plane), the tolerance of the decisions about it, whether
+//! its edges join tangentially at a vertex, the surface an edge sweeps with the curves of its rims and side edges in the
+//! parameter plane, and the rules by which a cap and a side face are built from copies and side edges.
 //!
 //! | Object of the result | Built from |
 //! |---|---|
 //! | cap | the face of the profile at an end, its loops of the copies of its edges ([`add_cap`]) |
 //! | side face | the surface an edge sweeps ([`Swept`]), a loop of the copies at both ends and the side edges between them ([`add_side`]) |
+//!
+//! A profile with a face gives a solid, a profile of curves sheets: the same product without its caps, each connected
+//! piece of it a body of its own ([`sheet_bodies`]).
 //!
 //! The loops over the cells stay with each product: the sweep knows axes, classes of copies and orbits, the loft
 //! matched pieces of several sheets.
@@ -14,42 +17,156 @@
 use std::collections::BTreeMap;
 
 use pm_geometric_algorithms::{Extruded, Lofted, Revolved, SweptAlong};
-use pm_geometry::{PCurve, Surface};
+use pm_geometry::{CurveEval, PCurve, Surface};
 use pm_naming::Name;
-use pm_numerics::{Comparison, Vec2, Vec3, classify, largest_tolerance, smaller_exact};
+use pm_numerics::{Box3, Comparison, Vec2, Vec3, classify, largest_tolerance, smaller_exact};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, Direction, EdgeId, FaceId, Facing, LaneId, LaneSpec, LoopSpec, ShellId, VertexId, World,
 };
 
 use crate::align::aligned;
+use crate::profile::CurveProfile;
 
-/// The profile of a product, gathered over the loops of its face.
+/// An edge of a profile run in a direction: what a lane is in a loop, without its face.
 ///
-/// Invariant: `face` is the only face of its sheet and lies on the plane `plane`; `loops` holds every loop of the face
-/// in the order of the face, each with its lanes in the order of the loop; `edges` and `vertices` hold every edge and
-/// vertex of the face once; `joins` has an entry for every vertex at which a lane ends. Established by [`profile`].
-pub(crate) struct Profile {
+/// Invariant: none beyond its fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Step {
+    /// The edge.
+    pub(crate) edge: EdgeId,
+    /// `Along`: the contour runs through the edge from its start to its end.
+    pub(crate) direction: Direction,
+}
+
+impl Step {
+    /// The parameters of the curve at the start and the end of the step in its direction of travel.
+    ///
+    /// # Parameters
+    /// - `world`: the world of the edge.
+    pub(crate) fn range(self, world: &World) -> (f64, f64) {
+        let edge = world.edge(self.edge);
+        self.direction.ordered(edge.t0(), edge.t1())
+    }
+
+    /// The vertices at the start and the end of the step in its direction of travel; empty for a ring edge.
+    ///
+    /// # Parameters
+    /// - `world`: the world of the edge.
+    pub(crate) fn vertices(self, world: &World) -> (Option<VertexId>, Option<VertexId>) {
+        world.edge(self.edge).data().vertices_along(self.direction)
+    }
+}
+
+/// The steps of a contour that meet at a vertex of a profile.
+///
+/// Invariant: at least one of the two; both at every vertex of a closed contour and inside an open one. Established by
+/// [`joins`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Join {
+    /// The step that ends at the vertex; none at the start of an open contour.
+    pub(crate) incoming: Option<Step>,
+    /// The step that starts at the vertex; none at the end of an open contour.
+    pub(crate) outgoing: Option<Step>,
+}
+
+impl Join {
+    /// The step that ends at the vertex and the step that starts there, where the contour runs through the vertex;
+    /// empty at an end of an open contour.
+    pub(crate) fn through(self) -> Option<(Step, Step)> {
+        self.incoming.zip(self.outgoing)
+    }
+
+    /// A step at the vertex: the one that ends there, or at the start of an open contour the one that starts there.
+    pub(crate) fn any(self) -> Step {
+        self.incoming
+            .or(self.outgoing)
+            .expect("a join has a step, by its invariant")
+    }
+}
+
+/// The face of a profile that bounds an area: what the caps of its product copy.
+///
+/// Invariant: `face` is the only face of its sheet and lies on the plane `plane`; `loops` holds the lanes of every
+/// contour of the profile, in the order of [`Profile::contours`] and of their steps. Established by [`face_profile`].
+pub(crate) struct ProfileFace {
     /// The face of the sheet.
     pub(crate) face: FaceId,
     /// The facing of the face.
     pub(crate) facing: Facing,
     /// The plane of the face.
     pub(crate) plane: Surface,
-    /// The normal of the face (out of the material of the sheet), where the material of a sweep goes for `up`.
+    /// The lanes, loop by loop.
+    pub(crate) loops: Vec<Vec<LaneId>>,
+}
+
+/// The profile of a product: the contours of a face of a sheet, or of curves in a plane.
+///
+/// Invariant: `contours` holds every loop of the face in the order of the face, or every contour of the curves in their
+/// order, each with its steps in the direction of travel; `edges` and `vertices` hold every edge and vertex of the
+/// contours once; `joins` has an entry for every vertex. Established by [`face_profile`] and [`curves_profile`].
+pub(crate) struct Profile {
+    /// The face of a profile that bounds an area, whose product has caps and is a solid; none for a profile of
+    /// curves, whose product is a sheet.
+    pub(crate) cap: Option<ProfileFace>,
+    /// The normal of the profile: of its face (out of the material of the sheet), or of the plane of its curves. The
+    /// side of the profile a sweep goes to for `up`; the area of a profile lies left of its contours seen from it.
     pub(crate) normal: Vec3,
     /// A point of the plane.
     pub(crate) origin: Vec3,
-    /// The diagonal of the box of the face: the length over which the angle of an axis to the plane counts.
+    /// The diagonal of the box of the profile: the length over which the angle of an axis to the plane counts.
     pub(crate) size: f64,
-    /// The lanes, loop by loop.
-    pub(crate) loops: Vec<Vec<LaneId>>,
+    /// The steps, contour by contour.
+    pub(crate) contours: Vec<Vec<Step>>,
     /// The edges in the order they first occur.
     pub(crate) edges: Vec<EdgeId>,
     /// The vertices in the order they first occur at the edges.
     pub(crate) vertices: Vec<VertexId>,
-    /// Per vertex the lane that ends there and the lane that starts there, in the loop of their first occurrence.
-    pub(crate) joins: BTreeMap<VertexId, (LaneId, LaneId)>,
+    /// Per vertex the steps that meet there, in the contour of their first occurrence.
+    pub(crate) joins: BTreeMap<VertexId, Join>,
+}
+
+impl Profile {
+    /// The face of a profile read from a sheet.
+    ///
+    /// # Preconditions
+    /// The profile has a face: it comes from [`face_profile`], as every section of a loft does.
+    pub(crate) fn face(&self) -> &ProfileFace {
+        self.cap
+            .as_ref()
+            .expect("a profile read from a sheet has the face of the sheet")
+    }
+}
+
+/// The steps that meet at every vertex of `contours`: per vertex the step that ends there and the step that starts
+/// there, in the contour of their first occurrence; one of them alone at an end of an open contour.
+///
+/// # Parameters
+/// - `world`: the world of the edges.
+/// - `contours`: the steps, contour by contour in the direction of travel.
+///
+/// # Cost
+/// O(steps · log vertices).
+fn joins(world: &World, contours: &[Vec<Step>]) -> BTreeMap<VertexId, Join> {
+    let mut joins: BTreeMap<VertexId, Join> = BTreeMap::new();
+    let empty = Join {
+        incoming: None,
+        outgoing: None,
+    };
+    for steps in contours {
+        for &step in steps {
+            let (start, end) = step.vertices(world);
+            if let Some(v) = end {
+                let join = joins.entry(v).or_insert(empty);
+                join.incoming = join.incoming.or(Some(step));
+            }
+            if let Some(v) = start {
+                let join = joins.entry(v).or_insert(empty);
+                join.outgoing = join.outgoing.or(Some(step));
+            }
+        }
+    }
+    joins
 }
 
 /// The profile of `body` if it is a sheet of one face on a plane.
@@ -59,11 +176,12 @@ pub(crate) struct Profile {
 /// - `body`: the sheet.
 ///
 /// # Returns
-/// The profile, or empty if `body` is no sheet, has not exactly one face, or its face does not lie on a plane.
+/// The profile with its face, or empty if `body` is no sheet, has not exactly one face, or its face does not lie on a
+/// plane.
 ///
 /// # Cost
 /// O(faces of the world) to find the edges and vertices of the face, O(lanes of the face) for the loops.
-pub(crate) fn profile(world: &World, body: BodyId) -> Option<Profile> {
+pub(crate) fn face_profile(world: &World, body: BodyId) -> Option<Profile> {
     let b = world.body(body);
     if b.kind() != BodyKind::Sheet {
         return None;
@@ -75,32 +193,73 @@ pub(crate) fn profile(world: &World, body: BodyId) -> Option<Profile> {
     }
     let (edges, vertices) = world.edges_and_vertices(&[face.id()]);
     let mut loops = Vec::new();
-    let mut joins = BTreeMap::new();
+    let mut contours = Vec::new();
     for lp in face.loops() {
-        let lanes: Vec<LaneId> = lp.lanes().map(|l| l.id()).collect();
-        for lane in lp.lanes() {
-            if let Some(v) = lane.end_vertex() {
-                joins.entry(v.id()).or_insert((lane.id(), lane.next().id()));
-            }
-        }
-        loops.push(lanes);
+        loops.push(lp.lanes().map(|l| l.id()).collect());
+        contours.push(
+            lp.lanes()
+                .map(|l| Step {
+                    edge: l.edge().id(),
+                    direction: l.direction(),
+                })
+                .collect(),
+        );
     }
     let Surface::Plane(plane) = face.surface() else {
         unreachable!("the surface of the face was matched as a plane");
     };
     let space = face.space_box();
     Some(Profile {
-        face: face.id(),
-        facing: face.facing(),
-        plane: face.surface().clone(),
+        cap: Some(ProfileFace {
+            face: face.id(),
+            facing: face.facing(),
+            plane: face.surface().clone(),
+            loops,
+        }),
         normal: face.normal(Vec2::ZERO),
         origin: plane.frame().origin(),
         size: (space.max - space.min).length(),
-        loops,
+        joins: joins(world, &contours),
+        contours,
         edges,
         vertices,
-        joins,
     })
+}
+
+/// The profile of the curves `curves`: its contours as they are, without a face.
+///
+/// # Parameters
+/// - `world`: the world of the curves.
+/// - `curves`: the curves of the profile.
+///
+/// # Cost
+/// O(steps · log vertices), a box per edge.
+pub(crate) fn curves_profile(world: &World, curves: &CurveProfile) -> Profile {
+    let contours: Vec<Vec<Step>> = curves.contours.iter().map(|c| c.steps.clone()).collect();
+    let mut edges = Vec::new();
+    let mut vertices: Vec<VertexId> = Vec::new();
+    let mut space = Box3::empty();
+    for step in contours.iter().flatten() {
+        let edge = world.edge(step.edge);
+        edges.push(step.edge);
+        for v in edge.vertices() {
+            if !vertices.contains(&v.id()) {
+                vertices.push(v.id());
+            }
+        }
+        space = space.union(&edge.curve().bounding_box(edge.t0(), edge.t1()));
+    }
+    let frame = curves.plane.frame();
+    Profile {
+        cap: None,
+        normal: frame.z(),
+        origin: frame.origin(),
+        size: space.diagonal(),
+        joins: joins(world, &contours),
+        contours,
+        edges,
+        vertices,
+    }
 }
 
 /// The largest tolerance of the profile, at least the linear resolution: the tolerance of the decisions about it.
@@ -117,25 +276,25 @@ pub(crate) fn tolerance(world: &World, p: &Profile) -> f64 {
     largest_tolerance(edges.chain(vertices))
 }
 
-/// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the lane
-/// that ends there and the lane that starts there, times the length of the shorter edge, at most the tolerance of the
+/// True if the two edges of the profile at the vertex join tangentially: the angle between the tangents of the step
+/// that ends there and the step that starts there, times the length of the shorter edge, at most the tolerance of the
 /// vertex.
 ///
 /// # Parameters
 /// - `world`: the world of the profile.
 /// - `vertex`: the vertex.
-/// - `incoming`, `outgoing`: the lane that ends at the vertex and the lane that starts there ([`Profile::joins`]).
+/// - `incoming`, `outgoing`: the step that ends at the vertex and the step that starts there ([`Join::through`]).
 ///
 /// # Cost
 /// O(1) for lines and arcs; the lengths of both edges otherwise.
-pub(crate) fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (LaneId, LaneId)) -> bool {
-    let (a, b) = (world.lane(incoming), world.lane(outgoing));
-    let ta = a.tangent(a.range().1);
-    let tb = b.tangent(b.range().0);
+pub(crate) fn is_smooth(world: &World, vertex: VertexId, (incoming, outgoing): (Step, Step)) -> bool {
+    let (a, b) = (world.edge(incoming.edge), world.edge(outgoing.edge));
+    let ta = a.tangent_along(incoming.direction, incoming.range(world).1);
+    let tb = b.tangent_along(outgoing.direction, outgoing.range(world).0);
     let angle = ta.angle(tb);
     let shorter = smaller_exact(
-        a.edge().length(),
-        b.edge().length(),
+        a.length(),
+        b.length(),
         "lengths of two edges, the shorter of which is the lever; a tie changes nothing",
     );
     match classify(angle * shorter, world.vertex(vertex).tolerance()) {
@@ -324,7 +483,7 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
     }
 }
 
-/// The copy of the face of the profile `p` on `surface` in `shell`, named `name`: loops of the copies of the edges
+/// The copy of the face `face` of a profile on `surface` in `shell`, named `name`: loops of the copies of the edges
 /// (`copy_of`) with the curves of the lanes of the profile, valid because a rigid motion of a plane keeps its
 /// parametrization. `reversed` switches the facing, reverses every loop and switches every direction, as reversing a
 /// shell does.
@@ -332,7 +491,7 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
 /// # Parameters
 /// - `world`: the world of the profile and the result.
 /// - `shell`: the shell of the result.
-/// - `p`: the profile.
+/// - `face`: the face of the profile.
 /// - `surface`: the plane of the profile, moved where the cap lies.
 /// - `copy_of`: the copy at the cap of an edge of the profile.
 /// - `reversed`: the cap faces the other way than the profile.
@@ -346,13 +505,13 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
 pub(crate) fn add_cap(
     world: &mut World,
     shell: ShellId,
-    p: &Profile,
+    face: &ProfileFace,
     surface: Surface,
     copy_of: impl Fn(EdgeId) -> EdgeId,
     reversed: bool,
     name: Name,
 ) {
-    let loops = p
+    let loops = face
         .loops
         .iter()
         .map(|lanes| {
@@ -372,7 +531,7 @@ pub(crate) fn add_cap(
             if reversed { copy.reversed() } else { copy }
         })
         .collect();
-    let facing = if reversed { p.facing.reversed() } else { p.facing };
+    let facing = if reversed { face.facing.reversed() } else { face.facing };
     world.add_face(shell, surface, facing, name, None, loops);
 }
 
@@ -407,4 +566,33 @@ pub(crate) fn add_side(world: &mut World, shell: ShellId, swept: &Swept, facing:
         })
         .collect();
     world.add_face(shell, surface, facing, name, None, loops);
+}
+
+/// The sheets of `body`, a sheet whose faces may fall into several connected pieces: its shells regrouped by the
+/// connectivity of its faces, the first piece stays `body`, every further one becomes a new sheet of the same name. A
+/// sheet has one shell, so pieces that share no edge are bodies of their own, e.g. the sheets of two contours of a
+/// profile of curves, or the pieces of a sheet a solid cut apart.
+///
+/// # Parameters
+/// - `world`: the world of the body.
+/// - `body`: a sheet with at least one face.
+///
+/// # Returns
+/// `body` first, then the new sheets in the order of their smallest face.
+///
+/// # Preconditions
+/// `body` is a sheet with faces.
+///
+/// # Cost
+/// O(faces of the world + lanes of the body) for regrouping, a body per further piece.
+pub(crate) fn sheet_bodies(world: &mut World, body: BodyId) -> Vec<BodyId> {
+    let shells = world.regroup_shells(body);
+    let mut bodies = vec![body];
+    for &shell in &shells[1..] {
+        let name = world.body(body).name().clone();
+        let piece = world.add_body(BodyKind::Sheet, name);
+        world.move_shell(shell, piece);
+        bodies.push(piece);
+    }
+    bodies
 }

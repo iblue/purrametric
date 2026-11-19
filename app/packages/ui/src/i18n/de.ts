@@ -992,6 +992,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'nicht auf sich selbst.',
   'error.Operation.Sweep.Reverses':
     'Der Pfad führt das Profil auf die andere Seite seiner Ebene zurück; der Körper würde sich selbst überlagern.',
+  'error.Operation.Sweep.TouchesAxis':
+    'Das Profil berührt die Achse zwischen {o0} und {o1}: Die Fläche träfe sich dort in einem einzigen Punkt. ' +
+    'Halte das Profil von der Achse fern oder lass es dort enden.',
   'error.Operation.Loft.SectionAlongLoft':
     'Die Ebene von {o0} verläuft entlang der Ausformung. Die Querschnitte müssen quer zur Richtung von einem zum ' +
     'nächsten liegen.',

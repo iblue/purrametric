@@ -12,7 +12,10 @@
 //!
 //! Present are the operations the features Extrude, Revolve, Sweep and Loft need: [`OperationsWorld::planar_sheet`]
 //! builds a planar sheet from a profile, [`OperationsWorld::extrude`], [`OperationsWorld::revolve`] and
-//! [`OperationsWorld::sweep`] sweep it into a solid, [`OperationsWorld::loft`] lofts a stack of them into one, and the boolean unites, subtracts and intersects
+//! [`OperationsWorld::sweep`] sweep it into a solid; [`OperationsWorld::curve_profile`] puts the curves of a profile
+//! into the world, and [`OperationsWorld::extrude_curves`], [`OperationsWorld::revolve_curves`] and
+//! [`OperationsWorld::sweep_curves`] sweep them into sheets; [`OperationsWorld::loft`] lofts a stack of planar sheets
+//! into a solid, and the boolean unites, subtracts and intersects
 //! the tools with the bodies of a scope, on the building blocks of imprinting ([`OperationsWorld::split_edges`],
 //! [`OperationsWorld::imprint_face`], [`PointGroups`]); [`OperationsWorld::merge_faces_along`] merges the faces a
 //! boolean leaves side by side on one surface. Blends join with their feature. [`OperationsWorld::surface_sheet`] builds
@@ -42,7 +45,7 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
-pub use profile::{ProfileError, ProfileLoop, ProfileSegment};
+pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 
@@ -262,6 +265,340 @@ pub trait OperationsWorld {
         body: Name,
         name: impl FnMut(&World, SweepCell) -> Option<Name>,
     ) -> Result<BodyId, SweepError>;
+
+    /// The curves of a profile as vertices and edges of the world, without faces and in no body: per contour a vertex
+    /// per corner and an edge per segment with its curve, range and name, as the loops of
+    /// [`OperationsWorld::planar_sheet`] get them; the vertices at the ends of an open contour carry its names. What
+    /// [`OperationsWorld::extrude_curves`], [`OperationsWorld::revolve_curves`] and [`OperationsWorld::sweep_curves`]
+    /// sweep into sheets. The topology has no body of curves, so the profile is no body: the caller removes it after
+    /// the sweep ([`OperationsWorld::remove_curve_profile`]), as it removes the sheet of a profile that bounds an
+    /// area, and before the world is checked.
+    ///
+    /// # Parameters
+    /// - `plane`: the plane the contours lie in; its normal says which side of a contour is the front of what it
+    ///   sweeps ([`ProfileContour::segments`]).
+    /// - `contours`: the contours, closed or open, at least one.
+    ///
+    /// # Returns
+    /// The profile, to sweep and then to remove.
+    ///
+    /// # Preconditions
+    /// At least one contour; every contour as the invariant of [`ProfileContour`] says; every curve lies in `plane`
+    /// within the linear resolution; t0 < t1 for every segment. Whether contours cross is not checked: each sweeps
+    /// sheets of its own.
+    ///
+    /// # Errors
+    /// [`ProfileError::GapAtCorner`] where the end of a segment lies farther than the linear resolution from its
+    /// corner, before anything is created.
+    ///
+    /// # Cost
+    /// O(segments); a vertex and an edge per segment.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileContour, ProfileSegment};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// // An L of two lines: from (2, 0) to the origin and on to (0, 3), an open contour with three corners.
+    /// let corners = vec![Vec3::new(2.0, 0.0, 0.0), Vec3::ZERO, Vec3::new(0.0, 3.0, 0.0)];
+    /// let line = |from: Vec3, to: Vec3, n| ProfileSegment {
+    ///     curve: Curve::Line(Line::new(from, (to - from) * (1.0 / (to - from).length()))),
+    ///     t0: 0.0,
+    ///     t1: (to - from).length(),
+    ///     direction: Direction::Along,
+    ///     name: named(Token::Line, n),
+    /// };
+    /// let contour = ProfileContour {
+    ///     segments: vec![line(corners[0], corners[1], 1), line(corners[1], corners[2], 2)],
+    ///     corners,
+    ///     ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 3)]),
+    /// };
+    ///
+    /// let mut world = World::new();
+    /// let profile = world.curve_profile(plane, &[contour]).expect("the corners match");
+    /// // Two edges that share the vertex at the origin, and no body.
+    /// assert_eq!((world.edges().live(), world.vertices().live(), world.bodies().live()), (2, 3, 0));
+    /// world.remove_curve_profile(profile);
+    /// assert_eq!((world.edges().live(), world.vertices().live()), (0, 0));
+    /// ```
+    fn curve_profile(&mut self, plane: Plane, contours: &[ProfileContour]) -> Result<CurveProfile, ProfileError>;
+
+    /// Removes the curves of a profile from the world: its edges, and with them their vertices.
+    ///
+    /// # Parameters
+    /// - `profile`: the profile, as [`OperationsWorld::curve_profile`] returned it.
+    ///
+    /// # Preconditions
+    /// The edges of the profile live and have no lanes: nothing but sweeps used them.
+    ///
+    /// # Cost
+    /// O(edges of the profile).
+    ///
+    /// # Examples
+    /// See [`OperationsWorld::curve_profile`].
+    fn remove_curve_profile(&mut self, profile: CurveProfile);
+
+    /// New sheets in the same world, each named `body`: the curves of `profile` swept along `vector`. The product of
+    /// [`OperationsWorld::extrude`] without the face of the profile: a side face per edge, a side edge per vertex and
+    /// the copies of the edges and vertices at both ends, no caps. The copies at the ends and the side edges at the
+    /// ends of an open contour are the boundary of the sheet. Every contour sweeps a sheet of its own, since a sheet
+    /// is one connected piece.
+    ///
+    /// The side faces face as those of the solid whose area lies left of the contours seen from the normal of the
+    /// plane of the profile: the front of a sheet lies right of its contour, whichever way `vector` points. `name`
+    /// names the cells as for [`OperationsWorld::extrude`] ([`SweepCell`], no caps): a face must get a name; an edge or
+    /// a vertex without one is implicit.
+    ///
+    /// # Parameters
+    /// - `profile`: the curves of the profile, which stay unchanged.
+    /// - `vector`: the translation, out of the plane of the profile.
+    /// - `body`: the name of every new sheet.
+    /// - `name`: called with the world and the cell an object arises from; returns its name.
+    ///
+    /// # Returns
+    /// The sheets, one per connected piece, in the order of their first faces.
+    ///
+    /// # Preconditions
+    /// `profile` lives in this world; the callback names every side face, otherwise
+    /// [`pm_errors::BugKind::Unnamed`], raised before anything is created.
+    ///
+    /// # Errors
+    /// [`SweepError::TooShort`] if the height of `vector` over the plane lies below the minimum size.
+    ///
+    /// # Cost
+    /// O(objects of the profile) plus O(faces of the world) to tell the pieces apart; per edge of the profile two
+    /// edges, a side face of four lanes and a surface.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileContour, ProfileSegment, SweepCell};
+    /// use pm_topology::{BodyKind, Direction, World};
+    ///
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// // One line of length 2 along x.
+    /// let line = ProfileContour {
+    ///     segments: vec![ProfileSegment {
+    ///         curve: Curve::Line(Line::new(Vec3::ZERO, Vec3::X)),
+    ///         t0: 0.0,
+    ///         t1: 2.0,
+    ///         direction: Direction::Along,
+    ///         name: named(Token::Line, 1),
+    ///     }],
+    ///     corners: vec![Vec3::ZERO, Vec3::new(2.0, 0.0, 0.0)],
+    ///     ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 2)]),
+    /// };
+    ///
+    /// let mut world = World::new();
+    /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");
+    /// let extrude = named(Token::Extrude, 1);
+    /// let sheets = world
+    ///     .extrude_curves(&profile, Vec3::new(0.0, 0.0, 3.0), named(Token::Body, 1), |_, cell| match cell {
+    ///         SweepCell::Side(..) => Some(Name::created(extrude.clone(), Token::Side, vec![])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("a height of 3");
+    /// world.remove_curve_profile(profile);
+    ///
+    /// // A rectangle of 2 by 3: one sheet of one face between four boundary edges.
+    /// let sheet = world.body(sheets[0]);
+    /// assert_eq!((sheets.len(), sheet.kind(), sheet.faces().count(), sheet.edges().count()), (1, BodyKind::Sheet, 1, 4));
+    /// assert!((sheet.area(1e-9).expect("converges") - 6.0).abs() < 1e-9);
+    /// ```
+    fn extrude_curves(
+        &mut self,
+        profile: &CurveProfile,
+        vector: Vec3,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError>;
+
+    /// New sheets in the same world, each named `body`: the curves of `profile` turned about `axis` by `angle`
+    /// (counterclockwise looking against the direction of the axis); a full turn for an angle of exactly 2π, or one
+    /// that leaves its ends closer than the minimum size. The product of [`OperationsWorld::revolve`] without the face
+    /// of the profile, as [`OperationsWorld::extrude_curves`] is that of the extrusion.
+    ///
+    /// A solid holds what lies on the axis by its caps; a sheet has none. An edge on the axis sweeps no side face and
+    /// is no part of the result, and a contour falls into the pieces beside it, each a sheet of its own; e.g. a half
+    /// circle closed by its diameter on the axis sweeps the sphere alone. A vertex on the axis at the end of such a
+    /// piece is the apex of its side face, without a side edge. A contour that runs through a vertex on the axis
+    /// between two edges off it fails: the two side faces would meet in that point and share no edge.
+    ///
+    /// # Parameters
+    /// - `profile`: the curves of the profile, in a plane through the axis, on one side of it.
+    /// - `axis`: the axis of the turn.
+    /// - `angle`: the angle of the turn in radians.
+    /// - `body`: the name of every new sheet.
+    /// - `name`: called with the world and the cell an object arises from; returns its name.
+    ///
+    /// # Returns
+    /// The sheets, one per connected piece, in the order of their first faces.
+    ///
+    /// # Preconditions
+    /// `profile` lives in this world; 0 < `angle` ≤ 2π; the callback names every side face.
+    ///
+    /// # Errors
+    /// Those of [`OperationsWorld::revolve`]; [`SweepError::TouchesAxis`] for a vertex on the axis between two edges
+    /// off it.
+    ///
+    /// # Cost
+    /// As [`OperationsWorld::extrude_curves`]; a full turn creates no copies.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::{FRAC_PI_2, PI, TAU};
+    ///
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileContour, ProfileSegment, SweepCell};
+    /// use pm_topology::{Closedness, Direction, World};
+    ///
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// // The half circle of radius 2 from (0, −2) to (0, 2) on the side x ≥ 0: an open contour between two points of
+    /// // the y axis.
+    /// let half = ProfileContour {
+    ///     segments: vec![ProfileSegment {
+    ///         curve: Curve::Circle(Circle::new(frame, 2.0)),
+    ///         t0: -FRAC_PI_2,
+    ///         t1: FRAC_PI_2,
+    ///         direction: Direction::Along,
+    ///         name: named(Token::Arc, 1),
+    ///     }],
+    ///     corners: vec![Vec3::new(0.0, -2.0, 0.0), Vec3::new(0.0, 2.0, 0.0)],
+    ///     ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 2)]),
+    /// };
+    ///
+    /// let mut world = World::new();
+    /// let profile = world.curve_profile(Plane::new(frame), &[half]).expect("the corners match");
+    /// let revolve = named(Token::Revolve, 1);
+    /// let sheets = world
+    ///     .revolve_curves(&profile, &Line::new(Vec3::ZERO, Vec3::Y), TAU, named(Token::Body, 1), |_, cell| match cell {
+    ///         SweepCell::Side(..) => Some(Name::created(revolve.clone(), Token::Side, vec![])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("a full turn");
+    /// world.remove_curve_profile(profile);
+    ///
+    /// // The whole sphere of radius 2: a closed sheet of one face without an edge, of the area 4 π r².
+    /// let sphere = world.body(sheets[0]);
+    /// assert_eq!((sphere.faces().count(), sphere.edges().count()), (1, 0));
+    /// assert_eq!(sphere.outer_shell().expect("a shell").closedness(), Closedness::Closed);
+    /// assert!((sphere.area(1e-9).expect("converges") - 16.0 * PI).abs() < 1e-6);
+    /// ```
+    fn revolve_curves(
+        &mut self,
+        profile: &CurveProfile,
+        axis: &Line,
+        angle: f64,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError>;
+
+    /// New sheets in the same world, each named `body`: the curves of `profile` swept along `path`, twisted about it
+    /// by its rate. The product of [`OperationsWorld::sweep`] without the face of the profile, as
+    /// [`OperationsWorld::extrude_curves`] is that of the extrusion and [`OperationsWorld::revolve_curves`] that of the
+    /// turn, per segment: side faces per segment, copies of the edges and vertices at every joint, boundary edges at
+    /// the ends of an open path only. Along a closed path a closed contour sweeps a closed sheet.
+    ///
+    /// A twist that maps the profile onto itself around a closed segment closes as for a solid where every edge
+    /// arrives on an edge run the same way; a contour that would arrive turned over (a line through the path by half
+    /// a turn, a band of Möbius) has no orientation and does not close.
+    ///
+    /// Not checked: whether the sheet runs through itself; the result is then not valid.
+    ///
+    /// # Parameters
+    /// - `profile`: the curves of the profile.
+    /// - `path`: the path, as [`SweepPath`] says.
+    /// - `body`: the name of every new sheet.
+    /// - `name`: called with the world and the cell an object arises from; returns its name.
+    ///
+    /// # Returns
+    /// The sheets, one per connected piece, in the order of their first faces.
+    ///
+    /// # Preconditions
+    /// `profile` lives in this world; the path as in [`SweepPath`]; the callback names every side face.
+    ///
+    /// # Errors
+    /// Those of [`OperationsWorld::sweep`]; [`SweepError::TouchesAxis`] as for
+    /// [`OperationsWorld::revolve_curves`], for a vertex on the axis of every segment.
+    ///
+    /// # Cost
+    /// O(objects of the profile × segments of the path) plus O(faces of the world) to tell the pieces apart.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::f64::consts::FRAC_PI_2;
+    ///
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{ChainPiece, Circle, Curve, CurveChain, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileContour, ProfileSegment, SweepCell, SweepPath};
+    /// use pm_topology::{Direction, World};
+    ///
+    /// let named = |token, n| Name::numbered(None, token, n);
+    /// let plane = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// // A line of length 1 along y through the origin, in the ground plane.
+    /// let line = ProfileContour {
+    ///     segments: vec![ProfileSegment {
+    ///         curve: Curve::Line(Line::new(Vec3::new(0.0, -0.5, 0.0), Vec3::Y)),
+    ///         t0: 0.0,
+    ///         t1: 1.0,
+    ///         direction: Direction::Along,
+    ///         name: named(Token::Line, 1),
+    ///     }],
+    ///     corners: vec![Vec3::new(0.0, -0.5, 0.0), Vec3::new(0.0, 0.5, 0.0)],
+    ///     ends: Some([named(Token::SketchPoint, 1), named(Token::SketchPoint, 2)]),
+    /// };
+    /// // The path in the plane y = 0: up by 2, then a quarter turn of radius 3 about the y axis through (3, 0, 2).
+    /// let up = ChainPiece::new(Curve::Line(Line::new(Vec3::ZERO, Vec3::Z)), 0.0, 2.0, false);
+    /// let bend_frame = Frame::new(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, -Vec3::X).expect("not parallel");
+    /// let bend = ChainPiece::new(Curve::Circle(Circle::new(bend_frame, 3.0)), 0.0, FRAC_PI_2, false);
+    /// let path = SweepPath {
+    ///     chain: CurveChain::new(vec![up, bend], false),
+    ///     normal: Vec3::Y,
+    ///     twist: 0.0,
+    /// };
+    ///
+    /// let mut world = World::new();
+    /// let profile = world.curve_profile(plane, &[line]).expect("the corners match");
+    /// let sweep = named(Token::Sweep, 1);
+    /// let sheets = world
+    ///     .sweep_curves(&profile, &path, named(Token::Body, 1), |_, cell| match cell {
+    ///         SweepCell::Side(_, k) => Some(Name::created(sweep.clone(), Token::Side, vec![named(Token::Line, k + 1)])),
+    ///         _ => None,
+    ///     })
+    ///     .expect("a tangent path");
+    /// world.remove_curve_profile(profile);
+    ///
+    /// // A band of width 1: a plane along the line and a quarter of a cylinder of radius 3, 1 · (2 + 3 π / 2).
+    /// let band = world.body(sheets[0]);
+    /// assert_eq!((sheets.len(), band.faces().count()), (1, 2));
+    /// assert!((band.area(1e-9).expect("converges") - (2.0 + 3.0 * FRAC_PI_2)).abs() < 1e-8);
+    /// ```
+    fn sweep_curves(
+        &mut self,
+        profile: &CurveProfile,
+        path: &SweepPath,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError>;
 
     /// A new solid in the same world, named `body`: the loft through the planar sheets `sections`, in their order, with
     /// two caps (the faces of the first and the last section) and one side face per matched piece through all
@@ -822,6 +1159,45 @@ impl OperationsWorld for World {
         sweep::sweep(self, profile, path, body, name)
     }
 
+    fn curve_profile(&mut self, plane: Plane, contours: &[ProfileContour]) -> Result<CurveProfile, ProfileError> {
+        profile::curve_profile(self, plane, contours)
+    }
+
+    fn remove_curve_profile(&mut self, profile: CurveProfile) {
+        profile::remove_curve_profile(self, profile);
+    }
+
+    fn extrude_curves(
+        &mut self,
+        profile: &CurveProfile,
+        vector: Vec3,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError> {
+        sweep::extrude_curves(self, profile, vector, body, name)
+    }
+
+    fn revolve_curves(
+        &mut self,
+        profile: &CurveProfile,
+        axis: &Line,
+        angle: f64,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError> {
+        sweep::revolve_curves(self, profile, axis, angle, body, name)
+    }
+
+    fn sweep_curves(
+        &mut self,
+        profile: &CurveProfile,
+        path: &SweepPath,
+        body: Name,
+        name: impl FnMut(&World, SweepCell) -> Option<Name>,
+    ) -> Result<Vec<BodyId>, SweepError> {
+        sweep::sweep_curves(self, profile, path, body, name)
+    }
+
     fn loft(
         &mut self,
         sections: &[BodyId],
@@ -909,6 +1285,8 @@ pub mod prelude {
 mod blend_tests;
 #[cfg(test)]
 mod boolean_tests;
+#[cfg(test)]
+mod curve_sweep_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

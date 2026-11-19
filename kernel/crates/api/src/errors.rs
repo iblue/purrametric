@@ -381,7 +381,8 @@ impl Coded for ProfileError {
     }
 }
 
-/// The edge of `Unsupported` comes as an object of the failure, which the feature translated into its name.
+/// The edge of `Unsupported` and the edges of `TouchesAxis` come as objects of the failure, which the feature
+/// translated into their names.
 impl Coded for SweepError {
     fn describe(&self, data: &mut ErrorData) {
         match self {
@@ -414,6 +415,9 @@ impl Coded for SweepError {
             }
             SweepError::TwistDoesNotClose => {
                 data.segment("TwistDoesNotClose");
+            }
+            SweepError::TouchesAxis(..) => {
+                data.segment("TouchesAxis");
             }
         }
     }

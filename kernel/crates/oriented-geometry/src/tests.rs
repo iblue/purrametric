@@ -103,6 +103,14 @@ fn outward_along_follows_the_geometry() {
         (edge.tangent(0.0) - Vec3::new(0.0, 2.0, 0.0)).length() < EPS,
         "the edge has no orientation"
     );
+    assert!(
+        (edge.tangent_along(Direction::Along, 0.0) - edge.tangent(0.0)).length() < EPS,
+        "along the edge its own tangent"
+    );
+    assert!(
+        (edge.tangent_along(top.direction(), 0.0) - top.tangent(0.0)).length() < EPS,
+        "run as its lane runs, the tangent of the lane"
+    );
     assert!((edge.point(0.0) - Vec3::new(2.0, 0.0, 1.0)).length() < EPS);
     assert!((edge.length() - 2.0 * TAU).abs() < EPS, "a full circle of radius 2");
 }

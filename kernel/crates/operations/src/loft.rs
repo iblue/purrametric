@@ -4,7 +4,7 @@
 //! section is split so that every section has as many pieces as the richest one. The surfaces, their checks and the
 //! cells of the result, steps 8 to 10, are built from it in [`build`].
 //!
-//! 1. **Profiles:** per sheet its profile ([`profile`]), the centroid of the area of every loop and of the face.
+//! 1. **Profiles:** per sheet its profile ([`face_profile`]), the centroid of the area of every loop and of the face.
 //! 2. **Course:** per section the direction of the loft there, from the centroid of the section before to that of the
 //!    section after it (at the ends to the only neighbour). A section whose plane contains it fails; a section whose
 //!    normal points against it is read backwards, so that all loops run the same way about the loft. A section that
@@ -46,10 +46,10 @@ use pm_numerics::{
     compare_with_tolerance, first_of_least, larger_exact, least_ordered_assignment, part_bounds, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, Direction, EdgeId, FaceId, LaneId, VertexId, World};
+use pm_topology::{BodyId, Direction, EdgeId, FaceId, VertexId, World};
 
 use crate::prelude::*;
-use crate::product::{Profile, profile, tolerance};
+use crate::product::{Profile, Step, face_profile, tolerance};
 use crate::{EdgeSplit, SweepEnd};
 
 /// The accuracy of the integrals of the area of a loop for its centroid, relative to the square of the diagonal of
@@ -395,7 +395,7 @@ pub(crate) fn match_sections(
         .sections
         .into_iter()
         .map(|s| Section {
-            profile: profile(world, s.body).expect("a sheet split at points of its edges stays a planar sheet"),
+            profile: face_profile(world, s.body).expect("a sheet split at points of its edges stays a planar sheet"),
             ..s
         })
         .collect();
@@ -524,8 +524,8 @@ fn guide_runs(world: &World, sections: &[Section], guides: &[SheetGuide]) -> Res
                 section: index(k),
             };
             let mut hits: Vec<(f64, SectionPoint, Vec3)> = Vec::new();
-            for &l in &section.profile.loops[section.outer] {
-                let edge = world.lane(l).edge();
+            for step in &section.profile.contours[section.outer] {
+                let edge = world.edge(step.edge);
                 for (i, piece) in guide.chain.pieces().iter().enumerate() {
                     let found = piece
                         .curve
@@ -630,23 +630,23 @@ pub(crate) fn rails(
 /// `body` is a sheet of one face on a plane.
 ///
 /// # Cost
-/// The profile ([`profile`]); per loop the integrals of its area ([`OrientedLoopRef::uv_area_centroid`]).
+/// The profile ([`face_profile`]); per loop the integrals of its area ([`OrientedLoopRef::uv_area_centroid`]).
 fn read_section(world: &World, body: BodyId) -> Section {
-    let Some(p) = profile(world, body) else {
+    let Some(p) = face_profile(world, body) else {
         panic!("the section {body:?} of a loft is a sheet of one face on a plane");
     };
-    let face = world.face(p.face);
+    let face = world.face(p.face().face);
     let outer = face
         .outer_loop()
         .expect("a planar sheet lies inside its outer loop, which a plane always has");
     let mut area = 0.0;
     let mut moment = Vec3::ZERO;
-    let mut loop_centroids = Vec::with_capacity(p.loops.len());
+    let mut loop_centroids = Vec::with_capacity(p.contours.len());
     for lp in face.loops() {
         let (a, uv) = lp
             .uv_area_centroid(CENTROID_TARGET)
             .expect("the area of a loop of lines, arcs and curves of a sketch converges");
-        let centroid = p.plane.eval(uv.x, uv.y);
+        let centroid = p.face().plane.eval(uv.x, uv.y);
         area += a;
         moment = moment + centroid * a;
         loop_centroids.push(centroid);
@@ -784,51 +784,48 @@ fn match_loops(sections: &[Section], courses: &[Course]) -> Result<Vec<Vec<usize
     Ok(chains)
 }
 
-/// The pieces of the loop of `lanes` in the order in which the loop is read: from the start of its first lane along
-/// the lanes, or for `reversed` backwards from the same point. A ring edge is one piece from the start of its curve
+/// The pieces of the loop of `steps` in the order in which the loop is read: from the start of its first step along
+/// the steps, or for `reversed` backwards from the same point. A ring edge is one piece from the start of its curve
 /// around, run with the loop.
 ///
 /// # Parameters
 /// - `world`: the world of the sheet.
-/// - `lanes`: the lanes of the loop in its order.
+/// - `steps`: the steps of the loop in its order.
 /// - `reversed`: the loop is read backwards ([`Course::reversed`]).
 ///
 /// # Cost
-/// O(lanes), one allocation.
-fn read_loop(world: &World, lanes: &[LaneId], reversed: bool) -> Vec<Piece> {
-    let piece = |l: LaneId| {
-        let lane = world.lane(l);
-        let (start, end) = lane.range();
+/// O(steps), one allocation.
+fn read_loop(world: &World, steps: &[Step], reversed: bool) -> Vec<Piece> {
+    let piece = |step: Step| {
+        let edge = world.edge(step.edge);
+        let (start, end) = step.range(world);
         let direction = if reversed {
-            lane.direction().reversed()
+            step.direction.reversed()
         } else {
-            lane.direction()
+            step.direction
         };
-        let vertex = if reversed {
-            lane.end_vertex()
-        } else {
-            lane.start_vertex()
-        };
-        let (from, to) = if lane.edge().is_ring() {
-            direction.ordered(lane.edge().t0(), lane.edge().t1())
+        let (first, last) = step.vertices(world);
+        let vertex = if reversed { last } else { first };
+        let (from, to) = if edge.is_ring() {
+            direction.ordered(edge.t0(), edge.t1())
         } else if reversed {
             (end, start)
         } else {
             (start, end)
         };
         Piece {
-            edge: lane.edge().id(),
+            edge: step.edge,
             direction,
             from,
             to,
-            start: vertex.map_or(Place::Seam, |v| Place::Vertex(v.id())),
+            start: vertex.map_or(Place::Seam, Place::Vertex),
             connection: None,
         }
     };
     if reversed {
-        lanes.iter().rev().map(|&l| piece(l)).collect()
+        steps.iter().rev().map(|&step| piece(step)).collect()
     } else {
-        lanes.iter().map(|&l| piece(l)).collect()
+        steps.iter().map(|&step| piece(step)).collect()
     }
 }
 
@@ -923,7 +920,7 @@ fn match_chain(
 ) -> Result<Vec<Vec<Piece>>, LoftError> {
     let n = sections.len();
     let read: Vec<Vec<Piece>> = (0..n)
-        .map(|k| read_loop(world, &sections[k].profile.loops[chain[k]], courses[k].reversed))
+        .map(|k| read_loop(world, &sections[k].profile.contours[chain[k]], courses[k].reversed))
         .collect();
     let matched = if connections.is_empty() {
         from_reference(world, sections, courses, chain, &read, start)

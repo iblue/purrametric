@@ -950,6 +950,9 @@ export const en = {
     'The path is closed, but the twist is no whole number of turns: the profile would not meet itself at the start.',
   'error.Operation.Sweep.Reverses':
     'The path leads the profile back to the other side of its plane; the body would fold onto itself.',
+  'error.Operation.Sweep.TouchesAxis':
+    'The profile touches the axis between {o0} and {o1}: the surface would meet itself in a single point there. ' +
+    'Keep the profile off the axis, or end it there.',
   'error.Operation.Loft.SectionAlongLoft':
     'The plane of {o0} runs along the loft. The sections must lie across the direction from one to the next.',
   'error.Operation.Loft.LoopCountMismatch':

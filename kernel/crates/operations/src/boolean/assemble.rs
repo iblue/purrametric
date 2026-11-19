@@ -40,6 +40,7 @@ use crate::arrangement::stamp::Stamped;
 use crate::arrangement::table::Table;
 use crate::boolean::regions::{Class, Classes};
 use crate::boolean::{BoolOp, BooleanError, Operands};
+use crate::product::sheet_bodies;
 
 /// Whether a piece of `side` (0 the target, 1 the tool) with `class` stays for `op`, by the table of the module.
 fn kept(op: BoolOp, side: usize, class: Class) -> bool {
@@ -161,14 +162,7 @@ fn arrange_sheets(world: &mut World, ops: &Operands) -> Vec<BodyId> {
             world.remove_body(b);
             continue;
         }
-        let shells = world.regroup_shells(b);
-        result.push(b);
-        for &s in &shells[1..] {
-            let name = world.body(b).name().clone();
-            let piece = world.add_body(BodyKind::Sheet, name);
-            world.move_shell(s, piece);
-            result.push(piece);
-        }
+        result.extend(sheet_bodies(world, b));
     }
     result
 }

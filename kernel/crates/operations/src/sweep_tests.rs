@@ -19,12 +19,12 @@ use crate::tests::{assert_mesh_encloses, circle, entity, name, name_edges_and_ve
 use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd, SweepError, SweepPath};
 
 /// The axis of the revolutions: the y axis, in the ground plane of the profiles.
-fn y_axis() -> Line {
+pub(crate) fn y_axis() -> Line {
     Line::new(Vec3::ZERO, Vec3::Y)
 }
 
 /// The closed polygon through `corners` in the ground plane, counterclockwise seen from +z.
-fn polygon(corners: &[Vec3]) -> ProfileLoop {
+pub(crate) fn polygon(corners: &[Vec3]) -> ProfileLoop {
     let n = corners.len();
     let segments = (0..n)
         .map(|i| segment(corners[i], corners[(i + 1) % n], i as u32 + 1))
@@ -37,7 +37,7 @@ fn polygon(corners: &[Vec3]) -> ProfileLoop {
 
 /// The half disc of radius `r` about the origin on the side x ≥ 0: the arc counterclockwise from (0, −r) to (0, r),
 /// then the diameter down the axis.
-fn half_disc(r: f64) -> ProfileLoop {
+pub(crate) fn half_disc(r: f64) -> ProfileLoop {
     let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
     let (bottom, top) = (Vec3::new(0.0, -r, 0.0), Vec3::new(0.0, r, 0.0));
     ProfileLoop {
@@ -339,7 +339,7 @@ fn square() -> ProfileLoop {
 }
 
 /// The segment of a line from `a` to `b`.
-fn straight(a: Vec3, b: Vec3) -> ChainPiece {
+pub(crate) fn straight(a: Vec3, b: Vec3) -> ChainPiece {
     let d = b - a;
     ChainPiece::new(
         Curve::Line(Line::new(a, d * (1.0 / d.length()))),
@@ -350,7 +350,7 @@ fn straight(a: Vec3, b: Vec3) -> ChainPiece {
 }
 
 /// The arc about `centre` with the axis `axis` from `from` by `angle`, counterclockwise about the axis.
-fn arc(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> ChainPiece {
+pub(crate) fn arc(centre: Vec3, axis: Vec3, from: Vec3, angle: f64) -> ChainPiece {
     let frame = Frame::new(centre, axis, from - centre).expect("not parallel");
     ChainPiece::new(
         Curve::Circle(Circle::new(frame, (from - centre).length())),
@@ -550,7 +550,7 @@ fn failures_of_the_sweep_along_a_path() {
 }
 
 /// `path` with the twist `rate` in radians per length.
-fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
+pub(crate) fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
     SweepPath {
         twist: rate,
         ..path.clone()
@@ -558,7 +558,7 @@ fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
 }
 
 /// The path of `segments` in the plane y = 0.
-fn in_xz(segments: Vec<ChainPiece>, closed: bool) -> SweepPath {
+pub(crate) fn in_xz(segments: Vec<ChainPiece>, closed: bool) -> SweepPath {
     SweepPath {
         chain: CurveChain::new(segments, closed),
         normal: Vec3::Y,
@@ -910,7 +910,7 @@ fn named_cells(profile: ProfileLoop, path: &SweepPath) -> (usize, usize, usize) 
 }
 
 /// A rectangle of 2 by 1 about the origin in the ground plane, which half a turn maps onto itself.
-fn rectangle_about_the_origin() -> ProfileLoop {
+pub(crate) fn rectangle_about_the_origin() -> ProfileLoop {
     polygon(&[
         Vec3::new(-1.0, -0.5, 0.0),
         Vec3::new(1.0, -0.5, 0.0),

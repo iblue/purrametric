@@ -318,6 +318,21 @@ pub trait OrientedEdgeRef {
     /// C′(t), in the direction of the edge (rising parameter), without orientation. Not normalized.
     fn tangent(self, t: f64) -> Vec3;
 
+    /// The tangent of the curve at t in the direction of travel `direction`: C′(t), negated for `Against`. Not
+    /// normalized. What [`OrientedLaneRef::tangent`] is for a lane, for a run through the edge that is no lane, e.g. a
+    /// step of a contour of curves.
+    ///
+    /// # Parameters
+    /// - `direction`: the direction in which the edge is run.
+    /// - `t`: the parameter of the curve.
+    ///
+    /// # Returns
+    /// The derivative of the curve at `t`, pointing the way of travel.
+    ///
+    /// # Cost
+    /// One evaluation of the derivative.
+    fn tangent_along(self, direction: Direction, t: f64) -> Vec3;
+
     /// The length of the curve over the range of the edge.
     ///
     /// # Cost
@@ -435,7 +450,7 @@ impl OrientedLoopRef for LoopRef<'_> {
 
 impl OrientedLaneRef for LaneRef<'_> {
     fn tangent(self, t: f64) -> Vec3 {
-        self.edge().tangent(t) * sign::tangent(self.direction())
+        self.edge().tangent_along(self.direction(), t)
     }
 
     fn uv_tangent(self, t: f64) -> Vec2 {
@@ -506,6 +521,10 @@ impl OrientedEdgeRef for EdgeRef<'_> {
 
     fn tangent(self, t: f64) -> Vec3 {
         self.curve().derivative(t)
+    }
+
+    fn tangent_along(self, direction: Direction, t: f64) -> Vec3 {
+        self.tangent(t) * sign::tangent(direction)
     }
 
     fn length(self) -> f64 {

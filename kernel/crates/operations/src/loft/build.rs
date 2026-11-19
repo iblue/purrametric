@@ -114,9 +114,10 @@ fn smooth_rails(world: &World, sections: &[Section], chain: &MatchedLoop) -> Vec
         .rails
         .iter()
         .map(|rail| {
-            rail.iter()
-                .zip(sections)
-                .all(|(&v, s)| s.profile.joins.get(&v).is_some_and(|&join| is_smooth(world, v, join)))
+            rail.iter().zip(sections).all(|(&v, s)| {
+                let through = s.profile.joins.get(&v).and_then(|join| join.through());
+                through.is_some_and(|steps| is_smooth(world, v, steps))
+            })
         })
         .collect()
 }
@@ -825,7 +826,7 @@ fn build(
     let n = sections.len();
     let ends = [(SweepEnd::Start, &sections[0]), (SweepEnd::End, &sections[n - 1])];
     let mut face_name = |world: &World, cell: LoftCell<'_>| name(world, cell).unwrap_or_else(|| unnamed(cell));
-    let caps = ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face, end)));
+    let caps = ends.map(|(end, s)| face_name(world, LoftCell::Cap(s.profile.face().face, end)));
     let side_names: Vec<Name> = sides
         .iter()
         .map(|side| face_name(world, LoftCell::Side(&side.edges, &side.guide_pieces)))
@@ -875,8 +876,8 @@ fn build(
         add_cap(
             world,
             shell,
-            &s.profile,
-            s.profile.plane.clone(),
+            s.profile.face(),
+            s.profile.face().plane.clone(),
             |e| cells.copies.edges[&(e, end)],
             reversed,
             cap,
