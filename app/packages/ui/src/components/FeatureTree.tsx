@@ -319,7 +319,14 @@ export function FeatureTree() {
           error={failed}
           warning={warned}
           expanded={expanded}
-          onClick={(multiple) => select(feature.name, multiple)}
+          onClick={(multiple) => {
+            if (modeKind === 'editFeature' && feature.spec.type === 'plane') {
+              // A plane feature is also its plane: with a page open, its row is picked like the plane in the view.
+              pickIntoDraft(app, ui, { kind: 'plane', name: feature.name });
+            } else {
+              select(feature.name, multiple);
+            }
+          }}
           onToggle={parent ? () => toggle(feature.name) : undefined}
           onDoubleClick={() => {
             if (modeKind === 'model') {

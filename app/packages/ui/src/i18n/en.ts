@@ -567,7 +567,7 @@ export const en = {
   'trimSurface.tool.plane': 'Plane',
   'trimSurface.toolBodies': 'Trim tool',
   'trimSurface.toolBodiesHint':
-    'Pick a face of each body to trim at, a surface or a solid. The bodies stay as they are.',
+    'Pick a face of each body to trim at, a surface or a solid, or pick a plane. The tool stays as it is.',
   'trimSurface.toolPlane': 'Trim plane',
   'trimSurface.keep': 'Keep',
   'trimSurface.keep.front': 'In front of the tool',

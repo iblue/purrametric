@@ -245,6 +245,8 @@ Ein Stück des Ziels, das auf einem Sheet als Werkzeug liegt, zählt wie bei jed
 
 **Im Kernel:** `boolean` lässt ein Sheet als Werkzeug eines Sheets zu (vorher `SheetOperands`; der Fehler bleibt für die Vereinigung). Ob ein Sheet als Werkzeug ein Sheet teilt, sagt die Schnittkette, die in einer Face endet; ein Rand „im Material“ wie beim Solid gibt es nicht. `FaceAlgorithmsBodyRef::side` meldet „keine Seite“ für einen Punkt in der Fläche eines Sheets jenseits seines Rands, statt das als Bug zu werten. Das Feature ist `TrimSurfaceFeature` mit `targets`, `tool` (`Bodies` oder `Plane`) und `keep`; ob getrimmt wurde, liest es an einer neuen Edge unter denen, die der Boolean meldet.
 
+**Auf der Seite** hat das Werkzeug ein Feld, gleich welcher Art es ist. Eine Base Plane oder eine Plane, die in dieses Feld gewählt wird, ist das Werkzeug: Die Wahl „Trimmen an“ muss dafür nicht vorher umgestellt werden, und das Feld bleibt aktiv. Eine Face steht für ihren Body, solange an Körpern getrimmt wird, und für ihre Ebene, sobald an einer Ebene getrimmt wird; nur dafür braucht es die Wahl. Eine Plane lässt sich auch im Feature Tree wählen, während eine Seite offen ist, wie eine Base Plane.
+
 **Nicht gebaut:** das gegenseitige Trimmen mehrerer Flächen mit Zusammenfügen (dazu fehlt Knit), ein Sketch als Werkzeug (heute: seine Kurven als Fläche extrudieren und daran trimmen) und die Wahl einzelner Stücke durch Anklicken; wer von mehreren Stücken einer Seite eines nicht will, löscht es mit Delete Body.
 
 ### Extend Surface

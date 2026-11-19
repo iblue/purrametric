@@ -18,6 +18,9 @@ const MESH_TOLERANCE = 1e-4;
 /** The part: a sheet in the plane y = 0 and a sheet across it in the plane x = 5, the first trimmed at the second. */
 const PART = new URL('../../kernel/parts/trim/sheet-at-a-sheet-across-it.part.json', import.meta.url);
 
+/** The part: the same sheet in the plane y = 0, trimmed at a construction plane 5 beyond Right. */
+const PLANE_PART = new URL('../../kernel/parts/trim/sheet-at-a-plane.part.json', import.meta.url);
+
 /** The bodies of the main view in its order, each with its first face. */
 async function bodies(page: Page): Promise<readonly { readonly name: number; readonly face: number }[]> {
   return page.evaluate(() =>
@@ -92,4 +95,42 @@ test('a surface is trimmed at a surface picked in the view, on either side of it
   const behind = await extentAlongX(page, wall.face);
   expect(behind[ahead ? 0 : 1]).toBeCloseTo(WALL_ENDS[ahead ? 0 : 1], 3);
   expect(behind[ahead ? 1 : 0]).toBeCloseTo(CUT, 3);
+});
+
+test('a surface is trimmed at a plane picked into the field of the tool', async ({ page, kernel }) => {
+  await page.goto(appUrl(kernel));
+  await expect.poll(async () => (await snapshot(page)).connection, { timeout: CONNECT_TIMEOUT }).toBe('ready');
+  const content = await readFile(PLANE_PART);
+  await page.evaluate((text) => window.purrametric?.actions.openPart(text, 'trim'), content.toString());
+  await expect.poll(async () => (await snapshot(page)).bodies).toBe(1);
+
+  // Without its trim the wall is whole again.
+  const feature = page.getByRole('treeitem', { name: 'Trim surface 1', exact: true });
+  await feature.click({ button: 'right' });
+  await page.getByRole('menuitem', { name: 'Delete feature', exact: true }).click();
+  await expect.poll(async () => (await snapshot(page)).features.length).toBe(3);
+  const [wall] = await bodies(page);
+  if (wall === undefined) throw new Error('a body');
+
+  // The wall is picked to trim; the plane is picked in the tree into the field of the tool as it opens, for bodies:
+  // the tool becomes that plane without a change of its kind first, and its field stays the active one.
+  await page.getByRole('button', { name: 'Zoom to fit', exact: true }).click();
+  await page.getByRole('tab', { name: 'Surfaces', exact: true }).click();
+  await page.getByRole('button', { name: 'Trim surface', exact: true }).click();
+  await clickObject(page, wall.face);
+  await page.getByRole('listbox', { name: 'Trim tool', exact: true }).click();
+  await page.getByRole('tab', { name: 'Feature tree', exact: true }).click();
+  await page.getByRole('treeitem', { name: 'Plane 1', exact: true }).click();
+  await page.getByRole('tab', { name: 'Feature settings', exact: true }).click();
+  await expect(page.getByRole('combobox', { name: 'Trim at', exact: true })).toHaveValue('plane');
+  const plane = page.getByRole('listbox', { name: 'Trim plane', exact: true });
+  await expect(plane.getByRole('option')).toHaveCount(1);
+  await expect(plane).toHaveClass(/active/);
+  await accept(page);
+  expect((await snapshot(page)).features.at(-1)).toMatchObject({ type: 'trimSurface', status: 'ok' });
+
+  // In front of the plane, which faces +x: from the cut to the end of the wall.
+  const front = await extentAlongX(page, wall.face);
+  expect(front[0]).toBeCloseTo(CUT, 3);
+  expect(front[1]).toBeCloseTo(WALL_ENDS[1], 3);
 });

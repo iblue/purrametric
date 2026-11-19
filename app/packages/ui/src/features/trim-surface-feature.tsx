@@ -1,5 +1,7 @@
 // The trim surface feature: surface bodies trimmed at a tool, bodies or a plane, of which the pieces in front of the
-// tool or behind it remain; the tool stays as it is. Bodies are picked by one of their faces.
+// tool or behind it remain; the tool stays as it is. Bodies are picked by one of their faces. The tool has one field
+// on the page, whatever its kind: a base plane or a construction plane picked into it is the plane to trim at, and a
+// face stands for its body or, once the tool is a plane, for the plane it lies in.
 import type { NameId } from '@purrametric/protocol';
 import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
 
@@ -17,7 +19,7 @@ import {
   type SelectionField,
   type SpecOf,
 } from './feature-module';
-import { DEFAULT_PLANE_CHOICE, planeChoiceField } from './plane-choice';
+import { DEFAULT_PLANE_CHOICE, pickedChoice, planeChoiceField } from './plane-choice';
 
 type TrimSpec = SpecOf<'trimSurface'>;
 
@@ -47,17 +49,39 @@ const TARGETS = nameListField<TrimSpec>(
   (hit, _, state) => pickedSheet(hit, state),
 );
 
-/** The field of the bodies trimmed at, solids or surfaces, each picked by one of its faces. */
-const TOOL_BODIES = nameListField<TrimSpec>(
-  { id: 'toolBodies', label: 'trimSurface.toolBodies', hint: 'trimSurface.toolBodiesHint', kinds: ['face'] },
+/**
+ * The id of the field of the tool, of either kind: the field stays the active one when the kind of the tool changes.
+ */
+const TOOL_FIELD = 'tool';
+
+/** The bodies trimmed at as a list of names, each picked by one of its faces. */
+const TOOL_BODY_NAMES = nameListField<TrimSpec>(
+  {
+    id: TOOL_FIELD,
+    label: 'trimSurface.toolBodies',
+    hint: 'trimSurface.toolBodiesHint',
+    kinds: ['face', 'basePlane', 'plane'],
+  },
   (spec) => (spec.tool.type === 'bodies' ? spec.tool.bodies : []),
   (spec, bodies) => ({ ...spec, tool: { type: 'bodies', bodies } }),
   (hit, _, state) => pickedBody(hit, state),
 );
 
+/**
+ * The field of the bodies trimmed at, solids or surfaces, each picked by one of its faces. A base plane or a
+ * construction plane picked into it is no body: the tool becomes that plane.
+ */
+const TOOL_BODIES: SelectionField<'trimSurface'> = {
+  ...TOOL_BODY_NAMES,
+  pick(spec, hit, state) {
+    const plane = hit.kind === 'basePlane' || hit.kind === 'plane' ? pickedChoice(hit) : null;
+    return plane === null ? TOOL_BODY_NAMES.pick(spec, hit, state) : { ...spec, tool: { type: 'plane', plane } };
+  },
+};
+
 /** The field of the plane trimmed at: one base plane, planar face or construction plane. */
 const TOOL_PLANE = planeChoiceField<TrimSpec>(
-  { id: 'toolPlane', label: 'trimSurface.toolPlane' },
+  { id: TOOL_FIELD, label: 'trimSurface.toolPlane' },
   (spec) => (spec.tool.type === 'plane' ? spec.tool.plane : DEFAULT_PLANE_CHOICE),
   (spec, plane) => ({ ...spec, tool: { type: 'plane', plane } }),
 );

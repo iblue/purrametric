@@ -584,7 +584,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'trimSurface.tool.plane': 'Ebene',
   'trimSurface.toolBodies': 'Trimmwerkzeug',
   'trimSurface.toolBodiesHint':
-    'Eine Fläche jedes Körpers wählen, an dem getrimmt wird, Fläche oder Volumenkörper. Die Körper bleiben, wie sie sind.',
+    'Eine Fläche jedes Körpers wählen, an dem getrimmt wird, Fläche oder Volumenkörper, oder eine Ebene. Das Werkzeug bleibt, wie es ist.',
   'trimSurface.toolPlane': 'Trimmebene',
   'trimSurface.keep': 'Behalten',
   'trimSurface.keep.front': 'Vor dem Werkzeug',

@@ -1453,6 +1453,24 @@ describe('Viewport', () => {
     expect(viewer.pickable).toEqual(['basePlane', 'face', 'plane']);
   });
 
+  it('takes a construction plane clicked in the tree into the active field of an open page', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Sketch', 1));
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    rightClick(overlayOf(container));
+    fireEvent.click(menuItem('token.Plane'));
+    // The page of the new plane is open with the field of its base active; the tree is one tab away.
+    fireEvent.click(screen.getByRole('tab', { name: t('left.tree') }));
+    fireEvent.click(await row(feature('Plane', 1)));
+    const mode = app.store.getState().mode;
+    expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
+      type: 'plane',
+      definition: { type: 'offset', base: { type: 'on', reference: 17 } },
+    });
+    expect(app.store.getState().selection).toEqual([]);
+  });
+
   it('offers a sketch on a construction plane from its context menu, which selects the plane', async () => {
     const viewer = new ViewerDouble();
     const { app, container } = renderShell({ viewer });

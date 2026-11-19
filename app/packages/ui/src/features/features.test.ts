@@ -1442,6 +1442,21 @@ describe('the trim surface feature', () => {
     });
   });
 
+  it('takes a plane picked into the field of the bodies as the tool, and keeps that field the active one', () => {
+    const state = stateWithFaces([], true);
+    const [, bodies] = FEATURES.trimSurface.fields(atBodies);
+    expect(bodies?.kinds).toEqual(['face', 'basePlane', 'plane']);
+    expect(bodies?.pick(atBodies, { kind: 'basePlane', plane: 'Right' }, state)).toEqual(atPlane);
+    expect(bodies?.pick(atBodies, { kind: 'plane', name: PLANE }, state)?.tool).toEqual({
+      type: 'plane',
+      plane: { type: 'on', reference: PLANE },
+    });
+    // A face stands for its body while the tool is bodies, not for the plane it lies in.
+    expect(bodies?.pick(atBodies, { kind: 'face', name: 3 }, state)?.tool).toEqual({ type: 'bodies', bodies: [9, 11] });
+    const [, plane] = FEATURES.trimSurface.fields(atPlane);
+    expect(plane?.id).toBe(bodies?.id);
+  });
+
   it('picks a plane to trim at once the tool is a plane, and forgets the tool of the other kind', () => {
     const state = stateWithFaces([], true);
     expect(withToolKind(atBodies, 'bodies')).toBe(atBodies);
