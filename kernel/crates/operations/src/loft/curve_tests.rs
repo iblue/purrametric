@@ -10,7 +10,7 @@ use pm_numerics::{LINEAR_RESOLUTION, Vec3, asin, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, World};
 
-use super::operation_tests::{namer, square_of};
+use super::operation_tests::{line_and_arc_from, namer, square_of};
 use super::tests::sheet;
 use super::{LoftCell, LoftError, SectionPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
@@ -383,6 +383,44 @@ fn a_guide_through_the_ends_of_the_sections_leads_the_boundary_edge() {
         "{measured} against {}",
         4.0 + segment
     );
+}
+
+#[test]
+fn the_joint_of_a_guide_through_the_ends_cuts_the_face_and_both_boundary_edges() {
+    // A line up from the origin to the height 1 and on along an arc of radius 2 that bends to −x, to
+    // (√3 − 2, 0, 2): the guide through the starts of two lines along x, 2 apart.
+    let guide = line_and_arc_from(Vec3::ZERO, -Vec3::X);
+    let mut world = World::new();
+    let mut sections = vec![
+        chain(&mut world, 0, &[(0.0, 0.0), (2.0, 0.0)], 0.0),
+        chain(&mut world, 1, &[(sqrt(3.0) - 2.0, 0.0), (2.0, 0.0)], 2.0),
+    ];
+    // Per edge of a side edge its place along it and the pieces of the guide beside it.
+    let mut rails: Vec<(u32, Vec<(u32, u32)>)> = Vec::new();
+    let mut named = namer();
+    let body = world
+        .loft_curves(&mut sections, &[], &[guide], name(Token::Body, 2), |w, cell| {
+            if let LoftCell::Rail(_, place, pieces) = cell {
+                rails.push((place, pieces.to_vec()));
+            }
+            named(w, cell)
+        })
+        .expect("a loft of curves along a guide of two pieces");
+    checked(&mut world, sections, body);
+    // The part beside the line and the part beside the arc: two faces, an edge across between them, and each
+    // boundary edge beside the contours cut where the pieces of the guide join.
+    assert_eq!(counts(&world, body), (2, 7, 6, 6));
+    let beside = |piece: u32| vec![(0, piece)];
+    assert_eq!(
+        rails,
+        vec![(0, beside(0)), (1, beside(1)), (0, beside(0)), (1, beside(1))],
+        "the side edge along the guide, then the one at the other end, each in two edges"
+    );
+    // On y = 0 between the guide and x = 2: the rectangle of 2 by 1 beside the line, and beside the arc
+    // ∫ (4 − √(4 − s²)) ds over [0, 1] = 4 − √3/2 − 2 asin(1/2).
+    let exact = 2.0 + 4.0 - sqrt(3.0) / 2.0 - 2.0 * asin(0.5);
+    let measured = area(&world, body);
+    assert!((measured - exact).abs() < 1e-6, "{measured} against {exact}");
 }
 
 #[test]

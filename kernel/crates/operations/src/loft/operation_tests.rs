@@ -1106,7 +1106,7 @@ fn line_and_arc(out: Vec3) -> SheetGuide {
 
 /// The guide from `start` at z = 0 up a line to the height 1, then along the arc of radius 2 tangent to it that bends
 /// toward the horizontal unit `out`, up to the height 2, 2 − √3 further out than `start`.
-fn line_and_arc_from(start: Vec3, out: Vec3) -> SheetGuide {
+pub(crate) fn line_and_arc_from(start: Vec3, out: Vec3) -> SheetGuide {
     let up = ChainPiece::new(Curve::Line(Line::new(start, Vec3::Z)), 0.0, 1.0, false);
     // The circle about the point 2 further out at the height 1 in the vertical plane of `out`, from its point nearest
     // `start` upward: the angle π from x = out about the normal out × z.

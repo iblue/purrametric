@@ -484,6 +484,95 @@ fn the_side_edges_at_the_ends_of_open_sections_are_fixed_connectors_on_open_outl
 }
 
 #[test]
+fn a_guide_of_two_curves_through_the_ends_names_the_parts_of_the_boundary_after_its_curves() {
+    // A line along x on Top and one 2 above it; on Front, where sketch x is world x and sketch y is world z, the guide
+    // through their starts: a line up from the origin to the height 1 and an arc of radius 2 about (−2, 1) that bends
+    // to −x, to (√3 − 2, 2).
+    let reach = sqrt(3.0) - 2.0;
+    let mut part = Part::new(Arc::new(Collect::default()));
+    let (bottom, first) = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &polyline(&[(0.0, 0.0), (2.0, 0.0)]),
+    );
+    let plane = above_top(&mut part, 2.0);
+    let (top, second) = sketch_on(&mut part, plane, &polyline(&[(reach, 0.0), (2.0, 0.0)]));
+    let turn = PI / 12.0;
+    let corners = [
+        (0.0, 0.0),
+        (0.0, 1.0),
+        (-2.0, 1.0),
+        (2.0 * cos(turn) - 2.0, 1.0 + 2.0 * sin(turn)),
+        (reach, 2.0),
+    ];
+    let mut edits: Vec<SketchEdit> = corners
+        .map(|(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .to_vec();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(2),
+            start: created(1),
+            mid: created(3),
+            end: created(4),
+        }),
+        construction: false,
+    });
+    let (guide, drawn) = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Front), &edits);
+    let (up, bend) = (&drawn[5][0], &drawn[6][0]);
+    let profile = vec![
+        reference(&part, bottom, &first[2][0]),
+        reference(&part, top, &second[2][0]),
+    ];
+    let guides = vec![reference(&part, guide, up), reference(&part, guide, bend)];
+    let name = part.new_feature_name(Token::Loft);
+    let feature = LoftFeature::new(name, profile, None, Vec::new(), guides, ProfileResult::Surface);
+    let at = part.insert(Feature::Loft(feature));
+    part.regenerate(at).expect("the guided surface regenerates");
+    // On y = 0 between the guide and x = 2: the rectangle of 2 by 1 beside the line, and beside the arc
+    // ∫ (4 − √(4 − s²)) ds over [0, 1] = 4 − √3/2 − 2 asin(1/2).
+    let areas = sheet_areas(&part, at);
+    assert_eq!(areas.len(), 1);
+    let exact = 6.0 - sqrt(3.0) / 2.0 - PI / 3.0;
+    assert!((areas[0] - exact).abs() < 1e-6, "{} against {exact}", areas[0]);
+    let feature = part.features()[at].name().clone();
+    let created = |role: Token, sources: &[&Name]| {
+        Name::created(feature.clone(), role, sources.iter().map(|&n| n.clone()).collect())
+    };
+    let sorted = |mut names: Vec<Name>| {
+        names.sort();
+        names
+    };
+    // The points are edits 0 and 1, the line is edit 2.
+    let (p, q) = (|i: usize| &first[i][0], |i: usize| &second[i][0]);
+    assert_eq!(
+        faces_with_role(&part, at, Token::Side),
+        sorted(vec![
+            created(Token::Side, &[p(2), q(2), up]),
+            created(Token::Side, &[p(2), q(2), bend])
+        ])
+    );
+    assert_eq!(
+        edges_with_role(&part, at, Token::SideEdge),
+        sorted(vec![
+            created(Token::SideEdge, &[p(0), q(0), up]),
+            created(Token::SideEdge, &[p(0), q(0), bend]),
+            created(Token::SideEdge, &[p(1), q(1), up]),
+            created(Token::SideEdge, &[p(1), q(1), bend]),
+        ]),
+        "each boundary edge beside the lines in two parts, told apart by the curve of the guide beside it"
+    );
+}
+
+#[test]
 fn open_sections_whose_ends_match_either_way_name_the_sketch_of_the_section() {
     // A line along x below and one along y above, both about the z axis.
     let (mut part, [bottom, top], [first, second]) = two_chains(&[(-1.0, 0.0), (1.0, 0.0)], &[(0.0, -1.0), (0.0, 1.0)]);
