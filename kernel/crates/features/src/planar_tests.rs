@@ -1,5 +1,6 @@
 //! Tests of the planar surface feature over the part: a region, the curves of a sketch, the edges of a body and a mix
-//! of both as the boundary; the names of what it builds; which way the face turns; and the failures a user can cause.
+//! of both as the boundary; the names of what it builds; the plane of the face and which way it turns, with sketches
+//! in that plane and in others; and the failures a user can cause.
 
 use std::sync::Arc;
 
@@ -268,17 +269,83 @@ fn a_line_of_a_sketch_and_the_edges_of_a_body_close_a_face_together() {
     assert_eq!(edges, expected);
 }
 
+/// The lane of the edge named `name` of `body`, which has one.
+fn lane_of<'a>(state: &'a State, body: BodyId, name: &Name) -> pm_topology::LaneRef<'a> {
+    let edge = state
+        .world()
+        .body(body)
+        .edges()
+        .find(|e| e.name() == Some(name))
+        .expect("the edge of that name");
+    edge.lanes().next().expect("a lane")
+}
+
+#[test]
+fn a_line_of_a_sketch_closes_edges_that_lie_in_another_plane_than_its_sketch() {
+    // The wall over the side y = 0 of the box of walls: its top edge and its two upright edges, closed at the ground
+    // by a line of a sketch on Top. The line lies in Top and in the upright plane of the wall, the three edges only
+    // in the latter: that is the plane of the face.
+    let mut part = box_walls();
+    let closing = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (20.0, 0.0)]));
+    let line = closing[2][0].clone();
+    let before = last(&part).clone();
+    let in_wall = |e: EdgeRef<'_>| e.vertices().all(|v| v.point().y.abs() < 1e-9);
+    let top = edges_where(&before, |e| in_wall(e) && at_height(e, 10.0));
+    let upright = edges_where(&before, |e| in_wall(e) && e.lanes().count() == 2);
+    assert_eq!((top.len(), upright.len()), (1, 2));
+    let mut boundary = vec![reference(&part, &line), reference(&part, &top[0])];
+    boundary.extend(upright.iter().map(|name| reference(&part, name)));
+    let at = planar(&mut part, boundary).expect("the line closes the edges in their plane");
+    let state = part.state_after(at).expect("computed");
+    let [sheet] = new_bodies(state, &before)[..] else {
+        panic!("one sheet");
+    };
+    assert!(near(area(state, sheet), 200.0));
+    assert!(
+        normal(state, sheet).cross(Vec3::Y).length() < 1e-9,
+        "the face is upright"
+    );
+    // No sketch knows that plane with a side: the loop of the face runs against the lane of the first chosen edge,
+    // the top edge of the wall.
+    let feature = part.features()[at].header().name().clone();
+    let copy = Name::created(feature, Token::Copy, vec![top[0].clone()]);
+    let (wall, cover) = (lane_of(state, state.bodies()[0], &top[0]), lane_of(state, sheet, &copy));
+    let middle = (wall.edge().t0() + wall.edge().t1()) / 2.0;
+    assert!(wall.tangent(middle).coincides(-cover.tangent(middle), 1e-9));
+}
+
+#[test]
+fn the_first_sketch_whose_plane_holds_the_boundary_gives_the_plane_and_the_side() {
+    // A line along x on Top, chosen first, and the U on Front that it closes: all four lie in the plane of Front and
+    // not in that of Top. The face lies on Front and faces as Front does.
+    let mut part = new_part();
+    let ground = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (20.0, 0.0)]));
+    let corners = [(0.0, 0.0), (0.0, 10.0), (20.0, 10.0), (20.0, 0.0)];
+    let u = sketch_on(&mut part, BasePlane::Front, &polyline(&corners));
+    let before = last(&part).clone();
+    let mut boundary = vec![reference(&part, &ground[2][0])];
+    boundary.extend(u[4..7].iter().map(|created| reference(&part, &created[0])));
+    let at = planar(&mut part, boundary).expect("the line closes the U");
+    let state = part.state_after(at).expect("computed");
+    let [sheet] = new_bodies(state, &before)[..] else {
+        panic!("one sheet");
+    };
+    assert!(near(area(state, sheet), 200.0));
+    assert!(normal(state, sheet).coincides(BasePlane::Front.frame(false).z(), 1e-9));
+}
+
 #[test]
 fn edges_that_lie_in_no_plane_or_branch_fail_with_the_edges_named() {
     let mut part = box_walls();
+    let diagonal = sketch_on(&mut part, BasePlane::Top, &polyline(&[(0.0, 0.0), (20.0, 10.0)]));
     let state = last(&part).clone();
     let rim = edges_where(&state, |e| e.lanes().count() == 1 && at_height(e, 10.0));
     let ground = edges_where(&state, |e| e.lanes().count() == 1 && at_height(e, 0.0));
     let upright = edges_where(&state, |e| e.lanes().count() == 2);
-    // The whole rim and an edge between two walls: three edges at a corner.
-    let mut branched: Vec<Reference> = rim.iter().map(|name| reference(&part, name)).collect();
-    branched.push(reference(&part, &upright[0]));
-    let error = planar(&mut part, branched).expect_err("three edges at a point");
+    // The edges at the ground and their diagonal from a sketch on Top: three curves at a corner.
+    let mut branched: Vec<Reference> = ground.iter().map(|name| reference(&part, name)).collect();
+    branched.push(reference(&part, &diagonal[2][0]));
+    let error = planar(&mut part, branched).expect_err("three curves at a point");
     let FeatureError::Operation(failure) = error else {
         panic!("{error:?}");
     };
@@ -287,6 +354,19 @@ fn edges_that_lie_in_no_plane_or_branch_fail_with_the_edges_named() {
         "{failure:?}"
     );
     assert_eq!(failure.objects.len(), 3);
+    part.remove(part.features().len() - 1);
+    // The whole rim and an edge between two walls branch as well, but before that they lie in no plane.
+    let mut upright_too: Vec<Reference> = rim.iter().map(|name| reference(&part, name)).collect();
+    upright_too.push(reference(&part, &upright[0]));
+    let error = planar(&mut part, upright_too).expect_err("no plane");
+    let FeatureError::Operation(failure) = error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        matches!(failure.error, OperationError::Planar(PlanarError::NotPlanar(Some(_)))),
+        "{failure:?}"
+    );
+    assert_eq!(failure.objects.len(), 1);
     part.remove(part.features().len() - 1);
     // The rim and the edges at the ground: two loops in two planes.
     let both: Vec<Reference> = rim.iter().chain(&ground).map(|name| reference(&part, name)).collect();

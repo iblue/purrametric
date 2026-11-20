@@ -7,18 +7,19 @@
 //!
 //! | Step | What |
 //! |---|---|
-//! | 1 The plane | given, or the plane through the curves ([`plane_through`]) |
+//! | 1 The plane | the first known plane that holds every curve, or the plane through the curves ([`plane_of`]) |
 //! | 2 Chains | the curves joined at their ends, each end with exactly one other ([`chained`]) |
 //! | 3 Crossings | no two pieces meet except where they follow each other in a loop ([`crossing`]) |
 //! | 4 Direction | every loop turned counterclockwise about the normal, by the sign of its area |
 //! | 5 Nesting | per loop the loops that contain it ([`contains`]): an even number makes an outer contour |
-//! | 6 The side | the normal given, or turned so that a loop runs against a lane it is to continue |
+//! | 6 The side | the normal of a known plane; otherwise so that a loop runs against a lane it is to continue |
 //! | 7 The faces | per outer contour a sheet of one face with its holes ([`built`]) |
 //!
 //! Loops that are known as such (the loops of the regions of a sketch) enter at step 3 with their corners; curves that
 //! are still loose (curves of sketches, edges of bodies) are chained first.
 //!
-//! The world is changed only at step 7, after everything is decided.
+//! The steps are also the order of the errors: a curve off the plane fails at step 1, before chains and areas are
+//! looked at. The world is changed only at step 7, after everything is decided.
 
 use std::cmp::Ordering;
 
@@ -54,20 +55,33 @@ pub struct BoundaryCurve {
     pub source: Name,
 }
 
-/// Which way planar faces face.
+/// What tells the plane of planar faces exactly, and which of its two sides they face.
+///
+/// The faces lie in the plane through their curves. Whoever knows that plane with a side tells the side: a known
+/// plane that holds every curve, otherwise a lane a face is to continue, otherwise the curves alone.
+///
+/// | Given | The plane | The faces face |
+/// |---|---|---|
+/// | a plane of `planes` holds every curve | the first such plane, exactly | along its normal |
+/// | none does, `against` is given | the plane through the curves | so that a loop runs against that curve |
+/// | none does, no `against` | the plane through the curves | along the normal of that plane |
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlanarSide {
+    /// Planes known with their normals, e.g. those of the sketches curves are taken from, in the order they count.
+    pub planes: Vec<Plane>,
+    /// The loose curve the loop of a new face runs against, where no plane of `planes` holds every curve.
+    pub against: Option<AgainstCurve>,
+}
+
+/// A loose curve and the direction along it that the loop of the new face through it runs against: with the
+/// direction of a lane on that curve, the new face continues the face of that lane across the curve, both facing the
+/// same way.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PlanarSide {
-    /// The faces lie in this plane and face along its normal.
-    Plane(Plane),
-    /// The faces lie in the plane through the curves, and face so that the loop through the loose curve of this index
-    /// runs against `direction` along it: with `direction` the direction of a lane on that curve, the new face
-    /// continues the face of that lane across the curve, both facing the same way.
-    Against {
-        /// The index of the curve among the loose curves.
-        curve: usize,
-        /// The direction along the curve the loop of the new face runs against.
-        direction: Direction,
-    },
+pub struct AgainstCurve {
+    /// The index of the curve among the loose curves.
+    pub curve: usize,
+    /// The direction along the curve the loop of the new face runs against.
+    pub direction: Direction,
 }
 
 /// Why curves bound no planar faces.
@@ -82,8 +96,8 @@ pub enum PlanarError {
     Crosses(Name, Name),
     /// The loop through the curve of this source encloses no area.
     NoArea(Name),
-    /// The curve of this source leaves the plane by more than its tolerance; without a source, the curves lie on one
-    /// line and span no plane.
+    /// The curve of this source leaves the plane of the curves by more than its tolerance; without a source, the
+    /// curves lie on one line and span no plane.
     NotPlanar(Option<Name>),
 }
 
@@ -99,8 +113,8 @@ pub enum PlanarCell<'a> {
 }
 
 /// How many points of each curve the plane through the curves is laid through ([`plane_through`]) and each curve is
-/// checked against a plane at first: its ends and two points between, which tell a circle, of which a third of a turn
-/// lies between two of them, from a line.
+/// checked against a plane at ([`Piece::lies_in`]): its ends and two points between, which tell a circle, of which a
+/// third of a turn lies between two of them, from a line.
 const PLANE_SAMPLES: usize = 3;
 
 /// A piece of the boundary: a range of a curve with its tolerance and source.
@@ -116,6 +130,17 @@ impl Piece {
     /// The points of the piece the plane is laid through and checked at ([`PLANE_SAMPLES`]).
     fn samples(&self) -> impl Iterator<Item = Vec3> + '_ {
         part_bounds(self.t0, self.t1, PLANE_SAMPLES).map(|t| self.curve.eval(t))
+    }
+
+    /// Whether the piece lies in `plane` at its samples, each within the tolerance of the piece.
+    fn lies_in(&self, plane: &Plane) -> bool {
+        let (origin, normal) = (plane.frame().origin(), plane.frame().z());
+        self.samples().all(
+            |p| match compare_with_tolerance((p - origin).dot(normal).abs(), 0.0, self.tol) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            },
+        )
     }
 }
 
@@ -212,6 +237,28 @@ fn plane_through(pieces: &[Piece]) -> Result<Plane, PlanarError> {
     }
     let normal = x.cross(beside - origin);
     Frame::new(origin, normal, x).map(Plane::new).ok_or(no_plane)
+}
+
+/// The plane of the pieces, and the curve a loop has to run against to tell the side the faces face there: the first
+/// plane of `side` every piece lies in ([`Piece::lies_in`]), which tells the side by its normal; otherwise the plane
+/// through the pieces ([`plane_through`]) with the curve of `side`, without one facing as that plane does.
+///
+/// # Errors
+/// [`PlanarError::NotPlanar`]: without a source where no known plane holds the pieces and they span none; with the
+/// source of the first piece that does not lie in the plane through the pieces.
+///
+/// # Cost
+/// The samples of every piece per known plane, and once more for the plane through them.
+fn plane_of(pieces: &[Piece], side: &PlanarSide) -> Result<(Plane, Option<AgainstCurve>), PlanarError> {
+    let holds = |plane: &Plane| pieces.iter().all(|piece| piece.lies_in(plane));
+    if let Some(known) = side.planes.iter().find(|plane| holds(plane)) {
+        return Ok((*known, None));
+    }
+    let plane = plane_through(pieces)?;
+    match pieces.iter().find(|piece| !piece.lies_in(&plane)) {
+        Some(off) => Err(PlanarError::NotPlanar(Some(off.source.clone()))),
+        None => Ok((plane, side.against)),
+    }
 }
 
 /// The loose pieces `loose` of `pieces` joined into closed loops at their ends: two ends are one corner where they
@@ -421,11 +468,13 @@ fn contains(pieces: &[Piece], outer: &Ring, inner: &Ring, along: Vec3, normal: V
 /// piece lies provably in the plane ([`GeometricAlgorithmsCurve::in_plane`]), otherwise fitted
 /// ([`GeometricAlgorithmsCurve::pcurve_on`]).
 ///
+/// # Preconditions
+/// Every piece lies in `plane` at its samples ([`plane_of`]).
+///
 /// # Errors
-/// [`PlanarError::NotPlanar`] with the source of the first piece that leaves the plane by more than its tolerance:
-/// at one of its points ([`Piece::samples`]), or by the deviation of its fit.
+/// [`PlanarError::NotPlanar`] with the source of the first piece that leaves the plane by more than its tolerance
+/// between its samples: by the deviation of its fit.
 fn laid(pieces: &[Piece], rings: &[Ring], plane: &Plane) -> Result<Vec<(PCurve, f64)>, PlanarError> {
-    let (origin, normal) = (plane.frame().origin(), plane.frame().z());
     let surface = Surface::Plane(*plane);
     pieces
         .iter()
@@ -436,9 +485,6 @@ fn laid(pieces: &[Piece], rings: &[Ring], plane: &Plane) -> Result<Vec<(PCurve, 
                 Comparison::Less | Comparison::Within => true,
                 Comparison::Greater => false,
             };
-            if !piece.samples().all(|p| within((p - origin).dot(normal).abs())) {
-                return Err(off);
-            }
             if let Some(exact) = piece.curve.in_plane(plane, piece.t0, piece.t1) {
                 return Ok(exact);
             }
@@ -526,6 +572,10 @@ pub(crate) fn planar_faces(
         !loops.is_empty() || !curves.is_empty(),
         "planar faces are bounded by at least one loop or curve"
     );
+    assert!(
+        side.against.is_none_or(|against| against.curve < curves.len()),
+        "the curve a loop runs against is one of the loose curves"
+    );
     let mut pieces: Vec<Piece> = Vec::new();
     let mut rings: Vec<Ring> = Vec::new();
     for ring in loops {
@@ -558,11 +608,8 @@ pub(crate) fn planar_faces(
         source: curve.source.clone(),
     }));
     let named = |index: usize| pieces[index].source.clone();
-    // A plane with a normal still to be turned where the side is told by a lane.
-    let plane = match side {
-        PlanarSide::Plane(plane) => plane,
-        PlanarSide::Against { .. } => plane_through(&pieces)?,
-    };
+    // A plane with a normal still to be turned where the side is told by a curve a loop runs against.
+    let (plane, against) = plane_of(&pieces, &side)?;
     rings.extend(chained(&pieces, loose.clone())?);
     if let Some((first, second)) = crossing(&pieces, &rings) {
         return Err(PlanarError::Crosses(named(first), named(second)));
@@ -609,23 +656,20 @@ pub(crate) fn planar_faces(
     };
     let hole = |ring: usize| around[ring].len() % 2 == 1;
     // Seen from the side the faces face, an outer contour runs counterclockwise and a hole clockwise.
-    let flipped = match side {
-        PlanarSide::Plane(_) => false,
-        PlanarSide::Against { curve, direction } => {
-            let index = loose.start + curve;
-            let (ring, &(_, reversed)) = rings
-                .iter()
-                .enumerate()
-                .find_map(|(r, ring)| ring.steps.iter().find(|step| step.0 == index).map(|step| (r, step)))
-                .expect("every loose curve is a piece of a loop");
-            let runs = if reversed != hole(ring) {
-                Direction::Against
-            } else {
-                Direction::Along
-            };
-            runs == direction
-        }
-    };
+    let flipped = against.is_some_and(|AgainstCurve { curve, direction }| {
+        let index = loose.start + curve;
+        let (ring, &(_, reversed)) = rings
+            .iter()
+            .enumerate()
+            .find_map(|(r, ring)| ring.steps.iter().find(|step| step.0 == index).map(|step| (r, step)))
+            .expect("every loose curve is a piece of a loop");
+        let runs = if reversed != hole(ring) {
+            Direction::Against
+        } else {
+            Direction::Along
+        };
+        runs == direction
+    });
     let plane = if flipped {
         let frame = plane.frame();
         Plane::new(Frame::new(frame.origin(), -frame.z(), frame.x()).expect("the axes of a frame are perpendicular"))

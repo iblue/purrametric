@@ -1,6 +1,7 @@
 //! The planar surface feature: planar faces bounded by curves that close in one plane
 //! ([`OperationsWorld::planar_faces`]). What is chosen is the boundary: regions and curves of sketches and edges of
-//! bodies, also mixed. Every face is a new sheet; nothing is joined to the bodies whose edges were chosen.
+//! bodies, also mixed. The faces lie in the plane through the boundary, whichever planes its sketches lie on. Every
+//! face is a new sheet; nothing is joined to the bodies whose edges were chosen.
 //!
 //! | Chosen | Adds to the boundary |
 //! |---|---|
@@ -12,7 +13,7 @@ use pm_geometry::Plane;
 use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::LINEAR_RESOLUTION;
 use pm_operations::prelude::*;
-use pm_operations::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide, ProfileLoop};
+use pm_operations::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide, ProfileLoop};
 use pm_sketch::SketchError;
 
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind};
@@ -111,9 +112,11 @@ impl PlanarSurfaceFeature {
     /// 2. **The boundary:** per sketch the loops of the profiles of its chosen regions
     ///    ([`pm_sketch::Sketch::profiles`]), carried into space; every chosen curve of a sketch as a whole, and every
     ///    chosen edge with its curve, its range and its tolerance, as curves still to be joined.
-    /// 3. **The side:** the faces lie in the plane of the first chosen sketch and face along its normal. With edges
-    ///    alone they lie in the plane through them, and the loop of the new face runs against the first lane of the
-    ///    first chosen edge: the face continues the face of that lane, like a lid.
+    /// 3. **The plane and the side** ([`PlanarSide`]): the faces lie in the plane through the boundary. Where that
+    ///    is the plane of a chosen sketch, the first that holds the whole boundary, they face along its normal.
+    ///    Otherwise the loop of the new face runs against the first lane of the first chosen edge: the face continues
+    ///    the face of that lane, like a lid, e.g. on an arc of a body closed by its chord from a sketch on another
+    ///    plane. Without an edge the faces face along the normal of the plane through the curves.
     /// 4. **The faces** ([`OperationsWorld::planar_faces`]): the curves are joined into loops, the loops nested, and
     ///    every outer contour becomes a sheet `Body()` of one face `Face(sources of its outer contour)`; every edge is
     ///    `Copy(source)`.
@@ -124,8 +127,8 @@ impl PlanarSurfaceFeature {
     /// [`FeatureError::Reference`] for a reference that does not resolve; [`FeatureError::Sketch`] for a chosen point
     /// entity ([`SketchError::WrongEntityKind`]), an entity without a valid curve and the errors of the profiles of
     /// the regions; [`FeatureError::Operation`] with the error of the operation and the curves it names: a chain
-    /// that stays open, more than two curves at a point, curves that cross, a loop without an area, a curve off the
-    /// plane or curves on one line.
+    /// that stays open, more than two curves at a point, curves that cross, a loop without an area, curves that lie
+    /// in no common plane or on one line.
     ///
     /// # Cost
     /// The resolutions, the profiles of the regions, and the operation: O(n²) for n curves.
@@ -138,19 +141,21 @@ impl PlanarSurfaceFeature {
                 }
             }
         }
-        // The plane of the first chosen sketch, where one is chosen; otherwise the first lane of the first chosen edge
-        // tells the side.
-        let first_sketch = hits.iter().find_map(|hit| match hit {
-            Located::Region(sketch, _) | Located::SketchEntity(sketch, _) => Some(*sketch),
-            _ => None,
-        });
         // The regions per sketch, in the order the sketches are first hit; the loose curves in the order chosen.
         let mut regions: Vec<(u32, Vec<Name>)> = Vec::new();
         let mut curves: Vec<BoundaryCurve> = Vec::new();
-        let mut against: Option<PlanarSide> = None;
+        // What tells the side: the planes of the chosen sketches, in the order the sketches are first hit, and the
+        // first lane of the first chosen edge.
+        let mut sketches: Vec<u32> = Vec::new();
+        let mut against: Option<AgainstCurve> = None;
         let state = ctx.input();
         for &hit in &hits {
             let source = state.name_of(hit);
+            if let Located::Region(sketch, _) | Located::SketchEntity(sketch, _) = hit
+                && !sketches.contains(&sketch)
+            {
+                sketches.push(sketch);
+            }
             match hit {
                 Located::Region(sketch, _) => match regions.iter_mut().find(|(s, _)| *s == sketch) {
                     Some((_, names)) => names.push(source),
@@ -172,7 +177,7 @@ impl PlanarSurfaceFeature {
                     let edge = state.world().edge(edge);
                     if against.is_none() {
                         let lane = edge.lanes().next().expect("an edge of a body has a lane");
-                        against = Some(PlanarSide::Against {
+                        against = Some(AgainstCurve {
                             curve: curves.len(),
                             direction: lane.direction(),
                         });
@@ -188,9 +193,12 @@ impl PlanarSurfaceFeature {
                 _ => panic!("a reference of the boundary resolves to a region, a curve of a sketch or an edge"),
             }
         }
-        let side = match first_sketch {
-            Some(sketch) => PlanarSide::Plane(Plane::new(*state.sketch_at(sketch).sketch.frame())),
-            None => against.expect("without a sketch the boundary has an edge, whose lane tells the side"),
+        let side = PlanarSide {
+            planes: sketches
+                .iter()
+                .map(|&sketch| Plane::new(*state.sketch_at(sketch).sketch.frame()))
+                .collect(),
+            against,
         };
         let mut loops: Vec<ProfileLoop> = Vec::new();
         for (sketch, names) in &regions {

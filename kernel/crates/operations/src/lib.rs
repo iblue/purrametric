@@ -54,7 +54,7 @@ pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, Import
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use knit::{KnitError, Knitted};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
-pub use planar::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
+pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
 pub use skin::{Skin, SkinCell, SkinError};
@@ -119,10 +119,15 @@ pub trait OperationsWorld {
     /// | an end that joins no other curve | [`PlanarError::NotClosed`] |
     /// | more than two curves at a point | [`PlanarError::NotAChain`] |
     /// | curves that cross, touch or lie on each other elsewhere than at a common end | [`PlanarError::Crosses`] |
-    /// | a curve off the plane, or curves on one line | [`PlanarError::NotPlanar`] |
+    /// | a loop that encloses no area in the plane | [`PlanarError::NoArea`] |
+    /// | curves that lie in no common plane, or on one line | [`PlanarError::NotPlanar`] |
     ///
-    /// 1. The plane is the one of `side`, or the plane through the curves: its origin at the first point of the first
-    ///    curve, its x axis towards the point of the curves farthest from it.
+    /// The steps are also the order of the errors.
+    ///
+    /// 1. The plane is the plane through the curves: its origin at the first point of the first curve, its x axis
+    ///    towards the point of the curves farthest from it. Where a plane of `side` holds every curve within its
+    ///    tolerance, it is the first such plane, exactly. Every curve lies in the plane, checked at its ends and two
+    ///    points between.
     /// 2. Two ends of loose curves are one corner where they lie within the sum of the tolerances of their curves, at
     ///    most the largest tolerance a vertex holds; the vertex there gets the distance between them as its tolerance.
     /// 3. Every pair of curves whose boxes meet is intersected once: they may meet only where they follow each other
@@ -130,9 +135,10 @@ pub trait OperationsWorld {
     /// 4. Every loop is turned by the sign of its area ([`pm_geometric_algorithms::PlanarLoop::signed_area`]), and
     ///    which loop lies inside which is decided by rays from points of the inner one
     ///    ([`pm_geometric_algorithms::PlanarLoop::winding`]).
-    /// 5. The faces face along the normal of the plane of `side`, or so that the loop through a curve runs against a
-    ///    direction along it ([`PlanarSide::Against`]): against the lane of an edge the new face then continues the
-    ///    face of that lane.
+    /// 5. The faces face as `side` tells ([`PlanarSide`]): along the normal of its plane that holds the curves;
+    ///    without one so that the loop through a curve runs against a direction along it ([`AgainstCurve`]), against
+    ///    the lane of an edge the new face then continues the face of that lane; without that along the normal of the
+    ///    plane through the curves.
     /// 6. Per outer contour a sheet named by `name` with one face on the plane, `Outward`; a vertex per corner and an
     ///    edge per curve with the curve itself, its range, the larger of its tolerance and of what it lies off the
     ///    plane, and the name `name` gives for its source. A curve that lies provably in the plane has its exact
@@ -141,7 +147,8 @@ pub trait OperationsWorld {
     /// A single curve that crosses itself is not found: it is intersected with the other curves only.
     ///
     /// # Parameters
-    /// - `side`: the plane with its normal, or the lane the faces continue.
+    /// - `side`: the planes known with their normals, and the lane the faces continue where none of them holds the
+    ///   curves.
     /// - `loops`: closed loops known as such, with their corners, e.g. the loops of the regions of a sketch; in
     ///   either direction.
     /// - `curves`: curves still to be joined, e.g. curves of sketches and edges of bodies.
@@ -153,7 +160,7 @@ pub trait OperationsWorld {
     ///
     /// # Preconditions
     /// At least one loop or curve; every range has t0 < t1; the loops are valid as for
-    /// [`OperationsWorld::planar_sheet`]; the index of [`PlanarSide::Against`] is that of a loose curve.
+    /// [`OperationsWorld::planar_sheet`]; the index of [`AgainstCurve`] is that of a loose curve.
     ///
     /// # Errors
     /// [`PlanarError`]; the world is unchanged after an error.
@@ -187,10 +194,14 @@ pub trait OperationsWorld {
     /// };
     /// let curves = [side(2, 3), side(0, 1), side(3, 0), side(1, 2)];
     /// let frame = Frame::new(Vec3::new(0.0, 0.0, 5.0), Vec3::Z, Vec3::X).expect("not parallel");
+    /// let side = PlanarSide {
+    ///     planes: vec![Plane::new(frame)],
+    ///     against: None,
+    /// };
     ///
     /// let mut world = World::new();
     /// let sheets = world
-    ///     .planar_faces(PlanarSide::Plane(Plane::new(frame)), &[], &curves, |cell| match cell {
+    ///     .planar_faces(side, &[], &curves, |cell| match cell {
     ///         PlanarCell::Body => named(Token::Body, 1),
     ///         PlanarCell::Face(_) => named(Token::Face, 1),
     ///         PlanarCell::Edge(source) => Name::created(named(Token::Fill, 1), Token::Copy, vec![source.clone()]),

@@ -1,6 +1,6 @@
 //! Tests of planar faces from curves: chains given in any order and direction, loops inside and beside each other,
-//! loops known as such, the plane through the edges of a body and the side the face turns to, curves without a closed
-//! form in the plane, tolerances at the ends, and the failures.
+//! loops known as such, the plane through the curves and who tells the side the face turns to (a known plane, a lane,
+//! the curves alone), curves without a closed form in the plane, tolerances at the ends, and the failures.
 
 use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use pm_topology::{BodyId, Direction, EdgeId, FaceId, World};
 use crate::boolean_tests::{block, name_all};
 use crate::prelude::*;
 use crate::tests::{circle, rectangle};
-use crate::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
+use crate::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 
 fn named(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -67,10 +67,30 @@ fn round(x: f64, y: f64, z: f64, r: f64, n: u32) -> BoundaryCurve {
     }
 }
 
-/// The plane z = `z` facing +z.
+/// The plane through `origin` facing along `normal`.
+fn plane(origin: Vec3, normal: Vec3) -> Plane {
+    let x = if normal.cross(Vec3::X).length() > 0.5 {
+        Vec3::X
+    } else {
+        Vec3::Y
+    };
+    Plane::new(Frame::new(origin, normal, x).expect("not parallel"))
+}
+
+/// The known plane z = `z` facing +z.
 fn level(z: f64) -> PlanarSide {
-    let frame = Frame::new(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X).expect("not parallel");
-    PlanarSide::Plane(Plane::new(frame))
+    PlanarSide {
+        planes: vec![plane(Vec3::new(0.0, 0.0, z), Vec3::Z)],
+        against: None,
+    }
+}
+
+/// The side told by the loop through the loose curve `curve` running against `direction` along it.
+fn against(curve: usize, direction: Direction) -> PlanarSide {
+    PlanarSide {
+        planes: Vec::new(),
+        against: Some(AgainstCurve { curve, direction }),
+    }
 }
 
 /// Names the vertices of `world` after the faces around them, as a feature does at its end; the edges keep the names
@@ -154,9 +174,10 @@ fn a_closed_chain_given_in_any_order_and_direction_bounds_one_face() {
         );
     }
     // Seen from the other side the same curves bound the same face, facing the other way.
-    let down = PlanarSide::Plane(Plane::new(
-        Frame::new(Vec3::new(0.0, 0.0, 5.0), -Vec3::Z, Vec3::X).expect("not parallel"),
-    ));
+    let down = PlanarSide {
+        planes: vec![plane(Vec3::new(0.0, 0.0, 5.0), -Vec3::Z)],
+        against: None,
+    };
     let mut world = World::new();
     let sheets = faces(&mut world, down, &sides);
     assert!(near(area(&world, sheets[0]), 800.0));
@@ -276,14 +297,7 @@ fn the_plane_through_the_edges_of_a_rim_is_found_and_the_face_continues_the_face
     let curves: Vec<BoundaryCurve> = rim.iter().map(|&e| of_edge(&world, e)).collect();
     let lane = world.edge(rim[0]).lanes().next().expect("a lane").direction();
     // Against the lane of the wall at the first edge: the lid faces up, as the top the box lost did.
-    let sheets = faces(
-        &mut world,
-        PlanarSide::Against {
-            curve: 0,
-            direction: lane,
-        },
-        &curves,
-    );
+    let sheets = faces(&mut world, against(0, lane), &curves);
     assert_eq!(sheets.len(), 1);
     assert!(near(area(&world, sheets[0]), 200.0));
     assert!(normal_of(&world, sheets[0]).coincides(Vec3::Z, 1e-9));
@@ -300,14 +314,7 @@ fn the_plane_through_the_edges_of_a_rim_is_found_and_the_face_continues_the_face
     let mut world = World::new();
     let (_, rim) = open_box(&mut world);
     let curves: Vec<BoundaryCurve> = rim.iter().map(|&e| of_edge(&world, e)).collect();
-    let sheets = faces(
-        &mut world,
-        PlanarSide::Against {
-            curve: 0,
-            direction: with,
-        },
-        &curves,
-    );
+    let sheets = faces(&mut world, against(0, with), &curves);
     assert!(normal_of(&world, sheets[0]).coincides(-Vec3::Z, 1e-9));
 }
 
@@ -406,36 +413,152 @@ fn an_open_chain_more_than_two_curves_at_a_point_and_crossing_curves_fail() {
     );
 }
 
-#[test]
-fn curves_off_the_plane_or_on_one_line_fail() {
-    let mut world = World::new();
-    // A rectangle at the height 6 against the plane z = 5.
-    let lifted = polygon(&RECTANGLE, 6.0, 1);
-    let off = world.planar_faces(level(5.0), &[], &lifted, cell);
-    assert_eq!(off, Err(PlanarError::NotPlanar(Some(named(Token::Line, 1)))));
-    // A closed chain of four lines with one corner lifted lies in no plane; the plane through three of its corners
-    // misses a line to the fourth.
+/// The twisted chain: a closed chain of four lines with one corner lifted, which lies in no plane.
+fn twisted() -> Vec<BoundaryCurve> {
     let corners = [
         Vec3::ZERO,
         Vec3::new(40.0, 0.0, 0.0),
         Vec3::new(40.0, 20.0, 3.0),
         Vec3::new(0.0, 20.0, 0.0),
     ];
-    let twisted: Vec<BoundaryCurve> = (0..4)
+    (0..4)
         .map(|i| line(corners[i], corners[(i + 1) % 4], i as u32 + 1))
-        .collect();
-    let against = PlanarSide::Against {
-        curve: 0,
-        direction: Direction::Along,
-    };
-    let result = world.planar_faces(against, &[], &twisted, cell);
-    assert!(matches!(result, Err(PlanarError::NotPlanar(Some(_)))), "{result:?}");
+        .collect()
+}
+
+#[test]
+fn curves_in_no_common_plane_or_on_one_line_fail() {
+    let mut world = World::new();
+    // The plane through three corners of the twisted chain misses a line to the fourth, whoever tells the side: a
+    // lane, a known plane that holds two of the lines, or nobody.
+    for side in [against(0, Direction::Along), level(0.0), PlanarSide::default()] {
+        let result = world.planar_faces(side, &[], &twisted(), cell);
+        assert!(matches!(result, Err(PlanarError::NotPlanar(Some(_)))), "{result:?}");
+    }
+    // The plane comes first: three of these lines are an open chain, but before that they lie in no plane.
+    let open = world.planar_faces(PlanarSide::default(), &[], &twisted()[..3], cell);
+    assert!(matches!(open, Err(PlanarError::NotPlanar(Some(_)))), "{open:?}");
     // A line there and back spans no plane.
     let there = line(Vec3::ZERO, Vec3::new(40.0, 0.0, 0.0), 1);
     let back = line(Vec3::new(40.0, 0.0, 0.0), Vec3::ZERO, 2);
     assert_eq!(
-        world.planar_faces(against, &[], &[there, back], cell),
+        world.planar_faces(against(0, Direction::Along), &[], &[there.clone(), back.clone()], cell),
         Err(PlanarError::NotPlanar(None))
     );
+    // In a known plane that holds them they have a plane, and lie on each other.
+    let known = world.planar_faces(level(0.0), &[], &[there, back], cell);
+    assert!(matches!(known, Err(PlanarError::Crosses(..))), "{known:?}");
     assert_eq!(world.bodies().live(), 0, "nothing is built after an error");
+}
+
+#[test]
+fn a_loop_whose_area_is_below_the_resolution_fails() {
+    // A circle of a tenth of the linear resolution as its radius: its area is less than what the resolution sweeps
+    // along its size.
+    let dot = round(20.0, 10.0, 0.0, 0.1 * LINEAR_RESOLUTION, 1);
+    let mut world = World::new();
+    assert_eq!(
+        world.planar_faces(level(0.0), &[], &[dot], cell),
+        Err(PlanarError::NoArea(named(Token::Circle, 1)))
+    );
+    assert_eq!(world.bodies().live(), 0, "nothing is built after an error");
+}
+
+#[test]
+fn the_first_known_plane_that_holds_the_curves_is_their_plane_and_tells_the_side() {
+    // A rectangle at the height 6. Of the known planes z = 5 facing up, z = 6 facing down and z = 6 facing up, the
+    // second is the first that holds it: the face lies on exactly that plane and faces down, whichever way a loop
+    // would have to run against a curve.
+    let sides = polygon(&RECTANGLE, 6.0, 1);
+    let down = plane(Vec3::new(0.0, 0.0, 6.0), -Vec3::Z);
+    for direction in [Direction::Along, Direction::Against] {
+        let side = PlanarSide {
+            planes: vec![
+                plane(Vec3::new(0.0, 0.0, 5.0), Vec3::Z),
+                down,
+                plane(Vec3::new(0.0, 0.0, 6.0), Vec3::Z),
+            ],
+            against: Some(AgainstCurve { curve: 0, direction }),
+        };
+        let mut world = World::new();
+        let sheets = faces(&mut world, side, &sides);
+        assert_eq!(sheets.len(), 1);
+        assert!(near(area(&world, sheets[0]), 800.0));
+        assert_eq!(*world.face(face_of(&world, sheets[0])).surface(), Surface::Plane(down));
+        assert!(normal_of(&world, sheets[0]).coincides(-Vec3::Z, 1e-12));
+    }
+}
+
+/// The radius of the arc of [`arc_and_chord`].
+const ARC_RADIUS: f64 = 10.0;
+
+/// How far the arc of [`arc_and_chord`] reaches below the diameter of its circle at each end, as an angle.
+const ARC_BELOW: f64 = 0.4;
+
+/// An arc of a circle in the upright plane y = 3, which runs counterclockwise seen against +y from below the
+/// diameter of its circle over its top to below the diameter again, and the chord between its ends, a level line.
+fn arc_and_chord() -> [BoundaryCurve; 2] {
+    let frame = Frame::new(Vec3::new(0.0, 3.0, 0.0), -Vec3::Y, Vec3::X).expect("not parallel");
+    let circle = Curve::Circle(Circle::new(frame, ARC_RADIUS));
+    let (t0, t1) = (-ARC_BELOW, PI + ARC_BELOW);
+    let chord = line(circle.eval(t1), circle.eval(t0), 1);
+    let arc = BoundaryCurve {
+        curve: circle,
+        t0,
+        t1,
+        tol: LINEAR_RESOLUTION,
+        source: named(Token::Arc, 1),
+    };
+    [arc, chord]
+}
+
+#[test]
+fn curves_in_no_known_plane_lie_in_the_plane_through_them_and_a_lane_tells_the_side() {
+    // The level plane of the chord is known, as that of a sketch the chord is drawn in. It does not hold the arc: the
+    // face lies in the upright plane of the arc and its chord.
+    let curves = arc_and_chord();
+    let chord_level = curves[1].curve.eval(0.0).z;
+    let angle = PI + 2.0 * ARC_BELOW;
+    let segment = 0.5 * ARC_RADIUS * ARC_RADIUS * (angle - pm_numerics::sin(angle));
+    // The arc runs counterclockwise about −y. A loop against it runs counterclockwise about +y, where the face faces
+    // then; a loop along it faces −y.
+    for (direction, normal) in [(Direction::Along, Vec3::Y), (Direction::Against, -Vec3::Y)] {
+        let lane = Some(AgainstCurve { curve: 0, direction });
+        let known = PlanarSide {
+            planes: vec![plane(Vec3::new(0.0, 0.0, chord_level), Vec3::Z)],
+            against: lane,
+        };
+        let mut world = World::new();
+        let sheets = faces(&mut world, known, &curves);
+        assert_eq!(sheets.len(), 1);
+        assert!(near(area(&world, sheets[0]), segment), "{}", area(&world, sheets[0]));
+        assert!(normal_of(&world, sheets[0]).coincides(normal, 1e-9));
+        // A known plane that does not hold the curves changes nothing: the same face as without it.
+        let mut general = World::new();
+        let unknown = PlanarSide {
+            planes: Vec::new(),
+            against: lane,
+        };
+        let same = faces(&mut general, unknown, &curves);
+        assert_eq!(
+            world.face(face_of(&world, sheets[0])).surface(),
+            general.face(face_of(&general, same[0])).surface()
+        );
+        assert!(near(area(&general, same[0]), segment));
+    }
+}
+
+#[test]
+fn without_a_known_plane_and_a_lane_the_faces_face_as_the_plane_through_the_curves() {
+    // A rectangle at the height 6, counterclockwise seen from above, against the known plane z = 5. The plane through
+    // it has its x axis along the diagonal from the first corner, and of the two corners equally far beside the
+    // diagonal the first, (40, 0), tells where its y axis points: the normal points down.
+    let sides = polygon(&RECTANGLE, 6.0, 1);
+    for side in [level(5.0), PlanarSide::default()] {
+        let mut world = World::new();
+        let sheets = faces(&mut world, side, &sides);
+        assert_eq!(sheets.len(), 1);
+        assert!(near(area(&world, sheets[0]), 800.0));
+        assert!(normal_of(&world, sheets[0]).coincides(-Vec3::Z, 1e-9));
+    }
 }
