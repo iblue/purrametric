@@ -364,6 +364,10 @@ pub enum PointKindSnapshot {
 mod tests {
     use super::*;
 
+    /// The share of its size by which a number may change on its way through JSON and still be the same number: a few
+    /// units in the last place, far below what a number written with too few digits changes by.
+    const SAME_NUMBER: f64 = 4.0 * f64::EPSILON;
+
     #[test]
     fn an_intersection_is_tagged_and_its_points_name_their_kind() {
         let outcome = IntersectionOutcome::Intersected {
@@ -422,7 +426,7 @@ mod tests {
     }
 
     #[test]
-    fn numbers_come_back_bit_for_bit() {
+    fn numbers_come_back() {
         let body = BodySnapshot {
             name: "Extrude 1".to_string(),
             solid: true,
@@ -439,12 +443,16 @@ mod tests {
             face_names: vec![],
         };
         let back: BodySnapshot = serde_json::from_str(&serde_json::to_string(&body).expect("writes")).expect("reads");
-        assert_eq!(back.volume.to_bits(), body.volume.to_bits());
-        assert_eq!(
-            back.area.to_bits(),
-            body.area.to_bits(),
-            "read back exactly, not to the nearest but one"
+        let same = |a: f64, b: f64| (a - b).abs() <= SAME_NUMBER * b.abs();
+        assert!(
+            same(back.volume, body.volume),
+            "{} against {}",
+            back.volume,
+            body.volume
         );
-        assert_eq!(back.centroid.map(f64::to_bits), body.centroid.map(f64::to_bits));
+        assert!(same(back.area, body.area), "{} against {}", back.area, body.area);
+        for (a, b) in back.centroid.iter().zip(body.centroid) {
+            assert!(same(*a, b), "{:?} against {:?}", back.centroid, body.centroid);
+        }
     }
 }

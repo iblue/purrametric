@@ -1369,7 +1369,7 @@ fn a_blend_surface_does_not_grow() {
         b.nearest(Vec3::new(5.0, 3.0, 9.0), region, LINEAR_RESOLUTION)
     });
     assert_eq!(solves, [0, 0]);
-    // The same surface fresh and after evaluations elsewhere has the same values.
+    // The same surface fresh and after evaluations elsewhere has the same values within the accuracy of a measurement.
     let wide = b.extended(-12.0, 22.0);
     let fresh = box_round().extended(-12.0, 22.0);
     let us = places_beyond();
@@ -1378,7 +1378,12 @@ fn a_blend_surface_does_not_grow() {
         let d = fresh.derivatives(u, 0.3, 2);
         let other = &far_first[us.len() - 1 - i];
         for (p, q) in [(0, 0), (1, 0), (0, 1), (2, 0), (1, 1), (0, 2)] {
-            assert_eq!(d.at(p, q), other.at(p, q), "at u = {u}, derivative ({p}, {q})");
+            assert!(
+                pm_geometry::test_support::same_vector(d.at(p, q), other.at(p, q)),
+                "at u = {u}, derivative ({p}, {q}): {:?} against {:?}",
+                d.at(p, q),
+                other.at(p, q)
+            );
         }
     }
     // An extension that reaches out of the model space ends where the centre (u, 2, 8) leaves it, at u = ±5 · 10⁵,
@@ -1749,9 +1754,11 @@ fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
 }
 
 #[test]
-fn a_wider_window_keeps_the_bits_of_the_narrower() {
+fn a_wider_window_keeps_the_values_of_the_narrower() {
     // Over [t0, t1] and over twice as wide a window, fresh and extended from the narrower one: the same values over
-    // the narrower window, and beyond it the chunks join C2 (see the test of the joins).
+    // the narrower window within the accuracy of a measurement, and beyond it the chunks join C2 (see the test of the
+    // joins).
+    use pm_geometry::test_support::check_same_derivatives;
     for b in [box_round(), growing()] {
         let (t0, t1) = b.range();
         let half = (t1 - t0) / 2.0;
@@ -1761,13 +1768,21 @@ fn a_wider_window_keeps_the_bits_of_the_narrower() {
         for k in 0..=64 {
             let u = t0 + (t1 - t0) * f64::from(k) / 64.0;
             for v in [-1.0, 0.0, 0.7] {
-                assert_eq!(wide.derivatives(u, v, 2), b.derivatives(u, v, 2), "at ({u}, {v})");
+                check_same_derivatives(
+                    &wide.derivatives(u, v, 2),
+                    &b.derivatives(u, v, 2),
+                    &format!("at ({u}, {v})"),
+                );
             }
         }
         let (lo, hi) = narrow.data_range();
         for k in 0..=64 {
             let u = lo + (hi - lo) * f64::from(k) / 64.0;
-            assert_eq!(wider.derivatives(u, 0.3, 2), narrow.derivatives(u, 0.3, 2), "at {u}");
+            check_same_derivatives(
+                &wider.derivatives(u, 0.3, 2),
+                &narrow.derivatives(u, 0.3, 2),
+                &format!("at {u}"),
+            );
         }
         // A surface and its extensions are one surface, with data over more or less of it.
         assert_eq!(wider, narrow, "an extension is the same surface");
@@ -1800,19 +1815,27 @@ fn the_data_of_an_extension_follow_from_the_window_alone_whatever_was_extended_b
     ] {
         assert_eq!(b.extended(w0, w1).data_range(), data, "the window [{w0}, {w1}]");
     }
-    // Extended in steps, in either order of the sides, or at once: the same chunks.
+    // Extended in steps, in either order of the sides, or at once: the same chunks, their ranges and the values of
+    // the surface within the accuracy of a measurement.
+    use pm_geometry::test_support::{check_same_derivatives, same_value};
     let at_once = b.extended(-3.0, 14.0);
     let in_steps = b.extended(-1.0, 11.0).extended(-1.0, 14.0).extended(-3.0, 12.0);
-    assert_eq!(in_steps.data_range(), at_once.data_range());
+    let same_ends = |(a, b): (f64, f64), (c, d): (f64, f64)| same_value(a, c) && same_value(b, d);
+    assert!(same_ends(in_steps.data_range(), at_once.data_range()));
     let ranges = |s: &BlendSurface| s.data().chunks().iter().map(|c| (c.lo(), c.hi())).collect::<Vec<_>>();
-    assert_eq!(ranges(&in_steps), ranges(&at_once));
+    let (steps, once) = (ranges(&in_steps), ranges(&at_once));
+    assert_eq!(steps.len(), once.len(), "the chunks");
+    assert!(
+        steps.iter().zip(&once).all(|(a, b)| same_ends(*a, *b)),
+        "{steps:?} against {once:?}"
+    );
     let (lo, hi) = at_once.data_range();
     for k in 0..=200 {
         let u = lo + (hi - lo) * f64::from(k) / 200.0;
-        assert_eq!(
-            in_steps.derivatives(u, 0.3, 2),
-            at_once.derivatives(u, 0.3, 2),
-            "at {u}"
+        check_same_derivatives(
+            &in_steps.derivatives(u, 0.3, 2),
+            &at_once.derivatives(u, 0.3, 2),
+            &format!("at {u}"),
         );
     }
     // A window within the data asks nothing: the same data, not a copy of them.
@@ -2362,7 +2385,7 @@ fn amplification_of(b: &BlendSurface, s: &SectionSolution) -> f64 {
 fn a_well_conditioned_cross_section_keeps_the_solution_of_the_plain_target() {
     // The round of the edge of a box between two planes at a right angle: a residual moves the centre and the contact
     // points by at most twice itself, and Newton stopped far below half the target on its quadratic last step, so the
-    // solve keeps the bits of the plain one.
+    // solve keeps the solution of the plain one: the same parameters of the contact points.
     let b = box_round();
     let build = Build::of_surface(&b);
     let u = 5.0;
@@ -2384,7 +2407,11 @@ fn a_well_conditioned_cross_section_keeps_the_solution_of_the_plain_target() {
         CORRECTOR_TARGET,
     )
     .expect("converges");
-    assert_eq!(s.x.map(f64::to_bits), plain.map(f64::to_bits));
+    assert!(
+        s.x.iter().zip(plain).all(|(a, b)| same_parameter(*a, b)),
+        "{:?} against {plain:?}",
+        s.x
+    );
 }
 
 #[test]

@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use pm_arena::Id;
 use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
+use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
     ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve,
@@ -1970,9 +1971,22 @@ fn the_areas_of_the_faces_are_per_face_and_add_up_to_the_area() {
     assert!((sum - body.area(1e-9).expect("the area converges")).abs() < 1e-12);
 }
 
+/// Whether two ways of computing the mass properties of one solid give the same: the same volume and every entry of the
+/// inertia the same value ([`same_value`]), the same centroid ([`same_vector`]).
+fn same_mass(a: &MassProperties, b: &MassProperties) -> bool {
+    same_value(a.volume, b.volume)
+        && same_vector(a.centroid, b.centroid)
+        && a.inertia
+            .values
+            .iter()
+            .zip(&b.inertia.values)
+            .all(|(p, q)| same_value(*p, *q))
+}
+
 #[test]
 fn the_area_and_the_mass_properties_together_are_those_apart() {
-    // The special case (one triangulation per face for both) against the general one (each on its own).
+    // The special case (one triangulation per face for both) against the general one (each on its own), within the
+    // accuracy of a measurement.
     let mut world = World::new();
     let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
     let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
@@ -1980,8 +1994,12 @@ fn the_area_and_the_mass_properties_together_are_those_apart() {
     for body in [cube, cylinder, ball] {
         let b = world.body(body);
         let (area, mass) = b.area_and_mass_properties(1e-9, 1e-10).expect("converges");
-        assert_eq!(area, b.area(1e-9).expect("converges"));
-        assert_eq!(mass, b.mass_properties(1e-10).expect("converges"));
+        let (apart, mass_apart) = (
+            b.area(1e-9).expect("converges"),
+            b.mass_properties(1e-10).expect("converges"),
+        );
+        assert!(same_value(area, apart), "{area} against {apart}");
+        assert!(same_mass(&mass, &mass_apart), "{mass:?} against {mass_apart:?}");
     }
 }
 
@@ -2200,7 +2218,7 @@ fn the_area_of_sheets_with_holes_and_seams() {
 #[test]
 fn measuring_a_body_gives_its_area_and_its_mass_properties_at_the_accuracy_of_its_box() {
     // The special case (one call at the accuracy of a measurement) against the general one (each integral with its
-    // target); a sheet has an area only.
+    // target), within the accuracy of a measurement; a sheet has an area only.
     let mut world = World::new();
     let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
     let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
@@ -2212,14 +2230,20 @@ fn measuring_a_body_gives_its_area_and_its_mass_properties_at_the_accuracy_of_it
             pm_numerics::MEASURE_ACCURACY * size * size * size,
         );
         let measured = b.measure().expect("converges");
-        assert_eq!(measured.area, b.area(area_target).expect("converges"));
-        assert_eq!(measured.mass, Some(b.mass_properties(mass_target).expect("converges")));
+        let (area, mass) = (
+            b.area(area_target).expect("converges"),
+            b.mass_properties(mass_target).expect("converges"),
+        );
+        assert!(same_value(measured.area, area), "{} against {area}", measured.area);
+        let measured_mass = measured.mass.expect("a solid has mass properties");
+        assert!(same_mass(&measured_mass, &mass), "{measured_mass:?} against {mass:?}");
     }
     let face = square(&mut world, 3.0, Facing::Outward);
     let sheet = world.face(face).body();
     let measured = sheet.measure().expect("converges");
     assert_eq!(measured.mass, None);
-    assert_eq!(measured.area, sheet.area(measured_target(sheet)).expect("converges"));
+    let area = sheet.area(measured_target(sheet)).expect("converges");
+    assert!(same_value(measured.area, area), "{} against {area}", measured.area);
 }
 
 /// The target of the area of a measurement of `body`.

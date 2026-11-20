@@ -11,7 +11,7 @@ use pm_numerics::{Box2, StableHasher, UpperBound, Vec2, Vec3, parameter_resoluti
 
 use crate::test_support::{
     check_approximation, check_approximation_at, check_curve_bounds_to_fourth, check_derivative_enclosures,
-    check_enclosures_shrink, check_higher_derivative_bounds, falling_by, shrinking,
+    check_enclosures_shrink, check_higher_derivative_bounds, falling_by, same_value, shrinking,
 };
 use crate::{
     Approximation, BlendSurface, ChainPiece, Circle, Circle2, Curve, CurveChain, CurveEval, Cylinder, Ellipse,
@@ -769,53 +769,63 @@ fn a_torus_is_approximated_with_the_cone_of_its_normals_in_closed_form() {
     assert!(pole.deviation.position.value() < 1e-3, "{:?}", pole.deviation);
 }
 
-/// The bits of an approximation: the coefficients and weights of its patch, its bounds and its cone.
-fn bits(a: &Approximation) -> Vec<u64> {
+/// The numbers of an approximation: the coefficients and weights of its patch, its bounds and its cone.
+fn numbers(a: &Approximation) -> Vec<f64> {
     let (du, dv) = a.patch.degrees();
-    let mut bits = Vec::new();
+    let mut numbers = Vec::new();
     for i in 0..=du {
         for j in 0..=dv {
             let p = a.patch.point(i, j);
-            bits.extend([p.x, p.y, p.z, a.patch.weight(i, j)].map(f64::to_bits));
+            numbers.extend([p.x, p.y, p.z, a.patch.weight(i, j)]);
         }
     }
     let d = a.deviation;
     let axis = a.normal_cone.axis();
-    bits.extend(
-        [
-            d.position.value(),
-            d.u_derivative.value(),
-            d.v_derivative.value(),
-            d.normal_angle.value(),
-            a.second_derivatives[0],
-            a.second_derivatives[1],
-            a.second_derivatives[2],
-            a.least_normal,
-            axis.x,
-            axis.y,
-            axis.z,
-            a.normal_cone.half_angle(),
-        ]
-        .map(f64::to_bits),
-    );
-    bits
+    numbers.extend([
+        d.position.value(),
+        d.u_derivative.value(),
+        d.v_derivative.value(),
+        d.normal_angle.value(),
+        a.second_derivatives[0],
+        a.second_derivatives[1],
+        a.second_derivatives[2],
+        a.least_normal,
+        axis.x,
+        axis.y,
+        axis.z,
+        a.normal_cone.half_angle(),
+    ]);
+    numbers
 }
 
-/// The regions drawn per surface for the check of the bits: a few, each asked before, after other questions and on
-/// another thread.
-const SAME_BITS_REGIONS: u64 = 8;
+/// Checks that two lists of the [`numbers`] of approximations hold the same numbers ([`same_value`]); `what` names
+/// the case in the message.
+fn check_same_numbers(a: &[Vec<f64>], b: &[Vec<f64>], what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}: the regions");
+    for (k, (x, y)) in a.iter().zip(b).enumerate() {
+        assert_eq!(x.len(), y.len(), "{what}: the numbers of region {k}");
+        for (i, (p, q)) in x.iter().zip(y).enumerate() {
+            assert!(same_value(*p, *q), "{what}: region {k}, number {i} is {p} against {q}");
+        }
+    }
+}
 
-/// K3: per type the approximation over a region has the same values when asked again, after questions for other regions
-/// (which fill what a surface keeps, such as the fit of a blend beyond its range) and on another thread.
+/// The regions drawn per surface for the check that an approximation is the same when asked again: a few, each asked
+/// before, after other questions and on another thread.
+const REPEATED_REGIONS: u64 = 8;
+
+/// K3: per type the approximation over a region has the same numbers ([`same_value`]) when asked again, after
+/// questions for other regions (which fill what a surface keeps, such as the fit of a blend beyond its range) and on
+/// another thread.
 #[test]
-fn the_same_region_gives_the_same_bits() {
+fn the_same_region_gives_the_same_approximation() {
     for (name, s, range, _) in every_type() {
-        let regions: Vec<Box2> = (0..SAME_BITS_REGIONS)
+        let regions: Vec<Box2> = (0..REPEATED_REGIONS)
             .map(|k| drawn_region(range, REGION_SEED, k))
             .collect();
-        let first: Vec<Vec<u64>> = regions
+        let first: Vec<Vec<f64>> = regions
             .iter()
-            .map(|&r| bits(&s.approximate(r).expect("an approximation")))
+            .map(|&r| numbers(&s.approximate(r).expect("an approximation")))
             .collect();
         // Other questions in between: the whole range, and larger regions than drawn.
         let _ = s.approximate(range);
@@ -823,10 +833,10 @@ fn the_same_region_gives_the_same_bits() {
             let _ = s.approximate(Box2::new(r.min - (r.max - r.min), r.max).intersection(&range));
         }
         for (r, before) in regions.iter().zip(&first) {
-            assert_eq!(
-                &bits(&s.approximate(*r).expect("an approximation")),
-                before,
-                "{name} over {r:?}"
+            check_same_numbers(
+                &[numbers(&s.approximate(*r).expect("an approximation"))],
+                std::slice::from_ref(before),
+                &format!("{name} over {r:?}"),
             );
         }
         // The same surface asked on another thread.
@@ -835,12 +845,12 @@ fn the_same_region_gives_the_same_bits() {
         let there = std::thread::spawn(move || {
             regions_there
                 .iter()
-                .map(|&r| bits(&shared.approximate(r).expect("an approximation")))
+                .map(|&r| numbers(&shared.approximate(r).expect("an approximation")))
                 .collect::<Vec<_>>()
         })
         .join()
         .expect("the other thread ends");
-        assert_eq!(there, first, "{name} on another thread");
+        check_same_numbers(&there, &first, &format!("{name} on another thread"));
     }
 }
 

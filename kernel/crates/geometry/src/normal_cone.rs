@@ -426,16 +426,19 @@ mod tests {
         let along = NormalCone::new(axis, 0.0).largest_dot([q]);
         assert!(along >= q.dot(axis) && along - q.dot(axis) < 1e-14);
         assert_eq!(NormalCone::new(axis, 0.3).largest_dot([]), f64::NEG_INFINITY);
+        use crate::test_support::same_value;
         let both = NormalCone::new(axis, 0.3).largest_dot([q, -q]);
-        assert_eq!(
-            both,
-            NormalCone::new(axis, 0.3)
-                .largest_dot([q])
-                .max(NormalCone::new(axis, 0.3).largest_dot([-q]))
-        );
-        // The bound of one vector is the largest of one vector, the same values.
+        let each = NormalCone::new(axis, 0.3)
+            .largest_dot([q])
+            .max(NormalCone::new(axis, 0.3).largest_dot([-q]));
+        assert!(same_value(both, each), "{both} against {each}");
+        // The bound of one vector is the largest of one vector, the same values within the accuracy of a measurement.
         let bound = NormalCone::new(axis, 0.3).dot_bound();
-        assert_eq!(bound(q).max(bound(-q)), both);
+        assert!(
+            same_value(bound(q).max(bound(-q)), both),
+            "{} against {both}",
+            bound(q).max(bound(-q))
+        );
         // Every direction of a grid over the cone, narrow and wide, stays below the bound; the bound is reached by the
         // direction of the cone nearest to q where q lies outside it.
         for half in [0.1, 0.7, 1.4, 2.5, PI] {

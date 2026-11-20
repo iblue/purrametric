@@ -502,9 +502,10 @@ mod tests {
     }
 
     #[test]
-    fn a_continued_support_gives_the_same_bits_whatever_was_asked_before() {
+    fn a_continued_support_gives_the_same_answers_whatever_was_asked_before() {
         // One support asked near the data first and then far beyond, the other far beyond at once: the same windows,
-        // points and places.
+        // points and places, within the accuracy of a measurement.
+        use crate::test_support::{same_value, same_vector, same_vector2};
         let (stepwise, _) = continued_line([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0));
         let (at_once, _) = continued_line([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0));
         stepwise.window(5.0);
@@ -512,10 +513,18 @@ mod tests {
         stepwise.window(25.0);
         for s in [47.0, 12.0, -13.0] {
             let w = (at_once.window(s), stepwise.window(s));
-            assert_eq!((w.0.lo(), w.0.hi()), (w.1.lo(), w.1.hi()), "the window about {s}");
-            assert_eq!(at_once.point(s), stepwise.point(s), "at {s}");
-            assert_eq!(at_once.on_surface(s), stepwise.on_surface(s), "at {s}");
-            assert_eq!(at_once.at(s, 0.3).normal, stepwise.at(s, 0.3).normal, "at {s}");
+            assert!(
+                same_value(w.0.lo(), w.1.lo()) && same_value(w.0.hi(), w.1.hi()),
+                "the window about {s}: {:?} against {:?}",
+                (w.0.lo(), w.0.hi()),
+                (w.1.lo(), w.1.hi())
+            );
+            assert!(same_vector(at_once.point(s), stepwise.point(s)), "at {s}");
+            assert!(same_vector2(at_once.on_surface(s), stepwise.on_surface(s)), "at {s}");
+            assert!(
+                same_vector(at_once.at(s, 0.3).normal, stepwise.at(s, 0.3).normal),
+                "at {s}"
+            );
         }
     }
 

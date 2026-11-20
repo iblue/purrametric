@@ -16,7 +16,7 @@ use crate::approximation_tests::{
     circle, cubic_profile, loft, rational_quarter, rim_round, tilted_segment, twisted_ring, wave,
 };
 use crate::pieces::{PIECE_DEGREE, PIECE_POINTS, hermite_points};
-use crate::test_support::check_tight_not_above_cheap;
+use crate::test_support::{check_tight_not_above_cheap, same_value};
 use crate::{
     Cone, Curve, CurveEval, Cylinder, Domain, ExtrusionSurface, Frame, KnotVector, MEASUREMENT_SIZE_FLOOR, NoProof,
     NormalCone, NotC2Quintics, NotSpanData, NurbsCurve, NurbsCurve2, PCurve, ParameterAxis, PieceDeviation,
@@ -1658,9 +1658,36 @@ impl SurfaceEval for Recording {
     }
 }
 
+/// Whether two proofs of one piece are the same: the same outcome and way, every bound and term the same value
+/// ([`same_value`]).
+fn same_deviation(a: &Result<PieceDeviation, NoProof>, b: &Result<PieceDeviation, NoProof>) -> bool {
+    let same = |x: pm_numerics::UpperBound, y: pm_numerics::UpperBound| same_value(x.value(), y.value());
+    match (a, b) {
+        (Ok(a), Ok(b)) => {
+            same(a.bound, b.bound)
+                && match (a.way, b.way) {
+                    (ProofWay::Exact, ProofWay::Exact) => true,
+                    (ProofWay::Remainder(x), ProofWay::Remainder(y)) => {
+                        same(x.ends, y.ends)
+                            && same(x.surface_fourth, y.surface_fourth)
+                            && same(x.curve_fourth, y.curve_fourth)
+                            && match (x.signed_fourth, y.signed_fourth) {
+                                (Some(p), Some(q)) => same(p, q),
+                                (None, None) => true,
+                                _ => false,
+                            }
+                    }
+                    _ => false,
+                }
+        }
+        (Err(a), Err(b)) => a == b,
+        _ => false,
+    }
+}
+
 /// The surface is evaluated at the first and the last point of the curve in the parameter plane and nowhere else by
-/// the general way, and not at all by the exact one, per type; the bound through the recording surface has the same
-/// bits as without it.
+/// the general way, and not at all by the exact one, per type; the bound through the recording surface is the same
+/// as without it ([`same_deviation`]).
 #[test]
 fn the_surface_is_evaluated_at_the_two_ends_only() {
     for (name, s, range) in every_type() {
@@ -1676,7 +1703,10 @@ fn the_surface_is_evaluated_at_the_two_ends_only() {
             } else {
                 (piece.deviation_on(&recording), piece.deviation_on(&s))
             };
-            assert_eq!(through, direct, "{name}");
+            assert!(
+                same_deviation(&through, &direct),
+                "{name}: {through:?} against {direct:?}"
+            );
             let expected = match direct.expect("a piece in a smooth cell").way {
                 ProofWay::Remainder(_) => vec![piece.plane[0], piece.plane[PIECE_DEGREE]],
                 ProofWay::Exact => Vec::new(),

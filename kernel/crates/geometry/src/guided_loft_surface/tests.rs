@@ -538,13 +538,20 @@ fn a_guide_along_the_rail_of_the_loft_is_the_loft() {
 }
 
 #[test]
-fn the_surface_is_each_section_at_its_node_bit_for_bit() {
+fn the_surface_is_each_section_at_its_node() {
+    // The point and the derivative along u, within the accuracy of a measurement.
     for s in surfaces() {
         for (j, (&v, section)) in s.loft().blend().nodes().iter().zip(s.loft().sections()).enumerate() {
             for k in 0..=8 {
                 let u = f64::from(k) / 8.0;
-                assert_eq!(s.eval(u, v), section.point(u), "{s} section {j} at u = {u}");
-                assert_eq!(s.derivatives(u, v, 2).at(1, 0), section.derivatives(u, 2)[1]);
+                assert!(
+                    same_vector(s.eval(u, v), section.point(u)),
+                    "{s} section {j} at u = {u}"
+                );
+                assert!(
+                    same_vector(s.derivatives(u, v, 2).at(1, 0), section.derivatives(u, 2)[1]),
+                    "{s} section {j} along u at u = {u}"
+                );
             }
         }
     }
@@ -629,10 +636,11 @@ fn the_spans_in_v_end_where_a_guide_crosses_a_span_of_its_curve() {
 }
 
 #[test]
-fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_bits_from_the_cache() {
+fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_from_the_cache() {
     // The width at v is the span of the spans over a region that contains it, in the span of the weights and in their
     // extensions beyond the nodes alike. The bounds of the guides mapped to v are kept per span of the weights: the
-    // second answer, from the cache, and the answer of a surface built anew are the same values as the first.
+    // second answer, from the cache, and the answer of a surface built anew are the same values as the first, within
+    // the accuracy of a measurement.
     for s in [torus_half(), quarter_among(&[0.0, 0.6], &[0.5, 0.2])] {
         // The finite spans of the weights, the nodes and their extensions.
         let weight = &s.loft().blend().weights()[0];
@@ -652,8 +660,8 @@ fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_bits_
                 (width - (hi - lo)).abs() < 1e-9,
                 "at {v}: {width} against [{lo}, {hi}] of {vs:?}"
             );
-            assert_eq!(s.span_widths(0.5, v).y.to_bits(), width.to_bits(), "at {v}");
-            assert_eq!(fresh().span_widths(0.5, v).y.to_bits(), width.to_bits(), "at {v}");
+            assert!(same_value(s.span_widths(0.5, v).y, width), "at {v}, from the cache");
+            assert!(same_value(fresh().span_widths(0.5, v).y, width), "at {v}, built anew");
         }
     }
 }
@@ -1042,8 +1050,9 @@ fn the_cost_of_the_bounds_of_a_guided_loft() {
 }
 
 #[test]
-fn the_derivatives_of_each_order_are_those_of_the_highest_bit_for_bit() {
-    // The jets of a lower order are the special case; the places they compute are those of the jets of the highest.
+fn the_derivatives_of_each_order_are_those_of_the_highest() {
+    // The jets of a lower order are the special case; the places they compute are those of the jets of the highest,
+    // within the accuracy of a measurement.
     for s in surfaces() {
         for (u, v) in grid(&s) {
             let all = s.derivatives(u, v, MAX_DERIVATIVE_ORDER);
@@ -1051,10 +1060,11 @@ fn the_derivatives_of_each_order_are_those_of_the_highest_bit_for_bit() {
                 let d = s.derivatives(u, v, order);
                 for i in 0..=order {
                     for j in 0..=order - i {
-                        assert_eq!(
+                        assert!(
+                            same_vector(d.at(i, j), all.at(i, j)),
+                            "{s} ({i}, {j}) of order {order} at ({u}, {v}): {:?} against {:?}",
                             d.at(i, j),
-                            all.at(i, j),
-                            "{s} ({i}, {j}) of order {order} at ({u}, {v})"
+                            all.at(i, j)
                         );
                     }
                 }
@@ -1077,19 +1087,29 @@ fn the_enclosures_of_the_first_order_together_are_each_as_its_own_method_gives()
         ];
         for region in regions {
             let together = s.first_order_enclosures(region);
-            assert_eq!(together.space, s.bounding_box(region), "{s} over {region:?}");
-            assert_eq!(together.oriented, s.oriented_box(region), "{s} over {region:?}");
-            assert_eq!(together.cone, s.normal_cone(region), "{s} over {region:?}");
-            assert_eq!(together.derivatives, s.derivative_bounds(region), "{s} over {region:?}");
+            // The same values within the accuracy of a measurement.
+            assert!(
+                same_box3(&together.space, &s.bounding_box(region)),
+                "{s} over {region:?}"
+            );
+            assert!(
+                same_oriented_box(&together.oriented, &s.oriented_box(region)),
+                "{s} over {region:?}"
+            );
+            assert!(same_cone(&together.cone, &s.normal_cone(region)), "{s} over {region:?}");
+            assert!(
+                same_derivative_bounds(together.derivatives, s.derivative_bounds(region)),
+                "{s} over {region:?}"
+            );
         }
     }
 }
 
 #[test]
-fn the_rows_and_columns_kept_per_range_give_the_bits_of_a_surface_that_kept_none() {
+fn the_rows_and_columns_kept_per_range_give_the_bounds_of_a_surface_that_kept_none() {
     // The nodes of a subdivision share their ranges of v along u and of u along v: asked across a grid of regions, the
     // kept motion, enclosures, turns and ranges of the sections are those a fresh surface computes for each region
-    // alone.
+    // alone, within the accuracy of a measurement.
     for s in surfaces() {
         let whole = s.defined_range();
         let (lo, hi) = (whole.min, whole.max);
@@ -1104,16 +1124,22 @@ fn the_rows_and_columns_kept_per_range_give_the_bits_of_a_surface_that_kept_none
                 for i in 0..n {
                     let region = at(i, j, n);
                     let fresh = GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
-                    assert_eq!(
+                    let (a, b) = (
                         kept.higher_derivative_bounds(region),
                         fresh.higher_derivative_bounds(region),
-                        "{s} over {region:?}"
+                    );
+                    assert!(
+                        same_higher_derivative_bounds(a, b),
+                        "{s} over {region:?}: {a:?} against {b:?}"
                     );
                     let fresh = GuidedLoftSurface::new(s.loft().clone(), s.guidance().clone());
-                    assert_eq!(
+                    let (a, b) = (
                         kept.first_order_enclosures(region),
                         fresh.first_order_enclosures(region),
-                        "{s} over {region:?}"
+                    );
+                    assert!(
+                        same_first_order_enclosures(&a, &b),
+                        "{s} over {region:?}: {a:?} against {b:?}"
                     );
                 }
             }

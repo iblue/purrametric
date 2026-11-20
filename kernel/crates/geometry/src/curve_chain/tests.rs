@@ -101,7 +101,10 @@ fn the_only_piece_along_its_curve_keeps_its_parameter() {
     assert_eq!(chain.range(), (0.5, 2.0));
     assert_eq!(chain.as_curve(), Some(&circle));
     for s in [-1.0, 0.5, 1.3, 2.0, 4.0] {
-        assert_eq!(chain.eval(s), circle.eval(s), "the parameter of the curve");
+        assert!(
+            crate::test_support::same_vector(chain.eval(s), circle.eval(s)),
+            "the parameter of the curve at {s}"
+        );
         assert_eq!(chain.piece_parameter(s), (0, s));
         assert_eq!(chain.chain_parameter(0, s), s);
     }

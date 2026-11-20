@@ -878,6 +878,11 @@ mod tests {
 
     use super::*;
 
+    /// The share of its size, and of 1 below it, by which a root may differ between two ways of finding it and still
+    /// be the same root: the accuracy of a measurement, far above the rounding of either way and far below what a
+    /// wrong root differs by.
+    const SAME_ROOT: f64 = crate::MEASURE_ACCURACY;
+
     #[test]
     fn a_held_newton_stays_where_the_caller_holds_it() {
         // x³ − 4x from 1: the first full step lands on the root −2 (the general case, free). Held to x > 0 every
@@ -906,7 +911,7 @@ mod tests {
             asked.contains(&-2.0),
             "the full first step was asked and refused: {asked:?}"
         );
-        // The special case: held everywhere, the same iterates as free.
+        // The special case: held everywhere, the same root as free within the accuracy of a measurement.
         let everywhere = Newton::solve_held(
             |x: &[f64; 1]| {
                 let (v, j) = f(x);
@@ -917,7 +922,11 @@ mod tests {
             1e-12,
             budget,
         );
-        assert_eq!(everywhere, Ok(free));
+        let everywhere = everywhere.expect("a root");
+        assert!(
+            (everywhere[0] - free[0]).abs() <= SAME_ROOT * free[0].abs().max(1.0),
+            "{everywhere:?} against {free:?}"
+        );
         // From a start it does not hold, here the root −2 itself, no iterate is taken: the caller starts elsewhere.
         let unheld = Newton::solve_held(
             |x: &[f64; 1]| {

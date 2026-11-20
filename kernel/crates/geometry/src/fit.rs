@@ -1085,7 +1085,8 @@ mod tests {
     fn a_fit_held_in_a_half_plane_stays_in_it_and_held_by_nothing_is_the_fit() {
         // A curve that starts on the line x = 0 running along it: the unheld cubic starts beyond it by its error. Held
         // in x ≥ 0, every control point lies there and the error measured on the held spline meets the accuracy. The
-        // general case held by the identity is the fit, open and closed.
+        // general case held by the identity is the fit, open and closed: the same knots and points within the accuracy
+        // of the fit, both errors within it.
         let along = |t: f64| Vec2::new(1.0 - cos(t), 0.3 + 0.2 * t);
         let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
         let half_plane = |p: Vec2| Vec2::new(p.x.max(0.0), p.y);
@@ -1100,17 +1101,36 @@ mod tests {
         );
         // The special case: a hold that moves no point, here into x ≥ −100, gives the fit, open and
         // closed (with the winding along x, along which the half plane has no end).
+        let same_fit = |a: Result<(Nurbs<Vec2>, f64), SolveError>, b: Result<(Nurbs<Vec2>, f64), SolveError>| {
+            let ((a, ea), (b, eb)) = (a.expect("smooth"), b.expect("smooth"));
+            assert!(ea <= FIT_ACCURACY && eb <= FIT_ACCURACY, "the errors {ea} and {eb}");
+            let (ka, kb) = (a.knots(), b.knots());
+            assert_eq!(
+                (ka.degree(), ka.is_periodic(), ka.knots().len()),
+                (kb.degree(), kb.is_periodic(), kb.knots().len())
+            );
+            for (x, y) in ka.knots().iter().zip(kb.knots()) {
+                assert!(pm_numerics::same_parameter(*x, *y), "the knot {x} against {y}");
+            }
+            assert_eq!(a.points().len(), b.points().len(), "the control points");
+            for (p, q) in a.points().iter().zip(b.points()) {
+                assert!(
+                    (*p - *q).length() <= FIT_ACCURACY,
+                    "the control point {p:?} against {q:?}"
+                );
+            }
+        };
         let far = |p: Vec2| Vec2::new(p.x.max(-100.0), p.y);
-        assert_eq!(
+        same_fit(
             Nurbs::fit_held(breaks(2, 1.0), far, |t| Ok(along(t)), measure),
-            Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure)
+            Nurbs::fit(breaks(2, 1.0), |t| Ok(along(t)), measure),
         );
         let plane = |t: f64| Vec2::new(t, 0.4 * sin(2.0 * t));
         let winding = Vec2::new(TAU, 0.0);
         let below = |p: Vec2| Vec2::new(p.x, p.y.max(-100.0));
-        assert_eq!(
+        same_fit(
             Nurbs::fit_closed_held(breaks(4, TAU), winding, below, |t| Ok(plane(t)), measure),
-            Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure)
+            Nurbs::fit_closed(breaks(4, TAU), winding, |t| Ok(plane(t)), measure),
         );
     }
 

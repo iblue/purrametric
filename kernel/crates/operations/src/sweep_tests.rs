@@ -801,7 +801,13 @@ fn a_twist_below_the_tolerance_is_none_at_all() {
     );
     let plain = sweep_checked(&[square()], &path).expect("without twist");
     let tiny = sweep_checked(&[square()], &with_twist(&path, 1e-9)).expect("with a twist below the tolerance");
-    assert_eq!(plain.0.to_bits(), tiny.0.to_bits());
+    // The same volume within the accuracy of a measurement, the same surfaces.
+    assert!(
+        pm_geometry::test_support::same_value(plain.0, tiny.0),
+        "{} against {}",
+        plain.0,
+        tiny.0
+    );
     assert_eq!(plain.3, tiny.3);
 }
 

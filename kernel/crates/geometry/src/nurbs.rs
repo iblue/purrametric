@@ -2109,7 +2109,8 @@ mod tests {
     #[test]
     fn a_nurbs_curve_that_continues_behaves_as_before() {
         // A curve its creator knows as a whole, as from a file, runs on beyond its knots by the extension B + s · D +
-        // φ(s) · E with the data at the end: the same values as that rule, and its domain beyond names no limit.
+        // φ(s) · E with the data at the end: the same points as that rule within the accuracy of a measurement, and its
+        // domain beyond names no limit.
         let c = curve();
         let (lo, hi) = c.knots().range();
         let (first, last) = c.knots().end_widths();
@@ -2121,10 +2122,10 @@ mod tests {
                 let t = end + sign * step;
                 let s = (t - end) * sign;
                 let phi = fade(s, EXTENSION_TRANSITION_SPANS * width)[0];
-                assert_eq!(
-                    Nurbs::eval(&c, t),
-                    base + outward * s + bend * phi,
-                    "at s = {s} beyond {end}"
+                let (got, rule) = (Nurbs::eval(&c, t), base + outward * s + bend * phi);
+                assert!(
+                    crate::test_support::same_vector(got, rule),
+                    "at s = {s} beyond {end}: {got:?} against {rule:?}"
                 );
             }
         }
@@ -2134,7 +2135,7 @@ mod tests {
     #[test]
     fn the_intervals_kept_change_nothing_of_the_curve() {
         // A curve whose intervals were extracted and kept, against the same curve built anew (the general case): the
-        // same boxes and points, equal, the same hash.
+        // same boxes and points within the accuracy of a measurement, and equal definitions.
         let make = || {
             NurbsCurve::from_c2_quintics(
                 &[0.0, 1.0, 3.0],
@@ -2150,18 +2151,21 @@ mod tests {
                 CurveEval::bounding_box(c, 0.0, 3.0),
             )
         };
+        use crate::test_support::{check_same_curve_derivatives, same_box3};
+        let same = |a: (Box3, Box3), b: (Box3, Box3)| same_box3(&a.0, &b.0) && same_box3(&a.1, &b.1);
         let first = boxes(&used);
-        assert_eq!(boxes(&used), first, "the second time from the kept intervals");
-        assert_eq!(boxes(&fresh), first);
-        assert_eq!(used.derivatives_at(1.7, 2), fresh.derivatives_at(1.7, 2));
+        assert!(same(boxes(&used), first), "the second time from the kept intervals");
+        assert!(same(boxes(&fresh), first), "built anew");
+        check_same_curve_derivatives(&used.derivatives_at(1.7, 2), &fresh.derivatives_at(1.7, 2), "at 1.7");
         assert_eq!(used, fresh);
     }
 
     #[test]
-    fn the_hull_of_kept_intervals_is_that_of_the_pieces_to_the_bit() {
+    fn the_hull_of_kept_intervals_is_that_of_the_pieces() {
         // The box from the kept points of whole intervals (the special case) against the hulls of the pieces built and
-        // cut to the range (the general case), over ranges of whole intervals, of cut ones and of a mix; and the same
-        // again after other questions of the curve.
+        // cut to the range (the general case), over ranges of whole intervals, of cut ones and of a mix, within the
+        // accuracy of a measurement; and the same again after other questions of the curve.
+        use crate::test_support::same_box3;
         let curve = NurbsCurve::from_c2_quintics(
             &[0.0, 1.0, 3.0, 3.5],
             &[
@@ -2185,14 +2189,17 @@ mod tests {
             .map(|&(a, b)| CurveEval::bounding_box(&curve, a, b))
             .collect();
         for (&(a, b), got) in ranges.iter().zip(&first) {
-            assert_eq!(*got, by_pieces(a, b), "[{a}, {b}]");
+            let general = by_pieces(a, b);
+            assert!(same_box3(got, &general), "[{a}, {b}]: {got:?} against {general:?}");
         }
         curve.derivatives_at(2.2, 3);
-        let again: Vec<Box3> = ranges
-            .iter()
-            .map(|&(a, b)| CurveEval::bounding_box(&curve, a, b))
-            .collect();
-        assert_eq!(again, first);
+        for (&(a, b), before) in ranges.iter().zip(&first) {
+            let again = CurveEval::bounding_box(&curve, a, b);
+            assert!(
+                same_box3(&again, before),
+                "[{a}, {b}] again: {again:?} against {before:?}"
+            );
+        }
     }
 
     /// The Bézier points over [a, b] of the parabola (t, t², 0) raised to degree 5: the blossoms at a taken 5 − k

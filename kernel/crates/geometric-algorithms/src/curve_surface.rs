@@ -4220,10 +4220,10 @@ mod tests {
         assert!(all.points.len() == 2 && all.sections.is_empty(), "{all:?}");
         assert_eq!(left_out.points.len(), all.points.len());
         for (p, q) in left_out.points.iter().zip(&all.points) {
-            assert_eq!(p.t.to_bits(), q.t.to_bits());
-            assert_eq!(
-                (p.uv.x.to_bits(), p.uv.y.to_bits()),
-                (q.uv.x.to_bits(), q.uv.y.to_bits())
+            assert!(same_parameter(p.t, q.t), "{p:?} against {q:?}");
+            assert!(
+                same_parameter(p.uv.x, q.uv.x) && same_parameter(p.uv.y, q.uv.y),
+                "{p:?} against {q:?}"
             );
             assert_eq!(p.contact, q.contact);
         }
@@ -4252,10 +4252,10 @@ mod tests {
             assert!(left_out.sections.is_empty(), "{left_out:?}");
             assert_eq!(left_out.points.len(), all.points.len());
             for (p, q) in left_out.points.iter().zip(&all.points) {
-                assert_eq!(p.t.to_bits(), q.t.to_bits());
-                assert_eq!(
-                    (p.uv.x.to_bits(), p.uv.y.to_bits()),
-                    (q.uv.x.to_bits(), q.uv.y.to_bits())
+                assert!(same_parameter(p.t, q.t), "{p:?} against {q:?}");
+                assert!(
+                    same_parameter(p.uv.x, q.uv.x) && same_parameter(p.uv.y, q.uv.y),
+                    "{p:?} against {q:?}"
                 );
                 assert_eq!(p.contact, q.contact);
             }

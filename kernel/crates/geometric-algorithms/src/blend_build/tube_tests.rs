@@ -4,7 +4,7 @@
 use std::f64::consts::{PI, TAU};
 
 use pm_geometry::test_support::blend_fixtures::{circular, seeds, tubes_of};
-use pm_geometry::test_support::{motion, plane, reflection};
+use pm_geometry::test_support::{motion, plane, reflection, same_value, same_vector, same_vector2};
 use pm_geometry::*;
 use pm_numerics::*;
 
@@ -297,8 +297,16 @@ fn the_place_on_the_tube_is_that_of_the_nearest_point_of_the_surface() {
                     let region = Box2::new(Vec2::new(us.lo(), v - 0.5), Vec2::new(us.hi(), v + 0.5));
                     let (_, distance) = s.nearest(p, region, ACCURACY);
                     assert!((s.tube_distance(p, us).0.abs() - distance).abs() < FIT_MATCH);
-                    // Both from one foot are the same values.
-                    assert_eq!(s.tube_distance_and_place(p, us), (s.tube_distance(p, us), Some(place)));
+                    // Both from one foot are the same values within the accuracy of a measurement.
+                    let ((d, g), at) = s.tube_distance_and_place(p, us);
+                    let (alone, gradient) = s.tube_distance(p, us);
+                    let at = at.expect("a foot inside the range");
+                    assert!(
+                        same_value(d, alone) && same_vector(g, gradient) && same_vector2(at, place),
+                        "{:?} against {:?}",
+                        ((d, g), at),
+                        ((alone, gradient), place)
+                    );
                 }
             }
         }

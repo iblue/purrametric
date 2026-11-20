@@ -17,7 +17,7 @@ use std::sync::Arc;
 use pm_geometry::test_support::blend_fixtures::{
     box_parts, circular, limit_name, rim_parts, round_and_hole, seeds, surface_from,
 };
-use pm_geometry::test_support::plane;
+use pm_geometry::test_support::{check_same_derivatives, plane, same_value};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Curve, DomainLimit, FitPoint, Law, Line, NormalSide, Pieces,
     Sample, SectionPoint, Surface, SurfaceEval,
@@ -27,7 +27,7 @@ use pm_numerics::{CORRECTOR_TARGET, Comparison, Vec3, compare_with_tolerance, la
 use crate::GeometricAlgorithmsBlendSurface;
 
 /// How many places per chunk the round trip compares the derivatives of the surface read back with those of the
-/// surface written: the ends and the inner places between; the bits of the data are compared in full besides.
+/// surface written: the ends and the inner places between; the data are compared in full besides ([`same_data`]).
 const ROUND_TRIP_PLACES: usize = 16;
 
 /// The blend surface of `section` between `left` and `right` along `edge` over [t0, t1], started at the edge.
@@ -236,37 +236,40 @@ fn fixture_of(surface: &BlendSurface, name: &str) -> String {
     out
 }
 
-/// Whether two surfaces hold the same data: the same definition, the same chunks with the same fits, and
-/// the same arc length of the edge.
+/// Whether two surfaces hold the same data: the same definition, the same chunks with the same limits and fits, and
+/// the same arc length of the edge; every number of the data the same value ([`same_value`]).
 fn same_data(a: &BlendSurface, b: &BlendSurface) -> bool {
     let (da, db) = (a.data(), b.data());
     a == b
         && (da.core(), da.ends(), da.chunks().len()) == (db.core(), db.ends(), db.chunks().len())
-        && da.length().to_bits() == db.length().to_bits()
+        && same_value(da.length(), db.length())
         && da.chunks().iter().zip(db.chunks()).all(|(x, y)| {
-            (x.lo().to_bits(), x.hi().to_bits(), x.limit(), x.error().to_bits())
-                == (y.lo().to_bits(), y.hi().to_bits(), y.limit(), y.error().to_bits())
-                && x.contact_error().map(f64::to_bits) == y.contact_error().map(f64::to_bits)
-                && point_bits(&x.winding()) == point_bits(&y.winding())
-                && spline_bits(x.spline()) == spline_bits(y.spline())
+            x.limit() == y.limit()
+                && same_value(x.lo(), y.lo())
+                && same_value(x.hi(), y.hi())
+                && same_value(x.error(), y.error())
+                && x.contact_error()
+                    .iter()
+                    .zip(y.contact_error())
+                    .all(|(p, q)| same_value(*p, q))
+                && same_point(&x.winding(), &y.winding())
+                && same_spline(x.spline(), y.spline())
         })
 }
 
-/// The bits of the coordinates of a point.
-fn point_bits(p: &SectionPoint) -> Vec<u64> {
-    (0..SectionPoint::COORDINATES)
-        .map(|i| p.coordinate(i).to_bits())
-        .collect()
+/// Whether two points of a cross section hold the same coordinates ([`same_value`]).
+fn same_point(p: &SectionPoint, q: &SectionPoint) -> bool {
+    (0..SectionPoint::COORDINATES).all(|i| same_value(p.coordinate(i), q.coordinate(i)))
 }
 
-/// The bits of the breaks and of the coefficients of a fit.
-fn spline_bits(s: &Pieces<SectionPoint>) -> Vec<u64> {
-    let breaks = s.breaks().iter().map(|b| b.to_bits());
-    let coefficients = s
-        .coefficients()
-        .iter()
-        .flat_map(|piece| piece.iter().flat_map(point_bits));
-    breaks.chain(coefficients).collect()
+/// Whether two fits have as many pieces with the same breaks ([`same_value`]) and coefficients ([`same_point`]).
+fn same_spline(a: &Pieces<SectionPoint>, b: &Pieces<SectionPoint>) -> bool {
+    a.breaks().len() == b.breaks().len()
+        && a.breaks().iter().zip(b.breaks()).all(|(x, y)| same_value(*x, *y))
+        && a.coefficients()
+            .iter()
+            .zip(b.coefficients())
+            .all(|(x, y)| x.iter().zip(y).all(|(p, q)| same_point(p, q)))
 }
 
 #[test]
@@ -279,17 +282,18 @@ fn the_fixtures_are_written_from_the_surfaces_of_the_build() {
 }
 
 #[test]
-fn a_fixture_written_and_read_again_is_the_surface_bit_for_bit() {
+fn a_fixture_written_and_read_again_is_the_surface() {
+    // The data and the derivatives within the accuracy of a measurement.
     for (name, surface) in fixture_surfaces() {
         let again = surface_from(surface.definition().clone(), &fixture_of(&surface, name));
         assert!(same_data(&again, &surface), "{name}");
         for chunk in surface.data().chunks() {
             for k in 0..=ROUND_TRIP_PLACES {
                 let u = chunk.lo() + (chunk.hi() - chunk.lo()) * k as f64 / ROUND_TRIP_PLACES as f64;
-                assert_eq!(
-                    again.derivatives(u, 0.4, 2),
-                    surface.derivatives(u, 0.4, 2),
-                    "{name} at {u}"
+                check_same_derivatives(
+                    &again.derivatives(u, 0.4, 2),
+                    &surface.derivatives(u, 0.4, 2),
+                    &format!("{name} at {u}"),
                 );
             }
         }

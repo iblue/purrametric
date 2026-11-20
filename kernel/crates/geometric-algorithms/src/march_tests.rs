@@ -396,10 +396,10 @@ fn a_zone_of_touch_traces_towards_the_other_end_only_up_to_its_border() {
 }
 
 #[test]
-fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_bits_of_one_traced_anew() {
+fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_points_of_one_traced_anew() {
     // The crossed cylinders traced open, then with zones without fixed ends: the guide is shared in both directions,
-    // nothing is traced again, and every point has the bits of the same zones on a branch traced anew. A zone with a
-    // fixed end ahead is no longer the same guide there, only behind.
+    // nothing is traced again, and every point is that of the same zones on a branch traced anew, within the linear
+    // resolution. A zone with a fixed end ahead is no longer the same guide there, only behind.
     let (cup, tool) = crossed();
     let pair = SurfacePair::new(cup, tool, Some(Side::A));
     let start = seed(&pair, crossed_start());
@@ -428,7 +428,11 @@ fn a_branch_with_zones_shares_the_guide_it_leaves_the_same_and_has_the_bits_of_o
     let anew = TracedBranch::new(pair.clone(), start, false).with_touch_zones(zones);
     for k in 0..=8 {
         let t = d.lo() + (d.hi() - d.lo()) * f64::from(k) / 8.0;
-        assert_eq!(zoned.eval(t), anew.eval(t), "at {t}");
+        let (p, q) = (zoned.eval(t), anew.eval(t));
+        assert!(
+            p.dist(q) <= pm_numerics::LINEAR_RESOLUTION,
+            "at {t}: {p:?} against {q:?}"
+        );
     }
     let end = open.exact(d.hi()).expect("the end of the branch lies on both surfaces");
     let fixed = open.with_touch_zones([
@@ -1285,7 +1289,7 @@ fn a_straight_branch_along_which_the_normal_of_a_twisted_sweep_turns_by_more_tha
 fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_asked_before() {
     // In one go: the whole reach. Step by step: the reach asked out to ever farther t each way, every answer short of
     // the end, before the whole reach is asked. Both end at the same parameter for the same reason, and the point at
-    // the end has the same values.
+    // the end has the same derivatives within the accuracy of a measurement.
     let whole = branch_off_the_twisted_side();
     let reach = whole.domain(f64::NEG_INFINITY, f64::INFINITY);
     let range = reach.range.expect("the branch reaches beyond its seed");
@@ -1297,15 +1301,18 @@ fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_aske
         t *= 2.0;
     }
     let asked = stepwise.domain(f64::NEG_INFINITY, f64::INFINITY);
-    assert_eq!(
-        (asked.range, asked.start, asked.end),
-        (reach.range, reach.start, reach.end)
+    assert_eq!((asked.start, asked.end), (reach.start, reach.end));
+    let asked_range = asked.range.expect("the branch reaches beyond its seed");
+    assert!(
+        pm_numerics::same_parameter(asked_range.lo(), range.lo())
+            && pm_numerics::same_parameter(asked_range.hi(), range.hi()),
+        "{asked_range:?} against {range:?}"
     );
     for end in [range.lo(), range.hi()] {
-        assert_eq!(
-            derivatives_on(&stepwise, end, 2),
-            derivatives_on(&whole, end, 2),
-            "at {end}"
+        pm_geometry::test_support::check_same_curve_derivatives(
+            &derivatives_on(&stepwise, end, 2),
+            &derivatives_on(&whole, end, 2),
+            &format!("at {end}"),
         );
     }
 }

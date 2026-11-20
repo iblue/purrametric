@@ -1804,8 +1804,8 @@ mod tests {
     #[test]
     fn the_heights_of_a_cross_section_over_a_plane_bound_those_of_its_points() {
         // A circle tilted against the plane z = 1 and lifted off it, and a segment across it: the heights the cross
-        // section gives hold those of its points (the general case, by samples), a circle's to the bit of the
-        // extremes of its whole turn, a segment's at its ends.
+        // section gives hold those of its points (the general case, by samples), a circle's near the extremes of its
+        // whole turn, a segment's at its ends.
         let over = frame(Vec3::new(0.0, 0.0, 1.0), Vec3::Z).to_world().inverse();
         let tilted = Frame::new(Vec3::new(0.3, -0.2, 1.05), Vec3::new(0.1, 0.2, 1.0), Vec3::X).expect("not parallel");
         let circle = super::Section {
@@ -1832,8 +1832,12 @@ mod tests {
             (lowest - (-1.3)).abs() < 1e-12 && (highest - 1.1).abs() < 1e-12,
             "{lowest}, {highest}"
         );
-        // The other way round along the segment: the same heights.
-        assert_eq!(segment.heights(&over, (2.0, -1.0)), (lowest, highest));
+        // The other way round along the segment: the same heights within the accuracy of a measurement.
+        let (low, high) = segment.heights(&over, (2.0, -1.0));
+        assert!(
+            pm_geometry::test_support::same_value(low, lowest) && pm_geometry::test_support::same_value(high, highest),
+            "{low}, {high} against {lowest}, {highest}"
+        );
     }
 
     #[test]

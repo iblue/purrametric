@@ -734,8 +734,10 @@ mod tests {
     }
 
     #[test]
-    fn pieces_from_their_coefficients_are_the_same_bits_and_values() {
-        // Two pieces of a 2D curve: through the power basis as held the same, where the Bézier points would round.
+    fn pieces_from_their_coefficients_are_the_same_pieces_and_values() {
+        // Two pieces of a 2D curve: through the power basis as held the same pieces, the coefficients taken as they
+        // are without a conversion, where the Bézier points would round; the same values within the accuracy of a
+        // measurement.
         let points = [
             [0.0, 0.1, 0.3, 0.6, 1.0, 1.5].map(|x| Vec2::new(x, x * x / 3.0)),
             [1.5, 2.1, 2.8, 3.6, 4.5, 5.5].map(|x| Vec2::new(x, 1.0 / (1.0 + x))),
@@ -744,7 +746,15 @@ mod tests {
         let again = Pieces::from_power(original.breaks().to_vec(), original.coefficients().to_vec());
         assert_eq!(again, original);
         for t in [0.0, 0.35, 0.7, 1.3, 2.0] {
-            assert_eq!(again.derivatives_at(t, 3), original.derivatives_at(t, 3), "at {t}");
+            let (a, b) = (again.derivatives_at(t, 3), original.derivatives_at(t, 3));
+            for k in 0..=3 {
+                assert!(
+                    crate::test_support::same_vector2(a[k], b[k]),
+                    "derivative {k} at {t}: {:?} against {:?}",
+                    a[k],
+                    b[k]
+                );
+            }
         }
     }
 

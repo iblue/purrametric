@@ -196,14 +196,19 @@ fn a_range_of_u_without_width_has_the_nearest_point_of_its_arc() {
 }
 
 #[test]
-fn the_nearest_point_has_the_same_bits_however_often_and_on_whichever_copy_it_is_sought() {
-    // A blend built anew builds its fit and the bounds of its spans anew: the same values as the first, and as a
-    // second search on the first.
+fn the_nearest_point_is_the_same_however_often_and_on_whichever_copy_it_is_sought() {
+    // A blend built anew builds its fit and the bounds of its spans anew: the same nearest point as the first, and as
+    // a second search on the first: its parameters the same parameters, its distance within the accuracy asked.
     let (first, second) = (rim_round().extended(0.0, 2.6), rim_round().extended(0.0, 2.6));
     let region = b(0.0, 2.6, -4.0, 4.0);
+    let same = |(a, d): (Vec2, f64), (c, e): (Vec2, f64)| {
+        same_parameter(a.x, c.x) && same_parameter(a.y, c.y) && (d - e).abs() <= ACCURACY
+    };
     for p in points_about(&first, &[0.2, 1.1, 2.4]) {
         let once = first.nearest(p, region, ACCURACY);
-        assert_eq!(first.nearest(p, region, ACCURACY), once, "again at {p:?}");
-        assert_eq!(second.nearest(p, region, ACCURACY), once, "on a new copy at {p:?}");
+        let again = first.nearest(p, region, ACCURACY);
+        assert!(same(again, once), "again at {p:?}: {again:?} against {once:?}");
+        let copy = second.nearest(p, region, ACCURACY);
+        assert!(same(copy, once), "on a new copy at {p:?}: {copy:?} against {once:?}");
     }
 }

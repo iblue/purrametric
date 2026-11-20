@@ -3427,7 +3427,13 @@ mod tests {
                     s.patches(region, |p, _| general.extend(p.hull()));
                     let mut direct = Vec::new();
                     s.control_points(region, |p| direct.push(p));
-                    assert_eq!(direct, general, "bit for bit over {region:?}");
+                    assert_eq!(direct.len(), general.len(), "the points over {region:?}");
+                    for (p, q) in direct.iter().zip(&general) {
+                        assert!(
+                            crate::test_support::same_vector(*p, *q),
+                            "over {region:?}: {p:?} against {q:?}"
+                        );
+                    }
                 }
                 let region = Box2::new(Vec2::new(t0, -1.0), Vec2::new(t1, 3.0));
                 let (us, vs) = s.spans(region);

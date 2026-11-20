@@ -18,6 +18,7 @@ pm-topology = { path = "../topology" }
 
 [dev-dependencies]
 pm-analysis = { path = "../analysis" }
+pm-geometry = { path = "../geometry", features = ["test-support"] }
 
 [lints]
 workspace = true

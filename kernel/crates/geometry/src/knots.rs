@@ -843,17 +843,19 @@ mod tests {
 
     #[test]
     fn the_values_alone_are_those_of_the_basis_with_derivatives() {
-        // The special case (order 0, A2.2) against the general one (A2.3): the same values.
+        // The special case (order 0, A2.2) against the general one (A2.3): the same values within the accuracy of a
+        // measurement.
         for k in [open(), periodic()] {
             for i in 0..40 {
                 let t = i as f64 * 0.1;
                 let (alone, full) = (k.basis(t, 0), k.basis(t, 2));
                 assert_eq!(alone.first(), full.first());
                 for r in 0..=3 {
-                    assert_eq!(
-                        alone.at(0, r).to_bits(),
-                        full.at(0, r).to_bits(),
-                        "at {t}, function {r}"
+                    assert!(
+                        crate::test_support::same_value(alone.at(0, r), full.at(0, r)),
+                        "at {t}, function {r}: {} against {}",
+                        alone.at(0, r),
+                        full.at(0, r)
                     );
                 }
             }

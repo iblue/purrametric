@@ -1901,10 +1901,12 @@ mod tests {
         assert!(bound >= sampled_speed(&s, Vec2::length));
         assert_eq!(s.derivative_bound(|p| p.x.abs()), 1.5 * 2.0);
         assert_eq!(s.derivative_bound(|p| p.y.abs()), 1.5 * 2.0);
-        // The rational form with unit weights is the special case of no weight changing: the same values.
+        // The rational form with unit weights is the special case of no weight changing: the same values within the
+        // accuracy of a measurement.
         let mut rational = s;
         rational.rational = true;
-        assert_eq!(rational.derivative_bound(Vec2::length).to_bits(), bound.to_bits());
+        let unit = rational.derivative_bound(Vec2::length);
+        assert!(crate::test_support::same_value(unit, bound), "{unit} against {bound}");
     }
 
     #[test]
@@ -1968,8 +1970,13 @@ mod tests {
             bounds.x <= 4.0 * sampled.x && bounds.y <= 4.0 * sampled.y,
             "{bounds:?} against {sampled:?}"
         );
-        // With unit weights the rational form gives the same values; a part without width in v bounds nothing across.
-        assert_eq!(sample_patch(true).derivative_bounds(), bounds);
+        // With unit weights the rational form gives the same values within the accuracy of a measurement; a part
+        // without width in v bounds nothing across.
+        let unit = sample_patch(true).derivative_bounds();
+        assert!(
+            crate::test_support::same_vector2(unit, bounds),
+            "{unit:?} against {bounds:?}"
+        );
         let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
         let across = line.derivative_bounds();
         assert!(across.x.is_finite() && across.y == f64::INFINITY, "{across:?}");

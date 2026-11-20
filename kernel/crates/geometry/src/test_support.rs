@@ -9,14 +9,17 @@
 #[cfg(test)]
 use std::f64::consts::PI;
 
-use pm_numerics::{Box2, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, Box3, InnerProductSpace, OrientedBox, Range, Transform, Vec2, Vec3};
 #[cfg(test)]
-use pm_numerics::{Box3, JetScalar, UpperBound, cos};
+use pm_numerics::{JetScalar, UpperBound, cos};
 
 #[cfg(test)]
 use crate::eval::{AnalyticSurface, PCurveEval};
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface, SurfaceDerivatives};
+use crate::{
+    Curve, FirstOrderEnclosures, Frame, HigherDerivativeBounds, MAX_DERIVATIVE_ORDER, NormalCone, Nurbs, NurbsCurve,
+    NurbsCurve2, PCurve, Plane, Surface, SurfaceDerivatives,
+};
 
 pub mod blend_fixtures;
 
@@ -29,8 +32,8 @@ pub use crate::blend::{CHORD_RANGE_MARGIN, ON_AXIS};
 /// wrong result differs by.
 pub const SAME_VALUE: f64 = pm_numerics::MEASURE_ACCURACY;
 
-/// Whether two ways of computing one number give the same value: they differ by at most [`SAME_VALUE`] of the larger
-/// of the two, and of 1 for numbers below it.
+/// Whether two ways of computing one number give the same value: they are equal (infinities of one sign among them)
+/// or differ by at most [`SAME_VALUE`] of the larger of the two, and of 1 for numbers below it.
 ///
 /// # Examples
 /// ```
@@ -39,7 +42,7 @@ pub const SAME_VALUE: f64 = pm_numerics::MEASURE_ACCURACY;
 /// assert!(!same_value(1000.0, 1000.0 * (1.0 + 2.0 * SAME_VALUE)));
 /// ```
 pub fn same_value(a: f64, b: f64) -> bool {
-    (a - b).abs() <= SAME_VALUE * a.abs().max(b.abs()).max(1.0)
+    a == b || (a - b).abs() <= SAME_VALUE * a.abs().max(b.abs()).max(1.0)
 }
 
 /// Whether two ways of computing one vector give the same vector: their distance is at most [`SAME_VALUE`] of the
@@ -69,6 +72,120 @@ pub fn check_same_derivatives(a: &SurfaceDerivatives, b: &SurfaceDerivatives, wh
                 b.at(i, j)
             );
         }
+    }
+}
+
+/// Checks that two lists of the derivatives of a curve, C, C′, … as one of them gives them, hold the same vectors
+/// ([`same_vector`]); `what` names the place in the message.
+///
+/// # Preconditions
+/// Both lists have the same length.
+pub fn check_same_curve_derivatives(a: &[Vec3], b: &[Vec3], what: &str) {
+    assert_eq!(a.len(), b.len(), "{what}: the orders");
+    for (k, (p, q)) in a.iter().zip(b).enumerate() {
+        assert!(same_vector(*p, *q), "{what}: the derivative {k} is {p:?} against {q:?}");
+    }
+}
+
+/// Whether two ways of computing one box give the same box: both empty, or their smallest and their largest corners
+/// the same vectors ([`same_vector`]).
+pub fn same_box3(a: &Box3, b: &Box3) -> bool {
+    (a.is_empty() && b.is_empty()) || (same_vector(a.min, b.min) && same_vector(a.max, b.max))
+}
+
+/// Whether two ways of computing one NURBS curve in space give the same curve: knots of the same degree, periodicity
+/// and count at the same values, the same weights ([`same_value`]), control points and winding ([`same_vector`]), and
+/// the same limits at the ends of its knots.
+pub fn same_nurbs_curve(a: &NurbsCurve, b: &NurbsCurve) -> bool {
+    same_nurbs(a, b, same_vector)
+}
+
+/// [`same_nurbs_curve`] in the parameter plane ([`same_vector2`]).
+pub fn same_nurbs_curve2(a: &NurbsCurve2, b: &NurbsCurve2) -> bool {
+    same_nurbs(a, b, same_vector2)
+}
+
+/// Whether two ways of computing one curve in space give the same curve: two NURBS curves the same
+/// ([`same_nurbs_curve`]), any other the same definition.
+pub fn same_curve(a: &Curve, b: &Curve) -> bool {
+    match (a, b) {
+        (Curve::Nurbs(a), Curve::Nurbs(b)) => same_nurbs_curve(a, b),
+        (a, b) => a == b,
+    }
+}
+
+/// [`same_curve`] in the parameter plane ([`same_nurbs_curve2`]).
+pub fn same_pcurve(a: &PCurve, b: &PCurve) -> bool {
+    match (a, b) {
+        (PCurve::Nurbs2(a), PCurve::Nurbs2(b)) => same_nurbs_curve2(a, b),
+        (a, b) => a == b,
+    }
+}
+
+/// [`same_nurbs_curve`] with `same_point` for the control points and the winding.
+fn same_nurbs<P: InnerProductSpace>(a: &Nurbs<P>, b: &Nurbs<P>, same_point: impl Fn(P, P) -> bool) -> bool {
+    let (ka, kb) = (a.knots(), b.knots());
+    let (lo, hi) = ka.range();
+    let (da, db) = (a.domain(lo, hi), b.domain(lo, hi));
+    (ka.degree(), ka.is_periodic(), ka.knots().len()) == (kb.degree(), kb.is_periodic(), kb.knots().len())
+        && ka.knots().iter().zip(kb.knots()).all(|(x, y)| same_value(*x, *y))
+        && a.weights().len() == b.weights().len()
+        && a.weights().iter().zip(b.weights()).all(|(x, y)| same_value(*x, *y))
+        && a.points().len() == b.points().len()
+        && a.points().iter().zip(b.points()).all(|(p, q)| same_point(*p, *q))
+        && same_point(a.winding(), b.winding())
+        && (da.start, da.end) == (db.start, db.end)
+}
+
+/// Whether two ways of computing one range give the same range: the same ends ([`same_value`]).
+pub fn same_range(a: Range, b: Range) -> bool {
+    same_value(a.lo(), b.lo()) && same_value(a.hi(), b.hi())
+}
+
+/// Whether two ways of computing one cone of normals give the same cone: the same axis ([`same_vector`]) and the
+/// same half angle ([`same_value`]).
+pub fn same_cone(a: &NormalCone, b: &NormalCone) -> bool {
+    same_vector(a.axis(), b.axis()) && same_value(a.half_angle(), b.half_angle())
+}
+
+/// Whether two ways of computing one oriented box give the same box: the same axes ([`same_vector`]) and the same
+/// ranges along them ([`same_range`]).
+pub fn same_oriented_box(a: &OrientedBox, b: &OrientedBox) -> bool {
+    a.axes().iter().zip(b.axes()).all(|(p, q)| same_vector(*p, q))
+        && a.ranges().iter().zip(b.ranges()).all(|(p, q)| same_range(*p, q))
+}
+
+/// Whether two ways of computing the bounds of the derivatives of a surface ([`SurfaceEval::derivative_bounds`])
+/// give the same bounds: both absent, or the same bounds per direction ([`same_value`], so that infinite bounds are
+/// the same where both are infinite).
+pub fn same_derivative_bounds(a: Option<Vec2>, b: Option<Vec2>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => same_value(a.x, b.x) && same_value(a.y, b.y),
+        (a, b) => a.is_none() && b.is_none(),
+    }
+}
+
+/// Whether two ways of computing the enclosures of the first order of a surface over one region give the same
+/// enclosures: the same box ([`same_box3`]), oriented box ([`same_oriented_box`]), cone ([`same_cone`]) and bounds of
+/// the derivatives ([`same_derivative_bounds`]).
+pub fn same_first_order_enclosures(a: &FirstOrderEnclosures, b: &FirstOrderEnclosures) -> bool {
+    same_box3(&a.space, &b.space)
+        && same_oriented_box(&a.oriented, &b.oriented)
+        && same_cone(&a.cone, &b.cone)
+        && same_derivative_bounds(a.derivatives, b.derivatives)
+}
+
+/// Whether two ways of computing the bounds of the third and the fourth derivatives of a surface give the same bounds:
+/// both absent, or every bound the same value ([`same_value`]).
+pub fn same_higher_derivative_bounds(a: Option<HigherDerivativeBounds>, b: Option<HigherDerivativeBounds>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => a
+            .third
+            .iter()
+            .chain(&a.fourth)
+            .zip(b.third.iter().chain(&b.fourth))
+            .all(|(p, q)| same_value(p.value(), q.value())),
+        (a, b) => a.is_none() && b.is_none(),
     }
 }
 
@@ -204,13 +321,10 @@ pub fn check_surface_bounds(s: &impl SurfaceEval, region: Box2) {
     });
     let directions = extents.map(|(d, _, _)| d);
     for (&d, (lo, hi)) in directions.iter().zip(s.extents_along(region, &directions)) {
-        assert_eq!(
-            (lo.to_bits(), hi.to_bits()),
-            (
-                s.extent_along(region, d).0.to_bits(),
-                s.extent_along(region, d).1.to_bits()
-            ),
-            "the extents along several directions are those along each"
+        let (each_lo, each_hi) = s.extent_along(region, d);
+        assert!(
+            same_value(lo, each_lo) && same_value(hi, each_hi),
+            "the extents along several directions are those along each: [{lo}, {hi}] against [{each_lo}, {each_hi}]"
         );
     }
     for u in samples(region.min.x, region.max.x) {

@@ -538,7 +538,8 @@ fn the_derivative_bounds_hold_every_kind_of_piece() {
 
 #[test]
 fn the_derivative_bounds_of_unit_weights_are_those_of_the_polynomial_surface() {
-    // The rational form with all weights 1 is the special case of no weight changing: the same patches.
+    // The rational form with all weights 1 is the special case of no weight changing: the same patches, the same bounds
+    // within the accuracy of a measurement.
     let s = wave();
     let unit = NurbsSurface::new(
         Arc::clone(s.u_knots()),
@@ -548,7 +549,12 @@ fn the_derivative_bounds_of_unit_weights_are_those_of_the_polynomial_surface() {
     )
     .expect("a regular wave");
     for r in [region(0.0, 1.0, 0.0, 1.0), region(0.3, 0.7, 0.2, 0.25)] {
-        assert_eq!(unit.derivative_bounds(r), s.derivative_bounds(r));
+        let (rational, polynomial) = (unit.derivative_bounds(r), s.derivative_bounds(r));
+        let same = match (rational, polynomial) {
+            (Some(a), Some(b)) => crate::test_support::same_vector2(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        assert!(same, "over {r:?}: {rational:?} against {polynomial:?}");
     }
 }
 

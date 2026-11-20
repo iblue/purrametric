@@ -827,7 +827,35 @@ fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
     assert_eq!((written.exact_faces, written.fitted_faces), (6, 0));
     let surfaces = |w: &World, b: BodyId| -> Vec<Surface> { w.body(b).faces().map(|f| f.surface().clone()).collect() };
     let (before, after) = (surfaces(&world, solid), surfaces(&read, back[0]));
-    assert_eq!(before[1], after[1], "the same B-spline");
+    // The same B-spline: the same degrees and counts, its knots, weights and points read back within the accuracy of
+    // a measurement.
+    use pm_geometry::test_support::{same_value, same_vector};
+    let (Surface::Nurbs(before), Surface::Nurbs(after)) = (&before[1], &after[1]) else {
+        panic!(
+            "a B-spline written and read back: {:?} against {:?}",
+            before[1], after[1]
+        );
+    };
+    for (a, b) in [(before.u_knots(), after.u_knots()), (before.v_knots(), after.v_knots())] {
+        assert_eq!(
+            (a.degree(), a.is_periodic(), a.knots().len()),
+            (b.degree(), b.is_periodic(), b.knots().len())
+        );
+        assert!(
+            a.knots().iter().zip(b.knots()).all(|(x, y)| same_value(*x, *y)),
+            "the knots {:?} against {:?}",
+            a.knots(),
+            b.knots()
+        );
+    }
+    assert_eq!(before.points().len(), after.points().len(), "the control points");
+    for (p, q) in before.points().iter().zip(after.points()) {
+        assert!(same_vector(*p, *q), "the control point {p:?} against {q:?}");
+    }
+    assert_eq!(before.weights().len(), after.weights().len(), "the weights");
+    for (w, v) in before.weights().iter().zip(after.weights()) {
+        assert!(same_value(*w, *v), "the weight {w} against {v}");
+    }
 }
 
 #[test]

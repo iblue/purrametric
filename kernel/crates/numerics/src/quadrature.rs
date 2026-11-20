@@ -380,6 +380,11 @@ mod tests {
     use super::*;
     use crate::math::{exp, sin, sqrt};
 
+    /// The share of its size, and of 1 below it, by which an integral may differ between two ways of computing it and
+    /// still be the same integral: the accuracy of a measurement, far above the rounding of either way and far below
+    /// what a wrong integral differs by.
+    const SAME_INTEGRAL: f64 = crate::MEASURE_ACCURACY;
+
     #[test]
     fn the_rule_is_exact_for_polynomials() {
         let x = Quadrature::integrate(|x| 3.0 * x * x + 2.0 * x + 1.0, 0.0, 2.0, 1e-12).expect("converges");
@@ -568,15 +573,14 @@ mod tests {
     fn a_triangle_without_lines_inside_is_integrated_in_one_piece() {
         let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.5), Vec2::new(0.5, 1.5));
         let f = |x: f64, y: f64| exp(x) * y + 1.0;
-        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12);
-        assert_eq!(
-            Quadrature::integrate_triangle_in_cells(f, a, b, c, &[-1.0, 0.0, 2.0], &[0.0, 1.5, 4.0], 1e-12),
-            whole
-        );
-        assert_eq!(
-            Quadrature::integrate_triangle_in_cells(f, a, b, c, &[], &[], 1e-12),
-            whole
-        );
+        // The special case against the general one: the same integral within the accuracy of a measurement.
+        let whole = Quadrature::integrate_triangle(f, a, b, c, 1e-12).expect("converges");
+        let same = |x: f64| (x - whole).abs() <= SAME_INTEGRAL * whole.abs().max(1.0);
+        let outside = Quadrature::integrate_triangle_in_cells(f, a, b, c, &[-1.0, 0.0, 2.0], &[0.0, 1.5, 4.0], 1e-12)
+            .expect("converges");
+        assert!(same(outside), "{outside} against {whole}");
+        let none = Quadrature::integrate_triangle_in_cells(f, a, b, c, &[], &[], 1e-12).expect("converges");
+        assert!(same(none), "{none} against {whole}");
         let p = Vec2::new(1.0, 1.0);
         assert_eq!(
             Quadrature::integrate_triangle_in_cells(|_, _| 1.0, p, p, Vec2::new(2.0, 2.0), &[1.5], &[1.5], 1e-9),

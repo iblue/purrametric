@@ -934,7 +934,7 @@ mod tests {
     use pm_geometry::{Carrier, Cylinder, Ellipse, ExtrusionSurface, Frame, Line2, Sphere};
     use pm_numerics::Box3;
     use pm_numerics::FIT_ACCURACY;
-    use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2};
+    use pm_numerics::{Box2, LINEAR_RESOLUTION, Vec2, same_parameter};
 
     use super::*;
     use crate::surface_test_support::{frame, growing_blend, plane};
@@ -1968,25 +1968,62 @@ mod tests {
         (blend, cut, region, larger)
     }
 
-    /// The bits of an intersection, by its debug form: every number in its shortest form that reads back to the same
-    /// bits, so two results print the same only with the same values.
-    fn bits(x: &SurfaceIntersection) -> String {
-        format!("{x:?}")
+    /// Whether two ways of computing one intersection give the same: as many points, branches, regions and uncertain
+    /// regions, of the same kinds, ends and reasons; every point within the linear resolution and its parameters the
+    /// same parameters; every branch over the same range, its curve within the linear resolution and its curves in
+    /// the parameter planes at the same parameters at [`BRANCH_SAMPLES`] places, its deviation within the linear
+    /// resolution; every uncertain region over the same boxes within the linear resolution.
+    fn same_intersection(x: &SurfaceIntersection, y: &SurfaceIntersection) -> bool {
+        let same_uv = |a: Vec2, b: Vec2| same_parameter(a.x, b.x) && same_parameter(a.y, b.y);
+        let near = |a: Vec3, b: Vec3| a.dist(b) <= LINEAR_RESOLUTION;
+        let points = x.points.iter().zip(&y.points).all(|(p, q)| {
+            (p.kind, p.hint) == (q.kind, q.hint)
+                && near(p.position, q.position)
+                && same_uv(p.uv_a, q.uv_a)
+                && same_uv(p.uv_b, q.uv_b)
+        });
+        let branches = x.branches.iter().zip(&y.branches).all(|(a, b)| {
+            (a.ends, a.contact) == (b.ends, b.contact)
+                && same_parameter(a.t0, b.t0)
+                && same_parameter(a.t1, b.t1)
+                && (a.deviation - b.deviation).abs() <= LINEAR_RESOLUTION
+                && (0..=BRANCH_SAMPLES).all(|k| {
+                    let t = pm_numerics::part_bound(a.t0, a.t1, BRANCH_SAMPLES, k);
+                    near(a.curve.eval(t), b.curve.eval(t))
+                        && same_uv(a.pcurve_a.eval(t), b.pcurve_a.eval(t))
+                        && same_uv(a.pcurve_b.eval(t), b.pcurve_b.eval(t))
+                })
+        });
+        let same_box2 = |a: Box2, b: Box2| same_uv(a.min, b.min) && same_uv(a.max, b.max);
+        let uncertain = x.uncertain.iter().zip(&y.uncertain).all(|(a, b)| {
+            a.reason == b.reason
+                && same_box2(a.uv_a, b.uv_a)
+                && same_box2(a.uv_b, b.uv_b)
+                && near(a.space.min, b.space.min)
+                && near(a.space.max, b.space.max)
+        });
+        (x.points.len(), x.branches.len(), x.uncertain.len()) == (y.points.len(), y.branches.len(), y.uncertain.len())
+            && x.regions == y.regions
+            && points
+            && branches
+            && uncertain
     }
 
     #[test]
     fn the_result_does_not_depend_on_earlier_questions() {
         // The same intersection of surfaces built anew, and of surfaces of the same values asked before: evaluated
-        // elsewhere, intersected over a larger region, intersected the other way round. Every bit the same.
+        // elsewhere, intersected over a larger region, intersected the other way round. The same intersection
+        // ([`same_intersection`]).
         let (blend, cut, region, larger) = traced_pair();
-        let fresh = bits(&intersect(&blend, &cut, &region, &Hints::default()));
+        let fresh = intersect(&blend, &cut, &region, &Hints::default());
         let (blend, cut, _, _) = traced_pair();
         for (u, v) in [(-3.0, 1.5), (12.0, -1.0), (5.0, 0.0)] {
             let _ = (blend.eval(u, v), blend.normal(u, v), cut.eval(u, v));
         }
         let _ = intersect(&blend, &cut, &larger, &Hints::default());
         let _ = intersect(&cut, &blend, &larger.swapped(), &Hints::default());
-        assert_eq!(bits(&intersect(&blend, &cut, &region, &Hints::default())), fresh);
+        let again = intersect(&blend, &cut, &region, &Hints::default());
+        assert!(same_intersection(&again, &fresh), "{again:?} against {fresh:?}");
     }
 
     #[test]

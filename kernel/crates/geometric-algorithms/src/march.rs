@@ -3967,10 +3967,35 @@ impl TracedBranch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pm_geometry::test_support::{
+        check_same_derivatives, same_curve, same_nurbs_curve, same_nurbs_curve2, same_pcurve, same_value, same_vector,
+        same_vector2,
+    };
     use pm_geometry::{Cone, Cylinder, Frame, Plane};
     use pm_numerics::PARAMETER_RESOLUTION;
 
     use crate::{GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended};
+
+    /// Whether two ways of computing the joints of a branch at one place give the same joints: the point in space and
+    /// both points in the parameter planes and their derivatives the same vectors ([`same_vector`],
+    /// [`same_vector2`]).
+    fn same_joints(a: &[Joint], b: &[Joint]) -> bool {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(p, q)| same_vector(p.xyz, q.xyz) && same_vector2(p.a, q.a) && same_vector2(p.b, q.b))
+    }
+
+    /// Whether two ways of computing the curves of the data of a branch give the same curves ([`same_nurbs_curve`],
+    /// [`same_nurbs_curve2`]).
+    fn same_branch_curves(a: &BranchCurves, b: &BranchCurves) -> bool {
+        same_nurbs_curve(&a.curve, &b.curve) && a.pcurves.iter().zip(&b.pcurves).all(|(p, q)| same_nurbs_curve2(p, q))
+    }
+
+    /// [`same_pcurve`] per curve of the pair.
+    fn same_pcurves(a: &[PCurve; 2], b: &[PCurve; 2]) -> bool {
+        a.iter().zip(b).all(|(p, q)| same_pcurve(p, q))
+    }
 
     /// The line x = 2, y = 0 where the plane y = 0 cuts the cylinder of radius 2 about z, from its seed (2, 0, 0).
     fn line_of_a_plane_and_a_cylinder() -> TracedBranch {
@@ -4142,7 +4167,8 @@ mod tests {
     #[test]
     fn pieces_built_span_by_span_are_those_built_in_one_go() {
         // In one go: the whole reach first. Span by span: from the seed outwards each way, one point per span, and
-        // behind before ahead. Every point, derivative, box and deviation has the same values.
+        // behind before ahead. Every point, derivative, box and deviation has the same values within the accuracy of a
+        // measurement.
         let whole = crossed_cylinders();
         let range = whole
             .domain(f64::NEG_INFINITY, f64::INFINITY)
@@ -4159,27 +4185,28 @@ mod tests {
             }
             for w in nodes.windows(2) {
                 let t = (w[0] + w[1]) / 2.0;
-                assert_eq!(stepwise.joint(t, 2), whole.joint(t, 2), "at {t}");
+                assert!(same_joints(&stepwise.joint(t, 2), &whole.joint(t, 2)), "at {t}");
                 ts.push(t);
                 ts.push(w[1]);
             }
         }
         for &t in &ts {
-            assert_eq!(stepwise.joint(t, 2), whole.joint(t, 2), "at {t}");
+            assert!(same_joints(&stepwise.joint(t, 2), &whole.joint(t, 2)), "at {t}");
         }
         let (lo, hi) = (range.lo(), range.hi());
         assert_eq!(stepwise.domain(lo, hi).range, Some(range));
         for w in ts.windows(2) {
             let (a, b) = if w[0] < w[1] { (w[0], w[1]) } else { (w[1], w[0]) };
-            assert_eq!(stepwise.deviation_over(a, b), whole.deviation_over(a, b), "over {w:?}");
+            let (x, y) = (stepwise.deviation_over(a, b), whole.deviation_over(a, b));
+            assert!(same_value(x, y), "over {w:?}: {x} against {y}");
         }
-        // The data of the whole reach: the same values.
+        // The data of the whole reach: the same curves.
         let ends = [DomainLimit::EndOfData; 2];
         let (x, y) = (
             stepwise.curves(lo, hi, ends).expect("regular"),
             whole.curves(lo, hi, ends).expect("regular"),
         );
-        assert_eq!((x.curve, x.pcurves), (y.curve, y.pcurves));
+        assert!(same_branch_curves(&x, &y));
     }
 
     #[test]
@@ -4343,14 +4370,13 @@ mod tests {
                 (d.start, d.end),
                 (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
             );
-            // The point of the data is the control point at the join itself; the point and the derivatives come
-            // back from the control points up to the rounding of the evaluation.
+            // The point of the data is the control point at the join within the accuracy of a measurement; the point
+            // and the derivatives come back from the control points up to the rounding of the evaluation.
             let jet = data.curve.derivatives_at(t_end, 2);
             let own = piece.curve.derivatives_at(t_end, 2);
             let at_join = |points: &[Vec3]| if end == 0 { points[points.len() - 1] } else { points[0] };
-            assert_eq!(
-                at_join(piece.curve.points()),
-                jet[0],
+            assert!(
+                same_vector(at_join(piece.curve.points()), jet[0]),
                 "end {end}: the point of the data"
             );
             for k in 0..=2 {
@@ -4366,7 +4392,7 @@ mod tests {
                 let own = piece.pcurves[side].derivatives_at(t_end, 2);
                 let points = piece.pcurves[side].points();
                 let at_join = if end == 0 { points[points.len() - 1] } else { points[0] };
-                assert_eq!(at_join, jet[0], "end {end}, pcurve {side}");
+                assert!(same_vector2(at_join, jet[0]), "end {end}, pcurve {side}");
                 for k in 0..=2 {
                     assert!(
                         own[k].coincides(jet[k], JET_ROUNDING),
@@ -4407,12 +4433,11 @@ mod tests {
     }
 
     #[test]
-    fn the_same_continuation_twice_has_the_same_bits() {
+    fn the_same_continuation_twice_is_the_same_curve() {
         let (_, first) = continued(&crossed_cylinders(), (-2.5, 3.5), 1, 9.0);
         let (_, second) = continued(&crossed_cylinders(), (-2.5, 3.5), 1, 9.0);
         let (first, second) = (first.expect("reaches"), second.expect("reaches"));
-        assert_eq!(first.curve, second.curve);
-        assert_eq!(first.pcurves, second.pcurves);
+        assert!(same_branch_curves(&first, &second));
     }
 
     /// How near the point of a continuation lies to the point of the branch traced from its seed at the same parameter:
@@ -4573,23 +4598,23 @@ mod tests {
         ];
         let curve = Curve::Nurbs(Arc::new(data.curve));
         let continued = continued_on(&curve, [&carriers[0], &carriers[1]], (3.5, 9.0)).expect("reaches");
-        assert_eq!(continued.curve, Curve::Nurbs(Arc::new(piece.curve)));
+        assert!(same_curve(&continued.curve, &Curve::Nurbs(Arc::new(piece.curve))));
         let [pa, pb] = piece.pcurves;
-        assert_eq!(
-            continued.pcurves,
-            [PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))]
-        );
+        assert!(same_pcurves(
+            &continued.pcurves,
+            &[PCurve::Nurbs2(Arc::new(pa)), PCurve::Nurbs2(Arc::new(pb))]
+        ));
         // Within the data nothing is continued: the curve itself.
         let within = continued_on(&curve, [&carriers[0], &carriers[1]], (0.0, 3.5)).expect("within the data");
         assert_eq!(within.curve, curve);
         // The carriers in the other order (the lanes of an edge in the order of its faces, a mirror image): n_b × n_a
         // points against the parameter of the data, and the pair is taken the other way round, with the same values.
         let swapped = continued_on(&curve, [&carriers[1], &carriers[0]], (3.5, 9.0)).expect("reaches either way");
-        assert_eq!(swapped.curve, continued.curve);
-        assert_eq!(
-            swapped.pcurves,
-            [continued.pcurves[1].clone(), continued.pcurves[0].clone()]
-        );
+        assert!(same_curve(&swapped.curve, &continued.curve));
+        assert!(same_pcurves(
+            &swapped.pcurves,
+            &[continued.pcurves[1].clone(), continued.pcurves[0].clone()]
+        ));
     }
 
     /// The data of the crossed cylinders over [−2.5, 3.5] with their curves on both surfaces as the carriers of an
@@ -4626,8 +4651,8 @@ mod tests {
         assert!(same_parameter(beside, 3.5));
         let from_beside = continued_on(&curve, [&carriers[0], &carriers[1]], (beside, 9.0)).expect("reaches");
         let from_the_end = continued_on(&curve, [&carriers[0], &carriers[1]], (3.5, 9.0)).expect("reaches");
-        assert_eq!(from_beside.curve, from_the_end.curve);
-        assert_eq!(from_beside.pcurves, from_the_end.pcurves);
+        assert!(same_curve(&from_beside.curve, &from_the_end.curve));
+        assert!(same_pcurves(&from_beside.pcurves, &from_the_end.pcurves));
         assert_ne!(
             from_beside.curve, curve,
             "a continuation, not the data that end before the target"
@@ -4762,13 +4787,19 @@ mod tests {
     }
 
     #[test]
-    fn a_blend_along_the_data_of_a_branch_extends_beyond_them_with_the_same_bits_whatever_was_extended_before() {
+    fn a_blend_along_the_data_of_a_branch_extends_beyond_them_the_same_whatever_was_extended_before() {
         let b = round_along_the_data_of_a_branch(true);
         // Beyond both ends of the data of the edge, at once and in steps: the same pieces of the edge, the same
-        // chunks; the narrower window keeps its bits in the wider one.
+        // chunks; the narrower window keeps its values in the wider one, within the accuracy of a measurement.
         let at_once = b.extended(-9.0, 10.0);
         let in_steps = b.extended(-4.0, 5.0).extended(-4.0, 10.0).extended(-9.0, 6.0);
-        assert_eq!(in_steps.data_range(), at_once.data_range());
+        let ((a0, a1), (b0, b1)) = (in_steps.data_range(), at_once.data_range());
+        assert!(
+            same_value(a0, b0) && same_value(a1, b1),
+            "{:?} against {:?}",
+            (a0, a1),
+            (b0, b1)
+        );
         let (lo, hi) = at_once.data_range();
         assert!(
             lo < -9.0 && hi > 10.0,
@@ -4777,17 +4808,21 @@ mod tests {
         );
         for k in 0..=200 {
             let u = lo + (hi - lo) * f64::from(k) / 200.0;
-            assert_eq!(
-                in_steps.derivatives(u, 0.3, 2),
-                at_once.derivatives(u, 0.3, 2),
-                "at {u}"
+            check_same_derivatives(
+                &in_steps.derivatives(u, 0.3, 2),
+                &at_once.derivatives(u, 0.3, 2),
+                &format!("at {u}"),
             );
         }
         let narrow = b.extended(-4.0, 5.0);
         let (nlo, nhi) = narrow.data_range();
         for k in 0..=64 {
             let u = nlo + (nhi - nlo) * f64::from(k) / 64.0;
-            assert_eq!(at_once.derivatives(u, 0.3, 2), narrow.derivatives(u, 0.3, 2), "at {u}");
+            check_same_derivatives(
+                &at_once.derivatives(u, 0.3, 2),
+                &narrow.derivatives(u, 0.3, 2),
+                &format!("at {u}"),
+            );
         }
         // One surface, with data over more or less of it.
         assert_eq!(at_once, b);

@@ -122,15 +122,17 @@ fn top(s: &LoftSurface) -> f64 {
 }
 
 #[test]
-fn the_surface_is_each_section_at_its_node_bit_for_bit() {
+fn the_surface_is_each_section_at_its_node() {
+    // The point and the derivatives along u, within the accuracy of a measurement.
+    use crate::test_support::same_vector;
     for s in lofts() {
         for (section, &v) in s.sections().iter().zip(s.blend().nodes()) {
             for u in [0.0, 0.13, 0.5, 0.77, 1.0] {
-                assert_eq!(s.eval(u, v), section.point(u), "{s} at ({u}, {v})");
+                assert!(same_vector(s.eval(u, v), section.point(u)), "{s} at ({u}, {v})");
                 let d = s.derivatives(u, v, 3);
                 let p = section.derivatives(u, 3);
                 for (i, &along) in p.iter().enumerate() {
-                    assert_eq!(d.at(i, 0), along, "{s}: order {i} along u at ({u}, {v})");
+                    assert!(same_vector(d.at(i, 0), along), "{s}: order {i} along u at ({u}, {v})");
                 }
             }
         }

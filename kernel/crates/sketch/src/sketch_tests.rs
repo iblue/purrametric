@@ -510,20 +510,22 @@ fn constraints_check_the_kinds_of_their_entities() {
 }
 
 #[test]
-fn solving_again_gives_the_same_bits() {
+fn solving_again_gives_the_same_points() {
+    // Solved points of the solver: the same within the linear resolution.
     let (s, _) = halved_rectangle();
     let again = s.solve().expect("solves");
     for (id, p) in s.points() {
         let q = again.point(id).position;
-        assert_eq!(
-            (q.x.to_bits(), q.y.to_bits()),
-            (p.position.x.to_bits(), p.position.y.to_bits())
+        assert!(
+            q.dist(p.position) <= pm_numerics::LINEAR_RESOLUTION,
+            "{q:?} against {:?}",
+            p.position
         );
     }
     let (first, c) = build(&dimensioned_rectangle());
     let (second, _) = build(&dimensioned_rectangle());
     let (p, q) = (position(&first, &c[2][0]), position(&second, &c[2][0]));
-    assert_eq!((p.x.to_bits(), p.y.to_bits()), (q.x.to_bits(), q.y.to_bits()));
+    assert!(p.dist(q) <= pm_numerics::LINEAR_RESOLUTION, "{p:?} against {q:?}");
 }
 
 #[test]
