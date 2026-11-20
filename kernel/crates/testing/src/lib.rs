@@ -15,6 +15,7 @@
 //! - [`FeatureScriptTranslator`]: a FeatureScript program of the library as a part ([`read_program`] reads it).
 //! - [`Library`] with its [`LibraryManifest`]: the archives of the library; [`build`] builds and judges one part.
 //! - [`step_round_trip`]: the solids of a part test written as STEP and read back, compared with what they were.
+//! - [`in_parallel`]: the tests of a run spread over threads, each test on one of them.
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
 //!   tools of the UI; the integration test of this crate runs every test with `cargo test`.
 //!
@@ -30,6 +31,7 @@ mod certify;
 mod featurescript;
 mod intersection;
 mod library;
+mod parallel;
 pub mod robust;
 mod runner;
 mod sketch_sources;
@@ -49,6 +51,7 @@ pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
+pub use parallel::{in_parallel, processors};
 pub use runner::{
     AREA_TOLERANCE, BugFiles, COUNTER_SLACK, COUNTER_TOLERANCE, MASS_TARGET, PLACE_TOLERANCE, SHAPE_DISTANCE,
     SweepPoint, TestRunner, VOLUME_TOLERANCE,

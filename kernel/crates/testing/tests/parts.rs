@@ -1,5 +1,5 @@
-//! Runs every part test and every test of an intersection of the repository: none may fail. Changed tests pass and
-//! are listed; `pm-testing approve` writes their snapshots.
+//! Runs every part test and every test of an intersection of the repository, on every processor of the machine: none
+//! may fail. Changed tests pass and are listed; `pm-testing approve` writes their snapshots.
 
 use std::sync::Arc;
 
@@ -7,7 +7,7 @@ use pm_analysis::{MeshQuality, Tessellation};
 use pm_api::file::read_part;
 use pm_features::Part;
 use pm_protocol::testing::Verdict;
-use pm_testing::{BugFiles, IntersectionTest, PartTest, TestRunner, Timing, repository_parts};
+use pm_testing::{BugFiles, IntersectionTest, PartTest, TestRunner, Timing, processors, repository_parts};
 
 #[test]
 fn every_part_test_of_the_repository_passes() {
@@ -19,7 +19,9 @@ fn every_part_test_of_the_repository_passes() {
         parts.display()
     );
     let intersections = IntersectionTest::discover(&parts).expect("the tests of intersections can be read");
-    let report = TestRunner::new(parts, Timing::Reported).run_all(&tests, &intersections, &[]);
+    let report = TestRunner::new(parts, Timing::Reported)
+        .with_jobs(processors())
+        .run_all(&tests, &intersections, &[]);
     let results = report
         .tests
         .iter()

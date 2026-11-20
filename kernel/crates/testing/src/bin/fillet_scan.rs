@@ -18,15 +18,14 @@
 use std::fs;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Instant;
 
 use pm_api::errors::error_view;
 use pm_api::file::read_part;
 use pm_api::names::NameTable;
 use pm_features::{Feature, FilletFeature, FilletSet, Part};
-use pm_testing::BugFiles;
+use pm_testing::{BugFiles, in_parallel, processors};
 
 /// The factors on the radius of a part: from next to nothing over the radius itself to far beyond what fits, closer
 /// together around 1, where most limits lie.
@@ -121,37 +120,27 @@ fn main() {
         })
         .collect();
     eprintln!("{} parts", files.len());
-    let next = AtomicUsize::new(0);
-    let lines = Mutex::new(Vec::new());
-    std::thread::scope(|s| {
-        for _ in 0..12 {
-            s.spawn(|| {
-                loop {
-                    let i = next.fetch_add(1, Ordering::Relaxed);
-                    let Some((path, content)) = files.get(i) else { break };
-                    let name = path
-                        .strip_prefix(&parts)
-                        .unwrap_or(path)
-                        .to_string_lossy()
-                        .replace(".part.json", "");
-                    for m in MULTIPLIERS {
-                        let start = Instant::now();
-                        if let Some((r, code)) = run(content, |x| x * m) {
-                            let ms = start.elapsed().as_secs_f64() * 1e3;
-                            lines
-                                .lock()
-                                .expect("lock")
-                                .push(format!("{code}\t{name}\t{m}\t{r}\t{ms:.0}"));
-                            if ms > 20000.0 {
-                                break;
-                            }
-                        }
-                    }
+    // A part per thread of the machine; the lines of each part in the order of its radii.
+    let of_parts = in_parallel(&files, processors(), |(path, content)| {
+        let name = path
+            .strip_prefix(&parts)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace(".part.json", "");
+        let mut lines = Vec::new();
+        for m in MULTIPLIERS {
+            let start = Instant::now();
+            if let Some((r, code)) = run(content, |x| x * m) {
+                let ms = start.elapsed().as_secs_f64() * 1e3;
+                lines.push(format!("{code}\t{name}\t{m}\t{r}\t{ms:.0}"));
+                if ms > 20000.0 {
+                    break;
                 }
-            });
+            }
         }
+        lines
     });
-    let mut lines = lines.into_inner().expect("lock");
+    let mut lines: Vec<String> = of_parts.into_iter().flatten().collect();
     lines.sort();
     fs::write(out_path, lines.join("\n")).expect("write");
 }

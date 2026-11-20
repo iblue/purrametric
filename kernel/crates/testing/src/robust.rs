@@ -47,9 +47,7 @@
 pub mod pairs;
 mod report;
 
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering as AtomicOrdering};
-use std::thread;
 use std::time::Instant;
 
 use pm_errors::Bug;
@@ -70,6 +68,7 @@ use crate::intersection::{
     Intersected, Places, SignGrid, Topology, ask_in, built, divisibility, outcome, reflection, summary, surfaces,
     symmetry,
 };
+use crate::parallel::{in_parallel, processors};
 use pairs::{CORNER, Pair};
 
 /// The seed of a run that names none.
@@ -105,10 +104,6 @@ pub const PENDING: [(&str, &str); 2] = [
     ),
 ];
 
-/// The stack of a thread of the run: 16 MiB, twice the stack of the main thread of the platforms, on which the
-/// kernel runs everywhere else.
-const WORKER_STACK: usize = 16 << 20;
-
 /// After how many pairs the run tells its progress on standard error.
 const PROGRESS_EVERY: usize = 100;
 
@@ -137,7 +132,7 @@ impl Default for RobustOptions {
             seed: DEFAULT_SEED,
             pairs: DEFAULT_PAIRS,
             only: None,
-            threads: thread::available_parallelism().map_or(1, |n| n.get()),
+            threads: processors(),
             grid: DEFAULT_GRID,
             placements: DEFAULT_PLACEMENTS,
             corner: DEFAULT_CORNER,
@@ -319,32 +314,18 @@ pub struct RobustReport {
 /// Per pair the intersections and the grid of the module, divided over the threads; one [`PairResult`] per pair.
 pub fn run(options: &RobustOptions) -> RobustReport {
     let start = Instant::now();
+    // In ascending order, so the results come sorted by index.
     let indices = options.indices();
-    let next = AtomicUsize::new(0);
     let done = AtomicUsize::new(0);
-    let results = Mutex::new(Vec::with_capacity(indices.len()));
-    thread::scope(|scope| {
-        for _ in 0..options.threads.max(1) {
-            thread::Builder::new()
-                .stack_size(WORKER_STACK)
-                .spawn_scoped(scope, || {
-                    while let Some(&index) = indices.get(next.fetch_add(1, AtomicOrdering::Relaxed)) {
-                        let result = examined(options, index);
-                        results
-                            .lock()
-                            .expect("no thread panics holding the results")
-                            .push(result);
-                        let finished = done.fetch_add(1, AtomicOrdering::Relaxed) + 1;
-                        if finished.is_multiple_of(PROGRESS_EVERY) {
-                            eprintln!("{finished} of {} pairs", indices.len());
-                        }
-                    }
-                })
-                .expect("a thread of the run starts");
+    let pairs = in_parallel(&indices, options.threads.max(1), |&index| {
+        let result = examined(options, index);
+        // Relaxed: the counter only tells the progress.
+        let finished = done.fetch_add(1, AtomicOrdering::Relaxed) + 1;
+        if finished.is_multiple_of(PROGRESS_EVERY) {
+            eprintln!("{finished} of {} pairs", indices.len());
         }
+        result
     });
-    let mut pairs = results.into_inner().expect("no thread panics holding the results");
-    pairs.sort_by_key(|p| p.index);
     RobustReport {
         options: options.clone(),
         seconds: start.elapsed().as_secs_f64(),

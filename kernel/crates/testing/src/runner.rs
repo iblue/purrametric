@@ -7,6 +7,9 @@
 //! are not kept in the snapshot, which would change with every run: they are judged against the budget of the test,
 //! checked only where the run asks for it ([`Timing::Checked`]), and reported (see [`crate::Budget`]).
 //!
+//! A run over many tests spreads them over threads ([`TestRunner::with_jobs`]), a test on one thread from its start
+//! to its end. The verdicts do not depend on it; the times do, so a run that checks times runs one test at a time.
+//!
 //! **Everything is compared within a tolerance.** Counts, names and outcomes are exact; every measured figure may
 //! deviate:
 //!
@@ -48,6 +51,7 @@ use crate::budget::{Budget, RELEASE, Timing, median_times};
 use crate::calls::IntersectionCall;
 use crate::certify::Certification;
 use crate::intersection::IntersectionTest;
+use crate::parallel::in_parallel;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
@@ -87,10 +91,14 @@ pub(crate) const NANOS_PER_MILLI: f64 = 1e6;
 const BUG_DIRECTORY: &str = "purrametric-test-bugs";
 
 /// The runner of the part tests of one directory of parts.
+///
+/// Invariant: `jobs` ≥ 1, and one where the times are checked ([`Timing::Checked`]): a time is the time of a test
+/// that runs alone. Established by [`TestRunner::new`] and [`TestRunner::with_jobs`].
 pub struct TestRunner {
     parts: PathBuf,
     bugs: PathBuf,
     timing: Timing,
+    jobs: usize,
 }
 
 /// The records of the trace of one regeneration.
@@ -146,14 +154,44 @@ struct Regenerated {
 }
 
 impl TestRunner {
-    /// A runner of the tests below `parts` that judges their times by `timing`; reproduction files of bugs go to the
-    /// temporary directory of the system.
+    /// A runner of the tests below `parts` that judges their times by `timing` and runs one test at a time;
+    /// reproduction files of bugs go to the temporary directory of the system.
     pub fn new(parts: PathBuf, timing: Timing) -> TestRunner {
         TestRunner {
             parts,
             bugs: std::env::temp_dir().join(BUG_DIRECTORY),
             timing,
+            jobs: 1,
         }
+    }
+
+    /// The same runner with `jobs` tests at a time, each on a thread of its own ([`crate::in_parallel`]); the runs
+    /// over many tests take them ([`TestRunner::run_all`], [`TestRunner::run_intersections`],
+    /// [`crate::step_round_trips`]). The verdicts are those of one test at a time. The times are not: tests that run
+    /// beside each other share the processors and the memory of the machine.
+    ///
+    /// # Preconditions
+    /// `jobs` ≥ 1; one for a runner that checks times ([`Timing::Checked`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_testing::{TestRunner, Timing, processors, repository_parts};
+    ///
+    /// let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
+    /// assert_eq!(runner.jobs(), processors());
+    /// ```
+    pub fn with_jobs(self, jobs: usize) -> TestRunner {
+        assert!(jobs >= 1, "a run has at least one job");
+        assert!(
+            jobs == 1 || self.timing == Timing::Reported,
+            "a run that checks times runs one test at a time"
+        );
+        TestRunner { jobs, ..self }
+    }
+
+    /// How many tests the runner runs at a time.
+    pub fn jobs(&self) -> usize {
+        self.jobs
     }
 
     /// How the runner judges the times of its tests.
@@ -167,19 +205,16 @@ impl TestRunner {
     }
 
     /// Runs every part test and every test of an intersection that matches `filters` (see [`PartTest::matches`]),
-    /// each kind in the order of their names.
+    /// [`TestRunner::jobs`] of them at a time; the results of each kind in the order of their names.
     pub fn run_all(
         &self,
         tests: &[PartTest],
         intersections: &[IntersectionTest],
         filters: &[String],
     ) -> PartTestReport {
+        let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
         PartTestReport {
-            tests: tests
-                .iter()
-                .filter(|t| t.matches(filters))
-                .map(|t| self.run(t))
-                .collect(),
+            tests: in_parallel(&matching, self.jobs, |test| self.run(test)),
             intersections: self.run_intersections(intersections, filters),
         }
     }

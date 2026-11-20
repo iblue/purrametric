@@ -2710,15 +2710,22 @@ fn assert_cube_rounds_in_batches(batches: &[Vec<usize>]) {
 
 #[test]
 fn equal_radius_cube_rounds_are_independent_of_every_six_plus_six_partition() {
-    // All 924 subsets of six original edges, including the opposite order of each partition.
-    for mask in 0u16..(1 << 12) {
-        if mask.count_ones() != 6 {
-            continue;
+    // All 924 subsets of six original edges, including the opposite order of each partition. Each rounds a cube of
+    // its own, so they run beside each other on the threads of the machine.
+    let subsets: Vec<u16> = (0u16..(1 << 12)).filter(|mask| mask.count_ones() == 6).collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+    std::thread::scope(|scope| {
+        for thread in 0..threads {
+            let subsets = &subsets;
+            scope.spawn(move || {
+                for mask in subsets.iter().skip(thread).step_by(threads) {
+                    let first = (0..12).filter(|i| mask & (1 << i) != 0).collect();
+                    let second = (0..12).filter(|i| mask & (1 << i) == 0).collect();
+                    assert_cube_rounds_in_batches(&[first, second]);
+                }
+            });
         }
-        let first = (0..12).filter(|i| mask & (1 << i) != 0).collect();
-        let second = (0..12).filter(|i| mask & (1 << i) == 0).collect();
-        assert_cube_rounds_in_batches(&[first, second]);
-    }
+    });
 }
 
 #[test]

@@ -9,13 +9,13 @@
 //! of its surfaces.
 
 use pm_testing::{
-    TestRunner, Timing, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
+    TestRunner, Timing, processors, repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree,
 };
 
 #[test]
 #[ignore = "minutes over every part test, run before a push"]
 fn every_part_test_that_builds_comes_back_from_step() {
-    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
     let results = step_round_trips(&runner, &[], None).expect("the tests of the repository can be read");
     let report = step_round_trip_report(&results);
     println!("{report}");
@@ -27,7 +27,7 @@ fn a_plate_a_loft_blends_across_their_periods_and_an_apple_come_back_from_step()
     // The sweep in small, in the gate, so that it cannot rot: the plate with its hole exact, the loft fitted; two bodies
     // with a blend whose loops lie in different copies of its periods, whose fit over the union of the boxes of the
     // loops was the complement of the face; and an apple, a whole face bounded by vertex loops at its poles.
-    let runner = TestRunner::new(repository_parts(), Timing::Reported);
+    let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(processors());
     let filters = [
         "extrude/blind/plate-with-hole".to_string(),
         "loft/circle-against-a-crescent".to_string(),

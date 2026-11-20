@@ -1,6 +1,9 @@
 // The end-to-end tests: the web app in headless Chromium against the real kernel, once as WebAssembly in a web worker
 // and once natively behind the debug server. `npm run e2e` builds the kernel's module first; the configuration starts
 // both servers through the same script a developer uses (`npm run dev:native`), on ports of their own.
+//
+// Every test has a page of its own and shares nothing with another one. With the kernel as WebAssembly several pages
+// run at a time, each with its own kernel; behind the debug server one page runs at a time.
 import { defineConfig, devices } from '@playwright/test';
 
 import type { KernelOption } from './e2e/fixtures';
@@ -23,11 +26,25 @@ const TEST_TIMEOUT = 60_000;
  */
 const SERVER_TIMEOUT = 300_000;
 
+/**
+ * How many pages run at a time, as a share of the processors of the machine. A page renders WebGL on the processor
+ * (SwiftShader) and compiles and runs its kernel beside it, so pages share the processors: with a quarter of them as
+ * pages the tests take about half the time of one page at a time; with half of them the timed previews leave their
+ * budget and tests run into their timeouts.
+ */
+const PAGES_AT_A_TIME = '25%';
+
+/**
+ * How many pages talk to the debug server at a time: it handles one request at a time, so a page would wait for the
+ * requests of every other one, beyond what its tests wait for.
+ */
+const NATIVE_PAGES_AT_A_TIME = 1;
+
 export default defineConfig<KernelOption>({
   testDir: './e2e',
   timeout: TEST_TIMEOUT,
-  // One kernel server and one page at a time: the tests share the debug server and its sessions.
-  workers: 1,
+  fullyParallel: true,
+  workers: PAGES_AT_A_TIME,
   reporter: 'list',
   use: {
     ...devices['Desktop Chrome'],
@@ -39,7 +56,7 @@ export default defineConfig<KernelOption>({
   },
   projects: [
     { name: 'wasm', use: { kernel: 'wasm' } },
-    { name: 'native', use: { kernel: 'http' } },
+    { name: 'native', use: { kernel: 'http' }, workers: NATIVE_PAGES_AT_A_TIME },
   ],
   webServer: {
     command: `node scripts/dev-native.mjs --kernel-port ${KERNEL_PORT} --web-port ${WEB_PORT}`,

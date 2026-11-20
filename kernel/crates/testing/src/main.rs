@@ -1,13 +1,15 @@
 //! The command line of the part tests:
 //!
 //! ```text
-//! pm-testing [run] [--json] [--perf] [--parts <dir>] [<test>…]    run the tests named or below the directories named
-//! pm-testing approve [--parts <directory>] [<test>…]            run them and write the snapshots that changed
+//! pm-testing [run] [--json] [--perf] [--jobs <n>] [--parts <dir>] [<test>…]
+//!                                                                 run the tests named or below the directories named
+//! pm-testing approve [--jobs <n>] [--parts <directory>] [<test>…]
+//!                                                                 run them and write the snapshots that changed
 //! pm-testing list [--parts <directory>] [<test>…]               the names of the tests
 //! pm-testing calls [--json] [--worst <n>] [--parts <dir>] [<test>…]
 //!                                                                 time and counters of every call of an intersection
 //! pm-testing certify [--parts <dir>] [<test>…]                 the proof of the data of every intersection curve
-//! pm-testing step [--out <dir>] [<test>…]                       the solids of every part test that builds written as
+//! pm-testing step [--jobs <n>] [--out <dir>] [<test>…]           the solids of every part test that builds written as
 //!                                                               STEP (kept in <dir>), read back and compared
 //! pm-testing new <name> --description <text> [--parts <dir>]    a new test from the part file on standard input
 //! pm-testing translate [--sketches <source.json>]              the part file of the FeatureScript program on standard
@@ -43,6 +45,10 @@
 //! for the measurement (see [`Timing`]): without it each time is measured once and a time above its budget is only
 //! reported, so that a run before a commit does not depend on the load of the machine. The last line of `run` sums the
 //! times of the features of the part tests, the measure of a whole run.
+//! `run`, `approve` and `step` run `--jobs` tests at a time, by default one per processor of the machine; the verdicts
+//! do not depend on it. The times do, because tests that run beside each other share the machine: `--perf` runs one
+//! test at a time and takes no other `--jobs`, and two sums of times compare only between runs with `--jobs 1`; the
+//! last line names the number of tests at a time where it is more than one.
 //! It ends with status 1 if a test failed, and with [`NOT_RUN`] if a command cannot run. Without `--parts` the tests
 //! are those of the repository.
 //!
@@ -103,8 +109,8 @@ use pm_testing::robust::{self, RobustOptions};
 use pm_testing::{
     BugFiles, CallKind, CallSummary, Certification, CertificationVerdict, DEFAULT_WORST, FeatureScriptTranslator,
     IntersectionCall, IntersectionTest, Library, LibraryAudit, LibraryManifest, LibraryResult, MANIFEST_FILE,
-    PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, repository_library, repository_parts,
-    step_round_trip_report, step_round_trips, step_round_trips_agree, unmatched_filters,
+    PERF_MIN_TIME, PartTest, SketchSources, TestRunner, Timing, audit_report, processors, repository_library,
+    repository_parts, step_round_trip_report, step_round_trips, step_round_trips_agree, unmatched_filters,
 };
 #[cfg(doc)]
 use pm_testing::{CURVE_SURFACE_TARGET, SURFACE_SURFACE_TARGET};
@@ -136,6 +142,19 @@ struct Options {
     description: String,
     /// How many of the slowest calls `calls` lists per kind.
     worst: usize,
+    /// How many tests `run` and `approve` run at a time.
+    jobs: usize,
+}
+
+/// The number of jobs the option `--jobs` names with `value`.
+///
+/// # Errors
+/// A text for the developer if the value is missing or no number of at least one.
+fn jobs_of(value: Option<String>) -> Result<usize, String> {
+    value
+        .and_then(|n| n.parse().ok())
+        .filter(|&jobs| jobs >= 1)
+        .ok_or("--jobs needs a number of at least 1".to_string())
 }
 
 /// Reads the command line.
@@ -151,7 +170,9 @@ fn options() -> Result<Options, String> {
         filters: Vec::new(),
         description: String::new(),
         worst: DEFAULT_WORST,
+        jobs: processors(),
     };
+    let mut jobs = None;
     let mut args = std::env::args().skip(1).peekable();
     match args.peek().map(String::as_str) {
         Some("run") => {
@@ -183,6 +204,7 @@ fn options() -> Result<Options, String> {
         match arg.as_str() {
             "--json" => options.json = true,
             "--perf" => options.timing = Timing::Checked,
+            "--jobs" => jobs = Some(jobs_of(args.next())?),
             "--parts" => options.parts = PathBuf::from(args.next().ok_or("--parts needs a directory")?),
             "--description" => options.description = args.next().ok_or("--description needs a text")?,
             "--worst" => {
@@ -194,18 +216,26 @@ fn options() -> Result<Options, String> {
             other if other.starts_with("--") => {
                 return Err(format!(
                     "unknown option {other}; usage: pm-testing [run|approve|list|new|calls|certify] [--json] [--perf] \
-                     [--parts <directory>] [--description <text>] [--worst <n>] [<test or directory>…]"
+                     [--jobs <n>] [--parts <directory>] [--description <text>] [--worst <n>] [<test or directory>…]"
                 ));
             }
             _ => options.filters.push(arg),
         }
     }
+    // A time is that of a test that runs alone: a run that checks times runs one test at a time.
+    options.jobs = match (options.timing, jobs) {
+        (Timing::Checked, None | Some(1)) => 1,
+        (Timing::Checked, Some(_)) => return Err("--perf runs one test at a time: it takes no --jobs above 1".into()),
+        (Timing::Reported, jobs) => jobs.unwrap_or(options.jobs),
+    };
     Ok(options)
 }
 
-/// The text of a report, one line per test with its verdict, name and time, and below it every time and counter with
-/// a budget, what failed and what changed; the part tests first.
-fn text(report: &PartTestReport) -> String {
+/// The text of a report of a run with `jobs` tests at a time: one line per test with its verdict, name and time, and
+/// below it every time and counter with a budget, what failed and what changed; the part tests first. The last line
+/// sums the times of the features and says how many tests ran at a time where it was more than one, because such
+/// times are those of tests that shared the machine.
+fn text(report: &PartTestReport, jobs: usize) -> String {
     let mut out = String::new();
     let lines = report
         .tests
@@ -267,8 +297,13 @@ fn text(report: &PartTestReport) -> String {
         }
     }
     let features: f64 = report.tests.iter().flat_map(|t| &t.times).map(|f| f.time).sum();
+    let beside = if jobs > 1 {
+        format!(", {jobs} tests at a time")
+    } else {
+        String::new()
+    };
     out.push_str(&format!(
-        "{} tests: {} unchanged, {} changed, {} failed; features of the part tests {features:.1} ms\n",
+        "{} tests: {} unchanged, {} changed, {} failed; features of the part tests {features:.1} ms{beside}\n",
         counts.iter().sum::<usize>(),
         counts[0],
         counts[1],
@@ -586,9 +621,16 @@ fn main() -> ExitCode {
     }
     if args.peek().map(String::as_str) == Some("step") {
         args.next();
-        let (mut filters, mut out) = (Vec::new(), None);
+        let (mut filters, mut out, mut jobs) = (Vec::new(), None, processors());
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--jobs" => match jobs_of(args.next()) {
+                    Ok(n) => jobs = n,
+                    Err(message) => {
+                        eprintln!("{message}");
+                        return ExitCode::from(NOT_RUN);
+                    }
+                },
                 "--out" => match args.next() {
                     Some(directory) => out = Some(PathBuf::from(directory)),
                     None => {
@@ -601,7 +643,7 @@ fn main() -> ExitCode {
         }
         // A bug while writing or reading is reported for its test; the hook would print it as well.
         std::panic::set_hook(Box::new(|_| {}));
-        let runner = TestRunner::new(repository_parts(), Timing::Reported);
+        let runner = TestRunner::new(repository_parts(), Timing::Reported).with_jobs(jobs);
         return match step_round_trips(&runner, &filters, out.as_deref()) {
             Ok(results) => {
                 print!("{}", step_round_trip_report(&results));
@@ -662,7 +704,7 @@ fn main() -> ExitCode {
                     tests: vec![result],
                     intersections: Vec::new(),
                 };
-                print!("{}", text(&report));
+                print!("{}", text(&report, 1));
                 ExitCode::SUCCESS
             }
             Err(reason) => {
@@ -720,11 +762,12 @@ fn main() -> ExitCode {
     if let Command::Certify = options.command {
         return certify(&runner, &tests, &intersections, &options.filters);
     }
+    let runner = runner.with_jobs(options.jobs);
     let report = runner.run_all(&tests, &intersections, &options.filters);
     if options.json {
         println!("{}", serde_json::to_string(&report).expect("a report serializes"));
     } else {
-        print!("{}", text(&report));
+        print!("{}", text(&report, runner.jobs()));
     }
     if let Command::Approve = options.command {
         match runner.approve(&report, !options.filters.is_empty()) {

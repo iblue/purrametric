@@ -21,6 +21,7 @@ use pm_numerics::{Comparison, Transform, Vec3, compare_with_tolerance, larger_ex
 use pm_topology::{BodyId, BodyKind, BodyRef, EdgeRef, FaceRef, World};
 
 use crate::library::{panic_text, reference_name};
+use crate::parallel::in_parallel;
 use crate::runner::{AREA_TOLERANCE, MASS_TARGET};
 use crate::test::PartTest;
 use crate::{TestRunner, unmatched_filters};
@@ -321,7 +322,7 @@ pub fn step_round_trip(runner: &TestRunner, test: &PartTest, out: Option<&Path>)
 /// A text for the developer if the tests cannot be read or a filter matches no test.
 ///
 /// # Cost
-/// One [`step_round_trip`] per test.
+/// One [`step_round_trip`] per test, [`TestRunner::jobs`] of them at a time.
 pub fn step_round_trips(
     runner: &TestRunner,
     filters: &[String],
@@ -332,11 +333,10 @@ pub fn step_round_trips(
     if !unmatched.is_empty() {
         return Err(format!("no test matches {unmatched:?}"));
     }
-    Ok(tests
-        .iter()
-        .filter(|t| t.matches(filters))
-        .map(|t| (t.name.clone(), step_round_trip(runner, t, out)))
-        .collect())
+    let matching: Vec<&PartTest> = tests.iter().filter(|t| t.matches(filters)).collect();
+    Ok(in_parallel(&matching, runner.jobs(), |test| {
+        (test.name.clone(), step_round_trip(runner, test, out))
+    }))
 }
 
 /// The text of a run: a summary (tests, solids written, solids that came back, the largest deviation of a fit and

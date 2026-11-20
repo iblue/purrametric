@@ -147,6 +147,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::budget::{Budget, RELEASE, median};
 use crate::certify::Certification;
+use crate::parallel::in_parallel;
 use crate::runner::{NANOS_PER_MILLI, SHAPE_DISTANCE, TestRunner, compare_counters, counters, failure, verdict};
 use crate::test::{DiscoveryError, collect, name_below, name_matches};
 
@@ -360,13 +361,11 @@ pub(crate) struct Intersected {
 }
 
 impl TestRunner {
-    /// Runs every test of an intersection that matches `filters`, in the order of their names.
+    /// Runs every test of an intersection that matches `filters`, [`TestRunner::jobs`] of them at a time; the
+    /// results in the order of their names.
     pub fn run_intersections(&self, tests: &[IntersectionTest], filters: &[String]) -> Vec<IntersectionTestResult> {
-        tests
-            .iter()
-            .filter(|t| t.matches(filters))
-            .map(|t| self.run_intersection(t))
-            .collect()
+        let matching: Vec<&IntersectionTest> = tests.iter().filter(|t| t.matches(filters)).collect();
+        in_parallel(&matching, self.jobs(), |test| self.run_intersection(test))
     }
 
     /// Builds the sheets of the test and intersects their faces three times, with the trace at `Spans` (the counters

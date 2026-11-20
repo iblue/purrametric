@@ -88,8 +88,9 @@ Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter
 
 - **Rust** über [rustup](https://rustup.rs). `rust-toolchain.toml` legt die Version fest; rustup installiert sie samt Clippy, rustfmt und dem Target `wasm32-unknown-unknown` beim ersten Aufruf von `cargo`.
 - **Node** 26.12.1 (`.tool-versions`) mit **npm** 12.2.1 (`packageManager` in `app/package.json`).
-- **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), für den Debug-Tab und für den Test der Pretty Printer des Kernels (`cargo test --workspace`).
+- **gdb** ab Version 14 (mit Unterstützung für das Debug Adapter Protocol), für den Debug-Tab und für den Test der Pretty Printer des Kernels (im Testlauf des Kernels).
 - **Python 3** für `npm run docs` und `tools/float_comparisons.py`.
+- **cargo-nextest** für den Testlauf des Kernels: `cargo install cargo-nextest@0.9.146 --locked`.
 - **Dylint** für die eigenen Lints des Kernels: `cargo install cargo-dylint@6.3.1 dylint-link@6.3.1 --locked`. Die Toolchain der Lints (`kernel/lints/*/rust-toolchain.toml`, nightly) installiert rustup beim ersten Aufruf.
 - **hf** 2.3.0, das Kommandozeilenwerkzeug von Hugging Face aus dem Python-Paket `huggingface_hub` (`pip install huggingface_hub==2.3.0`), nur zum Herunterladen der Library (`pm-testing library fetch`).
 
@@ -153,21 +154,27 @@ Kernel, im Verzeichnis `kernel/`:
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo nextest run --workspace
+cargo test --workspace --doc
 cargo dylint --all -- --all-targets
 cargo dylint --all -- -p pm-wasm --target wasm32-unknown-unknown
 ```
 
 `cargo dylint --all -- --all-targets` lässt die eigenen Lints aus `kernel/lints/` laufen, auch über Binaries, Benches und Beispiele (Builds von Tests bleiben ausgenommen). `float_comparison` meldet Vergleiche von Gleitkommazahlen außerhalb von `pm-numerics`; es warnt, bis ein Crate keine Meldung mehr hat und es dort verbietet. `python3 tools/float_comparisons.py` zählt die Meldungen pro Crate (`--places` listet sie auf). Die UI-Tests eines Lints laufen in seinem Verzeichnis mit `cargo test` (z. B. in `kernel/lints/float_comparison/`).
 
-`cargo test --workspace` lässt auch alle Part-Tests laufen; keiner darf scheitern. Geänderte Tests bestehen und werden aufgelistet. Einzeln und mit Freigabe:
+`cargo nextest run --workspace` lässt alle Tests des Kernels laufen, jeden in einem eigenen Prozess und so viele nebeneinander, wie die Maschine Prozessoren hat. Die Beispiele der Doc-Kommentare kennt nextest nicht; sie laufen mit `cargo test --workspace --doc`. `cargo test --workspace` prüft beides zusammen und bleibt gültig, lässt aber eine Test-Binary nach der anderen laufen, und jede wartet auf ihren längsten Test: Auf 16 Prozessoren brauchen die Tests so etwa 4,5 Minuten statt 2.
+
+Der Testlauf lässt auch alle Part-Tests laufen, verteilt auf alle Prozessoren; keiner darf scheitern. Geänderte Tests bestehen und werden aufgelistet. Einzeln und mit Freigabe:
 
 ```sh
 cargo run -p pm-testing                     # alle Part-Tests: Urteil, Laufzeit, Fehlschläge und Änderungen
 cargo run -p pm-testing -- extrude/blind    # nur die Tests in extrude/blind/ (oder der Test dieses Namens)
 cargo run -p pm-testing -- approve          # schreibt die Snapshots der geänderten Tests (nie die gescheiterten)
 cargo run -p pm-testing -- approve <name>…  # auch die genannten, die nur an Zählern über der Toleranz scheitern
+cargo run -p pm-testing -- --jobs 1         # ein Test nach dem anderen statt einer je Prozessor
 ```
+
+`run`, `approve` und `step` lassen so viele Tests nebeneinander laufen, wie die Maschine Prozessoren hat (`--jobs <n>` wählt eine andere Zahl). Die Urteile hängen davon nicht ab, die Zeiten schon: Tests, die nebeneinander laufen, teilen sich die Maschine. Die Summe der Zeiten in der letzten Zeile ist deshalb nur zwischen Läufen mit `--jobs 1` vergleichbar, und `--perf` lässt immer einen Test nach dem anderen laufen.
 
 Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `kernel/parts/ssi/`: Jede `<name>.ssi.toml` beschreibt zwei Sheets aus je einer Face (Fläche, Polygon in (u, v), Facing) und optional Punkte `through`; der Runner schneidet die Faces einzeln und hält Ergebnis und Zähler in `<name>.snap.json` fest. Neben seinen Erwartungen prüft jeder SSI-Test, was für jedes Paar gilt: die Symmetrie (b mit a ergibt dasselbe wie a mit b), die Spiegelung (die Spiegelbilder beider Faces an der Ebene x = 0 ergeben das Spiegelbild des Ergebnisses) und die Teilbarkeit (die Hälften der Region ergeben zusammen das Ganze). Das Format steht im Modulkommentar von `crates/testing/src/intersection.rs`. `run`, `approve` und die Filter gelten für beide Arten.
 
@@ -259,6 +266,8 @@ UI, im Verzeichnis `app/`:
 npm run check   # TypeScript, oxlint, Prettier, Vitest
 npm run e2e     # End-to-End-Tests in Chromium, gegen beide Kernel
 ```
+
+Die End-to-End-Tests gegen den Kernel als WebAssembly laufen auf einem Viertel der Prozessoren nebeneinander, jede Seite mit ihrem eigenen Kernel. Die gegen den nativen Kernel laufen nacheinander: Der Debug-Server bearbeitet eine Anfrage nach der anderen.
 
 Für die End-to-End-Tests braucht Playwright einmal seinen Browser: `npx playwright install chromium`.
 
