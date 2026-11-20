@@ -216,7 +216,8 @@ fn candidate(kind: SideKind, lane: LaneRef<'_>, (t0, t1): (f64, f64), (behind, f
         SideKind::Fit => {
             let (us, vs) = (curve.spans(t0, t1), vec![behind, front]);
             let ruled = |t: f64, s: f64| Ok(curve.eval(t) + normal_along(lane, t) * s);
-            NurbsSurface::fit(us, vs, [false; 2], ruled)
+            // Along a ring edge the ruled surface closes over the period of the edge, and so does its fit.
+            NurbsSurface::fit(us, vs, [edge.is_ring(), false], ruled)
                 .ok()
                 .map(|(fitted, _)| Surface::Nurbs(Arc::new(fitted)))
         }

@@ -597,8 +597,10 @@ impl CurveEval for SurfaceCurve {
     /// the box of the curve in the parameter plane over the request, never over an unbounded region.
     ///
     /// # Preconditions
-    /// The request is finite where the curve in the parameter plane is unbounded; the curve in the parameter plane lies
-    /// in the domain of the surface over one interval of the request (see [`SurfaceCurve`]).
+    /// The request is finite where the curve in the parameter plane is unbounded, unless the curve closes on its
+    /// surface ([`CurveEval::period`]): a closed curve shows all of itself over one period, and an unbounded request
+    /// asks the surface over the period [0, P]. The curve in the parameter plane lies in the domain of the surface
+    /// over one interval of the request (see [`SurfaceCurve`]).
     ///
     /// # Cost
     /// The box of the curve in the parameter plane and the domain of the surface over it; where the surface ends
@@ -610,6 +612,11 @@ impl CurveEval for SurfaceCurve {
             return d;
         };
         let (from, to) = range.ends();
+        // A curve that closes on its surface lies in the same places every period: the surface is asked over one.
+        let (from, to) = match self.period() {
+            Some(period) if !is_finite_range(from, to) => (0.0, period),
+            _ => (from, to),
+        };
         assert!(
             is_finite_range(from, to),
             "the domain of a curve on a surface is asked over a finite range, got [{from}, {to}]",
@@ -1095,6 +1102,26 @@ mod tests {
         assert_eq!(c.bounding_box(1.5, 1.5), c.part_box(1.5, 1.5));
         let h = helix();
         assert_eq!(h.bounding_box(0.0, f64::INFINITY), h.part_box(0.0, f64::INFINITY));
+    }
+
+    #[test]
+    fn a_closed_curve_is_defined_everywhere_where_its_surface_holds_a_period_of_it() {
+        // An oblique plane section of a cylinder, once around: its curve in the parameter plane runs on without an end,
+        // and the whole curve is asked of the cylinder over one period of it. The cylinder ends nowhere, so the curve
+        // is defined everywhere, as over any finite request.
+        let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = Surface::Cylinder(Cylinder::new(frame, 2.0));
+        let wave = PCurve::Sinusoid2(crate::Sinusoid2::new(Vec2::new(0.3, 1.0), 1.0, 0.5, -0.2));
+        let closed = SurfaceCurve::new(cylinder, wave);
+        assert_eq!(closed.period(), Some(TAU));
+        let whole = closed.domain(f64::NEG_INFINITY, f64::INFINITY);
+        let range = whole.range.expect("the whole curve");
+        assert_eq!((range.lo(), range.hi()), (f64::NEG_INFINITY, f64::INFINITY));
+        assert_eq!((whole.start, whole.end), (None, None));
+        let part = closed.domain(-1.0, 9.0);
+        let range = part.range.expect("the part asked for");
+        assert_eq!((range.lo(), range.hi()), (-1.0, 9.0));
+        assert_eq!((part.start, part.end), (None, None));
     }
 
     #[test]

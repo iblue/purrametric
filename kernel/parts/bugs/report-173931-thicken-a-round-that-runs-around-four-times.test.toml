@@ -1,0 +1,19 @@
+description = "Bug report 2026-11-20-173931: a square swept around a circle of radius 177.7 with a quarter turn, so that its four sides are one face that runs around four times; an edge rounded with r = 19 and the face of the sweep deleted, which leaves the round as a sheet of one face between two closed edges; the sheet is thickened by 2 to the front (Thicken 1). Three things stood in its way, each a kernel bug or a failure in turn: the curves of the closed edges were moved onto the offset by a function that lost how far a periodic curve moves per period; the offset of the face and the fitted side along each closed edge were fitted as open surfaces, on which a closed edge does not close; and the extrusion tried as a side asked a closed curve on a surface for its whole domain, which that curve refused over an unbounded range. A fit over a whole period is closed with it, and a closed curve on a surface is asked over one period."
+# Checked by the law of offsets: the layer at the distance d of a surface has the area A(d) = A0 − 2 H d + K d² with
+# the integrals H and K of its mean and its Gauss curvature, and the solid between the surface and that layer the
+# volume A0 d − H d² + K d³ / 3. Thickened by 1, 2 and 3 the far layer has the areas 140505.1279, 147538.2201 and
+# 154572.0586 over A0 = 133472.7820: the first two give −2 H = 7031.9728 and K = 0.3731, which put the third at
+# 154572.0586, and the volumes at 136988.8928, 281010.5046 and 432065.5818. The kernel measures 136988.8925,
+# 281010.5043 and 432065.5815, each within 3.2e-4. The two sides are 8950.94 each, the edge of 4475.09 times 2. Four
+# faces between four closed edges without a vertex, one shell around a hole: genus 1.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 4
+edges = 4
+vertices = 0
+genus = 1
+volume = 281010.50432794716
+area = 298912.88988036255
+centroid = [0.0000000011572748443121746, -177.69998529346697, 0.00000007288363816469092]
