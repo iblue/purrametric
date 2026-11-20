@@ -1,0 +1,92 @@
+{
+  "test": "bugs/report-193323-twisted-circle-along-a-u-path-whose-both-ends-lie-in-the-plane-of-the-profile",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 5,
+      "edges": 4,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 504.8094387562484,
+      "area": 687.2166977813017,
+      "centroid": [
+        10.018596232010706,
+        2.7847409555923246,
+        -0.021207553602268038
+      ],
+      "min": [
+        7.8812335900108,
+        -12.124272927058465,
+        -12.150402933812078
+      ],
+      "max": [
+        12.150402933812078,
+        20.000000000021508,
+        12.124272927058465
+      ],
+      "faceNames": [
+        "Sweep 1 · End(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)",
+        "Sweep 1 · Side(Sketch 2 / Arc 1, Sketch 3 / Circle 1)",
+        "Sweep 1 · Side(Sketch 2 / Line 3, Sketch 3 / Circle 1)",
+        "Sweep 1 · Side(Sketch 2 / Line 4, Sketch 3 / Circle 1)",
+        "Sweep 1 · Start(Sketch 3 · Region() ‹Sketch 3: Twin, Bounded(Sketch 3 / Circle 1 Left)›)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 2",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Plane 3",
+      "counters": {}
+    },
+    {
+      "feature": "Plane 4",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 53,
+        "GaussNewtonSteps": 1,
+        "LeafCopies": 4,
+        "Projections": 5
+      }
+    },
+    {
+      "feature": "Plane 5",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 3",
+      "counters": {
+        "CurveEvaluations": 4,
+        "LeafCopies": 2
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 732,
+        "SurfaceEvaluations": 264
+      }
+    }
+  ]
+}

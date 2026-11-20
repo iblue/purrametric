@@ -1,0 +1,18 @@
+# Checked in closed form: the sphere of radius 50 revolved from a half disc, volume 4/3 π 50³ = 523598.78, area
+# 4π 50² = 31415.93, centroid at its centre, one face without edges. The extrusion upwards meets nothing.
+description = "Bug reports 2026-11-10-191240 and 2026-11-10-191200 (the same part with a circle of diameter 99 and 100): a sphere of radius 50 and, on a plane 133 above its centre, a circle extruded up to the face of the sphere, but upwards, away from it. It fails as it must: the extrusion meets no face, and the message says to reverse the direction."
+
+[fails]
+feature = "Extrude 1"
+error = "Parameter.EndNotReached"
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 1
+edges = 0
+vertices = 0
+genus = 0
+volume = 523598.77566597227
+area = 31415.92653860487
+centroid = [-0.0000000000000015840653199377699, -0.000000000000002236327510500381, 0.0]

@@ -141,13 +141,16 @@ impl SweepFeature {
     /// 3. **Path:** every reference resolved with [`Need::Many`] to entities, all of one sketch; joined into one chain
     ///    ([`pm_sketch::Sketch::path`]) and carried into space, with the normal of its sketch and the twist as a rate:
     ///    the whole angle over the length of the path, the sum of the lengths of its entities.
-    /// 4. **Start:** the path starts in the plane of the profile, where the profile begins its way. An open path at
-    ///    the end nearer to the plane, a closed path at the point between two entities nearest to it; it must lie in
-    ///    the plane within the linear resolution, the accuracy to which sketches are solved. A closed path of one
-    ///    circle has no such point and starts anywhere: a full turn is the same from every point. A path that runs
-    ///    through the plane between its ends is swept whole, on both sides of the profile: the profile is carried back
-    ///    along the path to its start ([`SweepPath::place_at`]), from the crossing nearest to the profile if there
-    ///    are several. One sweep covers both sides, without a seam at the plane.
+    /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
+    ///    (the middle of the box of its loops or contours): at an end of an open path or a point between two entities
+    ///    of a closed path that lies in the plane within the linear resolution, the accuracy to which sketches are
+    ///    solved, or where a segment crosses the plane. Such an end or point is the start of the path, nearest to the
+    ///    profile among those in the plane; a crossing nearer to the profile than that start by more than the linear
+    ///    resolution, or the nearest crossing where no end or point lies in the plane, is where the profile lies
+    ///    between the ends: the path is swept whole, on both sides of the profile, which is carried back along the
+    ///    path to its start ([`SweepPath::place_at`]). One sweep covers both sides, without a seam at the plane. A
+    ///    closed path of one circle has no point between two entities and starts at its crossing nearest to the
+    ///    profile: a full turn is the same from every point.
     /// 5. **Profiles** of a solid: neighbouring regions joined into one profile. **Contours** of a surface
     ///    ([`pm_sketch::Sketch::contours`]): the loops of those profiles, and the chosen curves chained where they share
     ///    a point.
@@ -212,10 +215,11 @@ impl SweepFeature {
         };
         let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
-        let (path, place) = self.resolve_path(ctx, &frame)?;
+        let bounds = loops_box(&profiles);
+        let (path, place) = self.resolve_path(ctx, &frame, &bounds)?;
         let names: Vec<Name> = path.entities.clone();
         let sweep_path = swept_path(&path, &place, self.twist);
-        let crossing = crossing_of_profile(&sweep_path, &frame, &loops_box(&profiles))
+        let crossing = crossing_of_profile(&sweep_path, &frame, &bounds)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
         let back = start_of_profile(&sweep_path, crossing);
         let to_world = frame.to_world().then(&back);
@@ -263,9 +267,10 @@ impl SweepFeature {
         contours: &[SketchContour],
         frame: Frame,
     ) -> Result<(), FeatureError> {
-        let (path, place) = self.resolve_path(ctx, &frame)?;
+        let bounds = contours_box(contours);
+        let (path, place) = self.resolve_path(ctx, &frame, &bounds)?;
         let sweep_path = swept_path(&path, &place, self.twist);
-        let crossing = crossing_of_profile(&sweep_path, &frame, &contours_box(contours))
+        let crossing = crossing_of_profile(&sweep_path, &frame, &bounds)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
         let back = start_of_profile(&sweep_path, crossing);
         let to_world = frame.to_world().then(&back);
@@ -311,9 +316,10 @@ impl SweepFeature {
             .contours(&profile.regions, &profile.entities)
             .map_err(FeatureError::Sketch)?;
         let frame = *entry.sketch.frame();
-        let (path, place) = self.resolve_path(ctx, &frame)?;
+        let bounds = contours_box(&contours);
+        let (path, place) = self.resolve_path(ctx, &frame, &bounds)?;
         let untwisted = swept_path(&path, &place, 0.0);
-        let crossing = crossing_of_profile(&untwisted, &frame, &contours_box(&contours))
+        let crossing = crossing_of_profile(&untwisted, &frame, &bounds)
             .map_err(|distance| FeatureError::Parameter(ParameterError::PathOffProfile { distance }))?;
         let (untwisted, back) = if untwisted.chain.is_closed() {
             (untwisted.opened(crossing).0, Transform::IDENTITY)
@@ -344,13 +350,20 @@ impl SweepFeature {
             .collect())
     }
 
-    /// The path in the coordinates of its sketch, begun in the plane of the profile `frame` if it has an end there (see
-    /// step 4 of [`SweepFeature::regenerate`]), and the transform from those coordinates into space.
+    /// The path in the coordinates of its sketch, begun at its end (for a closed path its point between two entities)
+    /// that lies in the plane of the profile `frame` nearest to the profile with the box `bounds` in the coordinates
+    /// of the sketch of the profile, if any lies there (see step 4 of [`SweepFeature::regenerate`]), and the transform
+    /// from those coordinates into space.
     ///
     /// # Errors
     /// [`FeatureError::Reference`]; [`ParameterError::PathFromDifferentSketches`]; [`FeatureError::Sketch`] for
     /// entities that form no chain.
-    fn resolve_path(&self, ctx: &mut Regeneration<'_>, frame: &Frame) -> Result<(SketchPath, Transform), FeatureError> {
+    fn resolve_path(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        frame: &Frame,
+        bounds: &Box3,
+    ) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.first_path();
         let groups = resolve_in_sketches(ctx, first..first + self.path.len(), EntityKind::SketchEntity)?;
         let sketches: Vec<u32> = groups.iter().map(|(sketch, _)| *sketch).collect();
@@ -374,7 +387,16 @@ impl SweepFeature {
         if path.corners.is_empty() {
             return Ok((path, to_world));
         }
-        let distance = |corner: Vec3| (to_world.apply_point(corner) - frame.origin()).dot(frame.z()).abs();
+        let centre = frame.to_world().apply_point(bounds.center());
+        // A height is not negative: Less does not occur, and within the linear resolution the corner lies in the plane
+        // of the profile.
+        let in_plane = |corner: Vec3| {
+            let height = (corner - frame.origin()).dot(frame.z()).abs();
+            match classify(height, LINEAR_RESOLUTION) {
+                Comparison::Less | Comparison::Within => true,
+                Comparison::Greater => false,
+            }
+        };
         let candidates: Vec<usize> = if path.chain.is_closed() {
             (0..path.corners.len()).collect()
         } else {
@@ -382,28 +404,28 @@ impl SweepFeature {
         };
         let nearest = candidates
             .into_iter()
-            .fold(None, |best: Option<(usize, f64)>, i| {
-                let d = distance(path.corners[i]);
+            .map(|i| (i, to_world.apply_point(path.corners[i])))
+            .filter(|&(_, corner)| in_plane(corner))
+            .fold(None, |best: Option<(usize, f64)>, (i, corner)| {
+                let d = corner.dist(centre);
                 match best {
                     Some((_, b))
                         if compare_exact(
                             b,
                             d,
-                            "the nearer of the candidate corners: a tie keeps the first, and either lies as near",
+                            "the nearer of the corners in the plane to the profile: a tie keeps the first, and either \
+                             lies as near",
                         ) != Ordering::Greater =>
                     {
                         best
                     }
                     _ => Some((i, d)),
                 }
-            })
-            .expect("a path with corners has a start");
-        // A distance is not negative: Less does not occur, and within the linear resolution the path starts on the
-        // plane of the profile. A path with no end there stays as it is.
-        match classify(nearest.1, LINEAR_RESOLUTION) {
-            Comparison::Less | Comparison::Within => {}
-            Comparison::Greater => return Ok((path, to_world)),
-        }
+            });
+        // A path with no end in the plane stays as it is: the profile lies where it crosses the plane.
+        let Some(nearest) = nearest else {
+            return Ok((path, to_world));
+        };
         let path = match (path.chain.is_closed(), nearest.0) {
             (true, corner) => path.starting_at(corner),
             (false, 0) => path,
@@ -548,13 +570,13 @@ fn contours_box(contours: &[SketchContour]) -> Box3 {
         .fold(Box3::empty(), |bounds, c| bounds.union(&c.bounding_box()))
 }
 
-/// Where the profile in the plane `frame`, with the box `bounds` in the coordinates of its sketch, lies on `path`: None
-/// if the path starts in the plane, otherwise
-/// the segment and the parameter of the crossing of the path with the plane nearest to the profiles (see step 4 of
-/// [`SweepFeature::regenerate`]). A closed path that starts in the plane may cross it again nearer to the profiles (a
-/// circle crosses a plane through its centre twice, and its start has no meaning): the crossing wins if it is nearer
-/// by more than the linear resolution, because the motion of a twist or of a curve that is no arc carries a profile
-/// only where it lies on the path.
+/// Where the profile in the plane `frame`, with the box `bounds` in the coordinates of its sketch, lies on `path`: the
+/// segment and the parameter of the crossing of the path with the plane nearest to the profile (see step 4 of
+/// [`SweepFeature::regenerate`]), or None for the start of the path if it lies in the plane and no crossing is nearer to
+/// the profile by more than the linear resolution. A path that starts in the plane may cross it again nearer to the
+/// profile (a circle crosses a plane through its centre twice, and its start has no meaning; an open path may start in
+/// the plane away from the profile and run through it at the profile): the crossing wins then, because the motion of a
+/// twist or of a curve that is no arc carries a profile only where it lies on the path.
 ///
 /// # Errors
 /// The distance of the start of the path from the plane if the path does not reach the plane.
@@ -569,9 +591,6 @@ fn crossing_of_profile(path: &SweepPath, frame: &Frame, bounds: &Box3) -> Result
         Comparison::Less | Comparison::Within => true,
         Comparison::Greater => false,
     };
-    if in_plane && !path.chain.is_closed() {
-        return Ok(None);
-    }
     let centre = frame.to_world().apply_point(bounds.center());
     let mut nearest: Option<(usize, f64, f64)> = None;
     for (k, s) in path.chain.pieces().iter().enumerate() {
