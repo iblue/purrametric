@@ -30,10 +30,10 @@ use pm_features::{
     AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
     ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtendSurfaceFeature,
     ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part, PlanarSurfaceFeature,
-    PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
-    RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
+    HoleStart, KnitFeature, KnitResult, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part,
+    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
+    ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -452,6 +452,12 @@ enum FeatureFile {
         suppressed: bool,
         boundary: Vec<ReferenceFile>,
     },
+    Knit {
+        name: NameIndex,
+        suppressed: bool,
+        bodies: Vec<ReferenceFile>,
+        result: KnitResultFile,
+    },
     Hole {
         name: NameIndex,
         suppressed: bool,
@@ -645,6 +651,14 @@ enum TrimToolFile {
 enum TrimKeepFile {
     Front,
     Behind,
+}
+
+/// What a knit feature makes of its sheets.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum KnitResultFile {
+    Sheet,
+    Solid,
 }
 
 /// What a boolean feature does with which bodies.
@@ -1552,6 +1566,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             boundary: f.boundary().iter().map(|r| reference(r, table)).collect(),
+        },
+        Feature::Knit(f) => FeatureFile::Knit {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            bodies: f.sheets().iter().map(|r| reference(r, table)).collect(),
+            result: match f.result() {
+                KnitResult::Sheet => KnitResultFile::Sheet,
+                KnitResult::Solid => KnitResultFile::Solid,
+            },
         },
         Feature::Hole(f) => FeatureFile::Hole {
             name: table.name(f.header().name()),
@@ -2585,6 +2608,22 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::PlanarSurface(PlanarSurfaceFeature::new(self.at(*name)?, boundary))
             }
+            FeatureFile::Knit {
+                name, bodies, result, ..
+            } => {
+                if bodies.is_empty() {
+                    return Err(Refusal::BadRequest("a knit feature without a surface body".to_string()));
+                }
+                let sheets = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let result = match result {
+                    KnitResultFile::Sheet => KnitResult::Sheet,
+                    KnitResultFile::Solid => KnitResult::Solid,
+                };
+                Feature::Knit(KnitFeature::new(self.at(*name)?, sheets, result))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2645,6 +2684,7 @@ impl NameReader<'_> {
         | FeatureFile::TrimSurface { suppressed, .. }
         | FeatureFile::ExtendSurface { suppressed, .. }
         | FeatureFile::PlanarSurface { suppressed, .. }
+        | FeatureFile::Knit { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

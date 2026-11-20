@@ -1,0 +1,15 @@
+description = "Four walls over a rectangle of 20 by 10 and a planar surface of 10 by 10 over half of their ground, knit into one sheet: the two long edges of the rim at the ground are split where the bottom ends."
+
+# Checked by hand: the bottom of 10 · 10 lies on the whole short edge of the rim at the ground and on half of each long
+# one, which are split at x = 10; its fourth edge runs free across the ground. Twelve edges of the walls, two more
+# from the splits, and the free edge: 15. Eight vertices of the walls and the two at the splits: 10. The area is
+# 600 + 100 = 700.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 5
+edges = 15
+vertices = 10
+genus = 0
+area = 700.0000000000006

@@ -13,7 +13,9 @@ use pm_errors::{BugId, BugKind, BugPayload};
 use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
-use pm_operations::{BlendError, BooleanError, ExtendError, LoftError, PlanarError, ProfileError, SweepError};
+use pm_operations::{
+    BlendError, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SweepError,
+};
 use pm_sketch::SketchError;
 use pm_trace::Module;
 
@@ -201,7 +203,7 @@ pub enum ParameterError {
         /// The body.
         body: Name,
     },
-    /// Trim surface: a resolved body to trim is a solid, and only a sheet is trimmed.
+    /// Trim surface, knit: a resolved body to trim or to knit is a solid, and only sheets are trimmed and knit.
     NotSheet {
         /// The body.
         body: Name,
@@ -403,6 +405,8 @@ pub enum OperationKind {
     ExtendEdges,
     /// Planar faces bounded by curves.
     PlanarFaces,
+    /// Knitting sheets.
+    Knit,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -427,6 +431,8 @@ pub enum OperationError {
     Extend(ExtendError),
     /// Planar faces bounded by curves.
     Planar(PlanarError),
+    /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
+    Knit(Box<KnitError>),
 }
 
 /// The result of a feature does not keep the minimum size.

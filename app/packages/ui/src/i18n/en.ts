@@ -176,6 +176,8 @@ export const en = {
   'tip.deleteFace': 'Remove faces from their bodies. What remains of a body is a surface.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
+  'tip.knit':
+    'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
   'tip.planarSurface':
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
@@ -561,6 +563,12 @@ export const en = {
   'extendSurface.edges': 'Edges to extend',
   'extendSurface.edgesHint': 'Pick boundary edges of surface bodies. Each moves outward along its surface.',
   'extendSurface.distance': 'Distance',
+  'knit.section': 'Knit',
+  'knit.bodies': 'Surfaces to knit',
+  'knit.bodiesHint': 'Pick a face of each surface body. The first gives the result its name.',
+  'knit.result': 'Result',
+  'knit.result.solid': 'Solid',
+  'knit.result.sheet': 'Surface body',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -1107,6 +1115,23 @@ export const en = {
   'error.Operation.Boolean.IntersectionFailed.Tangential':
     '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
+    'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.Knit.Apart': '{o0} shares no boundary edge with the other surfaces.',
+  'error.Operation.Knit.Crosses':
+    '{objects} cross, touch or lie on each other. Knit joins surfaces along their boundary edges only; trim them first.',
+  'error.Operation.Knit.NonManifold': 'More than two surfaces meet along {objects}. An edge has two faces at most.',
+  'error.Operation.Knit.NotOrientable':
+    'The surfaces cannot be turned so that they all face the same way: they contradict each other at {o0}.',
+  'error.Operation.Knit.NotClosed': 'The surfaces do not close: {objects} stay open, so the result is no solid.',
+  'error.Operation.Knit.ToleranceExceeded':
+    'The surfaces would only meet with a tolerance of {n0} mm, more than the model allows.',
+  'error.Operation.Knit.BelowMinimumSize': '{objects} lie closer together than the model resolves.',
+  'error.Operation.Knit.SeamedRing': '{o0} is a closed edge with a seam and cannot be split there.',
+  'error.Operation.Knit.IntersectionFailed.NotConverged': 'An intersection of {o0} and {o1} failed.',
+  'error.Operation.Knit.IntersectionFailed.Coincident':
+    '{o0} and {o1} lie on each other without an edge that bounds where they do.',
+  'error.Operation.Knit.IntersectionFailed.Tangential': '{o0} and {o1} touch along a curve the kernel cannot follow.',
+  'error.Operation.Knit.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
   'error.Operation.Planar.NotClosed': 'The boundary stays open: an end of {o0} joins no other curve.',
   'error.Operation.Planar.NotAChain': '{objects} meet at one point. A boundary cannot branch.',

@@ -180,7 +180,8 @@ pub(crate) struct Stamping {
 }
 
 impl Stamping {
-    /// The first half of phase 5: for every used group the vertex of each participant (its own, or a new one), the
+    /// The first half of phase 5: for every used group the vertex of each participant that takes part in it (its own,
+    /// or a new one; with two participants, both), the
     /// edges of the participants split at the groups, an edge per participant for every imprinted cut piece and an
     /// edge on every face that the edge of a section lies on, with the pairs of counterparts. Nothing is inserted into
     /// a face yet.
@@ -200,7 +201,9 @@ impl Stamping {
         let mut group_vertex = Vec::with_capacity(participants.list.len());
         for (k, &imprinted) in faces.iter().enumerate() {
             group_vertex.push(if imprinted {
-                group_vertices(world, table, k, |_| true)
+                // Where it takes part: with more than two participants a group is not one of each of them, and a
+                // vertex of a participant that has nothing there would be left without edges.
+                group_vertices(world, table, k, |g| takes_part(table, g, k))
             } else {
                 // Not imprinted, the participant gets vertices only where its edges are split, so that none is left
                 // without edges.
@@ -444,6 +447,15 @@ impl Stamping {
         }
         Ok(stamped)
     }
+}
+
+/// Whether the participant of the index `side` takes part in the group `g`: one of the events of the group lies on
+/// an object of it. The members of a group below the number of the events are those events.
+fn takes_part(table: &Table, g: usize, side: usize) -> bool {
+    table.groups.groups[g]
+        .members
+        .iter()
+        .any(|&member| member < table.events.len() && table.events[member].of.iter().any(|of| of.0 == side))
 }
 
 /// The vertex of every used group for the participant of the index `side`: its vertex in the group, its tolerance

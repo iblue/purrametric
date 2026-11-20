@@ -183,6 +183,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace': 'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
   'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
+  'tip.knit':
+    'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
@@ -574,6 +576,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'deleteBody.section': 'Zu löschende Körper',
   'deleteBody.bodies': 'Körper',
   'deleteBody.bodiesHint': 'Eine Fläche jedes Körpers wählen, der entfernt wird.',
+  'knit.section': 'Zusammenfügen',
+  'knit.bodies': 'Zusammenzufügende Flächen',
+  'knit.bodiesHint': 'Eine Fläche jedes Flächenkörpers wählen. Der erste gibt dem Ergebnis seinen Namen.',
+  'knit.result': 'Ergebnis',
+  'knit.result.solid': 'Volumenkörper',
+  'knit.result.sheet': 'Flächenkörper',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1159,6 +1167,26 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht ' +
     'hat.',
+  'error.Operation.Knit.Apart': '{o0} hat mit den anderen Flächen keine gemeinsame Randkante.',
+  'error.Operation.Knit.Crosses':
+    '{objects} kreuzen oder berühren sich oder liegen aufeinander. Zusammengefügt wird nur entlang von Randkanten; die Flächen vorher trimmen.',
+  'error.Operation.Knit.NonManifold':
+    'Entlang von {objects} treffen sich mehr als zwei Flächen. Eine Kante hat höchstens zwei Flächen.',
+  'error.Operation.Knit.NotOrientable':
+    'Die Flächen lassen sich nicht so drehen, dass alle in dieselbe Richtung zeigen: An {o0} widersprechen sie sich.',
+  'error.Operation.Knit.NotClosed':
+    'Die Flächen schließen sich nicht: {objects} bleiben offen, deshalb entsteht kein Volumenkörper.',
+  'error.Operation.Knit.ToleranceExceeded':
+    'Die Flächen träfen sich erst mit einer Toleranz von {n0} mm, mehr als das Modell zulässt.',
+  'error.Operation.Knit.BelowMinimumSize': '{objects} liegen enger zusammen, als das Modell auflöst.',
+  'error.Operation.Knit.SeamedRing': '{o0} ist eine geschlossene Kante mit Naht und lässt sich dort nicht teilen.',
+  'error.Operation.Knit.IntersectionFailed.NotConverged': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
+  'error.Operation.Knit.IntersectionFailed.Coincident':
+    '{o0} und {o1} liegen aufeinander, ohne dass eine Kante begrenzt, wo sie das tun.',
+  'error.Operation.Knit.IntersectionFailed.Tangential':
+    '{o0} und {o1} berühren sich entlang einer Kurve, der der Kernel nicht folgen kann.',
+  'error.Operation.Knit.IntersectionFailed.Unsupported':
+    'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht hat.',
   'error.Operation.Planar.NotClosed': 'Die Grenze bleibt offen: Ein Ende von {o0} schließt an keine andere Kurve an.',
   'error.Operation.Planar.NotAChain': '{objects} treffen sich in einem Punkt. Eine Grenze kann sich nicht verzweigen.',
   'error.Operation.Planar.Crosses':

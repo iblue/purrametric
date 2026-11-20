@@ -9,9 +9,9 @@ use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, LoftConnectionSpec, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool,
+    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, KnitResult, LoftConnectionSpec, OutlinePointView,
+    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    ProfilePointSpec, ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3320,6 +3320,98 @@ fn a_planar_surface_is_bounded_by_edges_or_a_region_and_survives_the_file() {
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+/// The part of four walls over the 20 × 10 rectangle, 10 high, with a planar surface on the edges of their rim at the
+/// ground and one at the top: the names of the three bodies in this order.
+fn box_of_sheets(ui: &mut Ui) -> Vec<NameId> {
+    let (region, _) = rectangle_on_top(ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    // The edges of both rims of the walls, read once: a later view sends only what changed.
+    let edges = edges_of(&views[0]);
+    let mut bodies = Vec::new();
+    for rim in ["StartEdge(", "EndEdge("] {
+        let boundary: Vec<NameId> = edges
+            .iter()
+            .filter(|(edge, faces)| *faces == 1 && ui.text(*edge).contains(rim))
+            .map(|(edge, _)| *edge)
+            .collect();
+        assert_eq!(boundary.len(), 4);
+        let (_, views) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert {
+                spec: FeatureSpec::PlanarSurface { boundary },
+            },
+            quality: None,
+        }));
+        bodies = views[0].bodies.iter().map(|body| body.name).collect();
+    }
+    bodies
+}
+
+#[test]
+fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
+    let mut ui = Ui::new();
+    let sheets = box_of_sheets(&mut ui);
+    assert_eq!(sheets.len(), 3);
+    let knit = |bodies: Vec<NameId>, result: KnitResult| FeatureSpec::Knit { bodies, result };
+
+    // Without the lid the shell stays open: no solid, and the failure names the four edges of the rim.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: knit(sheets[..2].to_vec(), KnitResult::Solid),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[4].status else {
+        panic!("{:?}", failed.features[4].status);
+    };
+    assert_eq!(error.code, "Operation.Knit.NotClosed");
+    assert_eq!(error.objects.len(), 4);
+    // As a sheet the same two are one body of five faces.
+    let (_, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: knit(sheets[..2].to_vec(), KnitResult::Sheet),
+        },
+        quality: None,
+    }));
+    assert_eq!(views[0].bodies.len(), 2, "the knitted sheet and the lid");
+    assert!(views[0].bodies.iter().any(|body| !body.solid && body.faces.len() == 5));
+
+    // All three close: one solid of six faces under the name of the first.
+    let spec = knit(sheets.clone(), KnitResult::Solid);
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[4].status, FeatureStatus::Ok);
+    assert_eq!(built.features[4].spec, spec);
+    assert_eq!(ui.text(built.features[4].name), "Knit 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert!(views[0].bodies[0].solid);
+    assert_eq!(views[0].bodies[0].name, sheets[0]);
+    assert_eq!(views[0].bodies[0].faces.len(), 6);
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: knit(Vec::new(), KnitResult::Solid),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"knit""#) && content.contains(r#""result":"solid""#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 5);
+    assert_eq!(reopened.features[4].spec, spec, "the same names in the same session");
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
 }
 

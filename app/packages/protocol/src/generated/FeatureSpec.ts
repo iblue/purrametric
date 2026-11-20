@@ -6,6 +6,7 @@ import type { FilletSet } from "./FilletSet";
 import type { HoleEnd } from "./HoleEnd";
 import type { HoleShape } from "./HoleShape";
 import type { HoleStart } from "./HoleStart";
+import type { KnitResult } from "./KnitResult";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
@@ -214,4 +215,12 @@ distance: number, } | { "type": "planarSurface",
 /**
  * What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
  */
-boundary: Array<NameId>, };
+boundary: Array<NameId>, } | { "type": "knit", 
+/**
+ * The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
+ */
+bodies: Array<NameId>, 
+/**
+ * What they become.
+ */
+result: KnitResult, };

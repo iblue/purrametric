@@ -1,0 +1,166 @@
+//! Tests of the knit feature over the part: walls, a bottom and a lid knit into a solid; an open result as a sheet;
+//! the names that stay; and the failures a user can cause.
+
+use pm_analysis::prelude::*;
+use pm_naming::{Name, Reference, Token};
+use pm_operations::KnitError;
+use pm_topology::BodyKind;
+
+use crate::planar_tests::{at_height, box_walls, edges_where, last, planar};
+use crate::tests::rectangle;
+use crate::tool_tests::{reference, region, sketch_on};
+use crate::{
+    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, KnitFeature, KnitResult,
+    OperationError, ParameterError, Part, ProfileResult, State, ToolOperation,
+};
+
+/// Inserts a knit feature of the bodies named `sheets` and regenerates it; its index or the error.
+fn knit(part: &mut Part, sheets: &[Name], result: KnitResult) -> Result<usize, FeatureError> {
+    let sheets: Vec<Reference> = sheets.iter().map(|name| reference(part, name)).collect();
+    let name = part.new_feature_name(Token::Knit);
+    let at = part.insert(Feature::Knit(KnitFeature::new(name, sheets, result)));
+    part.regenerate(at).map(|()| at).map_err(|f| f.error)
+}
+
+/// The names of the bodies of the state, in its order.
+fn bodies(state: &State) -> Vec<Name> {
+    let world = state.world();
+    state
+        .bodies()
+        .iter()
+        .map(|&body| world.body(body).name().clone())
+        .collect()
+}
+
+/// A part with the walls over the rectangle of 20 by 10 on Top, 10 high, and planar surfaces on the edges of their
+/// rim at the ground and, with `lid`, at the top: the bodies in this order.
+fn box_of_sheets(lid: bool) -> Part {
+    let mut part = box_walls();
+    let heights: &[f64] = if lid { &[0.0, 10.0] } else { &[0.0] };
+    for &height in heights {
+        let rim = edges_where(last(&part), |e| e.lanes().count() == 1 && at_height(e, height));
+        assert_eq!(rim.len(), 4);
+        let boundary = rim.iter().map(|name| reference(&part, name)).collect();
+        planar(&mut part, boundary).expect("the rim closes");
+    }
+    part
+}
+
+#[test]
+fn walls_a_bottom_and_a_lid_become_a_solid_under_the_name_of_the_first() {
+    let mut part = box_of_sheets(true);
+    let before = last(&part).clone();
+    let sheets = bodies(&before);
+    assert_eq!(sheets.len(), 3);
+    let faces_before: Vec<Name> = {
+        let world = before.world();
+        let mut names: Vec<Name> = before
+            .bodies()
+            .iter()
+            .flat_map(|&body| world.body(body).faces())
+            .map(|f| f.name().clone())
+            .collect();
+        names.sort();
+        names
+    };
+    let at = knit(&mut part, &sheets, KnitResult::Solid).expect("the sheets close");
+    let state = part.state_after(at).expect("computed");
+    assert_eq!(
+        bodies(state),
+        vec![sheets[0].clone()],
+        "one body, that of the first sheet"
+    );
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    assert_eq!(body.kind(), BodyKind::Solid);
+    assert_eq!(
+        (body.faces().count(), body.edges().count(), body.vertices().count()),
+        (6, 12, 8)
+    );
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 2000.0).abs() < 1e-6, "{volume}");
+    let mut faces: Vec<Name> = body.faces().map(|f| f.name().clone()).collect();
+    faces.sort();
+    assert_eq!(faces, faces_before, "every face is the face it was, by its name");
+    assert!(body.edges().all(|e| e.name().is_some()) && body.vertices().all(|v| v.name().is_some()));
+}
+
+#[test]
+fn an_open_result_is_a_sheet_and_fails_as_a_solid_with_its_rim() {
+    let mut part = box_of_sheets(false);
+    let sheets = bodies(last(&part));
+    assert_eq!(sheets.len(), 2);
+    let rim = edges_where(last(&part), |e| e.lanes().count() == 1 && at_height(e, 10.0));
+    let at = knit(&mut part, &sheets, KnitResult::Sheet).expect("the bottom hangs on the walls");
+    let state = part.state_after(at).expect("computed");
+    let world = state.world();
+    let body = world.body(state.bodies()[0]);
+    assert_eq!((state.bodies().len(), body.kind()), (1, BodyKind::Sheet));
+    assert_eq!(
+        (body.faces().count(), body.edges().count(), body.vertices().count()),
+        (5, 12, 8)
+    );
+    assert_eq!(
+        edges_where(state, |e| e.lanes().count() == 1),
+        rim,
+        "the rim at the top is what it was"
+    );
+    // As a solid the same sheets fail, and the failure names the edges of the open rim.
+    part.remove(at);
+    let error = knit(&mut part, &sheets, KnitResult::Solid).expect_err("an open shell is no solid");
+    let FeatureError::Operation(failure) = error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        matches!(&failure.error, OperationError::Knit(e) if matches!(**e, KnitError::NotClosed(_))),
+        "{failure:?}"
+    );
+    let mut named = failure.objects.clone();
+    named.sort();
+    assert_eq!(named, rim);
+}
+
+#[test]
+fn a_solid_among_the_sheets_and_a_sheet_apart_are_refused_by_name() {
+    // The walls and a block beside them.
+    let mut part = box_walls();
+    let walls = bodies(last(&part));
+    sketch_on(&mut part, BasePlane::Top, &rectangle(50.0, 0.0, 10.0, 10.0));
+    let name = part.new_feature_name(Token::Extrude);
+    let profile = vec![region(&part, 0)];
+    let at = part.insert(Feature::Extrude(ExtrudeFeature::new(
+        name,
+        profile,
+        ExtrudeExtent::OneSide(EndCondition::Blind(10.0)),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the block regenerates");
+    let block = bodies(last(&part))
+        .into_iter()
+        .find(|b| !walls.contains(b))
+        .expect("the block");
+    let error = knit(&mut part, &[walls[0].clone(), block.clone()], KnitResult::Sheet).expect_err("a solid");
+    assert!(
+        matches!(&error, FeatureError::Parameter(ParameterError::NotSheet { body }) if *body == block),
+        "{error:?}"
+    );
+    part.remove(part.features().len() - 1);
+    // The walls and a planar surface far from them.
+    sketch_on(&mut part, BasePlane::Top, &rectangle(100.0, 0.0, 10.0, 10.0));
+    let boundary = vec![region(&part, 0)];
+    planar(&mut part, boundary).expect("a region bounds a face");
+    let far = bodies(last(&part))
+        .into_iter()
+        .rfind(|b| !walls.contains(b))
+        .expect("the planar surface");
+    let error = knit(&mut part, &[walls[0].clone(), far.clone()], KnitResult::Sheet).expect_err("apart");
+    let FeatureError::Operation(failure) = error else {
+        panic!("{error:?}");
+    };
+    assert!(
+        matches!(&failure.error, OperationError::Knit(e) if matches!(**e, KnitError::Apart(_))),
+        "{failure:?}"
+    );
+    assert_eq!(failure.objects, vec![far]);
+}

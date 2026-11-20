@@ -77,6 +77,7 @@ export * from './IntersectionOutcome';
 export * from './IntersectionSnapshot';
 export * from './IntersectionTestResult';
 export * from './IsolineDirections';
+export * from './KnitResult';
 export * from './LinkView';
 export * from './LoftConnectionSpec';
 export * from './LoftConnectorView';

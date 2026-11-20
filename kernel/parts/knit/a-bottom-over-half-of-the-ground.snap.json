@@ -1,0 +1,84 @@
+{
+  "test": "knit/a-bottom-over-half-of-the-ground",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "55bdc20c7ec321bf",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 5,
+      "edges": 15,
+      "vertices": 10,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 700.0000000000006,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "PlanarSurface 1 · Face(Sketch 2 / Line 1, Sketch 2 / Line 2, Sketch 2 / Line 3, Sketch 2 / Line 4)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 232,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 124,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 52,
+        "Classifications": 12,
+        "CurveEvaluations": 1205,
+        "CurveSurfaceIntersections": 14,
+        "FaceIntersections": 3,
+        "LeafCopies": 14,
+        "Projections": 499,
+        "SurfaceEvaluations": 254,
+        "SurfaceIntersections": 3
+      }
+    }
+  ]
+}

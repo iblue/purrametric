@@ -39,8 +39,13 @@ fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
             "test".to_string(),
         ));
         let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
-        // A part that is expected to fail still has the sheets of its features before the failure.
-        let _ = part.regenerate(0);
+        // A part that is expected to fail still has the sheets of its features before the failure: the failing feature
+        // and what follows it are taken away, so that an extension can follow the last feature that builds.
+        if let Err(failure) = part.regenerate(0) {
+            for index in (failure.feature..part.features().len()).rev() {
+                part.remove(index);
+            }
+        }
         let boundary: Vec<Name> = {
             let state = part.current();
             let world = state.world();

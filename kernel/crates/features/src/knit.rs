@@ -1,0 +1,173 @@
+//! The knit feature: sheets joined along the boundary edges they share into one sheet, or into a solid where the
+//! result is closed ([`OperationsWorld::knit`]). No face is lost and none is created; the result is the body of the
+//! first chosen sheet, and the other bodies go.
+
+use pm_naming::{Name, Reference};
+use pm_numerics::Vec3;
+use pm_operations::KnitError;
+use pm_operations::prelude::*;
+use pm_topology::{BodyId, BodyKind};
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::regeneration::{Regeneration, pair_names};
+
+/// What a knit feature makes of its sheets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum KnitResult {
+    /// One sheet: the sheets joined along their common boundary edges, whether the result is closed or not.
+    Sheet,
+    /// A solid: the sheets joined, and the closed result turned so that it faces outward. A result that is not
+    /// closed fails.
+    Solid,
+}
+
+/// Sheets of the part knit into one body.
+///
+/// Invariant: at least one reference. Established by [`KnitFeature::new`].
+///
+/// # Cost
+/// The header, the result and a pointer per sheet: about 50 bytes plus 8 per sheet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KnitFeature {
+    header: FeatureHeader,
+    sheets: Vec<Reference>,
+    result: KnitResult,
+}
+
+impl KnitFeature {
+    /// The feature named `name` (e.g. Knit 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `sheets`: references to the sheets, in the order they were chosen: the first gives the result its body and
+    ///   its name.
+    /// - `result`: whether the result is a sheet or a solid.
+    ///
+    /// # Returns
+    /// The feature; nothing is resolved or checked before it regenerates.
+    ///
+    /// # Preconditions
+    /// At least one reference.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{KnitFeature, KnitResult};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::Knit, 1);
+    /// let sheet = Reference::restore(EntityKind::Body, Name::numbered(None, Token::Body, 1));
+    /// let knit = KnitFeature::new(name.clone(), vec![sheet.clone()], KnitResult::Solid);
+    /// assert_eq!(knit.header().name(), &name);
+    /// assert_eq!((knit.sheets(), knit.result()), (&[sheet][..], KnitResult::Solid));
+    /// ```
+    pub fn new(name: Name, sheets: Vec<Reference>, result: KnitResult) -> KnitFeature {
+        assert!(!sheets.is_empty(), "a knit feature joins at least one sheet");
+        KnitFeature {
+            header: FeatureHeader::new(name),
+            sheets,
+            result,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The writing access to the header.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The references to the sheets, each resolved with [`crate::Need::Many`] to bodies.
+    pub fn sheets(&self) -> &[Reference] {
+        &self.sheets
+    }
+
+    /// Whether the result is a sheet or a solid.
+    pub fn result(&self) -> KnitResult {
+        self.result
+    }
+
+    /// The references: the sheets.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.sheets.iter().collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`KnitFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        *self
+            .sheets
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("the knit feature has no reference at {index}")) = reference;
+    }
+
+    /// Regenerates the feature:
+    ///
+    /// 1. **Resolving:** every reference with [`crate::Need::Many`] to bodies, double hits removed; each is a sheet.
+    /// 2. **Knitting** ([`OperationsWorld::knit`]): the sheets are joined along the boundary edges they share; sheets
+    ///    chosen later are reversed where they face the other way; all faces go into the body of the first sheet,
+    ///    which keeps its name, and the other bodies go. For [`KnitResult::Solid`] the closed result becomes a solid
+    ///    that faces outward.
+    /// 3. **Naming** at the end of the feature, as for every feature. Every face keeps its name, and a joined edge
+    ///    the name of the edge of the sheet chosen earlier.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a sheet that does not resolve; [`ParameterError::NotSheet`] for a body that is
+    /// a solid; [`FeatureError::Operation`] with the error of the operation and what it names: a sheet that shares
+    /// no boundary edge with the others, faces that cross, edges that would get more than two faces, a band that
+    /// cannot be oriented, the boundary edges left of a result that is to be a solid, and the failures of the
+    /// arrangement of the sheets.
+    ///
+    /// # Cost
+    /// The resolutions, and the operation: the arrangement of the sheets.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let mut sheets: Vec<(Name, BodyId)> = Vec::new();
+        for hit in ctx.resolve_bodies(0..self.sheets.len())? {
+            if !sheets.iter().any(|(_, body)| *body == hit.1) {
+                sheets.push(hit);
+            }
+        }
+        let world = ctx.input().world();
+        if let Some((name, _)) = sheets
+            .iter()
+            .find(|(_, body)| world.body(*body).kind() != BodyKind::Sheet)
+        {
+            return Err(FeatureError::Parameter(ParameterError::NotSheet { body: name.clone() }));
+        }
+        let bodies: Vec<BodyId> = sheets.iter().map(|&(_, body)| body).collect();
+        let solid = self.result == KnitResult::Solid;
+        let knitted = ctx.operation(OperationKind::Knit, |world| world.knit(&bodies, solid));
+        knitted.map(|_| ()).map_err(|error| {
+            let world = ctx.state().world();
+            let edges = |edges: &[pm_topology::EdgeId]| edges.iter().map(|&e| world.edge_name(e)).collect();
+            let (objects, position): (Vec<Option<Name>>, Option<Vec3>) = match &error {
+                // The sheet is named as it was chosen: the body may be gone from the world of the failure.
+                KnitError::Apart(body) => (
+                    sheets
+                        .iter()
+                        .filter(|(_, b)| b == body)
+                        .map(|(name, _)| Some(name.clone()))
+                        .collect(),
+                    None,
+                ),
+                KnitError::Crosses(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
+                KnitError::NonManifold(joined) | KnitError::NotClosed(joined) => (edges(joined), None),
+                KnitError::NotOrientable(edge) | KnitError::SeamedRing(edge) => (vec![world.edge_name(*edge)], None),
+                KnitError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
+                KnitError::ToleranceExceeded(at, _) => (Vec::new(), Some(*at)),
+                KnitError::BelowMinimumSize(a, b) => (vec![world.vertex_name(*a), world.vertex_name(*b)], None),
+            };
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::Knit,
+                error: OperationError::Knit(Box::new(error)),
+                objects: objects.into_iter().flatten().collect(),
+                position,
+            })
+        })
+    }
+}

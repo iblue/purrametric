@@ -28,6 +28,7 @@ import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
+import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
@@ -979,6 +980,7 @@ describe('the registry of features', () => {
       'planarSurface',
       'trimSurface',
       'extendSurface',
+      'knit',
       'deleteFace',
       'deleteBody',
     ]);
@@ -1535,6 +1537,41 @@ describe('the mirror feature', () => {
       bodies: [109],
     });
     expect(SPEC_NAMES.names({ ...mirror, plane: DEFAULT_PLANE_CHOICE })).toEqual([9]);
+  });
+});
+
+describe('the knit feature', () => {
+  // 3 is the face of the surface body 11, 1 a face of the solid 9.
+  const knit = { type: 'knit' as const, bodies: [11], result: 'solid' as const };
+
+  it('starts from the surface bodies of the selected faces, each once, knit into a solid', () => {
+    expect(newKnit(stateWithFaces([1, 3, 3], true))).toEqual({ ...knit, result: DEFAULT_KNIT_RESULT });
+    expect(newKnit(stateWithFaces([1], true)).bodies).toEqual([]);
+  });
+
+  it('is complete with a surface body, stands on the Surfaces tab alone and shows the result as a ghost', () => {
+    expect(FEATURES.knit.complete(knit)).toBe(true);
+    expect(FEATURES.knit.previewable(knit)).toBe(true);
+    expect(FEATURES.knit.complete({ ...knit, bodies: [] })).toBe(false);
+    expect(FEATURES.knit.defaultPreview(knit)).toBe('ghost');
+    expect(FEATURES.knit.tabs).toEqual(['surfaces']);
+    expect(FEATURE_TOOLBAR).not.toContain('knit');
+  });
+
+  it('picks surface bodies by a face, each toggled by a pick, and no solid', () => {
+    const state = stateWithFaces([], true);
+    const empty = { ...knit, bodies: [] };
+    const [bodies] = FEATURES.knit.fields(empty);
+    const picked = bodies?.pick(empty, { kind: 'face', name: 3 }, state);
+    expect(picked).toEqual(knit);
+    expect(picked && bodies?.pick(picked, { kind: 'face', name: 3 }, state)).toEqual(empty);
+    expect(bodies?.pick(empty, { kind: 'face', name: 1 }, state)).toBeNull();
+    expect(bodies?.pick(empty, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...knit, bodies: [11, 9] })).toEqual([11, 9]);
+    expect(SPEC_NAMES.renamed(knit, (name) => name + 100)).toEqual({ ...knit, bodies: [111] });
   });
 });
 

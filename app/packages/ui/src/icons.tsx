@@ -617,6 +617,11 @@ const BODIES = {
     `<path d="M4 20L17 12.5L17 6.5L4 14Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M4 14L17 6.5L17 2.5L4 10Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M20.5 8.5L20.5 3M18.7 4.8L20.5 3L22.3 4.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  knit:
+    `<path d="M3.34 12L12 7L12 17L3.34 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 7L20.66 12L20.66 22L12 17Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 5.5L12 18.5" stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.6 1.4"/>` +
+    `<path d="M9.4 9.2L14.6 10.8M9.4 13.2L14.6 14.8" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   planarSurface:
     `<path d="M12 6.5L21 11.7L12 16.9L3 11.7Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 9.6L15.6 11.7L12 13.8L8.4 11.7Z" fill="${GREY_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +

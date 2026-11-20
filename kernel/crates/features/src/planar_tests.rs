@@ -19,24 +19,24 @@ use crate::{
     PlanarSurfaceFeature, ProfileResult, State,
 };
 
-fn new_part() -> Part {
+pub(crate) fn new_part() -> Part {
     Part::new(Arc::new(Collect::default()))
 }
 
 /// The state after the last feature of the part.
-fn last(part: &Part) -> &State {
+pub(crate) fn last(part: &Part) -> &State {
     part.state_after(part.features().len() - 1).expect("computed")
 }
 
 /// Inserts a planar surface bounded by `boundary` and regenerates it; its index or the error.
-fn planar(part: &mut Part, boundary: Vec<Reference>) -> Result<usize, FeatureError> {
+pub(crate) fn planar(part: &mut Part, boundary: Vec<Reference>) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::PlanarSurface);
     let at = part.insert(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, boundary)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
 /// Inserts a surface extruded from the curves named `lines` by `height` along z and regenerates it.
-fn walls(part: &mut Part, lines: &[Name], height: f64) {
+pub(crate) fn walls(part: &mut Part, lines: &[Name], height: f64) {
     let lines = lines.iter().map(|name| reference(part, name)).collect();
     let name = part.new_feature_name(Token::Extrude);
     let extent = ExtrudeExtent::OneSide(EndCondition::Blind(height));
@@ -51,7 +51,7 @@ fn walls(part: &mut Part, lines: &[Name], height: f64) {
 }
 
 /// The names of the edges of every body of the state that `pick` picks, sorted.
-fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
+pub(crate) fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
     let world = state.world();
     let mut names: Vec<Name> = state
         .bodies()
@@ -65,7 +65,7 @@ fn edges_where(state: &State, pick: impl Fn(EdgeRef<'_>) -> bool) -> Vec<Name> {
 }
 
 /// Whether both ends of the edge lie at the height `z`.
-fn at_height(edge: EdgeRef<'_>, z: f64) -> bool {
+pub(crate) fn at_height(edge: EdgeRef<'_>, z: f64) -> bool {
     edge.vertices().all(|v| (v.point().z - z).abs() < 1e-9)
 }
 
@@ -165,7 +165,7 @@ fn the_curves_of_a_sketch_close_to_the_same_face_as_its_region() {
 }
 
 /// A part with the walls over the closed rectangle of 20 by 10 on Top, 10 high: an open box without bottom and top.
-fn box_walls() -> Part {
+pub(crate) fn box_walls() -> Part {
     let mut part = new_part();
     let names = sketch_on(&mut part, BasePlane::Top, &rectangle(0.0, 0.0, 20.0, 10.0));
     let lines: Vec<Name> = names[4..8].iter().map(|created| created[0].clone()).collect();

@@ -194,7 +194,7 @@ Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch u
 | Trim Surface | nur dort | trimmt Sheets an Bodies oder einer Ebene | |
 | Extend Surface | nur dort | schiebt Randkanten von Sheets entlang ihrer Fläche nach außen | |
 | Planar Surface | nur dort | baut aus geschlossenen Kurven in einer Ebene eine ebene Face | |
-| Knit (noch nicht gebaut) | nur dort | näht Sheets an gemeinsamen Randkanten zusammen; geschlossen wird daraus ein Solid | |
+| Knit | nur dort | näht Sheets an gemeinsamen Randkanten zusammen; geschlossen wird daraus ein Solid | |
 | Offset Surface (noch nicht gebaut) | nur dort | baut aus Faces ein Sheet im Abstand | |
 | Thicken (noch nicht gebaut) | nur dort | macht aus einem Sheet einen Solid der Dicke | |
 | Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
@@ -251,7 +251,7 @@ Ein Stück des Ziels, das auf einem Sheet als Werkzeug liegt, zählt wie bei jed
 
 **Auf der Seite** hat das Werkzeug ein Feld, gleich welcher Art es ist. Eine Base Plane oder eine Plane, die in dieses Feld gewählt wird, ist das Werkzeug: Die Wahl „Trimmen an“ muss dafür nicht vorher umgestellt werden, und das Feld bleibt aktiv. Eine Face steht für ihren Body, solange an Körpern getrimmt wird, und für ihre Ebene, sobald an einer Ebene getrimmt wird; nur dafür braucht es die Wahl. Eine Plane lässt sich auch im Feature Tree wählen, während eine Seite offen ist, wie eine Base Plane.
 
-**Nicht gebaut:** das gegenseitige Trimmen mehrerer Flächen mit Zusammenfügen (dazu fehlt Knit), ein Sketch als Werkzeug (heute: seine Kurven als Fläche extrudieren und daran trimmen) und die Wahl einzelner Stücke durch Anklicken; wer von mehreren Stücken einer Seite eines nicht will, löscht es mit Delete Body.
+**Nicht gebaut:** das gegenseitige Trimmen mehrerer Flächen in einem Schritt (heute: einzeln trimmen und mit Knit zusammenfügen), ein Sketch als Werkzeug (heute: seine Kurven als Fläche extrudieren und daran trimmen) und die Wahl einzelner Stücke durch Anklicken; wer von mehreren Stücken einer Seite eines nicht will, löscht es mit Delete Body.
 
 ### Extend Surface
 
@@ -375,7 +375,7 @@ Kurven aus Sketch und Body dürfen gemischt werden: Eine Kette darf aus Edges ei
 
 ### Knit
 
-**Abgenommen, noch nicht gebaut.** Ein eigenes Feature, nur auf dem Tab „Flächen“: Sheets werden entlang ihrer gemeinsamen Randkanten zu einem Sheet vernäht; ist das Ergebnis geschlossen, kann es ein Solid werden.
+Ein eigenes Feature, nur auf dem Tab „Flächen“: Sheets werden entlang ihrer gemeinsamen Randkanten zu einem Sheet vernäht; ist das Ergebnis geschlossen, kann es ein Solid werden.
 
 **Regel:** Knit näht, was aufeinander liegt. Keine Face geht verloren und keine entsteht: Zwei Randkanten auf derselben Kurve werden eine Edge mit zwei Faces. Das Ergebnis ist ein Body: Jedes gewählte Sheet hängt danach mit den anderen zusammen. Eine Shell ohne Randkante schließt ein Volumen ein und kann ein Solid werden; ihre Normalen zeigen dann nach außen.
 
@@ -383,16 +383,16 @@ Kurven aus Sketch und Body dürfen gemischt werden: Eine Kette darf aus Edges ei
 |---|---|
 | dieselbe Kurve über dieselbe Länge, innerhalb der Summe ihrer Toleranzen | eine Edge; ihre Vertices fallen zusammen |
 | dieselbe Kurve, aber eine endet mitten auf der anderen | beide werden an den Vertices der anderen geteilt; das gemeinsame Stück wird eine Edge, der Rest bleibt Rand |
-| sie berühren sich nur in einem Punkt | die Vertices fallen zusammen, keine Edge wird vernäht |
+| sie berühren sich nur in einem Punkt | nichts wird dort verbunden: Vertices fallen nur an den Enden einer vernähten Edge zusammen |
 | drei oder mehr Randkanten auf einer Kurve | Fehler `NonManifold`: Eine Edge hat höchstens zwei Faces |
 | weiter auseinander als die Toleranz | sie bleiben Rand |
 
 | Lage der Sheets | Ergebnis |
 |---|---|
-| alle hängen über gemeinsame Randkanten zusammen | ein Sheet mit dem Namen des ersten gewählten; die anderen gehen in ihm auf |
+| alle hängen über gemeinsame Randkanten zusammen | ein Sheet: der Body des ersten gewählten, mit seinem Namen; die anderen gehen in ihm auf |
 | eines teilt mit keinem anderen eine Randkante | Fehler `Apart` mit diesem Sheet; nichts wird vernäht |
 | eines kreuzt ein anderes im Inneren einer Face, oder ein Rand endet im Inneren einer Face | Fehler `Crosses`: Das ist Trim, nicht Knit |
-| die Faces an einer vernähten Edge sind entgegengesetzt orientiert | das später gewählte Sheet wird umgedreht; lässt sich die Shell nicht einheitlich orientieren (ein Möbiusband), Fehler `NotOrientable` |
+| die Faces an einer vernähten Edge sind entgegengesetzt orientiert | das später gewählte Sheet wird umgedreht, das erste behält seine Seite; lässt sich die Shell nicht einheitlich orientieren (ein Möbiusband), Fehler `NotOrientable` |
 | das Ergebnis ist geschlossen, verlangt ist ein Solid | ein Solid; die Normalen zeigen nach außen |
 | das Ergebnis hat noch einen Rand, verlangt ist ein Solid | Fehler `NotClosed` mit den Randkanten |
 | ein einzelnes Sheet, das schon geschlossen ist, verlangt ist ein Solid | ein Solid |
@@ -401,7 +401,24 @@ Kurven aus Sketch und Body dürfen gemischt werden: Eine Kette darf aus Edges ei
 
 **Die Toleranz** ist die Summe der Toleranzen der beiden Kanten, wie überall im Kernel. Was dieser Kernel selbst baut (Planar Surface an den Edges eines Bodies, Trim, Extend), liegt nach Konstruktion aufeinander.
 
-**Im Kernel:** Die Anordnung (`arrangement`) findet schon, wo Teilnehmer aufeinander liegen, teilt Edges an den Vertices der anderen und verbindet Gegenstücke (`join`). Knit ist die Anordnung mit einem Teilnehmer je Sheet und der Auswahl „alles bleibt“. Der Boolean lässt die Vereinigung mit einem Sheet weiter nicht zu (`SheetOperands`): Nähen ist kein Boolean, weil nichts klassifiziert und nichts verworfen wird.
+**Im Kernel:** `OperationsWorld::knit(sheets, solid)` läuft auf der Anordnung (`arrangement`), die auch der Boolean nimmt: ihre Tabelle der Paare von Objekten zweier Teilnehmer, das Stempeln, das Edges an den Vertices der anderen teilt und die Paare von Gegenstücken nennt, und das Verbinden der Paare (`join`). Jedes Sheet ist ein Teilnehmer; zwischen Stempeln und Verbinden steht keine Auswahl, weil jede Face bleibt. Der Boolean lässt die Vereinigung mit einem Sheet weiter nicht zu (`SheetOperands`): Nähen ist kein Boolean, weil nichts klassifiziert und nichts verworfen wird.
+
+| Schritt | Was |
+|---|---|
+| 1 Treffen | die Tabelle der Anordnung, ein Teilnehmer je Sheet |
+| 2 Kreuzen | nichts trifft sich im Inneren einer Face: keine Schnittkurve, keine Randkante in einer Face, keine Faces aufeinander, keine Berührung (`Crosses`) |
+| 3 Zusammenhang | jedes Sheet teilt eine Edge mit den anderen, direkt oder über andere (`Apart`) |
+| 4 Teilen | Edges an den Vertices der anderen geteilt, die Paare der Gegenstücke |
+| 5 Drehen | keine Kurve trägt mehr als zwei Edges (`NonManifold`); Sheets so gedreht, dass die Lanes jedes Paars gegeneinander laufen, vom ersten Sheet aus (`NotOrientable`) |
+| 6 Verbinden | die Paare verbunden; die Edge des früher gewählten Sheets bleibt, mit ihrem Namen |
+| 7 Ein Body | alle Faces im Body des ersten Sheets, die anderen Bodies entfernt |
+| 8 Ein Solid | wo verlangt: keine Randkante bleibt (`NotClosed`), die Normalen zeigen nach außen |
+
+Bis Schritt 3 bleibt die World unverändert; ab Schritt 4 ist sie geändert, und ein Fehler überlässt sie dem Feature, das seinen Zustand dann verwirft. Dazu kommen die Fehler der Anordnung mit denselben Codes wie beim Boolean: `IntersectionFailed`, `ToleranceExceeded`, `BelowMinimumSize`, `SeamedRing`.
+
+Eine Korrektur an der Anordnung kam beim Bauen dazu: Beim Stempeln bekam jeder Teilnehmer an jeder benutzten Gruppe einen Vertex. Mit zwei Teilnehmern ist das dasselbe wie „jeder, der dort beteiligt ist“; mit mehr blieben Vertices ohne Edges übrig. Jetzt bekommt ein Teilnehmer einen Vertex nur dort, wo ein Event der Gruppe auf ihm liegt.
+
+**Stand:** gebaut. Das Feature `KnitFeature` (Token `Knit`) hält die Referenzen der Sheets in der Reihenfolge der Auswahl und das Ergebnis (`KnitResult::Sheet` oder `Solid`); im Protokoll `FeatureSpec::Knit { bodies, result }`, in der Datei `knit`. Ein Solid unter den gewählten Bodies ist `Parameter.NotSheet`; die Fehler der Operation kommen als `Operation.Knit.*` mit dem Sheet, den Faces oder den Edges als Objekten. Die Seite steht nur auf dem Tab „Flächen“: ein Feld für die Flächenkörper (je über eine Face gewählt) und die Wahl des Ergebnisses, die mit „Volumenkörper“ beginnt. Part-Tests unter `kernel/parts/knit/`: Wände, Boden und Deckel als Solid (Volumen 2000), Wände und Boden als Sheet, dieselben als Solid (scheitert mit `NotClosed`), ein Boden über der halben Grundfläche (die langen Randkanten werden geteilt: 15 Edges, 10 Vertices).
 
 **Nicht geplant in diesem Schritt:** eine einstellbare Toleranz für Lücken in importierter Geometrie, das Verschmelzen von Faces auf derselben Fläche (`merge_faces_along` gibt es; die Faces behalten hier ihre Namen), mehrere geschlossene Shells ineinander (Hohlraum).
 
@@ -493,7 +510,7 @@ Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben 
 
 ## Nicht in diesem Umbau
 
-- Knit, Thicken, Cut With Surface: eigene Features auf dieser Grundlage. Planar Surface ist gebaut, Knit sowie Offset Surface und Thicken sind abgenommen (siehe oben).
+- Thicken, Cut With Surface: eigene Features auf dieser Grundlage. Planar Surface und Knit sind gebaut, Offset Surface und Thicken sind abgenommen (siehe oben).
 - Enden eines Extrude, die ein Sheet beschneiden (siehe Tabelle).
 - Ein Vertex auf der Achse zwischen zwei Edges neben der Achse: bräuchte einen Vertex je Fächer von Faces.
 - STEP-Export von Sheets (`StepWriteError::NotSolid` bleibt).

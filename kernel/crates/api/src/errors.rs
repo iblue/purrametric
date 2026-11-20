@@ -26,7 +26,8 @@ use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, LoftError, PlanarError, ProfileError, SweepEnd, SweepError,
+    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SweepEnd,
+    SweepError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
@@ -380,6 +381,38 @@ impl Coded for OperationFailure {
                     ExtendError::SidesDoNotMeet(_) => "SidesDoNotMeet",
                     ExtendError::CrossesItself(_) => "CrossesItself",
                 });
+            }
+            OperationError::Knit(error) => {
+                data.segment("Knit");
+                match &**error {
+                    KnitError::Apart(_) => {
+                        data.segment("Apart");
+                    }
+                    KnitError::Crosses(..) => {
+                        data.segment("Crosses");
+                    }
+                    KnitError::NonManifold(_) => {
+                        data.segment("NonManifold");
+                    }
+                    KnitError::NotOrientable(_) => {
+                        data.segment("NotOrientable");
+                    }
+                    KnitError::NotClosed(_) => {
+                        data.segment("NotClosed");
+                    }
+                    KnitError::ToleranceExceeded(_, needed) => {
+                        data.segment("ToleranceExceeded").number(*needed);
+                    }
+                    KnitError::BelowMinimumSize(..) => {
+                        data.segment("BelowMinimumSize");
+                    }
+                    KnitError::SeamedRing(_) => {
+                        data.segment("SeamedRing");
+                    }
+                    KnitError::IntersectionFailed(_, why) => {
+                        data.segment("IntersectionFailed").segment(intersection_why(why));
+                    }
+                }
             }
             OperationError::Planar(error) => {
                 data.segment("Planar").segment(match error {

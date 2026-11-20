@@ -7,14 +7,15 @@ use pm_features::{
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, DeleteBodyFeature, DeleteFaceFeature,
     EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature,
     FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd,
-    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart,
-    LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, OutlinePoint, Overflow as KernelOverflow,
-    ParameterGeometry, ParameterLocation, Part, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    SketchFeature, State, SweepFeature, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
-    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
-    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, KnitFeature,
+    KnitResult as KernelKnitResult, LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlanarSurfaceFeature,
+    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
+    PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
+    TrimSurfaceFeature, TrimTool as KernelTrimTool,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -22,10 +23,10 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure, ChamferSet as WireChamferSet,
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
-    HoleShape, HoleStart, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimTool,
+    HoleShape, HoleStart, KnitResult, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView,
+    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
+    ProfilePointSpec, ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
+    ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -302,6 +303,13 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::PlanarSurface(f) => FeatureSpec::PlanarSurface {
             boundary: f.boundary().iter().map(|r| names.id(r.name())).collect(),
         },
+        Feature::Knit(f) => FeatureSpec::Knit {
+            bodies: f.sheets().iter().map(|r| names.id(r.name())).collect(),
+            result: match f.result() {
+                KernelKnitResult::Sheet => KnitResult::Sheet,
+                KernelKnitResult::Solid => KnitResult::Solid,
+            },
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -576,6 +584,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::TrimSurface { .. } => Token::TrimSurface,
         FeatureSpec::ExtendSurface { .. } => Token::ExtendSurface,
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
+        FeatureSpec::Knit { .. } => Token::Knit,
     }
 }
 
@@ -818,6 +827,14 @@ pub fn build_feature(
                 names,
             )?;
             Ok(Feature::PlanarSurface(PlanarSurfaceFeature::new(name, boundary)))
+        }
+        FeatureSpec::Knit { bodies, result } => {
+            let sheets = references(bodies, "a knit feature joins at least one surface body", input, names)?;
+            let result = match result {
+                KnitResult::Sheet => KernelKnitResult::Sheet,
+                KnitResult::Solid => KernelKnitResult::Solid,
+            };
+            Ok(Feature::Knit(KnitFeature::new(name, sheets, result)))
         }
         FeatureSpec::Hole {
             locations,
@@ -1116,6 +1133,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
+        Some(FeatureSpec::Knit { bodies, .. }) => found.extend(bodies),
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();

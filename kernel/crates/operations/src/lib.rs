@@ -31,6 +31,7 @@ mod delete;
 mod extend;
 mod import;
 mod imprint;
+mod knit;
 mod loft;
 mod merge;
 mod planar;
@@ -49,6 +50,7 @@ pub use boolean::{BoolOp, BooleanError, BooleanResult};
 pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
+pub use knit::{KnitError, Knitted};
 pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
 pub use planar::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
@@ -1291,6 +1293,101 @@ pub trait OperationsWorld {
     /// ```
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId>;
 
+    /// Knits sheets: joins them along the boundary edges they share into one sheet, which becomes a solid where
+    /// `solid` asks for one and the result is closed.
+    ///
+    /// Knit joins what lies on each other. No face is lost and none is created: two boundary edges on one curve
+    /// become one edge with two faces. The result is one body, that of the first sheet, under its name; the other
+    /// bodies go.
+    ///
+    /// | Two boundary edges | Result |
+    /// |---|---|
+    /// | on one curve over the same length, within the sum of their tolerances | one edge; their vertices become one |
+    /// | on one curve, one ending in the middle of the other | both are split at the vertices of the other; the common part becomes one edge, the rest stays boundary |
+    /// | touching in a point only | nothing is joined there |
+    /// | three or more on one curve | [`KnitError::NonManifold`] |
+    /// | farther apart than their tolerances | they stay boundary |
+    ///
+    /// | The sheets | Result |
+    /// |---|---|
+    /// | all hang together through common boundary edges | one sheet |
+    /// | one shares no boundary edge with the others | [`KnitError::Apart`]; the world is unchanged |
+    /// | two meet in the interior of a face: crossing, touching, lying on each other, a boundary ending inside | [`KnitError::Crosses`]; the world is unchanged |
+    /// | the faces at a joined edge face opposite ways | the sheets chosen later are reversed; where that contradicts itself, [`KnitError::NotOrientable`] |
+    /// | closed, and a solid is asked for | a solid whose normals point outward |
+    /// | a boundary edge is left, and a solid is asked for | [`KnitError::NotClosed`] |
+    /// | a single sheet | itself; a solid where it is closed and one is asked for |
+    ///
+    /// Where the sheets meet, the arrangement tells that the boolean runs as well: its table of the pairs of
+    /// objects of two sheets, the stamping that splits edges at the vertices of the others and names the pairs of
+    /// counterparts, and the joining of the pairs. Knitting selects nothing between stamping and joining: every
+    /// face stays. A joined edge is the edge of the sheet chosen earlier and keeps its name.
+    ///
+    /// # Parameters
+    /// - `sheets`: the sheets, in the order chosen: the first gives the result its body and its name and keeps the
+    ///   way it faces as a sheet.
+    /// - `solid`: whether the result is to be a solid.
+    ///
+    /// # Returns
+    /// The body of the result and the edges along which sheets were joined ([`Knitted`]).
+    ///
+    /// # Preconditions
+    /// At least one body; every body is a sheet of this world, named once.
+    ///
+    /// # Errors
+    /// [`KnitError`]. The world is unchanged where the sheets cross, where one lies apart and where the table of
+    /// the arrangement fails; after any other error it is changed and to be given up.
+    ///
+    /// # Cost
+    /// The arrangement of the sheets: a question per pair of their objects whose boxes meet; a split per vertex of
+    /// one sheet on an edge of another and a merge per pair of counterparts; O(faces) to gather the body.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Curve, Frame, Line, Plane};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::Vec3;
+    /// use pm_operations::prelude::*;
+    /// use pm_operations::{ProfileLoop, ProfileSegment};
+    /// use pm_topology::{BodyKind, Direction, World};
+    ///
+    /// // Two squares of side 10 that meet along the line from (10, 0, 0) to (10, 10, 0): one in the plane z = 0, one
+    /// // standing on that line in the plane x = 10.
+    /// let named = |token, n: u32| Name::numbered(None, token, n);
+    /// let square = |world: &mut World, corners: [Vec3; 4], normal: Vec3, n: u32| {
+    ///     let segments = (0..4)
+    ///         .map(|i| {
+    ///             let d = corners[(i + 1) % 4] - corners[i];
+    ///             ProfileSegment {
+    ///                 curve: Curve::Line(Line::new(corners[i], d * (1.0 / d.length()))),
+    ///                 t0: 0.0,
+    ///                 t1: d.length(),
+    ///                 direction: Direction::Along,
+    ///                 name: named(Token::Line, 10 * n + i as u32),
+    ///             }
+    ///         })
+    ///         .collect();
+    ///     let frame = Frame::new(corners[0], normal, corners[1] - corners[0]).expect("not parallel");
+    ///     let loops = [ProfileLoop { segments, corners: corners.to_vec() }];
+    ///     world
+    ///         .planar_sheet(Plane::new(frame), &loops, named(Token::Face, n), named(Token::Body, n))
+    ///         .expect("the corners match")
+    /// };
+    /// let p = |x: f64, y: f64, z: f64| Vec3::new(x, y, z);
+    /// let mut world = World::new();
+    /// let on_ground = [p(0.0, 0.0, 0.0), p(10.0, 0.0, 0.0), p(10.0, 10.0, 0.0), p(0.0, 10.0, 0.0)];
+    /// let upright = [p(10.0, 0.0, 0.0), p(10.0, 0.0, 10.0), p(10.0, 10.0, 10.0), p(10.0, 10.0, 0.0)];
+    /// let floor = square(&mut world, on_ground, Vec3::Z, 1);
+    /// let wall = square(&mut world, upright, Vec3::X, 2);
+    ///
+    /// let knitted = world.knit(&[floor, wall], false).expect("the squares share an edge");
+    /// assert_eq!(knitted.body, floor);
+    /// let sheet = world.body(floor);
+    /// assert_eq!((sheet.kind(), sheet.faces().count(), sheet.edges().count()), (BodyKind::Sheet, 2, 7));
+    /// assert_eq!(knitted.joined.len(), 1);
+    /// ```
+    fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError>;
+
     /// Extends a sheet at the boundary edges `edges`: each moves outward across the surface of its face by
     /// `distance`, and its face grows up to it. No face is created, since every surface is defined on its whole
     /// natural range.
@@ -1746,6 +1843,10 @@ impl OperationsWorld for World {
         delete::delete_faces(self, faces)
     }
 
+    fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
+        knit::knit(self, sheets, solid)
+    }
+
     fn extend_edges(&mut self, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
         extend::extend_edges(self, edges, distance)
     }
@@ -1851,6 +1952,8 @@ mod curve_sweep_tests;
 mod delete_tests;
 #[cfg(test)]
 mod extend_tests;
+#[cfg(test)]
+mod knit_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

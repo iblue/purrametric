@@ -183,20 +183,7 @@ impl<'a> Regeneration<'a> {
                 BooleanError::SeamedRing(e) => (vec![world.edge_name(*e)], None),
                 BooleanError::Unresolved(f) => (vec![world.face_name(*f)], None),
                 BooleanError::Touching(a, b) => (vec![world.face_name(*a), world.face_name(*b)], None),
-                BooleanError::IntersectionFailed(pair, why) => {
-                    let objects = match *pair {
-                        CandidatePair::VertexVertex(a, b) => vec![world.vertex_name(a), world.vertex_name(b)],
-                        CandidatePair::VertexEdge(v, e) => vec![world.vertex_name(v), world.edge_name(e)],
-                        CandidatePair::EdgeEdge(a, b) => vec![world.edge_name(a), world.edge_name(b)],
-                        CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
-                        CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
-                        CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
-                        CandidatePair::CutFace([a, b], c) => {
-                            vec![world.face_name(a), world.face_name(b), world.face_name(c)]
-                        }
-                    };
-                    (objects, Some(why.near()))
-                }
+                BooleanError::IntersectionFailed(pair, why) => (pair_names(world, *pair), Some(why.near())),
             };
             FeatureError::Operation(OperationFailure {
                 operation: OperationKind::Boolean,
@@ -341,4 +328,21 @@ pub(crate) fn resolve_parameter(
     reference
         .resolve(input, need)
         .map_err(|e| FeatureError::Reference(index, e))
+}
+
+/// The names of the two or three objects of a pair an arrangement asked about, in the order of the pair: what a
+/// failure of the question names. Empty for an object that has no name yet.
+///
+/// # Cost
+/// A lookup per object.
+pub(crate) fn pair_names(world: &World, pair: CandidatePair) -> Vec<Option<Name>> {
+    match pair {
+        CandidatePair::VertexVertex(a, b) => vec![world.vertex_name(a), world.vertex_name(b)],
+        CandidatePair::VertexEdge(v, e) => vec![world.vertex_name(v), world.edge_name(e)],
+        CandidatePair::EdgeEdge(a, b) => vec![world.edge_name(a), world.edge_name(b)],
+        CandidatePair::VertexFace(v, f) => vec![world.vertex_name(v), world.face_name(f)],
+        CandidatePair::EdgeFace(e, f) => vec![world.edge_name(e), world.face_name(f)],
+        CandidatePair::FaceFace(a, b) => vec![world.face_name(a), world.face_name(b)],
+        CandidatePair::CutFace([a, b], c) => vec![world.face_name(a), world.face_name(b), world.face_name(c)],
+    }
 }

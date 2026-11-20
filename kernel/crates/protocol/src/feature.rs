@@ -168,6 +168,25 @@ pub enum FeatureSpec {
         /// What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
         boundary: Vec<NameId>,
     },
+    /// Surface bodies joined along the boundary edges they share into one surface body, or into a solid where the
+    /// result is closed. No face is lost and none is created.
+    Knit {
+        /// The surface bodies, in the order chosen; at least one. The first gives the result its body and its name.
+        bodies: Vec<NameId>,
+        /// What they become.
+        result: KnitResult,
+    },
+}
+
+/// What a knit feature makes of its surface bodies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum KnitResult {
+    /// One surface body, whether it is closed or not.
+    Sheet,
+    /// A solid: the result must be closed, otherwise the feature fails.
+    Solid,
 }
 
 /// What a trim surface feature trims at.

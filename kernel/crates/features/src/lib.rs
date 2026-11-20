@@ -40,6 +40,7 @@ mod feature;
 mod fillet;
 mod hole;
 mod index;
+mod knit;
 mod loft_feature;
 mod mirror;
 mod namer;
@@ -73,6 +74,7 @@ pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
 pub use index::{IndexEntry, NameIndex};
+pub use knit::{KnitFeature, KnitResult};
 pub use loft_feature::{LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OutlinePoint, ProfilePoint};
 pub use mirror::MirrorFeature;
 pub use namer::Namer;
@@ -118,6 +120,8 @@ mod extrude_up_to_tests;
 mod fillet_tests;
 #[cfg(test)]
 mod hole_tests;
+#[cfg(test)]
+mod knit_tests;
 #[cfg(test)]
 mod loft_tests;
 #[cfg(test)]

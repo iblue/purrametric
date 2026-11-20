@@ -13,6 +13,7 @@ use crate::extend_surface::ExtendSurfaceFeature;
 use crate::extrude::ExtrudeFeature;
 use crate::fillet::FilletFeature;
 use crate::hole::HoleFeature;
+use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
 use crate::parameter::ParameterLocation;
@@ -101,6 +102,8 @@ pub enum Feature {
     ExtendSurface(ExtendSurfaceFeature),
     /// Planar faces bounded by curves that close in one plane.
     PlanarSurface(PlanarSurfaceFeature),
+    /// Sheets knit along their common boundary edges into one sheet or a solid.
+    Knit(KnitFeature),
 }
 
 impl Feature {
@@ -123,6 +126,7 @@ impl Feature {
             Feature::TrimSurface(f) => f.header(),
             Feature::ExtendSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
+            Feature::Knit(f) => f.header(),
         }
     }
 
@@ -150,6 +154,7 @@ impl Feature {
             Feature::TrimSurface(_) => Token::TrimSurface,
             Feature::ExtendSurface(_) => Token::ExtendSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
+            Feature::Knit(_) => Token::Knit,
         }
     }
 
@@ -177,6 +182,7 @@ impl Feature {
             Feature::TrimSurface(f) => f.header_mut(),
             Feature::ExtendSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
+            Feature::Knit(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -206,7 +212,8 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
-            | Feature::PlanarSurface(_) => false,
+            | Feature::PlanarSurface(_)
+            | Feature::Knit(_) => false,
         }
     }
 
@@ -257,6 +264,7 @@ impl Feature {
             Feature::TrimSurface(f) => f.references(),
             Feature::ExtendSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
+            Feature::Knit(f) => f.references(),
         }
     }
 
@@ -283,6 +291,7 @@ impl Feature {
             Feature::TrimSurface(f) => f.set_reference(index, reference),
             Feature::ExtendSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
+            Feature::Knit(f) => f.set_reference(index, reference),
         }
     }
 
@@ -365,7 +374,8 @@ impl Feature {
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
-            | Feature::ExtendSurface(_) => Vec::new(),
+            | Feature::ExtendSurface(_)
+            | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
             .into_iter()
@@ -405,6 +415,7 @@ impl Feature {
             Feature::TrimSurface(f) => f.regenerate(ctx),
             Feature::ExtendSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
+            Feature::Knit(f) => f.regenerate(ctx),
         }
     }
 
@@ -442,7 +453,8 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
-            | Feature::PlanarSurface(_) => Ok(Vec::new()),
+            | Feature::PlanarSurface(_)
+            | Feature::Knit(_) => Ok(Vec::new()),
         }
     }
 

@@ -451,6 +451,7 @@ describe('Shell', () => {
           'PlanarSurface',
           'TrimSurface',
           'ExtendSurface',
+          'Knit',
           'DeleteFace',
           'DeleteBody',
         ] as const

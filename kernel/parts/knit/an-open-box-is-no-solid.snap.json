@@ -1,0 +1,109 @@
+{
+  "test": "knit/an-open-box-is-no-solid",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 3,
+    "name": "Knit 1",
+    "error": "Operation.Knit.NotClosed"
+  },
+  "hash": "ccd4e6b097c1e117",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 600.0000000000005,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)"
+      ]
+    },
+    {
+      "name": "PlanarSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 4,
+      "vertices": 4,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 200.00000000000028,
+      "centroid": [
+        10.000000000000007,
+        5.000000000000003,
+        0.0
+      ],
+      "min": [
+        -4.000000000000004,
+        -8.000000000000009,
+        0.0
+      ],
+      "max": [
+        24.000000000000018,
+        18.000000000000014,
+        0.0
+      ],
+      "faceNames": [
+        "PlanarSurface 1 · Face(Extrude 1 · StartEdge(Sketch 1 / Line 1), Extrude 1 · StartEdge(Sketch 1 / Line 2), Extrude 1 · StartEdge(Sketch 1 / Line 3), Extrude 1 · StartEdge(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 232,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "PlanarSurface 1",
+      "counters": {
+        "CurveEvaluations": 104,
+        "SurfaceEvaluations": 44
+      }
+    },
+    {
+      "feature": "Knit 1",
+      "counters": {
+        "CandidatePairs": 80,
+        "Classifications": 12,
+        "CurveEvaluations": 696,
+        "CurveSurfaceIntersections": 20,
+        "FaceIntersections": 4,
+        "LeafCopies": 10,
+        "Projections": 392,
+        "SurfaceEvaluations": 12,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}
