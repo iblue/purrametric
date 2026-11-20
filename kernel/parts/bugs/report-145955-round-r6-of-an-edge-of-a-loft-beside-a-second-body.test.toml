@@ -1,0 +1,23 @@
+description = "Bug report 2026-11-09-145955: two extrusions with a round of r = 22 as one body and a loft from a sketch 30 above onto projected edges of it as a second body; one edge between two sides of the loft is rounded with r = 6 (Fillet 4). The report said the round does not go on over the tangent edges picked with it; the next report withdrew it: those edges belong to the other body, the two were not merged. Expected: the round of the one edge of the loft, with nothing that continues it tangentially."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 29
+vertices = 19
+genus = 0
+volume = 468567.83964921604
+area = 63302.39674433332
+centroid = [17.210474638602296, -3.1732825948295966, 0.7291927332099459]
+
+[[bodies]]
+name = "Loft 2 · Body()"
+shells = 1
+faces = 8
+edges = 18
+vertices = 12
+genus = 0
+volume = 253889.84349106197
+area = 25508.237809270027
+centroid = [73.86060879900872, -0.8348126769220334, -0.7977548547927623]
