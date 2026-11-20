@@ -1,0 +1,74 @@
+{
+  "test": "bugs/report-191240-circle-on-a-plane-above-a-sphere-extruded-up-away-from-it-to-its-face",
+  "outcome": {
+    "type": "featureFailed",
+    "feature": 4,
+    "name": "Extrude 1",
+    "error": "Parameter.EndNotReached"
+  },
+  "bodies": [
+    {
+      "name": "Revolve 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 1,
+      "edges": 0,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 523598.77566597227,
+      "area": 31415.92653860487,
+      "centroid": [
+        -1.5840653199377699e-15,
+        -2.236327510500381e-15,
+        0.0
+      ],
+      "min": [
+        -50.00000000215411,
+        -50.00000000215411,
+        -50.00000000215411
+      ],
+      "max": [
+        50.00000000215411,
+        50.00000000215411,
+        50.00000000215411
+      ],
+      "faceNames": [
+        "Revolve 1 · Side(Sketch 1 / Circle 1)"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 34,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Revolve 1",
+      "counters": {
+        "CurveEvaluations": 51,
+        "Projections": 4
+      }
+    },
+    {
+      "feature": "Plane 1",
+      "counters": {}
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 174,
+        "CurveSurfaceIntersections": 1,
+        "SurfaceEvaluations": 1
+      }
+    }
+  ]
+}
