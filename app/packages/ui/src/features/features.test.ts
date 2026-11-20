@@ -7,7 +7,13 @@ import { ariaKeyShortcuts, matches, shortcutText } from '../commands/command';
 import { SEPARATOR } from '../commands/command';
 import { COMMAND_TABS, COMMANDS, commandById } from '../commands/registry';
 import { dimensionBatch } from '../components/DimensionEditor';
-import { DEFAULT_OFFSET, type DimensionDraft, existingOffsetDraft, offsetDraft } from '../modes/sketch/dimensions';
+import {
+  DEFAULT_OFFSET,
+  type DimensionDraft,
+  existingDimension,
+  existingOffsetDraft,
+  offsetDraft,
+} from '../modes/sketch/dimensions';
 import { type MessageKey, type MessageParams, translate } from '../i18n/i18n';
 
 import {
@@ -355,7 +361,12 @@ function offsetBatch(distance: number) {
 
 describe('dimensionBatch', () => {
   const angle = { type: 'angle' as const, lineA: named(1), lineB: named(2), value: 0, supplementary: false };
-  const draft: DimensionDraft = { target: { kind: 'new', constraint: angle }, unit: 'angle', value: 0 };
+  const draft: DimensionDraft = {
+    target: { kind: 'new', constraint: angle },
+    unit: 'angle',
+    range: 'belowHalfTurn',
+    value: 0,
+  };
 
   it('adds a dimension with the entered value in radians', () => {
     const [op] = dimensionBatch(draft, '90') ?? [];
@@ -365,13 +376,22 @@ describe('dimensionBatch', () => {
   });
 
   it('sets the value of an existing dimension, which keeps its name', () => {
-    const existing: DimensionDraft = { target: { kind: 'existing', constraint: 7 }, unit: 'length', value: 3 };
+    const existing: DimensionDraft = {
+      target: { kind: 'existing', constraint: 7 },
+      unit: 'length',
+      range: 'positive',
+      value: 3,
+    };
     expect(dimensionBatch(existing, '4,5')).toEqual([{ type: 'setValue', constraint: named(7), value: 4.5 }]);
   });
 
-  it('refuses what is no positive number', () => {
+  it('refuses what is no number in the range of the dimension', () => {
     expect(dimensionBatch(draft, 'abc')).toBeNull();
     expect(dimensionBatch(draft, '-1')).toBeNull();
+    // An angle between two lines lies below a half turn: 1200° (as typed in bug report 2026-11-15-230345) is none.
+    expect(dimensionBatch(draft, '1200')).toBeNull();
+    expect(dimensionBatch(draft, '180')).toBeNull();
+    expect(dimensionBatch(draft, '179')).not.toBeNull();
   });
 
   it('offsets by a positive distance, to the other side if reversed, and not by zero or less', () => {
@@ -390,7 +410,12 @@ describe('dimensionBatch', () => {
       sources: [20],
       construction: false,
     });
-    expect(existing).toEqual({ target: { kind: 'existingOffset', derivation: 30 }, unit: 'length', value: -3 });
+    expect(existing).toEqual({
+      target: { kind: 'existingOffset', derivation: 30 },
+      unit: 'length',
+      range: 'positive',
+      value: -3,
+    });
     if (existing === null) {
       return;
     }
@@ -400,6 +425,16 @@ describe('dimensionBatch', () => {
     const fresh = dimensionBatch(offsetDraft([20], false), '4', true);
     expect(fresh?.[0]?.type === 'derive' && fresh[0].kind).toEqual({ type: 'offset', distance: -4 });
     expect(existingOffsetDraft({ name: 31, kind: { type: 'convert' }, sources: [20], construction: true })).toBeNull();
+  });
+
+  it('takes the range of an existing dimension from its kind', () => {
+    const arc = { type: 'arcAngle' as const, arc: 5, value: 1 };
+    const opening = existingDimension(8, arc);
+    expect(opening.range).toBe('belowFullTurn');
+    expect(dimensionBatch(opening, '270')).not.toBeNull();
+    expect(dimensionBatch(opening, '360')).toBeNull();
+    expect(existingDimension(9, { ...angle, lineA: 1, lineB: 2 }).range).toBe('belowHalfTurn');
+    expect(existingDimension(10, { type: 'radius', circle: 5, value: 2 }).range).toBe('positive');
   });
 
   it('gives a side only to a distance of an offset', () => {

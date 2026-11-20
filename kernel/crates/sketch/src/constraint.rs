@@ -16,6 +16,7 @@ use std::f64::consts::{PI, TAU};
 use pm_naming::Name;
 use pm_numerics::{Vec2, compare_exact};
 
+use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 
 /// A constraint of a sketch with its name.
@@ -420,10 +421,8 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         }
     }
 
-    /// The same dimension with another value; empty for a geometric constraint.
-    ///
-    /// # Preconditions
-    /// `value` is valid for the dimension (see [`Constraint::assert_valid_value`]).
+    /// The same dimension with another value; empty for a geometric constraint. Whether the value lies in the range of
+    /// the dimension is checked where it enters the sketch (see [`Constraint::check_value`]).
     pub fn with_value(&self, value: f64) -> Option<Constraint<P, E>> {
         let mut changed = self.clone();
         let Constraint::Value(v) = &mut changed else {
@@ -440,46 +439,71 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
             | ValueConstraint::Diameter { value: slot, .. }
             | ValueConstraint::ArcAngle { value: slot, .. } => *slot = value,
         }
-        changed.assert_valid_value();
         Some(changed)
     }
 
-    /// Asserts the precondition on the value of a dimension: finite; distances ≥ 0; radius and diameter > 0; an
-    /// angle in [0, π]; an opening angle in (0, 2π). The application validates what a user types before it reaches
-    /// the sketch.
-    pub fn assert_valid_value(&self) {
+    /// The range of the values of a dimension (see [`ValueRange`]); empty for a geometric constraint.
+    pub fn value_range(&self) -> Option<ValueRange> {
         let Constraint::Value(v) = self else {
-            return;
+            return None;
         };
-        // Where a finite value lies against a bound of the range of its dimension.
-        let against = |value: f64, bound: f64| {
+        Some(match v {
+            ValueConstraint::PointPointDistance { .. }
+            | ValueConstraint::PointLineDistance { .. }
+            | ValueConstraint::LineLineDistance { .. }
+            | ValueConstraint::HorizontalDistance { .. }
+            | ValueConstraint::VerticalDistance { .. } => ValueRange::NonNegative,
+            ValueConstraint::Radius { .. } | ValueConstraint::Diameter { .. } => ValueRange::Positive,
+            ValueConstraint::Angle { .. } => ValueRange::HalfTurn,
+            ValueConstraint::ArcAngle { .. } => ValueRange::BelowFullTurn,
+        })
+    }
+
+    /// Checks that the value of a dimension lies in its range ([`Constraint::value_range`]); a geometric constraint
+    /// has no value and passes. The check of every value that enters the sketch from outside (an edit or a file).
+    ///
+    /// # Errors
+    /// [`SketchError::OutOfRange`] with the range if the value lies outside it or is not finite.
+    pub fn check_value(&self) -> Result<(), SketchError> {
+        match (self.value_range(), self.value()) {
+            (Some(range), Some(value)) if !range.contains(value) => Err(SketchError::OutOfRange(range)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The values a kind of dimension takes, the rule a value from outside the sketch is checked against: what the
+/// dimension measures gives the range, not the sketch it lies in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ValueRange {
+    /// A distance: ≥ 0, where 0 lets the points or lines coincide.
+    NonNegative,
+    /// A radius or a diameter: > 0, a circle of no size is no circle.
+    Positive,
+    /// The angle between two lines: in [0, π], the angle between two directions.
+    HalfTurn,
+    /// The opening angle of an arc: in (0, 2π), an arc of no or of a full turn is no arc.
+    BelowFullTurn,
+}
+
+impl ValueRange {
+    /// Whether a value lies in the range; a value that is not finite lies in none.
+    pub fn contains(self, value: f64) -> bool {
+        // Where a finite value lies against a bound of the range.
+        let against = |bound: f64| {
             compare_exact(
                 value,
                 bound,
                 "a value as the user gives it, checked against the rule of its dimension: the bound is the rule",
             )
         };
-        let (valid, value) = match *v {
-            ValueConstraint::PointPointDistance { value, .. }
-            | ValueConstraint::PointLineDistance { value, .. }
-            | ValueConstraint::LineLineDistance { value, .. }
-            | ValueConstraint::HorizontalDistance { value, .. }
-            | ValueConstraint::VerticalDistance { value, .. } => {
-                (value.is_finite() && against(value, 0.0) != Ordering::Less, value)
+        value.is_finite()
+            && match self {
+                ValueRange::NonNegative => against(0.0) != Ordering::Less,
+                ValueRange::Positive => against(0.0) == Ordering::Greater,
+                ValueRange::HalfTurn => against(0.0) != Ordering::Less && against(PI) != Ordering::Greater,
+                ValueRange::BelowFullTurn => against(0.0) == Ordering::Greater && against(TAU) == Ordering::Less,
             }
-            ValueConstraint::Radius { value, .. } | ValueConstraint::Diameter { value, .. } => {
-                (value.is_finite() && against(value, 0.0) == Ordering::Greater, value)
-            }
-            ValueConstraint::Angle { value, .. } => (
-                value.is_finite() && against(value, 0.0) != Ordering::Less && against(value, PI) != Ordering::Greater,
-                value,
-            ),
-            ValueConstraint::ArcAngle { value, .. } => (
-                value.is_finite() && against(value, 0.0) == Ordering::Greater && against(value, TAU) == Ordering::Less,
-                value,
-            ),
-        };
-        assert!(valid, "the value {value} of the dimension is out of its range");
     }
 }
 
@@ -518,12 +542,40 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "out of its range")]
-    fn a_negative_radius_is_a_bug() {
-        let c: Constraint<u32, char> = Constraint::Value(ValueConstraint::Radius {
+    fn a_value_outside_the_range_of_its_dimension_is_refused() {
+        let radius: Constraint<u32, char> = Constraint::Value(ValueConstraint::Radius {
             circle: 'C',
             value: 2.0,
         });
-        let _ = c.with_value(-1.0);
+        assert_eq!(radius.check_value(), Ok(()));
+        let negative = radius.with_value(-1.0).expect("a dimension");
+        assert_eq!(
+            negative.check_value(),
+            Err(SketchError::OutOfRange(ValueRange::Positive))
+        );
+        let angle: Constraint<u32, char> = Constraint::Value(ValueConstraint::Angle {
+            line_a: 'A',
+            line_b: 'B',
+            value: 1.0,
+            supplementary: false,
+        });
+        assert_eq!(angle.value_range(), Some(ValueRange::HalfTurn));
+        let turns = angle.with_value(1200.0_f64.to_radians()).expect("a dimension");
+        assert_eq!(turns.check_value(), Err(SketchError::OutOfRange(ValueRange::HalfTurn)));
+        let geometric: Constraint<u32, char> = Constraint::Geometric(GeometricConstraint::Fix { point: 1 });
+        assert_eq!(geometric.value_range(), None);
+        assert_eq!(geometric.check_value(), Ok(()));
+    }
+
+    #[test]
+    fn a_range_holds_its_bounds_as_its_rule_says() {
+        use ValueRange as R;
+        assert!(R::NonNegative.contains(0.0) && !R::NonNegative.contains(-1e-300));
+        assert!(!R::Positive.contains(0.0) && R::Positive.contains(1e-300));
+        assert!(R::HalfTurn.contains(0.0) && R::HalfTurn.contains(PI) && !R::HalfTurn.contains(PI + 1e-12));
+        assert!(!R::BelowFullTurn.contains(0.0) && !R::BelowFullTurn.contains(TAU) && R::BelowFullTurn.contains(PI));
+        for range in [R::NonNegative, R::Positive, R::HalfTurn, R::BelowFullTurn] {
+            assert!(!range.contains(f64::NAN) && !range.contains(f64::INFINITY), "{range:?}");
+        }
     }
 }

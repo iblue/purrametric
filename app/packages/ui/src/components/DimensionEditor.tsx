@@ -9,18 +9,18 @@ import type { Op } from '@purrametric/store';
 import { type InputHTMLAttributes, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useTranslate, useUi, useUiContext } from '../context';
-import { displayValue, positiveWireValue } from '../features/expression';
+import { displayValue, enteredWireValue } from '../features/expression';
 import { formatNumber } from '../i18n/i18n';
 import { Icon } from '../icons';
 import { type DimensionDraft, dimensionOps, isSigned } from '../modes/sketch/dimensions';
 import type { DimensionEditing } from '../ui-store';
 
 /**
- * The batch that applies an entered value, or none if the text is no expression of a positive value. A draft with a
- * side (see `isSigned`) takes the other side if `reversed`; any other draft ignores it.
+ * The batch that applies an entered value, or none if the text is no expression of a value in the range of the draft.
+ * A draft with a side (see `isSigned`) takes the other side if `reversed`; any other draft ignores it.
  */
 export function dimensionBatch(draft: DimensionDraft, text: string, reversed = false): readonly Op[] | null {
-  const value = positiveWireValue(text, draft.unit);
+  const value = enteredWireValue(text, draft.unit, draft.range);
   return value === null ? null : dimensionOps(draft, isSigned(draft) && reversed ? -value : value);
 }
 

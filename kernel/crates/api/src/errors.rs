@@ -31,7 +31,7 @@ use pm_operations::{
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
-use pm_sketch::SketchError;
+use pm_sketch::{SketchError, ValueRange};
 
 use crate::names::NameTable;
 
@@ -714,6 +714,14 @@ impl Coded for SketchError {
             }
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
+            }
+            SketchError::OutOfRange(range) => {
+                data.segment("OutOfRange").segment(match range {
+                    ValueRange::NonNegative => "NonNegative",
+                    ValueRange::Positive => "Positive",
+                    ValueRange::HalfTurn => "HalfTurn",
+                    ValueRange::BelowFullTurn => "BelowFullTurn",
+                });
             }
             SketchError::NoShape => {
                 data.segment("NoShape");

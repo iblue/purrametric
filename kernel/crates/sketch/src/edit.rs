@@ -123,7 +123,7 @@ pub enum SketchEdit {
     SetValue {
         /// The dimension.
         constraint: SketchRef,
-        /// The new value, valid for the dimension (see [`Constraint::assert_valid_value`]).
+        /// The new value, checked against the range of the dimension (see [`Constraint::check_value`]).
         value: f64,
     },
     /// Place the label of a constraint (see [`crate::SketchConstraint::label`]). Fills a gap: the user moves a
@@ -172,7 +172,7 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// and values are finite and values valid for their dimension; the new kind of a derivation has the token of its
+    /// are finite; the new kind of a derivation has the token of its
     /// old one.
     ///
     /// # Errors
@@ -227,7 +227,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point); those of the solve, e.g. [`SketchError::Overconstrained`].
+    /// arcs with a common end point); [`SketchError::OutOfRange`] for a value outside the range of the dimension
+    /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
     pub fn add_constraint(&self, constraint: Constraint<Name, Name>) -> Result<(Sketch, Name), SketchError> {
         self.single(SketchEdit::AddConstraint {
             constraint: constraint.map(|n| SketchRef::Name(n.clone()), |n| SketchRef::Name(n.clone())),
@@ -325,11 +326,9 @@ impl Sketch {
     /// Changes the value of a dimension; the constraint keeps its name, so references to regions and the user's
     /// view of the dimension survive.
     ///
-    /// # Preconditions
-    /// `value` is valid for the dimension.
-    ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if it is no dimension;
+    /// [`SketchError::OutOfRange`] for a value outside the range of the dimension (see [`Constraint::check_value`]);
     /// those of the solve.
     pub fn set_value(&self, constraint: &Name, value: f64) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::SetValue {
@@ -423,6 +422,7 @@ impl Sketch {
                     .constraint
                     .with_value(*value)
                     .ok_or(SketchError::WrongEntityKind(name))?;
+                changed.check_value()?;
                 self.set_constraint(id, changed);
                 Ok(Vec::new())
             }
@@ -525,14 +525,12 @@ impl Sketch {
     /// Checks a constraint that comes from outside the sketch (an edit or a file): its value lies in its range, and
     /// every entity has the kind it needs.
     ///
-    /// # Preconditions
-    /// The value of a dimension lies in its range (see [`Constraint::assert_valid_value`]).
-    ///
     /// # Errors
+    /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
     /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
-        constraint.assert_valid_value();
+        constraint.check_value()?;
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
         let kind = |e: EntityId| &self.entity(e).geometry;

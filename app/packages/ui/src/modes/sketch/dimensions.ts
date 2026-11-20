@@ -7,6 +7,8 @@ import type { DimensionCandidate, NameId, Revived, SketchDerivationView } from '
 import { named, type Op, type SketchPosition } from '@purrametric/store';
 import type { ScreenPoint } from '@purrametric/viewer/api';
 
+import type { ValueRange } from '../../features/expression';
+
 import { inSector, onPlane, scale, sub } from './planar';
 import type { OpConstraint, ViewConstraint } from './sketch-model';
 
@@ -48,6 +50,8 @@ export const DEFAULT_OFFSET = 5;
 export interface DimensionDraft {
   readonly target: DimensionTarget;
   readonly unit: 'length' | 'angle';
+  /** The values the editor accepts (the size of a distance of an offset, whose sign is its side). */
+  readonly range: ValueRange;
   /** The current value on the wire: millimetres or radians. */
   readonly value: number;
 }
@@ -62,14 +66,42 @@ export function unitOf(type: ValueConstraint['type']): DimensionDraft['unit'] {
   return type === 'angle' || type === 'arcAngle' ? 'angle' : 'length';
 }
 
+/**
+ * The values a kind of dimension is entered in: a length, a radius and a diameter above 0; the angle between two lines
+ * above 0 and below a half turn, the angle between two directions; the opening angle of an arc above 0 and below a full
+ * turn. The kernel checks the value again against the range of its dimension.
+ */
+export function rangeOf(type: ValueConstraint['type']): ValueRange {
+  switch (type) {
+    case 'angle':
+      return 'belowHalfTurn';
+    case 'arcAngle':
+      return 'belowFullTurn';
+    case 'pointPointDistance':
+    case 'horizontalDistance':
+    case 'verticalDistance':
+    case 'pointLineDistance':
+    case 'lineLineDistance':
+    case 'radius':
+    case 'diameter':
+      return 'positive';
+  }
+}
+
 /** The draft that changes the value of an existing dimension. */
 export function existingDimension(name: NameId, constraint: ValueConstraint): DimensionDraft {
-  return { target: { kind: 'existing', constraint: name }, unit: unitOf(constraint.type), value: constraint.value };
+  const { type, value } = constraint;
+  return { target: { kind: 'existing', constraint: name }, unit: unitOf(type), range: rangeOf(type), value };
 }
 
 /** The draft of the distance of an offset of objects of the model, starting at `DEFAULT_OFFSET`. */
 export function offsetDraft(sources: readonly NameId[], construction: boolean): DimensionDraft {
-  return { target: { kind: 'offset', sources, construction }, unit: 'length', value: DEFAULT_OFFSET };
+  return {
+    target: { kind: 'offset', sources, construction },
+    unit: 'length',
+    range: 'positive',
+    value: DEFAULT_OFFSET,
+  };
 }
 
 /**
@@ -79,7 +111,12 @@ export function offsetDraft(sources: readonly NameId[], construction: boolean): 
 export function existingOffsetDraft(derivation: Revived<SketchDerivationView>): DimensionDraft | null {
   const { kind } = derivation;
   return kind.type === 'offset'
-    ? { target: { kind: 'existingOffset', derivation: derivation.name }, unit: 'length', value: kind.distance }
+    ? {
+        target: { kind: 'existingOffset', derivation: derivation.name },
+        unit: 'length',
+        range: 'positive',
+        value: kind.distance,
+      }
     : null;
 }
 

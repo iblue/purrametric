@@ -2,6 +2,8 @@
 
 use pm_naming::Name;
 
+use crate::constraint::ValueRange;
+
 /// Why an edit, a solve, `regions` or `profiles` failed. A failure, not a bug: the application shows it and the
 /// sketch stays as it was.
 ///
@@ -22,6 +24,9 @@ pub enum SketchError {
     /// The operation made the entity degenerate (e.g. `merge_points` with both ends of a line), or the entity gives
     /// no valid curve at its solved position (a length or a radius below the linear resolution).
     Degenerate(Name),
+    /// The value of a dimension lies outside the range of its kind, e.g. an angle between two lines above a half turn,
+    /// or is not finite.
+    OutOfRange(ValueRange),
     /// `add_shape`: the clicks determine no shape, e.g. three points on a line or two that coincide.
     NoShape,
     /// `split`: the point does not lie on the entity.

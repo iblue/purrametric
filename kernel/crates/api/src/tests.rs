@@ -1553,6 +1553,95 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
 }
 
 #[test]
+fn a_value_outside_the_range_of_its_dimension_is_a_sketch_error_and_changes_nothing() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    // Two lines from a common corner at 120°, the angle of the hexagon of the bug report 2026-11-15-230345.
+    let line = |start: u32, end: u32| SketchOp::AddEntity {
+        geometry: EntitySpec::Line {
+            start: created(start),
+            end: created(end),
+        },
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [0.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [10.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [-5.0, 8.0, 0.0],
+            },
+            line(0, 1),
+            line(0, 2),
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Angle {
+                    line_a: created(3),
+                    line_b: created(4),
+                    value: 120.0_f64.to_radians(),
+                    supplementary: false,
+                },
+            },
+        ],
+    }));
+    let angle = drawn.constraints[0].name;
+    let wrong = |ui: &mut Ui, op: SketchOp| {
+        let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch { ops: vec![op] }) else {
+            panic!("a sketch error")
+        };
+        error.code
+    };
+    // 1200° as the user typed it: no angle between two lines, which lies in [0°, 180°].
+    let set = |value: f64| SketchOp::SetValue {
+        constraint: SketchRef::Name { name: angle },
+        value,
+    };
+    assert_eq!(
+        wrong(&mut ui, set(1200.0_f64.to_radians())),
+        "Sketch.OutOfRange.HalfTurn"
+    );
+    assert_eq!(wrong(&mut ui, set(-0.1)), "Sketch.OutOfRange.HalfTurn");
+    let radius = SketchOp::AddConstraint {
+        constraint: ConstraintSpec::PointPointDistance {
+            a: SketchRef::Name {
+                name: drawn.points[1].name,
+            },
+            b: SketchRef::Name {
+                name: drawn.points[2].name,
+            },
+            value: -3.0,
+        },
+    };
+    assert_eq!(wrong(&mut ui, radius), "Sketch.OutOfRange.NonNegative");
+    let (still, _) = sketch(ui.send(RequestBody::EndDrag));
+    assert_eq!(still.constraints, drawn.constraints);
+    // The bound itself is a valid angle.
+    let (straight, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![set(std::f64::consts::PI)],
+    }));
+    assert_eq!(straight.constraints.len(), 1);
+}
+
+#[test]
 fn a_bug_in_a_request_is_internal_and_changes_nothing() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);

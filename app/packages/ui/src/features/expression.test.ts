@@ -101,6 +101,13 @@ describe('enteredWireValue', () => {
     expect(enteredWireValue('-1', 'angle', 'belowHalfTurn')).toBeNull();
   });
 
+  it('takes an angle below a full turn only strictly between 0 and 360°', () => {
+    expect(enteredWireValue('270', 'angle', 'belowFullTurn')).toBeCloseTo((3 * Math.PI) / 2);
+    expect(enteredWireValue('0', 'angle', 'belowFullTurn')).toBeNull();
+    expect(enteredWireValue('360', 'angle', 'belowFullTurn')).toBeNull();
+    expect(enteredWireValue('1200', 'angle', 'belowFullTurn')).toBeNull();
+  });
+
   it('takes zero but no negative value in the range that is not negative', () => {
     expect(enteredWireValue('0', 'length', 'nonNegative')).toBe(0);
     expect(enteredWireValue('0', 'angle', 'nonNegative')).toBe(0);

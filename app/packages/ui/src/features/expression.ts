@@ -252,16 +252,20 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
  * where 0 gives the plane it is measured from and a button turns it to the other side), `any` every finite value, 0
  * and negative ones too (e.g. the twist of a sweep, which turns either way and through any number of turns), `acute`
  * an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle above 0 and below a half
- * turn (the full angle of a cone, e.g. of a countersink or a drill point). Whether a value of the range is valid for the
- * model is the kernel's decision.
+ * turn (the full angle of a cone, e.g. of a countersink or a drill point, or the angle between two lines of a sketch),
+ * `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc). Whether a value of the range is
+ * valid for the model is the kernel's decision.
  */
-export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn';
+export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn';
 
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
 
 /** A half turn on the wire: the end of the `belowHalfTurn` range, where a cone flattens into a plane. */
 export const HALF_TURN = Math.PI;
+
+/** A full turn on the wire: the end of the `belowFullTurn` range, and as far as a revolution can turn. */
+export const FULL_TURN = 2 * Math.PI;
 
 /**
  * The value on the wire of what the user typed, or none if the text is no expression (see `evaluateExpression`) or its
@@ -289,6 +293,10 @@ export function enteredWireValue(text: string, unit: ExpressionUnit, range: Valu
     case 'belowHalfTurn': {
       const value = wireValue(unit, entered);
       return value > 0 && value < HALF_TURN ? value : null;
+    }
+    case 'belowFullTurn': {
+      const value = wireValue(unit, entered);
+      return value > 0 && value < FULL_TURN ? value : null;
     }
   }
 }
