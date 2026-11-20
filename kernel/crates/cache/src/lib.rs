@@ -4,7 +4,7 @@
 //! A cache is allowed even on immutable objects, because it meets two conditions:
 //!
 //! - **It changes no result, only the speed.** The object stays logically immutable.
-//! - **It is deterministic.** It yields bit-identical values no matter when and on which thread it is built, because
+//! - **It is deterministic.** It yields the same value no matter when and on which thread it is built, because
 //!   what it builds depends only on the object it belongs to. Otherwise a result would depend on who evaluated first.
 //!
 //! A build that aborts (a panic in the build function) leaves the cache empty, and the next access builds again.
@@ -40,7 +40,7 @@ impl<T> Cache<T> {
     /// derived value follows from it without building.
     ///
     /// # Preconditions
-    /// `value` is bit-identical to what the build function of the owning object would build.
+    /// `value` is what the build function of the owning object would build.
     pub fn with_value(value: T) -> Cache<T> {
         Cache {
             value: OnceLock::from(value),
@@ -194,11 +194,11 @@ impl<T> fmt::Debug for ChainCache<T> {
 /// build at once.
 ///
 /// Both conditions of a cache hold for every entry: the value of a key depends only on the owning object and the key,
-/// so it changes no result, and whoever builds it first, on whichever thread, builds the same bits.
+/// so it changes no result, and whoever builds it first, on whichever thread, builds the same value.
 ///
 /// Thread-safe: lookups share a read lock; a missing value is built outside the lock, so that a build may ask the
 /// cache again (for another key) and a long build blocks no reader, and inserted under the write lock. Where two
-/// threads build the same key at once, both build the same bits and the first inserted stays.
+/// threads build the same key at once, both build the same value and the first inserted stays.
 ///
 /// Deterministic: the map is only looked up by its key, never walked. Which keys it holds depends on who asked before,
 /// what a lookup returns does not.

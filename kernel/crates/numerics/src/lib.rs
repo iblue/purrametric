@@ -1,18 +1,22 @@
 //! Numerics: general numerical foundations without reference to CAD. Solvers, linear algebra, vectors, transforms,
-//! polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the isolation of zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by enclosures), boxes, disjoint sets, the bridges of
-//! a graph, oriented boxes and their separating axes, the hasher, the hash of bits, the division of ranges into equal parts, the global accuracy, the
-//! comparisons of floating-point numbers and the exact predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or sketches; what it
-//! computes it receives through callbacks.
+//! polynomials in Bernstein form, trigonometric polynomials, jets (derivatives at a point and their enclosures), the
+//! isolation of zeros by a Lipschitz constant, the band of a function of one variable (where it lies within a bound, by
+//! enclosures), boxes, disjoint sets, the bridges of a graph, oriented boxes and their separating axes, the hasher, the
+//! division of ranges into equal parts, the global accuracy, the comparisons of floating-point numbers and the exact
+//! predicates of the plane (orientation and in-circle). Numerics knows nothing of curves, surfaces, topology or
+//! sketches; what it computes it receives through callbacks.
 //!
 //! # Determinism
 //!
-//! The whole kernel computes bit-identically on every platform (natively and in WebAssembly). Every decision with a
-//! tolerance can flip when a distance comes out different in the last bit right at a threshold; then one platform
-//! creates a vertex and the other does not, the topology and the names differ, and saved references break on another
-//! machine. The rules live here because numerics implements them, but they hold for every layer:
+//! The whole kernel computes the same way on every platform (natively and in WebAssembly): the same operations in the
+//! same order, every function from one implementation. Every decision with a tolerance can flip when a distance comes
+//! out different right at a threshold; then one platform creates a vertex and the other does not, the topology and
+//! the names differ, and saved references break on another machine. The rules below keep such differences out. No
+//! result has to repeat digit by digit: whatever compares two results compares them within a tolerance. The rules
+//! live here because numerics implements them, but they hold for every layer:
 //!
 //! - **No fused multiply-add**, neither by the compiler nor explicitly (`mul_add` is forbidden by a lint). An FMA
-//!   rounds a·b + c once instead of twice and yields other bits; WebAssembly has none, so no platform may use it.
+//!   rounds a·b + c once instead of twice and yields another value; WebAssembly has none, so no platform may use it.
 //!   Rust never contracts on its own.
 //! - **Square root and the transcendental functions from one source**: [`sqrt`], [`sin`], [`atan2`] and the others
 //!   of this crate, never the methods of `f64` (forbidden by a lint).
@@ -38,7 +42,6 @@
 mod accuracy;
 mod band;
 mod bernstein;
-mod bit_hash;
 mod bound;
 mod box_tree;
 mod boxes;
@@ -82,7 +85,6 @@ pub use bernstein::{
     bernstein_split_right, bernstein_to_power, bernstein_value_and_slope, bernstein_within, binomial,
     power_derivatives, power_to_bernstein,
 };
-pub use bit_hash::BitHash;
 pub use bound::{LowerBound, UpperBound};
 pub use box_tree::{BOX_TREE_LEAF, BoxTree, NearestFirst};
 pub use boxes::{Box2, Box3, is_finite_range};

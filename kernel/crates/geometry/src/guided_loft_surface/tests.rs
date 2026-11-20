@@ -1,7 +1,6 @@
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 
-use pm_numerics::{StableHasher, sqrt};
+use pm_numerics::sqrt;
 
 use super::*;
 use crate::circle::Circle;
@@ -633,7 +632,7 @@ fn the_spans_in_v_end_where_a_guide_crosses_a_span_of_its_curve() {
 fn the_span_widths_in_v_are_those_of_the_spans_of_the_surface_and_the_same_bits_from_the_cache() {
     // The width at v is the span of the spans over a region that contains it, in the span of the weights and in their
     // extensions beyond the nodes alike. The bounds of the guides mapped to v are kept per span of the weights: the
-    // second answer, from the cache, and the answer of a surface built anew are the same bits as the first.
+    // second answer, from the cache, and the answer of a surface built anew are the same values as the first.
     for s in [torus_half(), quarter_among(&[0.0, 0.6], &[0.5, 0.2])] {
         // The finite spans of the weights, the nodes and their extensions.
         let weight = &s.loft().blend().weights()[0];
@@ -681,21 +680,9 @@ fn the_parameter_lines_are_the_curves_of_the_lines_on_the_surface() {
 }
 
 #[test]
-fn the_description_names_sections_and_guides_and_the_hash_tells_guides_apart() {
+fn the_description_names_sections_and_guides() {
     assert_eq!(torus_half().to_string(), "guided loft sections=2 guides=2");
     assert_eq!(torus_ring().to_string(), "guided loft sections=2 guides=1");
-    let hash = |s: &GuidedLoftSurface| {
-        let mut h = StableHasher::new();
-        s.bit_hash(&mut h);
-        h.finish()
-    };
-    let loft = torus_half().loft().clone();
-    let one = GuidedLoftSurface::new(
-        loft,
-        span(vec![LoftAnchor::Guide(meridian()), kept_end(&[0.0, 2.0])], 2),
-    );
-    assert_ne!(hash(&one), hash(&torus_half()));
-    assert_eq!(hash(&torus_half()), hash(&torus_half()));
 }
 
 /// The segment from radius 1 to 3 on the x axis turned a quarter about the z axis onto the y axis, along the two

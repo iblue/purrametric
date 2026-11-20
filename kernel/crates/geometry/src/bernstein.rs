@@ -586,7 +586,7 @@ impl<P: VectorSpace> Segment<P> {
     /// A bound of the speed |C′| over the piece in the seminorm `norm` (the length for a curve in space, the absolute
     /// value of one coordinate for a bound per coordinate of the parameter plane): [`speed_bound`] about the centroid
     /// of the projected points. For a piece that is not rational that is degree / (t1 − t0) · max |P_{k+1} − P_k|, the
-    /// hull of the hodograph, bit for bit the bound of the same piece rational with all weights 1.
+    /// hull of the hodograph, the bound of the same piece rational with all weights 1.
     ///
     /// Conservative for the coefficients as they are stored; their rounding moves the bound by about degree · ε · |P|
     /// / (t1 − t0), so the bound times the reach of a cell as wide as the piece by about the rounding of the points
@@ -1901,7 +1901,7 @@ mod tests {
         assert!(bound >= sampled_speed(&s, Vec2::length));
         assert_eq!(s.derivative_bound(|p| p.x.abs()), 1.5 * 2.0);
         assert_eq!(s.derivative_bound(|p| p.y.abs()), 1.5 * 2.0);
-        // The rational form with unit weights is the special case of no weight changing: the same bits.
+        // The rational form with unit weights is the special case of no weight changing: the same values.
         let mut rational = s;
         rational.rational = true;
         assert_eq!(rational.derivative_bound(Vec2::length).to_bits(), bound.to_bits());
@@ -1968,7 +1968,7 @@ mod tests {
             bounds.x <= 4.0 * sampled.x && bounds.y <= 4.0 * sampled.y,
             "{bounds:?} against {sampled:?}"
         );
-        // With unit weights the rational form gives the same bits; a part without width in v bounds nothing across.
+        // With unit weights the rational form gives the same values; a part without width in v bounds nothing across.
         assert_eq!(sample_patch(true).derivative_bounds(), bounds);
         let line = p.subdivided(Box2::new(Vec2::new(0.25, 1.0), Vec2::new(0.75, 1.0)));
         let across = line.derivative_bounds();

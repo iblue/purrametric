@@ -56,8 +56,8 @@ fn quarter_cylinder() -> NurbsSurface {
     NurbsSurface::new(u, v, points, weights).expect("a regular cylinder")
 }
 
-/// A bicubic cap whose row at v = 0 is one point (a pole), like a cone towards its apex. The apex is the same point
-/// bit for bit; 0 · sin of a negative angle would be −0.
+/// A bicubic cap whose row at v = 0 is one point (a pole), like a cone towards its apex. The apex is one point with
+/// zeros of one sign; 0 · sin of a negative angle would be −0.
 fn cap() -> NurbsSurface {
     let (u, v) = (clamped(3, &[]), clamped(3, &[]));
     let mut points = Vec::new();
@@ -538,7 +538,7 @@ fn the_derivative_bounds_hold_every_kind_of_piece() {
 
 #[test]
 fn the_derivative_bounds_of_unit_weights_are_those_of_the_polynomial_surface() {
-    // The rational form with all weights 1 is the special case of no weight changing: the same patches, the same bits.
+    // The rational form with all weights 1 is the special case of no weight changing: the same patches.
     let s = wave();
     let unit = NurbsSurface::new(
         Arc::clone(s.u_knots()),

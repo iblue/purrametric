@@ -2,9 +2,8 @@
 //! `match`.
 
 use std::fmt;
-use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Range, Vec2, Vec3, same_parameter};
+use pm_numerics::{Box2, Range, Vec2, Vec3, same_parameter};
 
 use crate::circle2::Circle2;
 use crate::derivatives::PCurveDerivatives;
@@ -197,22 +196,6 @@ impl fmt::Display for PCurve {
             PCurve::Sinusoid2(s) => write!(f, "sinusoid2 w={} a={} b={}", s.rate(), s.wave().0, s.wave().1),
             PCurve::Nurbs2(c) => write!(f, "{c}"),
         }
-    }
-}
-
-impl BitHash for PCurve {
-    /// The number of the variant, then the variant. A number is never given to another variant: 5 was the side of an
-    /// intersection curve, whose curves in the parameter planes are NURBS curves now.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let variant: u32 = match self {
-            PCurve::Line2(_) => 0,
-            PCurve::Circle2(_) => 1,
-            PCurve::Ellipse2(_) => 2,
-            PCurve::Sinusoid2(_) => 3,
-            PCurve::Nurbs2(_) => 4,
-        };
-        variant.bit_hash(state);
-        each!(self, x => x.bit_hash(state));
     }
 }
 

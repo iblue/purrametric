@@ -2,11 +2,10 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, SolveError, Transform, UpperBound, Vec3, classify,
+    Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, SolveError, Transform, UpperBound, Vec3, classify,
     compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
@@ -859,22 +858,6 @@ impl fmt::Display for Curve {
             Curve::Nurbs(c) => write!(f, "{c}"),
             Curve::Surface(c) => write!(f, "{c}"),
         }
-    }
-}
-
-impl BitHash for Curve {
-    /// The number of the variant, then the variant. A number is never given to another variant: 4 was the
-    /// intersection curve, whose branches are NURBS curves now, so that the hash of a curve on a surface stays.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let variant: u32 = match self {
-            Curve::Line(_) => 0,
-            Curve::Circle(_) => 1,
-            Curve::Ellipse(_) => 2,
-            Curve::Nurbs(_) => 3,
-            Curve::Surface(_) => 5,
-        };
-        variant.bit_hash(state);
-        each!(self, x => x.bit_hash(state));
     }
 }
 

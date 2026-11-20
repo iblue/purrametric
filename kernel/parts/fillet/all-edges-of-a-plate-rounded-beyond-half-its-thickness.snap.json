@@ -6,7 +6,6 @@
     "name": "Fillet 1",
     "error": "Operation.Blend.CornerFailed"
   },
-  "hash": "8c03ff97bcdf72db",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

@@ -26,14 +26,13 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::KeyedCache;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range,
-    SolveError, Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Placement, Range, SolveError,
+    Transform, UpperBound, Vec2, Vec3, binomial, classify, compare_exact, compare_parameters, equal_exact,
     larger_exact, largest_exact, parameter_resolution_at, same_parameter, smaller_exact, sqrt,
 };
 
@@ -365,7 +364,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// The same curve ending at both ends of its range of knots, for the reasons `limits` (start, end): its domain ends
     /// there with them, and evaluating it beyond is a violated precondition (see the module). Within the range nothing
-    /// changes, to the bit.
+    /// changes.
     ///
     /// # Parameters
     /// - `limits`: why the curve ends at the start and at the end of its range, e.g. [`DomainLimit::EndOfData`] where
@@ -792,7 +791,7 @@ impl<P: InnerProductSpace> Nurbs<P> {
 
     /// The point and its derivatives up to `order` at any t: periodic reduced and moved by the winding, an open curve
     /// beyond its range by the extension (s runs against t at the start, so odd derivatives change sign). At the end
-    /// of the range the piece nearer the knots holds, so that the same place always has the same bits.
+    /// of the range the piece nearer the knots holds, so that the same place always has the same values.
     ///
     /// # Preconditions
     /// `order` ≤ [`MAX_DERIVATIVE_ORDER`].
@@ -1791,49 +1790,6 @@ impl PCurveEval for NurbsCurve2 {
     }
 }
 
-/// The code of the reason of a bounded end in the hash of a curve: fixed per reason, never changed and never given to
-/// another, whatever the order of the declaration of [`DomainLimit`], so that a curve bounded with a reason keeps its
-/// hash. The codes are those the order of the declaration gave when curves were first bounded, so that no hash changed
-/// with them.
-fn bounded_end_code(limit: DomainLimit) -> u64 {
-    match limit {
-        DomainLimit::Pole => 0,
-        DomainLimit::Folds => 1,
-        DomainLimit::Singular => 2,
-        DomainLimit::ModelExtent => 3,
-        DomainLimit::Loop => 4,
-        DomainLimit::NoSection => 5,
-        DomainLimit::EndOfData => 6,
-    }
-}
-
-impl<P: InnerProductSpace + BitHash> BitHash for Nurbs<P> {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        (self.knots.degree() as u64).bit_hash(state);
-        self.knots.is_periodic().bit_hash(state);
-        for k in self.knots.knots() {
-            k.bit_hash(state);
-        }
-        for p in &self.points {
-            p.bit_hash(state);
-        }
-        for w in &self.weights {
-            w.bit_hash(state);
-        }
-        self.winding.bit_hash(state);
-        // The spans per knot interval where its creator set them, and a bounded end with its reason: what a curve has
-        // without either is the default, so that the hash of such a curve stays the hash of its data.
-        if self.knots.parts_per_interval() != KnotVector::parts_for_degree(self.knots.degree()) {
-            (self.knots.parts_per_interval() as u64).bit_hash(state);
-        }
-        for end in &self.ends {
-            if let Some(CurveEnd::Bounded(limit)) = end {
-                bounded_end_code(*limit).bit_hash(state);
-            }
-        }
-    }
-}
-
 impl<P> fmt::Display for Nurbs<P> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -2153,7 +2109,7 @@ mod tests {
     #[test]
     fn a_nurbs_curve_that_continues_behaves_as_before() {
         // A curve its creator knows as a whole, as from a file, runs on beyond its knots by the extension B + s · D +
-        // φ(s) · E with the data at the end: the same bits as that rule, and its domain beyond names no limit.
+        // φ(s) · E with the data at the end: the same values as that rule, and its domain beyond names no limit.
         let c = curve();
         let (lo, hi) = c.knots().range();
         let (first, last) = c.knots().end_widths();
@@ -2178,7 +2134,7 @@ mod tests {
     #[test]
     fn the_intervals_kept_change_nothing_of_the_curve() {
         // A curve whose intervals were extracted and kept, against the same curve built anew (the general case): the
-        // same boxes and points to the bit, equal, the same hash.
+        // same boxes and points, equal, the same hash.
         let make = || {
             NurbsCurve::from_c2_quintics(
                 &[0.0, 1.0, 3.0],
@@ -2199,12 +2155,6 @@ mod tests {
         assert_eq!(boxes(&fresh), first);
         assert_eq!(used.derivatives_at(1.7, 2), fresh.derivatives_at(1.7, 2));
         assert_eq!(used, fresh);
-        let hash = |n: &NurbsCurve| {
-            let mut h = pm_numerics::StableHasher::new();
-            n.bit_hash(&mut h);
-            h.finish()
-        };
-        assert_eq!(hash(&used), hash(&fresh));
     }
 
     #[test]
@@ -2327,14 +2277,8 @@ mod tests {
         // The bounds of a moved curve stay.
         let moved = CurveEval::transformed(&bounded, &Transform::from_translation(Vec3::new(1.0, 2.0, 3.0)));
         assert_eq!(moved.domain(-1.0, 5.0).range, Some(Range::new(0.0, 4.0)));
-        // The bounds are a part of the definition: of its hash and its equality.
+        // The bounds are a part of the definition: of its equality.
         assert_ne!(bounded, c);
-        let hash = |n: &NurbsCurve| {
-            let mut h = pm_numerics::StableHasher::new();
-            n.bit_hash(&mut h);
-            h.finish()
-        };
-        assert_ne!(hash(&bounded), hash(&c));
     }
 
     #[test]

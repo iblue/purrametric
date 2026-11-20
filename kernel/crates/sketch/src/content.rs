@@ -2,7 +2,7 @@
 //!
 //! Every object keeps its name, and the counters keep the numbers already drawn, so that a sketch opened from a file
 //! names its objects as before and never reuses a number. The objects are listed in the order of their IDs, the order
-//! the solver and every list of the sketch follow; a sketch built from its content therefore solves bit for bit like
+//! the solver and every list of the sketch follow; a sketch built from its content therefore solves like
 //! the original.
 
 use pm_geometry::Frame;

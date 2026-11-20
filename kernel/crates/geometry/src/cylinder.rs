@@ -2,11 +2,9 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
-    compare_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify, compare_exact,
 };
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3};
@@ -264,13 +262,6 @@ impl AnalyticSurface for Cylinder {
             Vec2::new(spread.azimuth - half, 0.0),
             Vec2::new(spread.azimuth + half, 0.0),
         ))
-    }
-}
-
-impl BitHash for Cylinder {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.radius.bit_hash(state);
     }
 }
 

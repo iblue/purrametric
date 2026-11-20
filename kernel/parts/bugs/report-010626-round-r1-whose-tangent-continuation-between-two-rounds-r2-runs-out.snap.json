@@ -6,7 +6,6 @@
     "name": "Fillet 11",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "d735ab0319368e6a",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",

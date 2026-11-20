@@ -2,11 +2,10 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify,
-    compare_exact, larger_exact,
+    Box3, Comparison, LINEAR_RESOLUTION, Range, SolveError, Transform, UpperBound, Vec3, classify, compare_exact,
+    larger_exact,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -232,13 +231,6 @@ impl CurveEval for Circle {
     /// Always: the curve is evaluated everywhere.
     fn evaluated_at(&self, _t: f64) -> bool {
         true
-    }
-}
-
-impl BitHash for Circle {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.radius.bit_hash(state);
     }
 }
 

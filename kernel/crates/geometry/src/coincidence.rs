@@ -78,7 +78,7 @@ impl Surface {
     ///   different procedural kinds: never; `Undecided`.
     ///
     /// The pairs of analytic kinds answer as `GeometricAlgorithmsSurface::lies_on` of the geometric algorithms does
-    /// over a region whose diagonal is the extent. The motions of two sweeps are compared as defined, bit for bit. Two
+    /// over a region whose diagonal is the extent. The motions of two sweeps are compared as defined. Two
     /// NURBS surfaces that are different maps onto one set of points stay undecided.
     ///
     /// # Parameters

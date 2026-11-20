@@ -227,7 +227,7 @@ pub trait GeometricAlgorithmsBlendSurface {
     ///
     /// The result follows from the definition and the window alone, whatever was extended before: a surface extended
     /// to a window and then to a wider one is the surface extended to the wider one at once, and two extensions of one
-    /// surface have the same bits wherever both have data. The chunks double in length outwards.
+    /// surface have the same values wherever both have data. The chunks double in length outwards.
     ///
     /// # Preconditions
     /// w0 ≤ w1, both finite, and so is the end of the chunk that holds each: it lies within twice the reach of the

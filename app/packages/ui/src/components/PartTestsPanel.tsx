@@ -240,7 +240,6 @@ function Details({
         <Field label={t('tests.verdict')}>{t(VERDICT_KEYS[test.verdict])}</Field>
         <Field label={t('tests.description')}>{test.description}</Field>
         {snapshot !== null && <Field label={t('tests.outcome')}>{outcomeText(snapshot.outcome)}</Field>}
-        {snapshot !== null && <Field label={t('tests.hash')}>{snapshot.hash}</Field>}
         <Texts label="tests.failures" texts={test.failures.map((f) => f.reason)} />
         <Texts label="tests.changes" texts={test.changes} />
         <Texts

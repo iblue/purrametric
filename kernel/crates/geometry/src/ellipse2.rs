@@ -2,9 +2,8 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
-use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos};
+use pm_numerics::{Box2, Range, Vec2, compare_exact, cos_sin_derivative, sin_cos};
 
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
@@ -130,14 +129,6 @@ impl PCurveEval for Ellipse2 {
     /// Unbounded: an ellipse is evaluated everywhere.
     fn held_range(&self) -> Range {
         Range::new(f64::NEG_INFINITY, f64::INFINITY)
-    }
-}
-
-impl BitHash for Ellipse2 {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.major.bit_hash(state);
-        self.minor.bit_hash(state);
     }
 }
 

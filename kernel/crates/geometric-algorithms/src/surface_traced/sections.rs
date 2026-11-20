@@ -596,9 +596,13 @@ impl Search<'_> {
     fn range_rims_of(&self, side: Side, piece: Box2) -> Vec<Rim> {
         let i = if side == Side::A { 0 } else { 1 };
         let (range, other) = (self.uv(side), self.uv(side.other()));
-        // The bounds of a cell halved from the range keep the bits of its bounds.
+        // A cell halved from the range has the bounds of the range themselves where it reaches them.
         let on = |a: f64, b: f64| {
-            compare_exact(a, b, "a bound of a cell halved from the range, its bits kept") == Ordering::Equal
+            compare_exact(
+                a,
+                b,
+                "a bound of a cell halved from the range, taken over from it where the cell reaches it",
+            ) == Ordering::Equal
         };
         let mut out = Vec::new();
         let circle = |at: f64| Rim {

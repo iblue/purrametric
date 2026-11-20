@@ -1892,7 +1892,6 @@ function partTest(test: string, verdict: PartTestResult['verdict']): PartTestRes
     snapshot: {
       test,
       outcome: { type: 'built' },
-      hash: '0123456789abcdef',
       bodies: [
         {
           name: 'Extrude 1 · Body()',

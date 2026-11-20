@@ -2,10 +2,9 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, UpperBound, Vec2, Vec3, atan2,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Placement, Range, Transform, UpperBound, Vec2, Vec3, atan2,
     ball_half_angle, classify, compare_exact, cos_sin_derivative, largest_exact, sin_cos,
 };
 
@@ -459,13 +458,6 @@ impl AnalyticSurface for Sphere {
             Some(angle) => NormalCone::rounded(towards * (self.frame.sigma() / distance), angle),
             None => NormalCone::all(),
         }
-    }
-}
-
-impl BitHash for Sphere {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.radius.bit_hash(state);
     }
 }
 

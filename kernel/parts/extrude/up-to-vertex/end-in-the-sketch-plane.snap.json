@@ -6,7 +6,6 @@
     "name": "Extrude 2",
     "error": "Parameter.EndInSketchPlane"
   },
-  "hash": "48689a7a07431f3b",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

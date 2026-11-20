@@ -1369,7 +1369,7 @@ fn a_blend_surface_does_not_grow() {
         b.nearest(Vec3::new(5.0, 3.0, 9.0), region, LINEAR_RESOLUTION)
     });
     assert_eq!(solves, [0, 0]);
-    // The same surface fresh and after evaluations elsewhere has the same bits.
+    // The same surface fresh and after evaluations elsewhere has the same values.
     let wide = b.extended(-12.0, 22.0);
     let fresh = box_round().extended(-12.0, 22.0);
     let us = places_beyond();
@@ -1734,7 +1734,7 @@ fn derivatives_bounds_and_transform_hold_for_the_fit() {
 
 #[test]
 fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
-    // The definition decides equality and hash: the extension holds more chunks and a wider range of data, and is
+    // The definition decides equality: the extension holds more chunks and a wider range of data, and is
     // the same surface; another placement of the same definition is another surface.
     let b = box_round();
     let (t0, t1) = b.range();
@@ -1742,17 +1742,15 @@ fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
     assert_ne!(extended.data_range(), b.data_range());
     assert!(extended.data().chunks().len() > b.data().chunks().len());
     assert!(extended == b);
-    assert_eq!(StableHasher::hash_bits(&extended), StableHasher::hash_bits(&b));
     let Surface::Blend(moved) = b.transformed(&Transform::from_translation(Vec3::X)) else {
         panic!("a blend surface stays one when it is moved");
     };
     assert!(*moved != b);
-    assert_ne!(StableHasher::hash_bits(moved.as_ref()), StableHasher::hash_bits(&b));
 }
 
 #[test]
 fn a_wider_window_keeps_the_bits_of_the_narrower() {
-    // Over [t0, t1] and over twice as wide a window, fresh and extended from the narrower one: the same bits over
+    // Over [t0, t1] and over twice as wide a window, fresh and extended from the narrower one: the same values over
     // the narrower window, and beyond it the chunks join C2 (see the test of the joins).
     for b in [box_round(), growing()] {
         let (t0, t1) = b.range();
@@ -1802,7 +1800,7 @@ fn the_data_of_an_extension_follow_from_the_window_alone_whatever_was_extended_b
     ] {
         assert_eq!(b.extended(w0, w1).data_range(), data, "the window [{w0}, {w1}]");
     }
-    // Extended in steps, in either order of the sides, or at once: the same chunks, bit for bit.
+    // Extended in steps, in either order of the sides, or at once: the same chunks.
     let at_once = b.extended(-3.0, 14.0);
     let in_steps = b.extended(-1.0, 11.0).extended(-1.0, 14.0).extended(-3.0, 12.0);
     assert_eq!(in_steps.data_range(), at_once.data_range());

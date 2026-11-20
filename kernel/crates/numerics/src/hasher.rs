@@ -1,17 +1,14 @@
 //! The one hasher of the kernel: deterministic, the same in every run, on every platform and in every release of
-//! Rust. Every hash the kernel computes runs through it, e.g. the keys of the persistent map, the nodes of names, the
-//! index of a split group and the hash of the bits of a world in a snapshot.
+//! Rust. Every hash the kernel computes runs through it, e.g. the keys of the persistent map, the nodes of names and
+//! the index of a split group.
 //!
-//! A hash never decides a result of the kernel; it only finds (hashed containers) or compares bit for bit (snapshots).
-//! It must be deterministic all the same: a snapshot stores it, and the layout of a hashed container, which follows
-//! from it, should cost the same on every platform.
+//! A hash never decides a result of the kernel; it only finds (hashed containers). It is deterministic all the same:
+//! the layout of a hashed container, which follows from it, should cost the same on every platform.
 //!
 //! The same mix drives the one generator of pseudo-random numbers of the kernel, [`SplitMix64`], for runs that draw
 //! their inputs from a seed (tests of the arithmetic, the robust run of the intersections): deterministic as the hash.
 
 use std::hash::{Hash, Hasher};
-
-use crate::bit_hash::BitHash;
 
 /// 2⁶⁴ divided by the golden ratio, the increment of SplitMix64: an odd constant whose bits are well spread, added
 /// before each mix so that equal values at different positions mix differently.
@@ -72,17 +69,6 @@ impl StableHasher {
     pub fn hash_one(value: &(impl Hash + ?Sized)) -> u64 {
         let mut hasher = StableHasher::new();
         value.hash(&mut hasher);
-        hasher.finish()
-    }
-
-    /// The hash of the bits of one value ([`BitHash`]), e.g. of a geometry to tell it from another of a different
-    /// value: equal for values with the same bits.
-    ///
-    /// # Cost
-    /// One step per word the value feeds.
-    pub fn hash_bits(value: &(impl BitHash + ?Sized)) -> u64 {
-        let mut hasher = StableHasher::new();
-        value.bit_hash(&mut hasher);
         hasher.finish()
     }
 
@@ -240,15 +226,6 @@ mod tests {
         let mut h = StableHasher::new();
         values.iter().for_each(|&v| h.add(v));
         h.finish()
-    }
-
-    #[test]
-    fn the_hash_of_the_bits_is_that_of_feeding_them() {
-        let mut h = StableHasher::new();
-        1.5_f64.bit_hash(&mut h);
-        assert_eq!(StableHasher::hash_bits(&1.5_f64), h.finish());
-        assert_eq!(StableHasher::hash_bits(&1.5_f64), StableHasher::hash_bits(&1.5_f64));
-        assert_ne!(StableHasher::hash_bits(&0.0_f64), StableHasher::hash_bits(&-0.0_f64));
     }
 
     #[test]

@@ -6,7 +6,6 @@
     "name": "Fillet 4",
     "error": "Operation.Blend.Overflow"
   },
-  "hash": "33af012b6b2b7591",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",

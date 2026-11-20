@@ -295,7 +295,7 @@ struct Probe {
     /// at a corner, where the foot stays).
     bend: f64,
     /// The offset along the normal, (C − S) · n: at a foot of the surface the signed distance (±`distance` by the
-    /// place), bit for bit; at a held foot the component across the tangent plane at the rim.
+    /// place); at a held foot the component across the tangent plane at the rim.
     across: f64,
     /// d(across)/dt: n · C′ at a foot of the surface and at a corner; along the rim n · C′ + (C − S) · n_w · w′, with
     /// the motion w′ of the foot along the rim and the turn n_w of the normal with it. Continuous where the foot leaves
@@ -4461,7 +4461,7 @@ mod tests {
                 (after.rate - before.rate) / (2.0 * RATE_STEP),
             )
         };
-        // Above the patch the foot lies inside: the rate is n · C′, bit for bit, and the distance its height.
+        // Above the patch the foot lies inside: the rate is n · C′, and the distance its height.
         let over = line(Vec3::new(0.3, 0.5, 1.0), Vec3::new(0.6, 0.0, 0.8));
         let inside = job(&over, &patch, (0.0, 0.5), unit);
         let p = inside.probe(0.25);
@@ -4529,7 +4529,7 @@ mod tests {
     #[test]
     fn the_offset_along_the_normal_has_its_derivative_also_where_the_foot_is_held_on_a_rim_of_a_bowl() {
         // Against the bowl S = (u, v, u² + v²) over [0, 1]², whose normal turns along its rims: inside, the offset
-        // along the normal is the signed distance and its rate n · C′, bit for bit; past the rim u = 1 (the foot moving
+        // along the normal is the signed distance and its rate n · C′; past the rim u = 1 (the foot moving
         // in v), past v = 1 (moving in u) and beyond the corner the central difference of the offset along the normal
         // agrees with its rate, n · C′ + (C − S) · n_w · w′, and along a rim n · C′ alone does not.
         let surface = bowl();

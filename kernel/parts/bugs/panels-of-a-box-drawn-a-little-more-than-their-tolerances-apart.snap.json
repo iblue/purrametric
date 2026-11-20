@@ -3,7 +3,6 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "e6ae00911944d7fc",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹Extrude 1: Twin, Around(Extrude 1 · Side(Sketch 1 / Line 2), Extrude 1 · Side(Sketch 1 / Line 3), Extrude 1 · Side(Sketch 1 / Line 12), Extrude 1 · Side(Sketch 1 / Line 13), Extrude 1 · Side(Sketch 1 / Line 14), Extrude 1 · Side(Sketch 1 / Line 44), Extrude 1 · Side(Sketch 1 / Line 47), Extrude 1 · Side(Sketch 1 / Arc 2))›",

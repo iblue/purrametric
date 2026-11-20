@@ -8263,7 +8263,7 @@ fn fold_crossing(blend: &BlendSurface, u: f64, v: f64, span: f64) -> Option<f64>
     while compare_exact(
         step,
         span,
-        "a step doubled up to the span it was halved from, the same bits",
+        "a step doubled up to the span it was halved from, the same values",
     ) != Ordering::Greater
     {
         for w in [u - step, u + step] {

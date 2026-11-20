@@ -1,7 +1,7 @@
 //! Solvers for systems of equations: Newton for small square systems, Gauss-Newton with minimal norm for over- and
 //! underdetermined systems of many equations, and linear least squares.
 //!
-//! No solver uses threads, and every reduction runs in index order, so that the iterates are the same bits on every
+//! No solver uses threads, and every reduction runs in index order, so that the iterates are the same on every
 //! platform.
 //!
 //! Comparisons with operators: residuals and steps against the targets of the solver and values against its bounds.
@@ -59,7 +59,7 @@ pub const GN_DAMPING: f64 = 1e-10;
 ///
 /// Halving is the usual backtracking: a smaller factor would give up more of a step that was only somewhat too long,
 /// a larger one would need more evaluations to shorten a step that was far too long. A multiplication by 1/2 is exact
-/// in binary floating point, so the shrunk steps are the same bits on every platform without adding rounding.
+/// in binary floating point, so the shrunk steps are the same on every platform without adding rounding.
 /// Together with [`GN_MAX_SHRINKS`] it fixes the shortest step tried.
 pub const GN_SHRINK: f64 = 0.5;
 
@@ -906,7 +906,7 @@ mod tests {
             asked.contains(&-2.0),
             "the full first step was asked and refused: {asked:?}"
         );
-        // The special case: held everywhere, the same iterates as free, to the bit.
+        // The special case: held everywhere, the same iterates as free.
         let everywhere = Newton::solve_held(
             |x: &[f64; 1]| {
                 let (v, j) = f(x);

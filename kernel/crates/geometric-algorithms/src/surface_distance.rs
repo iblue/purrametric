@@ -944,7 +944,7 @@ mod tests {
     #[test]
     fn a_blend_surface_closed_in_v_projects_as_the_general_way() {
         // Closed in v and searched in u against the grid in u and v of the general way: the same distance, the foot in
-        // the range; prepared once, the same bits. The ranges: the band, beyond the edge into the continuation, a part
+        // the range; prepared once, the same. The ranges: the band, beyond the edge into the continuation, a part
         // of the turn (the foot often at its rim), a little patch, and more than a turn in v.
         let cases = [
             (

@@ -49,7 +49,7 @@ pub(crate) fn nearest_solution(known: &BTreeMap<i64, SectionSolution>, u: f64) -
         compare_exact(
             distance(s),
             least,
-            "distances computed the same way as the least: the same bits are the same distance",
+            "distances computed the same way as the least: the same values are the same distance",
         ) == Ordering::Equal
     };
     let tied = known

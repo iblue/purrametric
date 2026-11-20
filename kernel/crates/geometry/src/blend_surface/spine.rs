@@ -228,7 +228,7 @@ impl Foot {
         let (points, off) = if equal_exact(
             &[a, b],
             &[lo, hi],
-            "a span cut to the range: the same bits are the whole span",
+            "a span cut to the range: the same values are the whole span",
         ) {
             (index.centre_points[k], index.centre_rounding[k])
         } else {

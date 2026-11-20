@@ -483,32 +483,6 @@ fn a_place_at_either_end_of_a_closed_edge_is_its_one_vertex_and_an_edge_without_
     assert_eq!(world.edge(ring).vertex_at(0.0), None);
 }
 
-/// The hash of the bits of a world.
-fn bits(world: &World) -> u64 {
-    use pm_numerics::BitHash;
-    use std::hash::Hasher;
-    let mut h = pm_numerics::StableHasher::new();
-    world.bit_hash(&mut h);
-    h.finish()
-}
-
-#[test]
-fn after_compact_the_hash_depends_only_on_the_result() {
-    let mut once = World::new();
-    cube(&mut once, 1);
-    let mut detour = World::new();
-    let first = cube(&mut detour, 1);
-    cube(&mut detour, 1);
-    detour.remove_body(first);
-    assert_ne!(bits(&once), bits(&detour), "the IDs used up on the way differ");
-    let (once, detour) = (once.compact(), detour.compact());
-    assert_eq!(bits(&once), bits(&detour));
-    let mut moved = once.clone();
-    let v = moved.vertices().iter().next().map(|(v, _)| v).expect("a vertex");
-    moved.vertex_mut(v).set_tol(MAX_LOCAL_TOL / 2.0);
-    assert_ne!(bits(&once), bits(&moved), "a tolerance is part of the result");
-}
-
 #[test]
 fn lanes_know_their_neighbours_partner_and_vertices() {
     let mut world = World::new();

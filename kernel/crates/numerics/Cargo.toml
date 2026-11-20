@@ -1,6 +1,6 @@
 [package]
 name = "pm-numerics"
-description = "Solvers, linear algebra, vectors, transforms and boxes, computed bit-identically on every platform"
+description = "Solvers, linear algebra, vectors, transforms and boxes, computed the same way on every platform"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

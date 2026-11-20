@@ -16,20 +16,20 @@ use crate::surface_surface::{Geometry, Raw, Unclosed, orientation};
 use crate::{CoincidentRegion, GeometricAlgorithmsCurve, SearchRegion};
 
 /// True if the two sweep surfaces move their profiles by the same motion: the same spine, the same normal of its plane
-/// and the same twist, bit for bit, as the pieces of one sweep and the faces merged from them have them.
+/// and the same twist, as the pieces of one sweep and the faces merged from them have them.
 fn same_motion(a: &SweepSurface, b: &SweepSurface) -> bool {
     equal_exact(
         a.spine(),
         b.spine(),
-        "stored spines of two sweep surfaces: one motion has the same bits in both",
+        "stored spines of two sweep surfaces: one motion has the same values in both",
     ) && equal_exact(
         &a.binormal(),
         &b.binormal(),
-        "stored normals of the planes of two spines: one motion has the same bits in both",
+        "stored normals of the planes of two spines: one motion has the same values in both",
     ) && equal_exact(
         &a.twist(),
         &b.twist(),
-        "stored twists of two sweep surfaces: one motion has the same bits in both",
+        "stored twists of two sweep surfaces: one motion has the same values in both",
     )
 }
 

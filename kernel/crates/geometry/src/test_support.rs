@@ -16,13 +16,61 @@ use pm_numerics::{Box3, JetScalar, UpperBound, cos};
 #[cfg(test)]
 use crate::eval::{AnalyticSurface, PCurveEval};
 use crate::eval::{CurveEval, SurfaceEval};
-use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface};
+use crate::{Frame, MAX_DERIVATIVE_ORDER, NormalCone, Plane, Surface, SurfaceDerivatives};
 
 pub mod blend_fixtures;
 
 /// The tolerances of a folded blend that the tests of the build check against, not part of the API of the kernel:
 /// where a centre or a contact point lies on the axis of the edge, and the margin of the range of a chord.
 pub use crate::blend::{CHORD_RANGE_MARGIN, ON_AXIS};
+
+/// The share of its size by which a value may differ between two ways of computing it and still be the same value in
+/// a test: the accuracy of a measurement of the kernel. Far above the rounding of either way and far below what a
+/// wrong result differs by.
+pub const SAME_VALUE: f64 = pm_numerics::MEASURE_ACCURACY;
+
+/// Whether two ways of computing one number give the same value: they differ by at most [`SAME_VALUE`] of the larger
+/// of the two, and of 1 for numbers below it.
+///
+/// # Examples
+/// ```
+/// use pm_geometry::test_support::{SAME_VALUE, same_value};
+/// assert!(same_value(1000.0, 1000.0 * (1.0 + 0.5 * SAME_VALUE)));
+/// assert!(!same_value(1000.0, 1000.0 * (1.0 + 2.0 * SAME_VALUE)));
+/// ```
+pub fn same_value(a: f64, b: f64) -> bool {
+    (a - b).abs() <= SAME_VALUE * a.abs().max(b.abs()).max(1.0)
+}
+
+/// Whether two ways of computing one vector give the same vector: their distance is at most [`SAME_VALUE`] of the
+/// longer of the two, and of 1 for vectors shorter than it.
+pub fn same_vector(a: Vec3, b: Vec3) -> bool {
+    a.dist(b) <= SAME_VALUE * a.length().max(b.length()).max(1.0)
+}
+
+/// [`same_vector`] in the plane.
+pub fn same_vector2(a: Vec2, b: Vec2) -> bool {
+    (a - b).length() <= SAME_VALUE * a.length().max(b.length()).max(1.0)
+}
+
+/// Checks that two tables of the derivatives of a surface hold the same vectors ([`same_vector`]) up to the order
+/// both have; `what` names the place in the message.
+///
+/// # Preconditions
+/// Both tables have the same order.
+pub fn check_same_derivatives(a: &SurfaceDerivatives, b: &SurfaceDerivatives, what: &str) {
+    assert_eq!(a.order(), b.order(), "{what}: the orders");
+    for i in 0..=a.order() {
+        for j in 0..=a.order() - i {
+            assert!(
+                same_vector(a.at(i, j), b.at(i, j)),
+                "{what}: the derivative ({i}, {j}) is {:?} against {:?}",
+                a.at(i, j),
+                b.at(i, j)
+            );
+        }
+    }
+}
 
 /// Step of the central difference quotients.
 const STEP: f64 = 1e-5;

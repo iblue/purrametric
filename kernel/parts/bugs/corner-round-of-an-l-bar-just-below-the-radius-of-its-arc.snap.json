@@ -6,7 +6,6 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.NotManifold"
   },
-  "hash": "90a4bd5918b27349",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

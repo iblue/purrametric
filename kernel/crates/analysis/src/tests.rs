@@ -1972,7 +1972,7 @@ fn the_areas_of_the_faces_are_per_face_and_add_up_to_the_area() {
 
 #[test]
 fn the_area_and_the_mass_properties_together_are_those_apart() {
-    // The special case (one triangulation per face for both) against the general one (each on its own), bit for bit.
+    // The special case (one triangulation per face for both) against the general one (each on its own).
     let mut world = World::new();
     let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
     let cylinder = solid_cylinder(&mut world, 1.5, 2.0);
@@ -2200,7 +2200,7 @@ fn the_area_of_sheets_with_holes_and_seams() {
 #[test]
 fn measuring_a_body_gives_its_area_and_its_mass_properties_at_the_accuracy_of_its_box() {
     // The special case (one call at the accuracy of a measurement) against the general one (each integral with its
-    // target), bit for bit; a sheet has an area only.
+    // target); a sheet has an area only.
     let mut world = World::new();
     let (cube, _) = solid_box(&mut world, Vec3::new(1.0, -2.0, 3.0), Vec3::new(2.0, 3.0, 4.0));
     let cylinder = solid_cylinder(&mut world, 1.5, 2.0);

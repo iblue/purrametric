@@ -6,7 +6,6 @@
     "name": "Knit 1",
     "error": "Operation.Knit.NotClosed"
   },
-  "hash": "ccd4e6b097c1e117",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

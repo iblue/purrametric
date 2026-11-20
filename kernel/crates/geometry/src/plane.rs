@@ -1,11 +1,10 @@
 //! The plane: S(u, v) = o + u·x + v·y, u and v arc lengths.
 
 use std::cmp::Ordering;
-use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
-    classify, compare_exact,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
+    compare_exact,
 };
 
 use crate::analytic_box::{box3, plus3, segment, sweep3};
@@ -263,12 +262,6 @@ impl AnalyticSurface for Plane {
     /// a, the local x of `p`.
     fn foot_on_v_line(&self, p: Vec3, _v: f64) -> f64 {
         self.frame.local(p).x
-    }
-}
-
-impl BitHash for Plane {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
     }
 }
 

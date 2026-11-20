@@ -7,12 +7,11 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
+    Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
     compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter, smaller_exact,
     total_order_key,
 };
@@ -823,13 +822,6 @@ impl CurveEval for SurfaceCurve {
         let p = self.pcurve.eval(t);
         let within = |lo: f64, hi: f64, x: f64| Range::new(lo, hi).holds(x) == Placement::Within;
         within(bounds.min.x, bounds.max.x, p.x) && within(bounds.min.y, bounds.max.y, p.y)
-    }
-}
-
-impl BitHash for SurfaceCurve {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.surface.bit_hash(state);
-        self.pcurve.bit_hash(state);
     }
 }
 

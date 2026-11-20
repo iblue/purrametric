@@ -57,7 +57,7 @@ pub trait GeometricAlgorithmsBlended {
         Self: Sized;
 
     /// The blend over the window [w0, w1] of u: a blend surface extended to it ([`BlendSurface::extended`]), as far as
-    /// its cross sections reach, the same surface with the same bits wherever it had data before; a folded blend as it
+    /// its cross sections reach, the same surface, unchanged wherever it had data before; a folded blend as it
     /// is, whose analytic surface reaches along the whole edge. Everything else stays: the reference and the contact
     /// points there lie on the core of the fit, which the extension keeps.
     ///

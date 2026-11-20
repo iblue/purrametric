@@ -32,11 +32,10 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact,
-    composed, is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed,
+    is_sliver, larger_exact, same_parameter, smaller_exact, sqrt,
 };
 
 use crate::approximation::composed_bounds;
@@ -170,16 +169,6 @@ impl ChainPiece {
             curve: self.curve.transformed(t),
             ..self.clone()
         }
-    }
-}
-
-impl BitHash for ChainPiece {
-    /// The curve, the range and the direction.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.curve.bit_hash(state);
-        self.t0.bit_hash(state);
-        self.t1.bit_hash(state);
-        self.reversed.bit_hash(state);
     }
 }
 
@@ -1145,17 +1134,6 @@ struct Part {
     /// The whole number of periods of a closed chain by which the part lies beyond the range of the chain, as a
     /// parameter; 0 for an open chain.
     offset: f64,
-}
-
-impl BitHash for CurveChain {
-    /// The number of pieces, the pieces, and whether it is closed; the maps follow from them.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        (self.pieces.len() as u64).bit_hash(state);
-        for p in &self.pieces {
-            p.bit_hash(state);
-        }
-        self.closed.bit_hash(state);
-    }
 }
 
 /// How items that share their ends follow each other in one chain ([`link_chains`]).

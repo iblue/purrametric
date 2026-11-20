@@ -711,7 +711,7 @@ impl KnotVector {
     }
 
     /// The values of the degree + 1 basis functions that do not vanish at t, without derivatives (A2.2): the triangle
-    /// of [`KnotVector::basis`] without the table its derivatives need, with the same arithmetic, so the same bits.
+    /// of [`KnotVector::basis`] without the table its derivatives need, with the same arithmetic, so the same values.
     fn values(&self, t: f64) -> Basis {
         if self.degree < SMALL_TABLE {
             self.values_in::<SMALL_TABLE>(t)
@@ -843,7 +843,7 @@ mod tests {
 
     #[test]
     fn the_values_alone_are_those_of_the_basis_with_derivatives() {
-        // The special case (order 0, A2.2) against the general one (A2.3): the same bits.
+        // The special case (order 0, A2.2) against the general one (A2.3): the same values.
         for k in [open(), periodic()] {
             for i in 0..40 {
                 let t = i as f64 * 0.1;

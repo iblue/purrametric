@@ -3,7 +3,6 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "658e880d933e9859",
   "bodies": [
     {
       "name": "Extrude 1 · Body() ‹DeleteFace 1: Piece, Around(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))›",

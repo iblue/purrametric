@@ -256,7 +256,7 @@ pub fn median(mut values: Vec<f64>) -> f64 {
 }
 
 /// The time of every feature of the first run as the median of its times over `runs`, in the order of the first run.
-/// A feature missing from a run (which the check of determinism reports) counts with the runs that have it.
+/// A feature missing from a run (which the comparison of the runs reports) counts with the runs that have it.
 ///
 /// # Preconditions
 /// `runs` is not empty.

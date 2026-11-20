@@ -45,12 +45,11 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
+    Box2, Box3, Comparison, Jet, Jet3, JetScalar, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
     binomial, classify, compare_exact, compare_parameters, composed, cross_of_ranges, equal_exact, is_sliver,
     larger_exact, same_parameter, smaller_exact, total_order_key,
 };
@@ -527,69 +526,6 @@ fn centred(points: &[Vec<Vec3>], sections: usize) -> (Vec<Vec3>, Vec<Vec<Vec3>>)
     (centroid, chords)
 }
 
-impl BitHash for LoftGuidance {
-    /// The kind, then its guides, anchors and vectors, and for a span the anchors and fractions of the piece.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let guide = |g: &LoftGuide, state: &mut H| {
-            g.chain.bit_hash(state);
-            match g.alone {
-                Some(piece) => (piece as u64 + 1).bit_hash(state),
-                None => 0u64.bit_hash(state),
-            }
-            (g.parameters.len() as u64).bit_hash(state);
-            for t in &g.parameters {
-                t.bit_hash(state);
-            }
-        };
-        let points = |p: &[Vec3], state: &mut H| {
-            (p.len() as u64).bit_hash(state);
-            for q in p {
-                q.bit_hash(state);
-            }
-        };
-        match self {
-            LoftGuidance::Ring {
-                guide: g,
-                centres,
-                normals,
-            } => {
-                0u64.bit_hash(state);
-                guide(g, state);
-                points(centres, state);
-                points(normals, state);
-            }
-            LoftGuidance::Span {
-                anchors,
-                normals,
-                between,
-                fractions,
-            } => {
-                1u64.bit_hash(state);
-                (anchors.len() as u64).bit_hash(state);
-                for a in anchors {
-                    match a {
-                        LoftAnchor::Guide(g) => {
-                            0u64.bit_hash(state);
-                            guide(g, state);
-                        }
-                        LoftAnchor::Kept(p) => {
-                            1u64.bit_hash(state);
-                            points(p, state);
-                        }
-                    }
-                }
-                points(normals, state);
-                for &k in between {
-                    (k as u64).bit_hash(state);
-                }
-                for f in fractions {
-                    f.bit_hash(state);
-                }
-            }
-        }
-    }
-}
-
 /// How far a guide runs from the curve the weights draw through its points at the sections: δ(v) = G(t(v)) − Σⱼ
 /// Lⱼ(v) · G(tⱼ), 0 at every node. The target of an anchor P is P + δ, which is the guide less its misses at the
 /// sections (see the module).
@@ -621,7 +557,7 @@ impl PartialEq for Deviation {
             && equal_exact(
                 &self.through,
                 &other.through,
-                "the stored points of two definitions, the same bits or not",
+                "the stored points of two definitions, the same values or not",
             )
     }
 }
@@ -1747,7 +1683,7 @@ impl GuidedLoftSurface {
     /// The box of [`SurfaceEval::bounding_box`] over `region`, and the enclosures of [`GuidedLoftSurface::enclosures`]
     /// over the whole region where the box was built from them in one piece (one span in v, no halving by the turn),
     /// so that a caller who needs both ([`SurfaceEval::first_order_enclosures`]) does not compute them twice; the same
-    /// bits as computed again.
+    /// enclosures as computed again.
     fn box_and_enclosures(&self, region: Box2) -> (Box3, Option<Enclosures>) {
         let (v0, v1) = (region.min.y, region.max.y);
         if !(v0.is_finite() && v1.is_finite()) || is_sliver(v0, v1) {
@@ -2089,7 +2025,7 @@ impl GuidedLoftSurface {
 }
 
 impl SurfaceEval for GuidedLoftSurface {
-    /// The section itself at a node, bit for bit as the loft gives it; otherwise P + δ + M (L − P) + c.
+    /// The section itself at a node as the loft gives it; otherwise P + δ + M (L − P) + c.
     fn eval(&self, u: f64, v: f64) -> Vec3 {
         let blend = self.loft.blend();
         if blend.node_at(v).is_some() {
@@ -2118,9 +2054,9 @@ impl SurfaceEval for GuidedLoftSurface {
 
     /// ∂u^i ∂v^k S by the rule of Leibniz on jets in v: for i > 0 the jet of M times that of ∂u^i L, for i = 0 that of
     /// M times L − P plus those of P and δ; the rest where there is one, linear in u. At a node the derivatives along u
-    /// alone are those of the section, bit for bit. One evaluation of the loft, of each weight and of each guide, on
+    /// alone are those of the section. One evaluation of the loft, of each weight and of each guide, on
     /// jets as long as the order asks ([`GuidedLoftSurface::derivatives_to`]), no allocation. The places up to the
-    /// order are the same bits whatever the length of the jets.
+    /// order are the same values whatever the length of the jets.
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         match order {
             0 => self.derivatives_to::<1>(u, v),
@@ -2204,7 +2140,7 @@ impl SurfaceEval for GuidedLoftSurface {
 
     /// The four from the work of two: the box with the enclosures of the region where it built them in one piece
     /// ([`GuidedLoftSurface::box_and_enclosures`]), else the enclosures once more; the cone and the bounds from those
-    /// enclosures, and the extents of the oriented box from the box. The same bits as each method gives.
+    /// enclosures, and the extents of the oriented box from the box. The same values as each method gives.
     fn first_order_enclosures(&self, region: Box2) -> FirstOrderEnclosures {
         let (space, whole) = self.box_and_enclosures(region);
         let (_, su, sv) = whole.unwrap_or_else(|| self.enclosures(region));
@@ -2337,14 +2273,6 @@ impl SurfaceEval for GuidedLoftSurface {
             self.loft.moved(t),
             self.guidance.transformed(t),
         )))
-    }
-}
-
-impl BitHash for GuidedLoftSurface {
-    /// The loft, then the guidance.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.loft.bit_hash(state);
-        self.guidance.bit_hash(state);
     }
 }
 

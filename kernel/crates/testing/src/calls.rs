@@ -6,7 +6,7 @@
 //! objects) and the way of a call without a closed form in a span inside it. A regeneration at that level on
 //! [`pm_trace::monotonic_clock`] gives the calls of every feature ([`IntersectionCall::of`]); [`CallSummary`] judges
 //! them. Below that level a call costs one comparison more, nothing in an inner loop, and the trace never decides a
-//! result, so the measured regeneration builds the same bits as every other.
+//! result, so the measured regeneration builds the same values as every other.
 //!
 //! The time of a call is the time on the monotonic clock of the trace. A slot of a parallel phase records on the clock
 //! and from the origin of the feature that forked it, whichever thread runs it, and a call begins and ends on one

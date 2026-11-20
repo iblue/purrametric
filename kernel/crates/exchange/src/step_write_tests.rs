@@ -827,7 +827,7 @@ fn a_nurbs_surface_within_its_knots_is_written_as_it_is() {
     assert_eq!((written.exact_faces, written.fitted_faces), (6, 0));
     let surfaces = |w: &World, b: BodyId| -> Vec<Surface> { w.body(b).faces().map(|f| f.surface().clone()).collect() };
     let (before, after) = (surfaces(&world, solid), surfaces(&read, back[0]));
-    assert_eq!(before[1], after[1], "the same B-spline, bit for bit");
+    assert_eq!(before[1], after[1], "the same B-spline");
 }
 
 #[test]

@@ -6,7 +6,6 @@
     "name": "Fillet 3",
     "error": "Operation.Blend.Unsupported.RunOut"
   },
-  "hash": "2ba55b4f42afe8e6",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",

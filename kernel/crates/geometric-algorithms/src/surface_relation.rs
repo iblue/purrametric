@@ -1085,7 +1085,7 @@ fn joints_are_all(
 /// The tolerance of a joint comes from whoever built it, as the deviation of the branch it knows there, and the
 /// relation proves with it; it has no bound of its own within which two cross sections are one curve. The map measures
 /// that tolerance once more by the points it pairs, and two measurements of one distance agree up to the linear
-/// resolution, not to the bit.
+/// resolution, not digit by digit.
 ///
 /// # Cost
 /// Per known branch four evaluations of a curve in a parameter plane.

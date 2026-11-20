@@ -6,7 +6,6 @@
     "name": "Extrude 1",
     "error": "Operation.Boolean.NotManifold"
   },
-  "hash": "bcdb44b88ac6cc72",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",

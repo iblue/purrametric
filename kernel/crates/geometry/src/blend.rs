@@ -7,14 +7,13 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton,
-    Range, SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2, clamp_exact, classify,
-    compare_exact, compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact, part_bounds, sin,
-    smaller_exact, smallest_exact,
+    ANGULAR_RESOLUTION, Box2, CORRECTOR_TARGET, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Newton, Range,
+    SolveError, TracedPoints, TracedPolyline, Transform, Vec2, Vec3, atan2, clamp_exact, classify, compare_exact,
+    compare_with_tolerance, cos, floored_tolerance, larger_exact, largest_exact, part_bounds, sin, smaller_exact,
+    smallest_exact,
 };
 use pm_trace::{Module, Tagged, Trace, TraceValue};
 
@@ -210,32 +209,6 @@ impl Law {
     }
 }
 
-impl BitHash for Law {
-    /// The number of the variant in the order of declaration, then its values.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        match self {
-            Law::Constant(value) => {
-                0u32.bit_hash(state);
-                value.bit_hash(state);
-            }
-            Law::Linear(samples) => {
-                1u32.bit_hash(state);
-                (samples.len() as u64).bit_hash(state);
-                for s in samples {
-                    s.at.bit_hash(state);
-                    s.value.bit_hash(state);
-                }
-            }
-            Law::Part(whole, f0, f1) => {
-                2u32.bit_hash(state);
-                whole.bit_hash(state);
-                f0.bit_hash(state);
-                f1.bit_hash(state);
-            }
-        }
-    }
-}
-
 /// The cross section of a blend: its kind and the courses of its parameters along the edge.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BlendSection {
@@ -397,23 +370,6 @@ impl BlendSection {
                 right.max(),
                 "bounds of two courses, of which the larger bounds both; a tie changes nothing",
             ),
-        }
-    }
-}
-
-impl BitHash for BlendSection {
-    /// The number of the variant in the order of declaration, then its courses.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        match self {
-            BlendSection::Circular(radius) => {
-                0u32.bit_hash(state);
-                radius.bit_hash(state);
-            }
-            BlendSection::Chamfer(left, right) => {
-                1u32.bit_hash(state);
-                left.bit_hash(state);
-                right.bit_hash(state);
-            }
         }
     }
 }
@@ -652,7 +608,7 @@ fn foot_on_edge(edge: impl Fn(f64) -> CurveDerivatives, q: Vec3, near_u: f64, re
         return Err(SolveError::Singular);
     }
     // The gradient of half the squared distance, (C − q) · C′, with its derivative: the negation of the residual and
-    // the Jacobian (q − C) · C′, (q − C) · C″ − C′ · C′ taken before, exact, so that the iterates are the same bits.
+    // the Jacobian (q − C) · C′, (q − C) · C″ − C′ · C′ taken before, exact, so that the iterates are the same.
     let x = Newton::minimize(
         |x: &[f64; 1]| {
             let (slope, curvature) = edge(x[0]).squared_distance_derivatives(q);
@@ -3292,21 +3248,5 @@ mod tests {
         assert_eq!(left.at(0.0), whole.at(0.5));
         assert_eq!(left.at(1.0), whole.at(1.0));
         assert_eq!(*right, Law::Constant(2.0));
-    }
-
-    #[test]
-    fn the_hash_of_a_section_tells_its_kind_and_the_order_of_its_offsets() {
-        let hash = |s: &BlendSection| {
-            let mut state = pm_numerics::StableHasher::new();
-            s.bit_hash(&mut state);
-            state.finish()
-        };
-        let chord = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(3.0));
-        let flipped = BlendSection::Chamfer(Law::Constant(3.0), Law::Constant(2.0));
-        assert_eq!(hash(&chord), hash(&chord.clone()));
-        assert_ne!(hash(&chord), hash(&flipped));
-        let round = BlendSection::Circular(Law::Constant(2.0));
-        let equal = BlendSection::Chamfer(Law::Constant(2.0), Law::Constant(2.0));
-        assert_ne!(hash(&round), hash(&equal));
     }
 }

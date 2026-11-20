@@ -3,7 +3,7 @@
 //!
 //! Every rule estimates its own error; a piece whose estimate exceeds its share of the target (proportional to its
 //! length or area) is subdivided. Pieces are processed depth first, left before right, and their results are summed
-//! in that order, so that the sum is the same bits on every platform.
+//! in that order, so that the sum is the same on every platform.
 //!
 //! Comparisons with operators: the error estimates of the cells against their shares of the target. They decide where
 //! to refine, and the result carries the target it reached.
@@ -282,7 +282,7 @@ impl Quadrature {
     /// knots: across a knot the rule converges slowly, within a cell in a few pieces.
     ///
     /// Lines that do not cross the interior of the triangle cut nothing; without such lines the result is that of
-    /// [`Quadrature::integrate_triangle`], the same bits.
+    /// [`Quadrature::integrate_triangle`], the same values.
     ///
     /// # Preconditions
     /// The corners are finite; `xs` and `ys` ascend; `target` > 0. A degenerate triangle has the integral 0.

@@ -5,7 +5,7 @@ import type { IntersectionOutcome } from "./IntersectionOutcome";
 /**
  * The kept result of a test of the intersection of two faces.
  *
- * Invariant: numbers are written with every digit an `f64` needs to be read back bit for bit, as in a [`Snapshot`].
+ * A run is compared with it within the tolerances of a test, as with a [`Snapshot`].
  */
 export type IntersectionSnapshot = { 
 /**
@@ -16,11 +16,6 @@ test: string,
  * How the intersection ended.
  */
 outcome: IntersectionOutcome, 
-/**
- * The hash of the bits of the result (the curves of the pieces with their ranges, ends, contacts and deviations,
- * and the points), 16 hexadecimal digits as in a [`Snapshot`].
- */
-hash: string, 
 /**
  * The counters of the intersection, those above 0, by their identifiers, as one entry named `Intersect`.
  */

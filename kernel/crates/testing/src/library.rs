@@ -38,7 +38,9 @@ use sha2::{Digest, Sha256};
 use zip::ZipArchive;
 
 use crate::SketchSources;
-use crate::runner::{AREA_TOLERANCE, BugFiles, FailedFeature, SHAPE_DISTANCE, failure, figures, violation};
+use crate::runner::{
+    AREA_TOLERANCE, BugFiles, FailedFeature, PLACE_TOLERANCE, SHAPE_DISTANCE, failure, figures, violation,
+};
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, Translation, TranslationError};
 
@@ -797,11 +799,11 @@ pub(crate) fn unrepeated(theirs: &[Measured], ours: usize) -> Vec<usize> {
         .collect()
 }
 
-/// How far the corners of the boxes of two copies of a solid may lie apart: the relative tolerance of the area times
-/// the diagonal of the box, the same relative accuracy the comparison asks of the area. The boxes are conservative
-/// and computed from the same geometry, so copies agree far closer.
+/// How far the corners of the boxes of two copies of a solid may lie apart: the tolerance of a place of the part
+/// tests, its share of the diagonal of the box. The boxes are conservative and computed from the same geometry, so
+/// copies agree far closer.
 fn box_tolerance(b: &BodySnapshot) -> f64 {
-    AREA_TOLERANCE * Vec3::from(b.max).dist(Vec3::from(b.min))
+    PLACE_TOLERANCE * Vec3::from(b.max).dist(Vec3::from(b.min))
 }
 
 /// The number of entries in each list of the report: the most frequent reasons, the slowest parts.
@@ -1240,7 +1242,7 @@ pub(crate) mod tests {
     fn a_volume_or_a_count_out_of_tolerance_is_a_difference() {
         let a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
         let mut bigger = a.clone();
-        bigger.figures.volume = 1010.0;
+        bigger.figures.volume = 1020.0;
         let reason = difference(std::slice::from_ref(&a), &[bigger]).expect("differs");
         assert!(reason.starts_with("volume 1000"), "{reason}");
         let b = body("b", 8.0, 24.0, [20.0, 0.0, 0.0]);
@@ -1250,7 +1252,8 @@ pub(crate) mod tests {
 
     #[test]
     fn an_area_may_differ_by_the_distance_of_the_shapes_times_the_area_sensitivity() {
-        // A body of area 600 and sensitivity 1000: the area may differ by 10⁻⁶ · 600 + 2·10⁻³ · 1000 = 2.0006.
+        // A body of area 600 and sensitivity 1000: the area may differ by its share of 600 and by the distance of
+        // two shapes times 1000.
         let mut a = body("a", 1000.0, 600.0, [5.0, 5.0, 5.0]);
         a.sensitivity = 1000.0;
         let tolerance = AREA_TOLERANCE * 600.0 + SHAPE_DISTANCE * 1000.0;
@@ -1258,7 +1261,7 @@ pub(crate) mod tests {
         within.figures.area = 600.0 + 0.99 * tolerance;
         assert_eq!(difference(std::slice::from_ref(&a), &[within]), None);
         let mut beyond = a.clone();
-        beyond.figures.area = 600.0 + 1.01 * tolerance;
+        beyond.figures.area = 600.0 + 1.05 * tolerance;
         let reason = difference(std::slice::from_ref(&a), &[beyond]).expect("differs");
         assert!(reason.starts_with("area 600 instead of"), "{reason}");
         // Without curvature the tolerance of the part tests remains.

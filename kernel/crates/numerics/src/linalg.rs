@@ -288,7 +288,7 @@ impl Matrix {
     }
 
     /// The largest Euclidean norm of a column, 0 for a matrix without columns or rows: the magnitude of the first
-    /// pivot of [`Matrix::qr`] ([`QR::largest_pivot`]), bit for bit, without the decomposition. A scale for the
+    /// pivot of [`Matrix::qr`] ([`QR::largest_pivot`]), without the decomposition. A scale for the
     /// thresholds of the rank where only the threshold is needed, or where the matrix is decomposed in blocks
     /// ([`Matrix::blocks`]), whose first pivots are smaller than that of the whole.
     ///

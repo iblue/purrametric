@@ -1,4 +1,4 @@
-# Determinism: the kernel computes bit-identical results on every platform (native and WebAssembly). Therefore sqrt and
+# Determinism: the kernel computes the same way on every platform (native and WebAssembly). Therefore sqrt and
 # the transcendental functions come from pm-numerics (one portable implementation), FMA is never used (it rounds once
 # instead of twice), nothing iterates a HashMap (its order is not fixed), and every hash comes from one hasher whose
 # algorithm is fixed (pm_numerics::StableHasher).

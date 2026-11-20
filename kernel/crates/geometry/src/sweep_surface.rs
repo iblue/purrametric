@@ -18,13 +18,12 @@
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3,
-    atan2, binomial, compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact,
+    Box2, Box3, Comparison, Jet, Jet3, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3, atan2,
+    binomial, compare_exact, compare_with_tolerance, cross_of_ranges, equal_exact, is_sliver, larger_exact,
     largest_exact, sin_cos, smaller_exact, sqrt, total_order_key,
 };
 
@@ -79,23 +78,6 @@ pub enum Twist {
         /// The periods of the spine, at least one.
         runs: u32,
     },
-}
-
-impl BitHash for Twist {
-    /// 0 and the rate, or 1 and the turns.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        match *self {
-            Twist::Rate(r) => {
-                0_u32.bit_hash(state);
-                r.bit_hash(state);
-            }
-            Twist::Turns { turns, runs } => {
-                1_u32.bit_hash(state);
-                u32::from_ne_bytes(turns.to_ne_bytes()).bit_hash(state);
-                runs.bit_hash(state);
-            }
-        }
-    }
 }
 
 /// The surface `profile` sweeps along `spine` with `twist` (see the module); u is the parameter of the profile, v that
@@ -162,13 +144,13 @@ impl PartialEq for SweepMotion {
             && equal_exact(
                 &self.binormal,
                 &o.binormal,
-                "the stored normals of two definitions, the same bits or not",
+                "the stored normals of two definitions, the same values or not",
             )
             && self.at.to_bits() == o.at.to_bits()
             && equal_exact(
                 &self.twist,
                 &o.twist,
-                "the stored twists of two definitions, the same bits or not",
+                "the stored twists of two definitions, the same values or not",
             )
     }
 }
@@ -1449,16 +1431,6 @@ impl SurfaceEval for SweepSurface {
             motion,
             local,
         }))
-    }
-}
-
-impl BitHash for SweepSurface {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.profile.bit_hash(state);
-        self.motion.spine.bit_hash(state);
-        self.motion.binormal.bit_hash(state);
-        self.motion.at.bit_hash(state);
-        self.motion.twist.bit_hash(state);
     }
 }
 

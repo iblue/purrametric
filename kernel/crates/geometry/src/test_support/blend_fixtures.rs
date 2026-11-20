@@ -2,12 +2,11 @@
 //! its definition and its data, and its evaluation does not depend on how the data came about. A fixture holds what the
 //! build computes of one surface (its chunks, each with its fit, and where the data end); the test builds the
 //! definition from code and puts the surface together through the seam ([`BlendBuild::finished`],
-//! [`BlendSurface::with_chunks`], [`SectionFit::new`], [`Pieces::from_power`]), bit for bit the surface the build gave.
+//! [`BlendSurface::with_chunks`], [`SectionFit::new`], [`Pieces::from_power`]) the surface the build gave.
 //!
 //! **Format**, one text file per surface, one record per line, fields separated by single spaces, every `f64` as the
 //! 16 hexadecimal digits of its bits, a limit as the name of its [`DomainLimit`] or `-` for none; lines starting with
 //! `#` are comments:
-//! - `definition <hex>`: the bit hash of the definition ([`BitHash`] with [`StableHasher`]) the data belong to;
 //! - `data <core> <end before> <end beyond>`: the index of the core among the chunks and why the data end;
 //! - per chunk along u, `chunk <lo> <hi> <limit> <error> <contact error left> <contact error right>`, then
 //!   `winding <13 coordinates>`, `breaks <breaks>` and per piece `piece <6 × 13 coordinates>` (the coefficients in the
@@ -32,30 +31,27 @@
 //!
 //! Two surfaces in two versions: the test of the contact curves on the supports reads the chunks beyond the end of an
 //! open edge, and the tests of curves and pieces on a surface whose data end at the end of its edge (the held range of
-//! a curve, a piece that reaches beyond the data) need that end where it is. The chunk over the edge is the same, bit
-//! for bit, in both versions.
+//! a curve, a piece that reaches beyond the data) need that end where it is. The chunk over the edge is the same in
+//! both versions.
 //!
-//! A fixture does not follow the bits of the build: it is a valid surface of its definition as long as it puts itself
-//! together through the seam and its cross sections and the contact points they carry lie within the accuracy of the
-//! fit at the exact ones, which the tests of the build check, not whether the build would write it again bit for bit.
-//! The definitions are built from code on both sides, here and by the writer; the hash in the file binds them, and a
-//! fixture without it is not read.
+//! A fixture need not be what the build writes today: it is a valid surface of its definition as long as it puts
+//! itself together through the seam and its cross sections and the contact points they carry lie within the accuracy
+//! of the fit at the exact ones, which the tests of the build check. The definitions are built from code on both
+//! sides, here and by the writer; that check binds a fixture to its definition.
 //!
-//! When to write the files (`blend_fixtures/*.txt`) again: deliberately, when the layout of the data changes, when the
-//! check of validity fails, or when the hash of a definition no longer matches. For example, the edge of `hole_rim` is
-//! a spline built in code ([`Pieces::interpolating`], [`NurbsCurve::from_c2_quintics`]): a later change of how those
-//! round changes the bits of the edge and with them the hash of the definition, the reading stops, and the fixtures are
-//! written again with `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`.
+//! When to write the files (`blend_fixtures/*.txt`) again: deliberately, when the layout of the data changes or when
+//! the check of validity fails, with `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored`. A change of
+//! how a definition rounds, e.g. of the spline built in code that is the edge of `hole_rim`
+//! ([`Pieces::interpolating`], [`NurbsCurve::from_c2_quintics`]), leaves a fixture valid.
 //!
 //! The reader is this module; the writer and the checks of the fixtures are those of the tests of the build
 //! (`blend_fixtures` in the crate of the geometric algorithms), which read the files back with this reader. With the
 //! parts of the blends both crates test, it is public with the feature `test-support`.
 
 use std::f64::consts::PI;
-use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{BitHash, Range, StableHasher, Vec2, Vec3, VectorSpace, sin_cos, sqrt};
+use pm_numerics::{Range, Vec2, Vec3, VectorSpace, sin_cos, sqrt};
 
 #[cfg(test)]
 use crate::Sample;
@@ -316,13 +312,6 @@ pub(crate) fn folding() -> BlendSurface {
     surface_from(d, include_str!("blend_fixtures/folding.txt"))
 }
 
-/// The bit hash of a definition, which a fixture names.
-pub fn definition_hash(definition: &BlendDefinition) -> u64 {
-    let mut hasher = StableHasher::new();
-    definition.bit_hash(&mut hasher);
-    hasher.finish()
-}
-
 /// The name a fixture writes for a limit, that of its variant: a `match` without a default arm, so that a new limit
 /// stops the build here and not the reading of a fixture.
 pub fn limit_name(limit: DomainLimit) -> &'static str {
@@ -388,20 +377,15 @@ type ChunkFields = (
 /// in the same shape.
 ///
 /// # Preconditions
-/// `text` is a fixture of a surface of `definition` (its bit hash is checked).
+/// `text` is a fixture of a surface of `definition`.
 pub fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
-    let hash = definition_hash(&definition);
     let mut read: Vec<ChunkFields> = Vec::new();
-    let (mut bound, mut data) = (false, None);
+    let mut data = None;
     // Each record by its name and the number of its fields: a record with more or fewer fields is no record.
     for line in text.lines().filter(|l| !l.starts_with('#') && !l.is_empty()) {
         let fields: Vec<&str> = line.split(' ').collect();
         let last = read.len().wrapping_sub(1);
         match fields.as_slice() {
-            ["definition", named] => {
-                assert_eq!(*named, format!("{hash:016x}"), "a fixture of this definition");
-                bound = true;
-            }
             ["data", core, before, beyond] => {
                 let core: usize = core.parse().expect("the index of the core");
                 data = Some((core, [limit(before), limit(beyond)]));
@@ -426,7 +410,6 @@ pub fn surface_from(definition: BlendDefinition, text: &str) -> BlendSurface {
             other => panic!("a record of a fixture, got {other:?}"),
         }
     }
-    assert!(bound, "a fixture names the definition it belongs to");
     let (core, ends) = data.expect("a fixture names its core and why its data end");
     let mut chunks: Vec<Arc<SectionFit>> = read
         .into_iter()

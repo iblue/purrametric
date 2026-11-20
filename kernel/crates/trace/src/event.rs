@@ -143,10 +143,9 @@ pub enum TraceShape {
 }
 
 impl TraceShape {
-    /// True if both shapes are of the same kind with bit-identical numbers.
-    ///
-    /// Bitwise, not with `==`: a trace is compared to find where two runs diverge, and a NaN must equal itself while
-    /// `-0.0` and `0.0` differ.
+    /// True if both shapes are of the same kind with the same numbers, each compared by its representation, not
+    /// with `==`: a trace is compared to find where two runs diverge, and a NaN must equal itself while `-0.0` and
+    /// `0.0` differ.
     ///
     /// # Cost
     /// O(numbers), no allocation.
@@ -200,7 +199,7 @@ pub struct DrawnShape {
 }
 
 impl DrawnShape {
-    /// True if both draw the same object and their shapes are the same bit for bit (see [`TraceShape::same_as`]).
+    /// True if both draw the same object and their shapes are the same (see [`TraceShape::same_as`]).
     ///
     /// # Cost
     /// O(numbers), no allocation.
@@ -476,7 +475,7 @@ mod tests {
     }
 
     #[test]
-    fn shapes_compare_bitwise() {
+    fn shapes_compare_number_by_number() {
         let a = TraceShape::Points(vec![f64::NAN, 0.0, 1.0]);
         assert!(a.same_as(&a.clone()));
         assert!(!TraceShape::Points(vec![0.0, 0.0, 0.0]).same_as(&TraceShape::Points(vec![-0.0, 0.0, 0.0])));

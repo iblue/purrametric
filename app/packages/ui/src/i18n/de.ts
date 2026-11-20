@@ -714,7 +714,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tests.openTip': 'Öffnet das Teil dieses Tests anstelle des offenen Teils',
   'tests.description': 'Beschreibung',
   'tests.outcome': 'Ergebnis',
-  'tests.hash': 'Hash',
   'tests.failures': 'Fehlschläge',
   'tests.changes': 'Änderungen',
   'tests.times': 'Zeiten',

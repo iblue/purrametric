@@ -132,7 +132,7 @@ impl<P: FitPoint> Affine<P> {
 
 /// A place in the range of a fit: the fraction `fraction` of the way through the interval `interval` between two of
 /// the breaks the fit started with. Every fraction is dyadic (halving and the places of the samples divide by powers
-/// of two), so the same place has the same parameter, bit for bit, however often its span was halved: an exact point
+/// of two), so the same place has the same parameter, however often its span was halved: an exact point
 /// computed in one round serves every later one.
 ///
 /// Invariant: `fraction` is dyadic and lies in [0, 1); established by [`Place::start`] and kept by [`Place::middle`],
@@ -1085,7 +1085,7 @@ mod tests {
     fn a_fit_held_in_a_half_plane_stays_in_it_and_held_by_nothing_is_the_fit() {
         // A curve that starts on the line x = 0 running along it: the unheld cubic starts beyond it by its error. Held
         // in x ≥ 0, every control point lies there and the error measured on the held spline meets the accuracy. The
-        // general case held by the identity is the fit, bit for bit, open and closed.
+        // general case held by the identity is the fit, open and closed.
         let along = |t: f64| Vec2::new(1.0 - cos(t), 0.3 + 0.2 * t);
         let measure = |_: f64, f: Vec2, e: Vec2| (f - e).length();
         let half_plane = |p: Vec2| Vec2::new(p.x.max(0.0), p.y);
@@ -1098,7 +1098,7 @@ mod tests {
             "the case holds a point: {:?}",
             free.points()
         );
-        // The special case: a hold that moves no point, here into x ≥ −100, gives the fit, bit for bit, open and
+        // The special case: a hold that moves no point, here into x ≥ −100, gives the fit, open and
         // closed (with the winding along x, along which the half plane has no end).
         let far = |p: Vec2| Vec2::new(p.x.max(-100.0), p.y);
         assert_eq!(

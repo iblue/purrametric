@@ -141,7 +141,7 @@ pub struct Triangulation {
 
 impl Triangulation {
     /// The constrained Delaunay triangulation of the region inside an odd number of `polygons`. Points that are equal
-    /// bit for bit are one vertex; the vertices are numbered in the order of their first occurrence.
+    /// are one vertex; the vertices are numbered in the order of their first occurrence.
     ///
     /// # Preconditions
     /// Every point is finite; every polygon has as many `splittable` entries as points.
@@ -478,7 +478,7 @@ impl Triangulation {
         (self.points.len() - 1) as u32
     }
 
-    /// Inserts a point of the input: an existing vertex if equal bit for bit, otherwise a new one inside a triangle
+    /// Inserts a point of the input: an existing vertex if equal, otherwise a new one inside a triangle
     /// or on a side, followed by the flips.
     fn insert_point(&mut self, p: Vec2) -> u32 {
         let (t, location) = self.locate(p);

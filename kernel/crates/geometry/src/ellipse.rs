@@ -2,11 +2,10 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box3, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative,
-    larger_exact, sin_cos, sqrt,
+    Box3, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact,
+    sin_cos, sqrt,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -253,14 +252,6 @@ fn ramanujan(a: f64, b: f64) -> f64 {
     use pm_numerics::sqrt;
     let h = (a - b) * (a - b) / ((a + b) * (a + b));
     PI * (a + b) * (1.0 + 3.0 * h / (10.0 + sqrt(4.0 - 3.0 * h)))
-}
-
-impl BitHash for Ellipse {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.major.bit_hash(state);
-        self.minor.bit_hash(state);
-    }
 }
 
 #[cfg(test)]

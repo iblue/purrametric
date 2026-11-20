@@ -510,7 +510,7 @@ pub struct BugReport {
     pub objects: Vec<Name>,
 }
 
-/// Everything a developer needs to reproduce a bug bit for bit on another machine: the kernel computes
+/// Everything a developer needs to reproduce a bug on another machine: the kernel computes
 /// deterministically and a state is an immutable value.
 #[derive(Clone, Debug)]
 pub struct BugFile {

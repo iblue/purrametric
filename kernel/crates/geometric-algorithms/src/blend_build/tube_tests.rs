@@ -360,7 +360,7 @@ fn two_curves_of_centres_come_within_a_gap_where_their_samples_do() {
 }
 
 /// The round of radius `r` of the edge of `box_round` built the other way: along the edge from x = 10 towards
-/// x = 0, the supports swapped (the same surfaces, bit for bit), over `range`.
+/// x = 0, the supports swapped (the same surfaces), over `range`.
 fn box_round_against(r: f64, range: (f64, f64)) -> BlendSurface {
     let top = plane(Vec3::new(0.0, 0.0, 10.0), Vec3::Z);
     let front = plane(Vec3::ZERO, -Vec3::Y);

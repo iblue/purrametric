@@ -212,7 +212,7 @@ impl<P: VectorSpace> Pieces<P> {
     }
 
     /// The pieces with the coefficients `pieces` in the power basis over s ∈ [0, 1] between `breaks`, as they are held:
-    /// the inverse of [`Pieces::coefficients`] and [`Pieces::breaks`], bit for bit.
+    /// the inverse of [`Pieces::coefficients`] and [`Pieces::breaks`].
     ///
     /// # Parameters
     /// - `breaks`: the nodes, ascending strictly.
@@ -239,7 +239,7 @@ impl<P: VectorSpace> Pieces<P> {
     }
 
     /// The coefficients of every piece in the power basis over s ∈ [0, 1], as they are held, in the order of the
-    /// breaks: with [`Pieces::breaks`] what [`Pieces::from_power`] takes to give the same pieces bit for bit.
+    /// breaks: with [`Pieces::breaks`] what [`Pieces::from_power`] takes to give the same pieces.
     ///
     /// # Cost
     /// O(1).
@@ -249,7 +249,7 @@ impl<P: VectorSpace> Pieces<P> {
 
     /// The same pieces with every coefficient mapped by `f`, a linear map of the points (a projection to some of their
     /// coordinates, a change of their basis): the pieces of the mapped curve over the same breaks. A map that takes
-    /// coordinates as they are gives the same bits where it is evaluated.
+    /// coordinates as they are gives the same values where it is evaluated.
     ///
     /// # Preconditions
     /// `f` is linear: f(a + b) = f(a) + f(b) and f(k · a) = k · f(a); otherwise the result is no curve of mapped
@@ -735,7 +735,7 @@ mod tests {
 
     #[test]
     fn pieces_from_their_coefficients_are_the_same_bits_and_values() {
-        // Two pieces of a 2D curve: through the power basis as held the same bits, where the Bézier points would round.
+        // Two pieces of a 2D curve: through the power basis as held the same, where the Bézier points would round.
         let points = [
             [0.0, 0.1, 0.3, 0.6, 1.0, 1.5].map(|x| Vec2::new(x, x * x / 3.0)),
             [1.5, 2.1, 2.8, 3.6, 4.5, 5.5].map(|x| Vec2::new(x, 1.0 / (1.0 + x))),

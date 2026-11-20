@@ -9,7 +9,7 @@
 //! - **The weights** ([`LoftBlend`]): the cardinal functions of the interpolation in v, Lⱼ(vᵢ) = δᵢⱼ, as B-spline
 //!   functions over one shared knot vector: for two sections the lines of degree 1, so the surface is ruled; for more
 //!   the cubic interpolation with simple knots at the nodes and natural ends (Lⱼ″ = 0 at v₀ and vₙ), C2 across every
-//!   inner section. S(u, vⱼ) is the piece of section j, bit for bit.
+//!   inner section. S(u, vⱼ) is the piece of section j.
 //!
 //! The curves of the sections stay exact, so the edges along the sections lie on the surface exactly. Like the sweep
 //! surface the type computes from its parts:
@@ -24,11 +24,10 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact, composed,
+    Box2, Box3, Matrix, Range, Roots, Transform, UpperBound, Vec2, Vec3, Vector, compare_exact, composed,
     cross_of_ranges, is_sliver, larger_exact, parameter_resolution_at, same_parameter, smaller_exact,
 };
 
@@ -281,7 +280,7 @@ impl SectionMap {
         }
     }
 
-    /// The parameter of the curve at `u`: [`SectionMap::derivatives`] without the derivatives, the same bits.
+    /// The parameter of the curve at `u`: [`SectionMap::derivatives`] without the derivatives, the same values.
     ///
     /// # Preconditions
     /// As for [`SectionMap::derivatives`].
@@ -685,31 +684,6 @@ impl SectionMap {
             && same_parameter(self.t_end(), other.t_end())
             && same_parameter(a.0, b.0)
             && same_parameter(a.1, b.1)
-    }
-}
-
-impl BitHash for SectionMap {
-    /// 0 and the ends, or 1, the ends and the slopes.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        match *self {
-            SectionMap::Affine { t_start, t_end } => {
-                0_u32.bit_hash(state);
-                t_start.bit_hash(state);
-                t_end.bit_hash(state);
-            }
-            SectionMap::Hermite {
-                t_start,
-                t_end,
-                slope_start,
-                slope_end,
-            } => {
-                1_u32.bit_hash(state);
-                t_start.bit_hash(state);
-                t_end.bit_hash(state);
-                slope_start.bit_hash(state);
-                slope_end.bit_hash(state);
-            }
-        }
     }
 }
 
@@ -1398,7 +1372,7 @@ impl LoftBlend {
     }
 
     /// `f` of the derivatives of every weight at `v` up to the order N − 1, entry j those of Lⱼ, place k the k-th
-    /// ([`Nurbs::derivatives_at`], the same bits): for an evaluation that sums several values over the weights at one
+    /// ([`Nurbs::derivatives_at`], the same values): for an evaluation that sums several values over the weights at one
     /// v (a guided loft sums its anchors, chords, normals and the points of each guide), which so evaluates each weight
     /// once instead of once per sum.
     ///
@@ -1461,7 +1435,7 @@ impl LoftBlend {
                 compare_exact(
                     *x,
                     v,
-                    "a parameter against the nodes, at which the surface is the section itself bit for bit",
+                    "a parameter against the nodes, at which the surface is the section itself",
                 )
             })
             .ok()
@@ -1485,16 +1459,6 @@ impl LoftBlend {
     /// The knots shared by the weights.
     fn knots(&self) -> &Arc<KnotVector> {
         self.weights[0].knots()
-    }
-}
-
-impl BitHash for LoftBlend {
-    /// The nodes, from which the weights follow.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        (self.nodes.len() as u64).bit_hash(state);
-        for v in &self.nodes {
-            v.bit_hash(state);
-        }
     }
 }
 
@@ -1864,7 +1828,7 @@ impl LoftSurface {
 
     /// [`LoftSurface::derivative_ranges`] from the ranges of the sections over the range of u (`sections`,
     /// [`LoftSurface::section_ranges`]) and per weight the ranges of its value and its slope over the range of v
-    /// (`weights`, [`Nurbs::value_range`] and [`Nurbs::slope_range`]): the same bits, for a caller that has them at
+    /// (`weights`, [`Nurbs::value_range`] and [`Nurbs::slope_range`]): the same values, for a caller that has them at
     /// hand (a guided loft, which encloses its pieces about its anchors with them as well).
     ///
     /// # Preconditions
@@ -1926,7 +1890,7 @@ impl LoftSurface {
     }
 
     /// Σⱼ Lⱼ(v) · Pⱼ(u) with the values `weights` of the weights at v ([`LoftBlend::with_derivatives_at`]), entry j
-    /// that of Lⱼ: [`SurfaceEval::eval`] away from a node, the same bits, for a caller that has the weights at hand (a
+    /// that of Lⱼ: [`SurfaceEval::eval`] away from a node, the same, for a caller that has the weights at hand (a
     /// guided loft, which sums its anchors over them as well).
     ///
     /// # Preconditions
@@ -1942,7 +1906,7 @@ impl LoftSurface {
     }
 
     /// [`SurfaceEval::derivatives`] up to the order N − 1 at (u, v) with the derivatives `weights` of the weights at v
-    /// ([`LoftBlend::with_derivatives_at`]), entry j those of Lⱼ: the same bits, for a caller that has the weights at
+    /// ([`LoftBlend::with_derivatives_at`]), entry j those of Lⱼ: the same values, for a caller that has the weights at
     /// hand (a guided loft, which sums its anchors over them as well).
     ///
     /// # Preconditions
@@ -1993,7 +1957,7 @@ impl LoftSurface {
 }
 
 impl SurfaceEval for LoftSurface {
-    /// The section itself at a node, bit for bit; otherwise Σⱼ Lⱼ(v) · Pⱼ(u) ([`LoftSurface::eval_weighted`]).
+    /// The section itself at a node; otherwise Σⱼ Lⱼ(v) · Pⱼ(u) ([`LoftSurface::eval_weighted`]).
     fn eval(&self, u: f64, v: f64) -> Vec3 {
         if let Some(j) = self.blend.node_at(v) {
             return self.sections[j].point(u);
@@ -2003,7 +1967,7 @@ impl SurfaceEval for LoftSurface {
     }
 
     /// ∂u^i ∂v^m S = Σⱼ Lⱼ^(m)(v) · Pⱼ^(i)(u) ([`LoftSection::derivatives`]); at a node the derivatives along u are
-    /// those of the section there, bit for bit. One evaluation per section and weight, no allocation
+    /// those of the section there. One evaluation per section and weight, no allocation
     /// ([`LoftSurface::derivatives_weighted`]).
     fn derivatives(&self, u: f64, v: f64, order: usize) -> SurfaceDerivatives {
         let with = |u, v| match order {
@@ -2273,18 +2237,6 @@ impl SurfaceEval for LoftSurface {
     /// Every curve transformed ([`LoftSurface::moved`]).
     fn transformed(&self, t: &Transform) -> Surface {
         Surface::Loft(Arc::new(self.moved(t)))
-    }
-}
-
-impl BitHash for LoftSurface {
-    /// Per section its curve and its map, then the blend.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        (self.sections.len() as u64).bit_hash(state);
-        for s in &self.sections {
-            s.curve.bit_hash(state);
-            s.map.bit_hash(state);
-        }
-        self.blend.bit_hash(state);
     }
 }
 

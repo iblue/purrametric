@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn a_continued_support_gives_the_same_bits_whatever_was_asked_before() {
         // One support asked near the data first and then far beyond, the other far beyond at once: the same windows,
-        // points and places, to the bit.
+        // points and places.
         let (stepwise, _) = continued_line([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0));
         let (at_once, _) = continued_line([crate::DomainLimit::EndOfData; 2], (-100.0, 100.0));
         stepwise.window(5.0);

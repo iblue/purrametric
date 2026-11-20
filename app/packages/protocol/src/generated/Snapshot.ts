@@ -6,8 +6,8 @@ import type { TestOutcome } from "./TestOutcome";
 /**
  * The kept result of a part test.
  *
- * Invariant: numbers are written with every digit an `f64` needs to be read back bit for bit (the JSON of `serde`
- * does so); `bodies` are in the order of the state.
+ * Invariant: `bodies` are in the order of the state. A run is compared with it within the tolerances of a test,
+ * never digit by digit.
  */
 export type Snapshot = { 
 /**
@@ -18,11 +18,6 @@ test: string,
  * How the regeneration ended.
  */
 outcome: TestOutcome, 
-/**
- * The hash of the bits of the world of the last computed state after compacting it, 16 hexadecimal digits (a
- * number of 64 bits does not fit into a number of JSON as a page reads it).
- */
-hash: string, 
 /**
  * The figures of every body of the last computed state.
  */

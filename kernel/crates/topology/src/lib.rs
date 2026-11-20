@@ -37,7 +37,6 @@
 
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
-mod bits;
 mod chains;
 mod check;
 mod copy;

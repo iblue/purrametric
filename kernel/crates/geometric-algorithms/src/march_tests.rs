@@ -1285,7 +1285,7 @@ fn a_straight_branch_along_which_the_normal_of_a_twisted_sweep_turns_by_more_tha
 fn the_end_where_an_exact_point_fails_is_the_same_however_far_the_curve_was_asked_before() {
     // In one go: the whole reach. Step by step: the reach asked out to ever farther t each way, every answer short of
     // the end, before the whole reach is asked. Both end at the same parameter for the same reason, and the point at
-    // the end has the same bits.
+    // the end has the same values.
     let whole = branch_off_the_twisted_side();
     let reach = whole.domain(f64::NEG_INFINITY, f64::INFINITY);
     let range = reach.range.expect("the branch reaches beyond its seed");

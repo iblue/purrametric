@@ -6,7 +6,6 @@
     "name": "Fillet 1",
     "error": "Operation.Blend.Unsupported.Overflow"
   },
-  "hash": "73d3437830fb72ce",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

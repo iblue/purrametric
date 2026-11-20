@@ -197,7 +197,7 @@ fn a_range_of_u_without_width_has_the_nearest_point_of_its_arc() {
 
 #[test]
 fn the_nearest_point_has_the_same_bits_however_often_and_on_whichever_copy_it_is_sought() {
-    // A blend built anew builds its fit and the bounds of its spans anew: the same bits as the first, and as a
+    // A blend built anew builds its fit and the bounds of its spans anew: the same values as the first, and as a
     // second search on the first.
     let (first, second) = (rim_round().extended(0.0, 2.6), rim_round().extended(0.0, 2.6));
     let region = b(0.0, 2.6, -4.0, 4.0);

@@ -106,7 +106,7 @@ impl ViewCache {
         writer: &mut EnvelopeWriter,
     ) -> ModelView {
         let world = state.world();
-        // A quality is positive and finite, so `==` is the equality of its bits.
+        // A quality is positive and finite, so `==` meets no NaN and no zero of either sign.
         let kept = self
             .levels
             .iter()

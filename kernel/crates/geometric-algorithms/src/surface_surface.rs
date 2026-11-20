@@ -1969,7 +1969,7 @@ mod tests {
     }
 
     /// The bits of an intersection, by its debug form: every number in its shortest form that reads back to the same
-    /// bits, so two results print the same only with the same bits.
+    /// bits, so two results print the same only with the same values.
     fn bits(x: &SurfaceIntersection) -> String {
         format!("{x:?}")
     }

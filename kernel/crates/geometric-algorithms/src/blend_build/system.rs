@@ -223,7 +223,7 @@ impl Build<'_> {
         };
         let (ua, ub) = (on_sheet(0), on_sheet(1));
         let solved = [ua.x, ua.y, ub.x, ub.y];
-        // The supports evaluated above serve where the solution kept their place to the bit.
+        // The supports evaluated above serve where the solution kept their place.
         let same = solved.iter().zip(&x).all(|(p, q)| p.to_bits() == q.to_bits());
         let (a, b) = if same {
             (a, b)
@@ -501,7 +501,7 @@ impl Build<'_> {
                     compare_exact(
                         a,
                         b,
-                        "a parameter against its representative, the same bits unless moved by a whole period",
+                        "a parameter against its representative, the same values unless moved by a whole period",
                     ) == Ordering::Equal
                 };
                 same(unrolled.x, place.x) && same(unrolled.y, place.y)

@@ -28,7 +28,7 @@ use crate::sketch::Sketch;
 ///
 /// Invariant: every piece of `chain` is a whole entity, in the coordinates of the sketch (z = 0); `entities` has the
 /// name of the entity of each piece; `corners[i]` is the point at the start of piece i in the direction of travel (the
-/// solved point of the sketch, bit for bit); an open path has one corner more than pieces, the last its end; a closed
+/// solved point of the sketch); an open path has one corner more than pieces, the last its end; a closed
 /// path of several pieces has as many corners as pieces; a closed path of one closed entity has none. Established by
 /// [`Sketch::paths`].
 #[derive(Clone, Debug, PartialEq)]

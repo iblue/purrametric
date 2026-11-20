@@ -14,7 +14,7 @@
 //!
 //! - **The kernel never reads the trace to decide anything.** No code branches on a counter, a time or the level,
 //!   except to decide whether to record. Otherwise a result would depend on whether someone watches. A part builds
-//!   bit-identically with and without a trace.
+//!   the same with and without a trace.
 //! - **What only the trace needs is computed in the `build` closure of [`Trace::event`]**, so that it costs nothing
 //!   below [`TraceLevel::Full`].
 //! - **Entries of parallel phases are recorded only through [`TraceFork::run_slot`]** and joined in the order of the

@@ -4,15 +4,14 @@
 //! delivers, and a mirrored surface keeps its parametrization. For that a frame may be left-handed (`mirrored`).
 
 use std::cmp::Ordering;
-use std::hash::Hasher;
 
 use crate::eval::DerivativeEnclosures;
 use crate::wave::Wave;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound,
-    Vec2, Vec3, atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, cos_sin_derivative_of,
-    larger_exact, largest_exact, sin_cos,
+    ANGULAR_RESOLUTION, Box3, Comparison, JetScalar, LINEAR_RESOLUTION, Mat3, Range, Transform, UpperBound, Vec2, Vec3,
+    atan2, ball_half_angle, classify, compare_exact, cos_sin_derivative, cos_sin_derivative_of, larger_exact,
+    largest_exact, sin_cos,
 };
 
 /// A coordinate system in space: an origin and three unit axes, pairwise perpendicular.
@@ -672,24 +671,6 @@ impl Frame2 {
             origin: self.origin + d,
             ..*self
         }
-    }
-}
-
-impl BitHash for Frame {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.origin.bit_hash(state);
-        self.x.bit_hash(state);
-        self.y.bit_hash(state);
-        self.z.bit_hash(state);
-        self.mirrored.bit_hash(state);
-    }
-}
-
-impl BitHash for Frame2 {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.origin.bit_hash(state);
-        self.x.bit_hash(state);
-        self.y.bit_hash(state);
     }
 }
 

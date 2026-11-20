@@ -55,7 +55,7 @@ pub enum DomainLimit {
     NoSection,
     /// The data end here: the object goes on beyond, but nobody asked for data there (a blend surface holds the chunks
     /// of its fit up to the window its operation named). Extending is an operation of whoever needs more, which gives a
-    /// new value over a larger window with the same bits wherever the old one has data; the object itself never grows.
+    /// new value over a larger window, unchanged wherever the old one has data; the object itself never grows.
     EndOfData,
 }
 
@@ -185,7 +185,7 @@ impl Domain {
         self.limits[side.index()]
     }
 
-    /// True if the range is the whole of `within`, bit for bit: the surface is defined and regular over all of the
+    /// True if the range is the whole of `within`: the surface is defined and regular over all of the
     /// request, so that every method that takes a region in the domain may be asked over it (e.g. the bounds of the
     /// higher derivatives). A request that reaches an end of the surface exactly is whole, with the limit of that end.
     ///
@@ -214,7 +214,7 @@ impl Domain {
             compare_exact(
                 a,
                 b,
-                "a region against its part in the domain, the same bits where it lies wholly inside",
+                "a region against its part in the domain, the same values where it lies wholly inside",
             ) == Ordering::Equal
         };
         let range = self.range;

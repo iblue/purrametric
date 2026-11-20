@@ -6,7 +6,6 @@
     "name": "Fillet 23",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "401405bb903fac8d",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",

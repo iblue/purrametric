@@ -15,7 +15,7 @@
 //!   treat it; with a wildcard it would land silently in the slow general path.
 //! - **Every unordered pair once.** For operations on two objects of the same class every pair is implemented once,
 //!   with the earlier variant of the enum first; the reverse order swaps the arguments and the result (`swapped`), so
-//!   that both orders give the same bits.
+//!   that both orders give the same values.
 //!
 //! # Tolerances
 //!
@@ -680,7 +680,7 @@ pub trait GeometricAlgorithmsCurve {
     /// lies on its surface within [`pm_numerics::FIT_ACCURACY`] and fitted otherwise. Where the curve is the data of a
     /// branch of an intersection that end at the end of their data ([`DomainLimit::EndOfData`]) before the target, the
     /// answer is data of their own from that end of the data to the target, traced with the 2-jet of the three curves
-    /// there as the first node (see the module `march`); the same question gives the same bits. Either way the answer
+    /// there as the first node (see the module `march`); the same question gives the same values. Either way the answer
     /// lies on both surfaces over its whole range.
     ///
     /// # Preconditions

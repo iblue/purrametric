@@ -343,8 +343,8 @@ impl Range {
 
     /// The ranges that hold the exact sine and cosine of an angle whose sine and cosine [`crate::sin_cos`] computed as
     /// `sine` and `cosine`: each widened by the error bound ([`crate::SIN_COS_ERROR_ULPS`]), cut to [−1, 1]. For a
-    /// caller that needs the computed values as well, e.g. a value at an end of a range with the same bits as an
-    /// evaluation there, and its enclosure.
+    /// caller that needs the computed values as well, e.g. a value at an end of a range that is the one an
+    /// evaluation there gives, and its enclosure.
     ///
     /// # Preconditions
     /// `sine` and `cosine` are the values of [`crate::sin_cos`] of one finite angle.

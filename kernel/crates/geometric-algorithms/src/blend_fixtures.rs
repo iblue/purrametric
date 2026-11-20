@@ -3,8 +3,8 @@
 //! The format and the reader are those of the geometry crate (`test_support::blend_fixtures` there, with the feature
 //! `test-support`); the files lie beside the reader.
 //!
-//! A fixture does not depend on the bits of the build: the tests of the evaluation run on it as on any surface of its
-//! definition. It is checked here for what makes it one (it puts itself together through the seam, and its cross
+//! A fixture does not depend on what the build computes today: the tests of the evaluation run on it as on any surface
+//! of its definition. It is checked here for what makes it one (it puts itself together through the seam, and its cross
 //! sections lie within the accuracy of the fit at the exact ones the build solves today), not for being what the build
 //! would write today. Writing the files again is a deliberate step: when the layout of the data changes, or when the
 //! check of validity fails, run `cargo test -p pm-geometric-algorithms blend_fixtures -- --ignored` and commit the
@@ -15,7 +15,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use pm_geometry::test_support::blend_fixtures::{
-    box_parts, circular, definition_hash, limit_name, rim_parts, round_and_hole, seeds, surface_from,
+    box_parts, circular, limit_name, rim_parts, round_and_hole, seeds, surface_from,
 };
 use pm_geometry::test_support::plane;
 use pm_geometry::{
@@ -206,7 +206,6 @@ fn fixture_of(surface: &BlendSurface, name: &str) -> String {
     );
     let mut out = format!("# The blend surface {name} as data, written by the tests of the geometric algorithms.\n");
     let ends = data.ends();
-    let _ = writeln!(out, "definition {:016x}", definition_hash(surface.definition()));
     let _ = writeln!(
         out,
         "data {} {} {}",
@@ -237,7 +236,7 @@ fn fixture_of(surface: &BlendSurface, name: &str) -> String {
     out
 }
 
-/// Whether two surfaces hold the same data, bit for bit: the same definition, the same chunks with the same fits, and
+/// Whether two surfaces hold the same data: the same definition, the same chunks with the same fits, and
 /// the same arc length of the edge.
 fn same_data(a: &BlendSurface, b: &BlendSurface) -> bool {
     let (da, db) = (a.data(), b.data());

@@ -1181,7 +1181,7 @@ fn carried(
 /// The path as it is swept and the twist of its motions, decided against the profile `p`:
 /// - **No twist** where the whole angle times the reach of the profile from the start of the path is within the
 ///   tolerance of the profile: the rate is exactly 0, so that lines and arcs move by the translations and turns of a
-///   path without twist and the result is the same bit for bit.
+///   path without twist and the result is the same.
 /// - **A closed path** turns by a whole number k of turns: the angle within the tolerance at the same lever of 2π · k,
 ///   then exactly so, the rate 2π · k / L over the length L of the path, so that the profile meets itself at the start.
 /// - **A closed path of one segment** whose profile the twist maps onto itself runs n > 1 times around, where n times

@@ -69,14 +69,13 @@ use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 use std::fmt;
-use std::hash::Hasher;
 use std::ops::{Add, Mul, Sub};
 use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, CORRECTOR_TARGET, Comparison, InnerProductSpace, LINEAR_RESOLUTION,
-    Newton, Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2,
+    ANGULAR_RESOLUTION, Box2, Box3, CORRECTOR_TARGET, Comparison, InnerProductSpace, LINEAR_RESOLUTION, Newton,
+    Placement, Range, SolveError, SymmetricEigen2, Transform, UpperBound, Vec2, Vec3, VectorSpace, atan2,
     bernstein_value_and_slope, clamp_exact, classify, compare_exact, compare_parameters, compare_with_tolerance, cos,
     cos_sin_derivative_of, equal_exact, is_sliver, larger_exact, largest_exact, same_parameter, sin, sin_cos,
     smaller_exact, sqrt, total_order_key,
@@ -424,7 +423,7 @@ impl SectionPoint {
 /// The centre M and the axes X and Y of a cross section of the fit, or their derivatives by u: the part of a
 /// [`SectionPoint`] the surface is evaluated from, without the places of the contact points on the supports. The
 /// surface is evaluated on a spline of these nine coordinates ([`SectionFit::shape`]), not on that of all thirteen;
-/// Horner's scheme takes each coordinate on its own, so the nine give the same bits.
+/// Horner's scheme takes each coordinate on its own, so the nine give the same values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct SectionShape {
     centre: Vec3,
@@ -646,7 +645,7 @@ impl SectionFit {
         if !equal_exact(
             &[a, b],
             &[x, y],
-            "a range against the boundaries of the span that holds it: only the same bits are the whole span",
+            "a range against the boundaries of the span that holds it: only the same values are the whole span",
         ) {
             return hull_of(a, b);
         }
@@ -721,7 +720,7 @@ impl SectionFit {
         if !equal_exact(
             &[a, b],
             &[x, y],
-            "a range against the boundaries of the span that holds it: only the same bits are the whole span",
+            "a range against the boundaries of the span that holds it: only the same values are the whole span",
         ) {
             return bounds(a, b);
         }
@@ -1005,26 +1004,6 @@ pub enum BlendStart {
     /// Inside the range by continuation in the radius as for [`BlendStart::Edge`], since the supports are tangent at an
     /// end of the range: the edge has no cross section to grow from there, and the surface ends at that end.
     RunOuts(BlendRunOuts),
-}
-
-impl BitHash for BlendStart {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        let (u, seeds) = match *self {
-            BlendStart::Edge(seeds) => (None, seeds),
-            BlendStart::Section(u, seeds) => (Some(u), seeds),
-            BlendStart::RunOuts(r) => (Some(r.start.0), r.start.1),
-        };
-        u.bit_hash(state);
-        seeds.bit_hash(state);
-        if let BlendStart::RunOuts(r) = self {
-            for end in r.ends {
-                end.is_some().bit_hash(state);
-                if let Some(end) = end {
-                    end.bit_hash(state);
-                }
-            }
-        }
-    }
 }
 
 /// Why a blend surface cannot be built.
@@ -3118,29 +3097,6 @@ impl PartialEq for BlendDefinition {
     }
 }
 
-impl BitHash for BlendDefinition {
-    /// Supports, section, edge, range and start: what [`PartialEq`] compares.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        for support in [&self.left, &self.right] {
-            match support {
-                BlendSupport::Surface(s, side) => {
-                    s.bit_hash(state);
-                    side.sign().bit_hash(state);
-                }
-                BlendSupport::Curve(c) => {
-                    c.curve().bit_hash(state);
-                    c.surface().bit_hash(state);
-                }
-            }
-        }
-        self.section.bit_hash(state);
-        self.edge.bit_hash(state);
-        self.t0.bit_hash(state);
-        self.t1.bit_hash(state);
-        self.start.bit_hash(state);
-    }
-}
-
 impl PartialEq for BlendSurface {
     /// The same definition and placement: the fit follows from the definition wherever a surface has data
     /// (`BlendSurface::extended`), so that a surface and its extension to a larger window are the same surface.
@@ -3166,14 +3122,6 @@ impl fmt::Debug for BlendSurface {
             .field("t1", &d.t1)
             .field("placement", &self.placement)
             .finish_non_exhaustive()
-    }
-}
-
-impl BitHash for BlendSurface {
-    /// The definition and the placement: what [`PartialEq`] compares.
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.definition.bit_hash(state);
-        self.placement.bit_hash(state);
     }
 }
 

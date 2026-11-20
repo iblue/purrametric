@@ -11687,7 +11687,7 @@ mod tests {
             );
             on_the_faces_of(&world, edge, &across.extended.joined, extended.range);
         }
-        // The same question again reads the same continuation: the same bits.
+        // The same question again reads the same continuation: the same values.
         let again = beyond_vertex(e, e.t1(), length, false, &along).expect("the branch goes on");
         let first = beyond_vertex(e, e.t1(), length, false, &along).expect("the branch goes on");
         assert_eq!(again.curve, first.curve);

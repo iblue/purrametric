@@ -3,7 +3,7 @@
 //! elementary functions their double-double intermediates.
 //!
 //! Exact without a fused multiply-add, which the kernel never uses (it rounds once instead of twice and is not on every
-//! platform), so the same bits everywhere. `const`, so that constants are derived from them at compile time as well.
+//! platform), so the same values everywhere. `const`, so that constants are derived from them at compile time as well.
 
 /// Splits an `f64` into two halves of 26 bits for the exact product without fused multiply-add: 2²⁷ + 1, with 27 =
 /// ⌈53 / 2⌉. Follows from the format.

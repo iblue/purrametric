@@ -1,8 +1,8 @@
 //! Ranges divided into equal parts: the boundaries of the parts, the stations of a sampling at equal steps, and the
 //! part that holds a parameter, computed alike everywhere. The spans of a curve or a surface and the span at a point
-//! agree bit for bit (a knot interval of a NURBS of high degree is divided like this, and so is a span of a curve in
+//! agree (a knot interval of a NURBS of high degree is divided like this, and so is a span of a curve in
 //! the parameter plane that crosses many spans of its surface), and no station leaves its range: the ends of the
-//! division are the ends of the range, bit for bit.
+//! division are the ends of the range.
 //!
 //! Comparisons with operators: a parameter against the exact bounds of a division, which are computed the same way on
 //! both sides, and the preconditions of a division.

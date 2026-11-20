@@ -805,7 +805,7 @@ fn bits(a: &Approximation) -> Vec<u64> {
 /// another thread.
 const SAME_BITS_REGIONS: u64 = 8;
 
-/// K3: per type the approximation over a region has the same bits when asked again, after questions for other regions
+/// K3: per type the approximation over a region has the same values when asked again, after questions for other regions
 /// (which fill what a surface keeps, such as the fit of a blend beyond its range) and on another thread.
 #[test]
 fn the_same_region_gives_the_same_bits() {

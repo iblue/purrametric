@@ -2,9 +2,8 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
-use std::hash::Hasher;
 
-use pm_numerics::{BitHash, Box2, Range, Vec2, compare_exact};
+use pm_numerics::{Box2, Range, Vec2, compare_exact};
 
 use crate::analytic_box::{box2, conic_box, conic_derivative_extent};
 use crate::derivatives::PCurveDerivatives;
@@ -120,13 +119,6 @@ impl PCurveEval for Circle2 {
     /// Unbounded: a circle is evaluated everywhere.
     fn held_range(&self) -> Range {
         Range::new(f64::NEG_INFINITY, f64::INFINITY)
-    }
-}
-
-impl BitHash for Circle2 {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.radius.bit_hash(state);
     }
 }
 

@@ -37,7 +37,7 @@
 //! reflection, S14, R2, R3 and R5 is a finding with its pair; the run goes on. The report lists every finding and every
 //! change of R4, sorted by pair, so that it does not depend on the order in which the threads finished.
 //!
-//! **Determinism.** Each pair is computed on one thread from its own data, and the kernel computes the same bits
+//! **Determinism.** Each pair is computed on one thread from its own data, and the kernel computes the same values
 //! however many threads run beside it; only the times depend on the load.
 //!
 //! # Cost

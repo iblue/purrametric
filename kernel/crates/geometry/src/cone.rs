@@ -3,11 +3,10 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
-use std::hash::Hasher;
 
 use pm_numerics::{
-    ANGULAR_RESOLUTION, BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3,
-    classify, compare_exact, compare_with_tolerance, larger_exact, sin_cos,
+    ANGULAR_RESOLUTION, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, classify,
+    compare_exact, compare_with_tolerance, larger_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, union3};
@@ -388,14 +387,6 @@ impl AnalyticSurface for Cone {
             Vec2::new(spread.azimuth - half, 0.0),
             Vec2::new(spread.azimuth + half, 0.0),
         ))
-    }
-}
-
-impl BitHash for Cone {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.radius.bit_hash(state);
-        self.half_angle.bit_hash(state);
     }
 }
 

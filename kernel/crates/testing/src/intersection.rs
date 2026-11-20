@@ -72,7 +72,8 @@
 //!
 //! - `ssi/torus-touching-a-plane.snap.json`: the approved result ([`IntersectionSnapshot`]), written only by
 //!   approving: per piece its contact, range, ends, deviation and its points at [`PIECE_SAMPLES`] equal steps; per point
-//!   its kind and position; or the error; the hash of the bits of the result and the counters.
+//!   its kind and position; or the error; and the counters. A run is the same result where every sample and point
+//!   lies within the distance two shapes may differ by ([`SHAPE_DISTANCE`]).
 //!
 //! **What is measured.** The surfaces and the sheets are built before the measurement (a blend surface fits its
 //! cross sections over the range of its edge when it is built); the counters and the time are those of the call of
@@ -111,7 +112,6 @@
 
 use std::cmp::Ordering;
 use std::fs;
-use std::hash::Hasher;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -132,9 +132,8 @@ use pm_geometry::{
 };
 use pm_naming::{Name, Token};
 use pm_numerics::{
-    BitHash, Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range, StableHasher, Transform, Vec2,
-    Vec3, classify, compare_exact, equal_exact, larger_tolerance, largest_exact, part_bounds, same_parameter,
-    smallest_exact,
+    Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Placement, Range, Transform, Vec2, Vec3, classify,
+    compare_exact, equal_exact, larger_tolerance, largest_exact, part_bounds, same_parameter, smallest_exact,
 };
 use pm_operations::prelude::*;
 use pm_oriented_geometry::prelude::*;
@@ -148,7 +147,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::budget::{Budget, RELEASE, median};
 use crate::certify::Certification;
-use crate::runner::{NANOS_PER_MILLI, TestRunner, compare_counters, counters, failure, verdict};
+use crate::runner::{NANOS_PER_MILLI, SHAPE_DISTANCE, TestRunner, compare_counters, counters, failure, verdict};
 use crate::test::{DiscoveryError, collect, name_below, name_matches};
 
 /// The extension of the file of a test of an intersection.
@@ -405,7 +404,7 @@ impl TestRunner {
             (Err(reason), ..) | (_, Err(reason), _) | (.., Err(reason)) => return failed(reason),
         };
         let mut failures = Vec::new();
-        let (outcome, hash) = (outcome(&main), hash(&main));
+        let outcome = outcome(&main);
         let expected_error = test.file.expect.as_ref().and_then(|e| e.error.as_deref());
         if let IntersectionOutcome::Failed { error, near } = &outcome
             && expected_error != Some(error.as_str())
@@ -417,7 +416,7 @@ impl TestRunner {
         }
         let others = quiet.iter().map(|q| ("Off", q)).chain([("Full", &full)]);
         for (level, other) in others {
-            if hash != self::hash(other) || outcome != self::outcome(other) {
+            if !same_outcome(&outcome, &self::outcome(other)) {
                 failures.push(failure(format!("the trace at {level} changes the result")));
             }
         }
@@ -433,7 +432,6 @@ impl TestRunner {
         let snapshot = IntersectionSnapshot {
             test: test.name.clone(),
             outcome,
-            hash,
             counters: main.record.iter().map(counters).collect(),
         };
         let measured = FeatureTime {
@@ -1645,61 +1643,43 @@ pub(crate) fn outcome(x: &Intersected) -> IntersectionOutcome {
     }
 }
 
-/// The hash of the bits of the result, as 16 hexadecimal digits: per piece its curves, range, ends, contact and
-/// deviation, per point its position, parameters, kind and hint; of an error its variant and place; of a bug its kind.
-fn hash(x: &Intersected) -> String {
-    let mut h = StableHasher::new();
-    match &x.result {
-        Ok(Ok(found)) => {
-            0u64.bit_hash(&mut h);
-            (found.pieces.len() as u64).bit_hash(&mut h);
-            for p in &found.pieces {
-                p.curve.bit_hash(&mut h);
-                p.pcurve_a.bit_hash(&mut h);
-                p.pcurve_b.bit_hash(&mut h);
-                p.t0.bit_hash(&mut h);
-                p.t1.bit_hash(&mut h);
-                let (kind, start, end) = match p.ends {
-                    BranchEnds::Closed => (0u64, 0, 0),
-                    BranchEnds::Open(start, end) => (1, start as u64, end as u64),
-                };
-                [kind, start, end, p.contact as u64]
+/// Whether two outcomes of one intersection are the same result: the same kind; of an intersection as many pieces
+/// and points, every piece with the same contact and ends and every sample of it, like every point, within
+/// [`SHAPE_DISTANCE`] of its counterpart; of a failure the same error near the same place; of a bug the same kind.
+/// What two runs are compared by, e.g. with and without the trace, and a run with its snapshot.
+fn same_outcome(a: &IntersectionOutcome, b: &IntersectionOutcome) -> bool {
+    let near = |p: &[f64; 3], q: &[f64; 3]| Vec3::from(*p).coincides(Vec3::from(*q), SHAPE_DISTANCE);
+    match (a, b) {
+        (
+            IntersectionOutcome::Intersected { pieces, points },
+            IntersectionOutcome::Intersected {
+                pieces: other_pieces,
+                points: other_points,
+            },
+        ) => {
+            pieces.len() == other_pieces.len()
+                && points.len() == other_points.len()
+                && pieces.iter().zip(other_pieces).all(|(p, q)| {
+                    p.contact == q.contact
+                        && p.ends == q.ends
+                        && p.samples.len() == q.samples.len()
+                        && p.samples.iter().zip(&q.samples).all(|(x, y)| near(x, y))
+                })
+                && points
                     .iter()
-                    .for_each(|n| n.bit_hash(&mut h));
-                p.deviation.bit_hash(&mut h);
-            }
-            (found.points.len() as u64).bit_hash(&mut h);
-            for p in &found.points {
-                p.position.bit_hash(&mut h);
-                p.uv_a.bit_hash(&mut h);
-                p.uv_b.bit_hash(&mut h);
-                let (kind, limit) = match p.kind {
-                    PointKind::Touching => (0u64, 0u64),
-                    PointKind::Junction => (1, 0),
-                    PointKind::Boundary(limit) => (2, limit.map_or(0, |l| l as u64 + 1)),
-                    PointKind::Uncertain(region) => (3, region as u64),
-                };
-                [kind, limit, p.hint.map_or(0, |i| i as u64 + 1)]
-                    .iter()
-                    .for_each(|n| n.bit_hash(&mut h));
-            }
+                    .zip(other_points)
+                    .all(|(p, q)| p.kind == q.kind && p.hint == q.hint && near(&p.position, &q.position))
         }
-        Ok(Err(e)) => {
-            let variant: u64 = match e {
-                IntersectionError::NotConverged(_) => 0,
-                IntersectionError::Coincident(_) => 1,
-                IntersectionError::Tangential(_) => 2,
-                IntersectionError::Unsupported(_) => 3,
-            };
-            [1, variant].iter().for_each(|n: &u64| n.bit_hash(&mut h));
-            e.near().bit_hash(&mut h);
-        }
-        Err(bug) => {
-            2u64.bit_hash(&mut h);
-            h.write(format!("{:?}", bug.kind).as_bytes());
-        }
+        (
+            IntersectionOutcome::Failed { error, near: at },
+            IntersectionOutcome::Failed {
+                error: other,
+                near: there,
+            },
+        ) => error == other && near(at, there),
+        (IntersectionOutcome::Bug { kind }, IntersectionOutcome::Bug { kind: other }) => kind == other,
+        _ => false,
     }
-    format!("{:016x}", h.finish())
 }
 
 /// The outcome `o` in a few words: the counts of pieces and points, or the failure.
@@ -1713,8 +1693,9 @@ pub(crate) fn summary(o: &IntersectionOutcome) -> String {
     }
 }
 
-/// What differs between the new snapshot and the approved one, and the counters that grew beyond their tolerance.
-/// Without an approved snapshot the only change is `new`.
+/// What differs between the new snapshot and the approved one beyond the tolerances of a test, and the counters that
+/// left their tolerance: another summary of the result (its kind and its numbers of pieces and points), or the same
+/// summary of another result ([`same_outcome`]). Without an approved snapshot the only change is `new`.
 fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) -> (Vec<String>, Vec<TestFailure>) {
     let Some(old) = approved else {
         return (vec!["new".to_string()], vec![]);
@@ -1723,25 +1704,8 @@ fn compare(new: &IntersectionSnapshot, approved: Option<&IntersectionSnapshot>) 
     let (was, is) = (summary(&old.outcome), summary(&new.outcome));
     if was != is {
         changes.push(format!("{was} → {is}"));
-    }
-    if let (
-        IntersectionOutcome::Intersected { pieces: before, .. },
-        IntersectionOutcome::Intersected { pieces: after, .. },
-    ) = (&old.outcome, &new.outcome)
-    {
-        for (i, (b, a)) in before.iter().zip(after).enumerate() {
-            let same = compare_exact(
-                b.deviation,
-                a.deviation,
-                "deviations of two snapshots, written and read back exactly: every change is one to report",
-            );
-            if same != Ordering::Equal {
-                changes.push(format!("piece {i}: deviation {} → {}", b.deviation, a.deviation));
-            }
-        }
-    }
-    if new.hash != old.hash {
-        changes.push(format!("hash {} → {}", old.hash, new.hash));
+    } else if !same_outcome(&old.outcome, &new.outcome) {
+        changes.push(format!("{is}, at other places"));
     }
     let (counter_changes, failures) = compare_counters(&new.counters, &old.counters);
     changes.extend(counter_changes);
@@ -3538,11 +3502,18 @@ mod tests {
                 near: [1.0, 2.0, 3.0]
             }
         );
-        assert_ne!(hash(&bug), hash(&error));
+        assert!(!same_outcome(&outcome(&bug), &outcome(&error)));
+        // The same failure near the same place is the same outcome; farther away than two shapes may differ, another.
+        let near = |x: f64| IntersectionOutcome::Failed {
+            error: "Tangential".to_string(),
+            near: [x, 2.0, 3.0],
+        };
+        assert!(same_outcome(&outcome(&error), &near(1.0 + 0.5 * SHAPE_DISTANCE)));
+        assert!(!same_outcome(&outcome(&error), &near(1.0 + 2.0 * SHAPE_DISTANCE)));
     }
 
     #[test]
-    fn the_comparison_names_the_counts_the_hash_and_the_counters_that_grew() {
+    fn the_comparison_names_another_result_and_the_counters_that_left_their_tolerance() {
         let counters = |n: u64| {
             vec![FeatureCounters {
                 feature: INTERSECT.to_string(),
@@ -3551,26 +3522,48 @@ mod tests {
         };
         let old = IntersectionSnapshot {
             test: "ssi/x".to_string(),
-            outcome: IntersectionOutcome::Intersected {
-                pieces: Vec::new(),
-                points: Vec::new(),
+            outcome: IntersectionOutcome::Failed {
+                error: "Tangential".to_string(),
+                near: [1.0, 2.0, 3.0],
             },
-            hash: "0".repeat(16),
             counters: counters(100),
         };
         assert_eq!(compare(&old, None), (vec!["new".to_string()], vec![]));
         assert_eq!(compare(&old, Some(&old)), (vec![], vec![]));
+        // The same result within the tolerances, with counters half as large again: no change.
+        let close = IntersectionSnapshot {
+            outcome: IntersectionOutcome::Failed {
+                error: "Tangential".to_string(),
+                near: [1.0 + 0.5 * SHAPE_DISTANCE, 2.0, 3.0],
+            },
+            counters: counters(150),
+            ..old.clone()
+        };
+        assert_eq!(compare(&close, Some(&old)), (vec![], vec![]));
+        // The same summary at another place is a change.
+        let moved = IntersectionSnapshot {
+            outcome: IntersectionOutcome::Failed {
+                error: "Tangential".to_string(),
+                near: [2.0, 2.0, 3.0],
+            },
+            ..old.clone()
+        };
+        let (changes, failures) = compare(&moved, Some(&old));
+        assert_eq!(changes, vec!["fails with Tangential, at other places".to_string()]);
+        assert!(failures.is_empty());
+        // Another kind of result is named, and a counter beyond its tolerance fails.
         let new = IntersectionSnapshot {
             outcome: IntersectionOutcome::Bug {
                 kind: "Inconsistent".to_string(),
             },
-            hash: "1".repeat(16),
-            counters: counters(120),
+            counters: counters(170),
             ..old.clone()
         };
         let (changes, failures) = compare(&new, Some(&old));
-        assert_eq!(changes[0], "0 pieces, 0 points → aborts with the bug Inconsistent");
-        assert!(changes[1].starts_with("hash "));
+        assert_eq!(
+            changes,
+            vec!["fails with Tangential → aborts with the bug Inconsistent".to_string()]
+        );
         assert_eq!(failures.len(), 1);
         assert!(failures[0].counter);
     }

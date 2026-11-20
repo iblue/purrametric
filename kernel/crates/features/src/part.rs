@@ -531,7 +531,7 @@ impl Part {
     }
 
     /// Regenerates every feature from the start into a new family of IDs, without a trace, because it computes the
-    /// same results again. Thanks to determinism the model and its names come out bit for bit the same.
+    /// same results again. Thanks to determinism the model and its names come out the same.
     ///
     /// # Errors
     /// The failure of the first feature that failed.

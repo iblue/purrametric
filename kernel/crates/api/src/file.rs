@@ -14,7 +14,7 @@
 //! ```
 //!
 //! The truth of a part is its list of features, so the file holds only that; the states are computed again when
-//! the file is opened, bit for bit the same thanks to determinism. Tokens are stored as their fixed values
+//! the file is opened. Tokens are stored as their fixed values
 //! ([`Token::value`]), which never change; the variants of this module's types are stored by their names, which are
 //! the file's own and do not follow renamings in the kernel. Hashes of names are computed again when they are read.
 //!
@@ -1177,7 +1177,7 @@ enum ConditionFile {
 }
 
 /// A reproduction file of a bug: everything to build the model from the start and run the failed feature again.
-/// The input state of the feature is not stored: it is computed bit for bit the same from the features before.
+/// The input state of the feature is not stored: it is computed again from the features before.
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct BugFileJson {

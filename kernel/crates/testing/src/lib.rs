@@ -7,7 +7,8 @@
 //! - [`PartTest`] and its [`Expectation`]s: one test per file of expectations, its part beside it.
 //! - [`IntersectionTest`]: the intersection of two faces of sheets in isolation, measured by its counters and its time.
 //! - [`Budget`]: the bounds of the counters and the times of a test, written in its file.
-//! - [`TestRunner`]: runs a test (validity, determinism, expectations, snapshot, comparison) and approves changes.
+//! - [`TestRunner`]: runs a test (validity, the same result with and without the trace, expectations, snapshot,
+//!   comparison) and approves changes.
 //! - [`IntersectionCall`] and [`CallSummary`]: the time and the counters of every call of an intersection in a run.
 //! - [`robust`]: the robust run of the intersection of two faces, random pairs from a seed checked against what
 //!   holds for every pair.
@@ -17,8 +18,9 @@
 //! - The binary `pm-testing` runs and approves from the command line and writes the report as JSON for the debug
 //!   tools of the UI; the integration test of this crate runs every test with `cargo test`.
 //!
-//! The verdicts follow the levels of the comparison with a snapshot: `Unchanged` (hash and counters the same),
-//! `Changed` (every check holds, but something differs: to be approved), `Failed` (a check fails; never approved).
+//! The verdicts follow the levels of the comparison with a snapshot: `Unchanged` (everything within the tolerances of
+//! a test), `Changed` (every check holds, but something differs beyond them: to be approved), `Failed` (a check
+//! fails, or a counter left its tolerance; approved only when named).
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod audit;
@@ -47,7 +49,10 @@ pub use library::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryFile, LibraryManifest, LibraryOutcome, LibraryResult,
     MANIFEST_FILE, build, chunk, panic_text, report, repository_library,
 };
-pub use runner::{AREA_TOLERANCE, BugFiles, COUNTER_TOLERANCE, MASS_TARGET, SHAPE_DISTANCE, SweepPoint, TestRunner};
+pub use runner::{
+    AREA_TOLERANCE, BugFiles, COUNTER_SLACK, COUNTER_TOLERANCE, MASS_TARGET, PLACE_TOLERANCE, SHAPE_DISTANCE,
+    SweepPoint, TestRunner, VOLUME_TOLERANCE,
+};
 pub use sketch_sources::SketchSources;
 pub use step_round_trip::{
     BodyRoundTrip, FaceDifference, TestRoundTrip, step_round_trip, step_round_trip_report, step_round_trips,

@@ -1,9 +1,9 @@
-//! Square root and the elementary functions, implemented here from their mathematics: the same bits on every platform,
+//! Square root and the elementary functions, implemented here from their mathematics: the same on every platform,
 //! and pure in the sense the compiler can prove.
 //!
 //! IEEE 754 does not prescribe correctly rounded `sin`, `cos`, `atan2`, `exp`, `ln` or `pow`, and the math libraries
 //! of the platforms deliver different last bits. These functions consist of basic operations of IEEE 754 alone (each
-//! correctly rounded and the same everywhere), without a fused multiply-add, so they compute the same bits natively and
+//! correctly rounded and the same everywhere), without a fused multiply-add, so they compute the same natively and
 //! in WebAssembly. `sqrt` is the operation of IEEE 754 itself, which every platform rounds correctly.
 //!
 //! The functions reduce their argument exactly or with the rounding carried as a double-double (sine and cosine by π/2

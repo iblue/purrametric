@@ -6,7 +6,6 @@
     "name": "Fillet 99",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "89504645a384824d",
   "bodies": [
     {
       "name": "Loft 1 · Body()",

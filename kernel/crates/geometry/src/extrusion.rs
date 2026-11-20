@@ -5,10 +5,9 @@
 //! rule, boxes and cones from those of the profile, conservative where the profile's are; nothing is sampled.
 
 use std::cmp::Ordering;
-use std::hash::Hasher;
 use std::sync::Arc;
 
-use pm_numerics::{ANGULAR_RESOLUTION, BitHash, Box2, Box3, Range, Transform, UpperBound, Vec2, Vec3, compare_exact};
+use pm_numerics::{ANGULAR_RESOLUTION, Box2, Box3, Range, Transform, UpperBound, Vec2, Vec3, compare_exact};
 
 use crate::analytic_box::{box3, plus3, sweep3};
 use crate::approximation::HigherDerivativeBounds;
@@ -119,7 +118,7 @@ impl ExtrusionSurface {
     /// The extrusion between the heights `v0` and `v1` as a NURBS surface with the same parameters, exact, where the
     /// profile is a NURBS curve without a winding: in u the knots, the control points and the weights of the profile
     /// (periodic where it is), in v degree 1 between two rows, the control points moved by v0 · d and v1 · d. Over the
-    /// knots of the profile it is the extrusion, bit for bit up to the rounding of the sums; beyond them the extension
+    /// knots of the profile it is the extrusion up to the rounding of the sums; beyond them the extension
     /// of the NURBS surface, not that of the profile. Empty for a profile of another type (a conic has no polynomial
     /// form in its parameter, the angle), for one that winds, and where the surface is not regular.
     ///
@@ -405,13 +404,6 @@ impl SurfaceEval for ExtrusionSurface {
             self.profile.transformed(t),
             t.apply_vector(self.direction),
         )))
-    }
-}
-
-impl BitHash for ExtrusionSurface {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.profile.bit_hash(state);
-        self.direction.bit_hash(state);
     }
 }
 

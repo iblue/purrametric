@@ -92,7 +92,7 @@ const SINE_CONDITION: f64 = 1.07;
 /// The same for the polynomial of the cosine kernel.
 const COSINE_CONDITION: f64 = 1.05;
 
-/// A bound of the error of [`sin`], [`cos`] and [`sin_cos`] (the same bits) in units in the last place of the exact
+/// A bound of the error of [`sin`], [`cos`] and [`sin_cos`] (the same values) in units in the last place of the exact
 /// value: 3, for every finite argument. Derived from the implementation, in units of u · |y| with u = 2⁻⁵³ and y the
 /// exact value, each of which is less than a unit in the last place of y (a unit of a number in [2ᵉ, 2ᵉ⁺¹) is 2u · 2ᵉ):
 ///
@@ -332,7 +332,7 @@ pub fn cos(x: f64) -> f64 {
     if (quadrant + 1) % 4 >= 2 { -value } else { value }
 }
 
-/// Sine and cosine of an angle in radians, in one reduction; the same bits as [`sin`] and [`cos`].
+/// Sine and cosine of an angle in radians, in one reduction; the same values as [`sin`] and [`cos`].
 ///
 /// # Cost
 /// As [`sin`], both polynomials.

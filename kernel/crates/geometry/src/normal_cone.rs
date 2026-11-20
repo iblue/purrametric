@@ -433,7 +433,7 @@ mod tests {
                 .largest_dot([q])
                 .max(NormalCone::new(axis, 0.3).largest_dot([-q]))
         );
-        // The bound of one vector is the largest of one vector, the same bits.
+        // The bound of one vector is the largest of one vector, the same values.
         let bound = NormalCone::new(axis, 0.3).dot_bound();
         assert_eq!(bound(q).max(bound(-q)), both);
         // Every direction of a grid over the cone, narrow and wide, stays below the bound; the bound is reached by the

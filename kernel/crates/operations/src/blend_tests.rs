@@ -269,7 +269,7 @@ fn a_round_of_a_cube_edge_wider_than_both_its_faces_does_not_fit() {
 fn a_face_lies_on_a_support_where_it_is_one_or_shares_the_surface_of_one() {
     // The cube with a slot 2 wide and 5 deep across its top: the top is cut into two faces on one plane, z = 10.
     // With the left half of the top and the front as the supports, the right half of the top lies on a support (it
-    // shares the surface of the left half bit for bit); the floor of the slot, on a parallel plane, the walls of the
+    // shares the surface of the left half); the floor of the slot, on a parallel plane, the walls of the
     // slot and the back do not.
     let mut world = World::new();
     let body = cube(&mut world);

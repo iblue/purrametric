@@ -474,7 +474,7 @@ impl State {
     }
 
     /// True if all objects have the same geometry: the same surface (faces), curve (edges) or point (vertices), the
-    /// same shared object or bit-identical analytic data. Purely combinatorial, without tolerance. Objects of other
+    /// same shared object or equal analytic data. Purely combinatorial, without tolerance. Objects of other
     /// kinds, or of mixed kinds, have the same geometry only if they are one object.
     ///
     /// # Cost

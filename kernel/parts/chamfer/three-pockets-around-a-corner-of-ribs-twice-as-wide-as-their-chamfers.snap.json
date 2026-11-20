@@ -6,7 +6,6 @@
     "name": "Chamfer 1",
     "error": "Operation.Blend.NotManifold"
   },
-  "hash": "723f87fd810d3117",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

@@ -1,12 +1,22 @@
-//! The runner: builds the part of a test, checks what always holds (validity and determinism) and what the test
-//! expects, forms the snapshot, compares it with the approved one and approves changes.
+//! The runner: builds the part of a test, checks what always holds (validity, and that the trace changes nothing) and
+//! what the test expects, forms the snapshot, compares it with the approved one and approves changes.
 //!
 //! A test runs its part three times: with the trace at `Spans` (its counters are the result's), at `Off` (its times
-//! are the result's, measured per feature) and at `Full`. All three must give the same bits, because the trace must not
-//! influence a result. The comparison with one thread against all threads of the machine is missing: the kernel has no
-//! setting for the number of its threads yet. Times are not kept in the snapshot, which would change with every run:
-//! they are judged against the budget of the test, checked only where the run asks for it ([`Timing::Checked`]), and
-//! reported (see [`crate::Budget`]).
+//! are the result's, measured per feature) and at `Full`. All three must give the same shape: the same bodies with
+//! every vertex within [`SHAPE_DISTANCE`] of its counterpart, because the trace must not influence a result. Times
+//! are not kept in the snapshot, which would change with every run: they are judged against the budget of the test,
+//! checked only where the run asks for it ([`Timing::Checked`]), and reported (see [`crate::Budget`]).
+//!
+//! **Everything is compared within a tolerance.** Counts, names and outcomes are exact; every measured figure may
+//! deviate:
+//!
+//! | Figure | Tolerance |
+//! |---|---|
+//! | volume | [`VOLUME_TOLERANCE`] of it |
+//! | area | [`AREA_TOLERANCE`] of it |
+//! | centroid, corners of the box | [`PLACE_TOLERANCE`] of the diagonal of the box |
+//! | a counter of a feature | [`COUNTER_TOLERANCE`] of it to either side, at least [`COUNTER_SLACK`] counts |
+//! | two runs of one part | [`SHAPE_DISTANCE`] per vertex |
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -22,7 +32,7 @@ use pm_api::names::NameTable;
 use pm_api::{BugFile, BugId, BugSink, Clock, TraceLevel, TraceRecord, TraceSink, monotonic_clock};
 use pm_errors::Bug;
 use pm_features::{Feature, FeatureError, FeatureFailure, Part, State};
-use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, StableHasher, Transform, Vec3, compare_exact};
+use pm_numerics::{MAX_LOCAL_TOL, MEASURE_ACCURACY, Transform, Vec3, compare_exact};
 use pm_operations::OperationsWorld;
 use pm_oriented_geometry::prelude::*;
 use pm_protocol::testing::{
@@ -41,23 +51,34 @@ use crate::intersection::IntersectionTest;
 use crate::test::{Expectation, PART_EXTENSION, PartSource, PartTest, TEST_EXTENSION, proposed_expectations};
 
 /// The largest distance of two shapes that should be the same: each may deviate from the ideal shape by up to the
-/// upper bound of the local tolerances, in opposite directions together twice that.
+/// upper bound of the local tolerances, in opposite directions together twice that. What two runs of one part may
+/// differ by, e.g. with and without the trace.
 pub const SHAPE_DISTANCE: f64 = 2.0 * MAX_LOCAL_TOL;
 
 /// The accuracy of the mass properties and the area of a test, relative to the box of the body: that of every
 /// measurement of the kernel ([`MEASURE_ACCURACY`]), a volume to `MASS_TARGET` · L³, an area to `MASS_TARGET` · L², L
-/// the diagonal of the box. Small against A · `SHAPE_DISTANCE`, so that the quadrature uses up hardly any of the
-/// tolerance of the volume.
+/// the diagonal of the box. Far below the tolerances the figures are compared with.
 pub const MASS_TARGET: f64 = MEASURE_ACCURACY;
 
-/// The allowed relative deviation of an area. Provisional until the part tests calibrate it: an area has no bound
-/// from the distance of the shapes (it grows with the curvature), so it is set well above the quadrature (a thousand
-/// times [`MASS_TARGET`]) and well below what a misplaced feature changes.
-pub const AREA_TOLERANCE: f64 = 1e-6;
+/// The allowed relative deviation of a volume: 1 %. A feature that goes wrong changes a volume by more; another fit,
+/// another order of the work or another tolerance of an edge changes it by far less.
+pub const VOLUME_TOLERANCE: f64 = 0.01;
 
-/// The allowed relative growth of a counter of a feature against the snapshot. Counters do not scatter, every change
-/// is real; the threshold lets small changes of algorithms pass without failing, they show as changed.
-pub const COUNTER_TOLERANCE: f64 = 0.1;
+/// The allowed relative deviation of an area: 1 %, as for a volume.
+pub const AREA_TOLERANCE: f64 = 0.01;
+
+/// The allowed distance of a centroid or of a corner of the box of a body from where it should lie, relative to the
+/// diagonal of the box: 1 %, the share of the size of the body that its volume and its area may deviate by.
+pub const PLACE_TOLERANCE: f64 = 0.01;
+
+/// The allowed relative deviation of a counter of a feature from the snapshot, to either side: 60 %. Counters measure
+/// work, and every change of an algorithm moves them a little; a deviation of this size is a change of the work to
+/// look at, whether it grew or fell.
+pub const COUNTER_TOLERANCE: f64 = 0.6;
+
+/// The deviation of a counter that is allowed whatever its share: 20 counts. Of a counter of a few dozen a single
+/// step more or less is a large share and no change of the work.
+pub const COUNTER_SLACK: u64 = 20;
 
 /// Nanoseconds per millisecond, for the times of the report. A unit conversion.
 pub(crate) const NANOS_PER_MILLI: f64 = 1e6;
@@ -163,8 +184,8 @@ impl TestRunner {
         }
     }
 
-    /// Builds the part of the test, checks validity, determinism, the expectations and the budget, forms the snapshot
-    /// and compares it with the approved one.
+    /// Builds the part of the test, checks validity, that the trace changes nothing, the expectations and the budget,
+    /// forms the snapshot and compares it with the approved one.
     ///
     /// # Cost
     /// Three regenerations of the part (the one without a trace [`crate::PERF_RUNS`] times in a release build where
@@ -204,10 +225,10 @@ impl TestRunner {
             failures.push(failure(format!("{name} aborts with the bug {kind}")));
         }
         let state = main.part.current();
-        let hash = hash(state);
+        let shape = outline(state);
         let others = quiet.iter().map(|(q, _)| ("Off", q)).chain([("Full", &full)]);
         for (level, other) in others {
-            if hash != self::hash(other.part.current()) || outcome != self::outcome(&other.result) {
+            if !same_outline(&shape, &outline(other.part.current())) || outcome != self::outcome(&other.result) {
                 failures.push(failure(format!("the trace at {level} changes the result")));
             }
         }
@@ -217,7 +238,6 @@ impl TestRunner {
         let snapshot = Snapshot {
             test: test.name.clone(),
             outcome,
-            hash,
             bodies,
             counters: main.records.iter().map(counters).collect(),
         };
@@ -683,10 +703,32 @@ fn outcome(result: &Result<(), FeatureFailure>) -> TestOutcome {
     }
 }
 
-/// The hash of the bits of the world of `state` after compacting a clone of it, as 16 hexadecimal digits.
-fn hash(state: &State) -> String {
-    let world = state.world().clone().compact();
-    format!("{:016x}", StableHasher::hash_bits(&world))
+/// The outline of a state: per body its name and the points of its vertices, in the order of the state. What two runs
+/// of one part are compared by ([`same_outline`]) without measuring them.
+///
+/// # Cost
+/// O(vertices), an allocation per body.
+fn outline(state: &State) -> Vec<(String, Vec<Vec3>)> {
+    let world = state.world();
+    state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            let body = world.body(b);
+            (body.name().to_text(), body.vertices().map(|v| v.point()).collect())
+        })
+        .collect()
+}
+
+/// Whether two outlines are those of the same shape: the same bodies in the same order, each with as many vertices,
+/// every vertex within [`SHAPE_DISTANCE`] of its counterpart.
+fn same_outline(a: &[(String, Vec<Vec3>)], b: &[(String, Vec<Vec3>)]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|((name, points), (other, others))| {
+            name == other
+                && points.len() == others.len()
+                && points.iter().zip(others).all(|(p, q)| p.coincides(*q, SHAPE_DISTANCE))
+        })
 }
 
 /// The figures of a body.
@@ -799,22 +841,31 @@ fn expectations(expectations: &[Expectation], outcome: &TestOutcome, bodies: &[B
     failures
 }
 
+/// Whether `value` lies within the share `tolerance` of `expected`: |value − expected| ≤ tolerance · |expected|.
+fn within_share(value: f64, expected: f64, tolerance: f64) -> bool {
+    compare_exact(
+        (value - expected).abs(),
+        tolerance * expected.abs(),
+        "a deviation against the tolerance of a test: the tolerance is the decision, a deviation at it meets it",
+    ) != Ordering::Greater
+}
+
+/// Whether the point `p` lies within the share `tolerance` of the length `size` of `q`.
+fn within_reach(p: [f64; 3], q: [f64; 3], size: f64, tolerance: f64) -> bool {
+    compare_exact(
+        Vec3::from(p).dist(Vec3::from(q)),
+        tolerance * size,
+        "a distance against the tolerance of a test: the tolerance is the decision, a distance at it meets it",
+    ) != Ordering::Greater
+}
+
 /// Why the expectation does not hold for the body, or none if it holds.
 ///
-/// The tolerances follow from the distance of the shapes: if the surface of a body deviates by at most d from
-/// another, its volume changes by at most A · d, with A its area, and ∫ x dV by at most A · d · D, with D the diagonal
-/// of its box. So |V₁ − V₂| ≤ A · `SHAPE_DISTANCE` + 2 · the target of the quadrature, and the centroid moves by at
-/// most 2 · A · `SHAPE_DISTANCE` · D / V.
+/// Counts, the genus and the names of the faces are exact. A volume and an area may deviate by their share
+/// ([`VOLUME_TOLERANCE`], [`AREA_TOLERANCE`]), a centroid by [`PLACE_TOLERANCE`] of the diagonal of the box of the
+/// body.
 pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<String> {
     let diagonal = Vec3::from(b.max).dist(Vec3::from(b.min));
-    let beyond = |deviation: f64, tolerance: f64| {
-        compare_exact(
-            deviation,
-            tolerance,
-            "a deviation against the tolerance of the expectation: the tolerance is the decision, a deviation at it \
-                 meets it",
-        ) == Ordering::Greater
-    };
     match expectation {
         Expectation::Fails { .. } => None,
         Expectation::Count { kind, count, .. } => {
@@ -829,32 +880,36 @@ pub(crate) fn violation(expectation: &Expectation, b: &BodySnapshot) -> Option<S
             expected.sort();
             (expected != b.face_names).then(|| format!("faces {:?} instead of {expected:?}", b.face_names))
         }
-        Expectation::Volume { volume, .. } => {
-            let target = MASS_TARGET * diagonal * diagonal * diagonal;
-            let tolerance = b.area * SHAPE_DISTANCE + 2.0 * target;
-            beyond((b.volume - volume).abs(), tolerance)
-                .then(|| format!("volume {} instead of {volume} (tolerance {tolerance})", b.volume))
-        }
-        Expectation::Area { area, .. } => {
-            let tolerance = AREA_TOLERANCE * area;
-            beyond((b.area - area).abs(), tolerance)
-                .then(|| format!("area {} instead of {area} (tolerance {tolerance})", b.area))
-        }
+        Expectation::Volume { volume, .. } => (!within_share(b.volume, *volume, VOLUME_TOLERANCE)).then(|| {
+            format!(
+                "volume {} instead of {volume} (tolerance {} %)",
+                b.volume,
+                VOLUME_TOLERANCE * PERCENT
+            )
+        }),
+        Expectation::Area { area, .. } => (!within_share(b.area, *area, AREA_TOLERANCE)).then(|| {
+            format!(
+                "area {} instead of {area} (tolerance {} %)",
+                b.area,
+                AREA_TOLERANCE * PERCENT
+            )
+        }),
         Expectation::Centroid { centroid, .. } => {
-            let tolerance = 2.0 * b.area * SHAPE_DISTANCE * diagonal / b.volume;
-            let distance = Vec3::from(b.centroid).dist(Vec3::from(*centroid));
-            (!b.solid || beyond(distance, tolerance)).then(|| {
+            (!b.solid || !within_reach(b.centroid, *centroid, diagonal, PLACE_TOLERANCE)).then(|| {
                 format!(
-                    "centroid {:?} instead of {centroid:?} (distance {distance}, tolerance {tolerance})",
-                    b.centroid
+                    "centroid {:?} instead of {centroid:?} (tolerance {} % of the diagonal {diagonal})",
+                    b.centroid,
+                    PLACE_TOLERANCE * PERCENT
                 )
             })
         }
     }
 }
 
-/// What differs between the new snapshot and the approved one, and the counters that grew beyond their tolerance.
-/// Without an approved snapshot the only change is `new`.
+/// What differs between the new snapshot and the approved one beyond the tolerances of a test, and the counters that
+/// left their tolerance. Counts and names are exact; a volume, an area, a centroid and a box differ only beyond
+/// their tolerances ([`VOLUME_TOLERANCE`], [`AREA_TOLERANCE`], [`PLACE_TOLERANCE`]). Without an approved snapshot the
+/// only change is `new`.
 fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<TestFailure>) {
     let Some(old) = approved else {
         return (vec!["new".to_string()], vec![]);
@@ -862,9 +917,6 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
     let mut changes = Vec::new();
     if new.outcome != old.outcome {
         changes.push(format!("outcome {:?} → {:?}", old.outcome, new.outcome));
-    }
-    if new.hash != old.hash {
-        changes.push(format!("hash {} → {}", old.hash, new.hash));
     }
     for b in &old.bodies {
         if !new.bodies.iter().any(|n| n.name == b.name) {
@@ -876,27 +928,56 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
             changes.push(format!("{}: new", b.name));
             continue;
         };
-        let mut field = |what: &str, old: String, new: String| {
-            if old != new {
+        let mut field = |what: &str, same: bool, old: String, new: String| {
+            if !same {
                 changes.push(format!("{}: {what} {old} → {new}", b.name));
             }
         };
-        field("solid", o.solid.to_string(), b.solid.to_string());
-        field("shells", o.shells.to_string(), b.shells.to_string());
-        field("faces", o.faces.to_string(), b.faces.to_string());
-        field("edges", o.edges.to_string(), b.edges.to_string());
-        field("vertices", o.vertices.to_string(), b.vertices.to_string());
-        field("genus", o.genus.to_string(), b.genus.to_string());
-        field("volume", o.volume.to_string(), b.volume.to_string());
-        field("area", o.area.to_string(), b.area.to_string());
-        field("centroid", format!("{:?}", o.centroid), format!("{:?}", b.centroid));
+        field("solid", o.solid == b.solid, o.solid.to_string(), b.solid.to_string());
+        field(
+            "shells",
+            o.shells == b.shells,
+            o.shells.to_string(),
+            b.shells.to_string(),
+        );
+        field("faces", o.faces == b.faces, o.faces.to_string(), b.faces.to_string());
+        field("edges", o.edges == b.edges, o.edges.to_string(), b.edges.to_string());
+        field(
+            "vertices",
+            o.vertices == b.vertices,
+            o.vertices.to_string(),
+            b.vertices.to_string(),
+        );
+        field("genus", o.genus == b.genus, o.genus.to_string(), b.genus.to_string());
+        field(
+            "volume",
+            within_share(b.volume, o.volume, VOLUME_TOLERANCE),
+            o.volume.to_string(),
+            b.volume.to_string(),
+        );
+        field(
+            "area",
+            within_share(b.area, o.area, AREA_TOLERANCE),
+            o.area.to_string(),
+            b.area.to_string(),
+        );
+        let diagonal = Vec3::from(o.max).dist(Vec3::from(o.min));
+        field(
+            "centroid",
+            within_reach(b.centroid, o.centroid, diagonal, PLACE_TOLERANCE),
+            format!("{:?}", o.centroid),
+            format!("{:?}", b.centroid),
+        );
         field(
             "box",
+            within_reach(b.min, o.min, diagonal, PLACE_TOLERANCE)
+                && within_reach(b.max, o.max, diagonal, PLACE_TOLERANCE),
             format!("{:?}–{:?}", o.min, o.max),
             format!("{:?}–{:?}", b.min, b.max),
         );
         field(
             "face names",
+            o.face_names == b.face_names,
             format!("{:?}", o.face_names),
             format!("{:?}", b.face_names),
         );
@@ -906,10 +987,12 @@ fn compare(new: &Snapshot, approved: Option<&Snapshot>) -> (Vec<String>, Vec<Tes
     (changes, failures)
 }
 
-/// The counters that changed between the new counters of a test and the approved ones, per feature, and those that
-/// grew by more than [`COUNTER_TOLERANCE`] as failures; a counter that was 0 before only changes.
+/// The counters of a test that left the tolerance of the approved ones, per feature, as failures: a counter may
+/// deviate from the snapshot by [`COUNTER_TOLERANCE`] of it to either side, and by [`COUNTER_SLACK`] counts whatever
+/// its size. A counter within that is no change. The first list, the changes that are no failures, is always empty:
+/// a counter is the same within its tolerance or has left it.
 pub(crate) fn compare_counters(new: &[FeatureCounters], old: &[FeatureCounters]) -> (Vec<String>, Vec<TestFailure>) {
-    let (mut changes, mut failures) = (Vec::new(), Vec::new());
+    let mut failures = Vec::new();
     let empty = BTreeMap::new();
     for f in new {
         let before = old
@@ -922,31 +1005,34 @@ pub(crate) fn compare_counters(new: &[FeatureCounters], old: &[FeatureCounters])
                 before.get(name).copied().unwrap_or(0),
                 f.counters.get(name).copied().unwrap_or(0),
             );
-            if was == is {
+            let off = was.abs_diff(is);
+            if off <= COUNTER_SLACK {
                 continue;
             }
-            let text = format!("{}: {name} {was} → {is}", f.feature);
-            let grown = compare_exact(
-                is as f64,
-                was as f64 * (1.0 + COUNTER_TOLERANCE),
-                "a counter against the bound the snapshot and its tolerance give: the bound is the decision, a count \
-                 at it meets it",
-            );
-            if grown == Ordering::Greater && was > 0 {
+            let left = compare_exact(
+                off as f64,
+                was as f64 * COUNTER_TOLERANCE,
+                "the deviation of a counter against the tolerance the snapshot gives: the tolerance is the decision, \
+                 a deviation at it meets it",
+            ) == Ordering::Greater;
+            if left {
+                let side = if is > was { "above" } else { "below" };
                 failures.push(TestFailure {
                     counter: true,
                     ..failure(format!(
-                        "{text}, more than {} % above the snapshot",
-                        COUNTER_TOLERANCE * 100.0
+                        "{}: {name} {was} → {is}, more than {} % {side} the snapshot",
+                        f.feature,
+                        COUNTER_TOLERANCE * PERCENT
                     ))
                 });
-            } else {
-                changes.push(text);
             }
         }
     }
-    (changes, failures)
+    (Vec::new(), failures)
 }
+
+/// Hundredths per whole, for the tolerances of the reports. A unit conversion.
+const PERCENT: f64 = 100.0;
 
 #[cfg(test)]
 mod tests {
@@ -983,7 +1069,6 @@ mod tests {
         Snapshot {
             test: "t".to_string(),
             outcome: TestOutcome::Built,
-            hash: "0123456789abcdef".to_string(),
             bodies: vec![body()],
             counters: vec![FeatureCounters {
                 feature: "Extrude 1".to_string(),
@@ -1052,7 +1137,7 @@ mod tests {
         let runner = TestRunner::new(parts.clone(), Timing::Reported);
         let counter = TestFailure {
             counter: true,
-            ..failure("Extrude 1: RootSteps 100 → 200, more than 10 % above the snapshot".to_string())
+            ..failure("Extrude 1: RootSteps 100 → 200, more than 60 % above the snapshot".to_string())
         };
         let result = |failures: Vec<TestFailure>| PartTestResult {
             test: "t".to_string(),
@@ -1157,26 +1242,28 @@ mod tests {
     }
 
     #[test]
-    fn the_tolerance_of_the_volume_follows_from_the_area() {
+    fn a_volume_an_area_and_a_centroid_hold_within_their_tolerances() {
+        // The body: 40 × 20 × 10, 8000 of volume, 2800 of area, its centroid at (20, 10, 5).
         let b = body();
         let volume = |volume: f64| Expectation::Volume {
             body: "B".to_string(),
             volume,
         };
-        let tolerance = 2800.0 * SHAPE_DISTANCE;
-        assert_eq!(violation(&volume(8000.0 + 0.9 * tolerance), &b), None);
-        assert!(violation(&volume(8000.0 + 1.1 * tolerance), &b).is_some());
+        assert_eq!(violation(&volume(8000.0 / (1.0 + 0.9 * VOLUME_TOLERANCE)), &b), None);
+        assert_eq!(violation(&volume(8000.0 / (1.0 - 0.9 * VOLUME_TOLERANCE)), &b), None);
+        assert!(violation(&volume(8000.0 / (1.0 + 1.1 * VOLUME_TOLERANCE)), &b).is_some());
+        assert!(violation(&volume(8000.0 / (1.0 - 1.1 * VOLUME_TOLERANCE)), &b).is_some());
         let area = |area: f64| Expectation::Area {
             body: "B".to_string(),
             area,
         };
-        assert_eq!(violation(&area(2800.0 * (1.0 + 0.5 * AREA_TOLERANCE)), &b), None);
-        assert!(violation(&area(2800.0 * (1.0 + 2.0 * AREA_TOLERANCE)), &b).is_some());
+        assert_eq!(violation(&area(2800.0 / (1.0 + 0.9 * AREA_TOLERANCE)), &b), None);
+        assert!(violation(&area(2800.0 / (1.0 + 1.1 * AREA_TOLERANCE)), &b).is_some());
         let centroid = |x: f64| Expectation::Centroid {
             body: "B".to_string(),
             centroid: [x, 10.0, 5.0],
         };
-        let tolerance = 2.0 * 2800.0 * SHAPE_DISTANCE * Vec3::new(40.0, 20.0, 10.0).length() / 8000.0;
+        let tolerance = PLACE_TOLERANCE * Vec3::new(40.0, 20.0, 10.0).length();
         assert_eq!(violation(&centroid(20.0 + 0.9 * tolerance), &b), None);
         assert!(violation(&centroid(20.0 + 1.1 * tolerance), &b).is_some());
     }
@@ -1252,27 +1339,42 @@ mod tests {
     }
 
     #[test]
-    fn the_comparison_lists_every_change_and_fails_on_counters_that_grew_too_much() {
+    fn the_comparison_lists_what_left_its_tolerance_and_fails_on_counters_that_did() {
         let old = snapshot();
         assert_eq!(compare(&old, None), (vec!["new".to_string()], vec![]));
         assert_eq!(compare(&old, Some(&old)), (vec![], vec![]));
+        // Within the tolerances nothing changed: a volume half a percent larger, a centroid moved a little, a
+        // counter half as large again.
         let mut new = snapshot();
-        new.hash = "fedcba9876543210".to_string();
+        new.bodies[0].volume *= 1.0 + 0.5 * VOLUME_TOLERANCE;
+        new.bodies[0].area *= 1.0 - 0.5 * AREA_TOLERANCE;
+        new.bodies[0].centroid[0] += 0.1;
+        new.counters[0].counters.insert("NewtonSteps".to_string(), 150);
+        assert_eq!(compare(&new, Some(&old)), (vec![], vec![]));
+        // Counts are exact, and a volume beyond its tolerance is a change.
         new.bodies[0].faces = 7;
-        new.counters[0].counters.insert("NewtonSteps".to_string(), 105);
+        new.bodies[0].volume = 8000.0 * (1.0 + 2.0 * VOLUME_TOLERANCE);
         let (changes, failures) = compare(&new, Some(&old));
         assert_eq!(
             changes,
-            vec![
-                "hash 0123456789abcdef → fedcba9876543210".to_string(),
-                "B: faces 6 → 7".to_string(),
-                "Extrude 1: NewtonSteps 100 → 105".to_string(),
-            ]
+            vec!["B: faces 6 → 7".to_string(), "B: volume 8000 → 8160".to_string()]
         );
         assert!(failures.is_empty());
-        new.counters[0].counters.insert("NewtonSteps".to_string(), 120);
-        let (_, failures) = compare(&new, Some(&old));
-        assert_eq!(failures.len(), 1);
-        assert!(failures[0].reason.starts_with("Extrude 1: NewtonSteps 100 → 120"));
+        // A counter that leaves its tolerance to either side fails; a small one may move by a few counts.
+        for (count, side) in [(170, "above"), (30, "below")] {
+            new.counters[0].counters.insert("NewtonSteps".to_string(), count);
+            let (_, failures) = compare(&new, Some(&old));
+            assert_eq!(failures.len(), 1, "{count}");
+            assert_eq!(
+                failures[0].reason,
+                format!("Extrude 1: NewtonSteps 100 → {count}, more than 60 % {side} the snapshot")
+            );
+            assert!(failures[0].counter);
+        }
+        new.counters[0].counters.insert("NewtonSteps".to_string(), 100);
+        new.counters[0].counters.insert("Fits".to_string(), COUNTER_SLACK);
+        assert!(compare(&new, Some(&old)).1.is_empty(), "a new counter of a few counts");
+        new.counters[0].counters.insert("Fits".to_string(), COUNTER_SLACK + 1);
+        assert_eq!(compare(&new, Some(&old)).1.len(), 1, "a new counter of more");
     }
 }

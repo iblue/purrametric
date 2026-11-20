@@ -318,8 +318,8 @@ pub fn bernstein_product<P: VectorSpace>(f: &[f64], g: &[P], out: &mut [P]) {
     });
 }
 
-/// [`bernstein_product`] of two scalar polynomials over any arithmetic of [`JetScalar`]: numbers, with the same
-/// bits as [`bernstein_product`], or ranges, whose products and quotients round outward, so that the coefficients
+/// [`bernstein_product`] of two scalar polynomials over any arithmetic of [`JetScalar`]: numbers, with the
+/// values of [`bernstein_product`], or ranges, whose products and quotients round outward, so that the coefficients
 /// over ranges hold those of the exact product (the quotient of the binomials is taken in the arithmetic).
 ///
 /// # Preconditions

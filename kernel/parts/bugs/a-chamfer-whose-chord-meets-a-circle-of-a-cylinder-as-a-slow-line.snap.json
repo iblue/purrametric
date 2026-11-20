@@ -6,7 +6,6 @@
     "name": "Chamfer 2",
     "error": "Operation.Blend.Unclosed"
   },
-  "hash": "fa2ba82af22b1aba",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

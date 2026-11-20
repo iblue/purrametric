@@ -6,7 +6,6 @@
     "name": "Fillet 2",
     "error": "Operation.Blend.Breakthrough"
   },
-  "hash": "e42794abc0eb78a9",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

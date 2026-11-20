@@ -6,7 +6,6 @@
     "name": "Fillet 1",
     "error": "Operation.Blend.Unsupported.Strip"
   },
-  "hash": "ba82991f6d567726",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",

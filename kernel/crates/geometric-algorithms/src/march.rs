@@ -3,7 +3,7 @@
 //! guide, the points of the branch, grows in chunks as far as the search reads it, each chunk only from its
 //! predecessor; the pieces between the nodes of the guide, refined where needed, grow span by span of the guide as far
 //! as the search reads them, each span only after its predecessor. So the branch is traced as far as the search reads
-//! it, and the data of a range are the same bits however far it was read before.
+//! it, and the data of a range are the same values however far it was read before.
 //!
 //! **Tracing a branch.** A step from a node: the tangent T = n_a × n_b / |n_a × n_b| (with n_a, n_b the normals of a
 //! and b), the curvature vector κ = α · n_a + β · n_b with α + c · β = κ_a and c · α + β = κ_b (c = n_a · n_b, κ_a and
@@ -33,7 +33,7 @@
 //! after Hermite from the values and the first and second derivatives at both nodes: position, tangent and curvature
 //! vector; (u, v), their rates and their second derivatives. Neighbouring pieces share a node and so join C2, also
 //! across chunks and where a closed branch closes, and a piece depends only on its two nodes, so that every place has
-//! the same bits however far the branch was read. A span of the guide is refined before it is read: where the
+//! the same values however far the branch was read. A span of the guide is refined before it is read: where the
 //! piece between two nodes deviates at its middle from the exact point there by more than [`FIT_ACCURACY`], the exact
 //! point becomes a node in between ([`SurfacePair::node`]), down to pieces of twice [`MARCH_MIN_STEP`]. The error of
 //! a piece is that of quintic interpolation, O(h⁶), so one check at the middle bounds it and refinement is rare.
@@ -453,7 +453,7 @@ pub enum Condition {
 
 /// Two surfaces in their order, with the side that enters by its signed distance: what the corrector of an
 /// intersection works on. Every computation of a point of an intersection goes through it, so that the same point is
-/// the same bits for everyone who computes it.
+/// the same values for everyone who computes it.
 ///
 /// Invariant: the surface of `implicit` has a signed distance ([`Surface::implicit`]). Established by
 /// [`SurfacePair::new`].
@@ -2753,7 +2753,7 @@ impl TracedBranch {
     /// proven to lie in the domain of the surface ([`lies_in_domains`]): the deviation evaluates both surfaces at the
     /// middle of the piece, and an evaluation beyond an end of the domain is a violated precondition. The nodes lie in
     /// it, held by the corrector; between them the quintic can reach beyond an end its true curve touches from within,
-    /// by its error. The data keep their bits wherever the pieces lie within: they are proven, not changed.
+    /// by its error. The data stay as they are wherever the pieces lie within: they are proven, not changed.
     ///
     /// # Preconditions
     /// Chunk k exists and has more than i spans.
@@ -3184,7 +3184,7 @@ impl TracedBranch {
     }
 
     /// The span of pieces in `direction` that holds t, see [`TracedBranch::locate`]; empty where the pieces end before
-    /// t. On every node the span of lower t, also where it lies in the next chunk, so that the curve has the same bits
+    /// t. On every node the span of lower t, also where it lies in the next chunk, so that the curve is the same
     /// at a node however the chunks divide the guide; where that span has no pieces, the other span holds the node at
     /// its end.
     fn span_holding(&self, direction: Direction, t: f64) -> Option<&SpanPieces> {
@@ -3389,7 +3389,7 @@ fn piece_polynomial(n0: &GuideNode, n1: &GuideNode) -> Coefficients<Joint> {
 /// take ([`TracedBranch::curves`]).
 ///
 /// The Bézier points are kept beside the power basis, not converted back from it: the first and the last point of a
-/// piece are its nodes exactly, so the data end at a node with its bits.
+/// piece are its nodes themselves, so the data end at a node.
 ///
 /// Invariant: `points` has one entry per piece of `pieces`, the Bézier points from which that piece was built.
 /// Established by [`GuideSpline::new`].
@@ -3864,8 +3864,8 @@ impl TracedBranch {
     /// space, `pcurves` on a and b) beyond their end `end` (0 the start, 1 the end), nothing traced yet, with the
     /// parameter t_end of that end: traced from the end with its 2-jet as the first node over the same parameter, t of
     /// the branch being the parameter of the data less t_end. Its data ([`TracedBranch::continued_data`]) start with
-    /// that 2-jet bitwise: their first node is the position, the derivative and the second derivative of `curve` and of
-    /// both `pcurves` at the end, the same bits. A pure function of its arguments: the same question gives the same
+    /// that 2-jet: their first node is the position, the derivative and the second derivative of `curve` and of
+    /// both `pcurves` at the end. A pure function of its arguments: the same question gives the same
     /// branch. The continuation closes at the far end of the data ([`DomainLimit::Loop`]), not at its own first node.
     ///
     /// # Preconditions
@@ -4142,7 +4142,7 @@ mod tests {
     #[test]
     fn pieces_built_span_by_span_are_those_built_in_one_go() {
         // In one go: the whole reach first. Span by span: from the seed outwards each way, one point per span, and
-        // behind before ahead. Every point, derivative, box and deviation has the same bits.
+        // behind before ahead. Every point, derivative, box and deviation has the same values.
         let whole = crossed_cylinders();
         let range = whole
             .domain(f64::NEG_INFINITY, f64::INFINITY)
@@ -4173,7 +4173,7 @@ mod tests {
             let (a, b) = if w[0] < w[1] { (w[0], w[1]) } else { (w[1], w[0]) };
             assert_eq!(stepwise.deviation_over(a, b), whole.deviation_over(a, b), "over {w:?}");
         }
-        // The data of the whole reach: the same bits.
+        // The data of the whole reach: the same values.
         let ends = [DomainLimit::EndOfData; 2];
         let (x, y) = (
             stepwise.curves(lo, hi, ends).expect("regular"),
@@ -4343,7 +4343,7 @@ mod tests {
                 (d.start, d.end),
                 (Some(DomainLimit::EndOfData), Some(DomainLimit::EndOfData))
             );
-            // The point of the data is the control point at the join, the same bits; the point and the derivatives come
+            // The point of the data is the control point at the join itself; the point and the derivatives come
             // back from the control points up to the rounding of the evaluation.
             let jet = data.curve.derivatives_at(t_end, 2);
             let own = piece.curve.derivatives_at(t_end, 2);
@@ -4556,7 +4556,7 @@ mod tests {
     #[test]
     fn the_data_of_a_branch_go_on_as_their_continuation() {
         // The general case through the curves of an edge: the data in space and in both parameter planes, bounded where
-        // the data end. The same bits as the continuation of the data themselves.
+        // the data end. The same values as the continuation of the data themselves.
         let branch = crossed_cylinders();
         let (data, piece) = continued(&branch, (-2.5, 3.5), 1, 9.0);
         let piece = piece.expect("reaches");
@@ -4583,7 +4583,7 @@ mod tests {
         let within = continued_on(&curve, [&carriers[0], &carriers[1]], (0.0, 3.5)).expect("within the data");
         assert_eq!(within.curve, curve);
         // The carriers in the other order (the lanes of an edge in the order of its faces, a mirror image): n_b × n_a
-        // points against the parameter of the data, and the pair is taken the other way round, with the same bits.
+        // points against the parameter of the data, and the pair is taken the other way round, with the same values.
         let swapped = continued_on(&curve, [&carriers[1], &carriers[0]], (3.5, 9.0)).expect("reaches either way");
         assert_eq!(swapped.curve, continued.curve);
         assert_eq!(
@@ -4765,7 +4765,7 @@ mod tests {
     fn a_blend_along_the_data_of_a_branch_extends_beyond_them_with_the_same_bits_whatever_was_extended_before() {
         let b = round_along_the_data_of_a_branch(true);
         // Beyond both ends of the data of the edge, at once and in steps: the same pieces of the edge, the same
-        // chunks, bit for bit; the narrower window keeps its bits in the wider one.
+        // chunks; the narrower window keeps its bits in the wider one.
         let at_once = b.extended(-9.0, 10.0);
         let in_steps = b.extended(-4.0, 5.0).extended(-4.0, 10.0).extended(-9.0, 6.0);
         assert_eq!(in_steps.data_range(), at_once.data_range());

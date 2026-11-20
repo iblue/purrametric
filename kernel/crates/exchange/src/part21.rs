@@ -2,7 +2,7 @@
 //! parameters, without the meaning of any entity, read from text ([`Part21::parse`]) and written as text
 //! ([`Part21::to_text`]). Reading and writing the meaning is the business of the mapping onto the kernel.
 //!
-//! Written text reads back to the same instances: a real as the shortest decimal that parses to the same bits, a
+//! Written text reads back to the same instances: a real as the shortest decimal that parses to the same number, a
 //! string with the apostrophe doubled. Characters outside the printable ASCII of the basic alphabet are written as the
 //! standard's escapes (`\X2\…\X0\`, a backslash doubled), which the reader keeps as written.
 
@@ -365,7 +365,7 @@ fn write_list(f: &mut fmt::Formatter<'_>, items: &[Parameter]) -> fmt::Result {
     f.write_str(")")
 }
 
-/// A real with a decimal point, as the standard requires, and the shortest digits that read back to the same bits:
+/// A real with a decimal point, as the standard requires, and the shortest digits that read back to the same number:
 /// the exponent form of the language, which prints the shortest such digits, with the point inserted after a single
 /// digit (`1E-5` → `1.E-5`).
 ///

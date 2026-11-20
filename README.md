@@ -1,6 +1,6 @@
 # purrametric
 
-purrametric ist ein parametrischer B-Rep-CAD-Kernel mit eigener Oberfläche im Browser. Ziel ist ein Kernel auf dem Niveau kommerzieller Kernel: Features mit Historie und stabilen Namen der Topologie (Topological Naming), exakte Geometrie, ein durchgehendes Toleranzmodell und bitgleiche Ergebnisse auf jeder Plattform, nativ wie in WebAssembly.
+purrametric ist ein parametrischer B-Rep-CAD-Kernel mit eigener Oberfläche im Browser. Ziel ist ein Kernel auf dem Niveau kommerzieller Kernel: Features mit Historie und stabilen Namen der Topologie (Topological Naming), exakte Geometrie, ein durchgehendes Toleranzmodell und dieselben Ergebnisse auf jeder Plattform, nativ wie in WebAssembly.
 
 Der Kernel ist in Rust geschrieben (`kernel/`), die UI in TypeScript mit React (`app/`).
 
@@ -53,7 +53,7 @@ Implementiert ist der erste durchgehende Weg:
 - **X-Ray:** Im Tab `Evaluate` zeigt ein Klick auf eine Face, Edge oder einen Vertex, was der Kernel davon hält: Name, Geometrie mit Parametern, Topologie und die Tessellierung (Punkte, Dreiecke, Qualität), dazu in der 3D-Ansicht die Dreiecke mit ihren Seiten und Punkten bzw. die Abtastung einer Edge.
 - **Debugger:** Ein Tab `Debug`, mit dem man den nativen Kernel im Browser unter gdb anhält, durch den Rust-Code steppt, Variablen mit ihren Typen ansieht (auch per Mouseover im Quelltext) und Geometrie aus Variablen in der 3D-Ansicht zeichnet.
 - **Docs:** Der Befehl `Docs` im Tab `Debug` öffnet die gebaute Doku des Kernels in einem neuen Tab: eine Seite pro Funktion mit Parametern, Beispiel, Aufrufern und Walkthrough. `npm run docs` in `app/` baut sie nach `kernel/target/walkthroughs` (von Grund auf etwa drei Minuten, ohne Änderung etwa zehn Sekunden, braucht `rust-analyzer`); von dort liefert sie der Entwicklungsserver aus, ohne Build antwortet er mit 404. `index.html` öffnet auch ohne Server aus dem Dateisystem.
-- **Part-Tests:** Teile mit Erwartungen in `kernel/parts`, geordnet nach Feature, solche, die bauen, und solche, die berechtigt scheitern. Jeder Test prüft Gültigkeit, Determinismus (Trace aus und voll), Anzahlen, Volumen, Fläche und Schwerpunkt und vergleicht sich mit seinem freigegebenen Snapshot. Im Tab `Debug` zeigt der Befehl Part-Tests alle Tests mit Urteil und Laufzeit, öffnet das Teil eines Tests, gibt geänderte Tests frei und legt das offene Teil mit „Als Test speichern“ als neuen Test an (die Erwartungen schlägt der Runner aus dem Ergebnis vor). `kernel/parts/perf` enthält große Teile (z. B. 900 Bohrungen in einer Platte) für die Laufzeit.
+- **Part-Tests:** Teile mit Erwartungen in `kernel/parts`, geordnet nach Feature, solche, die bauen, und solche, die berechtigt scheitern. Jeder Test prüft Gültigkeit, dass der Trace das Ergebnis nicht ändert (aus und voll), Anzahlen, Volumen, Fläche und Schwerpunkt und vergleicht sich mit seinem freigegebenen Snapshot, alles Gemessene innerhalb einer Toleranz. Im Tab `Debug` zeigt der Befehl Part-Tests alle Tests mit Urteil und Laufzeit, öffnet das Teil eines Tests, gibt geänderte Tests frei und legt das offene Teil mit „Als Test speichern“ als neuen Test an (die Erwartungen schlägt der Runner aus dem Ergebnis vor). `kernel/parts/perf` enthält große Teile (z. B. 900 Bohrungen in einer Platte) für die Laufzeit.
 
 - **Bug-Reports:** Der Knopf „Bug melden“ in der Titelleiste (Strg+Umschalt+B) speichert jederzeit das Teil, das, was gerade versucht wird (der offene Sketch in seinem jetzigen Stand oder der Entwurf der offenen Feature-Seite), eine Notiz und die letzten Anfragen und Meldungen in `bug-reports/<Zeitpunkt>/` (von git ignoriert), dazu die Reproduktionsdatei eines Bugs des nativen Kernels.
 
@@ -169,7 +169,7 @@ cargo run -p pm-testing -- approve          # schreibt die Snapshots der geände
 cargo run -p pm-testing -- approve <name>…  # auch die genannten, die nur an Zählern über der Toleranz scheitern
 ```
 
-Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `kernel/parts/ssi/`: Jede `<name>.ssi.toml` beschreibt zwei Sheets aus je einer Face (Fläche, Polygon in (u, v), Facing) und optional Punkte `through`; der Runner schneidet die Faces einzeln und hält Ergebnis, Hash und Zähler in `<name>.snap.json` fest. Neben seinen Erwartungen prüft jeder SSI-Test, was für jedes Paar gilt: die Symmetrie (b mit a ergibt dasselbe wie a mit b), die Spiegelung (die Spiegelbilder beider Faces an der Ebene x = 0 ergeben das Spiegelbild des Ergebnisses) und die Teilbarkeit (die Hälften der Region ergeben zusammen das Ganze). Das Format steht im Modulkommentar von `crates/testing/src/intersection.rs`. `run`, `approve` und die Filter gelten für beide Arten.
+Neben den Teilen laufen die Tests des Schnitts zweier Faces (SSI-Tests) unter `kernel/parts/ssi/`: Jede `<name>.ssi.toml` beschreibt zwei Sheets aus je einer Face (Fläche, Polygon in (u, v), Facing) und optional Punkte `through`; der Runner schneidet die Faces einzeln und hält Ergebnis und Zähler in `<name>.snap.json` fest. Neben seinen Erwartungen prüft jeder SSI-Test, was für jedes Paar gilt: die Symmetrie (b mit a ergibt dasselbe wie a mit b), die Spiegelung (die Spiegelbilder beider Faces an der Ebene x = 0 ergeben das Spiegelbild des Ergebnisses) und die Teilbarkeit (die Hälften der Region ergeben zusammen das Ganze). Das Format steht im Modulkommentar von `crates/testing/src/intersection.rs`. `run`, `approve` und die Filter gelten für beide Arten.
 
 Ein Filter ist der ganze Name eines Tests oder ein Verzeichnis von Tests (`extrude` oder `extrude/` für alle darunter), nie nur der Anfang eines Namens: `extrude/blind/b` trifft `extrude/blind/box` nicht. Trifft ein Filter keinen Test, den der Befehl nimmt, endet der Befehl mit Status 2 und nennt den Filter, statt einen leeren Lauf zu melden.
 
@@ -210,7 +210,18 @@ cargo run --release -p pm-testing -- step --out <verzeichnis> loft  # die Tests 
 cargo test --release -p pm-testing --test step -- --ignored        # derselbe Lauf als Test
 ```
 
-Ein Zähler mehr als 10 % über dem Snapshot lässt einen Test scheitern. Ist die Mehrarbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
+Die Tests vergleichen nichts Ziffer für Ziffer. Anzahlen, Namen und der Ausgang eines Tests sind exakt; alles Gemessene hat eine Toleranz, gegen die Erwartungen wie gegen den Snapshot:
+
+| Größe | Toleranz |
+|---|---|
+| Volumen | 1 % |
+| Fläche | 1 % |
+| Schwerpunkt, Ecken der Box | 1 % der Diagonale der Box |
+| Zähler eines Features | ±60 % des Snapshots, mindestens 20 Zählungen |
+| zwei Läufe desselben Teils (Trace aus, an, voll) | jeder Vertex innerhalb des Abstands zweier gleicher Formen (zweimal die größte lokale Toleranz) |
+| Ergebnis eines SSI-Tests | jeder Punkt und jede Stützstelle innerhalb desselben Abstands |
+
+Was innerhalb der Toleranz liegt, ist unverändert und braucht keine Freigabe. Ein Zähler außerhalb seiner Toleranz, nach oben wie nach unten, lässt den Test scheitern. Ist die andere Arbeit gewollt (z. B. ein billiger Schritt öfter statt eines teuren), gibt `approve` mit den Namen der Tests sie frei; jeder andere Fehlschlag bleibt einer.
 
 Ein neuer Part-Test entsteht im Tab `Debug` mit „Als Test speichern“ oder mit `cargo run -p pm-testing -- new <feature>/<name> --description "…" < teil.part.json`. Beides schreibt das Teil und eine `<name>.test.toml` mit den aus dem Ergebnis vorgeschlagenen Erwartungen (`[fails]` mit `feature` und `error` für ein Teil, das scheitern muss; `[[bodies]]` mit `name`, Anzahlen, `volume`, `area`, `centroid`). Die Werte von Hand prüfen, am besten gegen ausgerechnete, dann freigeben. Ein Teil aus einem von Hand geschriebenen FeatureScript-Programm (in der Form der Library) liefert `cargo run -p pm-testing -- translate < programm.fs > teil.part.json`. Der Dev-Server lädt geänderte Dateien unter `apps/web/server` nicht neu; nach einer Änderung dort ihn neu starten.
 

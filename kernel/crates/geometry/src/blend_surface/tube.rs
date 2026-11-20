@@ -129,7 +129,7 @@ impl BlendSurface {
     /// changes from a face to the next across a smooth edge, and the round of the edge beyond. A circle is symmetric,
     /// so the order of the supports does not matter.
     ///
-    /// The definitions are compared bit for bit, as the equality of surfaces compares them: the blends of one chain
+    /// The definitions are compared, as the equality of surfaces compares them: the blends of one chain
     /// share the surfaces of their supports and the cross section. Whether both curves of centres lie on one branch is
     /// not asked here: two rounds between the same surfaces at different places may roll the same ball on different
     /// branches, which follows from the topology that only the caller knows.
@@ -343,7 +343,7 @@ impl BlendSurface {
     /// apart from the box of `toward` and is no wider; otherwise the union of the cones of both halves, while
     /// `halvings` remain; where none remain, the cone of the part where it lies apart, every direction where it does
     /// not. The parts are those of the Bézier points of the centres ([`SpanIndex`]), not of the whole fit; the centres
-    /// of a cut of the fit are the cut of its centres, so the cones keep their bits.
+    /// of a cut of the fit are the cut of its centres, so the cones stay the same.
     ///
     /// # Cost
     /// The point and derivative of the centres and an arc sine per part, and per halving two cuts of the part

@@ -31,14 +31,13 @@
 
 use std::cmp::Ordering;
 use std::fmt;
-use std::hash::Hasher;
 use std::sync::Arc;
 
 use pm_cache::Cache;
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, bernstein_product,
-    binomial, compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter,
-    smaller_exact, smallest_exact,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, bernstein_product, binomial,
+    compare_exact, compare_parameters, equal_exact, larger_exact, largest_exact, same_parameter, smaller_exact,
+    smallest_exact,
 };
 
 use crate::approximation::HigherDerivativeBounds;
@@ -84,7 +83,7 @@ pub struct RegularRange {
 /// Invariants: those of [`KnotVector`] in both directions; u_knots.count · v_knots.count control points, row by row
 /// (P(i, j) = points[i · v_count + j], i in u); no weights or one positive weight per control point; regular (S_u ×
 /// S_v vanishes nowhere in the range of the knots except at a pole); `poles` tells exactly which sides of an open
-/// direction have a row of control points that is one point, bit for bit. Established by [`NurbsSurface::new`].
+/// direction have a row of control points that is one point. Established by [`NurbsSurface::new`].
 ///
 /// `transitions` holds per direction and end the length ℓ of the transition of the extension, empty where the
 /// direction is not continued (periodic or a pole), as [`EXTENSION_TRANSITION_SPANS`] widths of the knot interval at
@@ -1516,7 +1515,7 @@ impl SurfaceEval for NurbsSurface {
     }
 
     /// Every control point moved, knots and weights unchanged; the regular range is kept, so the moved surface has
-    /// the same bits for its domain.
+    /// the same values for its domain.
     fn transformed(&self, t: &Transform) -> Surface {
         Surface::Nurbs(Arc::new(NurbsSurface {
             u_knots: Arc::clone(&self.u_knots),
@@ -1530,24 +1529,6 @@ impl SurfaceEval for NurbsSurface {
                 None => Cache::new(),
             },
         }))
-    }
-}
-
-impl BitHash for NurbsSurface {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        for knots in [&self.u_knots, &self.v_knots] {
-            (knots.degree() as u64).bit_hash(state);
-            knots.is_periodic().bit_hash(state);
-            for k in knots.knots() {
-                k.bit_hash(state);
-            }
-        }
-        for p in &self.points {
-            p.bit_hash(state);
-        }
-        for w in &self.weights {
-            w.bit_hash(state);
-        }
     }
 }
 

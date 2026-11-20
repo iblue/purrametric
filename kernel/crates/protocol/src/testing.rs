@@ -130,8 +130,8 @@ pub struct CounterBudget {
 
 /// The kept result of a part test.
 ///
-/// Invariant: numbers are written with every digit an `f64` needs to be read back bit for bit (the JSON of `serde`
-/// does so); `bodies` are in the order of the state.
+/// Invariant: `bodies` are in the order of the state. A run is compared with it within the tolerances of a test,
+/// never digit by digit.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -140,9 +140,6 @@ pub struct Snapshot {
     pub test: String,
     /// How the regeneration ended.
     pub outcome: TestOutcome,
-    /// The hash of the bits of the world of the last computed state after compacting it, 16 hexadecimal digits (a
-    /// number of 64 bits does not fit into a number of JSON as a page reads it).
-    pub hash: String,
     /// The figures of every body of the last computed state.
     pub bodies: Vec<BodySnapshot>,
     /// The counters of every computed feature, those above 0, by their identifiers.
@@ -249,7 +246,7 @@ pub struct IntersectionTestResult {
 
 /// The kept result of a test of the intersection of two faces.
 ///
-/// Invariant: numbers are written with every digit an `f64` needs to be read back bit for bit, as in a [`Snapshot`].
+/// A run is compared with it within the tolerances of a test, as with a [`Snapshot`].
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
@@ -258,9 +255,6 @@ pub struct IntersectionSnapshot {
     pub test: String,
     /// How the intersection ended.
     pub outcome: IntersectionOutcome,
-    /// The hash of the bits of the result (the curves of the pieces with their ranges, ends, contacts and deviations,
-    /// and the points), 16 hexadecimal digits as in a [`Snapshot`].
-    pub hash: String,
     /// The counters of the intersection, those above 0, by their identifiers, as one entry named `Intersect`.
     pub counters: Vec<FeatureCounters>,
 }

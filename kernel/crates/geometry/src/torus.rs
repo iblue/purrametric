@@ -3,11 +3,10 @@
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
-use std::hash::Hasher;
 
 use pm_numerics::{
-    BitHash, Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, acos, atan2,
-    clamp_exact, classify, compare_exact, cos_sin_derivative, larger_exact, sin_cos,
+    Box2, Box3, Comparison, LINEAR_RESOLUTION, Range, Transform, UpperBound, Vec2, Vec3, acos, atan2, clamp_exact,
+    classify, compare_exact, cos_sin_derivative, larger_exact, sin_cos,
 };
 
 use crate::analytic_box::{box3, conic_box, plus3, sweep3, union3};
@@ -472,14 +471,6 @@ impl Torus {
             Vec2::new(spread.azimuth - half, middle + lo),
             Vec2::new(spread.azimuth + half, middle + hi),
         ))
-    }
-}
-
-impl BitHash for Torus {
-    fn bit_hash<H: Hasher>(&self, state: &mut H) {
-        self.frame.bit_hash(state);
-        self.major.bit_hash(state);
-        self.minor.bit_hash(state);
     }
 }
 

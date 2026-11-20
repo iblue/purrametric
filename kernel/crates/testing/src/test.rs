@@ -54,7 +54,7 @@ pub const TEST_EXTENSION: &str = ".test.toml";
 /// The extension of the snapshot of a test.
 pub const SNAPSHOT_EXTENSION: &str = ".snap.json";
 
-/// A part with expectations. What always holds (validity and determinism) is not part of it.
+/// A part with expectations. What always holds (validity, and that the trace changes nothing) is not part of it.
 ///
 /// Invariant: `name` is the path of the files below the directory of the parts, without extension, with `/` as
 /// separator. Established by [`PartTest::discover`].
@@ -600,7 +600,6 @@ mod tests {
                 name: "Extrude 2".to_string(),
                 error: "Parameter.EndOnWrongSide".to_string(),
             },
-            hash: String::new(),
             bodies: vec![body],
             counters: vec![],
         };

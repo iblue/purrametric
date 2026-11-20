@@ -272,7 +272,7 @@ pub trait AnalysisBodyRef {
     fn face_areas(self, target: f64) -> Result<Vec<(FaceId, f64)>, SolveError>;
 
     /// The area and the mass properties of a solid together, the same values as [`AnalysisBodyRef::area`] with
-    /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`, bit for bit: both integrals over one
+    /// `area_target` and [`AnalysisBodyRef::mass_properties`] with `mass_target`: both integrals over one
     /// triangulation per face instead of one each, e.g. for whoever measures every body of a part.
     ///
     /// # Preconditions
@@ -288,8 +288,7 @@ pub trait AnalysisBodyRef {
     /// The area of the body and, for a solid, its mass properties, each to the accuracy of a measurement relative to
     /// the box of the body ([`pm_numerics::MEASURE_ACCURACY`]: the area to that times L², the volume to that times L³,
     /// L the diagonal of the box): what an application shows as the measures of a body, and what a test compares.
-    /// The values are those of [`AnalysisBodyRef::area`] and [`AnalysisBodyRef::mass_properties`] with these targets,
-    /// bit for bit.
+    /// The values are those of [`AnalysisBodyRef::area`] and [`AnalysisBodyRef::mass_properties`] with these targets.
     ///
     /// # Returns
     /// The area, and the mass properties for density 1 of a solid; a sheet has an area only.

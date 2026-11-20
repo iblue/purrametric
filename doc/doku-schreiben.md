@@ -153,7 +153,7 @@ Trace::step(Module::GeometricAlgorithms, "ssi.seed", || {
 
 - **Schlüssel:** `<Bereich>.<Schritt>`, z. B. `blend.B1`, `ssi.seed`, `num.isolate`. Er ist stabil, denn Snapshots und Links hängen an ihm.
 - **Closure:** Alles, was nur die Doku braucht (Text, Klon einer World), wird in der Closure berechnet. Sie läuft nur auf der Stufe `Full`, deshalb kostet ein Schritt sonst nur eine Abfrage.
-- **Ergebnis unverändert:** Ein Schritt ändert nie das Ergebnis. Der Test-Runner vergleicht die Hashes der Trace-Stufen.
+- **Ergebnis unverändert:** Ein Schritt ändert nie das Ergebnis. Der Test-Runner vergleicht die Ergebnisse der Trace-Stufen innerhalb der Toleranz zweier gleicher Formen.
 - **Rollen:** `Tagged::new` gibt einem Wert seine Rolle und damit Farbe und Darstellung. `uv.*` zeichnet in die Parameterebene, `plot.*` in den Plot, alles andere in die 3D-Ansicht.
 - **Erklärtext:** Jeder Schlüssel hat einen Eintrag in `kernel/walkthroughs/steps.toml` mit Titel, Text und dem Code, der den Schritt tut. Fehlt die Zeile `anchor` im Code, hält der Bau an.
 - **Zeitpunkt:** Ein Schritt steht am Ende seiner Arbeit, dann ist sein Δ ihre Dauer. Wird er erst nachträglich aufgezeichnet, nimmt er mit `Trace::step_at` die Zeit, zu der die Arbeit endete. Ohne das stünden z. B. alle Ebenen einer Unterteilung auf demselben Zeitpunkt.
@@ -181,7 +181,7 @@ Zeiten hängen von der Maschine ab. Deshalb stehen sie in der gebauten Doku, abe
 | Ergebnis eines Falls | `expect` im Katalog |
 | Ablauf eines Algorithmus | `.steps`-Snapshot in `kernel/walkthroughs/steps`, rot bis `approve` |
 | Neuer Fehler | `match` ohne Default-Arm |
-| Trace ändert das Ergebnis | Hash-Vergleich des Test-Runners |
+| Trace ändert das Ergebnis | Vergleich der Läufe im Test-Runner, innerhalb der Toleranz |
 | Prosa, die falsch wird | niemand, siehe unten |
 
 Kataloge und Snapshots laufen in `cargo test --workspace` mit (`kernel/crates/testing/tests/walkthroughs.rs`, etwa eine Minute). Geänderte Snapshots schreibt `walkthrough <kernel> <output> approve`, Binary aus `pm-testing`.

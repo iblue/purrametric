@@ -690,7 +690,6 @@ export const en = {
   'tests.openTip': 'Opens the part of this test in place of the part open now',
   'tests.description': 'Description',
   'tests.outcome': 'Outcome',
-  'tests.hash': 'Hash',
   'tests.failures': 'Failures',
   'tests.changes': 'Changes',
   'tests.times': 'Times',

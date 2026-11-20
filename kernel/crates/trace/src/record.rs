@@ -77,9 +77,8 @@ const NANOS_PER_MILLI: f64 = 1e6;
 /// Width of the column of the module in the log: the longest module name, `GeometricAlgorithms`, plus one space.
 const MODULE_COLUMN: usize = 20;
 
-/// Accuracy of the drawing with which [`TraceRecord::first_difference`] compares values, in mm. Two values that are
-/// the same are bit-identical at any accuracy, because the kernel computes deterministically; the accuracy only
-/// decides how many samples are compared. A tenth of a micrometre shows every difference a user could see while
+/// Accuracy of the drawing with which [`TraceRecord::first_difference`] compares values, in mm. The accuracy decides
+/// how many samples of a value are compared. A tenth of a micrometre shows every difference a user could see while
 /// keeping the drawings of large values small.
 const COMPARE_CHORD: f64 = 1e-4;
 
@@ -291,7 +290,7 @@ pub struct RenderedEvent {
 }
 
 impl RenderedEvent {
-    /// True if text, objects and every value are the same, the shapes bit for bit.
+    /// True if text, objects and every value are the same (the shapes by [`TraceShape::same_as`]).
     ///
     /// # Cost
     /// O(numbers of all shapes), no allocation.
@@ -333,7 +332,7 @@ impl RenderedValue {
         }
     }
 
-    /// True if the description, every shape and the names are the same, the shapes bit for bit.
+    /// True if the description, every shape and the names are the same (the shapes by [`TraceShape::same_as`]).
     ///
     /// # Cost
     /// O(numbers of all shapes), no allocation.

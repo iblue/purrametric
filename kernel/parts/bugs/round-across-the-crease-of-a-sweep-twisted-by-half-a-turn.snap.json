@@ -6,7 +6,6 @@
     "name": "Fillet 1",
     "error": "Operation.Blend.Unsupported.Crease"
   },
-  "hash": "28927dae7078011d",
   "bodies": [
     {
       "name": "Sweep 2 · Body()",

@@ -42,7 +42,7 @@
 //!
 //! Determinism: the instances are numbered in the order of the bodies as given, their shells, faces, loops and lanes,
 //! each edge and vertex at its first use (maps by ID, ordered); reals are written with the shortest digits that read
-//! back to the same bits ([`Part21::to_text`]).
+//! back to the same number ([`Part21::to_text`]).
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;

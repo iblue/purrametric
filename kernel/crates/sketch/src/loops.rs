@@ -28,7 +28,7 @@ pub struct SketchSegment {
 
 /// A closed loop: segments in the direction of travel, the area to their left.
 ///
-/// Invariant: `corners[i]` is the point at the start of `segments[i]` (the node of the regions, bit for bit);
+/// Invariant: `corners[i]` is the point at the start of `segments[i]` (the node of the regions);
 /// `corners` is empty exactly for a loop of one segment on a closed curve. Established by `regions` and `profiles`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SketchLoop {
@@ -79,7 +79,7 @@ impl SketchSegment {
 impl SketchLoop {
     /// The polygon of the loop for a triangulation: per segment its points sampled within `chord` and `angle`
     /// ([`GeometricAlgorithmsCurve::sample`]) in the direction of travel without the last one, which is the start of
-    /// the next segment; the first point of each segment is its corner, bit for bit, so that consecutive segments meet
+    /// the next segment; the first point of each segment is its corner, so that consecutive segments meet
     /// exactly. No side may be split.
     ///
     /// A point of a segment near a corner that lies on the neighbouring segment there within the linear resolution is

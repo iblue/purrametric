@@ -6,7 +6,6 @@
     "name": "Thicken 1",
     "error": "Operation.Thicken.Collapses"
   },
-  "hash": "75ba8f17dbcd69bf",
   "bodies": [
     {
       "name": "Extrude 1 · Body()",
