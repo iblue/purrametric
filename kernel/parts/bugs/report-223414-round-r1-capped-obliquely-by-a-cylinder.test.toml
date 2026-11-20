@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-15-223414: a region revolved by 359°, two edges rounded with r = 12, cut by two extrusions, with a round of r = 5 and a chamfer of 6; a concave straight edge of the second cut between two planes, 22.958 long, is rounded with r = 1 (Fillet 5; the report keeps r = 5, which built, and says r = 1 and r = 2 fail). At its far end the edge runs into the outer cylinder of the revolved body (radius 79.185) at an angle of 28°, so the cylinder caps the round obliquely: its cut ends on a contact curve 2.04 widths of the strip along the cylinder from the end of the edge, and the sheet reaches 2.9 widths beyond the end of its chain. The sewing searched the cut of the cylinder with the round within the least reach of a sheet only, two widths beyond the face: the cut ended before the corner on the contact curve (0.073 before it at r = 2), and the cylinder did not close (Operation.Blend.Unclosed). A face that grows up to the sheet is searched as far as the sheet reaches beyond the end of its chain now."
+# Checked by the law of the cross section: without the round the body has 19 faces and the volume 587218.8913. A concave
+# round of 90° adds (1 − π/4) · r² per length of its edge, over 22.958 that is 4.9268 · r², and where the cylinder caps
+# it obliquely an end term of the order r³. The kernel adds 0.07716, 0.30934, 1.2429, 5.0161 and 20.4133 at r = 0.125,
+# 0.25, 0.5, 1 and 2: per r² 4.938, 4.949, 4.972, 5.016 and 5.103, a line in r that starts at 4.927. Here 5.0161.
+
+[[bodies]]
+name = "Revolve 1 · Body()"
+shells = 1
+faces = 20
+edges = 46
+vertices = 27
+genus = 1
+volume = 587223.9074292171
+area = 65089.15622650522
+centroid = [-7.9136137795119135, 1.0360505906443072, 18.20135793300552]

@@ -1,0 +1,17 @@
+description = "Bug report 2026-11-04-223950: two circles on Top, one revolved by 241° about a line of the sketch as a new body, the other by 180° about another line and added; the rim of an end face of the first, a convex edge of 90° along a circle of radius 32.012 over 181°, is rounded with r = 1 (Fillet 2). At an end of the edge the faces of the second revolution cap the round obliquely, and after a first attempt the sheet reaches farther beyond that end than the least reach of a sheet, two widths of the strip. The sewing searched the cut of the capping face with the round within that least reach only: the cut ended 0.079 before the corner on the contact curve, and the face did not close (reported as Operation.Blend.NoCap). A face that grows up to the sheet is searched as far as the sheet reaches beyond the end of its chain now."
+# Checked by the law of the cross section: without the round the body has 5 faces and the volume 1301163.0245. A convex
+# round of 90° removes (1 − π/4) · r² per length of its edge, over the arc of 101.1378 that is 21.7044 · r², less an end
+# term of the order r³ where faces cap it. The kernel removes 1.3371, 5.2728, 20.5100 and 77.7333 at r = 0.25, 0.5, 1
+# and 2: per r² 21.39, 21.09, 20.51 and 19.43, a line in r that starts at 21.69. 6 faces: those of the body and the
+# round.
+
+[[bodies]]
+name = "Revolve 2 · Body()"
+shells = 1
+faces = 6
+edges = 10
+vertices = 6
+genus = 0
+volume = 1301142.5144746671
+area = 77353.78547356428
+centroid = [5.837391033071083, 3.467260587520812, -37.26878194237525]

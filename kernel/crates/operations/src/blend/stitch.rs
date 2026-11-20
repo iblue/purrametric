@@ -82,7 +82,7 @@ use pm_trace::Module;
 use super::sheet::{AcrossTheData, CornerOn, Sheet, SheetCurveKind, inside};
 use super::sheet_body::{Collapses, SheetBody};
 use super::trace::{PieceEnd, PiecePlace, PieceRim, Traced, TracedPiece, in_strip, mitre_ends, of_opposite_convexity};
-use super::{BLEND_EXTENSION_LIMIT, BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
+use super::{BlendCell, BlendError, BlendUnsupported, SewPartner, is_on_a_support};
 use crate::OperationsWorld;
 use crate::arrangement::join::join;
 use crate::arrangement::{inconsistent, names_at};
@@ -570,7 +570,7 @@ pub(super) fn sew(world: &mut World, traced: &Traced, names: Vec<Name>) -> Resul
         // beyond its contact curves the tube of the ball is no part of the sheet, and its cuts there go anyway, after
         // costing the subdivision pairs that a cut inside the band may need.
         let region = piece.band();
-        let reach = BLEND_EXTENSION_LIMIT * piece.width;
+        let reach = piece.reach;
         let own = piece.blended.surface.bounding_box(region);
         let space = own.expanded(reach);
         let rims: Vec<usize> = sheet.pieces[i]

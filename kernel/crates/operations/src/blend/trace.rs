@@ -456,6 +456,11 @@ pub(super) struct TracedPiece {
     pub supports: [FaceId; 2],
     /// The width of the strip, the largest over the piece: the measure of every extension.
     pub width: f64,
+    /// How far the sheet reaches beyond an end of the chain of the piece, as a length: the larger of its two ends
+    /// ([`cap_reach`], with what a later attempt added), at least [`BLEND_EXTENSION_LIMIT`] widths of the strip. A face
+    /// that grows up to the piece is searched that far beyond itself, as the continuations of the edges at the end of
+    /// the chain are ([`Builder::continued`]).
+    pub reach: f64,
     /// The largest radius of the cross section along its chain ([`Chain::radius`]).
     pub radius: f64,
     /// The blend is convex: the ball lies in the material.
@@ -3661,6 +3666,7 @@ fn change_supports(
             rolls_on: piece.rolls_on,
             passed: piece.passed,
             width: piece.width,
+            reach: piece.reach,
             radius: piece.radius,
             convex: piece.convex,
             contacts: piece.contacts.clone(),
@@ -4172,6 +4178,7 @@ fn rolled_part(
         rolls_on,
         passed: piece.passed,
         width: piece.width,
+        reach: piece.reach,
         radius: piece.radius,
         convex: piece.convex,
         apex: None,
@@ -5798,6 +5805,11 @@ impl<'w> Builder<'w> {
             passed: [None; 2],
             supports: blend.faces,
             width,
+            reach: largest_exact(
+                reach,
+                BLEND_EXTENSION_LIMIT * width,
+                "lengths beyond the ends of a chain, the largest of which is the reach; a tie changes nothing",
+            ),
             radius: self.chains[c].radius,
             convex: self.chains[c].convex,
             contacts,
@@ -7468,6 +7480,7 @@ impl<'w> Builder<'w> {
             supports: piece.supports,
             passed: piece.passed,
             width: piece.width,
+            reach: piece.reach,
             radius: piece.radius,
             convex: piece.convex,
             contacts: [Some(contact(SupportSide::Left)?), Some(contact(SupportSide::Right)?)],
@@ -10966,6 +10979,7 @@ mod tests {
             supports: piece.supports,
             passed: piece.passed,
             width: piece.width,
+            reach: piece.reach,
             radius: piece.radius,
             rolls_on: piece.rolls_on,
             convex: piece.convex,
@@ -11313,6 +11327,82 @@ mod tests {
         (chain, front)
     }
 
+    /// The angle at which the next side of the prism of
+    /// [`a_piece_carries_the_reach_of_the_sheet_beyond_the_ends_of_its_chain`] leaves the end of its rounded edge,
+    /// measured from the extension of that edge, in rad: 25°, flat enough that the side caps the round farther than
+    /// the least reach of a sheet beyond the end of the edge (cot 25° + 1 ≈ 3.14 widths against 2).
+    const OBLIQUE_CAP: f64 = 25.0 * std::f64::consts::TAU / 360.0;
+
+    #[test]
+    fn a_piece_carries_the_reach_of_the_sheet_beyond_the_ends_of_its_chain() {
+        // Across both ends of a top edge of a cube the sides cap the round at the end of the chain: the least reach,
+        // by which the piece is extended at both ends.
+        let traced_cube = rounded_edge();
+        let piece = &traced_cube.pieces[0];
+        let least = BLEND_EXTENSION_LIMIT * piece.width;
+        assert!(
+            (piece.reach - least).abs() < LINEAR_RESOLUTION,
+            "the least reach: {}",
+            piece.reach
+        );
+        // The general case: the top edge of the side y = 0 of a prism whose next side leaves the end of that edge at
+        // 25° to its extension, towards the contact curve on the top. That side caps the round obliquely: its cut ends
+        // on the contact curve at w · cot 25° along the edge beyond its end, w the width of the strip, and the sheet
+        // reaches one width farther. The piece carries that reach, the larger of its two ends.
+        let (sin, cos) = pm_numerics::sin_cos(OBLIQUE_CAP);
+        let mut world = World::new();
+        let body = prism(
+            &mut world,
+            1,
+            &[
+                (0.0, 0.0),
+                (SIDE, 0.0),
+                (SIDE + SIDE * cos, SIDE * sin),
+                (SIDE + SIDE * cos, 2.0 * SIDE),
+                (0.0, 2.0 * SIDE),
+            ],
+        );
+        let top = 30.0;
+        let at = |v: Option<pm_topology::VertexRef<'_>>, p: Vec3| v.is_some_and(|v| v.point().dist(p) < 1e-9);
+        let (a, b) = (Vec3::new(0.0, 0.0, top), Vec3::new(SIDE, 0.0, top));
+        let edge = world
+            .body(body)
+            .edges()
+            .find(|e| (at(e.start(), a) && at(e.end(), b)) || (at(e.start(), b) && at(e.end(), a)))
+            .map(|e| e.id())
+            .expect("the prism has the top edge of its side y = 0");
+        let rounded = traced(&world, body, edge);
+        let piece = &rounded.pieces[0];
+        let expected = (cos / sin + 1.0) * piece.width;
+        assert!(
+            (piece.reach - expected).abs() < LINEAR_RESOLUTION,
+            "one width beyond w · cot 25°, {expected}, got {}",
+            piece.reach
+        );
+        assert!(
+            piece.reach > BLEND_EXTENSION_LIMIT * piece.width,
+            "farther than the least reach"
+        );
+        // The piece is extended by its reach beyond the oblique end and by the least reach beyond the other one,
+        // where the side x = 0 stands across the edge.
+        let e = world.edge(edge);
+        let oblique_at_end = at(e.end(), b);
+        let (beyond_start, beyond_end) = (e.t0() - piece.range.0, piece.range.1 - e.t1());
+        let (oblique, across) = if oblique_at_end {
+            (beyond_end, beyond_start)
+        } else {
+            (beyond_start, beyond_end)
+        };
+        assert!(
+            (oblique - expected).abs() < LINEAR_RESOLUTION,
+            "extended by its reach: {oblique}"
+        );
+        assert!(
+            (across - BLEND_EXTENSION_LIMIT * piece.width).abs() < LINEAR_RESOLUTION,
+            "extended by the least reach: {across}"
+        );
+    }
+
     #[test]
     fn an_edge_along_the_extension_of_the_chain_caps_nothing_whichever_way_it_points() {
         // At the front end of the chain of the cap edge of `rounded_mouth` the edge between the front and the flank
@@ -11445,6 +11535,7 @@ mod tests {
             passed: [None; 2],
             supports: blend.faces,
             width: SQUARE_RING_ROUND,
+            reach: BLEND_EXTENSION_LIMIT * SQUARE_RING_ROUND,
             radius: SQUARE_RING_ROUND,
             convex: true,
             contacts: [None, None],
@@ -11492,6 +11583,7 @@ mod tests {
             passed: [None; 2],
             supports: blend.faces,
             width: CAP_EDGE_ROUND,
+            reach: BLEND_EXTENSION_LIMIT * CAP_EDGE_ROUND,
             radius: CAP_EDGE_ROUND,
             convex: false,
             contacts: [None, None],
