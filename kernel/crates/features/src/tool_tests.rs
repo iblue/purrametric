@@ -478,6 +478,72 @@ fn a_path_through_the_plane_of_the_profile_is_swept_on_both_sides_of_it() {
     );
 }
 
+/// The edits of a path on Top through `corners`: a line from the first corner to the second, a half circle about the
+/// middle of the second and the third, through `top`, and a line from the third to the fourth (edits 0–5 points, 6
+/// and 8 the lines, 7 the arc).
+fn line_half_circle_line(corners: [Vec3; 4], top: Vec3) -> Vec<SketchEdit> {
+    let centre = (corners[1] + corners[2]) * 0.5;
+    let mut edits: Vec<SketchEdit> = [corners[0], corners[1], corners[2], corners[3], centre, top]
+        .into_iter()
+        .map(|position| SketchEdit::AddPoint { position })
+        .collect();
+    let line = |start: usize, end: usize| SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(start),
+            end: created(end),
+        }),
+        construction: false,
+    };
+    edits.push(line(0, 1));
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Arc(ArcEntity {
+            center: created(4),
+            start: created(1),
+            mid: created(5),
+            end: created(2),
+        }),
+        construction: false,
+    });
+    edits.push(line(2, 3));
+    edits
+}
+
+#[test]
+fn a_path_with_both_ends_in_the_plane_of_the_profile_starts_at_the_end_where_the_profile_lies() {
+    // Up from (0, 0) by 10, a half circle of radius 5 over to (10, 10), down to (10, 0): both ends lie in the plane
+    // y = 0 of the square, which lies at one of them. Each sweep is the square of area 4 along the whole path.
+    let corners = [
+        Vec3::ZERO,
+        Vec3::new(0.0, 10.0, 0.0),
+        Vec3::new(10.0, 10.0, 0.0),
+        Vec3::new(10.0, 0.0, 0.0),
+    ];
+    let edits = line_half_circle_line(corners, Vec3::new(5.0, 15.0, 0.0));
+    for x in [-1.0, 9.0] {
+        let mut part = Part::new(Arc::new(Collect::default()));
+        sweep_square_at(&mut part, x, &edits, &[6, 7, 8], 0.0, ToolOperation::NewBody);
+        part.regenerate(0).expect("the sweep regenerates");
+        assert_close(volume(&part), 4.0 * (20.0 + 5.0 * PI));
+    }
+}
+
+#[test]
+fn an_open_path_that_starts_in_the_plane_away_from_the_profile_and_runs_through_it_there_sweeps_on_both_sides() {
+    // Up from (10, 0) by 5, a half circle of radius 5 over to (0, 5), down to (0, −5) through the square at the
+    // origin: the start lies in the plane y = 0 of the square, 10 away from it. The square of area 4 along the path.
+    let corners = [
+        Vec3::new(10.0, 0.0, 0.0),
+        Vec3::new(10.0, 5.0, 0.0),
+        Vec3::new(0.0, 5.0, 0.0),
+        Vec3::new(0.0, -5.0, 0.0),
+    ];
+    let edits = line_half_circle_line(corners, Vec3::new(5.0, 10.0, 0.0));
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sweep_square(&mut part, &edits, &[6, 7, 8], 0.0, ToolOperation::NewBody);
+    part.regenerate(0).expect("the sweep regenerates");
+    assert_close(volume(&part), 4.0 * (15.0 + 5.0 * PI));
+}
+
 /// The edits of a path on Top that runs into itself: a line from the origin along +y by 10, then an arc of radius 5
 /// tangent to it to the right, by 330° around, which ends across the line (edits 0–3 points, 4 the line, 5 the arc).
 pub(crate) fn path_into_itself() -> Vec<SketchEdit> {

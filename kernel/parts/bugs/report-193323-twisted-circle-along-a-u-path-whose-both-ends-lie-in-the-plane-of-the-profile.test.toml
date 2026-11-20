@@ -1,0 +1,17 @@
+# Checked in closed form, with A = π · 1.5² the area of the circle and the path of the lines of 20 and the half circle
+# of R = 10 (length 71.416): volume A · 71.416 = 504.81 (a twist along a line keeps every cross section; around the
+# bend the offset e = 0.029 of the circle moves the volume by at most A · e / R · 31.4 = 0.65); area 2π · 1.5 · 71.416
+# + 2A = 687.22 (Pappus, both caps); centroid y = (2 · 20 · 10 − 31.416 · 2 (R² + r²/4) / (π R)) / 71.416 = 2.785,
+# x = 10 on the plane of the path, z = 0 by the symmetry of the U. Three side faces and two caps, the four edges rings.
+description = "Bug reports 2026-11-10-193323, 2026-11-10-193409 and 2026-11-10-193508 (one part): a circle of radius 1.5 swept with half a turn of twist along a line, a half circle of radius 10 and a line, a U whose both ends lie in the plane of the circle; the circle lies 0.029 mm off the end it is drawn at. The sweep started at the other end, 20 mm from the circle, and failed as folding over itself."
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 5
+edges = 4
+vertices = 0
+genus = 0
+volume = 504.8094387562484
+area = 687.2166977813017
+centroid = [10.018596232010706, 2.7847409555923246, -0.021207553602268038]
