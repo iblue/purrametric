@@ -747,6 +747,9 @@ impl Coded for SketchError {
             SketchError::Derived(name) => {
                 data.segment("Derived").objects([name]);
             }
+            SketchError::Origin => {
+                data.segment("Origin");
+            }
             SketchError::Lost(names) => {
                 data.segment("Lost").objects(names);
             }

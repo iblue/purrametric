@@ -1258,6 +1258,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
+  'error.Sketch.Origin': 'Der Ursprung der Skizze kann nicht gelöscht werden.',
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':

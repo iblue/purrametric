@@ -42,7 +42,11 @@ constraint: SketchRef, } | { "type": "removeEntity",
 /**
  * Which.
  */
-entity: SketchRef, } | { "type": "mergePoints", 
+entity: SketchRef, } | { "type": "removePoint", 
+/**
+ * Which.
+ */
+point: SketchRef, } | { "type": "mergePoints", 
 /**
  * The point that stays.
  */

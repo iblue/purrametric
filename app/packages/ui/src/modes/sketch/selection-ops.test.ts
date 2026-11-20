@@ -21,6 +21,18 @@ describe('deletionOps', () => {
     ]);
   });
 
+  it('deletes a point of the user that no entity uses, not the origin', () => {
+    // As "Point 6 of Sketch 5" of the bug report 2026-11-18-182331, which Del did not delete.
+    const alone: Revived<SketchView> = {
+      ...TEST_SKETCH,
+      points: [...TEST_SKETCH.points, { name: 401, position: [5, 5, 0], defined: false, derivation: null }],
+    };
+    const lookup = lookupSketch(alone, TEST_OUTSIDE);
+    expect(deletionOps([401, 1, lookup.origin], lookup)).toEqual([
+      { type: 'removePoint', point: { type: 'name', name: 401 } },
+    ]);
+  });
+
   it('deletes an entity taken from the model with its derivation, once', () => {
     expect(deletionOps([LINE_1, 4, 6], lookupSketch(DERIVED, TEST_OUTSIDE))).toEqual([
       { type: 'removeDerivation', derivation: { type: 'name', name: 300 } },

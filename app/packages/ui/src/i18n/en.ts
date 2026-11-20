@@ -1202,6 +1202,7 @@ export const en = {
   'error.Sketch.IntersectionFailed': 'The intersection of {o0} and {o1} failed.',
   'error.Sketch.Crowded': 'End and intersection points of {objects} lie too close together.',
   'error.Sketch.BelowMinimumSize': 'A piece of the boundary of {objects} is shorter than the minimum size.',
+  'error.Sketch.Origin': 'The origin of the sketch cannot be deleted.',
   'error.Sketch.Derived': '{o0} is taken from the model and follows it; change it through what it is taken from.',
   'error.Sketch.Lost':
     'The model no longer yields {objects}, but the sketch still uses them. Remove what uses them or choose the ' +

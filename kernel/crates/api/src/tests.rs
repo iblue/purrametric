@@ -1642,6 +1642,38 @@ fn a_value_outside_the_range_of_its_dimension_is_a_sketch_error_and_changes_noth
 }
 
 #[test]
+fn a_point_of_its_own_is_removed_and_the_origin_stays() {
+    let mut ui = Ui::new();
+    let (_, drawn) = rectangle_on_top(&mut ui);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    let (added, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [30.0, 30.0, 0.0],
+        }],
+    }));
+    let alone = added.created[0][0];
+    let (removed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemovePoint {
+            point: SketchRef::Name { name: alone },
+        }],
+    }));
+    assert!(removed.points.iter().all(|p| p.name != alone));
+    assert_eq!(removed.points.len(), drawn.points.len());
+    let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemovePoint {
+            point: SketchRef::Name { name: drawn.origin },
+        }],
+    }) else {
+        panic!("a sketch error")
+    };
+    assert_eq!(error.code, "Sketch.Origin");
+}
+
+#[test]
 fn a_bug_in_a_request_is_internal_and_changes_nothing() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);

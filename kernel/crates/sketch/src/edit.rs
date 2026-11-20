@@ -87,6 +87,13 @@ pub enum SketchEdit {
         /// The entity.
         entity: SketchRef,
     },
+    /// Delete a point with what uses it, as `RemoveEntity` takes the constraints of its entity: every entity on the
+    /// point (as `RemoveEntity` deletes it) and every constraint on it. A point of a derivation goes only with its
+    /// derivation, and the origin stays.
+    RemovePoint {
+        /// The point.
+        point: SketchRef,
+    },
     /// Replace `remove` by `keep` everywhere and delete `remove`. The origin always stays; merging another
     /// point with it keeps the origin, whichever of the two is `keep`.
     MergePoints {
@@ -394,6 +401,11 @@ impl Sketch {
                 self.delete_entity(id);
                 Ok(Vec::new())
             }
+            SketchEdit::RemovePoint { point: p } => {
+                let id = point(self, p)?;
+                self.delete_point(id)?;
+                Ok(Vec::new())
+            }
             SketchEdit::MergePoints { keep, remove } => {
                 let (keep, remove) = (point(self, keep)?, point(self, remove)?);
                 self.merge(keep, remove)?;
@@ -497,6 +509,32 @@ impl Sketch {
         let points = self.entity(id).geometry.points();
         self.remove_entity_only(id);
         self.remove_unused(&points);
+    }
+
+    /// Deletes a point of the user, the entities on it (each as [`Sketch::delete_entity`] deletes it) and the
+    /// constraints on it.
+    ///
+    /// # Errors
+    /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
+    /// where they are ([`Sketch::is_held`]).
+    fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
+        if id == self.origin() {
+            return Err(SketchError::Origin);
+        }
+        if self.point(id).derivation.is_some() {
+            return Err(SketchError::Derived(self.point(id).name.clone()));
+        }
+        for e in self.entities_on_point(id) {
+            self.delete_entity(e);
+        }
+        // Deleting the last entity on it removes the point unless a constraint still holds it.
+        if self.has_point(id) {
+            for c in self.constraints_on_point(id) {
+                self.delete_constraint(c);
+            }
+            self.remove_point(id);
+        }
+        Ok(())
     }
 
     /// Replaces `remove` by `keep` everywhere and deletes `remove`; a held point among them stays.

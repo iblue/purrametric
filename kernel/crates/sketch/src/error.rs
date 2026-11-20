@@ -61,6 +61,8 @@ pub enum SketchError {
     /// The offset of the entity taken from this source degenerates: an arc or a circle whose radius would not stay above
     /// the linear resolution, a line cut back to nothing at a corner, or neighbours whose offsets cross nowhere.
     NotOffsettable(Name),
+    /// The operation would delete the origin of the sketch, which is held at (0, 0) and always stays.
+    Origin,
     /// Objects a derivation no longer yields (its source changed, e.g. an edge left the face it was converted from)
     /// while constraints or entities of the user still use them. Sorted.
     Lost(Vec<Name>),
