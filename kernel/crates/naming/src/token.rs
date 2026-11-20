@@ -157,10 +157,12 @@ pub enum Token {
     ExtendSurface = 71,
     /// Feature: planar faces bounded by curves that close in one plane.
     PlanarSurface = 72,
+    /// The offset surface feature: faces moved by a distance along their normals, as a new sheet.
+    OffsetSurface = 73,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::PlanarSurface as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::OffsetSurface as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -237,6 +239,7 @@ impl Token {
         Token::TrimSurface,
         Token::ExtendSurface,
         Token::PlanarSurface,
+        Token::OffsetSurface,
     ];
 
     /// The stored value.
@@ -334,6 +337,7 @@ impl Token {
             Token::TrimSurface => "TrimSurface",
             Token::ExtendSurface => "ExtendSurface",
             Token::PlanarSurface => "PlanarSurface",
+            Token::OffsetSurface => "OffsetSurface",
         }
     }
 }
@@ -409,7 +413,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 72] = [
+    const STORED: [(Token, u16); 73] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -482,6 +486,7 @@ mod tests {
         (Token::TrimSurface, 70),
         (Token::ExtendSurface, 71),
         (Token::PlanarSurface, 72),
+        (Token::OffsetSurface, 73),
     ];
 
     #[test]

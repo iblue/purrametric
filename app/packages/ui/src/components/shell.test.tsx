@@ -451,6 +451,7 @@ describe('Shell', () => {
           'PlanarSurface',
           'TrimSurface',
           'ExtendSurface',
+          'OffsetSurface',
           'Knit',
           'DeleteFace',
           'DeleteBody',

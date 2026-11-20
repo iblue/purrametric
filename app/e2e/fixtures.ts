@@ -104,6 +104,39 @@ export async function clickObject(page: Page, name: number, step = AREA_SCAN_STE
   await page.mouse.click(at.x, at.y);
 }
 
+/**
+ * Picks the first of the objects named `names` that the view shows, by clicking where the pointer hovers it: e.g. a
+ * face of a body whose other faces lie behind it.
+ */
+export async function clickFirstShown(page: Page, names: readonly number[]): Promise<void> {
+  for (const name of names) {
+    // One after the other: the first object the pointer can hover is taken, and the others are not tried.
+    // oxlint-disable-next-line no-await-in-loop
+    const at = await pointAtObject(page, name).catch(() => null);
+    if (at !== null) {
+      // oxlint-disable-next-line no-await-in-loop
+      await page.mouse.click(at.x, at.y);
+      return;
+    }
+  }
+  throw new Error('one of the objects in the view');
+}
+
+/**
+ * The bodies of the main view in its order, each with whether it is a solid and with its faces.
+ *
+ * # Preconditions
+ * The page runs a development build, which exposes the app.
+ */
+export function bodies(page: Page): Promise<readonly { readonly solid: boolean; readonly faces: readonly number[] }[]> {
+  return page.evaluate(() =>
+    (window.purrametric?.store.getState().views.Main.bodies ?? []).map((body) => ({
+      solid: body.solid,
+      faces: [...body.faces],
+    })),
+  );
+}
+
 /** Moves the captured pointer to the upper or lower quarter of a feature row. */
 export async function moveToFeature(page: Page, index: number, after = false): Promise<void> {
   const bounds = await page.locator(`[data-feature-index="${index}"] .tree-row`).boundingBox();

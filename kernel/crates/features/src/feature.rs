@@ -16,6 +16,7 @@ use crate::hole::HoleFeature;
 use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
+use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::ParameterLocation;
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
@@ -100,6 +101,8 @@ pub enum Feature {
     TrimSurface(TrimSurfaceFeature),
     /// Boundary edges of sheets moved outward by a distance.
     ExtendSurface(ExtendSurfaceFeature),
+    /// Faces offset by a distance as a new sheet.
+    OffsetSurface(OffsetSurfaceFeature),
     /// Planar faces bounded by curves that close in one plane.
     PlanarSurface(PlanarSurfaceFeature),
     /// Sheets knit along their common boundary edges into one sheet or a solid.
@@ -125,6 +128,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.header(),
             Feature::TrimSurface(f) => f.header(),
             Feature::ExtendSurface(f) => f.header(),
+            Feature::OffsetSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
             Feature::Knit(f) => f.header(),
         }
@@ -153,6 +157,7 @@ impl Feature {
             Feature::DeleteBody(_) => Token::DeleteBody,
             Feature::TrimSurface(_) => Token::TrimSurface,
             Feature::ExtendSurface(_) => Token::ExtendSurface,
+            Feature::OffsetSurface(_) => Token::OffsetSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
             Feature::Knit(_) => Token::Knit,
         }
@@ -181,6 +186,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.header_mut(),
             Feature::TrimSurface(f) => f.header_mut(),
             Feature::ExtendSurface(f) => f.header_mut(),
+            Feature::OffsetSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
             Feature::Knit(f) => f.header_mut(),
         };
@@ -212,6 +218,7 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_) => false,
         }
@@ -263,6 +270,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.references(),
             Feature::TrimSurface(f) => f.references(),
             Feature::ExtendSurface(f) => f.references(),
+            Feature::OffsetSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
             Feature::Knit(f) => f.references(),
         }
@@ -290,6 +298,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.set_reference(index, reference),
             Feature::TrimSurface(f) => f.set_reference(index, reference),
             Feature::ExtendSurface(f) => f.set_reference(index, reference),
+            Feature::OffsetSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
         }
@@ -375,6 +384,7 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
             | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
@@ -414,6 +424,7 @@ impl Feature {
             Feature::DeleteBody(f) => f.regenerate(ctx),
             Feature::TrimSurface(f) => f.regenerate(ctx),
             Feature::ExtendSurface(f) => f.regenerate(ctx),
+            Feature::OffsetSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
             Feature::Knit(f) => f.regenerate(ctx),
         }
@@ -453,6 +464,7 @@ impl Feature {
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }

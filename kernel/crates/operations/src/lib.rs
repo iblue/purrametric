@@ -38,6 +38,7 @@ mod planar;
 mod product;
 mod profile;
 mod sheet;
+mod skin;
 mod sweep;
 
 pub use arrangement::CandidatePair;
@@ -55,6 +56,7 @@ pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, She
 pub use planar::{BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
+pub use skin::{Skin, SkinCell, SkinError};
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
 
 use std::fmt::Debug;
@@ -1388,6 +1390,83 @@ pub trait OperationsWorld {
     /// ```
     fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError>;
 
+    /// The skin of `faces` at `distance`: their offset along their normals as a new sheet, towards the side the faces
+    /// face for a positive distance and behind them for a negative one. The offset keeps the topology and replaces
+    /// the geometry: every face lies on the offset of its surface, every edge where the offsets of its faces meet,
+    /// every vertex where its edges meet. The faces given stay as they are.
+    ///
+    /// | Edge | Its new curve |
+    /// |---|---|
+    /// | on the boundary of the faces given (one of them at it) | its image on the offset of the surface |
+    /// | between two of the faces that are tangent along it (stored as smooth, or their normals differ by less than moves a point at the distance by the linear resolution) | its image, the same on both offsets |
+    /// | sharp | the intersection of the two offsets: towards the convex side the faces grow up to it, towards the concave side they are cut at it |
+    ///
+    /// | Vertex | Its new point |
+    /// |---|---|
+    /// | all its faces have one normal there | its image, moved by the distance along that normal |
+    /// | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one has to run through it |
+    ///
+    /// An edge that has to run on beyond its old end to its new vertex runs on along its curve. Nothing of the
+    /// topology changes: where a face or an edge would vanish or a new one would have to appear, the skin fails.
+    ///
+    /// # Parameters
+    /// - `faces`: the faces, of one body or of several; edges between two of them stay edges between their images.
+    /// - `distance`: the signed distance, in mm.
+    /// - `name`: the name of the new sheet and of each new face ([`SkinCell`]); edges and vertices get none.
+    ///
+    /// # Returns
+    /// The new sheet, with one shell per connected part, and the image of every face, edge and vertex ([`Skin`]).
+    ///
+    /// # Preconditions
+    /// At least one face, each named once; `distance` is finite and not zero.
+    ///
+    /// # Errors
+    /// [`SkinError::SurfaceEnds`] where the surface of a face has no offset at the distance over the face;
+    /// [`SkinError::EdgeLost`] where the offsets of the faces of a sharp edge do not meet near it, or a curve ends
+    /// before the new vertex of its edge; [`SkinError::VertexSplits`] where the new edges of a vertex do not meet in
+    /// one point; [`SkinError::Collapses`] where an edge keeps no length or turns around. The world is unchanged
+    /// then.
+    ///
+    /// # Cost
+    /// Per face an offset of its surface (a fit for a surface without a closed form); per sharp edge an intersection
+    /// of two surfaces; per vertex where normals differ a closest approach of two curves; O(objects) to build.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::SkinCell;
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{Facing, World};
+    ///
+    /// // A square of 10 in the ground plane that faces up, as a sheet; its skin 3 above it.
+    /// let name = |n: u32| Name::numbered(None, Token::Extrude, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    /// let face = world.body(sheet).faces().next().expect("a face").id();
+    ///
+    /// let skin = world
+    ///     .offset_faces(&[face], 3.0, |cell| match cell {
+    ///         SkinCell::Body => name(3),
+    ///         SkinCell::Face(_) => name(4),
+    ///     })
+    ///     .expect("a plane has an offset everywhere");
+    /// let moved = world.body(skin.body).faces().next().expect("a face");
+    /// assert!(matches!(moved.surface(), Surface::Plane(_)));
+    /// assert!(world.body(skin.body).vertices().all(|v| v.point().z == 3.0));
+    /// ```
+    fn offset_faces(
+        &mut self,
+        faces: &[FaceId],
+        distance: f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Skin, SkinError>;
+
     /// Extends a sheet at the boundary edges `edges`: each moves outward across the surface of its face by
     /// `distance`, and its face grows up to it. No face is created, since every surface is defined on its whole
     /// natural range.
@@ -1843,6 +1922,15 @@ impl OperationsWorld for World {
         delete::delete_faces(self, faces)
     }
 
+    fn offset_faces(
+        &mut self,
+        faces: &[FaceId],
+        distance: f64,
+        name: impl Fn(SkinCell<'_>) -> Name,
+    ) -> Result<Skin, SkinError> {
+        skin::offset_faces(self, faces, distance, name)
+    }
+
     fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
         knit::knit(self, sheets, solid)
     }
@@ -1956,6 +2044,8 @@ mod extend_tests;
 mod knit_tests;
 #[cfg(test)]
 mod planar_tests;
+#[cfg(test)]
+mod skin_tests;
 #[cfg(test)]
 mod sweep_tests;
 #[cfg(test)]

@@ -4,9 +4,7 @@
 // reported.
 import { readFile } from 'node:fs/promises';
 
-import type { Page } from '@playwright/test';
-
-import { appUrl, clickObject, expect, pointAtObject, snapshot, test } from './fixtures';
+import { appUrl, bodies, clickFirstShown, clickObject, expect, snapshot, test } from './fixtures';
 
 /** How long a worker may take to connect while compiling the WebAssembly module, in ms. */
 const CONNECT_TIMEOUT = 30_000;
@@ -15,31 +13,6 @@ const FACES = 5;
 
 /** The part: four walls over a rectangle of 20 by 10, 10 high, and a planar surface on the edges of their rim. */
 const PART = new URL('../../kernel/parts/planar/lid-on-the-rim-of-four-walls.part.json', import.meta.url);
-
-/** The bodies of the main view in its order, each with whether it is a solid and with its faces. */
-async function bodies(page: Page): Promise<readonly { readonly solid: boolean; readonly faces: readonly number[] }[]> {
-  return page.evaluate(() =>
-    (window.purrametric?.store.getState().views.Main.bodies ?? []).map((body) => ({
-      solid: body.solid,
-      faces: [...body.faces],
-    })),
-  );
-}
-
-/** Picks the first of the objects named `names` that the view shows, by clicking where the pointer hovers it. */
-async function clickFirstShown(page: Page, names: readonly number[]): Promise<void> {
-  for (const name of names) {
-    // One after the other: the first object the pointer can hover is taken, and the others are not tried.
-    // oxlint-disable-next-line no-await-in-loop
-    const at = await pointAtObject(page, name).catch(() => null);
-    if (at !== null) {
-      // oxlint-disable-next-line no-await-in-loop
-      await page.mouse.click(at.x, at.y);
-      return;
-    }
-  }
-  throw new Error('one of the objects in the view');
-}
 
 test('surface bodies picked in the view are knit, into a solid only where they close', async ({ page, kernel }) => {
   await page.goto(appUrl(kernel));

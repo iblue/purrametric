@@ -183,6 +183,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.deleteFace': 'Flächen aus ihren Körpern entfernen. Was von einem Körper bleibt, ist eine Fläche.',
   'tip.deleteBody': 'Körper aus dem Teil entfernen, Volumenkörper oder Flächen.',
   'tip.extendSurface': 'Randkanten von Flächenkörpern um einen Abstand entlang ihrer Fläche nach außen verschieben.',
+  'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
   'tip.knit':
     'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
   'tip.planarSurface':
@@ -590,6 +591,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extendSurface.edges': 'Zu verlängernde Kanten',
   'extendSurface.edgesHint': 'Randkanten von Flächenkörpern wählen. Jede wandert entlang ihrer Fläche nach außen.',
   'extendSurface.distance': 'Abstand',
+  'offsetSurface.section': 'Offset-Fläche',
+  'offsetSurface.faces': 'Zu versetzende Flächen',
+  'offsetSurface.facesHint':
+    'Flächen von Flächenkörpern oder Volumenkörpern wählen. Ihr Offset ist ein neuer Flächenkörper.',
+  'offsetSurface.distance': 'Abstand',
   'trimSurface.section': 'Fläche trimmen',
   'trimSurface.targets': 'Zu trimmende Flächen',
   'trimSurface.targetsHint': 'Eine Fläche jedes Flächenkörpers wählen, der getrimmt wird.',
@@ -891,6 +897,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.Tip': 'Spitze',
   'token.DeleteBody': 'Körper löschen',
   'token.ExtendSurface': 'Fläche verlängern',
+  'token.OffsetSurface': 'Offset-Fläche',
   'token.PlanarSurface': 'Ebene Fläche',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',
@@ -1194,6 +1201,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Planar.NoArea': 'Die Kette durch {o0} umschließt keine Fläche.',
   'error.Operation.Planar.NotPlanar': '{o0} liegt nicht in der Ebene der Grenze.',
   'error.Operation.Planar.NoPlane': 'Die Kurven liegen auf einer Geraden: Sie legen keine Ebene fest.',
+  'error.Operation.Offset.SurfaceEnds':
+    'Die Fläche von {o0} hat in diesem Abstand keinen Offset: Der Abstand erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
+  'error.Operation.Offset.Collapses': '{o0} behielte keine Länge: Der Abstand ist zu groß für die Flächen daneben.',
+  'error.Operation.Offset.VertexSplits':
+    'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Offset.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',

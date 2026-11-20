@@ -1,0 +1,25 @@
+description = "The six faces of a block of 20 by 10 by 10 are offset by 2 to the side they face: a surface body around the block."
+
+# Checked by hand: every face moves 2 outwards, and the edges and corners grow to where the moved faces meet: a box of
+# 24 by 14 by 14 around the block, 2 · (24 · 14 + 14 · 14 + 24 · 14) = 1736, with the topology of the block (6 faces,
+# 12 edges, 8 vertices), as a surface body. The block stays (2000 of volume, 1000 of area).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2000.0000000000011
+area = 1000.0000000000008
+centroid = [10.0, 5.0, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+area = 1735.9999999999995

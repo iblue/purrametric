@@ -162,6 +162,16 @@ pub enum FeatureSpec {
         /// How far they move, in mm, measured along the surface; above 0.
         distance: f64,
     },
+    /// Faces moved by a distance along their normals, as a new surface body with their topology on the offsets of
+    /// their surfaces. The faces named stay as they are.
+    OffsetSurface {
+        /// The faces to offset, of surface bodies or of solids; at least one.
+        faces: Vec<NameId>,
+        /// How far the new body lies from them, in mm; above 0.
+        distance: f64,
+        /// Whether it lies behind the faces; otherwise on the side they face.
+        flip: bool,
+    },
     /// Planar faces bounded by curves that close in one plane: regions and curves of sketches and edges of bodies,
     /// also mixed. Every face is a new surface body; nothing is joined to the bodies whose edges are named.
     PlanarSurface {

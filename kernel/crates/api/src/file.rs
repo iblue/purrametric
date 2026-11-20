@@ -30,10 +30,10 @@ use pm_features::{
     AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
     ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtendSurfaceFeature,
     ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, KnitFeature, KnitResult, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, Overflow, Part,
-    PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
-    ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
+    HoleStart, KnitFeature, KnitResult, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
+    OffsetSurfaceFeature, Overflow, Part, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -446,6 +446,13 @@ enum FeatureFile {
         suppressed: bool,
         edges: Vec<ReferenceFile>,
         distance: f64,
+    },
+    OffsetSurface {
+        name: NameIndex,
+        suppressed: bool,
+        faces: Vec<ReferenceFile>,
+        distance: f64,
+        flip: bool,
     },
     PlanarSurface {
         name: NameIndex,
@@ -1562,6 +1569,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             edges: f.edges().iter().map(|r| reference(r, table)).collect(),
             distance: f.distance(),
         },
+        Feature::OffsetSurface(f) => FeatureFile::OffsetSurface {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            faces: f.faces().iter().map(|r| reference(r, table)).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
+        },
         Feature::PlanarSurface(f) => FeatureFile::PlanarSurface {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2596,6 +2610,21 @@ impl NameReader<'_> {
                 let edges = edges.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
                 Feature::ExtendSurface(ExtendSurfaceFeature::new(self.at(*name)?, edges, *distance))
             }
+            FeatureFile::OffsetSurface {
+                name,
+                faces,
+                distance,
+                flip,
+                ..
+            } => {
+                if faces.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "an offset surface feature without a face".to_string(),
+                    ));
+                }
+                let faces = faces.iter().map(|r| self.reference(r)).collect::<Result<Vec<_>, _>>()?;
+                Feature::OffsetSurface(OffsetSurfaceFeature::new(self.at(*name)?, faces, *distance, *flip))
+            }
             FeatureFile::PlanarSurface { name, boundary, .. } => {
                 if boundary.is_empty() {
                     return Err(Refusal::BadRequest(
@@ -2683,6 +2712,7 @@ impl NameReader<'_> {
         | FeatureFile::DeleteBody { suppressed, .. }
         | FeatureFile::TrimSurface { suppressed, .. }
         | FeatureFile::ExtendSurface { suppressed, .. }
+        | FeatureFile::OffsetSurface { suppressed, .. }
         | FeatureFile::PlanarSurface { suppressed, .. }
         | FeatureFile::Knit { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;

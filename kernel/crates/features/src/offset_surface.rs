@@ -1,0 +1,171 @@
+//! The offset surface feature: faces of the part moved by a distance along their normals, as a new sheet
+//! ([`OperationsWorld::offset_faces`]). The faces chosen stay as they are; the sheet has their topology on the
+//! offsets of their surfaces.
+
+use std::cmp::Ordering;
+
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::compare_exact;
+use pm_operations::prelude::*;
+use pm_operations::{SkinCell, SkinError};
+use pm_topology::FaceId;
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::reference::{Located, Need};
+use crate::regeneration::Regeneration;
+
+/// Faces offset by a distance as a new sheet.
+///
+/// Invariant: at least one reference. Established by [`OffsetSurfaceFeature::new`]. That the distance is positive is
+/// checked when it regenerates.
+///
+/// # Cost
+/// The header, the distance, the side and a pointer per face: about 60 bytes plus 8 per face.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OffsetSurfaceFeature {
+    header: FeatureHeader,
+    faces: Vec<Reference>,
+    distance: f64,
+    flip: bool,
+}
+
+impl OffsetSurfaceFeature {
+    /// The feature named `name` (e.g. OffsetSurface 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `faces`: references to the faces to offset, of sheets or of solids.
+    /// - `distance`: how far the new sheet lies from them, in mm.
+    /// - `flip`: whether it lies behind the faces; otherwise on the side they face.
+    ///
+    /// # Returns
+    /// The feature; nothing is resolved or checked before it regenerates.
+    ///
+    /// # Preconditions
+    /// At least one reference.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::OffsetSurfaceFeature;
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::OffsetSurface, 1);
+    /// let face = Reference::restore(EntityKind::Face, Name::numbered(None, Token::Face, 1));
+    /// let offset = OffsetSurfaceFeature::new(name.clone(), vec![face.clone()], 3.0, false);
+    /// assert_eq!(offset.header().name(), &name);
+    /// assert_eq!((offset.faces(), offset.distance(), offset.flip()), (&[face][..], 3.0, false));
+    /// ```
+    pub fn new(name: Name, faces: Vec<Reference>, distance: f64, flip: bool) -> OffsetSurfaceFeature {
+        assert!(!faces.is_empty(), "an offset surface feature offsets at least one face");
+        OffsetSurfaceFeature {
+            header: FeatureHeader::new(name),
+            faces,
+            distance,
+            flip,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The writing access to the header.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The references to the faces to offset, each resolved with [`Need::Many`].
+    pub fn faces(&self) -> &[Reference] {
+        &self.faces
+    }
+
+    /// How far the new sheet lies from the faces, in mm.
+    pub fn distance(&self) -> f64 {
+        self.distance
+    }
+
+    /// Whether the new sheet lies behind the faces instead of on the side they face.
+    pub fn flip(&self) -> bool {
+        self.flip
+    }
+
+    /// The references: the faces.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.faces.iter().collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`OffsetSurfaceFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        *self
+            .faces
+            .get_mut(index)
+            .unwrap_or_else(|| panic!("the offset surface feature has no reference at {index}")) = reference;
+    }
+
+    /// Regenerates the feature:
+    ///
+    /// 1. **Checking** the distance: above 0 and finite.
+    /// 2. **Resolving:** every reference with [`Need::Many`] to faces, double hits removed.
+    /// 3. **The skin** ([`OperationsWorld::offset_faces`]) at the distance, on the side the faces face or, flipped,
+    ///    behind them: a new sheet `Body()` with a face `Face(source)` per face chosen, on the offset of its surface;
+    ///    every edge where the offsets of its faces meet, every vertex where its edges meet.
+    /// 4. **Naming** at the end of the feature, as for every feature: the edges and the vertices of the new sheet.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a distance not above 0; [`FeatureError::Reference`] for a face that
+    /// does not resolve; [`FeatureError::Operation`] with the error of the operation and the face, the edge or the
+    /// vertex it names: a surface without an offset at the distance, an edge that keeps no length or is lost, a
+    /// vertex whose edges no longer meet in one point.
+    ///
+    /// # Cost
+    /// The resolutions, and the operation: per face an offset of its surface, per sharp edge an intersection.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let positive =
+            compare_exact(self.distance, 0.0, "a distance as given, checked against zero") == Ordering::Greater;
+        if !positive || !self.distance.is_finite() {
+            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
+                length: self.distance,
+            }));
+        }
+        let mut faces: Vec<FaceId> = Vec::new();
+        for index in 0..self.faces.len() {
+            for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
+                let Located::Face(face) = hit else {
+                    panic!("a reference to a face resolves to faces");
+                };
+                if !faces.contains(&face) {
+                    faces.push(face);
+                }
+            }
+        }
+        let distance = if self.flip { -self.distance } else { self.distance };
+        let feature = ctx.feature().clone();
+        let name = |cell: SkinCell<'_>| match cell {
+            SkinCell::Body => Name::created(feature.clone(), Token::Body, Vec::new()),
+            SkinCell::Face(source) => Name::created(feature.clone(), Token::Face, vec![source.clone()]),
+        };
+        ctx.operation(OperationKind::OffsetFaces, |world| {
+            world.offset_faces(&faces, distance, name)
+        })
+        .map(|_| ())
+        .map_err(|error| {
+            let world = ctx.state().world();
+            let object = match error {
+                SkinError::SurfaceEnds(face) => world.face_name(face),
+                SkinError::Collapses(edge) | SkinError::EdgeLost(edge) => world.edge_name(edge),
+                SkinError::VertexSplits(vertex) => world.vertex_name(vertex),
+            };
+            FeatureError::Operation(OperationFailure {
+                operation: OperationKind::OffsetFaces,
+                error: OperationError::Skin(error),
+                objects: object.into_iter().collect(),
+                position: None,
+            })
+        })
+    }
+}

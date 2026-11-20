@@ -44,6 +44,7 @@ mod knit;
 mod loft_feature;
 mod mirror;
 mod namer;
+mod offset_surface;
 mod parameter;
 mod part;
 mod planar_surface;
@@ -78,6 +79,7 @@ pub use knit::{KnitFeature, KnitResult};
 pub use loft_feature::{LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OutlinePoint, ProfilePoint};
 pub use mirror::MirrorFeature;
 pub use namer::Namer;
+pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use planar_surface::PlanarSurfaceFeature;
@@ -126,6 +128,8 @@ mod knit_tests;
 mod loft_tests;
 #[cfg(test)]
 mod mirror_tests;
+#[cfg(test)]
+mod offset_surface_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

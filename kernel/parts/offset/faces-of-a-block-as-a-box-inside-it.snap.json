@@ -1,0 +1,101 @@
+{
+  "test": "offset/faces-of-a-block-as-a-box-inside-it",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "ac0480517ed7b0de",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": true,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 2000.0000000000011,
+      "area": 1000.0000000000008,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)",
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)",
+        "Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 6,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 456.00000000000017,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        2.0,
+        2.0,
+        2.0
+      ],
+      "max": [
+        18.0,
+        8.0,
+        8.0
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 4))",
+        "OffsetSurface 1 · Face(Extrude 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Line 2 Left, Sketch 1 / Line 3 Left, Sketch 1 / Line 4 Left)›))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 304,
+        "SurfaceEvaluations": 264
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 812,
+        "Projections": 124,
+        "SurfaceEvaluations": 288,
+        "SurfaceIntersections": 12
+      }
+    }
+  ]
+}

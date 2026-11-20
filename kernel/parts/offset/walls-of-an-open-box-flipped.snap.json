@@ -1,0 +1,97 @@
+{
+  "test": "offset/walls-of-an-open-box-flipped",
+  "outcome": {
+    "type": "built"
+  },
+  "hash": "ae76b24340de0b7b",
+  "bodies": [
+    {
+      "name": "Extrude 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 600.0000000000005,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "max": [
+        20.0,
+        10.0,
+        10.0
+      ],
+      "faceNames": [
+        "Extrude 1 · Side(Sketch 1 / Line 1)",
+        "Extrude 1 · Side(Sketch 1 / Line 2)",
+        "Extrude 1 · Side(Sketch 1 / Line 3)",
+        "Extrude 1 · Side(Sketch 1 / Line 4)"
+      ]
+    },
+    {
+      "name": "OffsetSurface 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 4,
+      "edges": 12,
+      "vertices": 8,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 440.00000000000006,
+      "centroid": [
+        10.0,
+        5.0,
+        5.0
+      ],
+      "min": [
+        2.0,
+        2.0,
+        0.0
+      ],
+      "max": [
+        18.0,
+        8.0,
+        10.0
+      ],
+      "faceNames": [
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 1))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 2))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 3))",
+        "OffsetSurface 1 · Face(Extrude 1 · Side(Sketch 1 / Line 4))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 36
+      }
+    },
+    {
+      "feature": "Extrude 1",
+      "counters": {
+        "CurveEvaluations": 232,
+        "SurfaceEvaluations": 176
+      }
+    },
+    {
+      "feature": "OffsetSurface 1",
+      "counters": {
+        "CurveEvaluations": 660,
+        "Projections": 100,
+        "SurfaceEvaluations": 264,
+        "SurfaceIntersections": 4
+      }
+    }
+  ]
+}

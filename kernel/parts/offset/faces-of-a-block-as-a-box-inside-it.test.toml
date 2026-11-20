@@ -1,0 +1,24 @@
+description = "The six faces of a block of 20 by 10 by 10 are offset by 2 behind them: a surface body inside the block."
+
+# Checked by hand: every face moves 2 into the block and is cut at its neighbours: a box of 16 by 6 by 6,
+# 2 · (16 · 6 + 6 · 6 + 16 · 6) = 456, with the topology of the block, as a surface body. The block stays.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2000.0000000000011
+area = 1000.0000000000008
+centroid = [10.0, 5.0, 5.0]
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+area = 456.00000000000017

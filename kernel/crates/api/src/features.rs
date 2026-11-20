@@ -8,8 +8,8 @@ use pm_features::{
     EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature, Feature,
     FeatureFailure, FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd,
     HoleFeature, HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, KnitFeature,
-    KnitResult as KernelKnitResult, LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, OutlinePoint,
-    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlanarSurfaceFeature,
+    KnitResult as KernelKnitResult, LoftConnection, LoftConnectors, LoftFeature, MirrorFeature, OffsetSurfaceFeature,
+    OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlanarSurfaceFeature,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
     PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
     RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
@@ -300,6 +300,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             edges: f.edges().iter().map(|r| names.id(r.name())).collect(),
             distance: f.distance(),
         },
+        Feature::OffsetSurface(f) => FeatureSpec::OffsetSurface {
+            faces: f.faces().iter().map(|r| names.id(r.name())).collect(),
+            distance: f.distance(),
+            flip: f.flip(),
+        },
         Feature::PlanarSurface(f) => FeatureSpec::PlanarSurface {
             boundary: f.boundary().iter().map(|r| names.id(r.name())).collect(),
         },
@@ -583,6 +588,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::DeleteBody { .. } => Token::DeleteBody,
         FeatureSpec::TrimSurface { .. } => Token::TrimSurface,
         FeatureSpec::ExtendSurface { .. } => Token::ExtendSurface,
+        FeatureSpec::OffsetSurface { .. } => Token::OffsetSurface,
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
         FeatureSpec::Knit { .. } => Token::Knit,
     }
@@ -817,6 +823,17 @@ pub fn build_feature(
             let edges = references(edges, "an extend surface feature moves at least one edge", input, names)?;
             Ok(Feature::ExtendSurface(ExtendSurfaceFeature::new(
                 name, edges, *distance,
+            )))
+        }
+        FeatureSpec::OffsetSurface { faces, distance, flip } => {
+            let faces = references(
+                faces,
+                "an offset surface feature offsets at least one face",
+                input,
+                names,
+            )?;
+            Ok(Feature::OffsetSurface(OffsetSurfaceFeature::new(
+                name, faces, *distance, *flip,
             )))
         }
         FeatureSpec::PlanarSurface { boundary } => {
@@ -1132,6 +1149,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(targets);
         }
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
+        Some(FeatureSpec::OffsetSurface { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
         Some(FeatureSpec::Knit { bodies, .. }) => found.extend(bodies),
         None => {}

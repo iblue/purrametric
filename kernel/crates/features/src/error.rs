@@ -14,7 +14,7 @@ use pm_face_algorithms::LineCrossingError;
 use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SweepError,
+    BlendError, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SkinError, SweepError,
 };
 use pm_sketch::SketchError;
 use pm_trace::Module;
@@ -407,6 +407,8 @@ pub enum OperationKind {
     PlanarFaces,
     /// Knitting sheets.
     Knit,
+    /// The skin of faces: their offset by a distance.
+    OffsetFaces,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -433,6 +435,8 @@ pub enum OperationError {
     Planar(PlanarError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
+    /// The skin of faces.
+    Skin(SkinError),
 }
 
 /// The result of a feature does not keep the minimum size.

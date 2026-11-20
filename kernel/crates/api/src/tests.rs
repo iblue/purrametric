@@ -3416,6 +3416,76 @@ fn sheets_are_knit_into_a_solid_by_a_feature_that_survives_the_file() {
 }
 
 #[test]
+fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let faces = views[0].bodies[0].faces.clone();
+    assert_eq!(faces.len(), 6);
+    let offset = |faces: Vec<NameId>, distance: f64, flip: bool| FeatureSpec::OffsetSurface { faces, distance, flip };
+
+    // Into the block by 6 its faces would pass each other over its height of 10: the feature fails and names an edge.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: offset(faces.clone(), 6.0, true),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Operation.Offset.Collapses");
+    assert_eq!(error.objects.len(), 1);
+    // A distance of zero is no distance.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: offset(faces.clone(), 0.0, false),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+
+    // Outwards by 2: a surface body of six faces beside the block.
+    let spec = offset(faces.clone(), 2.0, false);
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "OffsetSurface 1");
+    assert_eq!(views[0].bodies.len(), 2);
+    assert!(views[0].bodies[0].solid, "the block stays");
+    let sheet = &views[0].bodies[1];
+    assert!(!sheet.solid);
+    assert_eq!(sheet.faces.len(), 6);
+    assert!(
+        ui.text(sheet.name).starts_with("OffsetSurface 1"),
+        "{}",
+        ui.text(sheet.name)
+    );
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: offset(Vec::new(), 2.0, false),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"offsetSurface""#) && content.contains(r#""flip":false"#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
 fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_from_its_image() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

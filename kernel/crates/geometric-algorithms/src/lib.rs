@@ -53,6 +53,7 @@ mod surface_axial;
 mod surface_crest;
 mod surface_distance;
 mod surface_lift;
+mod surface_offset;
 mod surface_relation;
 mod surface_special;
 mod surface_straight;
@@ -81,6 +82,7 @@ pub use result::{
     IntersectionPoint, Orientation, Origin, PointKind, SearchRegion, SurfaceIntersection, UncertainReason,
     UncertainRegion,
 };
+pub use surface_offset::{SurfaceOffset, SurfaceOffsetError};
 pub use surface_traced::SUBDIVISION_MAX_PAIRS;
 pub use traced::{TracedCurve, TracedPCurve, TracedPieces, TracedUvBoxes, TracedUvPoints, TracedUvSegments};
 pub use triangulation::{Polygon, Side, Triangulation, TriangulationError, Walk};
@@ -1129,6 +1131,59 @@ pub trait GeometricAlgorithmsSurface {
     /// ```
     fn geodesic_curve(&self, from: Vec2, direction: Vec3, length: f64) -> Result<(PCurve, f64), OffsetError>;
 
+    /// The offset of the surface by `distance` over `region`: the surface of the points S(u, v) + distance · n(u, v),
+    /// along the normal of the surface, with where a point of the surface lies on it in its parameter plane
+    /// ([`SurfaceOffset`]). The surface a face lies on after it moved by a distance, e.g. the other side of a sheet
+    /// that gets a thickness.
+    ///
+    /// | Surface | Offset | A point of the surface at (u, v) lies at |
+    /// |---|---|---|
+    /// | any, by the distance 0 | the surface itself | (u, v) |
+    /// | plane | the plane moved along its normal | (u, v) |
+    /// | cylinder, sphere | the same about the same axis or centre, the radius changed by the distance | (u, v) |
+    /// | torus | the same with the minor radius changed by the distance | (u, v) |
+    /// | cone | the cone of the same axis and half angle through the moved points | (u, v) moved along v |
+    /// | every other | a fit of S + distance · n over `region` | (u, v) |
+    ///
+    /// The forms above the last are exact and special cases of the fit, which every surface has. Where the distance
+    /// reaches a centre of curvature of the surface on the side it moves to, the offset is no surface: its points run
+    /// together there and it is turned inside out beyond.
+    ///
+    /// # Parameters
+    /// - `distance`: the signed distance along the normal of the surface, in mm.
+    /// - `region`: the region of the parameter plane of the surface the offset is needed over.
+    ///
+    /// # Returns
+    /// The offset surface, the move of a point in the parameter plane, and the deviation of a fit.
+    ///
+    /// # Preconditions
+    /// `distance` is finite; `region` is bounded and has a width in both directions where the offset is a fit.
+    ///
+    /// # Errors
+    /// [`SurfaceOffsetError::Focal`] where the distance reaches a centre of curvature within the linear resolution;
+    /// [`SurfaceOffsetError::SurfaceEnds`] where the surface or its offset is not defined over the whole region;
+    /// [`SurfaceOffsetError::NotConverged`] where the fit does not reach its accuracy.
+    ///
+    /// # Cost
+    /// O(1) for a closed form; for a fit that of [`pm_geometry::NurbsSurface::fit`] with the second derivatives of
+    /// the surface per place.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Cylinder, Frame, Surface, SurfaceEval};
+    /// use pm_numerics::{Box2, Vec2, Vec3};
+    ///
+    /// // A cylinder of radius 5 whose normal points away from its axis, offset by 2: the cylinder of radius 7.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let cylinder = Surface::Cylinder(Cylinder::new(frame, 5.0));
+    /// let region = Box2::new(Vec2::new(0.0, 0.0), Vec2::new(1.0, 10.0));
+    /// let offset = cylinder.offset(2.0, region).expect("away from the axis");
+    /// assert!(offset.surface.eval(0.0, 3.0).coincides(Vec3::new(7.0, 0.0, 3.0), 1e-12));
+    /// assert_eq!(offset.shift, Vec2::ZERO);
+    /// ```
+    fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError>;
+
     /// The surface of a piece of a blend between `left` and `right` along `edge` over [t0, t1], with its contact and
     /// cross curves: folded where the types allow it, otherwise the procedural
     /// [`BlendSurface`](pm_geometry::BlendSurface) through [`Blended::new`], its first cross section found at `start`
@@ -1707,6 +1762,10 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn has_closed_form_with(&self, other: &Surface) -> bool {
         surface_surface::has_closed_form_with(self, other)
+    }
+
+    fn offset(&self, distance: f64, region: Box2) -> Result<SurfaceOffset, SurfaceOffsetError> {
+        surface_offset::offset(self, distance, region)
     }
 
     fn geodesic_curve(&self, from: Vec2, direction: Vec3, length: f64) -> Result<(PCurve, f64), OffsetError> {

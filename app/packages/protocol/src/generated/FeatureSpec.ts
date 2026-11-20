@@ -211,7 +211,19 @@ edges: Array<NameId>,
 /**
  * How far they move, in mm, measured along the surface; above 0.
  */
-distance: number, } | { "type": "planarSurface", 
+distance: number, } | { "type": "offsetSurface", 
+/**
+ * The faces to offset, of surface bodies or of solids; at least one.
+ */
+faces: Array<NameId>, 
+/**
+ * How far the new body lies from them, in mm; above 0.
+ */
+distance: number, 
+/**
+ * Whether it lies behind the faces; otherwise on the side they face.
+ */
+flip: boolean, } | { "type": "planarSurface", 
 /**
  * What bounds the faces, in the order chosen; at least one. The first tells which way the faces face.
  */

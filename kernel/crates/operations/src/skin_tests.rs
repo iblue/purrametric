@@ -1,0 +1,402 @@
+//! Tests of the skin of faces: what becomes of faces that meet sharply to either side, of faces tangent along their
+//! edge, of a corner of three faces and of a rim between a curved face and a flat one, and the failures.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{Curve, Cylinder, Frame, Plane, Surface, SurfaceEval};
+use pm_naming::{Name, Token};
+use pm_numerics::{Vec2, Vec3, sqrt};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, CheckScope, FaceId, Facing, World};
+
+use crate::boolean_tests::{block, column, name_all};
+use crate::prelude::*;
+use crate::tests::segment;
+use crate::{ProfileLoop, SkinCell, SkinError};
+
+fn name(token: Token, n: u32) -> Name {
+    Name::numbered(None, token, n)
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+fn area(world: &World, body: BodyId) -> f64 {
+    world.body(body).area(1e-9).expect("converges")
+}
+
+/// The numbers of faces, edges and vertices of a body.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+    let b = world.body(body);
+    (b.faces().count(), b.edges().count(), b.vertices().count())
+}
+
+/// The faces of a body, in their order.
+fn faces_of(world: &World, body: BodyId) -> Vec<FaceId> {
+    world.body(body).faces().map(|f| f.id()).collect()
+}
+
+/// The box over [0, 20] × [0, 10] × [0, 30] reduced to its sides with the outward normals `keep`, as one sheet.
+fn sides(world: &mut World, keep: &[Vec3]) -> BodyId {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 30.0));
+    let outward = |f: pm_topology::FaceRef<'_>| f.normal(f.inner_point());
+    let gone: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| !keep.iter().any(|k| outward(*f).coincides(*k, 1e-9)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(world.delete_faces(&gone), vec![body]);
+    body
+}
+
+/// The skin of all faces of `body` at `distance`, checked: the same topology as the faces it came from, valid, and
+/// with the image of every object.
+fn skin_of(world: &mut World, body: BodyId, distance: f64) -> BodyId {
+    name_all(world);
+    let faces = faces_of(world, body);
+    let before = counts(world, body);
+    let skin = world
+        .offset_faces(&faces, distance, |cell| match cell {
+            SkinCell::Body => name(Token::Body, 9),
+            SkinCell::Face(source) => Name::created(name(Token::Extrude, 9), Token::Face, vec![source.clone()]),
+        })
+        .expect("the faces have a skin");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(counts(world, skin.body), before, "the topology stays");
+    assert_eq!(
+        (skin.faces.len(), skin.edges.len(), skin.vertices.len()),
+        before,
+        "every object has an image"
+    );
+    assert_eq!(counts(world, body), before, "the faces given stay");
+    name_all(world);
+    assert_eq!(world.deep_check(Some(skin.body)), vec![], "the full check");
+    skin.body
+}
+
+/// The numbers of bodies, faces, edges and vertices of the world: what a failed operation leaves as it was.
+fn sizes(world: &World) -> [usize; 4] {
+    [
+        world.bodies().iter().count(),
+        world.faces().iter().count(),
+        world.edges().iter().count(),
+        world.vertices().iter().count(),
+    ]
+}
+
+/// Whether `body` has a vertex at `point`.
+fn has_vertex(world: &World, body: BodyId, point: Vec3) -> bool {
+    world.body(body).vertices().any(|v| v.point().coincides(point, 1e-9))
+}
+
+#[test]
+fn a_face_alone_moves_along_its_normal() {
+    // The side of the box in y = 0, which faces −y: by 3 it lies in y = −3, by −3 in y = 3, as large as it was.
+    for (distance, y) in [(3.0, -3.0), (-3.0, 3.0)] {
+        let mut world = World::new();
+        let body = sides(&mut world, &[-Vec3::Y]);
+        let skin = skin_of(&mut world, body, distance);
+        assert!(near(area(&world, skin), 600.0));
+        assert!(world.body(skin).vertices().all(|v| near(v.point().y, y)));
+        assert!(has_vertex(&world, skin, Vec3::new(20.0, y, 30.0)));
+    }
+}
+
+#[test]
+fn walls_grow_to_the_convex_side_and_are_cut_at_the_concave_one() {
+    // Two walls at a right angle, 20 × 30 and 10 × 30, facing outwards. By 3 to the convex side they are 23 × 30 and
+    // 13 × 30 with a sharp corner between them; by 3 to the concave side 17 × 30 and 7 × 30. Two faces, seven edges.
+    for (distance, sizes, corner) in [
+        (3.0, [23.0, 13.0], Vec3::new(23.0, -3.0, 0.0)),
+        (-3.0, [17.0, 7.0], Vec3::new(17.0, 3.0, 0.0)),
+    ] {
+        let mut world = World::new();
+        let body = sides(&mut world, &[-Vec3::Y, Vec3::X]);
+        let skin = skin_of(&mut world, body, distance);
+        assert_eq!(counts(&world, skin), (2, 7, 6));
+        assert!(
+            near(area(&world, skin), (sizes[0] + sizes[1]) * 30.0),
+            "{}",
+            area(&world, skin)
+        );
+        assert!(has_vertex(&world, skin, corner), "the corner between the walls");
+        assert!(has_vertex(&world, skin, corner + Vec3::new(0.0, 0.0, 30.0)));
+        // The edge between them is the line both offsets meet in.
+        let shared = world
+            .body(skin)
+            .edges()
+            .find(|e| e.lanes().count() == 2)
+            .expect("the edge between the walls");
+        assert!(matches!(shared.curve(), Curve::Line(_)));
+    }
+}
+
+#[test]
+fn three_faces_at_a_corner_meet_in_the_common_point_of_their_offsets() {
+    // The sides in x = 0 and y = 0 and the top of the box, which meet in the corner (0, 0, 30): by 3 outwards the
+    // corner lies at (−3, −3, 33), and the three faces are 13 × 33, 23 × 33 and 23 × 13.
+    let mut world = World::new();
+    let body = sides(&mut world, &[-Vec3::X, -Vec3::Y, Vec3::Z]);
+    let skin = skin_of(&mut world, body, 3.0);
+    assert!(has_vertex(&world, skin, Vec3::new(-3.0, -3.0, 33.0)));
+    let expected = 13.0 * 33.0 + 23.0 * 33.0 + 23.0 * 13.0;
+    assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+    // Inwards the corner lies at (3, 3, 27).
+    let mut world = World::new();
+    let body = sides(&mut world, &[-Vec3::X, -Vec3::Y, Vec3::Z]);
+    let skin = skin_of(&mut world, body, -3.0);
+    assert!(has_vertex(&world, skin, Vec3::new(3.0, 3.0, 27.0)));
+    let expected = 7.0 * 27.0 + 17.0 * 27.0 + 17.0 * 7.0;
+    assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+}
+
+/// A flat face 20 × 30 in the plane y = 10 that runs smoothly into a quarter of a cylinder of radius 10 about z, both
+/// facing away from the axis, knit into one sheet.
+fn flat_into_round(world: &mut World) -> BodyId {
+    let upright = Frame::new(Vec3::new(0.0, 10.0, 0.0), Vec3::Y, Vec3::X).expect("not parallel");
+    let flat = world
+        .surface_sheet(
+            Surface::Plane(Plane::new(upright)),
+            &[[(-20.0, -30.0), (0.0, -30.0), (0.0, 0.0), (-20.0, 0.0)]
+                .map(|(u, v)| Vec2::new(u, v))
+                .to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart");
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let round = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(about, 10.0)),
+            &[[(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)]
+                .map(|(u, v)| Vec2::new(u, v))
+                .to_vec()],
+            Facing::Outward,
+            name(Token::Face, 2),
+            name(Token::Body, 2),
+        )
+        .expect("corners apart");
+    world.knit(&[flat, round], false).expect("one edge in common").body
+}
+
+#[test]
+fn faces_tangent_along_their_edge_keep_it_between_their_offsets() {
+    // The flat face stays 20 × 30, the cylinder has the radius 13 or 7, and the edge between them is the image of
+    // the old one on both: a line.
+    for (distance, radius, y) in [(3.0, 13.0, 13.0), (-3.0, 7.0, 7.0)] {
+        let mut world = World::new();
+        let body = flat_into_round(&mut world);
+        assert_eq!(counts(&world, body), (2, 7, 6));
+        let skin = skin_of(&mut world, body, distance);
+        let expected = 600.0 + radius * FRAC_PI_2 * 30.0;
+        assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+        let shared = world
+            .body(skin)
+            .edges()
+            .find(|e| e.lanes().count() == 2)
+            .expect("the edge between the faces");
+        assert!(matches!(shared.curve(), Curve::Line(_)));
+        assert!(has_vertex(&world, skin, Vec3::new(0.0, y, 0.0)));
+        let round = world
+            .body(skin)
+            .faces()
+            .find_map(|f| match f.surface() {
+                Surface::Cylinder(c) => Some(c.radius()),
+                _ => None,
+            })
+            .expect("a face on a cylinder");
+        assert!(near(round, radius));
+    }
+}
+
+#[test]
+fn a_rim_between_a_mantle_and_its_lid_is_where_their_offsets_meet() {
+    // A cylinder of radius 5 and height 10 without its bottom: by 2 outwards the mantle has the radius 7 and reaches
+    // up to the lid at the height 12; by 2 inwards the radius 3 up to the height 8. The rim is a circle.
+    for (distance, radius, height) in [(2.0, 7.0, 12.0), (-2.0, 3.0, 8.0)] {
+        let mut world = World::new();
+        let body = column(&mut world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let bottom: Vec<FaceId> = world
+            .body(body)
+            .faces()
+            .filter(|f| f.normal(f.inner_point()).coincides(-Vec3::Z, 1e-9))
+            .map(|f| f.id())
+            .collect();
+        assert_eq!(world.delete_faces(&bottom), vec![body]);
+        let skin = skin_of(&mut world, body, distance);
+        let expected = 2.0 * PI * radius * height + PI * radius * radius;
+        assert!(near(area(&world, skin), expected), "{}", area(&world, skin));
+        let rim = world
+            .body(skin)
+            .edges()
+            .find(|e| {
+                e.lanes()
+                    .map(|l| l.face().id())
+                    .collect::<std::collections::BTreeSet<_>>()
+                    .len()
+                    == 2
+            })
+            .expect("the rim between the mantle and the lid");
+        assert!(matches!(rim.curve(), Curve::Circle(c) if near(c.radius(), radius)));
+    }
+}
+
+#[test]
+fn a_face_without_a_closed_form_lies_on_a_fit_of_its_offset() {
+    // A face on a saddle given as a NURBS surface: its skin lies on a fit of the offset of the saddle, every vertex
+    // moved by the distance along the normal there, and its edges are the curves of the old ones on that fit.
+    let breaks = vec![-1.0, 0.0, 1.0];
+    let (saddle, _) = pm_geometry::NurbsSurface::fit(breaks.clone(), breaks, [false; 2], |x, y| {
+        Ok(Vec3::new(10.0 * x, 10.0 * y, 2.0 * x * y))
+    })
+    .expect("fits");
+    let saddle = Surface::Nurbs(std::sync::Arc::new(saddle));
+    let corners = [(-0.8, -0.6), (0.7, -0.6), (0.7, 0.9), (-0.8, 0.9)].map(|(u, v)| Vec2::new(u, v));
+    for distance in [0.5, -0.5] {
+        let mut world = World::new();
+        let body = world
+            .surface_sheet(
+                saddle.clone(),
+                &[corners.to_vec()],
+                Facing::Outward,
+                name(Token::Face, 1),
+                name(Token::Body, 1),
+            )
+            .expect("corners apart");
+        let skin = skin_of(&mut world, body, distance);
+        let face = world.body(skin).faces().next().expect("a face");
+        assert!(matches!(face.surface(), Surface::Nurbs(_)));
+        for corner in corners {
+            let moved = saddle.eval(corner.x, corner.y) + saddle.normal(corner.x, corner.y) * distance;
+            assert!(
+                world
+                    .body(skin)
+                    .vertices()
+                    .any(|v| v.point().coincides(moved, 2.0 * pm_numerics::FIT_ACCURACY)),
+                "the corner at {corner:?}"
+            );
+        }
+        assert!(world.body(skin).edges().all(|e| matches!(e.curve(), Curve::Surface(_))));
+    }
+}
+
+#[test]
+fn a_surface_has_no_skin_beyond_its_centre_of_curvature() {
+    // A quarter of a cylinder of radius 20 that faces away from its axis: towards the axis by 19 it is a cylinder of
+    // radius 1, by 25 there is none.
+    let quarter = |world: &mut World| {
+        let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        world
+            .surface_sheet(
+                Surface::Cylinder(Cylinder::new(about, 20.0)),
+                &[[(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)]
+                    .map(|(u, v)| Vec2::new(u, v))
+                    .to_vec()],
+                Facing::Outward,
+                name(Token::Face, 1),
+                name(Token::Body, 1),
+            )
+            .expect("corners apart")
+    };
+    let mut world = World::new();
+    let body = quarter(&mut world);
+    let skin = skin_of(&mut world, body, -19.0);
+    assert!(near(area(&world, skin), FRAC_PI_2 * 30.0));
+    let mut world = World::new();
+    let body = quarter(&mut world);
+    let face = faces_of(&world, body)[0];
+    let before = sizes(&world);
+    let failed = world.offset_faces(&[face], -25.0, |_| name(Token::Body, 9));
+    assert_eq!(failed, Err(SkinError::SurfaceEnds(face)));
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn a_wall_cut_away_from_both_sides_collapses() {
+    // Three walls as a U, the middle one 20 wide. Towards the inside by 9 it is 2 wide; by 12 the walls beside it
+    // would pass each other, and its edges would turn around.
+    let u = [-Vec3::X, -Vec3::Y, Vec3::X];
+    let mut world = World::new();
+    let body = sides(&mut world, &u);
+    let skin = skin_of(&mut world, body, -9.0);
+    assert!(
+        near(area(&world, skin), (1.0 + 2.0 + 1.0) * 30.0),
+        "{}",
+        area(&world, skin)
+    );
+    let mut world = World::new();
+    let body = sides(&mut world, &u);
+    let faces = faces_of(&world, body);
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, -12.0, |_| name(Token::Body, 9));
+    assert!(matches!(failed, Err(SkinError::Collapses(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+/// A pyramid of four sides with its apex at (0, 0, 10) over the points `base` of the ground plane, without its
+/// bottom, as one sheet that faces outwards.
+fn pyramid(world: &mut World, base: [(f64, f64); 4]) -> BodyId {
+    let apex = Vec3::new(0.0, 0.0, 10.0);
+    let base = base.map(|(x, y)| Vec3::new(x, y, 0.0));
+    let mut sheets = Vec::new();
+    for k in 0..4 {
+        let (a, b) = (base[k], base[(k + 1) % 4]);
+        let normal = (b - a).cross(apex - a).normalized().expect("a triangle of an area");
+        let frame = Frame::new(a, normal, (b - a).normalized().expect("apart")).expect("not parallel");
+        let n = 10 * k as u32;
+        let segments = vec![segment(a, b, n + 1), segment(b, apex, n + 2), segment(apex, a, n + 3)];
+        let corners = vec![a, b, apex];
+        let side = world
+            .planar_sheet(
+                Plane::new(frame),
+                &[ProfileLoop { segments, corners }],
+                name(Token::Face, k as u32 + 1),
+                name(Token::Body, k as u32 + 1),
+            )
+            .expect("a triangle");
+        sheets.push(side);
+    }
+    let pyramid = world.knit(&sheets, false).expect("sides that share their edges").body;
+    assert_eq!(counts(world, pyramid), (4, 8, 5));
+    pyramid
+}
+
+#[test]
+fn four_faces_whose_offsets_share_a_point_keep_their_vertex() {
+    // A pyramid over a square with its corners 10 from the axis: its sides are the planes ±x ± y + z = 10, and their
+    // offsets by 1 the planes ±x ± y + z = 10 + √3, which share the point (0, 0, 10 + √3). The boundary of every side
+    // moves with its plane, up by 1 / √3, and the skin is the same pyramid from that apex down to there: larger by
+    // the factor (10 + 2 / √3) / 10 in every length.
+    let mut world = World::new();
+    let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -10.0)]);
+    let before = area(&world, body);
+    let skin = skin_of(&mut world, body, 1.0);
+    let root = sqrt(3.0);
+    let grown = (10.0 + 2.0 / root) / 10.0;
+    assert!(has_vertex(&world, skin, Vec3::new(0.0, 0.0, 10.0 + root)));
+    assert!(has_vertex(&world, skin, Vec3::new(10.0 * grown, 0.0, 1.0 / root)));
+    assert!(
+        near(area(&world, skin), before * grown * grown),
+        "{}",
+        area(&world, skin)
+    );
+}
+
+#[test]
+fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
+    // A pyramid over a base that is no square: the offsets of its sides are four planes that share no point, and
+    // where two sides end at the base their boundaries meet the edge between them at two places. An edge would have
+    // to appear at such a vertex.
+    let mut world = World::new();
+    let body = pyramid(&mut world, [(10.0, 0.0), (0.0, 10.0), (-10.0, 0.0), (0.0, -4.0)]);
+    let faces = faces_of(&world, body);
+    let before = sizes(&world);
+    let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9));
+    assert!(matches!(failed, Err(SkinError::VertexSplits(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}

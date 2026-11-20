@@ -1,0 +1,20 @@
+description = "The six faces of a block of 20 by 10 by 10 are offset by 6 behind them: over its height of 10 the top and the bottom would pass each other, and the offset fails."
+
+# Checked by hand: the block is 10 high and 10 deep. Moved by 6 into it, the top and the bottom (and the front and the
+# back) pass each other, and the edges between the faces beside them would turn around: the feature fails with
+# Collapses, and the block stays as it was.
+
+[fails]
+feature = "OffsetSurface 1"
+error = "Operation.Offset.Collapses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 6
+edges = 12
+vertices = 8
+genus = 0
+volume = 2000.0000000000011
+area = 1000.0000000000008
+centroid = [10.0, 5.0, 5.0]

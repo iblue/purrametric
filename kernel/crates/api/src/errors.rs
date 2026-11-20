@@ -26,8 +26,8 @@ use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
-    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SweepEnd,
-    SweepError,
+    BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError,
+    SkinError, SweepEnd, SweepError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
@@ -380,6 +380,14 @@ impl Coded for OperationFailure {
                     ExtendError::SurfaceEnds(..) => "SurfaceEnds",
                     ExtendError::SidesDoNotMeet(_) => "SidesDoNotMeet",
                     ExtendError::CrossesItself(_) => "CrossesItself",
+                });
+            }
+            OperationError::Skin(error) => {
+                data.segment("Offset").segment(match error {
+                    SkinError::SurfaceEnds(_) => "SurfaceEnds",
+                    SkinError::Collapses(_) => "Collapses",
+                    SkinError::VertexSplits(_) => "VertexSplits",
+                    SkinError::EdgeLost(_) => "EdgeLost",
                 });
             }
             OperationError::Knit(error) => {

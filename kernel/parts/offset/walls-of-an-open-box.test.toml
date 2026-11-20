@@ -1,0 +1,23 @@
+description = "The four walls around a rectangle of 20 by 10, 10 high, are offset by 2 to the side they face."
+
+# Checked by hand: the walls face outwards. Each moves 2 outwards and grows to where it meets its neighbours: walls
+# around 24 by 14, 10 high, 2 · (24 + 14) · 10 = 760; four faces, twelve edges, eight vertices as before. The walls
+# stay (600).
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 600.0000000000005
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 760.0

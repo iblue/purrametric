@@ -176,6 +176,7 @@ export const en = {
   'tip.deleteFace': 'Remove faces from their bodies. What remains of a body is a surface.',
   'tip.deleteBody': 'Remove bodies from the part, solids or surfaces.',
   'tip.extendSurface': 'Move boundary edges of surface bodies outward along their surfaces by a distance.',
+  'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
   'tip.planarSurface':
@@ -563,6 +564,10 @@ export const en = {
   'extendSurface.edges': 'Edges to extend',
   'extendSurface.edgesHint': 'Pick boundary edges of surface bodies. Each moves outward along its surface.',
   'extendSurface.distance': 'Distance',
+  'offsetSurface.section': 'Offset surface',
+  'offsetSurface.faces': 'Faces to offset',
+  'offsetSurface.facesHint': 'Pick faces of surface bodies or solids. Their offset is a new surface body.',
+  'offsetSurface.distance': 'Distance',
   'knit.section': 'Knit',
   'knit.bodies': 'Surfaces to knit',
   'knit.bodiesHint': 'Pick a face of each surface body. The first gives the result its name.',
@@ -859,6 +864,7 @@ export const en = {
   'token.Tip': 'Tip',
   'token.DeleteBody': 'Delete body',
   'token.ExtendSurface': 'Extend surface',
+  'token.OffsetSurface': 'Offset surface',
   'token.PlanarSurface': 'Planar surface',
   'token.TrimSurface': 'Trim surface',
   'role.Side': 'Side face',
@@ -1140,6 +1146,12 @@ export const en = {
   'error.Operation.Planar.NoArea': 'The loop through {o0} encloses no area.',
   'error.Operation.Planar.NotPlanar': '{o0} does not lie in the plane of the boundary.',
   'error.Operation.Planar.NoPlane': 'The curves lie on one line: they span no plane.',
+  'error.Operation.Offset.SurfaceEnds':
+    'The surface of {o0} has no offset at this distance: the distance reaches its centre of curvature, or the surface ends.',
+  'error.Operation.Offset.Collapses': '{o0} would keep no length: the distance is too large for the faces beside it.',
+  'error.Operation.Offset.VertexSplits':
+    'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Offset.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',

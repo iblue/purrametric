@@ -28,6 +28,7 @@ import { MIN_LOFT_PROFILE, newLoft } from './loft-feature';
 import { newDeleteBody } from './delete-body-feature';
 import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
+import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
@@ -980,6 +981,7 @@ describe('the registry of features', () => {
       'planarSurface',
       'trimSurface',
       'extendSurface',
+      'offsetSurface',
       'knit',
       'deleteFace',
       'deleteBody',
@@ -1609,6 +1611,39 @@ describe('the planar surface feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names(planar)).toEqual([7, 5]);
     expect(SPEC_NAMES.renamed(planar, (name) => name + 100)).toEqual({ ...planar, boundary: [107, 105] });
+  });
+});
+
+describe('the offset surface feature', () => {
+  const offset = { type: 'offsetSurface' as const, faces: [1], distance: 3, flip: false };
+
+  it('starts from the selected faces, offset by the default distance to the side they face', () => {
+    // 5 is an edge, 1 a face.
+    expect(newOffsetSurface(stateWithFaces([1, 5]))).toEqual({ ...offset, distance: DEFAULT_OFFSET_DISTANCE });
+    expect(newOffsetSurface(stateWithFaces([5])).faces).toEqual([]);
+  });
+
+  it('is complete with a face to offset and shows the result as a ghost over the input', () => {
+    expect(FEATURES.offsetSurface.complete(offset)).toBe(true);
+    expect(FEATURES.offsetSurface.previewable(offset)).toBe(true);
+    expect(FEATURES.offsetSurface.complete({ ...offset, faces: [] })).toBe(false);
+    expect(FEATURES.offsetSurface.defaultPreview(offset)).toBe('ghost');
+    expect(FEATURES.offsetSurface.tabs).toEqual(['surfaces']);
+  });
+
+  it('picks faces, each toggled by a pick, and nothing else', () => {
+    const state = stateWithFaces([]);
+    const empty = { ...offset, faces: [] };
+    const [faces] = FEATURES.offsetSurface.fields(empty);
+    const picked = faces?.pick(empty, { kind: 'face', name: 1 }, state);
+    expect(picked).toEqual(offset);
+    expect(picked && faces?.pick(picked, { kind: 'face', name: 1 }, state)).toEqual(empty);
+    expect(faces?.pick(empty, { kind: 'edge', name: 5 }, state)).toBeNull();
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...offset, faces: [1, 7] })).toEqual([1, 7]);
+    expect(SPEC_NAMES.renamed(offset, (name) => name + 100)).toEqual({ ...offset, faces: [101] });
   });
 });
 
