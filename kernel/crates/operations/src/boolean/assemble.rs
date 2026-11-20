@@ -66,6 +66,10 @@ pub(crate) struct Assembled {
     /// The edges phase 7 created or moved to another vertex, which [`Stamped::touched`] does not reach: the second
     /// edge of every pair paired anew, and the edges at every vertex given to a fan of its own.
     pub(crate) edges: Vec<EdgeId>,
+    /// The pairs of bodies of the result that touch each other without sharing material: along the two edges of a
+    /// pair that stayed apart, at the vertices a vertex with several fans of faces was separated into, or where two
+    /// faces touch without an imprinted edge. Each pair once, the smaller ID first, in ascending order.
+    pub(crate) touching: Vec<[BodyId; 2]>,
 }
 
 /// Phase 7, see the module.
@@ -74,7 +78,7 @@ pub(crate) struct Assembled {
 /// [`BooleanError::NotManifold`] if the two sides of a pair that could not be joined, or the two edges of a pair
 /// paired anew, end in the same body, or two of the vertices a vertex with several fans of faces was separated into,
 /// or such a vertex keeps several fans; [`BooleanError::Touching`] if two faces that touch without an imprinted edge
-/// end in the same body.
+/// end in the same body. Where they end in different bodies, those bodies touch ([`Assembled::touching`]).
 pub(crate) fn assemble(
     world: &mut World,
     ops: &Operands,
@@ -101,13 +105,27 @@ pub(crate) fn assemble(
     let mut edges = joined.anew;
     edges.extend(fans.edges);
     let pieces = arrange(world, ops, stamped);
+    let mut touching: BTreeSet<[BodyId; 2]> = BTreeSet::new();
+    let mut touch = |a: BodyId, b: BodyId| {
+        if a != b {
+            touching.insert(if a < b { [a, b] } else { [b, a] });
+        }
+    };
     for [a, b] in joined.apart {
         if body_of_edge(world, a).is_some() && body_of_edge(world, a) == body_of_edge(world, b) {
             return Err(BooleanError::NotManifold(vec![a, b]));
         }
+        if let (Some(of_a), Some(of_b)) = (body_of_edge(world, a), body_of_edge(world, b)) {
+            touch(of_a, of_b);
+        }
     }
     for vertices in fans.separated {
         let bodies: BTreeSet<BodyId> = vertices.iter().filter_map(|&v| body_of_vertex(world, v)).collect();
+        for &a in &bodies {
+            for &b in &bodies {
+                touch(a, b);
+            }
+        }
         if bodies.len() < vertices.len() {
             // E.g. two cubes touching at a corner that hang together through a bar elsewhere: a wall of no thickness
             // in a point.
@@ -119,7 +137,7 @@ pub(crate) fn assemble(
             ));
         }
     }
-    for touch in &table.touches {
+    for at in &table.touches {
         let bodies = |root: FaceId| -> BTreeSet<BodyId> {
             stamped
                 .root
@@ -127,7 +145,7 @@ pub(crate) fn assemble(
                 .filter(|&(&f, &r)| r == root && world.faces().try_get(f).is_some())
                 .filter(|&(&f, _)| {
                     let face = world.face(f);
-                    let (uv, distance) = face.surface().project(touch.position, face.uv_box());
+                    let (uv, distance) = face.surface().project(at.position, face.uv_box());
                     // Within the largest tolerance of a touch, the point lies on the surface. A distance is not
                     // negative.
                     let on_surface = match classify(distance, MAX_TOUCH_TOL) {
@@ -139,17 +157,23 @@ pub(crate) fn assemble(
                 .map(|(&f, _)| world.face(f).body().id())
                 .collect()
         };
-        if bodies(touch.faces[0])
-            .intersection(&bodies(touch.faces[1]))
-            .next()
-            .is_some()
-        {
-            return Err(BooleanError::Touching(touch.faces[0], touch.faces[1]));
+        let (first, second) = (bodies(at.faces[0]), bodies(at.faces[1]));
+        if first.intersection(&second).next().is_some() {
+            return Err(BooleanError::Touching(at.faces[0], at.faces[1]));
+        }
+        for &a in &first {
+            for &b in &second {
+                touch(a, b);
+            }
         }
     }
     remove_slits(world, stamped);
     edges.retain(|&e| world.edges().try_get(e).is_some());
-    Ok(Assembled { bodies: pieces, edges })
+    Ok(Assembled {
+        bodies: pieces,
+        edges,
+        touching: touching.into_iter().collect(),
+    })
 }
 
 /// [`arrange`] for sheets of the target, whose solid tool has lost every face: every target body regrouped by the

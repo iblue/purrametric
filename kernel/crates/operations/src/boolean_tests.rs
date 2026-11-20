@@ -1530,6 +1530,40 @@ fn an_edge_standing_on_a_face_of_the_other_body_from_outside_leaves_both_as_they
 }
 
 #[test]
+fn a_tool_joins_two_bodies_that_touch_along_a_ring() {
+    // A column of radius 5 on the plane z = 0 and a pipe below that plane whose bore has the radius of the column:
+    // the rim of the column and the rim of the bore are one circle, along which the two only touch, each with a ring
+    // edge of its own. United they stay two bodies.
+    let bodies = |world: &mut World| {
+        let column = column(world, 1, 0.0, 0.0, 5.0, 0.0, 10.0);
+        let below = Frame::new(Vec3::new(0.0, 0.0, -3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let pipe = pipe_on(world, 2, below, 8.0, 5.0, 3.0, 0.0);
+        (column, pipe)
+    };
+    let (of_column, of_pipe) = (PI * 25.0 * 10.0, PI * (64.0 - 25.0) * 3.0);
+    let mut world = World::new();
+    let (column, pipe) = bodies(&mut world);
+    let apart = run(&mut world, column, &[pipe], BoolOp::Unite, &[of_pipe, of_column]);
+    assert_eq!(apart.bodies.len(), 2);
+    // A plug in the bore up to the column joins all three: its top lies on the end of the column, its side on the
+    // bore, and its rim on both ring edges. The pipe, which only touches the column, is set aside and united once
+    // the plug has joined the column: the plug never meets the two ring edges on one side.
+    let mut world = World::new();
+    let (column, pipe) = bodies(&mut world);
+    let plug = self::column(&mut world, 3, 0.0, 0.0, 5.0, -6.0, 6.0);
+    let of_plug = PI * 25.0 * 6.0;
+    let joined = run(
+        &mut world,
+        column,
+        &[pipe, plug],
+        BoolOp::Unite,
+        &[of_column + of_pipe + of_plug],
+    );
+    assert_eq!(joined.bodies, vec![column]);
+    assert_eq!(joined.overlaps, vec![false, false], "the three share faces, no volume");
+}
+
+#[test]
 fn a_cavity_touching_a_face_at_its_own_inner_point_fails_as_one_that_touches() {
     // A ball of radius 2 beside the face x = 0 of the cube, touching it in the point of the sphere at the middle of
     // its range, its inner point: that point lies on the boundary of the cube and decides nothing, the next inner

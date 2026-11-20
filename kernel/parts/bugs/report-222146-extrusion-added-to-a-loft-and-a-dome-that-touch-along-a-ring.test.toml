@@ -1,0 +1,16 @@
+description = "Bug report 2026-11-15-222146: a loft from a circle to a square 30 above it with a boss of radius 40 rounded into a half ball (r = 40); a cut along the boss through the loft leaves the half ball as a body of its own, whose rim is the rim of the bore in the loft: the two only touch along that circle, each with a ring edge of its own. A square of 90 on the end of the loft is extruded by 10 and added to both bodies (Extrude 3). United first, the loft and the half ball stayed two bodies and then stood together on the target side of the union with the extrusion: its start face got both ring edges along one circle and a piece without area between them, a kernel bug. The half ball, which only touches the loft, is set aside now and united once the extrusion has joined the loft."
+# Checked by three parts without a common volume: the extrusion, 90 · 90 · 10 = 81000; the loft, which the extrusion
+# does not reach into, 108581.0307 as before the feature (only the kernel computed it); and the half ball less the
+# layer of height 10 the extrusion takes from it, 2/3 π · 40³ − π · (40² · 10 − 10³/3) = 84823.0016. Together
+# 274404.0324. The same extrusion subtracted from both bodies leaves 108581.0307 and 84823.0016.
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 15
+edges = 29
+vertices = 16
+genus = 0
+volume = 274404.0323714101
+area = 42231.37616127979
+centroid = [-0.001978390918106478, -0.0023111422786302044, 31.599262049537835]

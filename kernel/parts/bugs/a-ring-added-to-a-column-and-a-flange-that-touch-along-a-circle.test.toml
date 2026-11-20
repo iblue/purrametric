@@ -1,0 +1,16 @@
+description = "A column of radius 31 with a rounded top (r = 7) and a plug of radius 11.08 below it as one body, and a flange with two bores below the column as a second body: the inner rim of the flange is the lower rim of the column, along which the two only touch, each with a ring edge of its own. A ring between the plug and the flange, 30 high, is added to both bodies (Extrude 4): its top lies on the end of the column, its outer side on the bore of the flange and its inner side on the plug. Both bodies used to stand on the target side of the union with the ring, whose top then got both ring edges along one circle; the regions were decided so that a shell stayed open, and the union failed (Operation.Boolean.Unresolved). The flange, which only touches the column, is set aside now and united once the ring has joined the column."
+# Checked in closed form: the column π · 31² · 100 = 301907.0540 less its round, 2π · (r² (R − r/2) − π r²/4 · (R − r) −
+# r³/3) = 1944.8873 for R = 31 and r = 7, with the plug π · 11.0795² · 30 = 11569.3804: 311531.5471 before the ring; the
+# ring π · (31² − 11.0795²) · 30 = 79002.7358; the flange π · (42.8779² − 31²) · 10 less its two bores of radius 2.5,
+# 27175.3176. Together 417709.6005. One body with the two bores through the flange, genus 2; every edge is a ring.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 11
+vertices = 0
+genus = 2
+volume = 417709.60051349754
+area = 37247.91849299811
+centroid = [-0.0000000000000030226822078717507, 0.000000000000000935978002705596, 32.102478763896556]

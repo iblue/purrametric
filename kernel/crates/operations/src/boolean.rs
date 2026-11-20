@@ -286,6 +286,7 @@ pub(crate) fn boolean(
         edges: &mut edges,
         target,
         set_aside: Vec::new(),
+        grown: 0,
     };
     for batch in batches {
         let round = Round {
@@ -295,24 +296,18 @@ pub(crate) fn boolean(
         };
         step(world, &mut bodies, &round, op, &mut progress)?;
     }
-    // Bodies set aside join when what they touched has grown, one at a time; a full turn without a union ends it.
-    let mut stalled = 0;
-    while !progress.set_aside.is_empty() && stalled <= bodies.len() + progress.set_aside.len() {
-        let count = bodies.len() + progress.set_aside.len();
-        let tool = progress.set_aside.remove(0);
+    // A body set aside is united again, like a tool, once the bodies have grown since it was set aside: by a tool
+    // that joined them or stayed beside them. Without that it would only touch them again.
+    while let Some(at) = progress.set_aside.iter().position(|&(_, since)| since < progress.grown) {
+        let (tool, _) = progress.set_aside.remove(at);
         let round = Round {
             tools: &[tool],
             boxes: &[],
             at: tools.iter().position(|&t| t == tool),
         };
         step(world, &mut bodies, &round, op, &mut progress)?;
-        stalled = if bodies.len() + progress.set_aside.len() < count {
-            0
-        } else {
-            stalled + 1
-        };
     }
-    bodies.append(&mut progress.set_aside);
+    bodies.extend(progress.set_aside.drain(..).map(|(body, _)| body));
     let errors = world.check_topology(CheckScope::Operation);
     // A shell left open: the pieces on both sides of a cut were decided differently from what they share, a seam the
     // classification of the regions read the other way than its neighbours. The cuts did not decide the piece.
@@ -357,25 +352,30 @@ struct Progress<'a> {
     overlaps: &'a mut [bool],
     /// The edges of the result.
     edges: &'a mut BTreeSet<EdgeId>,
-    /// The bodies of the target set aside, see [`step`].
+    /// The target of the boolean, which keeps its body and its name: never set aside, see [`step`].
     target: BodyId,
-    /// Bodies a union set aside for later, none of them the target.
-    set_aside: Vec<BodyId>,
+    /// Bodies a union set aside for later, none of them the target, each with [`Progress::grown`] at that time.
+    set_aside: Vec<(BodyId, usize)>,
+    /// The number of steps so far that left a tool of theirs with the bodies, united with one of them or beside them:
+    /// how often the bodies have grown.
+    grown: usize,
 }
 
 /// One step of a boolean: `bodies`, the target so far, with the tools of `round`; `bodies` becomes what remains.
 ///
-/// A union can leave several bodies that only touch, and those then share a point where the next tool meets them: two
-/// vertices of the target side in one group, of different bodies, are no detail below the minimum size. Such a body
-/// is set aside until the others have been united, and is then united like a tool, so that the target side has one
-/// vertex at every point, the premise of the groups. For a subtraction the error stands: a body set aside would still
-/// have to meet the tool, which is used up by then.
+/// The bodies of the target side form one participant that is embedded: its faces meet only along edges they share.
+/// A union can leave several bodies that only touch ([`assemble::Assembled::touching`]): along an edge each of them
+/// has, in a vertex each has, or where two faces touch without an edge. Together on the target side they would not be
+/// embedded: the next tool that meets them there would find two edges along one curve, or two vertices in one point.
+/// So of two bodies a union leaves touching, the one that is not the target (of two others the later one) is set
+/// aside, and is united like a tool once the bodies have grown ([`Progress::grown`]). For a subtraction nothing is
+/// set aside: a body set aside would still have to meet the tool, which is used up by then.
 ///
 /// # Errors
 /// Those of the phases.
 ///
 /// # Cost
-/// The phases, and per body set aside another building of the table.
+/// The phases.
 fn step(
     world: &mut World,
     bodies: &mut Vec<BodyId>,
@@ -389,25 +389,8 @@ fn step(
     if world.body(tool).kind() == BodyKind::Sheet && solid_target && rim_inside(world, bodies, tool) {
         return Err(BooleanError::NotDividing(tool));
     }
-    let (operands, table) = loop {
-        let operands = Operands::new(world, bodies, round.tools);
-        match Table::build(world, &operands.participants) {
-            Ok(table) => break (operands, table),
-            Err(ArrangementError::BelowMinimumSize(a, b)) if op == BoolOp::Unite => {
-                let (of_a, of_b) = (assemble::body_of_vertex(world, a), assemble::body_of_vertex(world, b));
-                // The target keeps its body and its name, so the other of the two goes.
-                let other = if of_b == Some(progress.target) { of_a } else { of_b };
-                match other.filter(|&body| of_a != of_b && body != progress.target && bodies.contains(&body)) {
-                    Some(body) => {
-                        bodies.retain(|&x| x != body);
-                        progress.set_aside.push(body);
-                    }
-                    None => return Err(BooleanError::BelowMinimumSize(a, b)),
-                }
-            }
-            Err(e) => return Err(e.into()),
-        }
-    };
+    let operands = Operands::new(world, bodies, round.tools);
+    let table = Table::build(world, &operands.participants)?;
     let stamping = Stamping::plan(world, &operands.participants, &table)?;
     // A chain of cut edges that ends in a face of the target, against a sheet tool: the rim of the sheet crosses the
     // target, solid or sheet, so the sheet does not divide it. Against a solid tool the chains close, and a loose end
@@ -430,6 +413,31 @@ fn step(
     }
     let assembled = assemble::assemble(world, &operands, &table, &stamped, &classes, op)?;
     *bodies = assembled.bodies;
+    let mut aside: Vec<BodyId> = Vec::new();
+    if op == BoolOp::Unite {
+        for [a, b] in assembled.touching {
+            let place = |body: BodyId| bodies.iter().position(|&x| x == body);
+            let (Some(at_a), Some(at_b)) = (place(a), place(b)) else {
+                continue;
+            };
+            // The target keeps its body and its name; of two other bodies the later one goes.
+            let goes = if a == progress.target {
+                b
+            } else if b == progress.target || at_a > at_b {
+                a
+            } else {
+                b
+            };
+            bodies.retain(|&x| x != goes);
+            aside.push(goes);
+        }
+    }
+    if round.tools.iter().any(|tool| !aside.contains(tool)) {
+        progress.grown += 1;
+    }
+    progress
+        .set_aside
+        .extend(aside.into_iter().map(|body| (body, progress.grown)));
     progress.edges.extend(assembled.edges);
     progress.edges.extend(stamped.touched(world));
     Ok(())
