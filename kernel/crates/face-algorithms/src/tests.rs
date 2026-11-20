@@ -1976,6 +1976,78 @@ fn the_inner_point_lies_between_levels_that_all_run_along_lanes() {
 }
 
 #[test]
+fn the_inner_points_begin_with_the_inner_point_and_all_lie_inside() {
+    // The notched plate with a hole: the first point is the inner point; the points after it lie on the further lines
+    // of constant v and then of constant u, each inside the face. A point may come again where two lines cross in it.
+    let mut world = World::new();
+    let outer = [
+        (0.0, 0.0),
+        (4.0, 0.0),
+        (4.0, 2.0),
+        (2.5, 2.0),
+        (2.5, 1.0),
+        (1.5, 1.0),
+        (1.5, 2.0),
+        (0.0, 2.0),
+    ];
+    let hole = [(0.5, 0.5), (0.5, 1.5), (1.0, 1.5), (1.0, 0.5)];
+    let face = polygon_sheet(&mut world, &[&outer, &hole]);
+    let face = world.face(face);
+    let points: Vec<Vec2> = face.inner_points().collect();
+    assert_eq!(points[0], face.inner_point());
+    assert!(points.len() > 1, "more than the one point: {points:?}");
+    for &p in &points {
+        assert_eq!(face.classify(p), Containment::Inside, "{p:?}");
+    }
+    assert!(
+        points[1..].iter().any(|&p| (p - points[0]).length() > 1e-9),
+        "a point other than the first: {points:?}"
+    );
+    // Along one line the longest piece comes first: the line v = 0.75 through the hole meets the plate over [0, 0.5]
+    // and over [1, 4], and the middle of the longer piece comes before that of the shorter one.
+    let at = |x: f64, y: f64| points.iter().position(|p| (*p - Vec2::new(x, y)).length() < 1e-9);
+    let (long, short) = (
+        at(2.5, 0.75).expect("the long piece"),
+        at(0.25, 0.75).expect("the short piece"),
+    );
+    assert_eq!(short, long + 1, "{points:?}");
+}
+
+#[test]
+fn a_face_without_loops_has_the_middle_of_its_range_and_of_its_quarters_as_inner_points() {
+    // A whole sphere: the middle of its range lies on the equator, the middles of the four quarters of the range lie
+    // off it, two on either side.
+    let mut world = World::new();
+    let body = world.add_body(pm_topology::BodyKind::Solid, Name::numbered(None, Token::Body, 1));
+    let shell = world.add_shell(body);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let sphere = Surface::Sphere(pm_geometry::Sphere::new(frame, 2.0));
+    let face = world.add_face(
+        shell,
+        sphere,
+        pm_topology::Facing::Outward,
+        Name::numbered(None, Token::Side, 1),
+        None,
+        vec![],
+    );
+    let face = world.face(face);
+    let range = face.uv_box();
+    let centre = (range.min + range.max) * 0.5;
+    let points: Vec<Vec2> = face.inner_points().collect();
+    assert_eq!(points.len(), 5);
+    assert_eq!(points[0], centre);
+    assert_eq!(points[0], face.inner_point());
+    for (k, &p) in points[1..].iter().enumerate() {
+        let corner = Vec2::new(
+            if k < 2 { range.min.x } else { range.max.x },
+            if k % 2 == 0 { range.min.y } else { range.max.y },
+        );
+        assert!((p - (corner + centre) * 0.5).length() < 1e-12, "{p:?}");
+        assert!(face.point(p).z.abs() > 1.0, "off the equator: {:?}", face.point(p));
+    }
+}
+
+#[test]
 fn the_inner_point_of_a_face_narrow_along_u_lies_across_it() {
     // 6.4 long and about twice the tolerance of its edges wide: a line of constant v runs along a long side within the
     // tolerance in the parameter plane wherever it lies, a line of constant u crosses both.

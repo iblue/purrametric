@@ -477,6 +477,19 @@ pub trait FaceAlgorithmsFaceRef {
     /// Per line its intersections with the lanes and a classification per piece.
     fn inner_point(self) -> Vec2;
 
+    /// Points (u, v) surely in the interior of the face, deterministic, the first that of
+    /// [`FaceAlgorithmsFaceRef::inner_point`]: for a decision at a point of the face that one point may leave open,
+    /// e.g. where it lies on the boundary of another body that the face only touches there. On the lines of constant
+    /// v of that function, line by line, per line the middles of its pieces inside the face from the longest on, then
+    /// likewise on lines of constant u; without loops the middle of the range of the face and the middles of its four
+    /// quarters. Finite; empty only for a face narrower than the minimum size. A point may come again where a line of
+    /// constant v and one of constant u cross in it.
+    ///
+    /// # Cost
+    /// Lazy: per line its intersections with the lanes when its first point is asked, a classification per piece
+    /// when it is its turn.
+    fn inner_points(self) -> impl Iterator<Item = Vec2>;
+
     /// The places in [t0, t1] where `curve`, whose curve on the surface of the face is `pcurve`, meets the boundary
     /// of the face or lies on it for a while, ascending, with the transition: curve × curve in space against every
     /// lane whose edge comes near, with the tolerance `tol` of the curve plus that of the edge; hits at a vertex and
@@ -1017,6 +1030,10 @@ impl FaceAlgorithmsFaceRef for FaceRef<'_> {
 
     fn inner_point(self) -> Vec2 {
         classify::inner_point(self)
+    }
+
+    fn inner_points(self) -> impl Iterator<Item = Vec2> {
+        classify::inner_points(self)
     }
 
     fn crossings(

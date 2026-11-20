@@ -1,0 +1,6 @@
+description = "Bug report 2026-11-10-191525: a ball of radius 50 and a circle of the same radius 133 above its centre, extruded towards the ball up to that body (Extrude 1). The side of the extrusion touches the ball along its whole equator and cuts it nowhere. Cut at the ball, the extrusion would keep a wall of no thickness along that circle: the two faces touch in one body, and the boolean fails for that reason. Before, it raised a kernel bug twice on the way: the ball, one face without a loop, was asked for its side of the extrusion at its one inner point, which lies on the equator and so on the boundary of the extrusion, and the cavity it leaves was looked for in the outer shell at the same point. A point on the boundary of the other decides nothing; the next inner point of the face is asked. Expected: the failure, until a boolean builds what two faces that touch along a curve leave."
+# Only the failure is expected: the ball before the failing feature is 4/3 π · 50³ = 523598.7756.
+
+[fails]
+feature = "Extrude 1"
+error = "Operation.Boolean.Touching"

@@ -570,27 +570,48 @@ fn shifts(range: Box2, reach: Box2, (pu, pv): (Option<f64>, Option<f64>)) -> imp
     })
 }
 
-/// See [`crate::FaceAlgorithmsFaceRef::inner_point`]: on lines of constant v, and where none of those meets the face
-/// inside, of constant u.
+/// See [`crate::FaceAlgorithmsFaceRef::inner_point`]: the first of the [`inner_points`].
 pub(crate) fn inner_point<'w, S: FaceSource<'w>>(source: S) -> Vec2 {
-    let range = source.uv_box();
-    if source.loop_count() == 0 {
-        return (range.min + range.max) * 0.5;
-    }
-    inner_point_on_lines(source, range, 1)
-        .or_else(|| inner_point_on_lines(source, range, 0))
-        .unwrap_or_else(|| {
-            inconsistent(
-                source,
-                "no line of constant parameter through the middle of a lane meets the face inside".to_string(),
-            )
-        })
+    inner_points(source).next().unwrap_or_else(|| {
+        inconsistent(
+            source,
+            "no line of constant parameter through the middle of a lane meets the face inside".to_string(),
+        )
+    })
 }
 
-/// The middle of the longest piece inside the face on the first of the lines of constant coordinate `level_axis` (0 for
-/// u, 1 for v) over `range` that meets the face inside: through the middle of the range, the middles of the lanes, and
-/// the middles between those ([`between_levels`]).
-fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axis: usize) -> Option<Vec2> {
+/// See [`crate::FaceAlgorithmsFaceRef::inner_points`]: on lines of constant v, then of constant u; without loops the
+/// middle of the range and the middles of its quarters.
+pub(crate) fn inner_points<'w, S: FaceSource<'w>>(source: S) -> impl Iterator<Item = Vec2> {
+    let range = source.uv_box();
+    let (without_loops, with_loops) = if source.loop_count() == 0 {
+        let centre = (range.min + range.max) * 0.5;
+        let quarters = [range.min, range.max].into_iter().flat_map(move |u| {
+            [range.min, range.max]
+                .into_iter()
+                .map(move |v| (Vec2::new(u.x, v.y) + centre) * 0.5)
+        });
+        (Some(std::iter::once(centre).chain(quarters)), None)
+    } else {
+        let on_lines = inner_points_on_lines(source, range, 1).chain(inner_points_on_lines(source, range, 0));
+        (None, Some(on_lines))
+    };
+    without_loops
+        .into_iter()
+        .flatten()
+        .chain(with_loops.into_iter().flatten())
+}
+
+/// The points inside the face on the lines of constant coordinate `level_axis` (0 for u, 1 for v) over `range`, line
+/// by line: through the middle of the range, the middles of the lanes, and the middles between those
+/// ([`between_levels`]); per line the middles of its pieces inside the face, from the longest on (among pieces of one
+/// length the first along the line). Computed as they are asked for: a line is intersected when its first point is
+/// asked, a piece classified when it is its turn.
+fn inner_points_on_lines<'w, S: FaceSource<'w>>(
+    source: S,
+    range: Box2,
+    level_axis: usize,
+) -> impl Iterator<Item = Vec2> {
     let along = 1 - level_axis;
     let centre = (range.min + range.max) * 0.5;
     let width = range.max.component(along) - range.min.component(along);
@@ -603,18 +624,35 @@ fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axi
             middle.component(level_axis)
         })
         .collect();
+    let between = middles.clone();
     let levels = std::iter::once(centre.component(level_axis))
-        .chain(middles.iter().copied())
-        .chain(std::iter::once_with(|| between_levels(&middles, range, level_axis)).flatten());
-    for level in levels {
+        .chain(middles)
+        .chain(std::iter::once_with(move || between_levels(&between, range, level_axis)).flatten());
+    // A level taken before (the middles of two lanes at one height) would give its points again.
+    let mut taken: Vec<f64> = Vec::new();
+    levels.flat_map(move |level| {
         let start = range.min.with_component(level_axis, level);
-        let mut cuts: Vec<f64> = vec![0.0, width];
-        let hits = for_each_hit(source, start, direction, width, None, UV_CROSSING_TOL, |hit| {
-            cuts.push(hit.t);
-            Some(())
+        let again = taken.iter().any(|t| {
+            equal_exact(
+                t,
+                &level,
+                "levels as computed: the same line only where they are the same number",
+            )
         });
+        taken.push(level);
+        let mut cuts: Vec<f64> = vec![0.0, width];
+        let hits = if again {
+            None
+        } else {
+            for_each_hit(source, start, direction, width, None, UV_CROSSING_TOL, |hit| {
+                cuts.push(hit.t);
+                Some(())
+            })
+        };
+        // A line that runs along a lane has no pieces to tell apart, and a line taken before gave its points already:
+        // neither gives a point.
         if hits.is_none() {
-            continue;
+            cuts.clear();
         }
         cuts.sort_by(|a, b| {
             compare_exact(
@@ -623,35 +661,30 @@ fn inner_point_on_lines<'w, S: FaceSource<'w>>(source: S, range: Box2, level_axi
                 "arc lengths along one line, sorted exactly: a tolerance would not be transitive",
             )
         });
-        let mut best: Option<(f64, Vec2)> = None;
-        for w in cuts.windows(2) {
-            let length = w[1] - w[0];
-            match classify_value(length, UV_CROSSING_TOL) {
-                // A piece not longer than the tolerance has no middle clear of its ends; the cuts are sorted, so
-                // no piece is negative.
-                Comparison::Less | Comparison::Within => continue,
-                Comparison::Greater => {}
-            }
-            let longer = best.is_none_or(|(l, _)| {
-                compare_exact(
-                    length,
-                    l,
-                    "lengths of pieces, the longest of which wins; on a tie the first stays",
-                ) == Ordering::Greater
-            });
-            if !longer {
-                continue;
-            }
-            let middle = start + direction * ((w[0] + w[1]) / 2.0);
-            if classify(source, middle) == Containment::Inside {
-                best = Some((length, middle));
-            }
-        }
-        if best.is_some() {
-            return best.map(|(_, point)| point);
-        }
-    }
-    None
+        let mut pieces: Vec<(f64, f64)> = cuts
+            .windows(2)
+            .map(|w| (w[1] - w[0], (w[0] + w[1]) / 2.0))
+            // A piece not longer than the tolerance has no middle clear of its ends; the cuts are sorted, so no
+            // piece is negative.
+            .filter(|&(length, _)| match classify_value(length, UV_CROSSING_TOL) {
+                Comparison::Less | Comparison::Within => false,
+                Comparison::Greater => true,
+            })
+            .collect();
+        // The longest first; the sort is stable, so that among pieces of one length the first along the line stays
+        // first.
+        pieces.sort_by(|a, b| {
+            compare_exact(
+                b.0,
+                a.0,
+                "lengths of pieces, the longest of which comes first; a tie keeps their order along the line",
+            )
+        });
+        pieces
+            .into_iter()
+            .map(move |(_, middle)| start + direction * middle)
+            .filter(move |&point| classify(source, point) == Containment::Inside)
+    })
 }
 
 /// The levels of coordinate `axis` that [`inner_point`] tries after the middle of the range and the middles of the

@@ -1530,6 +1530,36 @@ fn an_edge_standing_on_a_face_of_the_other_body_from_outside_leaves_both_as_they
 }
 
 #[test]
+fn a_cavity_touching_a_face_at_its_own_inner_point_fails_as_one_that_touches() {
+    // A ball of radius 2 beside the face x = 0 of the cube, touching it in the point of the sphere at the middle of
+    // its range, its inner point: that point lies on the boundary of the cube and decides nothing, the next inner
+    // point of the sphere lies inside the cube, and the ball is a cavity of the cube that touches its wall.
+    let mut world = World::new();
+    let target = cube(&mut world);
+    let tool = ball(&mut world, 2, Vec3::new(2.0, 5.0, 5.0), 2.0);
+    let sphere = world.body(tool).faces().next().expect("the sphere");
+    let touch = sphere.point(sphere.inner_point());
+    assert!(
+        touch.dist(Vec3::new(0.0, 5.0, 5.0)) < 1e-12,
+        "the inner point is the touch: {touch:?}"
+    );
+    let error = world.boolean(target, &[tool], BoolOp::Subtract).expect_err("fails");
+    assert!(matches!(error, crate::BooleanError::Touching(..)), "{error:?}");
+}
+
+#[test]
+fn a_ball_in_a_column_of_its_diameter_touches_it_along_its_equator() {
+    // The column and the ball have one radius: the sphere touches the side of the column along its whole equator, on
+    // which the inner point of the sphere lies. Subtracted, the ball would leave a wall of no thickness along that
+    // circle: the faces touch in one body.
+    let mut world = World::new();
+    let target = column(&mut world, 1, 0.0, 0.0, 5.0, -10.0, 20.0);
+    let tool = ball(&mut world, 2, Vec3::ZERO, 5.0);
+    let error = world.boolean(target, &[tool], BoolOp::Subtract).expect_err("fails");
+    assert!(matches!(error, crate::BooleanError::Touching(..)), "{error:?}");
+}
+
+#[test]
 fn a_cavity_touching_the_top_face_from_inside_fails() {
     // A ball of radius 2 below the top of the cube, touching it in one point: the wall would have no thickness there.
     let mut world = World::new();

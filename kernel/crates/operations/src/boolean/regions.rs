@@ -10,8 +10,9 @@
 //! seams that contradict each other are a bug, unless one of them says nothing to the second order ([`is_touch`]).
 //!
 //! **Regions without a deciding seam** (a tool inside the target, a region that only touches the other operand) are
-//! classified by the point in body at the inner point of their first face; a region of pieces lying on the other
-//! operand is `On` with the orientation of the faces lying on each other.
+//! classified by the point in body at an inner point of their faces, the first that does not lie on the boundary of
+//! the other operand, where a region that only touches it has no side; a region of pieces lying on the other operand
+//! is `On` with the orientation of the faces lying on each other.
 //!
 //! **Against a sheet** inside means behind it (see the module of the boolean): the seams decide the same way, a region
 //! without one by the side of the sheet at its inner point. A region of the target that is inside at one seam and
@@ -371,32 +372,43 @@ fn other_indices(world: &World, ops: &Operands, side: usize) -> Vec<(pm_topology
         .collect()
 }
 
-/// The class of a region without a deciding seam: the point in body of the other operand at the inner point of its
-/// first face (by ID) for which it is not on the boundary; against a sheet its side. Empty for a region no face of
-/// which has a side of the sheet at its inner point: it lies in the surface of the sheet beyond its rim, where the
-/// sheet divides nothing.
+/// The class of a region without a deciding seam: the point in body of the other operand at the first inner point of
+/// its faces (by ID, per face in the order of [`FaceAlgorithmsFaceRef::inner_points`]) that does not lie on the
+/// boundary of the other operand; against a sheet its side. A point on that boundary decides nothing, since the region
+/// may only touch the other operand there (a sphere inside a cylinder of its diameter, along its equator), and the
+/// next point of the face is asked. Empty for a region no face of which has a side of the sheet at its inner point: it
+/// lies in the surface of the sheet beyond its rim, where the sheet divides nothing.
+///
+/// # Cost
+/// Per point asked a classification against every body of the other operand; one point where the first decides.
 fn by_point(world: &World, region: &[FaceId], others: &[(pm_topology::BodyId, FaceIndex)]) -> Option<Class> {
     let mut sideless = false;
     for &f in region {
         let face = world.face(f);
-        let x = face.point(face.inner_point());
-        let mut on_boundary = false;
-        for (body, index) in others {
-            let b = world.body(*body);
-            let class = if b.kind() == BodyKind::Sheet {
-                b.side(x, Some(index))
-            } else {
-                Some(b.classify(x, Some(index)))
-            };
-            match class {
-                Some(Containment3::Inside) => return Some(Class::Inside),
-                Some(Containment3::OnFace(..)) => on_boundary = true,
-                Some(Containment3::Outside) => {}
-                None => sideless = true,
+        for uv in face.inner_points() {
+            let x = face.point(uv);
+            let mut on_boundary = false;
+            for (body, index) in others {
+                let b = world.body(*body);
+                let class = if b.kind() == BodyKind::Sheet {
+                    b.side(x, Some(index))
+                } else {
+                    Some(b.classify(x, Some(index)))
+                };
+                match class {
+                    Some(Containment3::Inside) => return Some(Class::Inside),
+                    Some(Containment3::OnFace(..)) => on_boundary = true,
+                    Some(Containment3::Outside) => {}
+                    None => sideless = true,
+                }
             }
-        }
-        if !on_boundary && !sideless {
-            return Some(Class::Outside);
+            if !on_boundary && !sideless {
+                return Some(Class::Outside);
+            }
+            if !on_boundary {
+                // No side of a sheet at this point: no other point of the face has one either.
+                break;
+            }
         }
     }
     if sideless {
