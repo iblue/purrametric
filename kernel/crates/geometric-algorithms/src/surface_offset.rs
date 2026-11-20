@@ -13,7 +13,8 @@
 //!
 //! σ is the sign of the frame of the surface ([`pm_geometry::Frame::sigma`]): its normal is σ times the direction away
 //! from the axis, the centre or the middle circle. The forms above the last are exact and only optimizations of the
-//! fit, which every surface has.
+//! fit, which every surface has. The fit has the periods of the surface: in a direction in which the region holds a
+//! whole period it is closed with that period.
 //!
 //! **Where the offset is no surface.** Along a principal direction the offset is the surface scaled by 1 − d · k, k
 //! the principal curvature (positive where the surface bends towards its normal): at d = 1 / k, a centre of curvature,
@@ -26,7 +27,9 @@ use std::cell::Cell;
 use std::cmp::Ordering;
 use std::sync::Arc;
 
-use pm_geometry::{Cone, Cylinder, DomainLimit, NurbsSurface, Plane, Sphere, Surface, SurfaceEval, SurfaceSide, Torus};
+use pm_geometry::{
+    Cone, Cylinder, DomainLimit, NurbsSurface, Plane, Sphere, Surface, SurfaceEval, SurfaceSide, Torus, covers_period,
+};
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, SolveError, Transform, Vec2, compare_exact, compare_with_tolerance, sin_cos,
 };
@@ -180,7 +183,8 @@ pub(crate) fn offset(surface: &Surface, distance: f64, region: Box2) -> Result<S
 }
 
 /// The fit of the offset of `surface` by `distance` over `region`, with the parameters of the surface, and its
-/// largest deviation measured: the general case of [`offset`], which every surface has.
+/// largest deviation measured: the general case of [`offset`], which every surface has. In a direction in which the
+/// region holds a whole period of the surface the fit is closed with that period, like the surface.
 ///
 /// # Preconditions
 /// `region` is bounded and has a width in both directions.
@@ -224,9 +228,20 @@ pub(crate) fn fitted_offset(
         }
         Ok(at.at(0, 0) + normal * distance)
     };
-    // The fit starts at the spans of the surface over the region, so that it has a knot wherever the surface has one.
-    let (us, vs) = surface.spans(region);
-    NurbsSurface::fit(us, vs, [false; 2], exact).map_err(|_| {
+    // The offset has the parameters of the surface and so its periods: in a direction in which the region holds a
+    // whole period of the surface, the offset is fitted over one period and closes over it as the surface does. That
+    // period begins at 0, so that the period of the fit, the difference of its ends, is exactly that of the surface:
+    // a curve that winds by a period of the surface closes on the offset as it does on the surface.
+    let (period_u, period_v) = surface.periods();
+    let fitted_over = |lo: f64, hi: f64, period: Option<f64>| match period {
+        Some(period) if covers_period(lo, hi, period) => (0.0, period, true),
+        _ => (lo, hi, false),
+    };
+    let (u0, u1, closed_u) = fitted_over(region.min.x, region.max.x, period_u);
+    let (v0, v1, closed_v) = fitted_over(region.min.y, region.max.y, period_v);
+    // The fit starts at the spans of the surface over its range, so that it has a knot wherever the surface has one.
+    let (us, vs) = surface.spans(Box2::new(Vec2::new(u0, v0), Vec2::new(u1, v1)));
+    NurbsSurface::fit(us, vs, [closed_u, closed_v], exact).map_err(|_| {
         if focal.get() {
             SurfaceOffsetError::Focal
         } else {
@@ -330,6 +345,38 @@ mod tests {
                 check(&surface, &general, distance, region(), 2.0 * FIT_ACCURACY);
             }
         }
+    }
+
+    #[test]
+    fn a_fit_over_a_whole_period_closes_with_the_period_of_its_surface() {
+        // The closed forms against the general case around the surface: over a region that holds more than a turn of a
+        // cylinder, and more than a turn of a torus both ways, the fit closes with the periods of the surface, exactly,
+        // and gives the offset at every place of the region, also beyond the first turn.
+        let turn = std::f64::consts::TAU;
+        let cylinder = Surface::Cylinder(Cylinder::new(frame(), 5.0));
+        let torus = Surface::Torus(Torus::new(frame(), 20.0, 5.0));
+        let around = Box2::new(Vec2::new(0.2, -0.5), Vec2::new(0.2 + turn + 1.0, 0.9));
+        let both = Box2::new(Vec2::new(-4.0, 1.5), Vec2::new(turn - 3.0, turn + 2.5));
+        for (surface, region, periods) in [
+            (&cylinder, around, (Some(turn), None)),
+            (&torus, around, (Some(turn), None)),
+            (&torus, both, (Some(turn), Some(turn))),
+        ] {
+            for distance in [2.0, -1.5] {
+                let (fitted, deviation) = fitted_offset(surface, distance, region).expect("fits");
+                assert!(deviation <= FIT_ACCURACY, "{surface}: {deviation:e}");
+                assert_eq!(fitted.periods(), periods, "{surface} over {region:?}");
+                let general = SurfaceOffset {
+                    surface: Surface::Nurbs(Arc::new(fitted)),
+                    shift: Vec2::ZERO,
+                    deviation,
+                };
+                check(surface, &general, distance, region, 2.0 * FIT_ACCURACY);
+            }
+        }
+        // Over less than a period the fit is open, as before.
+        let (open, _) = fitted_offset(&cylinder, 2.0, region()).expect("fits");
+        assert_eq!(open.periods(), (None, None));
     }
 
     #[test]

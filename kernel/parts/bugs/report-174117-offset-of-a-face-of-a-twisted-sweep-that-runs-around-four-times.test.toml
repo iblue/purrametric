@@ -1,0 +1,24 @@
+description = "Bug report 2026-11-20-174117: a square swept around a circle of radius 177.7 with a quarter turn, so that its four sides are one face that runs around four times; an edge rounded with r = 19, the round deleted, which leaves a sheet of one face between two closed edges; that face is offset by 5 as a new sheet (Offset Surface 1). The face holds more than a period of its surface along the path, 44.0 of the period 25.13. Its offset was fitted as an open surface over that whole range, on which the closed edges do not close; before that the curves of the edges were moved by a function that lost how far a periodic curve moves per period, a kernel bug. The offset of a surface is fitted over one period and closed with it where the region holds a whole period, and the curves are moved by the function that keeps what a NURBS has besides its points."
+# Checked point by point against the definition of an offset: at 800 places along its rims the surface of the new
+# face lies 5.000000 from the surface of the sheet at the same parameters, along its normal (1 − cos below 1e-15); and
+# 400 points of each of its two edges lie 5.0001 to 5.0002 from the edges of the sheet, sampled at 60000 points each,
+# which is 5 and the error of that sampling. One face between two closed edges without a vertex, like the sheet. The
+# area is not computed by hand: 181516.49 against 181453.85 of the sheet.
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 181453.85485806526
+
+[[bodies]]
+name = "OffsetSurface 1 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 181516.4887136808
