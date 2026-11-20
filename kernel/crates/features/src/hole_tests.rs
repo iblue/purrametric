@@ -10,7 +10,7 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3, sqrt, tan};
-use pm_sketch::{Sketch, SketchEdit};
+use pm_sketch::{CircleEntity, EntityGeometry, Sketch, SketchEdit};
 
 use crate::prelude::*;
 use crate::tests::{Collect, body_reference, circle, extrude_into, rectangle, roles_of, sketch_on};
@@ -909,6 +909,95 @@ fn a_thread_below_a_counterbore_lies_on_the_bore_of_a_hole_that_starts_at_the_to
         state.world().face(face).name().body(),
         NameBody::Created { role: Token::Bore, .. }
     ));
+}
+
+#[test]
+fn a_thread_lies_on_the_bore_of_a_hole_at_a_point_whose_name_carries_a_link() {
+    // As in the bug report 2026-11-08-022320: holes at the centres of edges converted into a sketch, whose names hold a
+    // region of a sketch with several regions, so a link; the threads of those holes lay on no face.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    // A block and, apart from it, a circle: the sketch has two regions, named by their bounds.
+    let mut edits = rectangle(0.0, 0.0, 20.0, 10.0);
+    let centre_edit = edits.len();
+    edits.extend([
+        SketchEdit::AddPoint {
+            position: Vec3::new(30.0, 5.0, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Circle(CircleEntity {
+                center: crate::tests::created(centre_edit),
+                radius: 3.0,
+            }),
+            construction: false,
+        },
+    ]);
+    let profile = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &edits);
+    let bodies = extrude_into(
+        &mut part,
+        profile,
+        &[0, 1],
+        ExtrudeExtent::OneSide(EndCondition::Blind(5.0)),
+        false,
+        ToolOperation::NewBody,
+    )
+    .expect("the block and the cylinder");
+    let state = after(&part, bodies);
+    let world = state.world();
+    // The rim of the cylinder at its end, and the cap it bounds.
+    let rim = world
+        .edges()
+        .iter()
+        .map(|(id, _)| world.edge(id))
+        .find(|e| {
+            matches!(e.curve(), pm_geometry::Curve::Circle(_))
+                && e.faces()
+                    .any(|f| matches!(f.name().body(), NameBody::Created { role: Token::End, .. }))
+        })
+        .expect("the rim at the end");
+    let cap = rim
+        .faces()
+        .find(|f| matches!(f.name().body(), NameBody::Created { role: Token::End, .. }))
+        .expect("the cap of the cylinder");
+    let rim = Reference::new(state, world.edge_name(rim.id()).expect("named")).expect("the rim exists");
+    let cap = Reference::new(state, cap.name().clone()).expect("the cap exists");
+    let scope: Vec<Reference> = state
+        .bodies()
+        .iter()
+        .map(|&b| Reference::new(state, world.body(b).name().clone()).expect("the body exists"))
+        .collect();
+    let centres = sketch_on(
+        &mut part,
+        PlaneChoice::On(cap),
+        &[crate::tests::convert(vec![rim], true)],
+    );
+    let sketch = crate::tests::solved_sketch(&part, centres);
+    let centre = sketch
+        .points()
+        .map(|(_, p)| p.name.clone())
+        .find(|n| {
+            matches!(
+                n.body(),
+                NameBody::Created {
+                    role: Token::Center,
+                    ..
+                }
+            )
+        })
+        .expect("the centre of the rim");
+    assert_ne!(centre.root(), centre, "the name of the centre carries a link");
+    let holes = Holes {
+        thread: thread(ThreadExtent::Full),
+        ..Holes::through()
+    };
+    let locations = located(&part, centres, &[centre]);
+    let at = drill(&mut part, locations, scope, &holes).expect("the hole");
+    let state = after(&part, at);
+    let entry = only_thread(state);
+    let [(_, faces)] = &entry.holes(state)[..] else {
+        panic!("one hole")
+    };
+    assert_eq!(faces, &entry.faces(state), "the bore of the hole carries the thread");
+    assert_eq!(faces.len(), 1);
 }
 
 #[test]
