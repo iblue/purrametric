@@ -1058,6 +1058,29 @@ fn the_full_check_reports_a_loop_on_a_torus_whose_side_it_cannot_tell() {
 }
 
 #[test]
+fn the_check_of_single_faces_is_the_part_of_the_full_check_that_looks_at_them() {
+    // A valid square: nothing, for its face as for the body. The unnamed edges of an operation are no matter of the
+    // faces: the full check stops at them, the check of the faces does not ask.
+    let mut world = World::new();
+    square(&mut world, 1.0, Facing::Outward);
+    let faces: Vec<FaceId> = world.faces().iter().map(|(f, _)| f).collect();
+    assert_eq!(world.check_faces(&faces), vec![]);
+    name_all(&mut world);
+    assert_eq!(world.check_faces(&faces), world.deep_check(None));
+    // A square of edges below the minimum size: the same four errors from both, and none for no face.
+    let mut tiny = World::new();
+    square(&mut tiny, 5e-5, Facing::Outward);
+    name_all(&mut tiny);
+    let faces: Vec<FaceId> = tiny.faces().iter().map(|(f, _)| f).collect();
+    let short = tiny.check_faces(&faces);
+    assert_eq!(short.len(), 4);
+    assert_eq!(short, tiny.deep_check(None));
+    assert_eq!(tiny.check_faces(&[]), vec![]);
+    // A face named twice is checked once.
+    assert_eq!(tiny.check_faces(&[faces[0], faces[0]]), short);
+}
+
+#[test]
 fn the_full_check_finds_short_edges_and_vertices_off_their_curves() {
     let mut world = World::new();
     square(&mut world, 1.0, Facing::Outward);

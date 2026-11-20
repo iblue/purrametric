@@ -87,15 +87,15 @@
       "counters": {
         "BlendSections": 577,
         "Classifications": 6,
-        "CurveEvaluations": 36594,
-        "Fits": 3,
+        "CurveEvaluations": 35571,
+        "Fits": 1,
         "LeafCopies": 8,
         "NewtonSolves": 1291,
         "NewtonSteps": 905,
         "Projections": 202,
-        "QuadratureIntervals": 650,
+        "QuadratureIntervals": 662,
         "RootSteps": 64,
-        "SurfaceEvaluations": 41369
+        "SurfaceEvaluations": 40646
       }
     },
     {
@@ -107,20 +107,20 @@
     {
       "feature": "DeleteFace 4",
       "counters": {
-        "CurveEvaluations": 2634,
+        "CurveEvaluations": 2682,
         "LeafCopies": 9,
-        "QuadratureIntervals": 325,
-        "SurfaceEvaluations": 10760
+        "QuadratureIntervals": 331,
+        "SurfaceEvaluations": 10958
       }
     },
     {
       "feature": "ExtendSurface 3",
       "counters": {
-        "CurveEvaluations": 1579,
+        "CurveEvaluations": 3157,
         "Fits": 1,
         "LeafCopies": 3,
-        "QuadratureIntervals": 193,
-        "SurfaceEvaluations": 31684
+        "QuadratureIntervals": 386,
+        "SurfaceEvaluations": 38088
       }
     }
   ]

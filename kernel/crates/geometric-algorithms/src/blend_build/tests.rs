@@ -1738,6 +1738,74 @@ fn derivatives_bounds_and_transform_hold_for_the_fit() {
 }
 
 #[test]
+fn a_blend_surface_gets_the_next_chunk_of_its_data_at_each_end_where_more_follows() {
+    // The round of a box edge over [0, 10], with data over its edge only: asked for more, it has one chunk beyond
+    // each end, a quarter of the edge long; asked again, the next one, twice as long.
+    let b = box_round();
+    let (t0, t1) = b.range();
+    assert_eq!(b.data_range(), (t0, t1));
+    let quarter = (t1 - t0) / 4.0;
+    let Some(Surface::Blend(more)) = Surface::Blend(Arc::new(b.clone())).with_more_data() else {
+        panic!("the data of the round end before its definition does");
+    };
+    assert_eq!(more.data().chunks().len(), b.data().chunks().len() + 2);
+    let (lo, hi) = more.data_range();
+    assert!(
+        (lo - (t0 - quarter)).abs() < 1e-12 && (hi - (t1 + quarter)).abs() < 1e-12,
+        "[{lo}, {hi}]"
+    );
+    assert!(*more == b, "the same surface with more data");
+    let Some(Surface::Blend(again)) = Surface::Blend(more).with_more_data() else {
+        panic!("more follows");
+    };
+    let (lo, hi) = again.data_range();
+    assert!(
+        (lo - (t0 - 3.0 * quarter)).abs() < 1e-12 && (hi - (t1 + 3.0 * quarter)).abs() < 1e-12,
+        "[{lo}, {hi}]"
+    );
+    // An end at which the cross sections end gets nothing more: the radius 1 + u / 5 of the growing round reaches 0
+    // at u = −5, in its second chunk before the range.
+    let ended = growing().extended(-30.0, 10.0);
+    assert_eq!(ended.data().ends()[0], Some(DomainLimit::NoSection));
+    let before = ended.data_range();
+    let Some(Surface::Blend(ahead)) = Surface::Blend(Arc::new(ended)).with_more_data() else {
+        panic!("more follows ahead");
+    };
+    assert_eq!(ahead.data_range().0, before.0);
+    assert!(ahead.data_range().1 > before.1);
+    // A surface that is defined wherever its domain reaches has no window to enlarge.
+    assert!(plane(Vec3::ZERO, Vec3::Z).with_more_data().is_none());
+}
+
+#[test]
+fn the_data_of_two_extensions_of_one_blend_surface_come_together() {
+    let b = box_round();
+    let (t0, t1) = b.range();
+    let surface = |b: BlendSurface| Surface::Blend(Arc::new(b));
+    let (ahead, behind) = (surface(b.extended(t0, t1 + 3.0)), surface(b.extended(t0 - 3.0, t1)));
+    let range = |s: &Surface| {
+        let Surface::Blend(b) = s else {
+            panic!("a blend surface");
+        };
+        b.data_range()
+    };
+    let narrow = surface(b.clone());
+    // No more data in a copy of itself, nor in a narrower window.
+    assert!(narrow.with_data_of(&narrow.clone()).is_none());
+    assert!(ahead.with_data_of(&narrow).is_none());
+    // The wider window holds the narrower one: it is the answer itself.
+    let wider = narrow.with_data_of(&ahead).expect("more data ahead");
+    assert_eq!(range(&wider), range(&ahead));
+    // Two windows that reach beyond different ends: the data of both.
+    let both = ahead.with_data_of(&behind).expect("more data behind");
+    assert_eq!(range(&both), (range(&behind).0, range(&ahead).1));
+    assert!(both == narrow, "the same surface");
+    // Another surface has no data of this one.
+    assert!(narrow.with_data_of(&surface(growing())).is_none());
+    assert!(narrow.with_data_of(&plane(Vec3::ZERO, Vec3::Z)).is_none());
+}
+
+#[test]
 fn a_surface_and_its_extension_are_the_same_surface_with_other_data() {
     // The definition decides equality: the extension holds more chunks and a wider range of data, and is
     // the same surface; another placement of the same definition is another surface.

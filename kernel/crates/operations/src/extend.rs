@@ -50,6 +50,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Foot, OffsetError, OffsetPoint, Offsets};
@@ -81,8 +82,10 @@ pub enum ExtendError {
     /// What joins the moved edge at an end does not reach the distance from it (it runs beside the moved edge), or
     /// the new ends of this edge pass each other: its sides run together and meet before the distance.
     SidesDoNotMeet(EdgeId),
-    /// The moved edge of this face would run back on itself (the distance reaches a centre of its curvature on the
-    /// side it moves to), or the face would lie on itself: it would reach once around a periodic surface.
+    /// The new boundary of this face would cover a place of its surface twice: the moved edge would run back on
+    /// itself (the distance reaches a centre of its curvature on the side it moves to) or over itself (what joins it
+    /// reaches the distance only after more than a turn around its closed curve), the face would reach once around a
+    /// periodic surface, or the face that grew is no valid face ([`AnalysisWorld::check_faces`]).
     CrossesItself(FaceId),
     /// The curve of the moved edge of this face could not be fitted to its accuracy.
     NotConverged(FaceId),
@@ -713,8 +716,41 @@ pub(crate) fn extend_edges(world: &mut World, edges: &[EdgeId], distance: f64) -
             && distance.is_finite(),
         "a sheet is extended by a positive distance, got {distance}"
     );
-    let plan = planned(world, edges, distance)?;
-    Ok(applied(world, plan, edges))
+    // With an error the world is what it was: the surfaces of its faces may grow below, and the plan is applied
+    // before the grown faces are checked.
+    let before = world.clone();
+    let done = grown_and_checked(world, edges, distance);
+    if done.is_err() {
+        *world = before;
+    }
+    done
+}
+
+/// Extends the sheets of `world` at `edges` ([`extend_edges`]); with an error the world is left as it happens to be.
+///
+/// The surfaces first: a face whose surface has data over a window only gets more of them from its definition, as
+/// often as the plan ends where those data end. Then the plan is applied, and every face that grew is checked to be
+/// a valid face ([`AnalysisWorld::check_faces`]): a boundary that is none covers a place of the surface twice.
+fn grown_and_checked(world: &mut World, edges: &[EdgeId], distance: f64) -> Result<Extended, ExtendError> {
+    let plan = loop {
+        match planned(world, edges, distance) {
+            Err(ExtendError::SurfaceEnds(face, DomainLimit::EndOfData)) => {
+                let Some(larger) = world.face(face).surface().with_more_data() else {
+                    return Err(ExtendError::SurfaceEnds(face, DomainLimit::EndOfData));
+                };
+                world.face_mut(face).set_surface(larger);
+            }
+            other => break other?,
+        }
+    };
+    let mut grown: Vec<FaceId> = plan.stretches.iter().map(|stretch| stretch.face).collect();
+    grown.sort_unstable();
+    grown.dedup();
+    let extended = applied(world, plan, edges);
+    match grown.iter().find(|&&face| !world.check_faces(&[face]).is_empty()) {
+        Some(&face) => Err(ExtendError::CrossesItself(face)),
+        None => Ok(extended),
+    }
 }
 
 /// The plan of the new boundaries of the faces at `edges`, read from the world without changing it.
@@ -978,6 +1014,16 @@ fn stretches(
                     }
                 }
             }
+            // A moved edge covers no place of its curve twice: between its feet it runs over one period of a closed
+            // curve at most, as a ring does. Known before any curve is fitted.
+            if chosen.is_some()
+                && let Some(period) = run.lane.edge().curve().period()
+            {
+                match compare_parameters((range[1] - range[0]).abs(), period) {
+                    Comparison::Less | Comparison::Within => {}
+                    Comparison::Greater => return Err(ExtendError::CrossesItself(face)),
+                }
+            }
             if let Some((by, point)) = laterals[0] {
                 let vertex = kept(0).expect("a lateral edge starts at a vertex");
                 let (lateral, moved_end) = lateral_lanes(world, run, 0, by, point, vertex, distance, growths, plan)?;
@@ -1023,8 +1069,13 @@ fn stretches(
             continue;
         };
         let resolution = parameter_resolution_at(period);
-        // A loop leads on by no period or by a whole one, never by half of one, which tells the two apart.
+        // A loop leads on by whole periods: by none, by one, or by more. Half a period tells none from one, one and
+        // a half tell one from more.
         let closes = match compare_with_tolerance(led.abs(), period / 2.0, resolution) {
+            Comparison::Less => true,
+            Comparison::Within | Comparison::Greater => false,
+        };
+        let once_at_most = match compare_with_tolerance(led.abs(), period + period / 2.0, resolution) {
             Comparison::Less => true,
             Comparison::Within | Comparison::Greater => false,
         };
@@ -1033,7 +1084,9 @@ fn stretches(
             Comparison::Less => true,
             Comparison::Within | Comparison::Greater => false,
         };
-        if closes && !fits {
+        // A loop with sides in this direction is narrower than the period; one that leads around the surface does
+        // so once: after the first turn the face would lie on itself.
+        if (closes && !fits) || !once_at_most {
             return Err(ExtendError::CrossesItself(face));
         }
     }
@@ -1446,6 +1499,15 @@ fn applied(world: &mut World, plan: Plan, edges: &[EdgeId]) -> Extended {
             .lanes()
             .map(|lane| (lane.id(), lane.face().id()))
             .collect();
+        // The surfaces first: a curve that grew on more data of the surface of a face than the face has gives the
+        // face that surface with those data.
+        if let Curve::Surface(on) = &regrown.curve {
+            for &(_, face) in &lanes {
+                if let Some(larger) = world.face(face).surface().with_data_of(on.surface()) {
+                    world.face_mut(face).set_surface(larger);
+                }
+            }
+        }
         world.edge_mut(edge).set_curve(regrown.curve);
         for (lane, face) in lanes {
             if let Some((_, pcurve)) = regrown.lanes.iter().find(|(of, _)| *of == face) {

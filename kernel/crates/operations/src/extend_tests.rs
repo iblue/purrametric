@@ -6,11 +6,16 @@ use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI, TAU};
 
 use pm_analysis::prelude::*;
 use pm_face_algorithms::prelude::*;
-use pm_geometry::{Circle, Curve, CurveEval, Cylinder, DomainLimit, Frame, NurbsCurve, Sphere, Surface};
+use pm_face_algorithms::test_support::{ROUND_RANGE, on_top, top_and_round};
+use pm_geometric_algorithms::prelude::*;
+use pm_geometry::{
+    Circle, Curve, CurveEval, Cylinder, DomainLimit, Frame, Line, Line2, NurbsCurve, PCurve, Sphere, SupportSide,
+    Surface,
+};
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec2, Vec3, atan2, part_bounds, sin, sqrt};
+use pm_numerics::{FIT_ACCURACY, LINEAR_RESOLUTION, Vec2, Vec3, atan2, cos, part_bounds, sin, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, World};
+use pm_topology::{BodyId, CheckScope, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, World};
 
 use crate::boolean_tests::{block, extruded_from, name_all, sheet_in, tube};
 use crate::prelude::*;
@@ -838,4 +843,138 @@ fn a_face_that_follows_further_along_an_intersection_goes_on_beyond_the_boundary
             .collect()
     };
     assert!(beyond.len() == 1 && near(beyond[0], 3.0), "{beyond:?}");
+}
+
+/// The sheet of the top and the round of a rim ([`top_and_round`]) with the mantle below the round as a third face,
+/// down to z = 0: the round between both of its supports. Returns the body, and the edge across the round at the end
+/// of its range, with the middle of that edge.
+fn top_round_and_mantle(world: &mut World) -> (BodyId, EdgeId, FaceId) {
+    let (_, low) = top_and_round(world);
+    let (u0, u1) = ROUND_RANGE;
+    let round = world.edge(low).lanes().next().expect("the lane on the round").face();
+    let (round_id, shell, body) = (round.id(), round.shell().id(), round.shell().body().id());
+    let Surface::Blend(blend) = round.surface().clone() else {
+        panic!("the round is a blend surface");
+    };
+    let (_, mantle_at_round, _) = blend.contact_pcurves(SupportSide::Left, u0, u1).expect("fits");
+    let mantle = blend.definition().support_at(0).surface().clone();
+    let [low0, low1] = world.edge(low).vertices().map(|v| v.id()).collect::<Vec<_>>()[..] else {
+        panic!("the contact edge with the mantle has two ends");
+    };
+    let at = |u: f64, z: f64| Vec3::new(5.0 * cos(u), 5.0 * sin(u), z);
+    let [foot0, foot1] = [u0, u1].map(|u| world.add_vertex(at(u, 0.0), None, None));
+    let down = |u: f64| Curve::Line(Line::new(at(u, 2.0), -Vec3::Z));
+    let side0 = world.add_edge(down(u0), 0.0, 2.0, Some(low0), Some(foot0), None, None);
+    let side1 = world.add_edge(down(u1), 0.0, 2.0, Some(low1), Some(foot1), None, None);
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let bottom = world.add_edge(
+        Curve::Circle(Circle::new(frame, 5.0)),
+        u0,
+        u1,
+        Some(foot0),
+        Some(foot1),
+        None,
+        None,
+    );
+    // In the parameter plane of the mantle (the angle, the height): a ruling runs down, the bottom along the angle.
+    let ruling = |u: f64| PCurve::Line2(Line2::new(Vec2::new(u, 2.0), Vec2::new(0.0, -1.0)));
+    let lane = |edge: EdgeId, direction: Direction, pcurve: PCurve| LaneSpec {
+        edge,
+        direction,
+        pcurve,
+    };
+    // Counterclockwise seen from outside: back along the round, down, along the bottom, up.
+    let lanes = vec![
+        lane(low, Direction::Against, mantle_at_round),
+        lane(side0, Direction::Along, ruling(u0)),
+        lane(
+            bottom,
+            Direction::Along,
+            PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(1.0, 0.0))),
+        ),
+        lane(side1, Direction::Against, ruling(u1)),
+    ];
+    world.add_face(
+        shell,
+        mantle,
+        Facing::Outward,
+        name(Token::Face, 3),
+        None,
+        vec![LoopSpec { lanes }],
+    );
+    name_all(world);
+    assert_eq!(world.deep_check(Some(body)), vec![], "the sheet of three faces");
+    let across = world
+        .face(round_id)
+        .lanes()
+        .map(|l| l.edge())
+        .find(|e| e.lanes().count() == 1 && e.vertices().any(|v| v.id() == low1))
+        .expect("the edge across the round at its end")
+        .id();
+    (body, across, round_id)
+}
+
+/// The window of the data of the blend surface of a face.
+fn data_of(world: &World, face: FaceId) -> (f64, f64) {
+    let Surface::Blend(blend) = world.face(face).surface() else {
+        panic!("a blend surface");
+    };
+    blend.data_range()
+}
+
+#[test]
+fn a_round_grows_beyond_the_data_of_its_blend_on_the_surface_over_a_larger_window() {
+    // The round of radius 1 of the rim of radius 5 at the height 3, over two radians, between its top and its mantle:
+    // its end moves by 3, less than the 3.51 = π/2 · √5 after which the geodesics along the mantle side of the round,
+    // where its Gaussian curvature is 1/5, have run together. The contact curves grow by that length along themselves,
+    // the one with the top (radius 4) by 0.75 radians, the one with the mantle (radius 5) by 0.6. The blend surface
+    // has data over its edge only; the face gets it over the window its growth needs, and the contact curves the
+    // pieces over it.
+    let mut world = World::new();
+    let (body, across, round) = top_round_and_mantle(&mut world);
+    let (_, u1) = ROUND_RANGE;
+    let before = data_of(&world, round);
+    assert!(near(before.1, u1), "the data end with the edge: {before:?}");
+    let area_before = area(&world, body);
+    world.extend_edges(&[across], 3.0).expect("the blend goes on");
+    name_all(&mut world);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
+    let after = data_of(&world, round);
+    assert!(after.1 >= u1 + 0.75, "the data reach the new end: {after:?}");
+    // The new ends of the contact curves: on the circle of radius 4 at the height 3, and of radius 5 at the height 2.
+    let reached = |point: Vec3| {
+        world
+            .body(body)
+            .vertices()
+            .any(|v| v.point().dist(point) < 2.0 * FIT_ACCURACY + LINEAR_RESOLUTION)
+    };
+    assert!(reached(on_top(4.0, u1 + 3.0 / 4.0)), "the contact with the top");
+    let with_mantle = u1 + 3.0 / 5.0;
+    assert!(
+        reached(Vec3::new(5.0 * cos(with_mantle), 5.0 * sin(with_mantle), 2.0)),
+        "the contact with the mantle"
+    );
+    // The round is a quarter of a torus about z (the centres at the radius 4, the cross section of radius 1 from the
+    // top outwards to the mantle): per radian around the axis its area is 4 · π/2 + 1. It grew by between 0.6 and
+    // 0.75 radians of that.
+    let per_radian = 4.0 * FRAC_PI_2 + 1.0;
+    let grown = area(&world, body) - area_before;
+    assert!(
+        0.6 * per_radian < grown && grown < 0.75 * per_radian,
+        "{grown} of {per_radian} per radian"
+    );
+}
+
+#[test]
+fn a_round_that_cannot_grow_leaves_its_face_with_the_surface_it_had() {
+    // By 30 the contact curve with the top would run 7.5 radians on, more than once around the rim: the operation
+    // fails, and the face of the round has the data it had, whatever was computed on the way.
+    let mut world = World::new();
+    let (body, across, round) = top_round_and_mantle(&mut world);
+    let before = data_of(&world, round);
+    let edges = world.body(body).edges().count();
+    assert!(world.extend_edges(&[across], 30.0).is_err());
+    assert_eq!(data_of(&world, round), before);
+    assert_eq!(world.body(body).edges().count(), edges);
+    assert_eq!(world.deep_check(Some(body)), vec![]);
 }

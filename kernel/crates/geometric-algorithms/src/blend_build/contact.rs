@@ -1,7 +1,7 @@
 //! The continuation of the contact curve of a blend surface beyond the ends of its data ([`ContactContinuation`]). The
-//! data of a contact curve are fits over the range somebody asked for; the curve itself is defined by the blend: the
+//! data of a contact curve are pieces over the range somebody asked for; the curve itself is defined by the blend: the
 //! place where each cross section touches the support. More of it is computed from the blend, which is extended first
-//! where its own data end before the range.
+//! where its own data end before the range: the surface grows, then the curve on it.
 
 use std::sync::Arc;
 
@@ -120,7 +120,7 @@ impl ContactContinuation {
     /// cross section is missing in it or a fit of the contact curve does not converge.
     ///
     /// # Cost
-    /// The chunks the blend lacks over the range, and the fits of the contact curve over it.
+    /// The chunks the blend lacks over the range, and the pieces of the contact curve over it.
     fn over(&self, (lo, hi): (f64, f64), at: f64, laid: &CurveContinuation) -> Result<CurveContinuation, DomainLimit> {
         let wide = self.blend.extended(lo, hi);
         let domain = wide.domain(Box2::new(Vec2::new(lo, 0.0), Vec2::new(hi, 0.0)));
@@ -170,8 +170,8 @@ fn data_end(curve: &Curve, end: usize) -> (f64, f64) {
 }
 
 impl Continuation for ContactContinuation {
-    /// The contact curve over the range from the end of the data (or of `from`) to `target`, fitted to the blend
-    /// there.
+    /// The contact curve over the range from the end of the data (or of `from`) to `target`, from the blend extended
+    /// to it.
     fn beyond(
         &self,
         from: Option<&CurveContinuation>,
@@ -185,8 +185,9 @@ impl Continuation for ContactContinuation {
         self.over(range, at, before)
     }
 
-    /// The contact curve over the range of the data of `own` and on to `target`, fitted to the blend anew over the
-    /// whole of it.
+    /// The contact curve over the range of the data of `own` and on to `target`, from the blend extended to it: where
+    /// its pieces follow from the fit of the cross sections span by span, the pieces it had and those over the new
+    /// data, joined C2; a fit over the whole range otherwise (`BlendSurface::contact_pcurves_with`).
     fn extended(&self, own: &CurveContinuation, end: usize, target: f64) -> Result<CurveContinuation, DomainLimit> {
         assert!(end < 2, "a curve has the ends 0 and 1, got {end}");
         let (at, other) = data_end(&own.curve, end);

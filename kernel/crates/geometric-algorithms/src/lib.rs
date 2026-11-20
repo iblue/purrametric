@@ -1360,6 +1360,49 @@ pub trait GeometricAlgorithmsSurface {
     /// assert!(fitted.eval(1.0, 0.2).dist(sphere.eval(1.0, 0.2)) < 2.0 * FIT_ACCURACY);
     /// ```
     fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError>;
+
+    /// The same surface with data over a larger window, where its data end before its definition does
+    /// ([`DomainLimit::EndOfData`]): a blend surface with the next chunk of its fit beyond each such end
+    /// ([`GeometricAlgorithmsBlendSurface::extended`]). The surface of whoever needs it beyond its data, e.g. of a
+    /// face that grows; asked again, the window grows again, each chunk twice as long as the one before it. Empty
+    /// for a surface whose definition gives no more: every surface that is not a blend surface (it is defined
+    /// wherever its domain reaches), a blend surface around a closed edge, and one whose data end for reasons of
+    /// their own (no cross section beyond, the extent of the model).
+    ///
+    /// # Cost
+    /// The fit of one chunk per end of a blend surface; O(1) otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A plane is defined everywhere: it has no window to enlarge.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// assert!(plane.with_more_data().is_none());
+    /// ```
+    fn with_more_data(&self) -> Option<Surface>;
+
+    /// This surface with the data `other` has as well, where the two are one surface with data over different
+    /// windows (two extensions of one blend surface): `other` itself where its window holds the whole of this one's,
+    /// else this surface extended to both windows. The surface of a face one of whose curves grew on more of it than
+    /// the face had. Empty where this surface has all the data `other` has, and for two different surfaces.
+    ///
+    /// # Cost
+    /// O(1) where one window holds the other; else the chunks this surface lacks.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A plane has no window: another copy of it has no more data.
+    /// let plane = Surface::Plane(Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel")));
+    /// assert!(plane.with_data_of(&plane.clone()).is_none());
+    /// ```
+    fn with_data_of(&self, other: &Surface) -> Option<Surface>;
 }
 
 /// The extension of the geometric algorithms on [`PCurve`].
@@ -1811,6 +1854,58 @@ impl GeometricAlgorithmsSurface for Surface {
 
     fn fitted(&self, region: Box2) -> Result<(NurbsSurface, f64), IntersectionError> {
         create::fitted_surface(self, region)
+    }
+
+    fn with_data_of(&self, other: &Surface) -> Option<Surface> {
+        let (Surface::Blend(own), Surface::Blend(theirs)) = (self, other) else {
+            return None;
+        };
+        if own.is_closed() || **own != **theirs {
+            return None;
+        }
+        let ((lo, hi), (their_lo, their_hi)) = (own.data_range(), theirs.data_range());
+        // Ends within the parameter resolution of each other are one end.
+        let (start, end) = (
+            pm_numerics::compare_parameters(their_lo, lo),
+            pm_numerics::compare_parameters(their_hi, hi),
+        );
+        let more = start == Comparison::Less || end == Comparison::Greater;
+        let holds = start != Comparison::Greater && end != Comparison::Less;
+        match (more, holds) {
+            (false, _) => None,
+            (true, true) => Some(other.clone()),
+            (true, false) => Some(Surface::Blend(Arc::new(own.extended(
+                pm_numerics::smaller_exact(lo, their_lo, "ends of two windows of one parameter; a tie is that end"),
+                pm_numerics::larger_exact(hi, their_hi, "ends of two windows of one parameter; a tie is that end"),
+            )))),
+        }
+    }
+
+    fn with_more_data(&self) -> Option<Surface> {
+        let Surface::Blend(blend) = self else {
+            return None;
+        };
+        let data = blend.data();
+        let grows = |end: usize| data.ends()[end] == Some(DomainLimit::EndOfData);
+        if blend.is_closed() || !(grows(0) || grows(1)) {
+            return None;
+        }
+        // The window that reaches the outer end of the next chunk at each end where more follows: the chunks beyond
+        // the core are counted from 1 outwards.
+        let (lo, hi) = blend.data_range();
+        let (chunks, core) = (data.chunks().len(), data.core());
+        let w0 = if grows(0) {
+            blend.definition().chunk_end(false, core + 1)
+        } else {
+            lo
+        };
+        let w1 = if grows(1) {
+            blend.definition().chunk_end(true, chunks - core)
+        } else {
+            hi
+        };
+        let wider = blend.extended(w0, w1);
+        (wider.data().chunks().len() > chunks).then(|| Surface::Blend(Arc::new(wider)))
     }
 }
 

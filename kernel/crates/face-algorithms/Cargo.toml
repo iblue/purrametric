@@ -7,6 +7,11 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# The shapes of the tests (`test_support`), built by hand in a world, for the tests of the crates above. No part of
+# the API of the kernel.
+test-support = []
+
 [dependencies]
 pm-errors = { path = "../errors" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }

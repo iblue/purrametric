@@ -270,10 +270,23 @@ Woher eine Edge ihr weiteres Stück bekommt:
 | Line, Circle, Ellipse | sie selbst | dieselbe Kurve, nur ihr Bereich wächst; exakt |
 | Kurve auf einer Fläche mit einer Line oder einem Circle in der Parameterebene | sie selbst | ebenso |
 | Schnittkurve einer Edge zwischen zwei Faces | der Schnitt ihrer beiden Flächen | der Schnitt wird vom Ende der Daten aus weiter verfolgt und an die Kurve gefügt (`FaceAlgorithmsEdgeRef::continuation`, `extended_beyond`), wie es der Blend an einer Edge tut |
-| Kontaktkurve eines Blends | der Blend: Stützflächen, Radius, Edge | die Blend-Fläche wird auf ein größeres Fenster erweitert (`BlendSurface::extended`), und die Kontaktkurve wird über den Bereich, den die Edge danach hat, aus dem Blend neu gerechnet |
+| Kontaktkurve eines Blends | der Blend: Stützflächen, Radius, Edge | die Blend-Fläche wird auf ein größeres Fenster erweitert (`BlendSurface::extended`), und die Kontaktkurve bekommt die Stücke über die neuen Daten, C2 an die vorhandenen gefügt |
 | Randkante aus einem Schnitt auf einer gekrümmten Fläche, Spline | keine, die über ihre Daten hinausreicht | Fehler `EdgeEnds` |
 
-In diesem Kernel sind die Daten jeder nicht analytischen Kurve ein Fit ihrer Definition. „Nach ihrer Definition wachsen“ heißt deshalb: Daten aus derselben Definition rechnen, nie die vorhandenen Daten über ihr Ende hinaus auswerten oder verlängern. Die Edge bleibt dabei dieselbe Edge mit ihrem Namen; ihre Daten sind danach die der Kurve über den längeren Bereich, an die vorhandenen gefügt (der Schnitt) oder über den ganzen Bereich neu gerechnet (die Kontaktkurve). Beides ist dieselbe Kurve innerhalb der Genauigkeit, mit der Daten ihre Definition treffen.
+In diesem Kernel sind die Daten jeder nicht analytischen Kurve und Fläche ein Fit ihrer Definition über ein Fenster. „Nach ihrer Definition wachsen“ heißt deshalb: Daten aus derselben Definition rechnen, nie die vorhandenen Daten über ihr Ende hinaus auswerten oder verlängern. Die Edge bleibt dabei dieselbe Edge mit ihrem Namen; ihre Daten sind danach die der Kurve über den längeren Bereich, die neuen Stücke C2 an die vorhandenen gefügt.
+
+**Regel: Erst wachsen die Flächen, dann die Kurven auf ihnen.** Eine Kurve auf einer Fläche gibt es nur, wo die Fläche Daten hat. Braucht ein Wachstum eine Fläche jenseits des Fensters ihrer Daten, wird zuerst die Fläche aus ihrer Definition über ein größeres Fenster gerechnet, dann die Kurve auf ihr. Das gilt für jede Rolle, in der eine Fläche vorkommt:
+
+| Rolle der Fläche | Was jenseits ihrer Daten geschieht |
+|---|---|
+| Fläche einer Face, die wächst | die Face bekommt dieselbe Fläche mit dem größeren Fenster (`FaceMut::set_surface`); eine Blend-Fläche rechnet dafür die Querschnitte der weiteren Chunks auf ihren Stützflächen (`BlendSurface::extended`) |
+| Blend-Fläche, auf der eine Kontaktkurve wächst | ebenso; die Kontaktkurve liegt danach auf der Fläche mit dem größeren Fenster |
+| Stützfläche eines Blends, der weiter gerechnet wird | analytische Flächen sind überall definiert; eine Stützfläche, deren eigene Daten enden (ein Blend auf einem Blend), endet den Blend dort: Sie wird nicht mit vergrößert (siehe „Nicht gebaut“) |
+| Fläche, deren Definition endet (Pol, Faltung, kein Querschnitt mehr, Rand des Modellraums) | nichts: `SurfaceEnds` mit diesem Grund |
+
+Das Fenster wird so lange vergrößert, bis die Daten das Wachstum tragen oder die Definition endet (`Surface::with_more_data`, je Schritt der nächste Chunk an jedem Ende, an dem die Daten vor der Definition enden); ein Chunk einer Blend-Fläche ist doppelt so lang wie der vor ihm, die Zahl der Schritte ist also logarithmisch im Abstand. Bekommt eine Edge ihre Kurve auf einem größeren Fenster der Fläche einer ihrer Faces, bekommt die Face diese Fläche (`Surface::with_data_of`): Eine Face hält immer die Fläche, die ihre Kurven trägt. Scheitert das Feature, haben die Faces wieder die Flächen von vorher.
+
+**Die Kontaktkurven eines Blends sind C2-Quintiken auf den Knoten des Fits der Querschnitte.** Der Fit der Querschnitte ist ein Quintik-Spline, der die Kontaktpunkte auf den Stützflächen mitführt; die Kontaktkurve auf der Stützfläche ist dieser Spline selbst. Auf dem Blend ist die Kontaktkurve (u, v(u)) mit dem Platz v des Kontaktpunkts auf dem gefitteten Kreis; sie wird je Spanne des Fits als Quintik durch Wert, erste und zweite Ableitung von v an den beiden Enden der Spanne gelegt, und eine Spanne wird halbiert, wo die Quintik den Kontaktpunkt nicht innerhalb der Genauigkeit des Fits trifft. Jedes Stück hängt damit nur von der Definition in seiner Spanne ab, nicht vom Bereich, über den jemand die Kurve verlangt: Über einem größeren Fenster hat die Kurve dieselben Stücke und weitere dazu, wie die Daten eines Schnitts.
 
 Die neuen Vertices folgen je Ende aus dem, was dort anschließt. Keiner wird gesucht: Jeder ist eine Länge auf einer bekannten Kurve oder eine lokale Lösung am alten Vertex.
 
@@ -304,6 +317,17 @@ Scheitern, immer als Fehler des Features, nie als halbes Ergebnis:
 | die Fläche endet vor dem Abstand: ein Pol, die Faltung eines NURBS jenseits seiner Knoten | `SurfaceEnds` |
 | die neue Kante kreuzt sich selbst (der Abstand ist größer als der Krümmungsradius einer nach außen hohlen Kante), oder die Face läge auf sich selbst (einmal um eine periodische Fläche herum) | `CrossesItself` |
 
+**Regel: Der neue Rand deckt keine Stelle der Fläche zweimal.** Eine Face, die wächst, bleibt eine Face: Ihr Rand ist danach der gültige Rand eines Stücks ihrer Fläche. Sonst lehnt das Feature mit `CrossesItself` ab. Geprüft wird an vier Stellen, von früh und billig zu vollständig; die ersten drei sind Schranken, die Arbeit sparen, die Regel selbst ist die letzte:
+
+| Wann | Was gilt | Was es fängt |
+|---|---|---|
+| an den Ecken, vor jedem Fit | die verschobene Kante läuft zwischen ihren Füßen über höchstens eine Periode ihrer Kurve, wenn diese geschlossen ist | einen Nachbarn, der den Abstand erst nach mehr als einem Umlauf um die geschlossene Kurve erreicht: Die verschobene Kante läge über sich selbst |
+| an der verschobenen Kurve | der Versatz ist an jeder Stützstelle regulär, die Geodäten haben sich nicht gekreuzt | einen Abstand jenseits des Krümmungsradius einer nach außen hohlen Kante |
+| am geplanten Rand | jede Loop führt je periodischer Richtung der Fläche gar nicht oder genau einmal herum; eine Loop mit Seiten ist schmaler als die Periode | eine Face, die nach einem Umlauf um eine periodische Fläche auf sich selbst läge |
+| an den gewachsenen Faces, bevor das Ergebnis gilt | die Prüfung, die am Ende jedes Features läuft, auf diese Faces beschränkt (`AnalysisWorld::check_faces`): jede Kurve auf ihrer Fläche, jeder Vertex an den Enden seiner Kurven, die Kurven jeder Loop in der Parameterebene verkettet, keine Loop auf einer anderen | jeden Rand, den die Prüfung am Ende des Features als Fehler des Kernels gemeldet hätte |
+
+Scheitert eine der vier, hat die World den Stand von vor der Operation. Nicht geprüft wird ein Rand, der sich innerhalb einer Periode selbst kreuzt, ohne dass eine der vier Stellen es sieht: Die Prüfung am Ende eines Features schneidet die Kurven eines Randes nicht miteinander.
+
 
 Nur so gibt das Verlängern nacheinander dasselbe wie das Verlängern in einem Zug. Und eine freie Seite wächst hier immer, bis sie den Abstand d von der gewählten Kante hat (5,590 im Beispiel), auch wenn am anderen Ende der Kante eine Edge im Inneren liegt; dort wächst sie in diesem Fall um d entlang sich selbst.
 
@@ -317,7 +341,7 @@ Nur so gibt das Verlängern nacheinander dasselbe wie das Verlängern in einem Z
   | Kurve der Edge | Definition | Wie die Daten wachsen |
   |---|---|---|
   | Daten eines Schnitts (`Curve::Nurbs`) | der Schnitt der Flächen ihrer beiden Faces | der Schnitt wird vom Ende der Daten aus weiter verfolgt und C2 an die Daten gefügt (`IntersectionContinuation`) |
-  | Kontaktkurve eines Blends (Kurve auf der Blend-Fläche, die an beiden Enden ihrer Daten im Kontaktpunkt mit einer Stützfläche liegt, der Fläche der anderen Face) | der Blend | die Blend-Fläche wird auf das größere Fenster erweitert, die Kontaktkurve über den ganzen Bereich neu an den Blend gefittet (`ContactContinuation`) |
+  | Kontaktkurve eines Blends (Kurve auf der Blend-Fläche, die an beiden Enden ihrer Daten im Kontaktpunkt mit einer Stützfläche liegt, der Fläche der anderen Face) | der Blend | die Blend-Fläche wird auf das größere Fenster erweitert; die Kontaktkurve hat über den längeren Bereich die Stücke, die sie hatte, und die über den neuen Daten, C2 gefügt (`ContactContinuation`) |
 
 - Die Edge, ihr neues Stück und eine Grenze, die eine früher verlängerte Face dort schon hat, bekommen alle diese eine Kurve (`EdgeMut::set_curve`): Die Stücke einer gewachsenen Edge tragen eine Kurve und verschmelzen wieder zu einer Edge. Wächst eine Edge an beiden Enden, wird sie am zweiten Ende von der Kurve aus erweitert, die sie am ersten bekommen hat; alle neuen Grenzen werden erst geplant, wenn jedes Wachstum bekannt ist.
 - Eine Randkante ohne Definition jenseits ihrer Daten scheitert sauber mit `EdgeEnds`.
@@ -338,7 +362,13 @@ Die Reports, an denen frühere Fassungen scheiterten, sind Regressionstests unte
 
 **Schnittstellen:** `Surface::path` (ein Weg konstanter geodätischer Krümmung mit seiner Auffächerung, die Geodäte als Sonderfall), `Offsets` (die Punkte und Kurven im Abstand von einer Kurve auf einer Fläche, zwischen zwei Fußpunkten). `OperationsWorld::extend_edges(edges, distance)` plant alle neuen Grenzen, bevor es die World ändert. Das Feature `ExtendSurfaceFeature` (Token `ExtendSurface`) hält die Referenzen auf die Kanten und den Abstand; im Protokoll `FeatureSpec::ExtendSurface { edges, distance }`, in der Datei `extendSurface`. Die Fehler der Operation kommen als `Operation.Extend.*` mit der Kante oder der Face als Objekt, ein Abstand ≤ 0 als `Parameter.LengthNotPositive`. Die Seite steht nur auf dem Tab „Flächen“: ein Feld für die Kanten und der Abstand; die Vorschau liegt als Ghost über der Eingabe.
 
-**Nicht gebaut:** die lineare Verlängerung (tangential, als neue Face), die Enden „bis Punkt“ und „bis Fläche“, das Verkürzen (negativer Abstand), das Mitnehmen tangential anschließender Kanten (Propagate), ein Maß zum Ziehen in der 3D-Ansicht. Eine Randkante aus einem Schnitt merkt sich die Fläche nicht, die sie geschnitten hat; bis sie das tut, hat sie auf einer gekrümmten Fläche keine Definition jenseits ihres Endes (`EdgeEnds`). Und eine Blend-Fläche wächst als Face nur so weit, wie ihre eigenen Daten reichen (`SurfaceEnds`): Die Kontaktkurve bekommt ihr weiteres Stück aus dem erweiterten Blend, die Face des Blends bekommt die erweiterte Fläche noch nicht.
+**Nicht gebaut:** die lineare Verlängerung (tangential, als neue Face), die Enden „bis Punkt“ und „bis Fläche“, das Verkürzen (negativer Abstand), das Mitnehmen tangential anschließender Kanten (Propagate), ein Maß zum Ziehen in der 3D-Ansicht. Eine Randkante aus einem Schnitt merkt sich die Fläche nicht, die sie geschnitten hat; bis sie das tut, hat sie auf einer gekrümmten Fläche keine Definition jenseits ihres Endes (`EdgeEnds`). Grenzen beim Wachsen eines Blends:
+
+- Eine Stützfläche, deren eigene Daten enden (ein Blend, der auf einem anderen Blend liegt), wird nicht mit vergrößert: Der Blend endet, wo ihre Daten enden.
+- Läuft die verrundete Edge auf einer geschlossenen Kurve (z. B. der Schnitt zweier Zylinder), wächst der Blend nur, bis er sein eigenes anderes Ende erreicht (`Loop`).
+- Eine Edge, die über das Ende ihrer Daten wächst, fragt ihre Definition nach dem Anderthalbfachen der Strecke, die sie bei der Geschwindigkeit ihres Endes braucht. Endet die Definition vor dieser Reichweite, aber nach dem Ziel, scheitert das Feature mit `EdgeEnds`, obwohl die Kurve gereicht hätte.
+- Die Kontaktkurve auf dem Blend ist nur dort eine Quintik je Spanne, wo der Fit der Querschnitte die Kontaktpunkte genau genug mitführt und die Stützfläche eine Fläche ist. Sonst (Stützfläche ist eine Kurve, oder die mitgeführten Punkte reichen nicht) sind beide Kontaktkurven wie bisher kubische Fits durch die exakten Kontaktpunkte und werden beim Wachsen über den ganzen Bereich neu gefittet.
+- Die Fläche wird an beiden Enden vergrößert, an denen ihre Daten enden, auch wenn die Face nur an einem wächst.
 
 ### Planar Surface
 

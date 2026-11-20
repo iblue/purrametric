@@ -26,6 +26,7 @@ pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 
 [dev-dependencies]
+pm-face-algorithms = { path = "../face-algorithms", features = ["test-support"] }
 pm-geometry = { path = "../geometry", features = ["test-support"] }
 
 [lints]

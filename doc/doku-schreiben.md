@@ -179,7 +179,7 @@ Zeiten hängen von der Maschine ab. Deshalb stehen sie in der gebauten Doku, abe
 | Parameter gegen Signatur | Seitengenerator, später ein Lint |
 | Links | Prüfung am Ende des Baus |
 | Ergebnis eines Falls | `expect` im Katalog |
-| Ablauf eines Algorithmus | `.steps`-Snapshot in `kernel/walkthroughs/steps`, rot bis `approve` |
+| Ablauf eines Algorithmus | `.steps`-Snapshot in `kernel/walkthroughs/steps`, rot bis `approve`; verglichen wird, was ein Schritt sagt: derselbe Text, Zählungen gleich, gemessene Zahlen innerhalb 1 % |
 | Neuer Fehler | `match` ohne Default-Arm |
 | Trace ändert das Ergebnis | Vergleich der Läufe im Test-Runner, innerhalb der Toleranz |
 | Prosa, die falsch wird | niemand, siehe unten |

@@ -28,6 +28,8 @@ mod face_face;
 mod lanes;
 mod lower;
 mod source;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 
 #[cfg(test)]
 mod lying_tests;

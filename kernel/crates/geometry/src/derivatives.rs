@@ -401,6 +401,57 @@ impl SurfaceDerivatives {
         ))
     }
 
+    /// The derivatives of the curve on the surface whose curve in the parameter plane has the derivatives `c` at the
+    /// place of these derivatives, up to the order of `c`, by the chain rule: C′ = S_u u′ + S_v v′; C″ = S_uu u′² +
+    /// 2 S_uv u′ v′ + S_vv v′² + S_u u″ + S_v v″; C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ +
+    /// 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) + S_vv v′ v″) + S_u u‴ + S_v v‴.
+    ///
+    /// # Preconditions
+    /// The derivatives of the surface are those at the point of `c` (its value is not read) and reach its order.
+    ///
+    /// # Cost
+    /// O(1), no allocation.
+    pub fn along_curve(&self, c: &PCurveDerivatives) -> CurveDerivatives {
+        let order = c.order();
+        assert!(
+            order <= self.order,
+            "the chain rule of the order {order} needs the derivatives of the surface up to it, got {}",
+            self.order
+        );
+        let mut d = CurveDerivatives::new(order);
+        d.set(0, self.at(0, 0));
+        let at = |k: usize| if k <= order { c.at(k) } else { Vec2::ZERO };
+        let (d1, d2, d3) = (at(1), at(2), at(3));
+        let (u1, v1, u2, v2, u3, v3) = (d1.x, d1.y, d2.x, d2.y, d3.x, d3.y);
+        if order >= 1 {
+            d.set(1, self.at(1, 0) * u1 + self.at(0, 1) * v1);
+        }
+        if order >= 2 {
+            d.set(
+                2,
+                self.at(2, 0) * (u1 * u1)
+                    + self.at(1, 1) * (2.0 * u1 * v1)
+                    + self.at(0, 2) * (v1 * v1)
+                    + self.at(1, 0) * u2
+                    + self.at(0, 1) * v2,
+            );
+        }
+        if order >= 3 {
+            d.set(
+                3,
+                self.at(3, 0) * (u1 * u1 * u1)
+                    + self.at(2, 1) * (3.0 * u1 * u1 * v1)
+                    + self.at(1, 2) * (3.0 * u1 * v1 * v1)
+                    + self.at(0, 3) * (v1 * v1 * v1)
+                    + (self.at(2, 0) * (u1 * u2) + self.at(1, 1) * (u1 * v2 + u2 * v1) + self.at(0, 2) * (v1 * v2))
+                        * 3.0
+                    + self.at(1, 0) * u3
+                    + self.at(0, 1) * v3,
+            );
+        }
+        d
+    }
+
     /// The derivatives of the parameter line through the point up to the same order: the u line (`axis` U, v fixed)
     /// with the derivatives (k, 0), or the v line (`axis` V, u fixed) with (0, k).
     pub fn along(&self, axis: ParameterAxis) -> CurveDerivatives {
@@ -833,6 +884,37 @@ impl PCurveDerivatives {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_derivatives_along_a_curve_on_a_surface_follow_the_chain_rule() {
+        // On the cylinder of radius 2 about z the curve u = 3t, v = t² is (2 cos 3t, 2 sin 3t, t²).
+        let frame = crate::Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+        let cylinder = crate::Surface::Cylinder(crate::Cylinder::new(frame, 2.0));
+        let t: f64 = 0.4;
+        let (sine, cosine) = pm_numerics::sin_cos(3.0 * t);
+        let mut on = PCurveDerivatives::new(3);
+        on.set(0, Vec2::new(3.0 * t, t * t));
+        on.set(1, Vec2::new(3.0, 2.0 * t));
+        on.set(2, Vec2::new(0.0, 2.0));
+        on.set(3, Vec2::ZERO);
+        let along = crate::SurfaceEval::derivatives(&cylinder, 3.0 * t, t * t, 3).along_curve(&on);
+        let exact = [
+            Vec3::new(2.0 * cosine, 2.0 * sine, t * t),
+            Vec3::new(-6.0 * sine, 6.0 * cosine, 2.0 * t),
+            Vec3::new(-18.0 * cosine, -18.0 * sine, 2.0),
+            Vec3::new(54.0 * sine, -54.0 * cosine, 0.0),
+        ];
+        for (k, exact) in exact.into_iter().enumerate() {
+            assert!(along.at(k).dist(exact) < 1e-12, "the derivative {k}: {:?}", along.at(k));
+        }
+        // Up to the order of the curve alone.
+        let mut first = PCurveDerivatives::new(1);
+        first.set(0, on.at(0));
+        first.set(1, on.at(1));
+        let along = crate::SurfaceEval::derivatives(&cylinder, 3.0 * t, t * t, 3).along_curve(&first);
+        assert_eq!(along.order(), 1);
+        assert!(along.at(1).dist(Vec3::new(-6.0 * sine, 6.0 * cosine, 2.0 * t)) < 1e-12);
+    }
 
     #[test]
     fn slots_follow_the_order_and_falling_i() {

@@ -5,8 +5,9 @@
 use std::sync::Arc;
 
 use pm_api::file::read_part;
-use pm_features::{ExtendSurfaceFeature, Feature, FeatureError, Part};
+use pm_features::{ExtendSurfaceFeature, Feature, FeatureError, OperationError, Part};
 use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_operations::ExtendError;
 use pm_testing::{BugFiles, PartSource, PartTest, repository_parts};
 use pm_topology::BodyKind;
 
@@ -84,5 +85,58 @@ fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
     assert!(
         edges >= MIN_EDGES && extended >= MIN_EDGES,
         "{edges} boundary edges tried, {extended} extensions built"
+    );
+}
+
+/// The failure of extending the boundary edge of a part test whose name starts with `edge` by `distance`, as a
+/// feature after the last one of the part; none if the extension builds.
+fn extension(test: &str, edge: &str, distance: f64) -> Option<FeatureError> {
+    let file = repository_parts().join(format!("{test}.part.json"));
+    let content = std::fs::read_to_string(file).expect("the part file reads");
+    let opened = read_part(&content).expect("the part reads");
+    let sink = Arc::new(BugFiles::new(
+        std::env::temp_dir().join("pm-extend-test"),
+        "test".to_string(),
+    ));
+    let mut part = Part::restore(sink, opened.features, opened.rollback, opened.counters);
+    part.regenerate(0).expect("the part builds");
+    let name = {
+        let state = part.current();
+        let world = state.world();
+        state
+            .bodies()
+            .iter()
+            .flat_map(|&body| world.body(body).edges())
+            .filter(|e| e.lanes().count() == 1)
+            .filter_map(|e| e.name().cloned())
+            .find(|name| name.to_text().starts_with(edge))
+            .expect("the boundary edge of that name")
+    };
+    let feature = part.new_feature_name(Token::ExtendSurface);
+    let reference = Reference::restore(EntityKind::Edge, name);
+    let at = part.insert(Feature::ExtendSurface(ExtendSurfaceFeature::new(
+        feature,
+        vec![reference],
+        distance,
+    )));
+    part.regenerate(at).err().map(|failure| failure.error)
+}
+
+#[test]
+fn a_moved_edge_that_would_run_over_itself_around_a_closed_round_is_refused() {
+    // A round around a closed edge, cut across: the rest of its contact curve with the side is a boundary edge, and
+    // its neighbour, the cut, runs beside it around the round. By 1 the cut reaches the distance nearby. By 5 it
+    // reaches it only three turns further around the closed contact curve: the moved edge would run over itself, and
+    // the extension is refused as crossing itself, at the corners, before any curve is fitted.
+    let test = "bugs/report-184355-extend-the-cut-across-a-round";
+    let edge = "Edge(Extrude 3 · Side(Sketch 4 / Circle 1), Fillet 1 · Blend(";
+    assert!(extension(test, edge, 1.0).is_none());
+    let Some(FeatureError::Operation(failure)) = extension(test, edge, 5.0) else {
+        panic!("the extension by 5 is refused by the operation");
+    };
+    assert!(
+        matches!(failure.error, OperationError::Extend(ExtendError::CrossesItself(_))),
+        "{:?}",
+        failure.error
     );
 }

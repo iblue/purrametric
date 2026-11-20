@@ -11,6 +11,10 @@
 //! two runs of a stop differ, if a step changed and is not approved, or if an error has neither a case nor an entry
 //! `uncovered`. The environment variable `ONLY` restricts it to one catalog.
 //!
+//! Steps are compared as what they say, not digit by digit: the same text around the same numbers, a count the same,
+//! a measured number within 1 % (`STEP_NUMBER_TOLERANCE`). So a snapshot follows the course of an algorithm and
+//! not the last digits of a fit.
+//!
 //! The environment variable `WALKTHROUGH_CODE` lets it reuse the output directory of an earlier run: its value is a
 //! key of everything that decides a stop besides its own lines in the catalog and its snapshot, that is the code of
 //! the kernel without comments and the parts. A stop that passed under the same key is not run again. Without the
@@ -327,6 +331,97 @@ fn fingerprint(record: &TraceRecord) -> String {
         }
     }
     out
+}
+
+/// The share of its size by which a measured number of a step may differ between a run and its snapshot, or between
+/// two runs of one stop: 1 %, as the figures of the part tests. A step that runs the same way shows the same numbers
+/// far closer; another course of the algorithm changes its counts or its numbers by more.
+const STEP_NUMBER_TOLERANCE: f64 = 0.01;
+
+/// A piece of a line of steps: a number, or the text between numbers.
+#[derive(Debug, PartialEq)]
+enum Piece<'a> {
+    Text(&'a str),
+    Number(&'a str),
+}
+
+/// The line `line` as text and numbers in turn. A number starts at a digit that no letter, digit or underscore
+/// precedes (the 2 of `Vec2` and the 1 of `blend.B1` are text), with a minus sign before it that no letter, digit or
+/// closing bracket precedes; it goes on over its digits, a fraction and an exponent.
+fn pieces(line: &str) -> Vec<Piece<'_>> {
+    let bytes = line.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    let digits = |mut at: usize| {
+        while at < bytes.len() && bytes[at].is_ascii_digit() {
+            at += 1;
+        }
+        at
+    };
+    let (mut out, mut text, mut at) = (Vec::new(), 0, 0);
+    while at < bytes.len() {
+        let starts = bytes[at].is_ascii_digit() && (at == 0 || !word(bytes[at - 1]));
+        if !starts {
+            at += 1;
+            continue;
+        }
+        let signed = at > 0
+            && bytes[at - 1] == b'-'
+            && (at == 1 || !(word(bytes[at - 2]) || bytes[at - 2] == b')' || bytes[at - 2] == b']'));
+        let start = if signed { at - 1 } else { at };
+        let mut end = digits(at);
+        if end + 1 < bytes.len() && bytes[end] == b'.' && bytes[end + 1].is_ascii_digit() {
+            end = digits(end + 1);
+        }
+        if end < bytes.len() && (bytes[end] == b'e' || bytes[end] == b'E') {
+            let sign = usize::from(end + 1 < bytes.len() && (bytes[end + 1] == b'-' || bytes[end + 1] == b'+'));
+            if end + 1 + sign < bytes.len() && bytes[end + 1 + sign].is_ascii_digit() {
+                end = digits(end + 1 + sign);
+            }
+        }
+        if text < start {
+            out.push(Piece::Text(&line[text..start]));
+        }
+        out.push(Piece::Number(&line[start..end]));
+        (text, at) = (end, end);
+    }
+    if text < line.len() {
+        out.push(Piece::Text(&line[text..]));
+    }
+    out
+}
+
+/// Whether two lines of steps say the same: the same text around the same numbers. A count, a number written without
+/// a fraction and an exponent in both lines, is the same number; a measured number, written with one in either line,
+/// lies within [`STEP_NUMBER_TOLERANCE`] of the larger of the two, and of 1 for numbers below it.
+fn same_line(a: &str, b: &str) -> bool {
+    let (a, b) = (pieces(a), pieces(b));
+    a.len() == b.len()
+        && a.iter().zip(&b).all(|pair| match pair {
+            (Piece::Text(x), Piece::Text(y)) => x == y,
+            (Piece::Number(x), Piece::Number(y)) => {
+                let measured = |n: &str| n.contains(['.', 'e', 'E']);
+                x == y
+                    || ((measured(x) || measured(y))
+                        && x.parse::<f64>().ok().zip(y.parse::<f64>().ok()).is_some_and(|(x, y)| {
+                            (x - y).abs() <= STEP_NUMBER_TOLERANCE * x.abs().max(y.abs()).max(1.0)
+                        }))
+            }
+            _ => false,
+        })
+}
+
+/// The first line in which two prints of steps differ ([`same_line`]), a line only one of them has among them; none
+/// if they say the same.
+fn first_difference(a: &str, b: &str) -> Option<usize> {
+    let (mut a, mut b) = (a.lines(), b.lines());
+    let mut line = 0;
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return None,
+            (Some(x), Some(y)) if same_line(x, y) => line += 1,
+            _ => return Some(line),
+        }
+    }
 }
 
 fn counters(record: &TraceRecord) -> Value {
@@ -830,7 +925,7 @@ fn run_blend_model(parts: &Path, model: &str, r: f64) -> Option<Stopped> {
     };
     let (result, record, size, before) = run(TraceLevel::Full)?;
     let second = run(TraceLevel::Full)?;
-    let deterministic = Some(fingerprint(&record) == fingerprint(&second.1));
+    let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&second.1)).is_none());
     let at = times(&record, || run(TraceLevel::Steps).map(|r| r.1));
     let q = Quality::of(size);
     let (actual, detail) = match &result {
@@ -922,7 +1017,7 @@ fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
     let deterministic = record
         .as_ref()
         .zip(again.2.as_ref())
-        .map(|(a, b)| fingerprint(a) == fingerprint(b));
+        .map(|(a, b)| first_difference(&fingerprint(a), &fingerprint(b)).is_none());
     let data = json!({
         "actual": actual, "detail": detail,
         "counters": record.as_ref().map(counters),
@@ -1145,7 +1240,7 @@ fn run_intersection_model(model: &str, p: f64) -> Stopped {
     };
     let (result, record) = run(TraceLevel::Full);
     let (_, again) = run(TraceLevel::Full);
-    let deterministic = Some(fingerprint(&record) == fingerprint(&again));
+    let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&again)).is_none());
     let at = times(&record, || Some(run(TraceLevel::Steps).1));
     let (actual, detail) = outcome_of(&result);
     let q = Quality::of(reach * 2.0);
@@ -1187,7 +1282,7 @@ fn run_intersection_test(test: &IntersectionTest) -> Stopped {
     };
     let (result, record, world, [a, b]) = run(TraceLevel::Full);
     let again = run(TraceLevel::Full).1;
-    let deterministic = Some(fingerprint(&record) == fingerprint(&again));
+    let deterministic = Some(first_difference(&fingerprint(&record), &fingerprint(&again)).is_none());
     let at = times(&record, || Some(run(TraceLevel::Steps).1));
     let (actual, detail) = outcome_of(&result);
     let q = Quality::of(size_of(&world));
@@ -1345,15 +1440,18 @@ fn main() -> ExitCode {
                     reached.entry(stopped.actual.clone()).or_insert_with(|| case.id.clone());
                 }
                 let mut matches_snapshot = false;
+                let old = fs::read_to_string(&path).unwrap_or_default();
+                let first = first_difference(&old, &stopped.print);
                 if approve {
-                    fs::create_dir_all(path.parent().expect("a directory")).expect("the snapshots");
-                    fs::write(&path, &stopped.print).expect("write");
+                    // Only a snapshot that says something else is written: one whose numbers moved within the
+                    // tolerance stays as it is.
+                    if first.is_some() || !path.is_file() {
+                        fs::create_dir_all(path.parent().expect("a directory")).expect("the snapshots");
+                        fs::write(&path, &stopped.print).expect("write");
+                    }
                 } else {
-                    let old = fs::read_to_string(&path).unwrap_or_default();
-                    matches_snapshot = old == stopped.print;
-                    if !matches_snapshot {
-                        let first = old.lines().zip(stopped.print.lines()).position(|(a, b)| a != b);
-                        let line = first.unwrap_or(old.lines().count().min(stopped.print.lines().count()));
+                    matches_snapshot = first.is_none();
+                    if let Some(line) = first {
                         println!(
                             "CHANGED {file}/{} stop {p}, line {line}\n  - {}\n  + {}",
                             case.id,
@@ -1428,5 +1526,84 @@ fn main() -> ExitCode {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_is_text_and_numbers_in_turn() {
+        assert_eq!(
+            pieces("blend.B4 | edge over [0.000, 106.900], Vec2 { x: -0.5 } on FaceId(20), 6.7e-7"),
+            vec![
+                Piece::Text("blend.B4 | edge over ["),
+                Piece::Number("0.000"),
+                Piece::Text(", "),
+                Piece::Number("106.900"),
+                Piece::Text("], Vec2 { x: "),
+                Piece::Number("-0.5"),
+                Piece::Text(" } on FaceId("),
+                Piece::Number("20"),
+                Piece::Text("), "),
+                Piece::Number("6.7e-7"),
+            ]
+        );
+        // A minus between two numbers or after a bracket is text; a digit in a word is.
+        assert_eq!(
+            pieces("t1-2 (3)-4 line2"),
+            vec![
+                Piece::Text("t1-"),
+                Piece::Number("2"),
+                Piece::Text(" ("),
+                Piece::Number("3"),
+                Piece::Text(")-"),
+                Piece::Number("4"),
+                Piece::Text(" line2"),
+            ]
+        );
+    }
+
+    #[test]
+    fn lines_say_the_same_with_measured_numbers_within_the_tolerance_and_counts_the_same() {
+        let line =
+            |v: f64, spans: u32| format!("procedural.fit | {spans} spans, range [-2.5, {v}], deviation 6.743e-7");
+        assert!(same_line(&line(113.3398618436178, 96), &line(113.3398618436178, 96)));
+        // A measured number within a hundredth of its size, and a small one within a hundredth of 1.
+        assert!(same_line(
+            &line(113.3398618436178, 96),
+            &line(113.3398618436178 * 1.005, 96)
+        ));
+        assert!(!same_line(
+            &line(113.3398618436178, 96),
+            &line(113.3398618436178 * 1.02, 96)
+        ));
+        assert!(same_line("deviation 6.743e-7", "deviation 5.5e-7"));
+        // A count is exact, also where a measured number of that size would pass; so is the text.
+        assert!(!same_line(&line(113.3398618436178, 96), &line(113.3398618436178, 97)));
+        assert!(!same_line("blend.B1 | radius 1", "blend.B2 | radius 1"));
+        // A measured number that prints without a fraction in one line is still measured.
+        assert!(same_line("radius 1", "radius 0.9999999"));
+        assert!(!same_line("radius 1", "radius 2"));
+        // Another number of numbers is another line.
+        assert!(!same_line("at 1.0", "at 1.0, 2.0"));
+    }
+
+    #[test]
+    fn the_first_difference_of_two_prints_is_the_first_line_that_says_something_else() {
+        let print = "a | at 1.0\nb | 3 pieces\nc | at 2.5\n";
+        assert_eq!(first_difference(print, print), None);
+        assert_eq!(
+            first_difference(print, "a | at 1.001\nb | 3 pieces\nc | at 2.5\n"),
+            None
+        );
+        assert_eq!(
+            first_difference(print, "a | at 1.0\nb | 4 pieces\nc | at 2.5\n"),
+            Some(1)
+        );
+        // A line only one of them has.
+        assert_eq!(first_difference(print, "a | at 1.0\nb | 3 pieces\n"), Some(2));
+        assert_eq!(first_difference("", print), Some(0));
     }
 }

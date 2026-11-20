@@ -118,8 +118,15 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
         }
         faces.extend(world.body(b).faces().map(|f| f.id()));
     }
+    errors.extend(check_faces(world, &faces));
+    errors
+}
+
+/// See [`crate::AnalysisWorld::check_faces`].
+pub(crate) fn check_faces(world: &World, faces: &[FaceId]) -> Vec<DeepCheckError> {
+    let mut errors = Vec::new();
     // In the order of the IDs, so that the errors are.
-    let (mut edges, mut vertices) = world.edges_and_vertices(&faces);
+    let (mut edges, mut vertices) = world.edges_and_vertices(faces);
     edges.sort_unstable();
     vertices.sort_unstable();
     let loops: BTreeSet<LoopId> = faces
@@ -137,7 +144,9 @@ pub(crate) fn deep_check(world: &World, body: Option<BodyId>) -> Vec<DeepCheckEr
             errors.push(DeepCheckError::LoopNotChained { r#loop: l });
         }
     }
+    let mut faces = faces.to_vec();
     faces.sort_unstable();
+    faces.dedup();
     for &f in &faces {
         if let Some(edges) = coinciding_loops(world.face(f)) {
             errors.push(DeepCheckError::LoopsCoincide { face: f, edges });

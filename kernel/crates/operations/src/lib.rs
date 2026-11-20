@@ -1575,6 +1575,12 @@ pub trait OperationsWorld {
     /// part and a boundary that already lies on that curve then all take the joined curve, so that they are pieces of
     /// one curve. Any other curve ends with its data, and so does the edge.
     ///
+    /// The surfaces grow before the curves on them. A face whose surface has data over a window only (a blend
+    /// surface) gets the same surface with more of its data from its definition, as far as the growth needs them
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::with_more_data`]), and a face one of whose edges got
+    /// its curve on more of the surface than the face had gets the surface with those data
+    /// ([`pm_geometric_algorithms::GeometricAlgorithmsSurface::with_data_of`]).
+    ///
     /// A moved edge is a new edge with the name of the chosen one, and so is a boundary edge that grew; a moved vertex
     /// has the name of the old one. The new edges at vertices that stay, and their ends, are unnamed, so the feature
     /// names them at its end.
@@ -1595,13 +1601,16 @@ pub trait OperationsWorld {
     /// [`ExtendError::NotBoundary`] for an edge that has not exactly one face; [`ExtendError::EdgeEnds`] where an edge
     /// would have to grow beyond the end of its curve and nothing continues it there (a boundary edge with data only,
     /// or an intersection that ends before); [`ExtendError::SurfaceEnds`] where the surface of a face ends
-    /// before the distance (a pole, the fold of a NURBS beyond its knots, the end of the data of a blend surface);
+    /// before the distance (a pole, the fold of a NURBS beyond its knots, a blend surface without a cross section);
     /// [`ExtendError::SidesDoNotMeet`] where what joins a moved edge does not reach the distance from it, or two sides
-    /// meet before the distance; [`ExtendError::CrossesItself`] where a moved edge would run back on itself, or a face
-    /// with sides around a periodic surface would reach once around it; [`ExtendError::NotConverged`] where the
-    /// curve of a moved edge cannot be fitted. The world is unchanged after an error.
+    /// meet before the distance; [`ExtendError::CrossesItself`] where the new boundary of a face would
+    /// cover a place of its surface twice: a moved edge would run back on itself or more than once around its closed
+    /// curve, a face would reach once around a periodic surface, or a face that grew does not pass the check of its
+    /// geometry ([`pm_analysis::AnalysisWorld::check_faces`]); [`ExtendError::NotConverged`] where the curve of a
+    /// moved edge cannot be fitted. The world is unchanged after an error.
     ///
     /// # Cost
+    /// The check of the geometry of every face that grew, a few evaluations per span of its edges.
     /// Per chosen edge its moved curve ([`pm_geometric_algorithms::Offsets::curve`]: a geodesic per place measured,
     /// and a fit where the curve has no closed form) and per end of it a few steps of Newton with a geodesic each;
     /// per edge between two faces whose data end, the tracing of its intersection up to the new end, once;

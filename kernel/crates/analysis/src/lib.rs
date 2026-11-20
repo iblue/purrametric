@@ -378,6 +378,21 @@ pub trait AnalysisWorld {
     /// O(objects of the world) for the topology, plus a few evaluations per span of every edge of the body.
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError>;
 
+    /// The part of the full check ([`AnalysisWorld::deep_check`]) that looks at the geometry of faces, for `faces`
+    /// alone: every edge of them at least as long as its minimum size, the curve of every lane on its surface at the
+    /// same parameter as the curve of its edge, every vertex at the ends of the curves of its edges and of its lanes,
+    /// the curves of every loop chained in the parameter plane, and no loop of a face on another loop of it. Without
+    /// the topology of the world, the names and the formula of Euler–Poincaré, which are not those of single faces.
+    /// The check of an operation that changed these faces and refuses a result that is no valid face, before the
+    /// feature checks the whole body.
+    ///
+    /// # Preconditions
+    /// The faces live in this world, and its topology is consistent ([`World::check_topology`]).
+    ///
+    /// # Cost
+    /// A few evaluations per span of every edge of the faces.
+    fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError>;
+
     /// The faces of a body, or of the whole world if `body` is empty, whose surface folds over itself inside them
     /// ([`DeepCheckError::FaceFolds`]), in the order of their IDs. A face on an analytic surface never does.
     ///
@@ -607,6 +622,10 @@ impl AnalysisBodyRef for BodyRef<'_> {
 impl AnalysisWorld for World {
     fn deep_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {
         check::deep_check(self, body)
+    }
+
+    fn check_faces(&self, faces: &[FaceId]) -> Vec<DeepCheckError> {
+        check::check_faces(self, faces)
     }
 
     fn fold_check(&self, body: Option<BodyId>) -> Vec<DeepCheckError> {

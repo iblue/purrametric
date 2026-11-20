@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use pm_cache::{Cache, KeyedCache};
 use pm_numerics::{
-    Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec2, Vec3, compare_exact,
+    Box2, Box3, Comparison, Placement, Range, SolveError, Transform, UpperBound, Vec3, compare_exact,
     compare_parameters, is_finite_range, is_sliver, larger_exact, part_at, part_bound, same_parameter, smaller_exact,
     total_order_key,
 };
@@ -490,44 +490,11 @@ impl CurveEval for SurfaceCurve {
         self.surface.eval(uv.x, uv.y)
     }
 
-    /// The chain rule up to the order 3: C′ = S_u u′ + S_v v′; C″ = S_uu u′² + 2 S_uv u′ v′ + S_vv v′² + S_u u″ +
-    /// S_v v″; C‴ = S_uuu u′³ + 3 S_uuv u′² v′ + 3 S_uvv u′ v′² + S_vvv v′³ + 3 (S_uu u′ u″ + S_uv (u′ v″ + u″ v′) +
-    /// S_vv v′ v″) + S_u u‴ + S_v v‴.
+    /// The chain rule up to the order 3 ([`SurfaceDerivatives::along_curve`]).
     fn derivatives(&self, t: f64, order: usize) -> CurveDerivatives {
         let c = self.pcurve.derivatives(t, order);
         let uv = c.at(0);
-        let s = self.surface.derivatives(uv.x, uv.y, order);
-        let mut d = CurveDerivatives::new(order);
-        d.set(0, s.at(0, 0));
-        let at = |k: usize| if k <= order { c.at(k) } else { Vec2::ZERO };
-        let (d1, d2, d3) = (at(1), at(2), at(3));
-        let (u1, v1, u2, v2, u3, v3) = (d1.x, d1.y, d2.x, d2.y, d3.x, d3.y);
-        if order >= 1 {
-            d.set(1, s.at(1, 0) * u1 + s.at(0, 1) * v1);
-        }
-        if order >= 2 {
-            d.set(
-                2,
-                s.at(2, 0) * (u1 * u1)
-                    + s.at(1, 1) * (2.0 * u1 * v1)
-                    + s.at(0, 2) * (v1 * v1)
-                    + s.at(1, 0) * u2
-                    + s.at(0, 1) * v2,
-            );
-        }
-        if order >= 3 {
-            d.set(
-                3,
-                s.at(3, 0) * (u1 * u1 * u1)
-                    + s.at(2, 1) * (3.0 * u1 * u1 * v1)
-                    + s.at(1, 2) * (3.0 * u1 * v1 * v1)
-                    + s.at(0, 3) * (v1 * v1 * v1)
-                    + (s.at(2, 0) * (u1 * u2) + s.at(1, 1) * (u1 * v2 + u2 * v1) + s.at(0, 2) * (v1 * v2)) * 3.0
-                    + s.at(1, 0) * u3
-                    + s.at(0, 1) * v3,
-            );
-        }
-        d
+        self.surface.derivatives(uv.x, uv.y, order).along_curve(&c)
     }
 
     /// The period of the curve in the parameter plane if it is closed there; otherwise the repeat of a curve wound
@@ -834,6 +801,8 @@ impl fmt::Display for SurfaceCurve {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
+
+    use pm_numerics::Vec2;
 
     use super::*;
     use crate::test_support::{
