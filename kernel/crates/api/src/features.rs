@@ -612,7 +612,8 @@ fn kind_of(spec: &FeatureSpec) -> Token {
 /// [`Refusal::BadRequest`] for an extrusion, revolution, sweep or loft without regions, a revolution without an axis,
 /// a sweep without a path, a fillet or a chamfer without sets or a set without targets, or a name the session did not
 /// give;
-/// [`Refusal::NotInInput`] for an object that is not in `input`; [`Refusal::Reference`] for an object that cannot be
+/// [`Refusal::NotInInput`] or [`Refusal::Lost`] for an object that is not in `input` (see [`Input::missing`]);
+/// [`Refusal::Reference`] for an object that cannot be
 /// found again reliably; [`Refusal::WrongState`] with `InputComputed` if `input` cannot be computed.
 pub fn build_feature(
     spec: &FeatureSpec,
@@ -1073,15 +1074,16 @@ fn references(
 /// The reference to the object named `id` in `input`.
 ///
 /// # Errors
-/// [`Refusal::NotInInput`] if the object is not in the input of the feature;
-/// [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a number the session never
-/// gave.
+/// [`Refusal::NotInInput`] or [`Refusal::Lost`] if the object is not in the input of the feature (see
+/// [`Input::missing`]); [`Refusal::Reference`] if it cannot be found again reliably; [`Refusal::BadRequest`] for a
+/// number the session never gave.
 fn reference(id: NameId, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
     let name = known(id, names)?;
-    Reference::new(input.state()?, name.clone()).map_err(|error| match error {
-        ReferenceError::Lost => Refusal::NotInInput(name.clone()),
-        other => Refusal::Reference(other),
-    })
+    match Reference::new(input.state()?, name.clone()) {
+        Ok(reference) => Ok(reference),
+        Err(ReferenceError::Lost) => Err(input.missing(name)),
+        Err(other) => Err(Refusal::Reference(other)),
+    }
 }
 
 /// Every name a change of the feature list refers to, in the order of its fields, each once.
@@ -1354,6 +1356,23 @@ impl<'a> Input<'a> {
             self.state = Some(state);
         }
         Ok(self.state.as_ref().expect("set above"))
+    }
+
+    /// Why an object the input does not carry cannot be referred to, by the features its name is made of
+    /// ([`Name::features`]): [`Refusal::NotInInput`] if one of them does not lie before the input (the feature itself,
+    /// a later one, or one the part does not have yet, e.g. a feature being inserted), so that the object comes into
+    /// being only there; [`Refusal::Lost`] if all lie before it, so that the object existed there once and no longer
+    /// does (e.g. an entity deleted from its sketch, a face removed by a feature in between).
+    ///
+    /// # Cost
+    /// O(nodes of the name + features of the part).
+    pub fn missing(&self, name: pm_naming::Name) -> Refusal {
+        let before = |feature: &pm_naming::Name| self.part.position(feature).is_some_and(|at| at < self.at);
+        if name.features().iter().all(before) {
+            Refusal::Lost(name)
+        } else {
+            Refusal::NotInInput(name)
+        }
     }
 }
 

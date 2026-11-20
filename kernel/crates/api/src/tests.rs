@@ -2095,6 +2095,39 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
 }
 
 #[test]
+fn an_object_deleted_from_a_sketch_before_the_feature_is_lost_not_later() {
+    // As in the bug report 2026-11-18-181508: a loft kept a connection on a line deleted from its sketch afterwards,
+    // and editing the loft named the line as created by the feature itself or a later one.
+    let mut ui = Ui::new();
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveEntity {
+            entity: SketchRef::Name {
+                name: opened.entities[0].name,
+            },
+        }],
+    }));
+    ui.send(RequestBody::FinishSketch { quality: None });
+    let error = ui.refused(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    });
+    let RequestError::Refused { error: view } = &error else {
+        panic!("a refused choice, got {error:?}")
+    };
+    assert_eq!(view.code, "Reference.Lost");
+    assert_eq!(view.objects, [region], "the chosen object");
+}
+
+#[test]
 fn a_bug_capture_tells_what_the_kernel_knows_about_the_marked_objects() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
