@@ -15,6 +15,7 @@ use pm_naming::Name;
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError, SkinError, SweepError,
+    ThickenError,
 };
 use pm_sketch::SketchError;
 use pm_trace::Module;
@@ -409,6 +410,8 @@ pub enum OperationKind {
     Knit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
+    /// Thickening a sheet.
+    Thicken,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -437,6 +440,8 @@ pub enum OperationError {
     Knit(Box<KnitError>),
     /// The skin of faces.
     Skin(SkinError),
+    /// Thickening a sheet.
+    Thicken(ThickenError),
 }
 
 /// The result of a feature does not keep the minimum size.

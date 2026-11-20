@@ -30,6 +30,7 @@ import { newDeleteFace } from './delete-face-feature';
 import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feature';
 import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
+import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
@@ -983,6 +984,7 @@ describe('the registry of features', () => {
       'extendSurface',
       'offsetSurface',
       'knit',
+      'thicken',
       'deleteFace',
       'deleteBody',
     ]);
@@ -1539,6 +1541,30 @@ describe('the mirror feature', () => {
       bodies: [109],
     });
     expect(SPEC_NAMES.names({ ...mirror, plane: DEFAULT_PLANE_CHOICE })).toEqual([9]);
+  });
+});
+
+describe('the thicken feature', () => {
+  // 3 is the face of the surface body 11, 1 a face of the solid 9.
+  const thicken = { type: 'thicken' as const, bodies: [11], thickness: 4, side: 'both' as const };
+
+  it('starts from the surface bodies of the selected faces, thickened in front by the default', () => {
+    const started = newThicken(stateWithFaces([1, 3, 3], true));
+    expect(started).toEqual({ ...thicken, thickness: DEFAULT_THICKNESS, side: DEFAULT_THICKEN_SIDE });
+    expect(newThicken(stateWithFaces([1], true)).bodies).toEqual([]);
+  });
+
+  it('is complete with a surface body, stands on the Surfaces tab and shows a ghost over the input', () => {
+    expect(FEATURES.thicken.complete(thicken)).toBe(true);
+    expect(FEATURES.thicken.previewable(thicken)).toBe(true);
+    expect(FEATURES.thicken.complete({ ...thicken, bodies: [] })).toBe(false);
+    expect(FEATURES.thicken.defaultPreview(thicken)).toBe('ghost');
+    expect(FEATURES.thicken.tabs).toEqual(['surfaces']);
+  });
+
+  it('holds its names in its field', () => {
+    expect(SPEC_NAMES.names({ ...thicken, bodies: [11, 9] })).toEqual([11, 9]);
+    expect(SPEC_NAMES.renamed(thicken, (name) => name + 100)).toEqual({ ...thicken, bodies: [111] });
   });
 });
 

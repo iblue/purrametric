@@ -186,6 +186,29 @@ pub enum FeatureSpec {
         /// What they become.
         result: KnitResult,
     },
+    /// Surface bodies made solids of a thickness: the solid between the offset of a surface body in front of it and
+    /// the one behind it, closed along its boundary. The solid takes the place of its surface body.
+    Thicken {
+        /// The surface bodies to thicken; at least one.
+        bodies: Vec<NameId>,
+        /// The thickness on the side, or on each of both sides, in mm; above 0.
+        thickness: f64,
+        /// On which side of the surface bodies it lies.
+        side: ThickenSide,
+    },
+}
+
+/// On which side of a surface body a thicken feature adds its thickness.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum ThickenSide {
+    /// In front, on the side the faces face.
+    Front,
+    /// Behind the faces.
+    Behind,
+    /// On both sides, the thickness on each.
+    Both,
 }
 
 /// What a knit feature makes of its surface bodies.

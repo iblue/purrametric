@@ -1,0 +1,17 @@
+description = "The four walls around a rectangle of 20 by 10, 10 high, are thickened by 6 behind them: the walls 10 apart would pass each other, and the feature fails."
+
+# Checked by hand: the long walls are 10 apart. Moved by 6 towards each other they pass each other, and the edges of
+# the short walls between them would turn around: the feature fails with Collapses, and the walls stay (600).
+
+[fails]
+feature = "Thicken 1"
+error = "Operation.Thicken.Collapses"
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 4
+edges = 12
+vertices = 8
+genus = 0
+area = 600.0000000000005

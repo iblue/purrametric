@@ -179,6 +179,7 @@ export const en = {
   'tip.offsetSurface': 'Copy faces at a distance along their normals as a new surface body.',
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
+  'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
   'tip.planarSurface':
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
@@ -574,6 +575,14 @@ export const en = {
   'knit.result': 'Result',
   'knit.result.solid': 'Solid',
   'knit.result.sheet': 'Surface body',
+  'thicken.section': 'Thicken',
+  'thicken.bodies': 'Surfaces to thicken',
+  'thicken.bodiesHint': 'Pick a face of each surface body. It becomes a solid under its name.',
+  'thicken.thickness': 'Thickness',
+  'thicken.side': 'Side',
+  'thicken.side.front': 'In front',
+  'thicken.side.behind': 'Behind',
+  'thicken.side.both': 'Both sides',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -952,7 +961,7 @@ export const en = {
   'error.Parameter.NoOverlap': '{objects} have no volume in common.',
   'error.Parameter.TooFewBodies': 'Too few bodies ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} is both target and tool.',
-  'error.Parameter.NotSheet': '{o0} is a solid; only surface bodies are trimmed.',
+  'error.Parameter.NotSheet': '{o0} is a solid; this feature works on surface bodies only.',
   'error.Parameter.NothingTrimmed': 'Nothing was trimmed: the tool does not cut {o0}.',
   'error.Parameter.NothingMerged': 'No body touches another; nothing was united.',
   'error.Parameter.ImageApart':
@@ -1122,6 +1131,14 @@ export const en = {
     '{o0} and {o1} touch along a curve the kernel cannot follow.',
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'The kernel cannot intersect {o0} and {o1} yet: their intersection needs something it does not have.',
+  'error.Operation.Thicken.SurfaceEnds':
+    'The surface of {o0} has no offset at this thickness: it reaches its centre of curvature, or the surface ends.',
+  'error.Operation.Thicken.Collapses': '{o0} would keep no length: the thickness is too large for the faces beside it.',
+  'error.Operation.Thicken.VertexSplits':
+    'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
+  'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+  'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
+  'error.Operation.Thicken.SideFails': 'The side face along {o0} could not be built.',
   'error.Operation.Knit.Apart': '{o0} shares no boundary edge with the other surfaces.',
   'error.Operation.Knit.Crosses':
     '{objects} cross, touch or lie on each other. Knit joins surfaces along their boundary edges only; trim them first.',

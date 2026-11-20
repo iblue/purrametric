@@ -143,6 +143,7 @@ export * from './SolidPropertiesView';
 export * from './SurfaceKind';
 export * from './TestFailure';
 export * from './TestOutcome';
+export * from './ThickenSide';
 export * from './Thread';
 export * from './ThreadDesignation';
 export * from './ThreadExtent';

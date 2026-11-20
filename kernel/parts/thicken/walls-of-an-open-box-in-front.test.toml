@@ -1,0 +1,17 @@
+description = "The four walls around a rectangle of 20 by 10, 10 high, are thickened by 2 on the side they face."
+
+# Checked by hand: the walls face outwards, so the solid lies between the footprints 20 by 10 and 24 by 14, 10 high:
+# (24 · 14 − 20 · 10) · 10 = 1360. Its faces are the four walls, their four offsets and the sides at the top and at the
+# bottom, each one flat ring of 136 (four side faces in one plane, merged): ten faces, 24 edges, 16 vertices, a ring
+# of genus 1. Area 2 · (24 + 14) · 10 + 2 · (20 + 10) · 10 + 2 · 136 = 1632. The solid has the name of the walls.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 1360.000000000001
+area = 1632.0000000000005
+centroid = [10.0, 5.0, 5.0]

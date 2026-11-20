@@ -25,6 +25,7 @@ import {
 import { FILLET_FEATURE } from './fillet-feature';
 import { HOLE_FEATURE } from './hole-feature';
 import { KNIT_FEATURE } from './knit-feature';
+import { THICKEN_FEATURE } from './thicken-feature';
 import { LOFT_FEATURE } from './loft-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
@@ -54,6 +55,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   offsetSurface: OFFSET_SURFACE_FEATURE,
   planarSurface: PLANAR_SURFACE_FEATURE,
   knit: KNIT_FEATURE,
+  thicken: THICKEN_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -103,6 +105,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.planarSurface, spec);
     case 'knit':
       return apply(FEATURES.knit, spec);
+    case 'thicken':
+      return apply(FEATURES.thicken, spec);
   }
 }
 
@@ -148,6 +152,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.extendSurface,
   FEATURES.offsetSurface,
   FEATURES.knit,
+  FEATURES.thicken,
   FEATURES.deleteFace,
   FEATURES.deleteBody,
 ];

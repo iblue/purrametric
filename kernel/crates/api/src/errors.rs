@@ -27,7 +27,7 @@ use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
 use pm_operations::{
     BlendError, BlendUnsupported, BooleanError, ExtendError, KnitError, LoftError, PlanarError, ProfileError,
-    SkinError, SweepEnd, SweepError,
+    SkinError, SweepEnd, SweepError, ThickenError,
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
@@ -388,6 +388,16 @@ impl Coded for OperationFailure {
                     SkinError::Collapses(_) => "Collapses",
                     SkinError::VertexSplits(_) => "VertexSplits",
                     SkinError::EdgeLost(_) => "EdgeLost",
+                });
+            }
+            OperationError::Thicken(error) => {
+                data.segment("Thicken").segment(match error {
+                    ThickenError::Skin(SkinError::SurfaceEnds(_)) => "SurfaceEnds",
+                    ThickenError::Skin(SkinError::Collapses(_)) => "Collapses",
+                    ThickenError::Skin(SkinError::VertexSplits(_)) => "VertexSplits",
+                    ThickenError::Skin(SkinError::EdgeLost(_)) => "EdgeLost",
+                    ThickenError::SidesDoNotClose(_) => "SidesDoNotClose",
+                    ThickenError::SideFails(_) => "SideFails",
                 });
             }
             OperationError::Knit(error) => {

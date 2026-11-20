@@ -33,7 +33,8 @@ use pm_features::{
     HoleStart, KnitFeature, KnitResult, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
     OffsetSurfaceFeature, Overflow, Part, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
     PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
-    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool,
+    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
+    TrimSurfaceFeature, TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -465,6 +466,13 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         result: KnitResultFile,
     },
+    Thicken {
+        name: NameIndex,
+        suppressed: bool,
+        bodies: Vec<ReferenceFile>,
+        thickness: f64,
+        side: ThickenSideFile,
+    },
     Hole {
         name: NameIndex,
         suppressed: bool,
@@ -666,6 +674,15 @@ enum TrimKeepFile {
 enum KnitResultFile {
     Sheet,
     Solid,
+}
+
+/// On which side of its sheets a thicken feature adds its thickness.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum ThickenSideFile {
+    Front,
+    Behind,
+    Both,
 }
 
 /// What a boolean feature does with which bodies.
@@ -1588,6 +1605,17 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             result: match f.result() {
                 KnitResult::Sheet => KnitResultFile::Sheet,
                 KnitResult::Solid => KnitResultFile::Solid,
+            },
+        },
+        Feature::Thicken(f) => FeatureFile::Thicken {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            bodies: f.sheets().iter().map(|r| reference(r, table)).collect(),
+            thickness: f.thickness(),
+            side: match f.side() {
+                ThickenSide::Front => ThickenSideFile::Front,
+                ThickenSide::Behind => ThickenSideFile::Behind,
+                ThickenSide::Both => ThickenSideFile::Both,
             },
         },
         Feature::Hole(f) => FeatureFile::Hole {
@@ -2653,6 +2681,29 @@ impl NameReader<'_> {
                 };
                 Feature::Knit(KnitFeature::new(self.at(*name)?, sheets, result))
             }
+            FeatureFile::Thicken {
+                name,
+                bodies,
+                thickness,
+                side,
+                ..
+            } => {
+                if bodies.is_empty() {
+                    return Err(Refusal::BadRequest(
+                        "a thicken feature without a surface body".to_string(),
+                    ));
+                }
+                let sheets = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let side = match side {
+                    ThickenSideFile::Front => ThickenSide::Front,
+                    ThickenSideFile::Behind => ThickenSide::Behind,
+                    ThickenSideFile::Both => ThickenSide::Both,
+                };
+                Feature::Thicken(ThickenFeature::new(self.at(*name)?, sheets, *thickness, side))
+            }
             FeatureFile::Hole {
                 name,
                 locations,
@@ -2715,6 +2766,7 @@ impl NameReader<'_> {
         | FeatureFile::OffsetSurface { suppressed, .. }
         | FeatureFile::PlanarSurface { suppressed, .. }
         | FeatureFile::Knit { suppressed, .. }
+        | FeatureFile::Thicken { suppressed, .. }
         | FeatureFile::Hole { suppressed, .. }) = feature;
         built.set_suppressed(*suppressed);
         Ok(built)

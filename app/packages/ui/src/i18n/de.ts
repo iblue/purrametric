@@ -186,6 +186,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.offsetSurface': 'Flächen in einem Abstand entlang ihrer Normalen als neuen Flächenkörper kopieren.',
   'tip.knit':
     'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
+  'tip.thicken': 'Aus einem Flächenkörper einen Volumenkörper machen: eine Dicke vorn, hinten oder auf beiden Seiten.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
@@ -583,6 +584,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'knit.result': 'Ergebnis',
   'knit.result.solid': 'Volumenkörper',
   'knit.result.sheet': 'Flächenkörper',
+  'thicken.section': 'Aufdicken',
+  'thicken.bodies': 'Aufzudickende Flächen',
+  'thicken.bodiesHint': 'Eine Fläche jedes Flächenkörpers wählen. Er wird ein Volumenkörper unter seinem Namen.',
+  'thicken.thickness': 'Dicke',
+  'thicken.side': 'Seite',
+  'thicken.side.front': 'Vorn',
+  'thicken.side.behind': 'Hinten',
+  'thicken.side.both': 'Beide Seiten',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -987,7 +996,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Punkte, an denen {o0} die Ebene der Skizze durchstößt, ließen sich nicht finden.',
   'error.Parameter.EmptyScope': 'Die Körper wählen, auf die gewirkt wird.',
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
-  'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; getrimmt werden nur Flächenkörper.',
+  'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
   'error.Parameter.NoContact': 'Der Körper aus {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
   'error.Parameter.NothingRemoved':
@@ -1174,6 +1183,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Boolean.IntersectionFailed.Unsupported':
     'Den Schnitt von {o0} und {o1} kann der Kernel noch nicht berechnen: Er bräuchte dafür etwas, das er noch nicht ' +
     'hat.',
+  'error.Operation.Thicken.SurfaceEnds':
+    'Die Fläche von {o0} hat bei dieser Dicke keinen Offset: Sie erreicht ihren Krümmungsmittelpunkt, oder die Fläche endet.',
+  'error.Operation.Thicken.Collapses': '{o0} behielte keine Länge: Die Dicke ist zu groß für die Flächen daneben.',
+  'error.Operation.Thicken.VertexSplits':
+    'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
+  'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+  'error.Operation.Thicken.SidesDoNotClose': 'Die Seitenflächen schließen sich bei {o0} nicht mit einer geraden Kante.',
+  'error.Operation.Thicken.SideFails': 'Die Seitenfläche entlang {o0} ließ sich nicht bauen.',
   'error.Operation.Knit.Apart': '{o0} hat mit den anderen Flächen keine gemeinsame Randkante.',
   'error.Operation.Knit.Crosses':
     '{objects} kreuzen oder berühren sich oder liegen aufeinander. Zusammengefügt wird nur entlang von Randkanten; die Flächen vorher trimmen.',

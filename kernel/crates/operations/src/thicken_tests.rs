@@ -1,0 +1,325 @@
+//! Tests of thickening a sheet: a flat face to either side and to both, walls at a right angle, whose sides merge where
+//! they lie in one plane, a tube, a disc and a patch of a sphere, whose sides are planes, a cylinder and cones, and the
+//! failure of a skin.
+
+use std::f64::consts::{FRAC_PI_2, PI};
+
+use pm_analysis::prelude::*;
+use pm_face_algorithms::prelude::*;
+use pm_geometry::{Cylinder, Frame, Plane, Sphere, Surface};
+use pm_naming::{Name, Token};
+use pm_numerics::{Vec2, Vec3, sin};
+use pm_oriented_geometry::prelude::*;
+use pm_topology::{BodyId, BodyKind, CheckScope, Direction, FaceId, Facing, World};
+
+use crate::boolean_tests::{block, name_all, tube};
+use crate::prelude::*;
+use crate::tests::{circle, sheet};
+use crate::{SkinError, ThickenCell, ThickenError};
+
+fn name(token: Token, n: u32) -> Name {
+    Name::numbered(None, token, n)
+}
+
+fn near(a: f64, b: f64) -> bool {
+    (a - b).abs() < 1e-6
+}
+
+fn volume(world: &World, body: BodyId) -> f64 {
+    world.body(body).mass_properties(1e-9).expect("converges").volume
+}
+
+/// The numbers of faces, edges and vertices of a body.
+fn counts(world: &World, body: BodyId) -> (usize, usize, usize) {
+    let b = world.body(body);
+    (b.faces().count(), b.edges().count(), b.vertices().count())
+}
+
+/// The names of the cells of a thickened sheet: the faces in front `Front(source)`, those behind `Back(source)`, the
+/// sides `Side(source)` or `Side()`.
+fn cell(cell: ThickenCell<'_>) -> Name {
+    let feature = name(Token::Thicken, 1);
+    match cell {
+        ThickenCell::Front(source) => Name::created(feature, Token::Front, vec![source.clone()]),
+        ThickenCell::Behind(source) => Name::created(feature, Token::Back, vec![source.clone()]),
+        ThickenCell::Side(source) => Name::created(feature, Token::Side, source.into_iter().cloned().collect()),
+    }
+}
+
+/// Thickens `sheet` by `front` and `behind`, merges the sides that lie on one surface, and checks the solid: valid,
+/// under the name of the sheet, which is gone.
+fn thickened(world: &mut World, sheet: BodyId, front: f64, behind: f64) -> BodyId {
+    name_all(world);
+    let sheet_name = world.body(sheet).name().clone();
+    let bodies = world.bodies().iter().count();
+    let done = world.thicken(sheet, front, behind, cell).expect("the sheet thickens");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    world.merge_faces_along(&done.edges);
+    assert_eq!(
+        world.bodies().iter().count(),
+        bodies,
+        "the solid takes the place of the sheet"
+    );
+    let solid = world.body(done.body);
+    assert_eq!(solid.kind(), BodyKind::Solid);
+    assert_eq!(solid.name(), &sheet_name);
+    name_all(world);
+    assert_eq!(world.deep_check(Some(done.body)), vec![], "the full check");
+    done.body
+}
+
+/// A square of 10 in the ground plane that faces up, as a sheet.
+fn square(world: &mut World) -> BodyId {
+    let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    world
+        .surface_sheet(
+            Surface::Plane(ground),
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart")
+}
+
+#[test]
+fn a_flat_face_becomes_a_plate_to_either_side_and_to_both() {
+    // 10 × 10, by 2 in front and 1 behind: a plate from z = −1 to z = 2; to one side only, the face of the sheet is
+    // one side of the plate, under its name.
+    for (front, behind, (low, high)) in [(2.0, 1.0, (-1.0, 2.0)), (3.0, 0.0, (0.0, 3.0)), (0.0, 3.0, (-3.0, 0.0))] {
+        let mut world = World::new();
+        let sheet = square(&mut world);
+        let face = world.body(sheet).faces().next().expect("a face").name().clone();
+        let solid = thickened(&mut world, sheet, front, behind);
+        assert_eq!(counts(&world, solid), (6, 12, 8));
+        assert!(near(volume(&world, solid), 300.0), "{}", volume(&world, solid));
+        let heights: Vec<f64> = world.body(solid).vertices().map(|v| v.point().z).collect();
+        assert!(heights.iter().all(|z| near(*z, low) || near(*z, high)), "{heights:?}");
+        let kept = world.body(solid).faces().filter(|f| f.name() == &face).count();
+        let one_sided = front == 0.0 || behind == 0.0;
+        assert_eq!(
+            kept,
+            usize::from(one_sided),
+            "the face of the sheet stays where a skin lies at 0"
+        );
+    }
+}
+
+/// The box over [0, 20] × [0, 20] × [0, 30] reduced to its sides with the outward normals `keep`, as one sheet.
+fn sides(world: &mut World, keep: &[Vec3]) -> BodyId {
+    let body = block(world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 30.0));
+    let gone: Vec<FaceId> = world
+        .body(body)
+        .faces()
+        .filter(|f| !keep.iter().any(|k| f.normal(f.inner_point()).coincides(*k, 1e-9)))
+        .map(|f| f.id())
+        .collect();
+    assert_eq!(world.delete_faces(&gone), vec![body]);
+    body
+}
+
+#[test]
+fn walls_at_a_right_angle_thicken_to_the_convex_side_the_concave_one_and_both() {
+    // Two walls of 20 × 30 that face outwards. By 3 to the convex side the solid holds the two slabs and the square
+    // column between them: 2 · 1800 + 270 = 3870; to the concave side the slabs overlap in that column: 3330; to
+    // both sides 7200. Eight faces: two per skin and four sides, the two at each end of the fold in one plane.
+    for (front, behind, expected) in [(3.0, 0.0, 3870.0), (0.0, 3.0, 3330.0), (3.0, 3.0, 7200.0)] {
+        let mut world = World::new();
+        let sheet = sides(&mut world, &[-Vec3::Y, Vec3::X]);
+        let solid = thickened(&mut world, sheet, front, behind);
+        assert!(near(volume(&world, solid), expected), "{}", volume(&world, solid));
+        assert_eq!(world.body(solid).faces().count(), 8);
+    }
+}
+
+#[test]
+fn a_tube_thickens_between_two_cylinders_and_two_flat_rings() {
+    // A tube of radius 5 and height 10 that faces outwards, by 2 in front: between the radii 5 and 7.
+    let mut world = World::new();
+    let sheet = tube(&mut world, 1, 5.0, 0.0, 10.0);
+    let solid = thickened(&mut world, sheet, 2.0, 0.0);
+    assert!(
+        near(volume(&world, solid), PI * (49.0 - 25.0) * 10.0),
+        "{}",
+        volume(&world, solid)
+    );
+    let flat = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Plane(_)))
+        .count();
+    assert_eq!((world.body(solid).faces().count(), flat), (4, 2));
+}
+
+#[test]
+fn a_disc_thickens_into_a_cylinder() {
+    // A disc of radius 5 in the ground plane, by 2 in front and 1 behind: its side is the cylinder about its axis.
+    let mut world = World::new();
+    let disc = sheet(&mut world, &[circle(Vec3::ZERO, 5.0, Direction::Along)]);
+    let solid = thickened(&mut world, disc, 2.0, 1.0);
+    assert!(
+        near(volume(&world, solid), PI * 25.0 * 3.0),
+        "{}",
+        volume(&world, solid)
+    );
+    let round = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Cylinder(c) if near(c.radius(), 5.0)))
+        .count();
+    assert_eq!((world.body(solid).faces().count(), round), (3, 1));
+}
+
+#[test]
+fn a_patch_of_a_sphere_thickens_between_cones_and_planes() {
+    // A patch of a sphere of radius 10 over a quarter turn between the latitudes 0.2 and 0.8, by 1 outwards: the
+    // part of the shell between the radii 10 and 11 over it. Its sides along the latitudes are cones about the axis,
+    // those along the meridians planes through it.
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = [(0.0, 0.2), (FRAC_PI_2, 0.2), (FRAC_PI_2, 0.8), (0.0, 0.8)].map(|(u, v)| Vec2::new(u, v));
+    let mut world = World::new();
+    let patch = world
+        .surface_sheet(
+            Surface::Sphere(Sphere::new(about, 10.0)),
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart");
+    let solid = thickened(&mut world, patch, 1.0, 0.0);
+    let expected = (1331.0 - 1000.0) / 3.0 * FRAC_PI_2 * (sin(0.8) - sin(0.2));
+    assert!(near(volume(&world, solid), expected), "{}", volume(&world, solid));
+    let kinds = |pick: fn(&Surface) -> bool| world.body(solid).faces().filter(|f| pick(f.surface())).count();
+    assert_eq!(kinds(|s| matches!(s, Surface::Cone(_))), 2);
+    assert_eq!(kinds(|s| matches!(s, Surface::Plane(_))), 2);
+    assert_eq!(kinds(|s| matches!(s, Surface::Sphere(_))), 2);
+}
+
+#[test]
+fn sides_about_an_axis_close_across_the_seam_of_their_surface() {
+    // The same patch turned so that it lies across the place where the angle about the axis starts anew: the cones
+    // along its latitudes have their seam inside the patch, and the curves of each side still close around it.
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = [(-0.6, 0.2), (0.9, 0.2), (0.9, 0.8), (-0.6, 0.8)].map(|(u, v)| Vec2::new(u, v));
+    let mut world = World::new();
+    let patch = world
+        .surface_sheet(
+            Surface::Sphere(Sphere::new(about, 10.0)),
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart");
+    let solid = thickened(&mut world, patch, 1.0, 1.0);
+    let expected = (1331.0 - 729.0) / 3.0 * 1.5 * (sin(0.8) - sin(0.2));
+    assert!(near(volume(&world, solid), expected), "{}", volume(&world, solid));
+    let cones = world
+        .body(solid)
+        .faces()
+        .filter(|f| matches!(f.surface(), Surface::Cone(_)))
+        .count();
+    assert_eq!(cones, 2);
+}
+
+#[test]
+fn a_sheet_whose_skin_fails_is_not_thickened() {
+    // A quarter of a cylinder of radius 20 that faces away from its axis: behind it by 25 there is no skin, and the
+    // world stays as it was.
+    let about = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let corners = [(0.0, 0.0), (FRAC_PI_2, 0.0), (FRAC_PI_2, 30.0), (0.0, 30.0)].map(|(u, v)| Vec2::new(u, v));
+    let mut world = World::new();
+    let quarter = world
+        .surface_sheet(
+            Surface::Cylinder(Cylinder::new(about, 20.0)),
+            &[corners.to_vec()],
+            Facing::Outward,
+            name(Token::Face, 1),
+            name(Token::Body, 1),
+        )
+        .expect("corners apart");
+    let face = world.body(quarter).faces().next().expect("a face").id();
+    let before = [
+        world.bodies().iter().count(),
+        world.faces().iter().count(),
+        world.edges().iter().count(),
+        world.vertices().iter().count(),
+    ];
+    let failed = world.thicken(quarter, 0.0, 25.0, cell);
+    assert_eq!(failed, Err(ThickenError::Skin(SkinError::SurfaceEnds(face))));
+    let after = [
+        world.bodies().iter().count(),
+        world.faces().iter().count(),
+        world.edges().iter().count(),
+        world.vertices().iter().count(),
+    ];
+    assert_eq!(after, before, "a failure leaves the world as it was");
+    // By 19 it is the shell between the radii 1 and 20.
+    let solid = thickened(&mut world, quarter, 0.0, 19.0);
+    assert!(
+        near(volume(&world, solid), (400.0 - 1.0) * PI / 4.0 * 30.0),
+        "{}",
+        volume(&world, solid)
+    );
+}
+
+/// A flat face with a corner at the origin where an arc that leaves it at a right angle to the y axis ends, in the
+/// plane of `frame` (its x and y axes those of the profile): bounded by the y axis up to 10, two lines around
+/// (−10, 10) and the arc of radius 20 about (0, −20) back to the origin.
+fn face_with_an_arc(world: &mut World, frame: Frame, n: u32) -> BodyId {
+    let at = |x: f64, y: f64| frame.global(Vec3::new(x, y, 0.0));
+    // Where the arc starts: on its circle at x = −10.
+    let from = -20.0 + pm_numerics::sqrt(300.0);
+    let corners = vec![at(0.0, 0.0), at(0.0, 10.0), at(-10.0, 10.0), at(-10.0, from)];
+    let circle = Frame::new(at(0.0, -20.0), frame.z(), frame.x()).expect("not parallel");
+    let start = pm_numerics::atan2(from + 20.0, -10.0);
+    let arc = crate::ProfileSegment {
+        curve: pm_geometry::Curve::Circle(pm_geometry::Circle::new(circle, 20.0)),
+        t0: FRAC_PI_2,
+        t1: start,
+        direction: Direction::Against,
+        name: Name::numbered(None, Token::Arc, 10 * n + 4),
+    };
+    let segments = vec![
+        crate::tests::segment(corners[0], corners[1], 10 * n + 1),
+        crate::tests::segment(corners[1], corners[2], 10 * n + 2),
+        crate::tests::segment(corners[2], corners[3], 10 * n + 3),
+        arc,
+    ];
+    world
+        .planar_sheet(
+            Plane::new(frame),
+            &[crate::ProfileLoop { segments, corners }],
+            name(Token::Face, n),
+            name(Token::Body, n),
+        )
+        .expect("a closed profile")
+}
+
+#[test]
+fn sides_that_no_straight_edge_closes_fail_at_their_vertex() {
+    // Two flat faces at a right angle along the y axis, mirror images of each other, each with an arc that ends at
+    // the origin, the end of the fold. Their skin has one vertex there, by the symmetry. But the sides along the
+    // arcs are cylinders, and the line from the origin to that vertex lies on neither: it leans along the fold,
+    // where the rulings of the cylinders stand upright on their faces.
+    let mut world = World::new();
+    let flat = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    let upright = Frame::new(Vec3::ZERO, -Vec3::X, Vec3::Z).expect("not parallel");
+    let first = face_with_an_arc(&mut world, flat, 1);
+    let second = face_with_an_arc(&mut world, upright, 2);
+    let folded = world
+        .knit(&[first, second], false)
+        .expect("the faces share the fold")
+        .body;
+    assert_eq!(counts(&world, folded), (2, 7, 6));
+    let corner = world
+        .body(folded)
+        .vertices()
+        .find(|v| v.point().coincides(Vec3::ZERO, 1e-9))
+        .expect("the end of the fold")
+        .id();
+    let failed = world.thicken(folded, 3.0, 0.0, cell);
+    assert_eq!(failed, Err(ThickenError::SidesDoNotClose(corner)));
+}

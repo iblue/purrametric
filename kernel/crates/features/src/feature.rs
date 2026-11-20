@@ -25,6 +25,7 @@ use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
+use crate::thicken::ThickenFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
@@ -107,6 +108,8 @@ pub enum Feature {
     PlanarSurface(PlanarSurfaceFeature),
     /// Sheets knit along their common boundary edges into one sheet or a solid.
     Knit(KnitFeature),
+    /// Sheets thickened into solids.
+    Thicken(ThickenFeature),
 }
 
 impl Feature {
@@ -131,6 +134,7 @@ impl Feature {
             Feature::OffsetSurface(f) => f.header(),
             Feature::PlanarSurface(f) => f.header(),
             Feature::Knit(f) => f.header(),
+            Feature::Thicken(f) => f.header(),
         }
     }
 
@@ -160,6 +164,7 @@ impl Feature {
             Feature::OffsetSurface(_) => Token::OffsetSurface,
             Feature::PlanarSurface(_) => Token::PlanarSurface,
             Feature::Knit(_) => Token::Knit,
+            Feature::Thicken(_) => Token::Thicken,
         }
     }
 
@@ -189,6 +194,7 @@ impl Feature {
             Feature::OffsetSurface(f) => f.header_mut(),
             Feature::PlanarSurface(f) => f.header_mut(),
             Feature::Knit(f) => f.header_mut(),
+            Feature::Thicken(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -220,6 +226,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::Thicken(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -273,6 +280,7 @@ impl Feature {
             Feature::OffsetSurface(f) => f.references(),
             Feature::PlanarSurface(f) => f.references(),
             Feature::Knit(f) => f.references(),
+            Feature::Thicken(f) => f.references(),
         }
     }
 
@@ -301,6 +309,7 @@ impl Feature {
             Feature::OffsetSurface(f) => f.set_reference(index, reference),
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
+            Feature::Thicken(f) => f.set_reference(index, reference),
         }
     }
 
@@ -385,6 +394,7 @@ impl Feature {
             | Feature::TrimSurface(_)
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
+            | Feature::Thicken(_)
             | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
@@ -427,6 +437,7 @@ impl Feature {
             Feature::OffsetSurface(f) => f.regenerate(ctx),
             Feature::PlanarSurface(f) => f.regenerate(ctx),
             Feature::Knit(f) => f.regenerate(ctx),
+            Feature::Thicken(f) => f.regenerate(ctx),
         }
     }
 
@@ -466,6 +477,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
+            | Feature::Thicken(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }

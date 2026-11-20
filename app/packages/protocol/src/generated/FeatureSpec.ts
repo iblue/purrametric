@@ -14,6 +14,7 @@ import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
+import type { ThickenSide } from "./ThickenSide";
 import type { Thread } from "./Thread";
 import type { TrimKeep } from "./TrimKeep";
 import type { TrimTool } from "./TrimTool";
@@ -235,4 +236,16 @@ bodies: Array<NameId>,
 /**
  * What they become.
  */
-result: KnitResult, };
+result: KnitResult, } | { "type": "thicken", 
+/**
+ * The surface bodies to thicken; at least one.
+ */
+bodies: Array<NameId>, 
+/**
+ * The thickness on the side, or on each of both sides, in mm; above 0.
+ */
+thickness: number, 
+/**
+ * On which side of the surface bodies it lies.
+ */
+side: ThickenSide, };

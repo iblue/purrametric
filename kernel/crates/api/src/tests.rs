@@ -11,7 +11,8 @@ use pm_protocol::feature::{
     AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
     FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, KnitResult, LoftConnectionSpec, OutlinePointView,
     Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    ProfilePointSpec, ProfileResult, RevolveExtent, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool,
+    ProfilePointSpec, ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
+    TrimTool,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3479,6 +3480,80 @@ fn the_faces_of_a_block_are_offset_as_a_surface_body_by_a_feature_that_survives_
         panic!("a file")
     };
     assert!(content.contains(r#""type":"offsetSurface""#) && content.contains(r#""flip":false"#));
+    let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(reopened.features.len(), 3);
+    assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+}
+
+#[test]
+fn walls_are_thickened_into_a_solid_by_a_feature_that_survives_the_file() {
+    let mut ui = Ui::new();
+    let (region, _) = rectangle_on_top(&mut ui);
+    let (_, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: surface(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let walls = views[0].bodies[0].name;
+    assert!(!views[0].bodies[0].solid);
+    let thicken = |bodies: Vec<NameId>, thickness: f64, side: ThickenSide| FeatureSpec::Thicken {
+        bodies,
+        thickness,
+        side,
+    };
+
+    // No thickness is no solid.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: thicken(vec![walls], 0.0, ThickenSide::Front),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Parameter.LengthNotPositive");
+    // Behind the walls by 6 the ones 10 apart would pass each other.
+    let (failed, _, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: thicken(vec![walls], 6.0, ThickenSide::Behind),
+        },
+        quality: None,
+    }));
+    let FeatureStatus::Failed { error } = &failed.features[2].status else {
+        panic!("{:?}", failed.features[2].status);
+    };
+    assert_eq!(error.code, "Operation.Thicken.Collapses");
+    assert_eq!(error.objects.len(), 1);
+
+    // By 2 on both sides: one solid of ten faces under the name of the walls.
+    let spec = thicken(vec![walls], 2.0, ThickenSide::Both);
+    let (built, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, spec);
+    assert_eq!(ui.text(built.features[2].name), "Thicken 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert!(views[0].bodies[0].solid);
+    assert_eq!(views[0].bodies[0].name, walls);
+    assert_eq!(views[0].bodies[0].faces.len(), 10);
+
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: thicken(Vec::new(), 2.0, ThickenSide::Front),
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(content.contains(r#""type":"thicken""#) && content.contains(r#""side":"both""#));
     let (reopened, _) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
     assert_eq!(reopened.features.len(), 3);
     assert_eq!(reopened.features[2].spec, spec, "the same names in the same session");

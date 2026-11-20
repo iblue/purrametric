@@ -134,11 +134,45 @@ struct VertexPlan {
     on: BTreeMap<(EdgeId, usize), f64>,
 }
 
-/// The plan of a skin: the new geometry of every object, in the order of [`Skin`].
-struct Plan {
+/// The plan of a skin: the new geometry of every object, in the order of [`Skin`], with the range of every new edge
+/// between its new vertices in the direction of its new curve.
+///
+/// Invariant: a plan that exists can be built: every edge keeps a length, and every curve is defined over its
+/// range. Established by [`planned`].
+pub(crate) struct Plan {
     faces: Vec<(FaceId, FacePlan)>,
     edges: Vec<(EdgeId, EdgePlan)>,
     vertices: Vec<(VertexId, VertexPlan)>,
+    ranges: Vec<(f64, f64)>,
+}
+
+impl Plan {
+    /// The new curve of the edge `edge` of the faces of the plan, its range on it, and whether it runs against the
+    /// old curve.
+    ///
+    /// # Preconditions
+    /// The edge is one of the faces the plan was made for.
+    pub(crate) fn edge(&self, edge: EdgeId) -> (&Curve, (f64, f64), bool) {
+        let at = self
+            .edges
+            .iter()
+            .position(|(id, _)| *id == edge)
+            .expect("an edge of the faces of the plan");
+        (&self.edges[at].1.curve, self.ranges[at], self.edges[at].1.reversed)
+    }
+
+    /// The new place of the vertex `vertex` of the faces of the plan.
+    ///
+    /// # Preconditions
+    /// The vertex is one of the faces the plan was made for.
+    pub(crate) fn vertex(&self, vertex: VertexId) -> Vec3 {
+        self.vertices
+            .iter()
+            .find(|(id, _)| *id == vertex)
+            .expect("a vertex of the faces of the plan")
+            .1
+            .point
+    }
 }
 
 /// The sign of the normal of a face against that of its surface.
@@ -592,8 +626,22 @@ fn vertex_plan(
     Ok(VertexPlan { point, tol, on })
 }
 
-/// The plan of the skin of `faces` at `distance`, read from the world without changing it.
-fn planned(world: &World, faces: &[FaceId], distance: f64) -> Result<Plan, SkinError> {
+/// The plan of the skin of `faces` at `distance`, read from the world without changing it
+/// ([`crate::OperationsWorld::offset_faces`] names the rule and the failures).
+///
+/// # Preconditions
+/// Those of [`crate::OperationsWorld::offset_faces`].
+pub(crate) fn planned(world: &World, faces: &[FaceId], distance: f64) -> Result<Plan, SkinError> {
+    assert!(!faces.is_empty(), "a skin is the offset of at least one face");
+    assert!(
+        faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
+        "the faces of a skin are named once each"
+    );
+    assert!(
+        distance.is_finite()
+            && compare_exact(distance, 0.0, "a distance as given, checked as the precondition") != Ordering::Equal,
+        "a skin lies at a finite distance that is not zero, got {distance}"
+    );
     let index: BTreeMap<FaceId, usize> = faces.iter().enumerate().map(|(k, &f)| (f, k)).collect();
     let face_plans = face_plans(world, faces, &index, distance)?;
     // The edges and the vertices in the order they first occur in the loops of the faces.
@@ -621,10 +669,16 @@ fn planned(world: &World, faces: &[FaceId], distance: f64) -> Result<Plan, SkinE
     for &id in &vertex_ids {
         vertex_plans.push((id, vertex_plan(world.vertex(id), &index, &by_edge, distance)?));
     }
+    let by_vertex: BTreeMap<VertexId, &VertexPlan> = vertex_plans.iter().map(|(id, v)| (*id, v)).collect();
+    let mut ranges = Vec::with_capacity(edge_plans.len());
+    for (id, edge) in &edge_plans {
+        ranges.push(new_range(world.edge(*id), edge, &by_vertex)?);
+    }
     Ok(Plan {
         faces: face_plans,
         edges: edge_plans,
         vertices: vertex_plans,
+        ranges,
     })
 }
 
@@ -684,22 +738,18 @@ pub(crate) fn offset_faces(
     distance: f64,
     name: impl Fn(SkinCell<'_>) -> Name,
 ) -> Result<Skin, SkinError> {
-    assert!(!faces.is_empty(), "a skin is the offset of at least one face");
-    assert!(
-        faces.iter().enumerate().all(|(k, face)| !faces[..k].contains(face)),
-        "the faces of a skin are named once each"
-    );
-    assert!(
-        distance.is_finite()
-            && compare_exact(distance, 0.0, "a distance as given, checked as the precondition") != Ordering::Equal,
-        "a skin lies at a finite distance that is not zero, got {distance}"
-    );
     let plan = planned(world, faces, distance)?;
-    let by_vertex: BTreeMap<VertexId, &VertexPlan> = plan.vertices.iter().map(|(id, v)| (*id, v)).collect();
-    let mut ranges = Vec::with_capacity(plan.edges.len());
-    for (id, edge) in &plan.edges {
-        ranges.push(new_range(world.edge(*id), edge, &by_vertex)?);
-    }
+    Ok(built(world, &plan, name))
+}
+
+/// Builds the sheet of `plan`: a new body with the topology of the faces the plan was made for, on its geometry.
+///
+/// # Preconditions
+/// The world is the one the plan was made in, unchanged in those faces since.
+///
+/// # Cost
+/// O(objects of the faces).
+pub(crate) fn built(world: &mut World, plan: &Plan, name: impl Fn(SkinCell<'_>) -> Name) -> Skin {
     // Everything is known: the sheet is built.
     let body = world.add_body(BodyKind::Sheet, name(SkinCell::Body));
     let shell = world.add_shell(body);
@@ -713,7 +763,7 @@ pub(crate) fn offset_faces(
     let mut edges = Vec::with_capacity(plan.edges.len());
     let mut edge_of = BTreeMap::new();
     let mut lane_plans: BTreeMap<LaneId, (&PCurve, bool)> = BTreeMap::new();
-    for ((id, edge), (lo, hi)) in plan.edges.iter().zip(ranges) {
+    for ((id, edge), &(lo, hi)) in plan.edges.iter().zip(&plan.ranges) {
         let old = world.edge(*id);
         let (smooth, start, end) = (
             old.is_smooth(),
@@ -765,10 +815,10 @@ pub(crate) fn offset_faces(
         made.push((*id, new));
     }
     world.regroup_shells(body);
-    Ok(Skin {
+    Skin {
         body,
         faces: made,
         edges,
         vertices,
-    })
+    }
 }

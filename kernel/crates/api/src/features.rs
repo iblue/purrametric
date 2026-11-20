@@ -12,10 +12,10 @@ use pm_features::{
     OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PlanarSurfaceFeature,
     PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
     PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
-    TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, SketchFeature, State, SweepFeature, ThickenFeature,
+    ThickenSide as KernelThickenSide, Thread as KernelThread, ThreadDesignation as KernelThreadDesignation,
+    ThreadExtent as KernelThreadExtent, ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -25,8 +25,8 @@ use pm_protocol::feature::{
     EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead,
     HoleShape, HoleStart, KnitResult, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView,
     Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    ProfilePointSpec, ProfileResult, RevolveExtent, Thread, ThreadDesignation, ThreadExtent, ThreadStandard,
-    ToolOperation, TrimKeep, TrimTool,
+    ProfilePointSpec, ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -315,6 +315,15 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelKnitResult::Solid => KnitResult::Solid,
             },
         },
+        Feature::Thicken(f) => FeatureSpec::Thicken {
+            bodies: f.sheets().iter().map(|r| names.id(r.name())).collect(),
+            thickness: f.thickness(),
+            side: match f.side() {
+                KernelThickenSide::Front => ThickenSide::Front,
+                KernelThickenSide::Behind => ThickenSide::Behind,
+                KernelThickenSide::Both => ThickenSide::Both,
+            },
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -591,6 +600,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::OffsetSurface { .. } => Token::OffsetSurface,
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
         FeatureSpec::Knit { .. } => Token::Knit,
+        FeatureSpec::Thicken { .. } => Token::Thicken,
     }
 }
 
@@ -852,6 +862,24 @@ pub fn build_feature(
                 KnitResult::Solid => KernelKnitResult::Solid,
             };
             Ok(Feature::Knit(KnitFeature::new(name, sheets, result)))
+        }
+        FeatureSpec::Thicken {
+            bodies,
+            thickness,
+            side,
+        } => {
+            let sheets = references(
+                bodies,
+                "a thicken feature thickens at least one surface body",
+                input,
+                names,
+            )?;
+            let side = match side {
+                ThickenSide::Front => KernelThickenSide::Front,
+                ThickenSide::Behind => KernelThickenSide::Behind,
+                ThickenSide::Both => KernelThickenSide::Both,
+            };
+            Ok(Feature::Thicken(ThickenFeature::new(name, sheets, *thickness, side)))
         }
         FeatureSpec::Hole {
             locations,
@@ -1151,7 +1179,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::ExtendSurface { edges, .. }) => found.extend(edges),
         Some(FeatureSpec::OffsetSurface { faces, .. }) => found.extend(faces),
         Some(FeatureSpec::PlanarSurface { boundary }) => found.extend(boundary),
-        Some(FeatureSpec::Knit { bodies, .. }) => found.extend(bodies),
+        Some(FeatureSpec::Knit { bodies, .. }) | Some(FeatureSpec::Thicken { bodies, .. }) => found.extend(bodies),
         None => {}
     }
     let mut seen = std::collections::BTreeSet::new();

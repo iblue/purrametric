@@ -621,6 +621,11 @@ const BODIES = {
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 19.5L12 14.8M10.3 16.5L12 14.8L13.7 16.5" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  thicken:
+    `<path d="M3.5 14L12 9L20.5 14L20.5 18L12 23L3.5 18Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.5 14L12 9L20.5 14L12 19Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 19L12 23" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M12 7.5L12 2.5M10.3 4.2L12 2.5L13.7 4.2" stroke="${A}" stroke-width="${OUTLINE}"/>`,
   knit:
     `<path d="M3.34 12L12 7L12 17L3.34 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 7L20.66 12L20.66 22L12 17Z" fill="${GREY_LIGHT}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +

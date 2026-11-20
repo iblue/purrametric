@@ -196,7 +196,7 @@ Der Tab listet die Commands der Features, die mit Sheets arbeiten, dazu Sketch u
 | Planar Surface | nur dort | baut aus geschlossenen Kurven in einer Ebene eine ebene Face | |
 | Knit | nur dort | näht Sheets an gemeinsamen Randkanten zusammen; geschlossen wird daraus ein Solid | |
 | Offset Surface | nur dort | baut aus Faces ein Sheet im Abstand | |
-| Thicken (noch nicht gebaut) | nur dort | macht aus einem Sheet einen Solid der Dicke | |
+| Thicken | nur dort | macht aus einem Sheet einen Solid der Dicke | |
 | Delete Face, Delete Body | ja | entfernen Faces und Bodies von Solids und Sheets | wie auf „Features“ |
 | Fillet, Chamfer | nein | die Kante eines Sheets ist für den Blend nicht mannigfaltig (`NotManifold`) | |
 | Hole | nein | der Scope nimmt nur Solids (`NotSolid`) | |
@@ -435,7 +435,7 @@ Eine Korrektur an der Anordnung kam beim Bauen dazu: Beim Stempeln bekam jeder T
 
 ### Offset Surface und Thicken
 
-**Offset Surface ist gebaut, Thicken ist abgenommen und noch nicht gebaut.** Zwei Features auf einer Operation: Der **Skin** eines Verbunds von Faces ist sein Offset um einen Abstand d entlang der Normalen der Faces (d > 0 zur Vorderseite, d < 0 nach hinten). Offset Surface baut einen Skin als neues Sheet; Thicken baut den Solid zwischen zwei Skins eines Sheets.
+Zwei Features auf einer Operation: Der **Skin** eines Verbunds von Faces ist sein Offset um einen Abstand d entlang der Normalen der Faces (d > 0 zur Vorderseite, d < 0 nach hinten). Offset Surface baut einen Skin als neues Sheet; Thicken baut den Solid zwischen zwei Skins eines Sheets.
 
 **Regel des Skins: Der Offset behält die Topologie und ersetzt die Geometrie.**
 
@@ -503,6 +503,21 @@ Eine als glatt gespeicherte Edge gilt als glatt; sonst entscheiden die Normalen 
 
 **Stand Offset Surface:** gebaut. Das Feature `OffsetSurfaceFeature` (Token `OffsetSurface`) hält die Referenzen der Faces (von Sheets oder Solids), den Abstand (> 0) und `flip` (hinter den Faces statt auf ihrer Vorderseite); im Protokoll `FeatureSpec::OffsetSurface { faces, distance, flip }`, in der Datei `offsetSurface`. Das neue Sheet heißt `Body()`, jede Face `Face(Quelle)`; Edges und Vertices bekommen ihre Namen am Ende des Features. Fehler: `Parameter.LengthNotPositive` und `Operation.Offset.{SurfaceEnds, Collapses, VertexSplits, EdgeLost}` mit der Face, der Edge oder dem Vertex. Die Seite steht nur auf dem Tab „Flächen“: ein Feld für die Faces, der Abstand und die Richtung. Part-Tests unter `kernel/parts/offset/`: die sechs Faces eines Blocks von 20 × 10 × 10 um 2 nach außen (ein Kasten von 24 × 14 × 14, 1736 mm²) und nach innen (16 × 6 × 6, 456 mm²), um 6 nach innen (`Collapses`), die vier Wände einer offenen Box nach außen (760 mm²) und nach innen (440 mm²).
 
+**Im Kernel (Thicken):** `OperationsWorld::thicken(sheet, front, behind, name)` plant beide Skins und jede Seitenfläche, bevor es die World ändert. Dann baut es die Skins (ein Skin um 0 ist das Sheet selbst), dreht die hintere Lage um (`reverse_shell`), legt alle Faces in einen neuen Solid mit dem Namen des Sheets und fügt je Randkante die Seitenfläche und je Vertex des Rands die Strecke zwischen seinen beiden Bildern ein. Das Sheet und die Bodies der Skins verschwinden.
+
+Die Seitenfläche einer Randkante ist der erste Kandidat, auf dem die beiden Bilder der Kante und die Strecken an ihren Vertices innerhalb der Toleranz liegen und der die Regelfläche C(t) + s · n(t) an 5 × 5 Stellen trifft:
+
+| Kandidat | Wann er die Regelfläche ist |
+|---|---|
+| die Ebene durch die Tangente der Kante und die Normale in ihrer Mitte | eine Gerade auf einer ebenen Face; ein Kreis oder eine Mantellinie eines Zylinders; ein Meridian einer Kugel |
+| der Zylinder oder der Kegel um die Achse eines Kreises | die Normale läuft entlang der Achse (der Rand einer ebenen Scheibe) oder dreht sich geneigt mit dem Kreis (ein Breitenkreis einer Kugel oder eines Kegels) |
+| die Extrusion der Kante entlang der Normalen | die Normale ist entlang der Kante dieselbe: jede Kante einer ebenen Face |
+| der Fit der Regelfläche | immer; der allgemeine Fall |
+
+Liegen die Bilder auf einem Kandidaten, die Strecke an einem Vertex aber auf keinem, ist das `SidesDoNotClose` mit dem Vertex; trägt kein Kandidat die Bilder, oder beginnt und endet die Randkante am selben Vertex, `SideFails` mit der Kante. Die Fehler eines Skins kommen als die des Thicken. Die Seitenflächen, die nebeneinander auf einer Fläche liegen, verschmilzt das Feature nach der Operation (`merge_faces_along` entlang der Strecken an den Vertices).
+
+**Stand Thicken:** gebaut. Das Feature `ThickenFeature` (Token `Thicken`) hält die Referenzen der Sheets, die Dicke (> 0) und die Seite (`ThickenSide::Front`, `Behind`, `Both`); im Protokoll `FeatureSpec::Thicken { bodies, thickness, side }`, in der Datei `thicken`. Der Solid trägt den Namen seines Sheets; die Faces auf einem neuen Skin heißen `Front(Quelle)` und `Back(Quelle)`, die Seitenflächen `Side(Randkante)`. Fehler: `Parameter.LengthNotPositive`, `Parameter.NotSheet` und `Operation.Thicken.{SurfaceEnds, Collapses, VertexSplits, EdgeLost, SidesDoNotClose, SideFails}`. Die Seite steht nur auf dem Tab „Flächen“: ein Feld für die Flächenkörper (je über eine Face gewählt), die Dicke und die Seite. Part-Tests unter `kernel/parts/thicken/`: die vier Wände einer offenen Box um 2 vorn (1360 mm³), hinten (1040 mm³) und auf beiden Seiten (2400 mm³), je zehn Faces, und um 6 hinten (`Collapses`). Die Tests der Operation rechnen die zwei Wände im rechten Winkel aus der Beobachtung unten nach (3870, 3330 und 7200 mm³, acht Faces), ein Rohr, eine Scheibe und ein Stück einer Kugel.
+
 **Nicht gebaut:** ein Offset, der die Topologie ändert (eine Face verschwindet, an einem Vertex entsteht eine Edge), gekrümmte Kanten zwischen zwei Seitenflächen am Ende einer Falte, der Offset eines ganzen Solids (Shell) und das Vereinigen des Thicken mit vorhandenen Solids (dafür gibt es den Boolean).
 
 ## Kosten
@@ -534,7 +549,7 @@ Eine Abweichung vom abgenommenen Entwurf: Dort stand `Surface { curves }` neben 
 
 ## Nicht in diesem Umbau
 
-- Thicken, Cut With Surface: eigene Features auf dieser Grundlage. Planar Surface, Knit und Offset Surface sind gebaut, Thicken ist abgenommen (siehe oben).
+- Cut With Surface: ein eigenes Feature auf dieser Grundlage. Planar Surface, Knit, Offset Surface und Thicken sind gebaut (siehe oben).
 - Enden eines Extrude, die ein Sheet beschneiden (siehe Tabelle).
 - Ein Vertex auf der Achse zwischen zwei Edges neben der Achse: bräuchte einen Vertex je Fächer von Faces.
 - STEP-Export von Sheets (`StepWriteError::NotSolid` bleibt).

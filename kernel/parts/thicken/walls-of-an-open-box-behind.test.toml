@@ -1,0 +1,16 @@
+description = "The four walls around a rectangle of 20 by 10, 10 high, are thickened by 2 behind them."
+
+# Checked by hand: behind the walls the solid lies between the footprints 16 by 6 and 20 by 10, 10 high:
+# (20 · 10 − 16 · 6) · 10 = 1040; ten faces, 24 edges, 16 vertices, genus 1. Area
+# 2 · (20 + 10) · 10 + 2 · (16 + 6) · 10 + 2 · 104 = 1248.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 10
+edges = 24
+vertices = 16
+genus = 1
+volume = 1040.0000000000011
+area = 1248.0000000000005
+centroid = [10.0, 5.0, 5.0]

@@ -56,6 +56,7 @@ mod revolve;
 mod sketch_feature;
 mod state;
 mod sweep_feature;
+mod thicken;
 mod thread;
 mod tool;
 mod trim_surface;
@@ -91,6 +92,7 @@ pub use revolve::{RevolveExtent, RevolveFeature};
 pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
+pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
 pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
@@ -138,6 +140,8 @@ mod plane_tests;
 mod surface_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thicken_tests;
 #[cfg(test)]
 mod tool_tests;
 #[cfg(test)]

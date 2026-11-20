@@ -40,6 +40,7 @@ mod profile;
 mod sheet;
 mod skin;
 mod sweep;
+mod thicken;
 
 pub use arrangement::CandidatePair;
 pub use blend::{
@@ -58,6 +59,7 @@ pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, Profi
 pub use sheet::SheetError;
 pub use skin::{Skin, SkinCell, SkinError};
 pub use sweep::{SweepCell, SweepEnd, SweepError, SweepPath, SweepPiece};
+pub use thicken::{ThickenCell, ThickenError, Thickened};
 
 use std::fmt::Debug;
 
@@ -1467,6 +1469,79 @@ pub trait OperationsWorld {
         name: impl Fn(SkinCell<'_>) -> Name,
     ) -> Result<Skin, SkinError>;
 
+    /// Thickens the sheet `sheet`: the solid between two skins of it ([`OperationsWorld::offset_faces`]), the one in
+    /// front of its faces by `front` and the one behind them by `behind` (a skin at 0 is the sheet itself), closed by
+    /// a side face per boundary edge: the ruled surface the normal of the face sweeps along the edge. The solid takes
+    /// the place of the sheet and has its name.
+    ///
+    /// | Of the sheet | What becomes of it |
+    /// |---|---|
+    /// | a face | two faces, one per skin; the one behind faces the other way. For a skin at 0 it is the face of the sheet itself, under its name |
+    /// | a boundary edge | a side face between its two images |
+    /// | a vertex of the boundary | an edge between its two images: the line between them, which has to lie on both side faces beside it |
+    /// | an edge or a vertex inside | nothing of its own: both skins have it |
+    ///
+    /// The side face is in general a fit of the ruled surface. Special cases, each taken only where its boundary lies
+    /// on it and it meets the ruled surface where that is measured: the plane (a line on a flat face, a circle or a
+    /// ruling of a cylinder), the cylinder or the cone about the axis of a circle whose normal turns with it, and the
+    /// extrusion of the edge along a normal that stays the same along it. Side faces that lie beside each other on
+    /// one surface stay apart; [`OperationsWorld::merge_faces_along`] along the edges of the result merges them.
+    ///
+    /// # Parameters
+    /// - `sheet`: the sheet.
+    /// - `front`: the thickness in front of its faces, on the side they face, in mm.
+    /// - `behind`: the thickness behind them, in mm.
+    /// - `name`: the names of the new faces ([`ThickenCell`]); edges and vertices get none.
+    ///
+    /// # Returns
+    /// The solid, and the edges between the two images of the vertices of the boundary ([`Thickened`]).
+    ///
+    /// # Preconditions
+    /// `sheet` is a sheet; `front` and `behind` are finite and not negative, and not both zero.
+    ///
+    /// # Errors
+    /// [`ThickenError::Skin`] where a skin fails; [`ThickenError::SidesDoNotClose`] where the line between the images
+    /// of a vertex of the boundary does not lie on a side face beside it; [`ThickenError::SideFails`] where a side
+    /// face cannot be built. The world is unchanged then.
+    ///
+    /// # Cost
+    /// That of the skins; per boundary edge the curves of its boundary on a side surface, and a fit of a surface
+    /// where no special case holds.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_analysis::prelude::*;
+    /// use pm_geometry::{Frame, Plane, Surface};
+    /// use pm_naming::{Name, Token};
+    /// use pm_numerics::{Vec2, Vec3};
+    /// use pm_operations::prelude::*;
+    /// use pm_topology::{BodyKind, Facing, World};
+    ///
+    /// // A square of 10 in the ground plane that faces up, thickened by 2 upwards and by 1 downwards: a plate of
+    /// // 10 by 10 by 3.
+    /// let name = |n: u32| Name::numbered(None, Token::Extrude, n);
+    /// let ground = Plane::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel"));
+    /// let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(u, v)| Vec2::new(u, v));
+    /// let mut world = World::new();
+    /// let sheet = world
+    ///     .surface_sheet(Surface::Plane(ground), &[corners.to_vec()], Facing::Outward, name(1), name(2))
+    ///     .expect("corners apart");
+    ///
+    /// let plate = world.thicken(sheet, 2.0, 1.0, |_| name(3)).expect("a flat sheet");
+    /// let solid = world.body(plate.body);
+    /// assert_eq!(solid.kind(), BodyKind::Solid);
+    /// assert_eq!(solid.faces().count(), 6);
+    /// let volume = solid.mass_properties(1e-9).expect("converges").volume;
+    /// assert!((volume - 300.0).abs() < 1e-6);
+    /// ```
+    fn thicken(
+        &mut self,
+        sheet: BodyId,
+        front: f64,
+        behind: f64,
+        name: impl Fn(ThickenCell<'_>) -> Name,
+    ) -> Result<Thickened, ThickenError>;
+
     /// Extends a sheet at the boundary edges `edges`: each moves outward across the surface of its face by
     /// `distance`, and its face grows up to it. No face is created, since every surface is defined on its whole
     /// natural range.
@@ -1931,6 +2006,16 @@ impl OperationsWorld for World {
         skin::offset_faces(self, faces, distance, name)
     }
 
+    fn thicken(
+        &mut self,
+        sheet: BodyId,
+        front: f64,
+        behind: f64,
+        name: impl Fn(ThickenCell<'_>) -> Name,
+    ) -> Result<Thickened, ThickenError> {
+        thicken::thicken(self, sheet, front, behind, name)
+    }
+
     fn knit(&mut self, sheets: &[BodyId], solid: bool) -> Result<Knitted, KnitError> {
         knit::knit(self, sheets, solid)
     }
@@ -2050,3 +2135,5 @@ mod skin_tests;
 mod sweep_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod thicken_tests;

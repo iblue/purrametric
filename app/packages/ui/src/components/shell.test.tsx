@@ -453,6 +453,7 @@ describe('Shell', () => {
           'ExtendSurface',
           'OffsetSurface',
           'Knit',
+          'Thicken',
           'DeleteFace',
           'DeleteBody',
         ] as const
