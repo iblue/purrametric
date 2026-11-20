@@ -1,0 +1,15 @@
+# Checked by hand: V(A) + V(B) - V(A n B) with the lofts alone (120735.960 and 157091.075) and their intersection by
+# the same Boolean feature (42553.055) gives 235273.981, the volume of the union to 6e-11 relative. Faces: the common
+# top, the four sides of each loft and the two bottoms (11); V - E + F = 16 - 25 + 11 = 2.
+description = "Bug report 2026-11-17-175221: two lofts from one rectangle at z = 90 down to two circles at z = 0, united. It failed with Unresolved when reported; it builds one body."
+
+[[bodies]]
+name = "Loft 1 · Body()"
+shells = 1
+faces = 11
+edges = 25
+vertices = 16
+genus = 0
+volume = 235273.98103817183
+area = 27932.2420720087
+centroid = [-2.511578047385246, -0.15141626048596257, 45.028134390211235]

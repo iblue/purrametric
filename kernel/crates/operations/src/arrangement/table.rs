@@ -212,6 +212,26 @@ pub(crate) struct Table {
 }
 
 impl Table {
+    /// A table without answers, which the phases fill.
+    fn empty() -> Table {
+        Table {
+            events: Vec::new(),
+            sections: Vec::new(),
+            pieces: Vec::new(),
+            coincident: Vec::new(),
+            touches: Vec::new(),
+            members: Vec::new(),
+            groups: PointGroups {
+                groups: Vec::new(),
+                group_of: Vec::new(),
+            },
+            used: Vec::new(),
+            lane_indices: BTreeMap::new(),
+            sections_by_pair: BTreeMap::new(),
+            events_by_face: None,
+        }
+    }
+
     /// Phases 1 to 4 for the participants. Every question is one of a pair of objects of two participants, or of one
     /// participant that is not embedded, asked in the order of the pairs ([`CandidatePair`]); with two embedded
     /// participants that is the order of the boolean. Two faces of one participant meet along their common edges and at
@@ -232,22 +252,7 @@ impl Table {
     pub(crate) fn build(world: &World, participants: &Participants) -> Result<Table, ArrangementError> {
         let pairs = candidates(world, participants);
         Trace::count(Counter::CandidatePairs, pairs.len() as u64);
-        let mut table = Table {
-            events: Vec::new(),
-            sections: Vec::new(),
-            pieces: Vec::new(),
-            coincident: Vec::new(),
-            touches: Vec::new(),
-            members: Vec::new(),
-            groups: PointGroups {
-                groups: Vec::new(),
-                group_of: Vec::new(),
-            },
-            used: Vec::new(),
-            lane_indices: BTreeMap::new(),
-            sections_by_pair: BTreeMap::new(),
-            events_by_face: None,
-        };
+        let mut table = Table::empty();
         let mut faces = Vec::new();
         for &pair in &pairs {
             let fail = |e| ArrangementError::IntersectionFailed(pair, e);
@@ -580,7 +585,8 @@ impl Table {
     }
 
     /// True if the sections form at least one closed ring: a whole ring edge, or a cycle in the graph whose nodes are
-    /// the ends of the sections, ends within the sum of their tolerances being one node.
+    /// the ends of the sections, joined as the groups of phase 4 join them ([`PointGroups::new`]): ends on a common
+    /// vertex without distance, and ends within the sum of their tolerances.
     fn has_ring(&self, sections: &[usize]) -> bool {
         let mut ends: Vec<usize> = Vec::new();
         for &i in sections {
@@ -594,6 +600,19 @@ impl Table {
         }
         let n = ends.len();
         let mut nodes = DisjointSets::new(n);
+        let mut first_on: BTreeMap<VertexId, usize> = BTreeMap::new();
+        for (i, &end) in ends.iter().enumerate() {
+            for carrier in self.events[end].on {
+                if let Carrier::OnVertex(v) = carrier {
+                    match first_on.get(&v) {
+                        Some(&j) => nodes.union(j, i),
+                        None => {
+                            first_on.insert(v, i);
+                        }
+                    }
+                }
+            }
+        }
         nodes.unite_touching(|i| (self.events[ends[i]].position, self.events[ends[i]].tol));
         let mut cycle = DisjointSets::new(n);
         for k in 0..sections.len() {
@@ -1588,6 +1607,67 @@ mod tests {
     use crate::boolean_tests::{block, extruded};
     use crate::tests::segment;
     use crate::{ProfileLoop, ProfileSegment};
+
+    /// A table whose four sections run around the unit square, each of an edge of `body` on another, with an event at
+    /// either end of each at the corner there, carried by `carriers(corner)`; the end of the last section lies `gap`
+    /// beside its corner, away from the start of the first, which lies on it.
+    fn square_of_sections(world: &World, body: BodyId, gap: f64, carriers: impl Fn(usize) -> [Carrier; 2]) -> Table {
+        let corners = [Vec3::ZERO, Vec3::X, Vec3::new(1.0, 1.0, 0.0), Vec3::Y];
+        let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+        let mut table = Table::empty();
+        for k in 0..4 {
+            let mut end = |corner: usize, offset: Vec3| {
+                table.events.push(Event {
+                    position: corners[corner] + offset,
+                    tol: LINEAR_RESOLUTION,
+                    on: carriers(corner),
+                    of: [ParticipantId(0), ParticipantId(1)],
+                });
+                table.events.len() - 1
+            };
+            let start = end(k, Vec3::ZERO);
+            let offset = if k == 3 { Vec3::new(0.0, gap, 0.0) } else { Vec3::ZERO };
+            let finish = end((k + 1) % 4, offset);
+            table.sections.push(Section {
+                edge: edges[k],
+                t0: 0.0,
+                t1: 1.0,
+                partner: SectionPartner::OnEdge {
+                    edge: edges[k + 4],
+                    same_direction: true,
+                    pcurves: Vec::new(),
+                },
+                ends: Some((start, finish)),
+                deviation: LINEAR_RESOLUTION,
+            });
+        }
+        table
+    }
+
+    #[test]
+    fn sections_close_a_ring_where_their_ends_lie_on_one_vertex_beyond_their_tolerances() {
+        // Bug report 2026-11-15-231153: the end of a section of an edge on an edge and the end of an edge on a face, on
+        // one vertex of the second participant, each within its tolerance of the vertex on opposite sides of it, and
+        // as far apart as the sum of their tolerances. The groups of phase 4 join them through the vertex, and so does
+        // the ring. Ends on no common vertex join by distance alone.
+        let mut world = World::new();
+        let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(1.0, 1.0, 1.0));
+        let vertices: Vec<VertexId> = world.body(body).vertices().map(|v| v.id()).collect();
+        let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+        let gap = 2.5 * LINEAR_RESOLUTION;
+        let all = [0, 1, 2, 3];
+        let on_vertex = |corner: usize| [Carrier::OnEdge(edges[corner], 0.5), Carrier::OnVertex(vertices[corner])];
+        let on_edges = |corner: usize| {
+            [
+                Carrier::OnEdge(edges[corner], 0.5),
+                Carrier::OnEdge(edges[corner + 4], 0.5),
+            ]
+        };
+        assert!(square_of_sections(&world, body, gap, on_vertex).has_ring(&all));
+        assert!(square_of_sections(&world, body, 0.0, on_vertex).has_ring(&all));
+        assert!(!square_of_sections(&world, body, gap, on_edges).has_ring(&all));
+        assert!(square_of_sections(&world, body, 0.0, on_edges).has_ring(&all));
+    }
 
     #[test]
     fn a_partial_arc_overlap_has_curves_on_both_partner_faces() {
