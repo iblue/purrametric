@@ -1,0 +1,14 @@
+description = "Bug report 2026-11-20-174132: a square swept around a circle of radius 177.7 with a quarter turn, so that its four sides are one face that runs around four times; an edge rounded with r = 19, the round deleted, which leaves a sheet of one face between two closed edges; one of them is extended by 5. In the parameter plane of the face that edge is a periodic curve that moves on by a period of the surface each time around. The curve at the distance was built by a second function for moving a curve in the parameter plane, which built a periodic NURBS without that movement per period: its proof of regularity failed, a kernel bug. That function is gone; the curve is moved by the one that keeps what a NURBS has besides its points."
+# Checked by hand: the sheet stays one face between two closed edges without a vertex. Before the extension its area
+# is 181453.855 and the extended edge 4475.0925 long, four times around. The strip between a curve and the curve at
+# the distance d along the surface is its length times d up to a term of the order d²: 4475.0925 · 5 = 22375.46, the
+# kernel adds 22377.99 (more by 1.1e-4).
+
+[[bodies]]
+name = "Sweep 1 · Body()"
+shells = 1
+faces = 1
+edges = 2
+vertices = 0
+genus = 0
+area = 203831.84731257864

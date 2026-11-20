@@ -391,7 +391,7 @@ impl<'a> Offsets<'a> {
                 && compare_parameters(range.hi(), to.t) != Comparison::Less
         });
         if one && reaches {
-            let moved = self.pcurve.translated(first - self.pcurve.eval(from.t));
+            let moved = self.pcurve.shifted(first - self.pcurve.eval(from.t));
             if let Some(deviation) = measured(&moved)? {
                 return Ok((moved, deviation));
             }

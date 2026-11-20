@@ -1,0 +1,101 @@
+{
+  "test": "bugs/report-174132-extend-the-rim-of-a-twisted-sweep-that-runs-around-four-times",
+  "outcome": {
+    "type": "built"
+  },
+  "bodies": [
+    {
+      "name": "Sweep 1 · Body()",
+      "solid": false,
+      "shells": 1,
+      "faces": 1,
+      "edges": 2,
+      "vertices": 0,
+      "genus": 0,
+      "volume": 0.0,
+      "area": 203831.84731257864,
+      "centroid": [
+        0.0,
+        -177.70000660058514,
+        0.0
+      ],
+      "min": [
+        -46.78202839494773,
+        -402.182041596118,
+        -224.48203499553284
+      ],
+      "max": [
+        46.78202839494773,
+        46.78202839494773,
+        224.48203499553284
+      ],
+      "faceNames": [
+        "Merged(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 2, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 3, Sketch 2 / Circle 1), Sweep 1 · Side(Sketch 1 / Line 4, Sketch 2 / Circle 1))"
+      ]
+    }
+  ],
+  "counters": [
+    {
+      "feature": "Sketch 1",
+      "counters": {
+        "CurveEvaluations": 38,
+        "Projections": 2
+      }
+    },
+    {
+      "feature": "Sketch 2",
+      "counters": {
+        "CurveEvaluations": 4
+      }
+    },
+    {
+      "feature": "Sweep 1",
+      "counters": {
+        "CurveEvaluations": 890,
+        "Projections": 2,
+        "QuadratureIntervals": 16,
+        "SurfaceEvaluations": 788
+      }
+    },
+    {
+      "feature": "Fillet 1",
+      "counters": {
+        "BlendSections": 1399,
+        "Classifications": 6,
+        "CurveEvaluations": 186215,
+        "Fits": 1,
+        "LeafCopies": 7,
+        "NewtonSolves": 4729,
+        "NewtonSteps": 6263,
+        "Projections": 1284,
+        "QuadratureIntervals": 1606,
+        "SurfaceEvaluations": 138396
+      }
+    },
+    {
+      "feature": "DeleteFace 2",
+      "counters": {
+        "CurveEvaluations": 38615,
+        "LeafCopies": 5,
+        "NewtonSolves": 2,
+        "NewtonSteps": 4,
+        "Projections": 2,
+        "QuadratureIntervals": 1606,
+        "SurfaceEvaluations": 53067
+      }
+    },
+    {
+      "feature": "ExtendSurface 1",
+      "counters": {
+        "CurveEvaluations": 211441,
+        "Fits": 1,
+        "LeafCopies": 4,
+        "NewtonSolves": 4,
+        "NewtonSteps": 8,
+        "Projections": 4,
+        "QuadratureIntervals": 2278,
+        "SurfaceEvaluations": 113758
+      }
+    }
+  ]
+}

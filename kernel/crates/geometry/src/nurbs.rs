@@ -2436,6 +2436,35 @@ mod tests {
     }
 
     #[test]
+    fn a_shifted_curve_keeps_its_winding_and_where_it_ends() {
+        // The unrolled image of a closed curve on a cylinder, moved in the parameter plane: it still grows by 2π per
+        // turn, and every point moves by the shift.
+        let k = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots"));
+        let points = [(0.5, 0.0), (2.0, 1.0), (3.5, 0.0), (5.0, -1.0)].map(|(u, v)| Vec2::new(u, v));
+        let wound = NurbsCurve2::wound(k, points.to_vec(), Vec::new(), Vec2::new(TAU, 0.0)).expect("regular");
+        let shift = Vec2::new(-5.0, 0.25);
+        let PCurve::Nurbs2(moved) = PCurveEval::shifted(&wound, shift) else {
+            panic!("a shifted NURBS is a NURBS");
+        };
+        assert_eq!(moved.repeat_shift(), Some(Vec2::new(TAU, 0.0)));
+        for t in [0.2, 1.7, 3.9, 6.5] {
+            assert!((Nurbs::eval(&moved, t) - Nurbs::eval(&wound, t) - shift).length() < 1e-12);
+        }
+        // A curve that ends where its data end still ends there.
+        let points: [Vec2; 6] = std::array::from_fn(|k| Vec2::new(k as f64, 2.0));
+        let bounded = NurbsCurve2::from_c2_quintics(&[0.0, 5.0], &[points], None)
+            .expect("regular")
+            .bounded([DomainLimit::EndOfData; 2]);
+        let PCurve::Nurbs2(moved) = PCurveEval::shifted(&bounded, shift) else {
+            panic!("a shifted NURBS is a NURBS");
+        };
+        let domain = PCurveEval::domain(&*moved, f64::NEG_INFINITY, f64::INFINITY);
+        let range = domain.range.expect("the range of the knots");
+        assert_eq!((range.lo(), range.hi()), (0.0, 5.0));
+        assert_eq!(domain.end, Some(DomainLimit::EndOfData));
+    }
+
+    #[test]
     fn a_wound_curve_moves_by_its_winding_per_period() {
         // The unrolled image of a closed curve on a cylinder: u grows by 2π per turn.
         let k = Arc::new(KnotVector::new(3, vec![0.0, 1.0, 2.0, 3.0, 4.0], true).expect("valid knots"));

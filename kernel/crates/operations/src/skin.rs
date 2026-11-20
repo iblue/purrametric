@@ -373,7 +373,7 @@ fn edge_plan(
     let lanes = lanes_in(edge, index);
     let plan_of = |face: FaceId| &faces[index[&face]].1;
     let range = (edge.t0(), edge.t1());
-    let moved = |lane: &LaneRef<'_>| lane.pcurve().translated(plan_of(lane.face().id()).shift);
+    let moved = |lane: &LaneRef<'_>| lane.pcurve().shifted(plan_of(lane.face().id()).shift);
     let sharp = match lanes.as_slice() {
         [first, second] if first.face().id() != second.face().id() => !is_smooth(edge, *first, *second, distance),
         _ => false,
