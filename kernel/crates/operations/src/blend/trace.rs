@@ -6824,7 +6824,15 @@ impl<'w> Builder<'w> {
             if places.is_empty() {
                 return None;
             }
-            if face.classify(contact.on_support.eval(end)) == Containment::Outside {
+            // The end of the chain as this piece sees it: on a part of the extension that lies beyond the end of the
+            // chain, the end of its range towards the chain, where its contact curve begins.
+            let at_end = clamp_exact(
+                end,
+                a,
+                b,
+                "parameters of one edge: the end of the chain held to the range of the piece",
+            );
+            if face.classify(contact.on_support.eval(at_end)) == Containment::Outside {
                 // Off its support over the whole of its edge, the contact curve only comes onto the support beyond the
                 // end of the chain (a curved band narrower than the round, whose end is the edge rounded): it ends
                 // where it leaves the support across an edge of a face at the vertex.

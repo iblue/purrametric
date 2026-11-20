@@ -1,0 +1,7 @@
+description = "Bug report 2026-11-14-125806: an extruded and twice mirrored plate with a chamfer and rounds, cut by an extrusion, and two regions swept onto it along a line with a quarter turn; two edges where the sweep leaves the plate are rounded with r = 3 (Fillet 4). The extension of one chain beyond its end is split into parts at changes of support, and the outermost part lies wholly beyond the end of the chain. The side of its contact curve at the end of the chain was asked at the parameter of that end, where this part has no contact curve: a kernel bug since the contact curves end with their data. It is asked where the part begins towards the chain now. The round still fails: its strip crosses an edge between two faces of the line side of the sweep that lie on one surface, which is taken for an overflow instead of a change of support, and the sheet does not close. Expected: the failure without a bug, until that builds."
+# Only the failure is expected: the bodies before the failing feature are not checked by hand, the snapshot keeps
+# them so that a change shows.
+
+[fails]
+feature = "Fillet 4"
+error = "Operation.Blend.Unclosed"
