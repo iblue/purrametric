@@ -1,8 +1,9 @@
-import type { BasePlaneView, Revived } from '@purrametric/protocol';
+import type { BasePlaneView, ErrorView, FeatureView, PartView, Revived } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
 import type { Connection } from './app-store';
-import { basePlanesOf } from './selectors';
+import { type Mode, MODEL_MODE, type PreviewState } from './mode';
+import { basePlanesOf, markedErrors } from './selectors';
 
 describe('basePlanesOf', () => {
   it('gives the base planes of the handshake once the session is ready', () => {
@@ -20,5 +21,105 @@ describe('basePlanesOf', () => {
     for (const connection of states) {
       expect(basePlanesOf(connection)).toEqual([]);
     }
+  });
+});
+
+/** An error that names an object and has a place. */
+function errorAt(object: number): Revived<ErrorView> {
+  return { code: 'Operation.Blend.Unclosed', objects: [object], numbers: [], position: [object, 0, 0] };
+}
+
+/** A fillet of the tree that built, or failed with an error. */
+function fillet(name: number, error: Revived<ErrorView> | null): Revived<FeatureView> {
+  return {
+    name,
+    spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' },
+    suppressed: false,
+    hidden: false,
+    consumedBy: null,
+    status: error === null ? { type: 'ok' } : { type: 'failed', error },
+    warnings: [],
+  };
+}
+
+/** A part of these features. */
+function partOf(features: readonly Revived<FeatureView>[]): Revived<PartView> {
+  return {
+    features,
+    rollback: features.length,
+    canUndo: false,
+    canRedo: false,
+    appearance: { part: null, features: [], faces: [] },
+  };
+}
+
+/** The mode while fillet 3 is edited with a preview. */
+function editing(preview: PreviewState): Mode {
+  return {
+    kind: 'editFeature',
+    draft: {
+      target: 3,
+      spec: { type: 'fillet', sets: [], propagate: true, overflow: 'byConvexity' },
+      awaiting: [],
+      previewable: true,
+      previewMode: 'ghost',
+      reference: 'Base',
+      preview,
+    },
+  };
+}
+
+describe('markedErrors', () => {
+  /** A part whose features 2 and 3 failed, each naming a face of its own; feature 1 built. */
+  const part = partOf([fillet(1, null), fillet(2, errorAt(20)), fillet(3, errorAt(30))]);
+
+  it('marks nothing in the model while no failed feature is hovered or selected', () => {
+    expect(markedErrors({ mode: MODEL_MODE, part, hover: null, selection: [] })).toEqual([]);
+    expect(markedErrors({ mode: MODEL_MODE, part, hover: 1, selection: [1, 20] })).toEqual([]);
+    expect(markedErrors({ mode: MODEL_MODE, part: null, hover: 2, selection: [3] })).toEqual([]);
+  });
+
+  it('marks the error of a failed feature that is hovered, and of one that is selected', () => {
+    expect(markedErrors({ mode: MODEL_MODE, part, hover: 2, selection: [] })).toEqual([errorAt(20)]);
+    expect(markedErrors({ mode: MODEL_MODE, part, hover: null, selection: [3] })).toEqual([errorAt(30)]);
+  });
+
+  it('marks the errors of all failed features looked at, each once, in the order of the part', () => {
+    expect(markedErrors({ mode: MODEL_MODE, part, hover: 2, selection: [3, 2, 1] })).toEqual([
+      errorAt(20),
+      errorAt(30),
+    ]);
+  });
+
+  it('marks the error of the preview while a feature is edited, not those of hovered or selected features', () => {
+    const shown: PreviewState = {
+      status: 'shown',
+      changedObjects: [],
+      feature: fillet(3, errorAt(31)),
+      parameters: [],
+      connectors: null,
+    };
+    expect(markedErrors({ mode: editing(shown), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
+    // The answer stays in view while the next preview is pending, and its error with it.
+    const pending: PreviewState = { status: 'pending', previous: shown };
+    expect(markedErrors({ mode: editing(pending), part, hover: null, selection: [] })).toEqual([errorAt(31)]);
+  });
+
+  it('marks nothing while the previewed feature builds, is refused or has no answer yet', () => {
+    const built: PreviewState = {
+      status: 'shown',
+      changedObjects: [],
+      feature: fillet(3, null),
+      parameters: [],
+      connectors: null,
+    };
+    const refused: PreviewState = { status: 'refused', error: { type: 'refused', error: errorAt(31) } };
+    for (const preview of [built, refused, { status: 'none' } as const]) {
+      expect(markedErrors({ mode: editing(preview), part, hover: 2, selection: [2] })).toEqual([]);
+    }
+  });
+
+  it('marks nothing while a sketch is open', () => {
+    expect(markedErrors({ mode: { kind: 'sketch', feature: 1 }, part, hover: 2, selection: [3] })).toEqual([]);
   });
 });

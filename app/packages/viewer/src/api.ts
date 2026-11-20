@@ -518,10 +518,10 @@ export interface Viewer {
    */
   lookSwatch(look: Look, size: number): Promise<string>;
   /**
-   * Marks the place of an error, in world coordinates, with a crosshair in the colour of errors above everything else
-   * of the view, or removes the mark with none. None until set.
+   * Marks the places of errors, in world coordinates, each with a crosshair in the colour of errors above everything
+   * else of the view; the marks of earlier calls go. None until set.
    */
-  setErrorMarker(position: Vec3 | null): void;
+  setErrorMarkers(positions: readonly Vec3[]): void;
   /**
    * Cuts the model by a section, or shows it whole with none. Faces, edges, the ghost, regions and sketch curves are
    * cut away on the removed side; the back faces of solids seen through the cut are drawn flat in the colour of caps

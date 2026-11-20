@@ -1,5 +1,9 @@
 // Translation: the dictionaries, lookup with parameters, and the formatting of numbers. Every text the user sees comes
-// from here. A parameter is written `{name}` in a text and replaced by its value.
+// from here. A parameter is written `{name}` in a text and replaced by its value. A text that names objects of the
+// model is a message: its pieces in reading order, the objects apart from the words, so that the page can show an
+// object as a reference to it.
+import type { NameId } from '@purrametric/protocol';
+
 import { de } from './de';
 import { en } from './en';
 
@@ -23,6 +27,20 @@ export const DICTIONARIES: Readonly<Record<Locale, Dictionary>> = { de, en };
 
 /** Values for the parameters of a text. */
 export type MessageParams = Readonly<Record<string, string | number>>;
+
+/** A piece of a message: words, or an object of the model by the label the message calls it. */
+export type MessagePart =
+  | { readonly kind: 'text'; readonly text: string }
+  | { readonly kind: 'object'; readonly name: NameId; readonly text: string };
+
+/**
+ * A text in pieces, in reading order. No two pieces of words follow each other and none is empty: the words between two
+ * objects are one piece. `translateMessage` and `listMessage` build it that way.
+ */
+export type Message = readonly MessagePart[];
+
+/** Values for the parameters of a message: those of a text, and messages (the objects it names, a text within it). */
+export type MessageValues = Readonly<Record<string, string | number | Message>>;
 
 /** Translates a key with parameters; numbers among the parameters are formatted for the language. */
 export type Translate = (key: MessageKey, params?: MessageParams) => string;
@@ -103,7 +121,79 @@ export function formatMeasures(locale: Locale, values: readonly number[]): strin
  * None.
  */
 export function listText(locale: Locale, items: readonly string[]): string {
-  return new Intl.ListFormat(locale, { type: 'conjunction' }).format(items);
+  return messageText(listMessage(locale, items.map(words)));
+}
+
+/**
+ * A list as the language writes it, e.g. `A, B and C`, as a message: the items as they are, with the words of the
+ * language between them.
+ *
+ * # Preconditions
+ * None.
+ */
+export function listMessage(locale: Locale, items: Message): Message {
+  const message: MessagePart[] = [];
+  let next = 0;
+  for (const part of new Intl.ListFormat(locale, { type: 'conjunction' }).formatToParts(
+    items.map((item) => item.text),
+  )) {
+    // The elements come in the order of the items; the language only puts words between them.
+    append(message, part.type === 'element' ? (items[next++] ?? words(part.value)) : words(part.value));
+  }
+  return message;
+}
+
+/** Words as a piece of a message. */
+function words(text: string): MessagePart {
+  return { kind: 'text', text };
+}
+
+/** Adds a piece to a message under construction, keeping the words between two objects one piece. */
+function append(message: MessagePart[], part: MessagePart): void {
+  const last = message.at(-1);
+  if (part.kind === 'text' && last?.kind === 'text') {
+    message[message.length - 1] = words(last.text + part.text);
+  } else if (part.kind === 'object' || part.text !== '') {
+    message.push(part);
+  }
+}
+
+/**
+ * The text of a key in a language as a message, with its parameters replaced: a text or a number becomes words (a
+ * number formatted for the language), a message keeps its pieces. A parameter without a value stays as written, so
+ * that a missing value shows instead of vanishing.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(length of the text + pieces of the values).
+ */
+export function translateMessage(locale: Locale, key: MessageKey, values: MessageValues = {}): Message {
+  const message: MessagePart[] = [];
+  // Split at the parameters, the pieces alternate: words, the name of a parameter, words, …
+  DICTIONARIES[locale][key].split(PARAMETER).forEach((piece, index) => {
+    const value = index % 2 === 0 ? piece : (values[piece] ?? `{${piece}}`);
+    if (typeof value === 'string') {
+      append(message, words(value));
+    } else if (typeof value === 'number') {
+      append(message, words(formatNumber(locale, value)));
+    } else {
+      value.forEach((part) => append(message, part));
+    }
+  });
+  return message;
+}
+
+/**
+ * A message as one text, for where a text cannot hold references (a tooltip, a label for screen readers): its pieces
+ * joined, every object as its label.
+ *
+ * # Preconditions
+ * None.
+ */
+export function messageText(message: Message): string {
+  return message.map((part) => part.text).join('');
 }
 
 /**
@@ -114,13 +204,7 @@ export function listText(locale: Locale, items: readonly string[]): string {
  * None.
  */
 export function translate(locale: Locale, key: MessageKey, params: MessageParams = {}): string {
-  return DICTIONARIES[locale][key].replace(PARAMETER, (written, name: string) => {
-    const value = params[name];
-    if (value === undefined) {
-      return written;
-    }
-    return typeof value === 'number' ? formatNumber(locale, value) : value;
-  });
+  return messageText(translateMessage(locale, key, params));
 }
 
 /** The parameters a text uses, sorted; for checking that all languages use the same. */

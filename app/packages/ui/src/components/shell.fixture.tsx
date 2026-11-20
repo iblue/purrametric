@@ -525,11 +525,11 @@ export class ViewerDouble implements Viewer {
     this.originShown = shown;
   }
 
-  /** The place of an error marked, as the last call of `setErrorMarker` left it. */
-  errorMarker: readonly [number, number, number] | null = null;
+  /** The places of errors marked, as the last call of `setErrorMarkers` left them. */
+  errorMarkers: readonly (readonly [number, number, number])[] = [];
 
-  setErrorMarker(position: readonly [number, number, number] | null): void {
-    this.errorMarker = position;
+  setErrorMarkers(positions: readonly (readonly [number, number, number])[]): void {
+    this.errorMarkers = positions;
   }
 
   setDisplayStyle(style: DisplayStyle): void {

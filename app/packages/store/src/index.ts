@@ -126,6 +126,7 @@ export {
   basePlanesOf,
   bodyNames,
   isReady,
+  markedErrors,
   type PlacedFeature,
   selectedFeature,
   shownAnswer,

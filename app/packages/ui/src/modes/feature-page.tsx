@@ -5,11 +5,12 @@ import { shownAnswer } from '@purrametric/store';
 
 import { commandAction, ErrorBox, PageHeader } from '../components/PageHeader';
 import { useCommandContext } from '../components/use-commands';
-import { useAppState, useNameText, useTranslate, useUi } from '../context';
+import { useAppState, useNameLabel, useNameText, useTranslate, useUi } from '../context';
 import { changeDraft } from '../features/pages';
 import { IconSelectField, type IconSelectOption } from '../features/fields';
 import { withFeature } from '../features/registry';
-import { errorText, requestErrorText } from '../i18n/errors';
+import { errorMessage, requestErrorMessage } from '../i18n/errors';
+import type { Message } from '../i18n/i18n';
 import type { ModeConfirmation, ModePageProps } from './mode';
 
 /** The display modes of a draft, from showing the least of the change to showing all of it. */
@@ -31,15 +32,15 @@ function draftFailure(draft: FeatureDraft): string | null {
  * The error of the preview the page shows: the kernel refused it, or the previewed feature failed. It stays while the
  * next preview is pending, like the preview itself.
  */
-function useDraftError(draft: FeatureDraft): string | null {
-  const nameText = useNameText();
+function useDraftError(draft: FeatureDraft): Message | null {
+  const nameLabel = useNameLabel();
   const locale = useUi((state) => state.locale);
   const answer = shownAnswer(draft.preview);
   if (answer?.status === 'refused') {
-    return requestErrorText(locale, answer.error, nameText);
+    return requestErrorMessage(locale, answer.error, nameLabel);
   }
   if (answer?.status === 'shown' && answer.feature?.status.type === 'failed') {
-    return errorText(locale, answer.feature.status.error, nameText);
+    return errorMessage(locale, answer.feature.status.error, nameLabel);
   }
   return null;
 }
@@ -77,7 +78,7 @@ function DraftPage({ draft, confirmation }: { readonly draft: FeatureDraft; read
           />
         </div>
       )}
-      {error && <ErrorBox text={error} />}
+      {error && <ErrorBox message={error} />}
       <module.Page
         spec={spec}
         awaiting={draft.awaiting}

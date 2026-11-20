@@ -513,6 +513,22 @@ button {
   height: 17px;
   flex-shrink: 0;
 }
+/* An object a message names: it reads as part of the sentence, and lights up with the object it stands for. */
+.object-ref {
+  text-decoration: underline dotted;
+  text-underline-offset: 2px;
+  border-radius: 2px;
+  cursor: default;
+  /* A reference that wraps is outlined on every line it takes. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.object-ref.hover {
+  background: var(--hover-soft);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--hover);
+  text-decoration: none;
+}
 .pm-row {
   display: flex;
   align-items: center;

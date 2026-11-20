@@ -65,8 +65,8 @@ export interface OverlayScene {
   readonly planeLabels: readonly PlaneLabel[];
   /** The labels of the triad's axes x, y and z, in the UI's language, or none to draw them without. */
   readonly axisLabels: AxisLabels | null;
-  /** The place of an error to mark, in world coordinates, or none. */
-  readonly errorMarker: Vec3 | null;
+  /** The places of errors to mark, in world coordinates. */
+  readonly errorMarkers: readonly Vec3[];
   /** The view selector, or none while it is not shown. */
   readonly selector: ShownSelector | null;
 }
@@ -299,8 +299,10 @@ export function paintOverlay(
   if (scene.selector !== null) {
     paintViewSelector(context, scene.selector.faces, scene.selector.highlighted);
   }
-  const marked = scene.errorMarker === null ? null : overlay.project(scene.errorMarker);
-  if (marked !== null) {
-    paintErrorMarker(context, marked);
+  for (const place of scene.errorMarkers) {
+    const marked = overlay.project(place);
+    if (marked !== null) {
+      paintErrorMarker(context, marked);
+    }
   }
 }

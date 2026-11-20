@@ -6,10 +6,11 @@ import { useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { DirectionToggle } from '../../features/fields';
-import { requestErrorText } from '../../i18n/errors';
-import type { MessageKey } from '../../i18n/i18n';
+import { requestErrorMessage } from '../../i18n/errors';
+import type { Message, MessageKey } from '../../i18n/i18n';
 import { Icon } from '../../icons';
 import { evaluatedView } from '../../evaluate/views';
+import { MessageText } from '../MessageText';
 import { SegmentedField } from './EvaluateFrame';
 
 /** The world's axes, as the buttons offer them. */
@@ -53,7 +54,7 @@ export function DirectionField({ label, value, change }: DirectionFieldProps) {
   const nameOf = useNameLabel();
   const selected = useAppState((state) => state.selection.at(-1) ?? null);
   const mode = useAppState((state) => state.mode);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Message | null>(null);
   const fromSelection = async () => {
     if (selected === null) {
       return;
@@ -68,7 +69,7 @@ export function DirectionField({ label, value, change }: DirectionFieldProps) {
     if (answer?.value) {
       change(answer.value.direction.direction);
     } else if (answer?.error) {
-      setProblem(requestErrorText(locale, answer.error, nameOf));
+      setProblem(requestErrorMessage(locale, answer.error, nameOf));
     }
   };
   const flipped = reversed(value);
@@ -113,7 +114,7 @@ export function DirectionField({ label, value, change }: DirectionFieldProps) {
       />
       {problem !== null && (
         <p className="evaluate-problem" role="alert">
-          {problem}
+          <MessageText message={problem} />
         </p>
       )}
     </>

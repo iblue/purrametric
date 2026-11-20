@@ -2,6 +2,7 @@
 import type {
   BasePlaneView,
   ComposedView,
+  ErrorView,
   FeatureView,
   NameId,
   Revived,
@@ -53,6 +54,39 @@ export function activeView(mode: Mode): ViewKind {
     return 'Base';
   }
   return 'Main';
+}
+
+/**
+ * The errors the 3D view marks, each by its objects and its place: those of the features the user looks at. While a
+ * feature is edited that is the feature, with the error of its preview as the page shows it; in the model it is every
+ * failed feature that is hovered or selected (its row in the tree), in the order of the part. None while a sketch is
+ * open.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(features + selected names) in the model, O(1) otherwise.
+ */
+export function markedErrors(
+  state: Pick<AppState, 'mode' | 'part' | 'hover' | 'selection'>,
+): readonly Revived<ErrorView>[] {
+  const { mode } = state;
+  switch (mode.kind) {
+    case 'editFeature': {
+      const answer = shownAnswer(mode.draft.preview);
+      const status = answer?.status === 'shown' ? answer.feature?.status : undefined;
+      return status?.type === 'failed' ? [status.error] : [];
+    }
+    case 'model': {
+      const lookedAt = new Set(state.hover === null ? state.selection : [...state.selection, state.hover]);
+      return (state.part?.features ?? []).flatMap((feature) =>
+        lookedAt.has(feature.name) && feature.status.type === 'failed' ? [feature.status.error] : [],
+      );
+    }
+    case 'sketch':
+      return [];
+  }
 }
 
 /**

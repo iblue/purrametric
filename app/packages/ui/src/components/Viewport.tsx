@@ -2,7 +2,7 @@
 // messages, the badge of a running request, the editor of a dimension and the request log. The viewport creates the
 // viewer on its canvases, feeds it the model views, tells the store the size of a pixel on the model, and passes
 // pointer, wheel and key events to the controller of the mode.
-import { activeView, basePlanesOf, hoveredObjects, shownAnswer } from '@purrametric/store';
+import { activeView, basePlanesOf, hoveredObjects, markedErrors, shownAnswer } from '@purrametric/store';
 import { type EmphasisSet, type PickKind, type ScreenPoint, staysClick, type Viewer } from '@purrametric/viewer/api';
 import {
   type MouseEvent as ReactMouseEvent,
@@ -128,19 +128,12 @@ function useViewerState(viewer: Viewer | null) {
   const basePlanesShown = useUi((state) => state.basePlanesShown);
   const hoverPlane = useUi((state) => state.hoverPlane);
   const activeField = useUi((state) => state.activeField);
-  // The error of the feature being edited, as its preview shows it: its objects emphasized, its place marked.
-  const shownError = useMemo(() => {
-    const answer = mode.kind === 'editFeature' ? shownAnswer(mode.draft.preview) : null;
-    if (answer?.status !== 'shown') {
-      return null;
-    }
-    const status = answer.feature?.status;
-    return status?.type === 'failed' ? status.error : null;
-  }, [mode]);
-  const errorObjects = useMemo(() => shownError?.objects ?? [], [shownError]);
+  // The errors of the features the user looks at: their objects emphasized, their places marked.
+  const errors = useMemo(() => markedErrors({ mode, part, hover, selection: applied }), [mode, part, hover, applied]);
+  const errorObjects = useMemo(() => errors.flatMap((error) => error.objects), [errors]);
   useEffect(() => {
-    viewer?.setErrorMarker(shownError?.position ?? null);
-  }, [viewer, shownError]);
+    viewer?.setErrorMarkers(errors.flatMap((error) => (error.position === null ? [] : [error.position])));
+  }, [viewer, errors]);
   useEffect(() => {
     viewer?.setModelViews(views);
   }, [viewer, views]);

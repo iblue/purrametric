@@ -9,10 +9,11 @@ import { useEffect, useMemo } from 'react';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { changeEvaluateSettings } from '../../ui-store';
 import { CheckField, CountField, FactorField, Section } from '../../features/fields';
-import { requestErrorText } from '../../i18n/errors';
+import { requestErrorMessage } from '../../i18n/errors';
 import { formatMeasures } from '../../i18n/i18n';
 import { COMB_DENSITY, COMB_LINES, type CombSettings, SCALE_LIMITS } from '../../evaluate/settings';
 import { evaluatedView } from '../../evaluate/views';
+import { MessageText } from '../MessageText';
 import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
 import { along, pointAt, usePixelSize } from './marks';
 
@@ -180,7 +181,7 @@ export function CombPanel() {
       {evaluation?.pending === true && <p className="evaluate-hint">{t('comb.pending')}</p>}
       {evaluation?.error && (
         <p className="evaluate-problem" role="alert">
-          {requestErrorText(locale, evaluation.error, nameOf)}
+          <MessageText message={requestErrorMessage(locale, evaluation.error, nameOf)} />
         </p>
       )}
     </EvaluateFrame>

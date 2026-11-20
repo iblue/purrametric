@@ -8,9 +8,9 @@ import { commandById } from '../../commands/registry';
 import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
-import { useNameLabel, useNameText, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
+import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { CheckField, Section } from '../../features/fields';
-import { requestErrorText } from '../../i18n/errors';
+import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
 import { Icon } from '../../icons';
 import type { DimensionEditing } from '../../ui-store';
@@ -184,7 +184,7 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
  */
 function ValuePage({ editing, command }: { readonly editing: DimensionEditing; readonly command: string }) {
   const t = useTranslate();
-  const nameText = useNameText();
+  const nameLabel = useNameLabel();
   const locale = useUi((state) => state.locale);
   const entry = useValueEntry(editing, true);
   const asking = commandById(command);
@@ -201,7 +201,7 @@ function ValuePage({ editing, command }: { readonly editing: DimensionEditing; r
         }}
         cancel={{ enabled: true, run: entry.close, label: t('common.cancel'), icon: 'cancel' }}
       />
-      {entry.refused && <ErrorBox text={requestErrorText(locale, entry.refused, nameText)} />}
+      {entry.refused && <ErrorBox message={requestErrorMessage(locale, entry.refused, nameLabel)} />}
       <Section title="pm.parameters" icon={asking.icon}>
         <label className="pm-row">
           <span className="pm-label">{entry.title}</span>

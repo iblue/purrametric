@@ -11,7 +11,7 @@ import {
   dragQuality,
   fineQuality,
   memoryLibrary,
-  nameText,
+  nameLabel,
   partName,
   type PartTests,
 } from '@purrametric/store';
@@ -117,6 +117,33 @@ function crossing(request: Request): ScriptedAnswer {
     : scripted;
 }
 
+/** The message shown with a text; the objects it names are elements of their own within it. */
+async function message(text: string): Promise<HTMLElement> {
+  return screen.findByText(
+    (_, element) => element?.classList.contains('message-text') === true && element.textContent === text,
+  );
+}
+
+/** The short label of a name of the session, in the language the tests render in. */
+function labelOf(app: ReturnType<typeof renderShell>['app'], name: number): string {
+  return nameLabel(app.store.getState().names, name, nameVocabulary('de'));
+}
+
+/** The answers for the test part, whose extrusion fails, with the side face 15 and a place in its error. */
+function failingAtSide(request: Request): ScriptedAnswer {
+  const scripted = answer(request);
+  if (scripted.kind !== 'ok' || scripted.body.type !== 'part') {
+    return scripted;
+  }
+  const position: [number, number, number] = [1, 2, 3];
+  const features = scripted.body.part.features.map((f) =>
+    f.status.type === 'failed'
+      ? { ...f, status: { ...f.status, error: { ...f.status.error, objects: [15], position } } }
+      : f,
+  );
+  return { ...scripted, body: { ...scripted.body, part: { ...scripted.body.part, features } } };
+}
+
 /** The answers for the test part with a place in the error of its extrusion, which fails, as previewed. */
 function placed(request: Request): ScriptedAnswer {
   const scripted = answer(request);
@@ -162,6 +189,29 @@ describe('Shell', () => {
     const failed = await row(feature('Extrude', 1));
     expect(failed.className).toContain('has-error');
     expect(failed.title).toBe(t('error.Operation.Sweep.TooShort', { n0: 0.001 }));
+  });
+
+  it('marks the objects and the place of the error of a failed feature whose row is hovered or selected', async () => {
+    const viewer = new ViewerDouble();
+    renderShell({ viewer, answer: failingAtSide });
+    const failed = await row(feature('Extrude', 1));
+    const marked = () => viewer.emphasis.find((set) => set.emphasis === 'error')?.names;
+    await waitFor(() => expect(marked()).toEqual([]));
+    expect(viewer.errorMarkers).toEqual([]);
+    fireEvent.pointerEnter(failed);
+    await waitFor(() => expect(marked()).toEqual([15]));
+    expect(viewer.errorMarkers).toEqual([[1, 2, 3]]);
+    fireEvent.pointerLeave(failed);
+    await waitFor(() => expect(marked()).toEqual([]));
+    expect(viewer.errorMarkers).toEqual([]);
+    // Selected, the marks stay while the pointer is elsewhere, e.g. turning the view.
+    fireEvent.click(failed);
+    await waitFor(() => expect(marked()).toEqual([15]));
+    expect(viewer.errorMarkers).toEqual([[1, 2, 3]]);
+    // A feature that built has nothing to mark.
+    fireEvent.click(await row(feature('Sketch', 1)));
+    await waitFor(() => expect(marked()).toEqual([]));
+    expect(viewer.errorMarkers).toEqual([]);
   });
 
   it('opens the sketch of a sketch feature on a double click, and hides the construction planes meanwhile', async () => {
@@ -789,9 +839,35 @@ describe('The part as a document', () => {
     fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(title().textContent).toBe(t('document.defaultName', { number: 1 }));
-    const side = nameText(app.store.getState().names, 15, nameVocabulary('de'));
-    expect(await screen.findByText(t('error.Export.Surface', { o0: side }))).toBeDefined();
+    expect(await message(t('error.Export.Surface', { o0: labelOf(app, 15) }))).toBeDefined();
     expect(environment.saved).toEqual([]);
+  });
+
+  it('names an object in a message by its short label, as a reference that hovers the object', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer, answer: refusingSurfaces });
+    await row(feature('Sketch', 1));
+    fireEvent.click(screen.getByRole('button', { name: t('command.exportStep') }));
+    fireEvent.submit(await screen.findByRole('textbox', { name: t('naming.name') }));
+    const toast = await message(t('error.Export.Surface', { o0: labelOf(app, 15) }));
+    const reference = within(toast).getByText(labelOf(app, 15));
+    expect(reference.className).toBe('object-ref');
+    fireEvent.pointerEnter(reference);
+    expect(app.store.getState().hover).toBe(15);
+    await waitFor(() => expect(viewer.emphasis.find((set) => set.emphasis === 'hover')?.names).toEqual([15]));
+    expect(reference.className).toBe('object-ref hover');
+    fireEvent.pointerLeave(reference);
+    expect(app.store.getState().hover).toBeNull();
+    expect(reference.className).toBe('object-ref');
+    // The object hovered elsewhere lights its reference too.
+    act(() => app.actions.setHover(15));
+    expect(reference.className).toBe('object-ref hover');
+    act(() => app.actions.setHover(null));
+    // A message that leaves the page from under the pointer ends the hover of its reference.
+    fireEvent.pointerEnter(reference);
+    fireEvent.click(toast);
+    await waitFor(() => expect(screen.queryByText(labelOf(app, 15))).toBeNull());
+    expect(app.store.getState().hover).toBeNull();
   });
 
   it('names an unnamed part before it is downloaded', async () => {
@@ -1326,9 +1402,9 @@ describe('Viewport', () => {
       throw new Error('the test part has an extrusion second');
     }
     act(() => app.actions.beginFeature(spec, 11, true));
-    await waitFor(() => expect(viewer.errorMarker).toEqual([1, 2, 3]));
+    await waitFor(() => expect(viewer.errorMarkers).toEqual([[1, 2, 3]]));
     await act(() => app.actions.cancelFeature());
-    await waitFor(() => expect(viewer.errorMarker).toBeNull());
+    await waitFor(() => expect(viewer.errorMarkers).toEqual([]));
   });
 
   it('keeps sliding the knob of a connector when the preview of the loft reports no connectors', async () => {

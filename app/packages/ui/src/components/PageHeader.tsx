@@ -2,7 +2,9 @@
 // box that shows why a page's answer from the kernel failed.
 import type { CommandContext } from '../commands/command';
 import { commandById } from '../commands/registry';
+import type { Message } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
+import { MessageText } from './MessageText';
 
 /** What a button of the head does. */
 export interface PageAction {
@@ -64,12 +66,12 @@ export function PageHeader({ icon, title, ok, cancel }: PageHeaderProps) {
   );
 }
 
-/** Why a page's answer failed, as an alert. */
-export function ErrorBox({ text }: { readonly text: string }) {
+/** Why a page's answer failed, as an alert; the objects the message names are references to them. */
+export function ErrorBox({ message }: { readonly message: Message }) {
   return (
     <div className="pm-error" role="alert">
       <Icon name="error" />
-      <span>{text}</span>
+      <MessageText message={message} />
     </div>
   );
 }

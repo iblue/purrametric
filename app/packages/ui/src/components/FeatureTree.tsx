@@ -2,12 +2,13 @@
 // the order of regeneration, with the rollback bar between them. A sketch or construction plane that a feature consumes
 // stands inside that feature, which opens with its chevron, as the kernel reports it (`consumedBy`): the sketch of an
 // extrusion, the plane under the sketch that lies on it. A feature shows its status (failed with the reason as
-// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane); a double click edits it, the
-// context menu offers the feature commands. The context menu of a base plane offers the features placed on it (a
-// sketch, a construction plane) and to look at it; that of a plane feature offers both, as its plane and as a feature.
-// The rollback bar can be dragged between the features at the top; dropped before one, it rolls back what that feature
-// consumes too. Hovering a row emphasizes what it stands for in the 3D view; hovering an object anywhere lights up the
-// rows of the features that made it and of the body it belongs to.
+// tooltip, not computed, suppressed, behind the rollback bar, a hidden sketch or plane); the 3D view marks the objects
+// and the place of the reason while the row of a failed feature is hovered or selected. A double click edits a
+// feature, the context menu offers the feature commands. The context menu of a base plane offers the features placed
+// on it (a sketch, a construction plane) and to look at it; that of a plane feature offers both, as its plane and as a
+// feature. The rollback bar can be dragged between the features at the top; dropped before one, it rolls back what
+// that feature consumes too. Hovering a row emphasizes what it stands for in the 3D view; hovering an object anywhere
+// lights up the rows of the features that made it and of the body it belongs to.
 import type { BasePlane, FeatureView, NameId, Revived } from '@purrametric/protocol';
 import { hoveredRows } from '@purrametric/store';
 import { Fragment, type PointerEvent, type ReactNode, useMemo, useRef, useState } from 'react';
@@ -17,7 +18,8 @@ import { FEATURE_MENU, PLANE_MENU } from '../commands/registry';
 import { useAppState, useNameLabel, useNameText, useTranslate, useUi, useUiContext } from '../context';
 import { FEATURES, openFeature, openPlacedOn, placementCommands } from '../features/registry';
 import { pickIntoDraft } from '../features/pages';
-import { errorText, warningText } from '../i18n/errors';
+import { errorMessage, warningMessage } from '../i18n/errors';
+import { messageText } from '../i18n/i18n';
 import { Icon, type IconName } from '../icons';
 
 /** The base planes in the order the tree lists them. */
@@ -293,8 +295,13 @@ export function FeatureTree() {
   /** The row of the feature of `node` at `depth` and, if it is open, the rows of what it consumes below it. */
   const featureRows = (node: TreeNode, depth: number): ReactNode => {
     const { feature, index } = node;
-    const failed = feature.status.type === 'failed' ? errorText(locale, feature.status.error, nameText) : null;
-    const warned = feature.warnings.map((warning) => warningText(locale, warning, nameText)).join('\n');
+    // The tip of a row is plain text: it names the objects by their labels. Which objects they are shows in the view
+    // while the row is hovered or selected.
+    const failed =
+      feature.status.type === 'failed' ? messageText(errorMessage(locale, feature.status.error, nameLabel)) : null;
+    const warned = feature.warnings
+      .map((warning) => messageText(warningMessage(locale, warning, nameLabel)))
+      .join('\n');
     const classes = [
       feature.suppressed ? 'suppressed' : '',
       feature.hidden ? 'hidden-feature' : '',

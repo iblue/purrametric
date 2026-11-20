@@ -1,18 +1,22 @@
 import { PROTOCOL_VERSION } from '@purrametric/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { errorText, noticeText, requestErrorText, warningText } from './errors';
+import { errorMessage, noticeMessage, requestErrorMessage, warningMessage } from './errors';
 import {
   DICTIONARIES,
   formatNumber,
   formatMeasures,
   formatTime,
   isMessageKey,
+  listMessage,
   listText,
   LOCALES,
+  type Message,
+  messageText,
   parametersOf,
   preferredLocale,
   translate,
+  translateMessage,
 } from './i18n';
 import { nameVocabulary } from './vocabulary';
 
@@ -187,10 +191,10 @@ describe('the codes of a hole', () => {
 
   it('name the measure and its value', () => {
     const error = { code: 'Parameter.HeadNotWiderThanBore', objects: [], numbers: [4, 5], position: null };
-    expect(errorText('en', error, nameOf)).toBe(
+    expect(messageText(errorMessage('en', error, nameOf))).toBe(
       translate('en', 'error.Parameter.HeadNotWiderThanBore', { n0: 4, n1: 5 }),
     );
-    expect(errorText('en', error, nameOf)).toContain('4 mm');
+    expect(messageText(errorMessage('en', error, nameOf))).toContain('4 mm');
   });
 });
 
@@ -209,6 +213,65 @@ describe('translate', () => {
   it('rounds to the shown digits', () => {
     expect(formatNumber('en', 9.999999)).toBe('10');
     expect(formatNumber('de', 1.234)).toBe('1,23');
+  });
+});
+
+/** An object as a piece of a message, called by its number. */
+function object(name: number): Message[number] {
+  return { kind: 'object', name, text: `#${name}` };
+}
+
+describe('translateMessage', () => {
+  it('keeps the objects among the values as pieces between the words of the text', () => {
+    expect(translateMessage('en', 'error.Sketch.NotOnEntity', { o0: [object(3)], o1: [object(4)] })).toEqual(
+      DICTIONARIES.en['error.Sketch.NotOnEntity']
+        .split(/(\{o\d\})/)
+        .filter((piece) => piece !== '')
+        .map((piece) => (piece === '{o0}' ? object(3) : piece === '{o1}' ? object(4) : { kind: 'text', text: piece })),
+    );
+  });
+
+  it('writes texts and numbers into the words around them, numbers as the language does', () => {
+    expect(translateMessage('de', 'error.Parameter.LengthNotPositive', { n0: -2.5 })).toEqual([
+      { kind: 'text', text: DICTIONARIES.de['error.Parameter.LengthNotPositive'].replace('{n0}', '-2,5') },
+    ]);
+    expect(translateMessage('en', 'notice.stored', { name: 'Bracket' })).toEqual([
+      { kind: 'text', text: DICTIONARIES.en['notice.stored'].replace('{name}', 'Bracket') },
+    ]);
+  });
+
+  it('keeps a parameter without value visible', () => {
+    expect(translateMessage('en', 'tree.bodies')).toEqual([{ kind: 'text', text: DICTIONARIES.en['tree.bodies'] }]);
+  });
+
+  it('is the text of the key once its pieces are joined', () => {
+    const values = { o0: [object(3)], o1: [object(4)] };
+    expect(messageText(translateMessage('en', 'error.Sketch.NotOnEntity', values))).toBe(
+      translate('en', 'error.Sketch.NotOnEntity', { o0: '#3', o1: '#4' }),
+    );
+  });
+});
+
+describe('listMessage', () => {
+  it('puts the words of the language between the items, which stay pieces of their own', () => {
+    expect(listMessage('en', [object(1), object(2), object(3)])).toEqual([
+      object(1),
+      { kind: 'text', text: ', ' },
+      object(2),
+      { kind: 'text', text: ', and ' },
+      object(3),
+    ]);
+    expect(listMessage('de', [object(1), object(2)])).toEqual([object(1), { kind: 'text', text: ' und ' }, object(2)]);
+  });
+
+  it('is one item alone, and nothing without items', () => {
+    expect(listMessage('en', [object(1)])).toEqual([object(1)]);
+    expect(listMessage('en', [])).toEqual([]);
+  });
+
+  it('reads as the list of the texts of its items', () => {
+    const items = [object(1), object(2), object(3)];
+    expect(messageText(listMessage('de', items))).toBe(listText('de', ['#1', '#2', '#3']));
   });
 });
 
@@ -234,69 +297,103 @@ function nameOf(name: number): string {
   return `#${name}`;
 }
 
-describe('warningText', () => {
+describe('warningMessage', () => {
   it('takes the text of a code from the dictionary and names its objects', () => {
     const warning = { code: 'Sweep.SelfIntersecting', objects: [4], numbers: [], position: null };
-    expect(warningText('en', warning, nameOf)).toContain('#4');
+    expect(messageText(warningMessage('en', warning, nameOf))).toContain('#4');
   });
 
   it('shows the code of a warning without a text', () => {
     const warning = { code: 'Sweep.Future', objects: [], numbers: [], position: null };
-    expect(warningText('en', warning, nameOf)).toContain('Sweep.Future');
+    expect(messageText(warningMessage('en', warning, nameOf))).toContain('Sweep.Future');
   });
 });
 
-describe('errorText', () => {
+describe('errorMessage', () => {
   it('fills the objects and numbers of an error', () => {
     const error = { code: 'Sketch.NotOnEntity', objects: [3, 4], numbers: [], position: null };
-    expect(errorText('en', error, nameOf)).toBe(
+    expect(messageText(errorMessage('en', error, nameOf))).toBe(
       DICTIONARIES.en['error.Sketch.NotOnEntity'].replace('{o0}', '#3').replace('{o1}', '#4'),
+    );
+  });
+
+  it('has every object it names as a piece of its own, by the name the caller calls it', () => {
+    const error = { code: 'Operation.Blend.Unclosed', objects: [7], numbers: [], position: null };
+    const [before, after] = DICTIONARIES.en['error.Operation.Blend.Unclosed'].split('{o0}');
+    expect(errorMessage('en', error, nameOf)).toEqual([
+      { kind: 'text', text: before },
+      object(7),
+      { kind: 'text', text: after },
+    ]);
+  });
+
+  it('lists the objects after the first as pieces too', () => {
+    const error = { code: 'Operation.Loft.GuideMissesSection', objects: [3, 4, 5], numbers: [0, 1], position: null };
+    const objects = errorMessage('en', error, nameOf).filter((part) => part.kind === 'object');
+    // The text names the rest before the first object.
+    expect(objects).toEqual([object(4), object(5), object(3)]);
+  });
+
+  it('keeps the objects of the error inside the text of an internal error', () => {
+    const error = { code: 'Operation.Blend.Unclosed', objects: [7], numbers: [], position: null };
+    const message = requestErrorMessage('en', { type: 'internal', error }, nameOf);
+    expect(message.filter((part) => part.kind === 'object')).toEqual([object(7)]);
+    expect(messageText(message)).toBe(
+      translate('en', 'requestError.internal', { error: messageText(errorMessage('en', error, nameOf)) }),
     );
   });
 
   it('names the objects after the first as the rest', () => {
     const error = { code: 'Operation.Loft.GuideMissesSection', objects: [3, 4, 5], numbers: [0, 1], position: null };
-    const text = errorText('en', error, nameOf);
+    const text = messageText(errorMessage('en', error, nameOf));
     expect(text).toContain('#3');
     expect(text).toContain(listText('en', ['#4', '#5']));
   });
 
   it('shows a code without a text', () => {
     const error = { code: 'Operation.Future.Thing', objects: [], numbers: [], position: null };
-    expect(errorText('en', error, nameOf)).toContain('Operation.Future.Thing');
+    expect(messageText(errorMessage('en', error, nameOf))).toContain('Operation.Future.Thing');
   });
 
   it('writes the refused requests', () => {
-    expect(requestErrorText('en', { type: 'unsupported', code: 'Sketch.Constraint' }, nameOf)).toBe(
+    expect(messageText(requestErrorMessage('en', { type: 'unsupported', code: 'Sketch.Constraint' }, nameOf))).toBe(
       DICTIONARIES.en['unsupported.Sketch.Constraint'],
     );
-    expect(requestErrorText('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf)).toBe(
+    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchOpen' }, nameOf))).toBe(
       DICTIONARIES.de['requestError.wrongState'].replace('{code}', 'SketchOpen'),
     );
-    expect(requestErrorText('de', { type: 'sessionLost' }, nameOf)).toBe(DICTIONARIES.de['requestError.sessionLost']);
+    expect(messageText(requestErrorMessage('de', { type: 'sessionLost' }, nameOf))).toBe(
+      DICTIONARIES.de['requestError.sessionLost'],
+    );
   });
 
   it('writes the notices', () => {
-    expect(noticeText('de', { kind: 'autosaveUnopened' }, nameOf)).toBe(DICTIONARIES.de['notice.autosaveUnopened']);
-    expect(noticeText('en', { kind: 'sessionLost', cause: 'crashed' }, nameOf)).toBe(DICTIONARIES.en['notice.crashed']);
-    expect(noticeText('en', { kind: 'opened' }, nameOf)).toBe(DICTIONARIES.en['notice.opened']);
+    expect(messageText(noticeMessage('de', { kind: 'autosaveUnopened' }, nameOf))).toBe(
+      DICTIONARIES.de['notice.autosaveUnopened'],
+    );
+    expect(messageText(noticeMessage('en', { kind: 'sessionLost', cause: 'crashed' }, nameOf))).toBe(
+      DICTIONARIES.en['notice.crashed'],
+    );
+    expect(messageText(noticeMessage('en', { kind: 'opened' }, nameOf))).toBe(DICTIONARIES.en['notice.opened']);
   });
 
   it('writes a refused change of the model by the text of its error, with its objects', () => {
     const error = { code: 'Reorder.DependsOn', objects: [5], numbers: [], position: null };
-    expect(requestErrorText('en', { type: 'refused', error }, nameOf)).toBe(
+    expect(messageText(requestErrorMessage('en', { type: 'refused', error }, nameOf))).toBe(
       DICTIONARIES.en['error.Reorder.DependsOn'].replace('{o0}', '#5'),
     );
   });
 
   it('writes a state the request needs by its own text', () => {
-    expect(requestErrorText('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf)).toBe(
+    expect(messageText(requestErrorMessage('de', { type: 'wrongState', code: 'SketchPlaced' }, nameOf))).toBe(
       DICTIONARIES.de['wrongState.SketchPlaced'],
     );
   });
 
   it('writes a handshake of another protocol version with both versions', () => {
-    expect(requestErrorText('de', { type: 'protocolVersion', kernel: PROTOCOL_VERSION + 1 }, nameOf)).toBe(
+    expect(
+      messageText(requestErrorMessage('de', { type: 'protocolVersion', kernel: PROTOCOL_VERSION + 1 }, nameOf)),
+    ).toBe(
       DICTIONARIES.de['connection.incompatible']
         .replace('{kernel}', String(PROTOCOL_VERSION + 1))
         .replace('{ui}', String(PROTOCOL_VERSION)),

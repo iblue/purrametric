@@ -160,8 +160,8 @@ class ViewerImpl implements Viewer {
   /** The marks last uploaded. */
   private marksUploaded: MarkGeometry | null = null;
   private originShown = true;
-  /** The place of an error to mark, or none. */
-  private errorMarker: Vec3 | null = null;
+  /** The places of errors to mark. */
+  private errorMarkers: readonly Vec3[] = [];
   private displayStyle: DisplayStyle = 'shadedWithEdges';
   /** The section the model is cut by, with a unit normal, or none. */
   private section: Section | null = null;
@@ -294,8 +294,8 @@ class ViewerImpl implements Viewer {
     return swatch;
   }
 
-  setErrorMarker(position: Vec3 | null): void {
-    this.errorMarker = position;
+  setErrorMarkers(positions: readonly Vec3[]): void {
+    this.errorMarkers = positions;
     this.requestRender();
   }
 
@@ -760,7 +760,7 @@ class ViewerImpl implements Viewer {
         originShown: this.originShown,
         planeLabels: this.planeLabels(),
         axisLabels: this.axisLabels,
-        errorMarker: this.errorMarker,
+        errorMarkers: this.errorMarkers,
         selector: selector === null ? null : { faces: selectorFaces, highlighted: selector.highlighted },
       },
       this.painters,

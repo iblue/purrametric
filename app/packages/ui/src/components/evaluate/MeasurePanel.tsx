@@ -10,9 +10,10 @@ import { useEffect, useMemo } from 'react';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../../context';
 import { UNIT_LABELS } from '../../features/fields';
 import { displayValue, type ExpressionUnit } from '../../features/expression';
-import { requestErrorText } from '../../i18n/errors';
+import { requestErrorMessage } from '../../i18n/errors';
 import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import { evaluatedView } from '../../evaluate/views';
+import { MessageText } from '../MessageText';
 import { EvaluateFrame, SelectHint } from './EvaluateFrame';
 
 /** How many objects are measured: one alone, or two against each other. */
@@ -257,7 +258,7 @@ export function MeasurePanel() {
       {current?.pending === true && <p className="evaluate-hint">{t('measure.pending')}</p>}
       {current?.error && (
         <p className="evaluate-problem" role="alert">
-          {requestErrorText(locale, current.error, nameOf)}
+          <MessageText message={requestErrorMessage(locale, current.error, nameOf)} />
         </p>
       )}
       {value?.pair && <RowTable caption={t('measure.pair')} rows={pairRows(value.pair, locale, t)} />}

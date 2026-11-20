@@ -8,9 +8,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '../context';
 import { displayValue } from '../features/expression';
 import { MeasureField } from '../features/fields';
-import { requestErrorText } from '../i18n/errors';
+import { requestErrorMessage } from '../i18n/errors';
 import { formatMeasures, listText, type Locale, type Translate } from '../i18n/i18n';
 import { Icon } from '../icons';
+import { MessageText } from './MessageText';
 
 /** One group of measured values, each row headed by its translated label. */
 interface MeasureGroup {
@@ -120,7 +121,11 @@ export function MassPropertiesPanel() {
         <p className="mass-scope">{scope}</p>
         <div aria-live="polite" aria-busy={current?.pending ?? (query !== null && current === null)}>
           {query !== null && (current === null || current.pending) && <p>{t('mass.pending')}</p>}
-          {current?.error && <p role="alert">{requestErrorText(locale, current.error, nameOf)}</p>}
+          {current?.error && (
+            <p role="alert">
+              <MessageText message={requestErrorMessage(locale, current.error, nameOf)} />
+            </p>
+          )}
           {current !== null && !current.pending && current.error === null && value === null && (
             <p>{t('mass.unavailable')}</p>
           )}

@@ -10,7 +10,7 @@ import { useAppState, useNameLabel, useTranslate, useUi, useUiContext } from '..
 import { changeEvaluateSettings } from '../../ui-store';
 import { CheckField, CountField, FactorField, MeasureField, Section } from '../../features/fields';
 import { displayValue, type ExpressionUnit } from '../../features/expression';
-import { requestErrorText } from '../../i18n/errors';
+import { requestErrorMessage } from '../../i18n/errors';
 import { type Locale, type MessageKey, type Translate } from '../../i18n/i18n';
 import {
   CONTINUITY_LEVELS,
@@ -20,6 +20,7 @@ import {
   SCALE_LIMITS,
 } from '../../evaluate/settings';
 import { evaluatedView } from '../../evaluate/views';
+import { MessageText } from '../MessageText';
 import { EvaluateFrame, SegmentedField, SelectHint } from './EvaluateFrame';
 import { Icon } from '../../icons';
 import { along, usePixelSize } from './marks';
@@ -413,7 +414,7 @@ export function ContinuityPanel() {
       {evaluation?.pending === true && <p className="evaluate-hint">{t('continuity.pending')}</p>}
       {evaluation?.error && (
         <p className="evaluate-problem" role="alert">
-          {requestErrorText(locale, evaluation.error, nameOf)}
+          <MessageText message={requestErrorMessage(locale, evaluation.error, nameOf)} />
         </p>
       )}
       {evaluation?.value && (

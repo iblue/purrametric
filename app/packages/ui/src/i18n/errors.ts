@@ -1,121 +1,133 @@
-// The texts of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
-// by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the names of the objects in order,
-// `{objects}` all of them, `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses),
-// `{n0}`, `{n1}`, … the numbers.
+// The messages of the kernel's errors and of the store's notices. The kernel sends codes with data; the text is chosen
+// by the code, and the data fill its parameters: `{o0}`, `{o1}`, … are the objects in order, `{objects}` all of them,
+// `{rest}` all of them after the first (e.g. the curves of a guide after the sketch it misses), `{n0}`, `{n1}`, … the
+// numbers. An object stands in the message as a piece of its own, by the label the caller gives it, so that the page
+// can show it as a reference to the object.
 import { PROTOCOL_VERSION, type NameId, type Revived, type ErrorView, type RequestError } from '@purrametric/protocol';
 import type { NoticeMessage } from '@purrametric/store';
 
-import { isMessageKey, listText, type Locale, type MessageParams, translate } from './i18n';
+import {
+  isMessageKey,
+  listMessage,
+  type Locale,
+  type Message,
+  type MessagePart,
+  type MessageValues,
+  translateMessage,
+} from './i18n';
 
-/** The text of a name, from the session's name table. */
+/** What a message calls an object: its short label, from the session's name table. */
 export type NameTextOf = (name: NameId) => string;
 
 /** The parameters an error's data fill. */
-function errorParams(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageParams {
-  const params: Record<string, string | number> = {
+function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): MessageValues {
+  const objects = error.objects.map((name): MessagePart => ({ kind: 'object', name, text: nameOf(name) }));
+  const values: Record<string, string | number | Message> = {
     code: error.code,
-    objects: listText(locale, error.objects.map(nameOf)),
-    rest: listText(locale, error.objects.slice(1).map(nameOf)),
+    objects: listMessage(locale, objects),
+    rest: listMessage(locale, objects.slice(1)),
   };
-  error.objects.forEach((name, i) => {
-    params[`o${i}`] = nameOf(name);
+  objects.forEach((object, i) => {
+    values[`o${i}`] = [object];
   });
   error.numbers.forEach((value, i) => {
-    params[`n${i}`] = value;
+    values[`n${i}`] = value;
   });
-  return params;
+  return values;
 }
 
 /**
- * The text of an error of the kernel, by its code; a code without a text shows a general text with the code.
+ * The message of an error of the kernel, by its code; a code without a text shows a general text with the code.
  *
  * # Preconditions
  * None.
  */
-export function errorText(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): string {
+export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): Message {
   const key = `error.${error.code}`;
-  const params = errorParams(locale, error, nameOf);
-  return isMessageKey(key) ? translate(locale, key, params) : translate(locale, 'error.unknownCode', params);
+  return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
 }
 
 /**
- * The text of a warning of the kernel about a feature that built, by its code; a code without a text shows a general
- * text with the code.
+ * The message of a warning of the kernel about a feature that built, by its code; a code without a text shows a
+ * general text with the code.
  *
  * # Preconditions
  * None.
  */
-export function warningText(locale: Locale, warning: Revived<ErrorView>, nameOf: NameTextOf): string {
+export function warningMessage(locale: Locale, warning: Revived<ErrorView>, nameOf: NameTextOf): Message {
   const key = `warning.${warning.code}`;
-  const params = errorParams(locale, warning, nameOf);
-  return isMessageKey(key) ? translate(locale, key, params) : translate(locale, 'warning.unknownCode', params);
+  return translateMessage(
+    locale,
+    isMessageKey(key) ? key : 'warning.unknownCode',
+    errorValues(locale, warning, nameOf),
+  );
 }
 
 /**
- * The text of a request the kernel refused as a whole.
+ * The message of a request the kernel refused as a whole.
  *
  * # Preconditions
  * None.
  */
-export function requestErrorText(locale: Locale, error: Revived<RequestError>, nameOf: NameTextOf): string {
+export function requestErrorMessage(locale: Locale, error: Revived<RequestError>, nameOf: NameTextOf): Message {
   switch (error.type) {
     case 'badRequest':
-      return translate(locale, 'requestError.badRequest');
+      return translateMessage(locale, 'requestError.badRequest');
     case 'unsupported': {
       const key = `unsupported.${error.code}`;
       return isMessageKey(key)
-        ? translate(locale, key)
-        : translate(locale, 'requestError.unsupported', { code: error.code });
+        ? translateMessage(locale, key)
+        : translateMessage(locale, 'requestError.unsupported', { code: error.code });
     }
     case 'wrongState': {
       // A state the request needs may have its own text, e.g. `SketchPlaced`, which tells how to get there.
       const own = `wrongState.${error.code}`;
       return isMessageKey(own)
-        ? translate(locale, own)
-        : translate(locale, 'requestError.wrongState', { code: error.code });
+        ? translateMessage(locale, own)
+        : translateMessage(locale, 'requestError.wrongState', { code: error.code });
     }
     case 'protocolVersion':
-      return translate(locale, 'connection.incompatible', {
+      return translateMessage(locale, 'connection.incompatible', {
         kernel: String(error.kernel),
         ui: String(PROTOCOL_VERSION),
       });
     case 'refused':
     case 'sketch':
-      return errorText(locale, error.error, nameOf);
+      return errorMessage(locale, error.error, nameOf);
     case 'sessionLost':
-      return translate(locale, 'requestError.sessionLost');
+      return translateMessage(locale, 'requestError.sessionLost');
     case 'internal':
-      return translate(locale, 'requestError.internal', { error: errorText(locale, error.error, nameOf) });
+      return translateMessage(locale, 'requestError.internal', { error: errorMessage(locale, error.error, nameOf) });
   }
 }
 
 /**
- * The text of a notice of the store.
+ * The message of a notice of the store.
  *
  * # Preconditions
  * None.
  */
-export function noticeText(locale: Locale, message: NoticeMessage, nameOf: NameTextOf): string {
+export function noticeMessage(locale: Locale, message: NoticeMessage, nameOf: NameTextOf): Message {
   switch (message.kind) {
     case 'requestFailed':
-      return requestErrorText(locale, message.error, nameOf);
+      return requestErrorMessage(locale, message.error, nameOf);
     case 'featureFailed':
-      return errorText(locale, message.error, nameOf);
+      return errorMessage(locale, message.error, nameOf);
     case 'sessionLost':
-      return translate(locale, `notice.${message.cause}`);
+      return translateMessage(locale, `notice.${message.cause}`);
     case 'autosaveUnopened':
-      return translate(locale, 'notice.autosaveUnopened');
+      return translateMessage(locale, 'notice.autosaveUnopened');
     case 'unreachable':
-      return translate(locale, 'notice.unreachable');
+      return translateMessage(locale, 'notice.unreachable');
     case 'unavailable':
-      return translate(locale, 'notice.unavailable');
+      return translateMessage(locale, 'notice.unavailable');
     case 'opened':
-      return translate(locale, 'notice.opened');
+      return translateMessage(locale, 'notice.opened');
     case 'stored':
-      return translate(locale, 'notice.stored', { name: message.name });
+      return translateMessage(locale, 'notice.stored', { name: message.name });
     case 'libraryFailed':
-      return translate(locale, `notice.libraryFailed.${message.operation}`);
+      return translateMessage(locale, `notice.libraryFailed.${message.operation}`);
     case 'fileUnreadable':
-      return translate(locale, 'notice.fileUnreadable');
+      return translateMessage(locale, 'notice.fileUnreadable');
   }
 }
