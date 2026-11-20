@@ -67,7 +67,9 @@ mod traced;
 mod triangulation;
 
 pub use align::LoopPiece;
-pub use blend_build::{BLEND_MARCH_HALVINGS, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended};
+pub use blend_build::{
+    BLEND_MARCH_HALVINGS, ContactContinuation, GeometricAlgorithmsBlendSurface, GeometricAlgorithmsBlended,
+};
 pub use create::{Extruded, GuidedEnd, Lofted, Revolved, SweptAlong, guided_loft, loft};
 pub use flatten::Flattened;
 pub use march::IntersectionContinuation;
@@ -514,6 +516,32 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// [`GeometricAlgorithmsCurve::intersect_curve`], knowing with `beyond` what continues this curve and `other`
+    /// (in that order) beyond the ends of their data by their definitions ([`Continuation`]), e.g. the continuations
+    /// of two edges. The contact of a common point is decided by the curves along their whole extension: where the
+    /// data of a curve end before the curves have parted ([`DomainLimit::EndOfData`]), it is followed along its
+    /// continuation; without one (its entry of `beyond` gives none) the curve ends there. Each entry is asked once at
+    /// most, and only where a contact is followed across an end of the data of its curve.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`], for the ranges `range` of this curve and `other_range`
+    /// of `other`; each entry of `beyond` gives the continuation of its curve.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::intersect_curve`]; where a contact is followed across an end of the data,
+    /// the pieces of the continuation it asks for.
+    fn intersect_curve_knowing(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        beyond: [&dyn Fn() -> Option<Arc<dyn Continuation>>; 2],
+    ) -> Result<CurveIntersection, IntersectionError>;
+
     /// Where the curve over `range` comes closest to `other` over `other_range`, if it comes within `within` of it:
     /// the parameter on this curve, the one on `other` and their distance; the ends of both ranges count. Empty if
     /// the curves stay farther apart than `within` everywhere. E.g. where a contact curve passes nearest to an edge,
@@ -603,17 +631,26 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<CurveSurfaceIntersection, IntersectionError>;
 
-    /// [`GeometricAlgorithmsCurve::intersect_surface`], knowing besides the carriers of the curve itself
-    /// ([`Curve::carriers`]) the surfaces `known` it lies on with its curves there, e.g. the faces of the lanes of an
-    /// edge with the curves of the lanes. Where the general way would decide, a carrier whose surface is `surface`
-    /// with its parameters moved ([`Surface::parameter_shift_onto`]) gives the section of the whole range with its
-    /// curve moved onto `surface` (and by whole periods to where the fit of the general way starts), if the curve lies
-    /// within `tol` of that curve at the start values of the general way: the same section as the general way within
-    /// the tolerance, without the probes and the fit. The closed forms stay as they are.
+    /// [`GeometricAlgorithmsCurve::intersect_surface`], knowing more of the curve than its data: besides the carriers
+    /// of the curve itself ([`Curve::carriers`]) the surfaces `known` it lies on with its curves there, e.g. the faces
+    /// of the lanes of an edge with the curves of the lanes; and with `beyond` what continues it beyond the ends of
+    /// its data by its definition ([`Continuation`]), e.g. the continuation of an edge.
+    ///
+    /// Where the general way would decide, a carrier whose surface is `surface` with its parameters moved
+    /// ([`Surface::parameter_shift_onto`]) gives the section of the whole range with its curve moved onto `surface`
+    /// (and by whole periods to where the fit of the general way starts), if the curve lies within `tol` of that curve
+    /// at the start values of the general way: the same section as the general way within the tolerance, without the
+    /// probes and the fit. The closed forms stay as they are.
+    ///
+    /// The contact of a point is decided by the curve along its whole extension. Where the data of the curve end
+    /// before it has left the surface ([`DomainLimit::EndOfData`]), it is followed along its continuation; without
+    /// one (`beyond` gives none) the curve ends there, and the point counts as piercing. `beyond` is asked once at
+    /// most, and only where a contact is followed across an end of the data.
     ///
     /// # Preconditions
-    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`]; the curve of each carrier in `known` is defined over
-    /// [t0, t1] at the parameter of the curve.
+    /// Those of [`GeometricAlgorithmsCurve::intersect_surface`], for the range `range` of the curve; the curve of each
+    /// carrier in `known` is defined over that range at the parameter of the curve; `beyond` gives the continuation
+    /// of this curve.
     ///
     /// # Errors
     /// Those of [`GeometricAlgorithmsCurve::intersect_surface`].
@@ -621,15 +658,16 @@ pub trait GeometricAlgorithmsCurve {
     /// # Cost
     /// Per carrier a comparison of the surfaces; for the first one that `surface` shifts onto, one evaluation of the
     /// curve, of the curve of the carrier and of the surface per start value. Otherwise that of
-    /// [`GeometricAlgorithmsCurve::intersect_surface`].
+    /// [`GeometricAlgorithmsCurve::intersect_surface`]; where a contact is followed across an end of the data, the
+    /// pieces of the continuation it asks for.
     fn intersect_surface_knowing(
         &self,
         surface: &Surface,
-        t0: f64,
-        t1: f64,
+        range: (f64, f64),
         uv: Box2,
         tol: f64,
         known: &[Carrier<'_>],
+        beyond: &dyn Fn() -> Option<Arc<dyn Continuation>>,
     ) -> Result<CurveSurfaceIntersection, IntersectionError>;
 
     /// The curve beyond `from`, an end of the range it is used over, up to `target`, as the intersection of the
@@ -1532,6 +1570,17 @@ impl GeometricAlgorithmsCurve for Curve {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
     }
 
+    fn intersect_curve_knowing(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        beyond: [&dyn Fn() -> Option<Arc<dyn Continuation>>; 2],
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::intersect_curve_knowing(self, other, range, other_range, tol, beyond)
+    }
+
     fn closest_approach(
         &self,
         range: (f64, f64),
@@ -1556,13 +1605,13 @@ impl GeometricAlgorithmsCurve for Curve {
     fn intersect_surface_knowing(
         &self,
         surface: &Surface,
-        t0: f64,
-        t1: f64,
+        range: (f64, f64),
         uv: Box2,
         tol: f64,
         known: &[Carrier<'_>],
+        beyond: &dyn Fn() -> Option<Arc<dyn Continuation>>,
     ) -> Result<CurveSurfaceIntersection, IntersectionError> {
-        curve_surface::intersect_surface_knowing(self, surface, t0, t1, uv, tol, known)
+        curve_surface::intersect_surface_knowing(self, surface, range, uv, tol, known, beyond)
     }
 
     fn continued_on(

@@ -6,7 +6,7 @@
     "name": "Fillet 20",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "6dc05c3bb6dbe010",
+  "hash": "7d528c5c79d2863b",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -153,20 +153,20 @@
         "BandParts": 78,
         "BlendSections": 574,
         "Classifications": 160,
-        "CurveEvaluations": 64135,
+        "CurveEvaluations": 63886,
         "CurveSurfaceIntersections": 226,
         "Fits": 64,
         "IsolationParts": 2236,
         "LeafCopies": 46,
         "MarchingSteps": 533,
-        "NewtonSolves": 5162,
-        "NewtonSteps": 4740,
+        "NewtonSolves": 5150,
+        "NewtonSteps": 4731,
         "NotConverged": 4,
-        "Projections": 5339,
+        "Projections": 5335,
         "QuadratureIntervals": 1864,
         "RootSteps": 6712,
         "SubdivisionPairs": 422,
-        "SurfaceEvaluations": 133560,
+        "SurfaceEvaluations": 133315,
         "SurfaceIntersections": 30
       }
     },
@@ -175,14 +175,14 @@
       "counters": {
         "BlendSections": 11396,
         "Classifications": 39,
-        "CurveEvaluations": 156981,
+        "CurveEvaluations": 156821,
         "Fits": 43,
-        "NewtonSolves": 22829,
-        "NewtonSteps": 27690,
+        "NewtonSolves": 22810,
+        "NewtonSteps": 27684,
         "NotConverged": 799,
-        "Projections": 1380,
+        "Projections": 1371,
         "RootSteps": 197,
-        "SurfaceEvaluations": 325248
+        "SurfaceEvaluations": 325094
       }
     }
   ]

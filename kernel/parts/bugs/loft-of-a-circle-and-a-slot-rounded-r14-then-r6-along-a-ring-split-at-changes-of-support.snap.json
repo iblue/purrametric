@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "154f22f31dff1c22",
+  "hash": "c4da4b6afe2e9e99",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -89,18 +89,18 @@
       "counters": {
         "BlendSections": 12666,
         "Classifications": 64,
-        "CurveEvaluations": 1201400,
+        "CurveEvaluations": 1201171,
         "CurveSurfaceIntersections": 32,
         "Fits": 59,
         "LeafCopies": 16,
-        "NewtonSolves": 25313,
-        "NewtonSteps": 36096,
+        "NewtonSolves": 25300,
+        "NewtonSteps": 36083,
         "NotConverged": 765,
-        "Projections": 1388,
+        "Projections": 1385,
         "QuadratureIntervals": 2331,
         "RootSteps": 230747,
         "SubdivisionPairs": 322,
-        "SurfaceEvaluations": 576809,
+        "SurfaceEvaluations": 576583,
         "SurfaceIntersections": 10
       }
     },
@@ -109,18 +109,18 @@
       "counters": {
         "BlendSections": 956,
         "Classifications": 64,
-        "CurveEvaluations": 120649,
+        "CurveEvaluations": 120541,
         "CurveSurfaceIntersections": 14,
         "Fits": 78,
         "LeafCopies": 25,
-        "NewtonSolves": 2981,
-        "NewtonSteps": 1981,
+        "NewtonSolves": 2971,
+        "NewtonSteps": 1979,
         "NotConverged": 50,
         "Projections": 1956,
         "QuadratureIntervals": 8831,
         "RootSteps": 13119,
         "SubdivisionPairs": 118,
-        "SurfaceEvaluations": 160655,
+        "SurfaceEvaluations": 160549,
         "SurfaceIntersections": 4
       }
     }

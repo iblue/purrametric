@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "06de8165726a3c1e",
+  "hash": "0f0c83eb3b5ca5aa",
   "bodies": [
     {
       "name": "Revolve 1 · Body()",
@@ -104,20 +104,20 @@
       "counters": {
         "BlendSections": 495,
         "Classifications": 70,
-        "CurveEvaluations": 39713,
+        "CurveEvaluations": 39361,
         "CurveSurfaceIntersections": 85,
         "Fits": 32,
         "IsolationParts": 823,
         "LeafCopies": 33,
         "MarchingSteps": 15,
-        "NewtonSolves": 4677,
-        "NewtonSteps": 7486,
+        "NewtonSolves": 4643,
+        "NewtonSteps": 7470,
         "NotConverged": 83,
-        "Projections": 2613,
+        "Projections": 2601,
         "QuadratureIntervals": 4402,
         "RootSteps": 2682,
         "SubdivisionPairs": 1805,
-        "SurfaceEvaluations": 87764,
+        "SurfaceEvaluations": 87419,
         "SurfaceIntersections": 33
       }
     }

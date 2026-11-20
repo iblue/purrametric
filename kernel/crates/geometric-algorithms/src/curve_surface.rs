@@ -53,21 +53,22 @@
 use std::cell::OnceCell;
 use std::cmp::Ordering;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
+use std::sync::Arc;
 
 use pm_geometry::{
-    Approach, Carrier, Circle, Curve, CurveApproximation, CurveEval, Cylinder, ExtrusionSurface, Frame, Line, Line2,
-    OrientedNormal, PCurve, PCurveEval, ParameterAxis, Plane, Surface, SurfaceDerivatives, SurfaceEval, WaveZeros,
-    periods_between, representative_from, representative_in,
+    Approach, Carrier, Circle, Continuation, Curve, CurveApproximation, CurveContinuation, CurveEval, Cylinder,
+    DomainLimit, ExtrusionSurface, Frame, Line, Line2, OrientedNormal, PCurve, PCurveEval, ParameterAxis, Plane,
+    Surface, SurfaceDerivatives, SurfaceEval, WaveZeros, periods_between, representative_from, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, LINEAR_RESOLUTION, Lipschitz, MIN_FEATURE_FACTOR, MODEL_EXTENT, OrientedBox, Placement,
-    Range, Roots, SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, equal_exact, is_finite_range,
-    is_sliver, larger_exact, largest_exact, nearest_approaches, part_bound, same_parameter, second_order_reach,
-    smaller_exact, sqrt,
+    Range, Roots, SolveError, Transform, UpperBound, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    equal_exact, is_finite_range, is_sliver, larger_exact, largest_exact, nearest_approaches, part_bound,
+    same_parameter, second_order_reach, smaller_exact, sqrt,
 };
 
 use crate::create::{distance_along, in_plane, inverse_at, on_cylinder};
-use crate::curve_curve::PROBE_GROWTH;
+use crate::curve_curve::{Beyond, PROBE_GROWTH, data_range, nothing_beyond};
 use crate::curve_distance::{foot_accuracy, foot_motion, is_longer_than, project, samples, with_moving_foot};
 use crate::patch_tree::{NODE_APPROXIMATION_SHARE, RIM_PLACE_SHARE, Tree};
 use crate::plane_crossing::{Height, is_parallel};
@@ -91,23 +92,25 @@ pub(crate) fn intersect_surface(
     uv: Box2,
     tol: f64,
 ) -> Result<CurveSurfaceIntersection, IntersectionError> {
-    intersect_surface_knowing(curve, surface, t0, t1, uv, tol, &[])
+    intersect_surface_knowing(curve, surface, (t0, t1), uv, tol, &[], &nothing_beyond)
 }
 
 /// See [`crate::GeometricAlgorithmsCurve::intersect_surface_knowing`]: [`intersect_surface`] with the carriers
-/// `known` besides those of the curve ([`Job::carried`]).
+/// `known` besides those of the curve ([`Job::carried`]) and with what continues the curve beyond the ends of its
+/// data ([`Job::contact`]).
 pub(crate) fn intersect_surface_knowing(
     curve: &Curve,
     surface: &Surface,
-    t0: f64,
-    t1: f64,
+    (t0, t1): (f64, f64),
     uv: Box2,
     tol: f64,
     known: &[Carrier<'_>],
+    beyond: Beyond<'_>,
 ) -> Result<CurveSurfaceIntersection, IntersectionError> {
     pm_trace::Trace::count(pm_trace::Counter::CurveSurfaceIntersections, 1);
     let job = Job {
         known,
+        beyond,
         ..Job::new(curve, surface, t0, t1, uv, tol)
     };
     job.traced()
@@ -208,6 +211,12 @@ struct Job<'g> {
     /// Surfaces the curve lies on with its curves there, given by the caller besides the carriers of the curve itself
     /// ([`Job::carried`]).
     known: &'g [Carrier<'g>],
+    /// What continues the curve beyond the ends of its data by its definition, as the caller knows it
+    /// ([`intersect_surface_knowing`]); asked on first use, where a contact is followed across such an end
+    /// ([`Job::contact`]).
+    beyond: Beyond<'g>,
+    /// The answer of `beyond`, once asked.
+    continuation: OnceCell<Option<Arc<dyn Continuation>>>,
 }
 
 /// The distance along a rim to which the projections of the probes place a foot held on it: the target of the
@@ -417,6 +426,8 @@ impl<'g> Job<'g> {
             general_position: true,
             near: OnceCell::new(),
             known: &[],
+            beyond: &nothing_beyond,
+            continuation: OnceCell::new(),
         }
     }
 
@@ -580,7 +591,13 @@ impl<'g> Job<'g> {
     /// A projection onto the surface and its normal at the foot; at a foot held along a rim also its derivatives up to
     /// the second order, for the motion of the foot (in `bend` and `across_rate`) and the turn of the normal with it.
     fn probe(&self, t: f64) -> Probe {
-        let d = self.curve.derivatives(t, 2);
+        self.probe_on(self.curve, t)
+    }
+
+    /// [`Job::probe`] at t on `curve`: the curve of the job, or more of it beyond the end of its data
+    /// ([`Job::contact`]).
+    fn probe_on(&self, curve: &Curve, t: f64) -> Probe {
+        let d = curve.derivatives(t, 2);
         let (uv, distance) = self.onto().project(d.at(0));
         let foot = self.surface.eval(uv.x, uv.y);
         let normal = self.surface.normal(uv.x, uv.y);
@@ -2133,9 +2150,15 @@ impl<'g> Job<'g> {
     /// where a point of the surface near the last foot lies nearer than that ([`Job::nearer_than`]) has not left, and
     /// needs no probe.
     ///
+    /// The whole extension of a curve whose data end ([`DomainLimit::EndOfData`]) is that of the object the data
+    /// describe: beyond that end the curve is followed along what its definition has there, piece by piece as far as
+    /// the steps go ([`Continuation::beyond`], from the continuation the caller knows). A curve ends there only where
+    /// nothing continues it or its definition ends as well.
+    ///
     /// # Cost
     /// About log₂(model space / tolerance) steps to each side at most, usually a few: per step a few evaluations of the
-    /// surface where the curve stays near it, otherwise a probe.
+    /// surface where the curve stays near it, otherwise a probe. Beyond an end of the data, a piece of the
+    /// continuation per step.
     fn contact(&self, t: f64, foot: Vec2) -> Contact {
         let probe = CONTACT_PROBE_FACTOR * self.tol;
         let speed = self.curve.derivative(t).length();
@@ -2147,6 +2170,8 @@ impl<'g> Job<'g> {
             let direction = if ahead { 1.0 } else { -1.0 };
             let mut step = self.tol / speed;
             let mut near = foot;
+            // The piece of the curve beyond the end of its data on this side that the steps have reached.
+            let mut more: Option<CurveContinuation> = None;
             while compare_exact(
                 step * speed,
                 2.0 * MODEL_EXTENT,
@@ -2154,20 +2179,38 @@ impl<'g> Job<'g> {
             ) != Ordering::Greater
             {
                 let x = t + direction * step;
-                let ended = if ahead {
-                    self.curve.domain(t, x).end.is_some()
-                } else {
-                    self.curve.domain(x, t).start.is_some()
+                // Why what is followed ends before x, if it does: the curve itself, or the piece beyond its data,
+                // which ends with its own data.
+                let ends = match &more {
+                    None if ahead => self.curve.domain(t, x).end,
+                    None => self.curve.domain(x, t).start,
+                    Some(piece) => {
+                        let (lo, hi) = data_range(&piece.curve);
+                        let past = if ahead {
+                            compare_parameters(x, hi) == Comparison::Greater
+                        } else {
+                            compare_parameters(x, lo) == Comparison::Less
+                        };
+                        past.then_some(DomainLimit::EndOfData)
+                    }
                 };
-                if ended {
-                    break;
+                if let Some(limit) = ends {
+                    let piece = (limit == DomainLimit::EndOfData)
+                        .then(|| self.continuation())
+                        .flatten()
+                        .and_then(|continuation| continuation.beyond(more.as_ref(), usize::from(ahead), x).ok());
+                    let Some(piece) = piece else {
+                        break;
+                    };
+                    more = Some(piece);
                 }
-                if let Some(uv) = self.nearer_than(x, near, probe) {
+                let curve = more.as_ref().map_or(self.curve, |piece| &piece.curve);
+                if let Some(uv) = self.nearer_than_on(curve, x, near, probe) {
                     near = uv;
                     step *= PROBE_GROWTH;
                     continue;
                 }
-                let p = self.probe(x);
+                let p = self.probe_on(curve, x);
                 near = p.foot;
                 if has_left(p.distance, probe) {
                     *side = p.leaving();
@@ -2177,6 +2220,11 @@ impl<'g> Job<'g> {
             }
         }
         contact_of(sides)
+    }
+
+    /// What continues the curve beyond the ends of its data, as the caller knows it; asked once.
+    fn continuation(&self) -> Option<Arc<dyn Continuation>> {
+        self.continuation.get_or_init(|| (self.beyond)()).clone()
     }
 
     /// The whole range as a section of the general way, if the curve lies on the surface (see the module): within
@@ -2298,11 +2346,17 @@ impl<'g> Job<'g> {
     /// One evaluation of the curve; per point of the surface tried one evaluation of the surface, and of its first
     /// derivatives where a step follows: usually the derivatives at the start and the point after one step.
     fn nearer_than(&self, t: f64, from: Vec2, reach: f64) -> Option<Vec2> {
+        self.nearer_than_on(self.curve, t, from, reach)
+    }
+
+    /// [`Job::nearer_than`] for the point at t of `curve`: the curve of the job, or more of it beyond the end of its
+    /// data ([`Job::contact`]).
+    fn nearer_than_on(&self, curve: &Curve, t: f64, from: Vec2, reach: f64) -> Option<Vec2> {
         if self.probes_whole_surface() {
             return None;
         }
         let range = self.probed();
-        let point = self.curve.eval(t);
+        let point = curve.eval(t);
         let nearer = |at: Vec3| {
             compare_exact(
                 point.dist(at),
@@ -2905,6 +2959,8 @@ mod tests {
             general_position: true,
             near: OnceCell::new(),
             known: &[],
+            beyond: &nothing_beyond,
+            continuation: OnceCell::new(),
         }
         .general()
         .expect("converges")
@@ -3047,6 +3103,8 @@ mod tests {
             general_position: true,
             near: OnceCell::new(),
             known: &[],
+            beyond: &nothing_beyond,
+            continuation: OnceCell::new(),
         }
     }
 
@@ -3317,7 +3375,8 @@ mod tests {
         );
         let target = Surface::Cylinder(Cylinder::new(moved, 6.0));
         let (t0, t1) = (0.0, 3.0);
-        let known = intersect_surface_knowing(&curve, &target, t0, t1, around(), TOL, &[lane]).expect("carried");
+        let known = intersect_surface_knowing(&curve, &target, (t0, t1), around(), TOL, &[lane], &nothing_beyond)
+            .expect("carried");
         assert!(known.points.is_empty());
         assert_eq!(known.sections.len(), 1);
         let s = &known.sections[0];
@@ -3884,6 +3943,8 @@ mod tests {
             general_position: true,
             near: OnceCell::new(),
             known: &[],
+            beyond: &nothing_beyond,
+            continuation: OnceCell::new(),
         };
         let Surface::Cylinder(c) = &surface else {
             unreachable!("a cylinder")
@@ -5471,5 +5532,67 @@ mod tests {
         assert_eq!(agree(&tilted, &cone, (0.0, TAU), range).points.len(), 2);
         let upright = circle(Vec3::new(0.0, 0.5, 2.0), Vec3::new(0.0, 1.0, 0.1), 3.0);
         agree(&upright, &cone, (0.0, TAU), range);
+    }
+
+    /// The data of the parabola (2 + `bend` · t², t, 0) over [lo, hi], which touches the cylinder of radius 2 about z
+    /// at t = 0, from outside for a bend above −1/4 and from inside below it: a fit that ends where its data end.
+    fn parabola(bend: f64, (lo, hi): (f64, f64)) -> Curve {
+        let (fit, _) = pm_geometry::NurbsCurve::fit(
+            vec![lo, hi],
+            |t| Ok(Vec3::new(2.0 + bend * t * t, t, 0.0)),
+            |_, fitted: Vec3, exact: Vec3| fitted.dist(exact),
+        )
+        .expect("a parabola is fitted");
+        Curve::Nurbs(Arc::new(fit.bounded([DomainLimit::EndOfData; 2])))
+    }
+
+    /// What continues the data of a parabola that end at t = 0 beyond that end: the parabola of the bend `bend`
+    /// there, as data that end where each piece was asked to.
+    #[derive(Debug)]
+    struct Bent {
+        bend: f64,
+    }
+
+    impl Continuation for Bent {
+        fn beyond(
+            &self,
+            from: Option<&CurveContinuation>,
+            end: usize,
+            target: f64,
+        ) -> Result<CurveContinuation, DomainLimit> {
+            assert_eq!(end, 1, "the data end at their end");
+            let start = from.map_or(0.0, |piece| data_range(&piece.curve).1);
+            // A contact follows the curve in space; its curves on surfaces are not asked for.
+            let unused = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
+            Ok(CurveContinuation {
+                curve: parabola(self.bend, (start, target)),
+                pcurves: [unused.clone(), unused],
+            })
+        }
+
+        fn extended(&self, _: &CurveContinuation, _: usize, _: f64) -> Result<CurveContinuation, DomainLimit> {
+            unreachable!("a contact asks for the pieces beyond the data")
+        }
+    }
+
+    #[test]
+    fn the_contact_at_the_end_of_the_data_of_a_curve_follows_what_continues_it() {
+        // The data of a parabola come up to the cylinder from outside and end where they touch it. Alone the curve
+        // ends there, and the point counts as piercing. Continued as the same parabola it leaves the cylinder to the
+        // outside again and touches it; continued with a bend into the cylinder it goes on inside and pierces it.
+        let (curve, surface) = (parabola(1.0, (-1.0, 0.0)), cylinder());
+        let contact = |beyond: Beyond<'_>| {
+            let job = Job {
+                beyond,
+                ..Job::new(&curve, &surface, -1.0, 0.0, region(), TOL)
+            };
+            job.contact(0.0, job.probe(0.0).foot)
+        };
+        let continued = |bend: f64| -> Arc<dyn Continuation> { Arc::new(Bent { bend }) };
+        assert_eq!(contact(&nothing_beyond), Contact::Transversal);
+        let outside = continued(1.0);
+        assert_eq!(contact(&|| Some(outside.clone())), Contact::Tangential);
+        let inside = continued(-1.0);
+        assert_eq!(contact(&|| Some(inside.clone())), Contact::Transversal);
     }
 }

@@ -4,11 +4,12 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use pm_face_algorithms::ExtendedEdge;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{IntersectionError, LoopPiece};
-use pm_geometry::{Blended, Curve, NormalSide, PCurve, PCurveEval, Surface};
+use pm_geometry::{Blended, Continuation, Curve, NormalSide, PCurve, PCurveEval, Surface};
 use pm_numerics::{Box2, Comparison, Vec3, compare_exact, compare_parameters, largest_tolerance};
 use pm_topology::{BlendKind, Direction, EdgeId, EdgeRef, FaceId, Facing, VertexId, World};
 
@@ -104,18 +105,21 @@ pub(super) struct SheetCurve {
 
 /// An edge extended across the end of the data of its curve, along which a curve of the sheet runs beyond its vertex
 /// ([`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`]): the curves of its lanes come with the
-/// continuation, on the surfaces of their faces, and nothing is fitted there.
+/// continuation, on the surfaces of their faces.
 ///
 /// Invariant: the curves in the parameter planes of `extended` are in the order of the lanes of the edge, which is
-/// also that of the lanes of every piece of it ([`World::split_edge`] gives each piece its lanes in that order).
-/// Established by [`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`].
+/// also that of the lanes of every piece of it ([`World::split_edge`] gives each piece its lanes in that order);
+/// `continuation` is the continuation of the edge that extended it. Established by
+/// [`pm_face_algorithms::FaceAlgorithmsEdgeRef::extended_beyond`] and its caller.
 ///
 /// # Cost
-/// The six curves of the extension, shared.
+/// The three curves of the extension and the continuation, shared.
 #[derive(Clone, Debug)]
 pub(super) struct AcrossTheData {
     /// The extension.
     pub extended: ExtendedEdge,
+    /// The continuation of the edge, which extends a piece of the edge as it is when the extension is merged into it.
+    pub continuation: Arc<dyn Continuation>,
 }
 
 impl AcrossTheData {

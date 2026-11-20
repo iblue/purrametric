@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "1ab67c055d0308bc",
+  "hash": "85be2994c4775cb2",
   "bodies": [
     {
       "name": "Sweep 1 · Body()",
@@ -122,20 +122,20 @@
       "counters": {
         "BlendSections": 3707,
         "Classifications": 62,
-        "CurveEvaluations": 90879,
+        "CurveEvaluations": 90839,
         "CurveSurfaceIntersections": 120,
         "Fits": 29,
         "IsolationParts": 678,
         "LeafCopies": 33,
         "MarchingSteps": 920,
-        "NewtonSolves": 9665,
-        "NewtonSteps": 10715,
+        "NewtonSolves": 9659,
+        "NewtonSteps": 10713,
         "NotConverged": 105,
-        "Projections": 2581,
+        "Projections": 2575,
         "QuadratureIntervals": 1879,
         "RootSteps": 568,
         "SubdivisionPairs": 4008,
-        "SurfaceEvaluations": 216303,
+        "SurfaceEvaluations": 216263,
         "SurfaceIntersections": 8
       }
     },
@@ -171,20 +171,20 @@
       "counters": {
         "BlendSections": 1602,
         "Classifications": 39,
-        "CurveEvaluations": 101441,
+        "CurveEvaluations": 101401,
         "CurveSurfaceIntersections": 14,
         "Fits": 27,
         "IsolationParts": 840,
         "LeafCopies": 21,
         "MarchingSteps": 440,
-        "NewtonSolves": 4631,
-        "NewtonSteps": 2564,
+        "NewtonSolves": 4625,
+        "NewtonSteps": 2562,
         "NotConverged": 3,
-        "Projections": 3024,
+        "Projections": 3018,
         "QuadratureIntervals": 4959,
         "RootSteps": 4567,
         "SubdivisionPairs": 2840,
-        "SurfaceEvaluations": 286142,
+        "SurfaceEvaluations": 286102,
         "SurfaceIntersections": 5
       }
     }

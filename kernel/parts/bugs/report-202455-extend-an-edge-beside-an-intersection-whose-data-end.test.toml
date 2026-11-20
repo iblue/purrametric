@@ -1,7 +1,7 @@
 description = "The rim of the side of a sweep is extended by 1 next to the edge in which that side meets a cylinder, the curve of an intersection whose data end at the rim: the edge grows along the intersection traced on."
 
 # Checked by hand, feature by feature from the part of the report of two faces and the round between them (area
-# 32941.0776, 29 edges, 22 vertices). A diameter of a half disc of radius R moved by d between the two arcs of its
+# 32941.0743, 29 edges, 22 vertices). A diameter of a half disc of radius R moved by d between the two arcs of its
 # circle, which grow by d each, ends as the chord at the height h = R · sin(d / R) and gains h · R · cos(d / R) + R · d.
 # - the diameter of one end of the extrusion (R = 30.289) by 12: 690.077; one new edge, one new vertex
 # - the diameter of the start of the sweep (R = 20.530) by 20: 606.486; two new edges, two new vertices
@@ -12,7 +12,7 @@ description = "The rim of the side of a sweep is extended by 1 next to the edge 
 # - the arc of the side of the sweep at its end, 25.144 long, by 1 along the torus: 25.145. Its neighbour at one end is
 #   the edge between the torus and the cylinder of the extrusion, the curve of an intersection whose data end at that
 #   vertex: it grows by 1 along the intersection, as a new edge of the torus with a new vertex.
-# Together 34 edges, 27 vertices, area 35688.2575. Before, the last extension was refused because the edge between the
+# Together 34 edges, 27 vertices, area 35688.2542. Before, the last extension was refused because the edge between the
 # torus and the cylinder had no data beyond its end.
 
 [[bodies]]
@@ -22,4 +22,4 @@ faces = 8
 edges = 34
 vertices = 27
 genus = 0
-area = 35688.25747728967
+area = 35688.25419048185

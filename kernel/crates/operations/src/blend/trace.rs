@@ -416,7 +416,7 @@ impl Continuations {
         self.of_edge
             .borrow_mut()
             .entry(e.id())
-            .or_insert_with(|| e.continuation().map(|c| Arc::new(c) as Arc<dyn Continuation>))
+            .or_insert_with(|| e.continuation())
             .clone()
     }
 }
@@ -1255,11 +1255,11 @@ pub(super) fn beyond_vertex(
     let Some(continuation) = along.of(e) else {
         return Some(own(Some(why)));
     };
-    match e.extended_beyond(continuation.as_ref(), usize::from(!at_start), target) {
+    match e.extended_beyond(continuation.as_ref(), usize::from(!at_start), target, None) {
         Ok(extended) => Some(EdgeBeyond {
             curve: extended.joined.curve.clone(),
             range: (lo, hi),
-            across: Some(AcrossTheData { extended }),
+            across: Some(AcrossTheData { extended, continuation }),
             short: None,
         }),
         Err(limit) => Some(own(Some(limit))),
@@ -8132,7 +8132,7 @@ impl<'w> Builder<'w> {
         });
         let hits = beyond
             .curve
-            .intersect_surface_knowing(&piece.blended.surface, s0, s1, piece.band(), tol, &carriers)
+            .intersect_surface_knowing(&piece.blended.surface, (s0, s1), piece.band(), tol, &carriers, &|| None)
             .map_err(|why| {
                 BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), super::SewPartner::Edge(x.id()), why)
             })?;
@@ -11624,26 +11624,19 @@ mod tests {
 
     #[test]
     fn an_edge_of_data_is_extended_across_the_ends_of_its_data_by_its_continuation() {
-        // At each end the piece beyond starts at the end of the data, and the curves joined with it are the curves of
-        // the edge over the data and the continuation beyond, on the surfaces of both faces up to the reach. Within
-        // the data the curve is its own extension, and asking to extend it there is a violated precondition.
+        // At each end the extended curves are the curves of the edge over the data and the continuation beyond, on
+        // the surfaces of both faces up to the reach. Within the data the curve is its own extension, and asking to
+        // extend it there is a violated precondition.
         let mut world = World::new();
         let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
         let e = world.edge(edge);
         let continuation = e.continuation().expect("data of two faces have a continuation");
         let step = (hi - lo) / 4.0;
-        for (end, reach, data_end) in [(0, lo - step, lo), (1, hi + step, hi)] {
+        for (end, reach) in [(0, lo - step), (1, hi + step)] {
             let extended = e
-                .extended_beyond(&continuation, end, reach)
+                .extended_beyond(continuation.as_ref(), end, reach, None)
                 .expect("the branch goes on");
-            assert_eq!(extended.end, end);
-            let beyond = extended.beyond.curve.domain(f64::NEG_INFINITY, f64::INFINITY);
-            let (b0, b1) = beyond.range.expect("the piece beyond").ends();
-            let starts = if end == 0 { b1 } else { b0 };
-            assert!(
-                pm_numerics::same_parameter(starts, data_end),
-                "{starts} against {data_end}"
-            );
+            assert_eq!((extended.end, extended.reach), (end, reach));
             for k in 0..=EXTENDED_SAMPLES {
                 let t = pm_numerics::part_bound(lo, hi, EXTENDED_SAMPLES, k);
                 let d = extended.joined.curve.eval(t).dist(e.curve().eval(t));
@@ -11656,7 +11649,7 @@ mod tests {
             on_the_faces_of(&world, edge, &extended.joined, range);
         }
         let within = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            e.extended_beyond(&continuation, 1, (lo + hi) / 2.0)
+            e.extended_beyond(continuation.as_ref(), 1, (lo + hi) / 2.0, None)
         }));
         assert!(within.is_err(), "within the data the curve is its own extension");
     }
@@ -11789,15 +11782,15 @@ mod tests {
         // data at both ends, on the surfaces of both faces with the curves of its lanes.
         let mut world = World::new();
         let (_, edge, (lo, hi)) = ring_cut_data_edge(&mut world);
-        let (t0, t1, extended) = {
+        let (t0, t1, extended, continuation) = {
             let e = world.edge(edge);
             let continuation = e.continuation().expect("data of two faces have a continuation");
             let step = (hi - lo) / 4.0;
             let extended = [(0, lo - step), (1, hi + step)].map(|(end, reach)| {
-                e.extended_beyond(&continuation, end, reach)
+                e.extended_beyond(continuation.as_ref(), end, reach, None)
                     .expect("the branch goes on")
             });
-            (e.t0(), e.t1(), extended)
+            (e.t0(), e.t1(), extended, continuation)
         };
         let split = |world: &mut World, e: EdgeId, t: f64| {
             let v = world.add_vertex(world.edge(e).curve().eval(t), None, None);
@@ -11806,7 +11799,10 @@ mod tests {
         let (s1, s2) = (t0 + (t1 - t0) / 3.0, t0 + 2.0 * (t1 - t0) / 3.0);
         let last = split(&mut world, edge, s2);
         let middle = split(&mut world, edge, s1);
-        let [at_start, at_end] = extended.map(|extended| AcrossTheData { extended });
+        let [at_start, at_end] = extended.map(|extended| AcrossTheData {
+            extended,
+            continuation: continuation.clone(),
+        });
         merge_extension(&mut world, middle, &[], last, (s2, t1), Some(&at_end)).expect("merged");
         merge_extension(&mut world, middle, &[], edge, (t0, s1), Some(&at_start)).expect("merged");
         let e = world.edge(middle);
@@ -11848,6 +11844,15 @@ mod tests {
             piece.pcurves[0] = piece.pcurves[0].shifted(self.off);
             Ok(piece)
         }
+
+        fn extended(
+            &self,
+            own: &pm_geometry::CurveContinuation,
+            end: usize,
+            target: f64,
+        ) -> Result<pm_geometry::CurveContinuation, DomainLimit> {
+            own.followed_by(&self.beyond(None, end, target)?, end)
+        }
     }
 
     #[test]
@@ -11860,11 +11865,14 @@ mod tests {
         let e = world.edge(edge);
         let reach = hi + (hi - lo) / 4.0;
         let continuation = e.continuation().expect("data of two faces have a continuation");
-        assert!(e.extended_beyond(&continuation, 1, reach).is_ok());
+        assert!(e.extended_beyond(continuation.as_ref(), 1, reach, None).is_ok());
         let off = MovedOff {
-            inner: Arc::new(e.continuation().expect("data of two faces have a continuation")),
+            inner: e.continuation().expect("data of two faces have a continuation"),
             off: Vec2::new(0.5, 0.5),
         };
-        assert_eq!(e.extended_beyond(&off, 1, reach).err(), Some(DomainLimit::Singular));
+        assert_eq!(
+            e.extended_beyond(&off, 1, reach, None).err(),
+            Some(DomainLimit::Singular)
+        );
     }
 }

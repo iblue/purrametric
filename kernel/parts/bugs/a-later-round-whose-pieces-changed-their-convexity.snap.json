@@ -180,17 +180,17 @@
       "counters": {
         "BlendSections": 10194,
         "Classifications": 684,
-        "CurveEvaluations": 191602,
+        "CurveEvaluations": 191539,
         "CurveSurfaceIntersections": 154,
         "Fits": 25,
         "IsolationParts": 3453,
         "LeafCopies": 230,
-        "NewtonSolves": 20096,
+        "NewtonSolves": 20081,
         "NewtonSteps": 28228,
         "NotConverged": 720,
         "Projections": 2312,
         "RootSteps": 105,
-        "SurfaceEvaluations": 374633,
+        "SurfaceEvaluations": 374570,
         "SurfaceIntersections": 44
       }
     }

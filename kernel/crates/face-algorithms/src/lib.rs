@@ -38,10 +38,11 @@ pub use body::FaceIndex;
 pub use face_face::settle_uncertain;
 pub use lanes::LaneIndex;
 
+use std::sync::Arc;
+
 use pm_geometric_algorithms::{
     BranchEnds, Contact, CurveIntersection, CurveSurfaceIntersection, GeometricAlgorithmsCurve, Hints,
-    IntersectionBranch, IntersectionContinuation, IntersectionError, IntersectionPoint, Orientation, SearchRegion,
-    UncertainRegion,
+    IntersectionBranch, IntersectionError, IntersectionPoint, Orientation, SearchRegion, UncertainRegion,
 };
 use pm_geometry::{Continuation, Curve, CurveContinuation, DomainLimit, Line, PCurve, PCurveEval, Plane, Surface};
 use pm_numerics::{Box2, Box3, LINEAR_RESOLUTION, Range, Vec2, Vec3, floored_tolerance};
@@ -129,19 +130,20 @@ pub enum Convexity {
 
 /// The curve of an edge extended across the end of its data ([`FaceAlgorithmsEdgeRef::extended_beyond`]).
 ///
-/// Invariant: `beyond` starts at the end of the data of the curve of the edge with its 2-jet, and `joined` is the curve
-/// of the edge with the curves of its lanes followed by `beyond`, the curves in the parameter planes in the order of
-/// the lanes of the edge. Established by [`FaceAlgorithmsEdgeRef::extended_beyond`].
+/// Invariant: `joined` is the curve of the edge with the curves of its lanes over the range of their data and on to
+/// `reach` beyond their end `end`, the curves in the parameter planes in the order of the lanes of the edge.
+/// Established by [`FaceAlgorithmsEdgeRef::extended_beyond`].
 ///
 /// # Cost
-/// Six curves, shared where they hold data.
+/// Three curves, shared where they hold data.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ExtendedEdge {
     /// The end of the edge (0 at t0, 1 at t1) across which its curve is extended.
     pub end: usize,
-    /// The continuation from the end of the data up to the reach asked for.
-    pub beyond: CurveContinuation,
-    /// The curve of the edge with the curves of its lanes, joined with `beyond`.
+    /// The parameter up to which the curve was asked for.
+    pub reach: f64,
+    /// The curve of the edge with the curves of its lanes, extended across the end of their data
+    /// ([`pm_geometry::Continuation::extended`]).
     pub joined: CurveContinuation,
 }
 
@@ -797,42 +799,56 @@ pub trait FaceAlgorithmsEdgeRef {
 
     /// The curve of the edge with the curves of its two lanes, extended across the end of its data at its end `end` (0
     /// at t0, 1 at t1) up to the parameter `reach` by `continuation`, the continuation of the edge
-    /// ([`FaceAlgorithmsEdgeRef::continuation`]): the piece of the continuation from the end of the data, and the
-    /// curves of the edge joined with it ([`CurveContinuation::joined`]) into one curve across the end of their data,
-    /// the geometry of an object that grows along the edge beyond its vertex. The edge stays as it is; whoever asks
-    /// keeps the answer for the operation, and the continuation, shared by every question about the edge in an
-    /// operation, traces its branch once.
+    /// ([`FaceAlgorithmsEdgeRef::continuation`], [`pm_geometry::Continuation::extended`]): one curve across the end
+    /// of the data, the geometry of an object that grows along the edge beyond its vertex. The edge stays as it is;
+    /// whoever asks keeps the answer for the operation, and the continuation, shared by every question about the edge
+    /// in an operation, traces a branch once.
+    ///
+    /// With `grown`, the curves the running operation got for the edge from this method at its other end, the
+    /// extension starts from them, so that one curve reaches beyond both ends; without it from the curves the edge
+    /// has. The one function for an edge beyond the end of its data: the blend beyond a vertex and the extension of
+    /// a sheet both ask it.
     ///
     /// # Preconditions
-    /// `end` is 0 or 1; the edge has two lanes; `continuation` is the continuation of the edge; its curve ends at `end`
-    /// before `reach` by more than the parameter resolution (where it reaches, it is its own extension).
+    /// `end` is 0 or 1; the edge has two lanes; `continuation` is the continuation of the edge; its curve (that of
+    /// `grown`, where given) ends at `end` before `reach` by more than the parameter resolution (where it reaches, it
+    /// is its own extension); `grown` holds the curve of the edge with the curves of its lanes in their order.
     ///
     /// # Errors
-    /// The reason why the continuation does not reach `reach` ([`pm_geometry::Continuation::beyond`]), never a shorter
-    /// one; [`DomainLimit::Singular`] where the piece does not continue the curves of the edge as the same curve
-    /// ([`CurveContinuation::continues`], after it is laid where the curves of the lanes lie,
-    /// [`CurveContinuation::laid_after`]) or the joined data cannot be proven regular.
+    /// The reason why the continuation does not reach `reach` ([`pm_geometry::Continuation::extended`]), never a
+    /// shorter one; [`DomainLimit::Singular`] where what lies beyond does not continue the curves of the edge as the
+    /// same curve or the joined data cannot be proven regular.
     ///
     /// # Cost
-    /// The continuation up to `reach` (traced once per continuation and end), and the joins of the three curves.
+    /// The continuation up to `reach`: for an intersection its branch (traced once per continuation and end) and the
+    /// joins of the three curves; for a contact curve the chunks its blend lacks and the fits over the whole range.
     fn extended_beyond(
         self,
         continuation: &dyn Continuation,
         end: usize,
         reach: f64,
+        grown: Option<&CurveContinuation>,
     ) -> Result<ExtendedEdge, DomainLimit>;
 
-    /// The continuation of the curve of the edge beyond the ends of its data, for an object built along it beyond them
-    /// (a blend surface): with the curves of its two lanes on the surfaces of their faces, the intersection of the
-    /// surfaces traced from the end of its data as it is asked ([`pm_geometry::Continuation`]). Empty where the curve
-    /// ends at neither end where its data end ([`DomainLimit::EndOfData`]): it goes on as it is, or ends for a reason
-    /// nothing continues past; and where the edge is not where two faces meet (the rim of a sheet, one lane; a slit,
-    /// both lanes in one face), whose curve is the intersection of no two surfaces.
+    /// The continuation of the curve of the edge beyond the ends of its data, by its definition
+    /// ([`pm_geometry::Continuation`]), for an object built along it beyond them (a blend surface, a face that grows
+    /// along the edge), with the curves of its two lanes on the surfaces of their faces:
+    ///
+    /// | Curve of the edge | Its definition | The continuation |
+    /// |---|---|---|
+    /// | the data of an intersection | the intersection of the surfaces of its two faces | traced on from the end of the data as it is asked ([`pm_geometric_algorithms::IntersectionContinuation`]) |
+    /// | the contact curve of a blend surface with a support | the blend | fitted to the blend over the longer range ([`pm_geometric_algorithms::ContactContinuation`]) |
+    ///
+    /// Empty where the curve ends at neither end where its data end ([`DomainLimit::EndOfData`]): it goes on as it is,
+    /// or ends for a reason nothing continues past; where the edge is not where two faces meet (the rim of a sheet,
+    /// one lane; a slit, both lanes in one face), whose curve is defined by no two surfaces; and for a curve on a
+    /// surface that is not the contact curve of the blend surface of one face with the surface of the other.
     ///
     /// # Cost
-    /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared). Nothing
-    /// is traced before it is asked.
-    fn continuation(self) -> Option<IntersectionContinuation>;
+    /// The domain of the curve; clones of the curve, of the curves of the lanes and of the surfaces (shared); for a
+    /// curve on a blend surface whose data end, four exact cross sections at most. Nothing is traced or fitted before
+    /// it is asked.
+    fn continuation(self) -> Option<Arc<dyn Continuation>>;
 
     /// The parameter of the point of the edge nearest to `point`, over the range of the edge, and the distance
     /// between them; see [`pm_geometric_algorithms::GeometricAlgorithmsCurve::project`].
@@ -1117,11 +1133,12 @@ impl FaceAlgorithmsEdgeRef for EdgeRef<'_> {
         continuation: &dyn Continuation,
         end: usize,
         reach: f64,
+        grown: Option<&CurveContinuation>,
     ) -> Result<ExtendedEdge, DomainLimit> {
-        lower::extended_beyond(self, continuation, end, reach)
+        lower::extended_beyond(self, continuation, end, reach, grown)
     }
 
-    fn continuation(self) -> Option<IntersectionContinuation> {
+    fn continuation(self) -> Option<Arc<dyn Continuation>> {
         lower::continuation(self)
     }
 

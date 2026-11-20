@@ -42,12 +42,14 @@
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
 //! closer than two start values of the curve (a shallow cut), which the distance without sign misses.
 
+use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
 use std::f64::consts::{PI, TAU};
+use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Curve, CurveEval, Frame, Line, PCurve, PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period,
-    periods_meeting, representative_in,
+    Circle, Continuation, Curve, CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, PCurveEval, Plane,
+    Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
@@ -103,6 +105,15 @@ struct Probe {
     beyond: [Option<f64>; 2],
 }
 
+/// What continues a curve beyond the ends of its data by its definition, as the caller of an intersection knows it
+/// ([`Continuation`]): asked on first use, where a contact is followed across such an end.
+pub(crate) type Beyond<'c> = &'c dyn Fn() -> Option<Arc<dyn Continuation>>;
+
+/// No continuation: for a curve whose caller knows no definition of it beyond its data.
+pub(crate) fn nothing_beyond() -> Option<Arc<dyn Continuation>> {
+    None
+}
+
 /// See [`crate::GeometricAlgorithmsCurve::intersect_curve`].
 pub(crate) fn intersect_curve(
     a: &Curve,
@@ -113,7 +124,20 @@ pub(crate) fn intersect_curve(
     s1: f64,
     tol: f64,
 ) -> Result<CurveIntersection, IntersectionError> {
-    intersect(a, b, (t0, t1), (s0, s1), tol, None)
+    intersect(a, b, (t0, t1), (s0, s1), tol, None, [&nothing_beyond; 2])
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::intersect_curve_knowing`]: [`intersect_curve`] with what continues each
+/// curve beyond the ends of its data ([`Pair::probe`]).
+pub(crate) fn intersect_curve_knowing(
+    a: &Curve,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    beyond: [Beyond<'_>; 2],
+) -> Result<CurveIntersection, IntersectionError> {
+    intersect(a, b, (t0, t1), (s0, s1), tol, None, beyond)
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
@@ -147,7 +171,7 @@ pub(crate) fn intersect_pcurve(
     };
     let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
     let (a, b) = (create::on(a, &plane), create::on(b, &plane));
-    intersect(&a, &b, ta, sb, tol, Some(Vec3::Z))
+    intersect(&a, &b, ta, sb, tol, Some(Vec3::Z), [&nothing_beyond; 2])
 }
 
 /// Whether a box of the parameter plane comes within `tol` of `curve` over [t0, t1], conservatively: for a line,
@@ -273,6 +297,7 @@ fn intersect(
     (s0, s1): (f64, f64),
     tol: f64,
     plane: Option<Vec3>,
+    beyond: [Beyond<'_>; 2],
 ) -> Result<CurveIntersection, IntersectionError> {
     assert!(
         is_finite_range(t0, t1) && is_finite_range(s0, s1),
@@ -291,8 +316,12 @@ fn intersect(
         s1,
         tol,
         plane,
+        beyond,
     };
-    let swapped = || Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, plane)?));
+    let swapped = || {
+        let [of_a, of_b] = beyond;
+        Ok(pair.restated(intersect(b, a, (s0, s1), (t0, t1), tol, plane, [of_b, of_a])?))
+    };
     match (a, b) {
         (Curve::Line(x), Curve::Line(y)) => Ok(pair.line_line(x, y)),
         (Curve::Line(x), Curve::Circle(y)) => Ok(pair.line_circle(x, y)),
@@ -312,7 +341,8 @@ fn intersect(
     }
 }
 
-/// Two curves with their ranges and the tolerance, and the unit normal of a plane both lie in, if known.
+/// Two curves with their ranges and the tolerance, the unit normal of a plane both lie in, if known, and what
+/// continues each beyond the ends of its data, as the caller knows it.
 #[derive(Clone, Copy)]
 struct Pair<'c> {
     a: &'c Curve,
@@ -323,6 +353,130 @@ struct Pair<'c> {
     s1: f64,
     tol: f64,
     plane: Option<Vec3>,
+    beyond: [Beyond<'c>; 2],
+}
+
+/// The range of the data of a piece that continues a curve ([`Continuation::beyond`]).
+///
+/// # Preconditions
+/// The piece has data that end at both ends.
+pub(crate) fn data_range(piece: &Curve) -> (f64, f64) {
+    let data = match piece {
+        Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => {
+            piece.domain(f64::NEG_INFINITY, f64::INFINITY)
+        }
+    };
+    data.range.expect("a piece that continues a curve has data").ends()
+}
+
+/// A curve followed along its whole extension by the probe of a contact: itself as far as it goes, and beyond an end
+/// of its data ([`DomainLimit::EndOfData`]) what its definition has there, where its caller knows a continuation.
+///
+/// Invariant: `pieces[end]` is the piece of the continuation from the end `end` of the data (0 the start, 1 the end)
+/// that was asked for last, if any. Established by [`Followed::beyond_end`].
+struct Followed<'c> {
+    curve: &'c Curve,
+    beyond: Beyond<'c>,
+    continuation: OnceCell<Option<Arc<dyn Continuation>>>,
+    pieces: [RefCell<Option<CurveContinuation>>; 2],
+}
+
+impl<'c> Followed<'c> {
+    fn new(curve: &'c Curve, beyond: Beyond<'c>) -> Followed<'c> {
+        Followed {
+            curve,
+            beyond,
+            continuation: OnceCell::new(),
+            pieces: [RefCell::new(None), RefCell::new(None)],
+        }
+    }
+
+    /// The piece of the continuation of the curve from the end of its data beyond `from` (a parameter in its domain)
+    /// up to x. Empty where the curve does not end with its data before x, where nothing continues it, and where its
+    /// definition ends before x as well.
+    ///
+    /// # Cost
+    /// The domain of the curve over the stretch; a piece of the continuation where the last one does not reach x.
+    fn beyond_end(&self, from: f64, x: f64) -> Option<CurveContinuation> {
+        let ahead = compare_exact(
+            x,
+            from,
+            "a parameter against the one the probe started from, which differ",
+        ) == Ordering::Greater;
+        let limit = if ahead {
+            self.curve.domain(from, x).end
+        } else {
+            self.curve.domain(x, from).start
+        };
+        if limit != Some(DomainLimit::EndOfData) {
+            return None;
+        }
+        let end = usize::from(ahead);
+        let mut held = self.pieces[end].borrow_mut();
+        let reaches = held.as_ref().is_some_and(|piece| {
+            let (lo, hi) = data_range(&piece.curve);
+            if ahead {
+                compare_parameters(x, hi) != Comparison::Greater
+            } else {
+                compare_parameters(x, lo) != Comparison::Less
+            }
+        });
+        if !reaches {
+            let continuation = self.continuation.get_or_init(|| (self.beyond)()).as_ref()?;
+            *held = Some(continuation.beyond(None, end, x).ok()?);
+        }
+        held.clone()
+    }
+
+    /// The point at x, a step of at most `reach` from the parameter t of the curve: of the curve where the probe may
+    /// follow it there ([`local_range`]), of its continuation beyond an end of its data. Empty where the curve ends
+    /// before x.
+    fn point(&self, t: f64, reach: f64, x: f64) -> Option<Vec3> {
+        if local_range(self.curve, t, reach).holds(x) {
+            return Some(self.curve.eval(x));
+        }
+        self.beyond_end(t, x).map(|piece| piece.curve.eval(x))
+    }
+
+    /// The point nearest to `q` within the window of `reach` about the parameter s of the curve: its parameter, the
+    /// distance and, where it lies beyond an end of the data, the piece of the continuation it lies on
+    /// ([`Followed::at`] gives the point). On the curve where the probe may follow it ([`local_range`]), from the
+    /// start `guess` by Newton, by the general projection where that does not converge; and, where the window reaches
+    /// beyond an end of the data, on the continuation there, whichever is nearer.
+    ///
+    /// # Cost
+    /// A projection onto the curve within the window; one more per end of the data in the window.
+    fn foot(&self, q: Vec3, s: f64, reach: f64, guess: f64) -> (f64, f64, Option<CurveContinuation>) {
+        let window = local_range(self.curve, s, reach);
+        let onto = Onto::new(self.curve, window.lo, window.hi);
+        let (y, d) = onto.project_near(q, guess).unwrap_or_else(|| onto.project(q));
+        let mut nearest = (y, d, None);
+        for (open, target) in [(window.lo_open, s - reach), (window.hi_open, s + reach)] {
+            if !open {
+                continue;
+            }
+            let Some(piece) = self.beyond_end(s, target) else {
+                continue;
+            };
+            let (lo, hi) = data_range(&piece.curve);
+            let (y, d) = Onto::new(&piece.curve, lo, hi).project(q);
+            if compare_exact(
+                d,
+                nearest.1,
+                "distances of feet on a curve and on its continuation, the smaller of which is the foot",
+            ) == Ordering::Less
+            {
+                nearest = (y, d, Some(piece));
+            }
+        }
+        nearest
+    }
+
+    /// The point at the parameter y of a foot ([`Followed::foot`]): of the piece it lies on, or of the curve.
+    fn at(&self, y: f64, piece: Option<&CurveContinuation>) -> Vec3 {
+        piece.map_or_else(|| self.curve.eval(y), |piece| piece.curve.eval(y))
+    }
 }
 
 /// The range within `reach` of t that the probe of the contact may follow: on a closed or a wound curve less than half
@@ -446,6 +600,10 @@ impl Pair<'_> {
     /// step grows ([`PROBE_GROWTH`]: to first order the foot moves from s as the probe from t), by
     /// [`Onto::project_near`]; by the general projection where Newton from there does not converge. The foot is the
     /// nearest point of b in the window, not only a local one.
+    ///
+    /// The whole extension of a curve whose data end ([`DomainLimit::EndOfData`]) is that of the object the data
+    /// describe: beyond that end either curve is followed along what its definition has there ([`Followed`]), where
+    /// the caller knows its continuation. A curve ends there only where nothing continues it.
     fn classify(&self, t: f64, s: f64) -> Contact {
         self.probe(t, s).contact
     }
@@ -467,6 +625,10 @@ impl Pair<'_> {
         if standstill(speed) || standstill(speed_b) {
             return crossing;
         }
+        let (a, b) = (
+            Followed::new(self.a, self.beyond[0]),
+            Followed::new(self.b, self.beyond[1]),
+        );
         let mut sides = [None, None];
         let mut beyond = [None, None];
         for ((side, first_beyond), sign) in sides.iter_mut().zip(beyond.iter_mut()).zip([-1.0, 1.0]) {
@@ -479,15 +641,11 @@ impl Pair<'_> {
             ) != Ordering::Greater
             {
                 let x = t + sign * step;
-                if !local_range(self.a, t, step).holds(x) {
+                let Some(q) = a.point(t, step, x) else {
                     break;
-                }
-                let q = self.a.eval(x);
-                let window = local_range(self.b, s, PROBE_WINDOW * step * speed / speed_b);
-                let onto = Onto::new(self.b, window.lo, window.hi);
-                let (y, d) = onto
-                    .project_near(q, s + PROBE_GROWTH * (foot - s))
-                    .unwrap_or_else(|| onto.project(q));
+                };
+                let reach = PROBE_WINDOW * step * speed / speed_b;
+                let (y, d, piece) = b.foot(q, s, reach, s + PROBE_GROWTH * (foot - s));
                 foot = y;
                 // The first step beyond the tolerance bounds the stretch of a touch on this side.
                 if first_beyond.is_none()
@@ -507,7 +665,7 @@ impl Pair<'_> {
                     "a distance against the separation the probe seeks, a bound of the search beyond the tolerance",
                 ) != Ordering::Less
                 {
-                    *side = Some(q - self.b.eval(y));
+                    *side = Some(q - b.at(y, piece.as_ref()));
                     break;
                 }
                 step *= PROBE_GROWTH;
@@ -2496,6 +2654,7 @@ mod tests {
             s1,
             tol: TOL,
             plane,
+            beyond: [&nothing_beyond; 2],
         }
         .general()
         .expect("converges")
@@ -3183,7 +3342,7 @@ mod tests {
     fn uncut(a: &PCurve, b: &PCurve, ta: (f64, f64), sb: (f64, f64)) -> (Curve, CurveIntersection) {
         let plane = Plane::new(Frame::from_axes(Vec3::ZERO, Vec3::X, Vec3::Y, Vec3::Z));
         let (ca, cb) = (create::on(a, &plane), create::on(b, &plane));
-        let x = super::intersect(&ca, &cb, ta, sb, TOL, Some(Vec3::Z)).expect("converges");
+        let x = super::intersect(&ca, &cb, ta, sb, TOL, Some(Vec3::Z), [&nothing_beyond; 2]).expect("converges");
         (ca, x)
     }
 
@@ -3320,6 +3479,7 @@ mod tests {
             s1,
             tol: TOL,
             plane,
+            beyond: [&nothing_beyond; 2],
         };
         let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
         let (spans_a, spans_b) = (onto_a.span_boxes(), onto_b.span_boxes());
@@ -3396,6 +3556,7 @@ mod tests {
             s1,
             tol: TOL,
             plane,
+            beyond: [&nothing_beyond; 2],
         };
         let (x, record) = Trace::record(TraceLevel::Spans, "Test".to_string(), monotonic_clock, || {
             let (onto_a, onto_b) = (Onto::new(a, t0, t1), Onto::new(b, s0, s1));
@@ -3729,6 +3890,7 @@ mod tests {
             s1: 1.0,
             tol: TOL,
             plane: None,
+            beyond: [&nothing_beyond; 2],
         };
         let along = 3.0 * TOL;
         let beside = (along, along * cos(0.1));
@@ -4021,5 +4183,89 @@ mod tests {
         assert!((t - PI).abs() < 1e-6 && (d - 0.4).abs() < 1e-9, "{t}, {d}");
         let dense = densely_closest(&oval, (0.0, TAU), &ring, (0.0, TAU));
         assert!(d <= dense && dense - d < 1e-6, "{d} against {dense}");
+    }
+
+    /// What continues the data of a straight curve in the plane of `frame()` beyond its end at the parameter `at`:
+    /// straight on from the point `from` in the direction `along`, as data that end where each piece was asked to.
+    #[derive(Debug)]
+    struct StraightOn {
+        at: f64,
+        from: Vec3,
+        along: Vec3,
+    }
+
+    impl Continuation for StraightOn {
+        fn beyond(
+            &self,
+            from: Option<&CurveContinuation>,
+            end: usize,
+            target: f64,
+        ) -> Result<CurveContinuation, DomainLimit> {
+            assert_eq!(end, 1, "the data end at their end");
+            let start = from.map_or(self.at, |piece| data_range(&piece.curve).1);
+            let origin = self.from - self.along * self.at;
+            let limits = [DomainLimit::EndOfData; 2];
+            let curve = pm_geometry::test_support::straight_data(origin, self.along, (start, target), limits);
+            // A contact follows the curve in space; its curves on surfaces are not asked for.
+            let unused = PCurve::Line2(pm_geometry::Line2::new(Vec2::ZERO, Vec2::X));
+            Ok(CurveContinuation {
+                curve: Curve::Nurbs(Arc::new(curve)),
+                pcurves: [unused.clone(), unused],
+            })
+        }
+
+        fn extended(&self, _: &CurveContinuation, _: usize, _: f64) -> Result<CurveContinuation, DomainLimit> {
+            unreachable!("a contact asks for the pieces beyond the data")
+        }
+    }
+
+    #[test]
+    fn the_contact_of_two_curves_at_the_end_of_the_data_of_one_follows_what_continues_it() {
+        // Data along the first axis that end at the origin, and a line through the origin that rises slowly: before
+        // the origin the line runs below the data. Alone the data end there, and the point counts as a crossing.
+        // Continued straight on, the data are crossed by the line; continued at 45° upwards, they stay above the
+        // line beyond the origin as well, and the line touches them. The same with the curves in the other order.
+        let length = 2.0;
+        let limits = [DomainLimit::EndOfData; 2];
+        let along = dir(1.0, 0.0);
+        let data = pm_geometry::test_support::straight_data(at(-length, 0.0), along, (0.0, length), limits);
+        let data = Curve::Nurbs(Arc::new(data));
+        let rising = line(at(0.0, 0.0), dir(1.0, 0.3));
+        let continued = |along: Vec3| -> Arc<dyn Continuation> {
+            Arc::new(StraightOn {
+                at: length,
+                from: at(0.0, 0.0),
+                along,
+            })
+        };
+        let contact = |beyond: Beyond<'_>| {
+            let x = intersect_curve_knowing(
+                &rising,
+                &data,
+                (-1.0, 1.0),
+                (0.0, length),
+                TOL,
+                [&nothing_beyond, beyond],
+            )
+            .expect("converges");
+            assert_eq!(x.points.len(), 1, "the end of the data on the line");
+            let reverse = intersect_curve_knowing(
+                &data,
+                &rising,
+                (0.0, length),
+                (-1.0, 1.0),
+                TOL,
+                [beyond, &nothing_beyond],
+            )
+            .expect("converges");
+            assert_eq!(reverse.points.len(), 1, "the end of the data on the line");
+            assert_eq!(reverse.points[0].contact, x.points[0].contact, "in either order");
+            x.points[0].contact
+        };
+        assert_eq!(contact(&nothing_beyond), Contact::Transversal);
+        let on = continued(along);
+        assert_eq!(contact(&|| Some(on.clone())), Contact::Transversal);
+        let upwards = continued(dir(1.0, 1.0));
+        assert_eq!(contact(&|| Some(upwards.clone())), Contact::Tangential);
     }
 }

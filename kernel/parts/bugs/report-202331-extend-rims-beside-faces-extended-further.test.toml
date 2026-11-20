@@ -1,7 +1,7 @@
 description = "Three rims are extended by 5 that end at edges between faces extended before by other distances: each face is joined to the boundary its neighbour already has there, as far as both reach."
 
 # Checked by hand: the part of the report of two faces and the round between them (8 faces, 29 edges, 22 vertices, area
-# 32941.0776), then two more features. The fourth extension moves the diameter of an end of the extrusion, 60.578
+# 32941.0743), then two more features. The fourth extension moves the diameter of an end of the extrusion, 60.578
 # long, by 12: the circle of radius 30.289 at both of its ends grows by 12, an angle of 0.39618, so the diameter moves
 # to the chord at the height h = 11.689 and the half disc gains h · R · cos + R² · angle = 690.077. One end of the
 # diameter joins the boundary the side already has there, the other gets a new edge and a new vertex: 30 edges, 23
@@ -18,4 +18,4 @@ faces = 8
 edges = 30
 vertices = 23
 genus = 0
-area = 34007.53533383374
+area = 34007.53204702592

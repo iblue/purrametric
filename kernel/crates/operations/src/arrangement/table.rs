@@ -1008,7 +1008,14 @@ impl Table {
                 let fail = |e| ArrangementError::IntersectionFailed(CandidatePair::CutFace(piece.faces, z), e);
                 let x = piece
                     .curve
-                    .intersect_surface_knowing(face.surface(), piece.t0, piece.t1, range_of(z), tol, &carriers)
+                    .intersect_surface_knowing(
+                        face.surface(),
+                        (piece.t0, piece.t1),
+                        range_of(z),
+                        tol,
+                        &carriers,
+                        &|| None,
+                    )
                     .map_err(fail)?;
                 if let Some(section) = x.sections.first() {
                     let middle = piece.curve.eval((section.t0 + section.t1) / 2.0);

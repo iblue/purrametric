@@ -1970,9 +1970,13 @@ impl BlendSurface {
             return None;
         }
         let closing = closed.then(|| place(winding));
-        NurbsCurve2::from_c2_quintics(&breaks, &pieces, closing)
-            .ok()
-            .map(|c| PCurve::Nurbs2(Arc::new(c)))
+        NurbsCurve2::from_c2_quintics(&breaks, &pieces, closing).ok().map(|c| {
+            if closed {
+                PCurve::Nurbs2(Arc::new(c))
+            } else {
+                ending_with_its_data(c)
+            }
+        })
     }
 
     /// The fit of the contact curve with the support `side` on the blend over [u0, u1] through `on_blend`, with the
@@ -1993,18 +1997,18 @@ impl BlendSurface {
     ) -> Result<(PCurve, f64), BlendSurfaceError> {
         let failed = BlendSurfaceError::NoSection(u0);
         let period = self.definition.t1 - self.definition.t0;
-        let (curve, error) = if self.is_closed() && same_parameter(u1 - u0, period) {
-            Nurbs::fit_closed(
+        if self.is_closed() && same_parameter(u1 - u0, period) {
+            let (curve, error) = Nurbs::fit_closed(
                 self.knots(u0, u0 + period),
                 Vec2::new(period, 0.0),
                 on_blend,
                 on_blend_deviation,
             )
-        } else {
-            Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation)
+            .map_err(|_| failed)?;
+            return Ok((PCurve::Nurbs2(Arc::new(curve)), error));
         }
-        .map_err(|_| failed)?;
-        Ok((PCurve::Nurbs2(Arc::new(curve)), error))
+        let (curve, error) = Nurbs::fit(self.knots(u0, u1), on_blend, on_blend_deviation).map_err(|_| failed)?;
+        Ok((ending_with_its_data(curve), error))
     }
 
     /// The fits of the contact curve with the support `side` over [u0, u1] (see [`Self::contact_pcurves_with`]): on the
@@ -2045,9 +2049,13 @@ impl BlendSurface {
                 .fit_pcurve(self.knots(u0, u0 + period), Some(on_support_winding), on_support)
                 .map_err(|_| failed)?
         } else {
-            support
+            let (curve, error) = support
                 .fit_pcurve(self.knots(u0, u1), None, on_support)
-                .map_err(|_| failed)?
+                .map_err(|_| failed)?;
+            let PCurve::Nurbs2(curve) = curve else {
+                unreachable!("a fit in a parameter plane is a NURBS curve");
+            };
+            (ending_with_its_data(Arc::unwrap_or_clone(curve)), error)
         };
         Ok((blend_curve, support_curve, e1, e2))
     }
@@ -3167,6 +3175,12 @@ impl BitHash for BlendSurface {
         self.definition.bit_hash(state);
         self.placement.bit_hash(state);
     }
+}
+
+/// A fitted contact curve that ends where its data end: over the range it was fitted to it is the contact curve, and
+/// beyond that range the blend has more of it, not the fit.
+fn ending_with_its_data(curve: NurbsCurve2) -> PCurve {
+    PCurve::Nurbs2(Arc::new(curve.bounded([DomainLimit::EndOfData; 2])))
 }
 
 #[cfg(test)]

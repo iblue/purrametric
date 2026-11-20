@@ -101,13 +101,13 @@
       "counters": {
         "BlendSections": 317,
         "Classifications": 24,
-        "CurveEvaluations": 28432,
+        "CurveEvaluations": 28194,
         "Fits": 22,
-        "NewtonSolves": 1203,
-        "NewtonSteps": 641,
-        "Projections": 1048,
+        "NewtonSolves": 1191,
+        "NewtonSteps": 637,
+        "Projections": 1046,
         "RootSteps": 14219,
-        "SurfaceEvaluations": 11170
+        "SurfaceEvaluations": 10934
       }
     }
   ]

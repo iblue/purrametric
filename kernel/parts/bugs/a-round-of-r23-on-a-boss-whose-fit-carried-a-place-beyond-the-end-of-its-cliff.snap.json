@@ -6,7 +6,7 @@
     "name": "Fillet 4",
     "error": "Operation.Blend.TooBig"
   },
-  "hash": "1d2a9604777587c8",
+  "hash": "1a32b0864eb66685",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -125,18 +125,18 @@
       "counters": {
         "BlendSections": 888,
         "Classifications": 38,
-        "CurveEvaluations": 168324,
+        "CurveEvaluations": 167941,
         "CurveSurfaceIntersections": 53,
         "Fits": 24,
         "LeafCopies": 33,
-        "NewtonSolves": 2845,
-        "NewtonSteps": 2735,
+        "NewtonSolves": 2817,
+        "NewtonSteps": 2733,
         "NotConverged": 14,
-        "Projections": 1556,
+        "Projections": 1546,
         "QuadratureIntervals": 884,
         "RootSteps": 230,
         "SubdivisionPairs": 636,
-        "SurfaceEvaluations": 65265,
+        "SurfaceEvaluations": 65138,
         "SurfaceIntersections": 22
       }
     },

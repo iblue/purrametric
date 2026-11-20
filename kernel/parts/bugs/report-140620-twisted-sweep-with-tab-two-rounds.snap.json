@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "a901c5f84b099f45",
+  "hash": "e0fba9485761fd76",
   "bodies": [
     {
       "name": "Sweep 1 · Body() ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · Side(Sketch 1 / Circle 1, Sketch 2 / Line 1) ‹Sweep 1: Twin, Around(Sweep 1 · Side(Sketch 1 / Line 1, Sketch 2 / Line 1), Sweep 1 · Start(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›), Sweep 1 · End(Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Line 1 Left, Sketch 1 / Circle 1 Left)›))›)›",
@@ -140,20 +140,20 @@
       "counters": {
         "BlendSections": 4733,
         "Classifications": 182,
-        "CurveEvaluations": 169672,
+        "CurveEvaluations": 169512,
         "CurveSurfaceIntersections": 38,
         "Fits": 152,
         "IsolationParts": 368,
         "LeafCopies": 80,
         "MarchingSteps": 272,
-        "NewtonSolves": 13566,
-        "NewtonSteps": 12566,
+        "NewtonSolves": 13542,
+        "NewtonSteps": 12558,
         "NotConverged": 130,
-        "Projections": 6317,
+        "Projections": 6293,
         "QuadratureIntervals": 4785,
         "RootSteps": 2025,
         "SubdivisionPairs": 580,
-        "SurfaceEvaluations": 260128,
+        "SurfaceEvaluations": 259968,
         "SurfaceIntersections": 8
       }
     }

@@ -24,12 +24,15 @@
 //! instead of getting a second edge on the same curve. Extending two faces in one call or one after the other by one
 //! distance gives the same sheet.
 //!
-//! **An edge grows along its curve as that curve is defined.** A line, a circle or an ellipse goes on as it is. The
-//! data of an intersection end where nobody asked for more: an edge between two faces on such a curve grows along
-//! the intersection of the surfaces of its faces, traced on from the end of the data and joined to them
-//! ([`grown`]). The edge, its new part and a boundary of a face extended before that lies on that curve all take
-//! the joined curve ([`Regrown`]): the pieces of one edge carry one curve, so that they merge into one edge again.
-//! Any other curve ends with its data, and the edge with it. Data are never evaluated beyond their end.
+//! **An edge grows along its curve as that curve is defined.** A line, a circle or an ellipse goes on as it is.
+//! Data end where nobody asked for more, and an edge between two faces whose data end grows along what its
+//! definition has beyond them ([`grown`], [`FaceAlgorithmsEdgeRef::continuation`]): the data of an intersection
+//! along the intersection of the surfaces of its faces, traced on from their end and joined to them; the contact
+//! curve of a blend along the contact curve of the blend over the longer range. The edge, its new part and a
+//! boundary of a face extended before that lies on that curve all take the extended curve ([`Regrown`]): the pieces
+//! of one edge carry one curve, so that they merge into one edge again, also where the edge grows at both ends
+//! ([`Growths`]). Any other curve ends with its data, and the edge with it. Data are never evaluated beyond their
+//! end.
 //!
 //! **A chosen edge moves as a whole.** Its new curve runs between the places of the edge its two new vertices lie
 //! opposite, at the distance each of them has from it; between them the distance changes in proportion to the length
@@ -50,7 +53,9 @@ use std::sync::Arc;
 use pm_face_algorithms::prelude::*;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{Foot, OffsetError, OffsetPoint, Offsets};
-use pm_geometry::{Curve, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval};
+use pm_geometry::{
+    Curve, CurveContinuation, CurveEval, DomainLimit, PCurve, PCurveEval, Surface, SurfaceCurve, SurfaceEval,
+};
 use pm_naming::Name;
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, Newton, Vec2, Vec3, clamp_exact, compare_exact,
@@ -411,21 +416,37 @@ fn meets_chosen(before: &Chosen<'_>, after: &Chosen<'_>) -> Result<(f64, f64, Ve
     }
 }
 
-/// The curve an edge between two faces grows along beyond an end of its range.
+/// The curve an edge between two faces grows along beyond the ends of its range.
 ///
-/// Invariant: `curve` is the curve of the edge over its range and goes on beyond that end. Where it is not the curve
-/// the edge has (its data ended there and were joined with more of the same curve), `joined` holds the curve on it in
-/// the parameter plane of each of the two faces of the edge, laid where the lanes of the edge lie. Established by
-/// [`grown`].
+/// Invariant: `curve` is the curve of the edge over its range and goes on beyond every end the edge grows at. Where it
+/// is not the curve the edge has (its data ended there and it was extended across that end by its definition),
+/// `joined` holds the curve on it in the parameter plane of each of the two faces of the edge, laid where the lanes of
+/// the edge lie. Established by [`grown`].
 struct Grown {
     curve: Curve,
     joined: Option<[(FaceId, PCurve); 2]>,
 }
 
-/// How far the edges between two faces grow in one extension, per edge and end of it (0 at t0, 1 at t1): the curve
-/// and the parameter reached. An edge grows once, whichever of its faces asks, and all that grows along it shares the
-/// answer.
-type Growths = BTreeMap<(EdgeId, usize), (Rc<Grown>, f64)>;
+/// How the edges between two faces grow in one extension. An edge grows once per end, whichever of its faces asks, and
+/// along one curve at both ends: all that grows along it shares it.
+///
+/// Invariant: `along` holds, per edge that grows, its curve extended across every end asked for so far; `to` holds
+/// per edge and end (0 at t0, 1 at t1) the parameter reached on it. Established by [`grown`].
+#[derive(Default)]
+struct Growths {
+    along: BTreeMap<EdgeId, Rc<Grown>>,
+    to: BTreeMap<(EdgeId, usize), f64>,
+}
+
+impl Growths {
+    /// The curve the edge `edge` grows along, extended across every end asked for so far.
+    ///
+    /// # Preconditions
+    /// [`grown`] was asked for the edge.
+    fn along(&self, edge: EdgeId) -> &Rc<Grown> {
+        self.along.get(&edge).expect("an edge that grows was asked how far")
+    }
+}
 
 /// How far beyond the end of its data the curve of an edge is asked for at first, as a multiple of the parameter the
 /// distance takes at the speed of that end ([`grown`]): one and a half, room for a curve that slows down by a third.
@@ -438,32 +459,33 @@ const REACH_GROWTH: f64 = 2.0;
 /// takes at the speed of the end. A curve that slows down more than that on the way ends in a singular place.
 const REACH_ATTEMPTS: usize = 4;
 
-/// How far an edge between two faces grows: the curve it grows along and the parameter on it that lies the length
-/// `distance` beyond its parameter `at`, an end of its range, in the direction `beyond` (+1 or −1). The curve is its
-/// own where that is defined that far. Where its data end before (the curve of an intersection), it is joined with
-/// the continuation of the intersection of its two faces, traced on from the end of the data
-/// ([`FaceAlgorithmsEdgeRef::extended_beyond`]): more of the same curve by its definition, with the curves of both
-/// lanes. Asked once per edge and end: `known` holds the answer for whoever asks next.
+/// How far an edge between two faces grows: the parameter on the curve it grows along ([`Growths::along`]) that lies
+/// the length `distance` beyond its parameter `at`, an end of its range, in the direction `beyond` (+1 or −1). The
+/// curve is its own where that is defined that far. Where its data end before, it is extended across that end by the
+/// continuation of the edge ([`FaceAlgorithmsEdgeRef::continuation`], [`FaceAlgorithmsEdgeRef::extended_beyond`]):
+/// more of the same curve by its definition, with the curves of both lanes. An edge that grows at both ends is extended
+/// from the curve it got at the first, so that one curve reaches beyond both. Asked once per edge and end: `known`
+/// holds the answer for whoever asks next.
 ///
 /// # Errors
-/// [`ExtendError::EdgeEnds`] where the curve ends before that length and nothing continues it: the edge is not the
-/// intersection of two faces, or the intersection ends before.
+/// [`ExtendError::EdgeEnds`] where the curve ends before that length and nothing continues it: the edge has no
+/// definition beyond its data, or the definition ends before.
 ///
 /// # Cost
-/// A length of the curve per step of Newton; where the data end, the tracing of the continuation up to the reach.
-/// Nothing where the answer is known.
-fn grown(
-    edge: EdgeRef<'_>,
-    at: f64,
-    beyond: f64,
-    distance: f64,
-    known: &mut Growths,
-) -> Result<(Rc<Grown>, f64), ExtendError> {
+/// A length of the curve per step of Newton; where the data end, the continuation up to the reach. Nothing where the
+/// answer is known.
+fn grown(edge: EdgeRef<'_>, at: f64, beyond: f64, distance: f64, known: &mut Growths) -> Result<f64, ExtendError> {
     let end = usize::from(compare_parameters(at, edge.t1()) == Comparison::Within);
-    if let Some(found) = known.get(&(edge.id(), end)) {
-        return Ok(found.clone());
+    if let Some(&to) = known.to.get(&(edge.id(), end)) {
+        return Ok(to);
     }
     let ends = ExtendError::EdgeEnds(edge.id());
+    let current = known.along.get(&edge.id()).cloned().unwrap_or_else(|| {
+        Rc::new(Grown {
+            curve: edge.curve().clone(),
+            joined: None,
+        })
+    });
     // At the speed of the end of the edge the length takes this much of the parameter.
     let step = distance / edge.curve().derivatives(at, 1).at(1).length();
     let reached = |curve: &Curve| {
@@ -480,39 +502,47 @@ fn grown(
         };
         solved(system, [at + beyond * step], [f64::NEG_INFINITY], [f64::INFINITY]).map(|[to]| to)
     };
-    let found = match reached(edge.curve()) {
-        Ok(to) => {
-            let own = Grown {
-                curve: edge.curve().clone(),
-                joined: None,
-            };
-            (Rc::new(own), to)
-        }
+    let (along, to) = match reached(&current.curve) {
+        Ok(to) => (current, to),
         Err(_) => {
             let continuation = edge.continuation().ok_or(ends)?;
-            let faces: Vec<FaceId> = edge.lanes().map(|lane| lane.face().id()).collect();
+            let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
+            let [first, second] = lanes.as_slice() else {
+                unreachable!("an edge with a continuation lies between two faces");
+            };
+            let faces = [first.face().id(), second.face().id()];
+            // The curves the edge got at its other end, where it grew across the end of its data there.
+            let grown = current
+                .joined
+                .as_ref()
+                .map(|[(_, on_first), (_, on_second)]| CurveContinuation {
+                    curve: current.curve.clone(),
+                    pcurves: [on_first.clone(), on_second.clone()],
+                });
             let mut reach = REACH_FIRST * step;
-            let mut joined = None;
+            let mut extended = None;
             for _ in 0..REACH_ATTEMPTS {
-                let extended = edge
-                    .extended_beyond(&continuation, end, at + beyond * reach)
-                    .map_err(|_| ends)?;
-                if let Ok(to) = reached(&extended.joined.curve) {
-                    let [first, second] = extended.joined.pcurves;
+                let joined = edge
+                    .extended_beyond(continuation.as_ref(), end, at + beyond * reach, grown.as_ref())
+                    .map_err(|_| ends)?
+                    .joined;
+                if let Ok(to) = reached(&joined.curve) {
+                    let [on_first, on_second] = joined.pcurves;
                     let along = Grown {
-                        curve: extended.joined.curve,
-                        joined: Some([(faces[0], first), (faces[1], second)]),
+                        curve: joined.curve,
+                        joined: Some([(faces[0], on_first), (faces[1], on_second)]),
                     };
-                    joined = Some((Rc::new(along), to));
+                    extended = Some((Rc::new(along), to));
                     break;
                 }
                 reach *= REACH_GROWTH;
             }
-            joined.ok_or(ends)?
+            extended.ok_or(ends)?
         }
     };
-    known.insert((edge.id(), end), found.clone());
-    Ok(found)
+    known.along.insert(edge.id(), along);
+    known.to.insert((edge.id(), end), to);
+    Ok(to)
 }
 
 /// The place of the chosen lane that the end of an edge lies opposite which grew from the end `end` of the lane, with
@@ -576,8 +606,9 @@ enum Lateral {
     /// The geodesic the end of the chosen lane takes: its curve in the parameter plane over [0, distance] from the
     /// vertex, and its deviation.
     Path(PCurve, f64),
-    /// The edge between two faces that ends at the vertex, grown to the parameter `to` of the curve `along`.
-    Along { edge: EdgeId, to: f64, along: Rc<Grown> },
+    /// The edge between two faces that ends at the vertex, grown to the parameter `to` of the curve it grows along
+    /// ([`Growths::along`]).
+    Along { edge: EdgeId, to: f64 },
 }
 
 /// An edge of a new boundary before it exists.
@@ -707,7 +738,8 @@ fn planned(world: &World, edges: &[EdgeId], distance: f64) -> Result<Plan, Exten
         }
     }
     let mut plan = Plan::default();
-    let mut growths = Growths::new();
+    let mut growths = Growths::default();
+    let mut cornered = Vec::with_capacity(loops.len());
     for &id in &loops {
         let runs: Vec<Run<'_>> = world.r#loop(id).lanes().map(Run::of).collect();
         let picked = runs
@@ -721,7 +753,12 @@ fn planned(world: &World, edges: &[EdgeId], distance: f64) -> Result<Plan, Exten
             })
             .collect::<Result<Vec<Option<Chosen<'_>>>, ExtendError>>()?;
         let corners = corners(&runs, &picked, distance, &mut growths)?;
-        stretches(world, &runs, &picked, &corners, distance, &mut plan)?;
+        cornered.push((runs, picked, corners));
+    }
+    // Every growth is known now: the new boundaries take the curve each edge grows along as it is in the end,
+    // extended across both ends where the edge grows at both.
+    for (runs, picked, corners) in &cornered {
+        stretches(world, runs, picked, corners, distance, &growths, &mut plan)?;
     }
     Ok(plan)
 }
@@ -825,15 +862,12 @@ fn side(
     }
     // An edge between two faces grows by the distance along itself; the chosen lane ends opposite its new end.
     let from = other.at(other_end);
-    let (along, to) = grown(edge, from, other.beyond(other_end), distance, growths)?;
+    let to = grown(edge, from, other.beyond(other_end), distance, growths)?;
+    let along = growths.along(edge.id());
     Ok(Corner::Joined {
         at: foot_of(chosen, end, |share| along.curve.eval(from + (to - from) * share))?,
         point: along.curve.eval(to),
-        by: Lateral::Along {
-            edge: edge.id(),
-            to,
-            along,
-        },
+        by: Lateral::Along { edge: edge.id(), to },
     })
 }
 
@@ -845,6 +879,7 @@ fn stretches(
     picked: &[Option<Chosen<'_>>],
     corners: &[Corner],
     distance: f64,
+    growths: &Growths,
     plan: &mut Plan,
 ) -> Result<(), ExtendError> {
     let n = runs.len();
@@ -945,14 +980,14 @@ fn stretches(
             }
             if let Some((by, point)) = laterals[0] {
                 let vertex = kept(0).expect("a lateral edge starts at a vertex");
-                let (lateral, moved_end) = lateral_lanes(world, run, 0, by, point, vertex, distance, plan)?;
+                let (lateral, moved_end) = lateral_lanes(world, run, 0, by, point, vertex, distance, growths, plan)?;
                 ends[0] = Some(moved_end);
                 lanes.extend(lateral);
             }
             let mut after = Vec::new();
             if let Some((by, point)) = laterals[1] {
                 let vertex = kept(1).expect("a lateral edge ends at a vertex");
-                let (lateral, moved_end) = lateral_lanes(world, run, 1, by, point, vertex, distance, plan)?;
+                let (lateral, moved_end) = lateral_lanes(world, run, 1, by, point, vertex, distance, growths, plan)?;
                 ends[1] = Some(moved_end);
                 after = lateral;
             }
@@ -1177,6 +1212,7 @@ fn lateral_lanes(
     point: Vec3,
     vertex: VertexId,
     distance: f64,
+    growths: &Growths,
     plan: &mut Plan,
 ) -> Result<(Vec<PlannedLane>, usize), ExtendError> {
     let surface = run.surface();
@@ -1222,7 +1258,8 @@ fn lateral_lanes(
                 moved,
             ))
         }
-        Lateral::Along { edge, to, along } => {
+        Lateral::Along { edge, to } => {
+            let along = growths.along(*edge);
             let on = world.edge(*edge);
             let own = on
                 .lanes()

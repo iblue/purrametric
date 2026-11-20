@@ -176,6 +176,26 @@ impl CurveContinuation {
         })
     }
 
+    /// This curve joined with `next` where `next` continues it beyond its end `end` as the same curve
+    /// ([`Self::continues`], [`Self::joined`]): how data grow by a piece of more data, the body of
+    /// [`Continuation::extended`] for a curve whose continuation comes in pieces that join.
+    ///
+    /// # Preconditions
+    /// `end` < 2.
+    ///
+    /// # Errors
+    /// [`DomainLimit::Singular`] where `next` does not continue this curve as the same curve (another parameter line,
+    /// another place in a parameter plane, another 2-jet), or where the joined data cannot be proven regular.
+    ///
+    /// # Cost
+    /// As for [`Self::continues`] and [`Self::joined`].
+    pub fn followed_by(&self, next: &CurveContinuation, end: usize) -> Result<CurveContinuation, DomainLimit> {
+        if !self.continues(next, end) {
+            return Err(DomainLimit::Singular);
+        }
+        self.joined(next, end).map_err(|_| DomainLimit::Singular)
+    }
+
     /// This curve with its curves in the parameter planes moved by whole periods of `surfaces` (those of the two
     /// curves, in their order) so that at the joint, the end `end` of `before` (0 its start, 1 its end), they lie where
     /// those of `before` lie ([`crate::SurfaceEval::unrolled_pcurve`]): a curve laid where the curves it continues lie,
@@ -220,17 +240,19 @@ impl CurveContinuation {
     }
 }
 
-/// Continues a curve that lies on two surfaces beyond the end of its data: the curve of an edge, an intersection of
-/// the surfaces of its faces, for an object built along it beyond its end (a blend surface). The edge stays as it is;
-/// the object keeps what it asked for. A lower layer than the intersection names the question, the intersection
-/// answers it.
+/// Continues a curve that lies on two surfaces beyond the end of its data, by the definition of the curve: the curve
+/// of an edge between two faces, for an object built along it beyond its end (a blend surface, a face that grows along
+/// the edge). The data of an intersection are continued by intersecting the two surfaces on, the contact curve of a
+/// blend by the blend. The edge stays as it is; the object keeps what it asked for. A lower layer than the algorithms
+/// names the question, they answer it.
 ///
-/// Invariant: the same question gives the same bits, whoever asked what before: an answer depends only on the curve
+/// Invariant: the same question gives the same answer, whoever asked what before: an answer depends only on the curve
 /// the continuation was made for and the arguments. Established by the implementation.
 pub trait Continuation: fmt::Debug + Send + Sync + std::panic::RefUnwindSafe + std::panic::UnwindSafe {
     /// The curve beyond its end `end` (0 its start, 1 its end) up to the parameter `target`, from the end of the data
     /// of the curve itself (`from` empty) or from the far end of an answer given before (`from`): a curve with its
-    /// curves on the two surfaces over [end, target] (or [target, end]), starting with the 2-jet of what it continues.
+    /// curves on the two surfaces over [end, target] (or [target, end]). It starts where what it continues ends,
+    /// within the accuracy of the data of both; the data of an intersection start with the 2-jet of what they continue.
     ///
     /// # Preconditions
     /// `target` lies beyond that end by more than the parameter resolution; `from` is an answer of this continuation
@@ -244,6 +266,22 @@ pub trait Continuation: fmt::Debug + Send + Sync + std::panic::RefUnwindSafe + s
         end: usize,
         target: f64,
     ) -> Result<CurveContinuation, DomainLimit>;
+
+    /// `own`, the curve the continuation was made for as the object along it has it now, extended across its end `end`
+    /// (0 its start, 1 its end) up to the parameter `target`: one curve with one curve on each surface, over the range
+    /// of the data of `own` and on to `target`, the curves on the surfaces laid where those of `own` lie. The geometry
+    /// of an object that grows along the curve beyond that end. How the data grow follows from the definition: the
+    /// data of an intersection are joined with the piece beyond them ([`CurveContinuation::joined`]); a contact curve
+    /// is computed over the whole range, the same curve within the accuracy of its data.
+    ///
+    /// # Preconditions
+    /// `end` < 2; `own` holds the curve this continuation was made for, with its curves on the two surfaces in the
+    /// order of the continuation, and its data end at `end` before `target` by more than the parameter resolution.
+    ///
+    /// # Errors
+    /// The reason why the curve does not reach `target` ([`DomainLimit`]), never a shorter one;
+    /// [`DomainLimit::Singular`] where what lies beyond does not go on as the same curve.
+    fn extended(&self, own: &CurveContinuation, end: usize, target: f64) -> Result<CurveContinuation, DomainLimit>;
 }
 
 /// Forwards a method to the variant.

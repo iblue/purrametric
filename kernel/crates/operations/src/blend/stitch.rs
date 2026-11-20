@@ -1872,17 +1872,9 @@ pub(super) fn merge_extension(
             curve: edge.curve().clone(),
             pcurves: [lanes[0].clone(), lanes[1].clone()],
         };
-        // The continuation where the lanes of the piece lie now, up to whole periods of their surfaces: the sewing
-        // aligns the loops, which moves the curves of single lanes by periods.
-        let surfaces: Vec<&Surface> = edge.lanes().map(|l| l.face().surface()).collect();
-        let ahead = across
-            .extended
-            .beyond
-            .laid_after(&current, end, [surfaces[0], surfaces[1]]);
-        if !current.continues(&ahead, end) {
-            return Ok(());
-        }
-        let Ok(joined) = current.joined(&ahead, end) else {
+        // Extended where the lanes of the piece lie now, up to whole periods of their surfaces: the sewing aligns
+        // the loops, which moves the curves of single lanes by periods.
+        let Ok(joined) = across.continuation.extended(&current, end, across.extended.reach) else {
             return Ok(());
         };
         let pcurves = joined.pcurves.to_vec();
@@ -2607,11 +2599,11 @@ fn crossings_of_face_cuts(
         }
         let x = match cut.curve.intersect_surface_knowing(
             &other.blended.surface,
-            cut.t0,
-            cut.t1,
+            (cut.t0, cut.t1),
             other_region,
             cut.deviation,
             &cut.carriers(),
+            &|| None,
         ) {
             // The cut lies within the tolerance of the other piece over its whole range: a stretch of it shorter than
             // the band in which that piece touches the face of the cut along its contact curve (4.4·10⁻³ mm at the
@@ -2984,11 +2976,11 @@ fn triple_points(
             }
             let x = match cut.curve.intersect_surface_knowing(
                 &third.blended.surface,
-                cut.t0,
-                cut.t1,
+                (cut.t0, cut.t1),
                 region,
                 cut.deviation,
                 &cut.carriers(),
+                &|| None,
             ) {
                 // The cut lies on the third piece within the tolerance over its whole range: no place of its own.
                 Ok(x) if cut.lies_wholly_within(&x, &third.blended.surface) => continue,

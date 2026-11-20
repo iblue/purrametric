@@ -3,7 +3,7 @@
   "outcome": {
     "type": "built"
   },
-  "hash": "aa0478e79f73addf",
+  "hash": "c4729339bc87690f",
   "bodies": [
     {
       "name": "Loft 1 · Body()",
@@ -80,18 +80,18 @@
       "counters": {
         "BlendSections": 1938,
         "Classifications": 64,
-        "CurveEvaluations": 288671,
+        "CurveEvaluations": 288430,
         "CurveSurfaceIntersections": 12,
         "Fits": 100,
         "LeafCopies": 16,
-        "NewtonSolves": 4462,
-        "NewtonSteps": 6070,
+        "NewtonSolves": 4450,
+        "NewtonSteps": 6066,
         "NotConverged": 305,
-        "Projections": 1427,
+        "Projections": 1424,
         "QuadratureIntervals": 1316,
         "RootSteps": 47356,
         "SubdivisionPairs": 172,
-        "SurfaceEvaluations": 166783,
+        "SurfaceEvaluations": 166545,
         "SurfaceIntersections": 4
       }
     }

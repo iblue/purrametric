@@ -36,6 +36,7 @@ use pm_numerics::{
 
 mod blended;
 mod chunks;
+mod contact;
 mod run_out;
 mod section;
 mod support;
@@ -43,12 +44,15 @@ mod system;
 
 pub use blended::GeometricAlgorithmsBlended;
 pub(crate) use blended::blend_opening;
+pub use contact::ContactContinuation;
 pub use system::BLEND_MARCH_HALVINGS;
 
 #[cfg(test)]
 mod blended_tests;
 #[cfg(test)]
 mod chord_tests;
+#[cfg(test)]
+mod contact_tests;
 #[cfg(test)]
 mod course_tests;
 #[cfg(test)]

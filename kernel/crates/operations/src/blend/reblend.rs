@@ -326,7 +326,7 @@ fn sharp_vertex(
     });
     let hits = along
         .curve
-        .intersect_surface_knowing(other.surface(), range.0, range.1, region, tol, &carriers)
+        .intersect_surface_knowing(other.surface(), range, region, tol, &carriers, &|| None)
         .ok()?;
     let from_p = |t: f64| (t - t_p).abs();
     let hit = hits.points.iter().min_by(|a, b| {

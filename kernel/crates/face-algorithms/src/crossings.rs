@@ -161,7 +161,15 @@ fn hits<'w, S: FaceSource<'w>>(
         if !edge.space_box().expanded(sum).intersects(&reach) {
             continue;
         }
-        let x = curve.intersect_curve(edge.curve(), t0, t1, e0, e1, sum)?;
+        // The edge is followed beyond the ends of its data along its continuation; of the curve only its data are
+        // known here.
+        let x = curve.intersect_curve_knowing(
+            edge.curve(),
+            (t0, t1),
+            (e0, e1),
+            sum,
+            [&|| None, &|| crate::lower::continuation(edge)],
+        )?;
         for p in &x.points {
             hits.push(Hit {
                 t0: p.t,

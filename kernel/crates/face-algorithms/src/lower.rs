@@ -3,10 +3,12 @@
 //! resolution) and only with what lies in the interior of both: a hit at the end of an edge or on the boundary of a
 //! face belongs to the question of lower dimension.
 
+use std::sync::Arc;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{
-    Contact, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint, IntersectionContinuation,
-    IntersectionError,
+    Contact, ContactContinuation, CurveIntersection, CurveSurfaceIntersection, CurveSurfacePoint,
+    IntersectionContinuation, IntersectionError,
 };
 use pm_geometry::{
     Carrier, Continuation, Curve, CurveContinuation, CurveDomain, CurveEval, DomainLimit, PCurve, PCurveEval, Surface,
@@ -14,7 +16,8 @@ use pm_geometry::{
 };
 use pm_numerics::{
     Box2, Comparison, LINEAR_RESOLUTION, MIN_FEATURE_FACTOR, Vec2, Vec3, clamp_exact, classify as classify_value,
-    compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, same_parameter, touch_zone,
+    compare_exact, compare_parameters, compare_with_tolerance, first_order_reach, larger_tolerance, same_parameter,
+    touch_zone,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{EdgeRef, FaceRef, LaneRef, VertexRef};
@@ -47,9 +50,14 @@ pub(crate) fn on_face(vertex: VertexRef<'_>, face: FaceRef<'_>) -> Option<Vec2> 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_edge`].
 pub(crate) fn intersect_edge(edge: EdgeRef<'_>, other: EdgeRef<'_>) -> Result<CurveIntersection, IntersectionError> {
     let tol = edge.tolerance() + other.tolerance();
-    let mut x = edge
-        .curve()
-        .intersect_curve(other.curve(), edge.t0(), edge.t1(), other.t0(), other.t1(), tol)?;
+    // Each edge is followed beyond the ends of its data along its continuation.
+    let mut x = edge.curve().intersect_curve_knowing(
+        other.curve(),
+        (edge.t0(), edge.t1()),
+        (other.t0(), other.t1()),
+        tol,
+        [&|| continuation(edge), &|| continuation(other)],
+    )?;
     x.points.retain(|p| {
         !at_end(edge, p.position, other.tolerance())
             && !at_end(other, p.position, edge.tolerance())
@@ -185,7 +193,7 @@ fn zone_reaches_boundary(edge: EdgeRef<'_>, face: FaceRef<'_>, p: &CurveSurfaceP
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_surface`]: the faces of the edge carry it with the curves of its
-/// lanes.
+/// lanes, and its continuation ([`continuation`]) is what its curve has beyond the ends of its data.
 pub(crate) fn intersect_surface(
     edge: EdgeRef<'_>,
     surface: &Surface,
@@ -210,7 +218,8 @@ pub(crate) fn intersect_surface(
             pcurve: lane.pcurve().clone(),
         })
         .collect();
-    edge.curve().intersect_surface_knowing(surface, t0, t1, uv, tol, &lanes)
+    edge.curve()
+        .intersect_surface_knowing(surface, (t0, t1), uv, tol, &lanes, &|| continuation(edge))
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::extended_beyond`].
@@ -219,6 +228,7 @@ pub(crate) fn extended_beyond(
     continuation: &dyn Continuation,
     end: usize,
     reach: f64,
+    grown: Option<&CurveContinuation>,
 ) -> Result<ExtendedEdge, DomainLimit> {
     assert!(
         end <= 1,
@@ -230,7 +240,19 @@ pub(crate) fn extended_beyond(
         "an edge extended across the end of its data has two lanes, got {}",
         lanes.len()
     );
-    let data = edge.curve().domain(f64::NEG_INFINITY, f64::INFINITY);
+    // The curves extended: those the operation got at the other end, or the curve of the edge with the curves of its
+    // lanes as they lie now. Aligning a loop may have moved one by a period since the continuation was made from
+    // them, and the extension is laid where they lie.
+    let own = grown.cloned().unwrap_or_else(|| CurveContinuation {
+        curve: edge.curve().clone(),
+        pcurves: [lanes[0].clone(), lanes[1].clone()],
+    });
+    let data = match &own.curve {
+        Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) | Curve::Nurbs(_) => {
+            own.curve.domain(f64::NEG_INFINITY, f64::INFINITY)
+        }
+    };
     let short = data.range.is_some_and(|range| {
         let (at, beyond) = if end == 0 {
             (range.lo(), Comparison::Less)
@@ -244,37 +266,24 @@ pub(crate) fn extended_beyond(
         "the curve of edge {:?} is extended where its data end before the reach {reach}, at its end {end}",
         edge.id()
     );
-    let own = CurveContinuation {
-        curve: edge.curve().clone(),
-        pcurves: [lanes[0].clone(), lanes[1].clone()],
-    };
-    // Where the curves of the lanes lie now: aligning a loop may have moved one by a period since the continuation was
-    // made from them.
-    let surfaces: Vec<&Surface> = edge.lanes().map(|lane| lane.face().surface()).collect();
-    let beyond = continuation
-        .beyond(None, end, reach)?
-        .laid_after(&own, end, [surfaces[0], surfaces[1]]);
-    // A piece that does not go on as the same curve (another parameter line, another place in a parameter plane,
-    // another 2-jet) joins nothing: the edge cannot be extended along it.
-    if !own.continues(&beyond, end) {
-        return Err(DomainLimit::Singular);
-    }
-    let joined = own.joined(&beyond, end).map_err(|_| DomainLimit::Singular)?;
-    Ok(ExtendedEdge { end, beyond, joined })
+    let joined = continuation.extended(&own, end, reach)?;
+    Ok(ExtendedEdge { end, reach, joined })
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::continuation`].
-pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation> {
-    // Only the data of an intersection end where nobody asked for more and are continued by intersecting.
-    let Curve::Nurbs(data) = edge.curve() else {
-        return None;
+pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<Arc<dyn Continuation>> {
+    // Only data end where nobody asked for more: a line, a circle and an ellipse go on as they are. The data of a
+    // curve on a surface are those of its curve in the parameter plane.
+    let data = match edge.curve() {
+        Curve::Nurbs(data) => data.domain(f64::NEG_INFINITY, f64::INFINITY),
+        Curve::Surface(on) => on.pcurve().domain(f64::NEG_INFINITY, f64::INFINITY),
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => return None,
     };
-    let data = data.domain(f64::NEG_INFINITY, f64::INFINITY);
     if ![data.start, data.end].contains(&Some(DomainLimit::EndOfData)) {
         return None;
     }
-    // Continued as the intersection of the surfaces of two faces: the rim of a sheet (one lane) and a slit (both lanes
-    // in one face) are none. Two faces of one surface meet where it meets itself, which is traced as any intersection.
+    // Defined by the surfaces of two faces: the rim of a sheet (one lane) and a slit (both lanes in one face) are
+    // not. Two faces of one surface meet where it meets itself, which is traced as any intersection.
     let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
     let [a, b] = lanes.as_slice() else {
         return None;
@@ -283,10 +292,17 @@ pub(crate) fn continuation(edge: EdgeRef<'_>) -> Option<IntersectionContinuation
         return None;
     }
     let carrier = |lane: &LaneRef<'_>| (lane.face().surface().clone(), lane.pcurve().clone());
-    Some(IntersectionContinuation::new(
-        edge.curve().clone(),
-        [carrier(a), carrier(b)],
-    ))
+    let carriers = [carrier(a), carrier(b)];
+    match edge.curve() {
+        // The data of an intersection are continued by intersecting.
+        Curve::Nurbs(_) => Some(Arc::new(IntersectionContinuation::new(edge.curve().clone(), carriers))),
+        // A curve on a surface has more of itself only as the contact curve of a blend, from the blend.
+        Curve::Surface(_) => {
+            let tol = larger_tolerance(edge.tolerance(), LINEAR_RESOLUTION);
+            ContactContinuation::of(edge.curve(), carriers, tol).map(|c| Arc::new(c) as Arc<dyn Continuation>)
+        }
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => None,
+    }
 }
 
 /// See [`crate::FaceAlgorithmsEdgeRef::intersect_face`].

@@ -1027,4 +1027,13 @@ impl crate::Continuation for StraightContinuation {
             pcurves: [0, 1].map(|k| crate::PCurve::Nurbs2(std::sync::Arc::new(self.image(k, range)))),
         })
     }
+
+    fn extended(
+        &self,
+        own: &crate::CurveContinuation,
+        end: usize,
+        target: f64,
+    ) -> Result<crate::CurveContinuation, crate::DomainLimit> {
+        own.followed_by(&self.beyond(None, end, target)?, end)
+    }
 }

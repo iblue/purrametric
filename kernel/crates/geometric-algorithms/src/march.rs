@@ -759,6 +759,16 @@ impl Continuation for IntersectionContinuation {
             .map_err(|&why| why)?;
         continued.data(end, (at, target))
     }
+
+    /// The data of `own` joined with the piece traced beyond them ([`CurveContinuation::joined`]), after the piece is
+    /// laid where the curves of `own` lie on the surfaces ([`CurveContinuation::laid_after`]): the alignment of a loop
+    /// may have moved one by periods since the continuation was made.
+    fn extended(&self, own: &CurveContinuation, end: usize, target: f64) -> Result<CurveContinuation, DomainLimit> {
+        let beyond = self
+            .beyond(None, end, target)?
+            .laid_after(own, end, [&self.surfaces[0], &self.surfaces[1]]);
+        own.followed_by(&beyond, end)
+    }
 }
 
 /// The step of tracing from a node: the next node, or the end of the branch.
