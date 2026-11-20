@@ -536,6 +536,32 @@ fn a_face_lies_within_its_box_where_the_place_beyond_the_box_is_no_point_of_its_
 }
 
 #[test]
+fn a_point_a_period_away_from_a_thin_face_is_classified_as_its_copy_beside_the_face() {
+    // A strip 0.004 high and 0.5 round on the mantle of a cylinder of radius 1, periodic in u (bug report
+    // 2026-11-15-231153: such a strip of a round, a point sampled one period away). From every lane the straight path
+    // to a copy a period on runs along the long lanes of a shifted copy of the strip and past one of its corners
+    // within the tolerance; to the copy beside the strip it crosses it at an angle. The copy a period on has the side
+    // of the copy beside the strip, the general case.
+    let mut world = World::new();
+    let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame");
+    let surface = Surface::Cylinder(Cylinder::new(frame, 1.0));
+    let range = Box2::new(Vec2::ZERO, Vec2::new(0.5, 0.004));
+    let sheet = uv_sheet(&mut world, &surface, range);
+    let face = world.face(sheet);
+    // Beyond the end of the strip on the line of its lower lane, 10⁻³ off its corner in space; and inside it.
+    for (uv, side) in [
+        (Vec2::new(0.501, 0.0), Containment::Outside),
+        (Vec2::new(0.25, 0.002), Containment::Inside),
+    ] {
+        assert_eq!(face.classify(uv), side, "at {uv:?}");
+        for k in [-1.0, 1.0, 2.0] {
+            let copy = uv + Vec2::new(k * TAU, 0.0);
+            assert_eq!(face.classify(copy), side, "at {copy:?}");
+        }
+    }
+}
+
+#[test]
 #[should_panic(expected = "evaluated within its data")]
 fn classifying_a_place_beyond_the_domain_of_the_surface_is_a_violated_precondition() {
     let range = Box2::new(Vec2::new(2.0, -0.5), Vec2::new(9.0, 0.5));

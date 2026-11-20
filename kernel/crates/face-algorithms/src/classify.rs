@@ -118,7 +118,10 @@ fn side_by_crossings<'w, S: FaceSource<'w>>(
         (0..=CLASSIFY_MAX_RETRIES).find_map(|attempt| {
             let t = middle + retry_steps(attempt) * CLASSIFY_RETRY_FRACTION * (t1 - t0);
             let start = source.lane_pcurve(reference).eval(t);
-            match crossing_sum(source, start, uv, reference, index, tol)? {
+            // Every copy of the point by whole periods has the side of the point, since the lanes are taken at every
+            // shift: the path runs to the copy nearest to its start, the short way.
+            let end = source.surface().unrolled(uv, start);
+            match crossing_sum(source, start, end, reference, index, tol)? {
                 0 => Some(Ok(Containment::Inside)),
                 -1 => Some(Ok(Containment::Outside)),
                 sum => Some(Err(sum)),
