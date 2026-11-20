@@ -73,7 +73,7 @@ mod sketch_tests;
 mod regions_tests;
 
 pub use analysis::SketchAnalysis;
-pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint};
+pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
 pub use contours::SketchContour;
 pub use curve::EntityCurve;

@@ -1553,6 +1553,127 @@ fn a_sketch_error_leaves_the_sketch_as_it_was() {
 }
 
 #[test]
+fn a_value_outside_the_range_of_its_dimension_is_a_sketch_error_and_changes_nothing() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    // Two lines from a common corner at 120°, the angle of the hexagon of the bug report 2026-11-15-230345.
+    let line = |start: u32, end: u32| SketchOp::AddEntity {
+        geometry: EntitySpec::Line {
+            start: created(start),
+            end: created(end),
+        },
+        construction: false,
+    };
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![
+            SketchOp::AddPoint {
+                position: [0.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [10.0, 0.0, 0.0],
+            },
+            SketchOp::AddPoint {
+                position: [-5.0, 8.0, 0.0],
+            },
+            line(0, 1),
+            line(0, 2),
+            SketchOp::AddConstraint {
+                constraint: ConstraintSpec::Angle {
+                    line_a: created(3),
+                    line_b: created(4),
+                    value: 120.0_f64.to_radians(),
+                    supplementary: false,
+                },
+            },
+        ],
+    }));
+    let angle = drawn.constraints[0].name;
+    let wrong = |ui: &mut Ui, op: SketchOp| {
+        let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch { ops: vec![op] }) else {
+            panic!("a sketch error")
+        };
+        error.code
+    };
+    // 1200° as the user typed it: no angle between two lines, which lies in [0°, 180°].
+    let set = |value: f64| SketchOp::SetValue {
+        constraint: SketchRef::Name { name: angle },
+        value,
+    };
+    assert_eq!(
+        wrong(&mut ui, set(1200.0_f64.to_radians())),
+        "Sketch.OutOfRange.HalfTurn"
+    );
+    assert_eq!(wrong(&mut ui, set(-0.1)), "Sketch.OutOfRange.HalfTurn");
+    let radius = SketchOp::AddConstraint {
+        constraint: ConstraintSpec::PointPointDistance {
+            a: SketchRef::Name {
+                name: drawn.points[1].name,
+            },
+            b: SketchRef::Name {
+                name: drawn.points[2].name,
+            },
+            value: -3.0,
+        },
+    };
+    assert_eq!(wrong(&mut ui, radius), "Sketch.OutOfRange.NonNegative");
+    let (still, _) = sketch(ui.send(RequestBody::EndDrag));
+    assert_eq!(still.constraints, drawn.constraints);
+    // The bound itself is a valid angle.
+    let (straight, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![set(std::f64::consts::PI)],
+    }));
+    assert_eq!(straight.constraints.len(), 1);
+}
+
+#[test]
+fn a_point_of_its_own_is_removed_and_the_origin_stays() {
+    let mut ui = Ui::new();
+    let (_, drawn) = rectangle_on_top(&mut ui);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    let (added, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddPoint {
+            position: [30.0, 30.0, 0.0],
+        }],
+    }));
+    let alone = added.created[0][0];
+    let (removed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemovePoint {
+            point: SketchRef::Name { name: alone },
+        }],
+    }));
+    assert!(removed.points.iter().all(|p| p.name != alone));
+    assert_eq!(removed.points.len(), drawn.points.len());
+    let RequestError::Sketch { error } = ui.refused(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemovePoint {
+            point: SketchRef::Name { name: drawn.origin },
+        }],
+    }) else {
+        panic!("a sketch error")
+    };
+    assert_eq!(error.code, "Sketch.Origin");
+}
+
+#[test]
 fn a_bug_in_a_request_is_internal_and_changes_nothing() {
     let mut ui = Ui::new();
     block(&mut ui, 10.0);
@@ -2003,6 +2124,39 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
     let text = |i: usize| names[i].text.as_deref().expect("a name of the session");
     assert!(text(0).starts_with("Extrude 1"));
     assert!(text(2).starts_with("Vertex("), "{}", text(2));
+}
+
+#[test]
+fn an_object_deleted_from_a_sketch_before_the_feature_is_lost_not_later() {
+    // As in the bug report 2026-11-18-181508: a loft kept a connection on a line deleted from its sketch afterwards,
+    // and editing the loft named the line as created by the feature itself or a later one.
+    let mut ui = Ui::new();
+    let (region, extrude, _) = block(&mut ui, 10.0);
+    let (view, _) = part(ui.send(RequestBody::EndPreview));
+    let (opened, _) = sketch(ui.send(RequestBody::OpenSketch {
+        feature: view.features[0].name,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::RemoveEntity {
+            entity: SketchRef::Name {
+                name: opened.entities[0].name,
+            },
+        }],
+    }));
+    ui.send(RequestBody::FinishSketch { quality: None });
+    let error = ui.refused(RequestBody::Preview {
+        edit: FeatureEdit::Replace {
+            feature: extrude,
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    });
+    let RequestError::Refused { error: view } = &error else {
+        panic!("a refused choice, got {error:?}")
+    };
+    assert_eq!(view.code, "Reference.Lost");
+    assert_eq!(view.objects, [region], "the chosen object");
 }
 
 #[test]

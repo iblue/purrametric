@@ -3,8 +3,7 @@ import type { Mode } from '@purrametric/store';
 import type { ScreenPoint, Vec3 } from '@purrametric/viewer/api';
 import { describe, expect, it } from 'vitest';
 
-import { RADIANS_PER_DEGREE } from '../features/expression';
-import { FULL_TURN } from '../features/stepping';
+import { FULL_TURN, RADIANS_PER_DEGREE } from '../features/expression';
 import { translate } from '../i18n/i18n';
 import {
   draggedValue,

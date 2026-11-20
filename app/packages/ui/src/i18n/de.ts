@@ -1247,6 +1247,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.WrongEntityKind': '{o0} hat dafür die falsche Art.',
   'error.Sketch.Degenerate': '{o0} würde entarten.',
   'error.Sketch.NoShape': 'Diese Klicks legen keine Form fest.',
+  'error.Sketch.OutOfRange.NonNegative': 'Ein Abstand darf nicht negativ sein.',
+  'error.Sketch.OutOfRange.Positive': 'Ein Radius oder ein Durchmesser muss größer als 0 sein.',
+  'error.Sketch.OutOfRange.HalfTurn': 'Der Winkel zwischen zwei Linien muss zwischen 0° und 180° liegen.',
+  'error.Sketch.OutOfRange.BelowFullTurn': 'Der Öffnungswinkel eines Bogens muss zwischen 0° und 360° liegen.',
   'error.Sketch.NotAChain': '{objects} bilden keine Kette. Linien und Bögen wählen, die aufeinander folgen.',
   'error.Sketch.NotOnEntity': '{o0} liegt nicht auf {o1}.',
   'error.Sketch.NoIntersection': '{o0} hat keinen Schnittpunkt, an dem getrimmt werden könnte.',
@@ -1254,6 +1258,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Sketch.IntersectionFailed': 'Der Schnitt von {o0} und {o1} ist gescheitert.',
   'error.Sketch.Crowded': 'End- und Schnittpunkte von {objects} liegen zu dicht beieinander.',
   'error.Sketch.BelowMinimumSize': 'Ein Stück des Rands von {objects} ist kürzer als die Mindestgröße.',
+  'error.Sketch.Origin': 'Der Ursprung der Skizze kann nicht gelöscht werden.',
   'error.Sketch.Derived':
     '{o0} ist aus dem Modell übernommen und folgt ihm; ändern lässt es sich nur über das, woraus es übernommen ist.',
   'error.Sketch.Lost':

@@ -31,7 +31,7 @@ use pm_operations::{
 };
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
-use pm_sketch::SketchError;
+use pm_sketch::{SketchError, ValueRange};
 
 use crate::names::NameTable;
 
@@ -715,6 +715,14 @@ impl Coded for SketchError {
             SketchError::Degenerate(name) => {
                 data.segment("Degenerate").objects([name]);
             }
+            SketchError::OutOfRange(range) => {
+                data.segment("OutOfRange").segment(match range {
+                    ValueRange::NonNegative => "NonNegative",
+                    ValueRange::Positive => "Positive",
+                    ValueRange::HalfTurn => "HalfTurn",
+                    ValueRange::BelowFullTurn => "BelowFullTurn",
+                });
+            }
             SketchError::NoShape => {
                 data.segment("NoShape");
             }
@@ -738,6 +746,9 @@ impl Coded for SketchError {
             }
             SketchError::Derived(name) => {
                 data.segment("Derived").objects([name]);
+            }
+            SketchError::Origin => {
+                data.segment("Origin");
             }
             SketchError::Lost(names) => {
                 data.segment("Lost").objects(names);
@@ -843,6 +854,10 @@ pub enum Refusal {
     /// the feature itself creates (e.g. a vertex of its own preview) or a later feature. A choice of the user, not an
     /// error of the application, so not a bad request. Its code is `Reference.NotInInput`, with the object.
     NotInInput(Name),
+    /// A reference of a new parameter names an object that no longer exists where the feature builds: everything its
+    /// name is made of lies before the feature, yet the input does not carry it, e.g. a line deleted from its sketch
+    /// after a loft connected to it. Its code is `Reference.Lost`, with the object.
+    Lost(Name),
     /// An object chosen for a sketch does not fit it, e.g. a face whose silhouette the kernel cannot outline. Its code
     /// is `Parameter.<variant>`, as the feature would report it.
     Parameter(ParameterError),
@@ -901,6 +916,9 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         },
         Refusal::NotInInput(object) => RequestError::Refused {
             error: error_view(&NotInInput(object), names),
+        },
+        Refusal::Lost(object) => RequestError::Refused {
+            error: error_view(&LostObject(object), names),
         },
         Refusal::Parameter(error) => RequestError::Refused {
             error: error_view(&FeatureError::Parameter(error.clone()), names),
@@ -1022,6 +1040,15 @@ struct NotInInput<'a>(&'a Name);
 impl Coded for NotInInput<'_> {
     fn describe(&self, data: &mut ErrorData) {
         data.segment("Reference").segment("NotInInput").objects([self.0]);
+    }
+}
+
+/// An object that no longer exists where the feature that refers to it builds: `Reference.Lost` with the object.
+struct LostObject<'a>(&'a Name);
+
+impl Coded for LostObject<'_> {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Reference").segment("Lost").objects([self.0]);
     }
 }
 
@@ -1402,6 +1429,11 @@ mod tests {
             panic!("a refused change of the model")
         };
         assert_eq!(error.code, "Reference.NotInInput");
+        assert_eq!(error.objects, vec![names.id(&face())]);
+        let RequestError::Refused { error } = request_error(&Refusal::Lost(face()), &mut names) else {
+            panic!("a refused change of the model")
+        };
+        assert_eq!(error.code, "Reference.Lost");
         assert_eq!(error.objects, vec![names.id(&face())]);
         let RequestError::Refused { error } = request_error(
             &Refusal::Parameter(ParameterError::NotPlanarFace { face: face() }),

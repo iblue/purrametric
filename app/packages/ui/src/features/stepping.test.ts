@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { RADIANS_PER_DEGREE } from './expression';
-import { bounded, FULL_TURN, snapped, stepped, WHEEL_STEP_PIXELS, WheelSteps } from './stepping';
+import { FULL_TURN } from './expression';
+import { bounded, snapped, stepped, WHEEL_STEP_PIXELS, WheelSteps } from './stepping';
 
 /** `WheelEvent.deltaMode` of deltas in pixels and in lines. */
 const PIXELS = 0;
@@ -58,6 +59,12 @@ describe('snapped and bounded', () => {
     expect(bounded('angle', 0, 'belowHalfTurn')).toBe(RADIANS_PER_DEGREE);
     expect(bounded('angle', 2 * Math.PI, 'belowHalfTurn')).toBeCloseTo(Math.PI - RADIANS_PER_DEGREE);
     expect(bounded('angle', 2, 'belowHalfTurn')).toBe(2);
+  });
+
+  it('keep an angle below a full turn a step from both ends', () => {
+    expect(bounded('angle', 0, 'belowFullTurn')).toBe(RADIANS_PER_DEGREE);
+    expect(bounded('angle', 10, 'belowFullTurn')).toBeCloseTo(FULL_TURN - RADIANS_PER_DEGREE);
+    expect(bounded('angle', 4, 'belowFullTurn')).toBe(4);
   });
 
   it('snap a dragged value to the nearest step within the bounds', () => {

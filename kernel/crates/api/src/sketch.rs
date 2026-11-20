@@ -104,6 +104,7 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
             }
             SketchOp::RemoveConstraint { constraint: r }
             | SketchOp::RemoveEntity { entity: r }
+            | SketchOp::RemovePoint { point: r }
             | SketchOp::Trim { entity: r, .. }
             | SketchOp::SetValue { constraint: r, .. }
             | SketchOp::SetLabel { constraint: r, .. }
@@ -191,6 +192,7 @@ impl<'a> Translation<'a> {
                 constraint: r(constraint)?,
             },
             SketchOp::RemoveEntity { entity } => SketchEdit::RemoveEntity { entity: r(entity)? },
+            SketchOp::RemovePoint { point } => SketchEdit::RemovePoint { point: r(point)? },
             SketchOp::MergePoints { keep, remove } => SketchEdit::MergePoints {
                 keep: r(keep)?,
                 remove: r(remove)?,
@@ -640,6 +642,7 @@ fn creates(op: &SketchOp) -> Option<u32> {
         }
         SketchOp::RemoveConstraint { .. }
         | SketchOp::RemoveEntity { .. }
+        | SketchOp::RemovePoint { .. }
         | SketchOp::MergePoints { .. }
         | SketchOp::SetValue { .. }
         | SketchOp::SetLabel { .. }

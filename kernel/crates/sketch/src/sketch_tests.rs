@@ -481,6 +481,48 @@ fn removing_an_entity_removes_its_constraints_and_unused_points() {
 }
 
 #[test]
+fn removing_a_point_removes_what_uses_it() {
+    // As in the bug report 2026-11-18-182331: a point of its own, which nothing uses, is deleted.
+    let mut edits = rectangle(0.0, 0.0, 4.0, 2.0);
+    edits.push(SketchEdit::AddPoint {
+        position: Vec3::new(9.0, 9.0, 0.0),
+    });
+    edits.push(condition(G::Fix { point: created(12, 0) }));
+    let (s, c) = build(&edits);
+    let remove = |s: &Sketch, point: &Name| s.edit(&[SketchEdit::RemovePoint { point: named(point) }]);
+    let (alone, _) = remove(&s, &c[12][0]).expect("removes");
+    assert!(alone.object(&c[12][0]).is_err());
+    assert!(alone.object(&c[13][0]).is_err(), "the fix on it goes with it");
+    assert_eq!(alone.entities().count(), 4);
+    // A corner takes the two sides on it, as removing them would, with their constraints; the other corners stay,
+    // since the other sides use them.
+    let (corner, _) = remove(&s, &c[0][0]).expect("removes");
+    let expected = s
+        .edit(&[
+            SketchEdit::RemoveEntity {
+                entity: named(&c[4][0]),
+            },
+            SketchEdit::RemoveEntity {
+                entity: named(&c[7][0]),
+            },
+        ])
+        .expect("removes")
+        .0;
+    assert!(corner.object(&c[0][0]).is_err());
+    let names = |s: &Sketch| {
+        let mut all: Vec<Name> = s.points().map(|(_, p)| p.name.clone()).collect();
+        all.extend(s.entities().map(|(_, e)| e.name.clone()));
+        all.extend(s.constraints().map(|(_, k)| k.name.clone()));
+        all.sort();
+        all
+    };
+    assert_eq!(names(&corner), names(&expected));
+    // The origin stays.
+    let origin = Sketch::origin_name(s.name());
+    assert_eq!(remove(&s, &origin).err(), Some(SketchError::Origin));
+}
+
+#[test]
 fn constraints_check_the_kinds_of_their_entities() {
     let mut edits = circle_edits(0, 0.0, 0.0, 2.0);
     edits.extend(line_edits(2, 3.0, 0.0, 5.0, 1.0));

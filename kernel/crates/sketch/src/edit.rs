@@ -87,6 +87,13 @@ pub enum SketchEdit {
         /// The entity.
         entity: SketchRef,
     },
+    /// Delete a point with what uses it, as `RemoveEntity` takes the constraints of its entity: every entity on the
+    /// point (as `RemoveEntity` deletes it) and every constraint on it. A point of a derivation goes only with its
+    /// derivation, and the origin stays.
+    RemovePoint {
+        /// The point.
+        point: SketchRef,
+    },
     /// Replace `remove` by `keep` everywhere and delete `remove`. The origin always stays; merging another
     /// point with it keeps the origin, whichever of the two is `keep`.
     MergePoints {
@@ -123,7 +130,7 @@ pub enum SketchEdit {
     SetValue {
         /// The dimension.
         constraint: SketchRef,
-        /// The new value, valid for the dimension (see [`Constraint::assert_valid_value`]).
+        /// The new value, checked against the range of the dimension (see [`Constraint::check_value`]).
         value: f64,
     },
     /// Place the label of a constraint (see [`crate::SketchConstraint::label`]). Fills a gap: the user moves a
@@ -172,7 +179,7 @@ impl Sketch {
     ///
     /// # Preconditions
     /// Every [`SketchRef::Created`] refers to an earlier edit of the batch and to an object it created; positions
-    /// and values are finite and values valid for their dimension; the new kind of a derivation has the token of its
+    /// are finite; the new kind of a derivation has the token of its
     /// old one.
     ///
     /// # Errors
@@ -227,7 +234,8 @@ impl Sketch {
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if an entity has not the
     /// kind the constraint needs (e.g. a circle for `Parallel`; for `CurvatureContinuous` and `G3` two lines or two
-    /// arcs with a common end point); those of the solve, e.g. [`SketchError::Overconstrained`].
+    /// arcs with a common end point); [`SketchError::OutOfRange`] for a value outside the range of the dimension
+    /// (see [`Constraint::check_value`]); those of the solve, e.g. [`SketchError::Overconstrained`].
     pub fn add_constraint(&self, constraint: Constraint<Name, Name>) -> Result<(Sketch, Name), SketchError> {
         self.single(SketchEdit::AddConstraint {
             constraint: constraint.map(|n| SketchRef::Name(n.clone()), |n| SketchRef::Name(n.clone())),
@@ -325,11 +333,9 @@ impl Sketch {
     /// Changes the value of a dimension; the constraint keeps its name, so references to regions and the user's
     /// view of the dimension survive.
     ///
-    /// # Preconditions
-    /// `value` is valid for the dimension.
-    ///
     /// # Errors
     /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if it is no dimension;
+    /// [`SketchError::OutOfRange`] for a value outside the range of the dimension (see [`Constraint::check_value`]);
     /// those of the solve.
     pub fn set_value(&self, constraint: &Name, value: f64) -> Result<Sketch, SketchError> {
         self.single_without_names(SketchEdit::SetValue {
@@ -395,6 +401,11 @@ impl Sketch {
                 self.delete_entity(id);
                 Ok(Vec::new())
             }
+            SketchEdit::RemovePoint { point: p } => {
+                let id = point(self, p)?;
+                self.delete_point(id)?;
+                Ok(Vec::new())
+            }
             SketchEdit::MergePoints { keep, remove } => {
                 let (keep, remove) = (point(self, keep)?, point(self, remove)?);
                 self.merge(keep, remove)?;
@@ -423,6 +434,7 @@ impl Sketch {
                     .constraint
                     .with_value(*value)
                     .ok_or(SketchError::WrongEntityKind(name))?;
+                changed.check_value()?;
                 self.set_constraint(id, changed);
                 Ok(Vec::new())
             }
@@ -499,6 +511,32 @@ impl Sketch {
         self.remove_unused(&points);
     }
 
+    /// Deletes a point of the user, the entities on it (each as [`Sketch::delete_entity`] deletes it) and the
+    /// constraints on it.
+    ///
+    /// # Errors
+    /// [`SketchError::Derived`] for a point of a derivation, [`SketchError::Origin`] for the origin: both are held
+    /// where they are ([`Sketch::is_held`]).
+    fn delete_point(&mut self, id: SketchPointId) -> Result<(), SketchError> {
+        if id == self.origin() {
+            return Err(SketchError::Origin);
+        }
+        if self.point(id).derivation.is_some() {
+            return Err(SketchError::Derived(self.point(id).name.clone()));
+        }
+        for e in self.entities_on_point(id) {
+            self.delete_entity(e);
+        }
+        // Deleting the last entity on it removes the point unless a constraint still holds it.
+        if self.has_point(id) {
+            for c in self.constraints_on_point(id) {
+                self.delete_constraint(c);
+            }
+            self.remove_point(id);
+        }
+        Ok(())
+    }
+
     /// Replaces `remove` by `keep` everywhere and deletes `remove`; a held point among them stays.
     fn merge(&mut self, keep: SketchPointId, remove: SketchPointId) -> Result<(), SketchError> {
         if keep == remove {
@@ -525,14 +563,12 @@ impl Sketch {
     /// Checks a constraint that comes from outside the sketch (an edit or a file): its value lies in its range, and
     /// every entity has the kind it needs.
     ///
-    /// # Preconditions
-    /// The value of a dimension lies in its range (see [`Constraint::assert_valid_value`]).
-    ///
     /// # Errors
+    /// [`SketchError::OutOfRange`] for a value outside the range of its dimension (see [`Constraint::check_value`]),
     /// [`SketchError::WrongEntityKind`] with the name of an entity of the wrong kind.
     pub(crate) fn check_constraint(&self, constraint: &Constraint<SketchPointId, EntityId>) -> Result<(), SketchError> {
         use GeometricConstraint as G;
-        constraint.assert_valid_value();
+        constraint.check_value()?;
         use ValueConstraint as V;
         let wrong = |e: EntityId| Err(SketchError::WrongEntityKind(self.entity(e).name.clone()));
         let kind = |e: EntityId| &self.entity(e).geometry;

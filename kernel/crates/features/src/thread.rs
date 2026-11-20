@@ -140,7 +140,7 @@ impl ThreadEntry {
             .bodies()
             .iter()
             .flat_map(|&b| state.world().body(b).faces())
-            .filter(|f| f.name().roots().iter().any(|root| self.made(root, None)))
+            .filter(|f| f.name().roots().iter().any(|root| self.made(root)))
             .map(|f| f.id())
             .collect();
         faces.sort_unstable();
@@ -149,25 +149,24 @@ impl ThreadEntry {
     }
 
     /// The holes of the thread in `state`: per placement the faces of its hole that carry the thread, ascending by ID,
-    /// in the order of the placements; a hole whose faces a later feature removed has none.
+    /// in the order of the placements; a hole whose faces a later feature removed has none. A face belongs to the hole
+    /// if it shares a root ([`Name::roots`]) with the name the feature gives the faces of that hole, its role from the
+    /// sources of the placement: roots compare the sources without their links and with merged parts apart, as the
+    /// roots of the face hold them (e.g. a point projected from an edge between merged faces).
     ///
     /// # Cost
-    /// O(faces of the bodies × roots of their names) per placement.
+    /// O(faces of the bodies × roots of their names × log roots) per placement.
     pub fn holes<'e>(&'e self, state: &State) -> Vec<(&'e ThreadPlacement, Vec<FaceId>)> {
         let world = state.world();
         self.placements
             .iter()
             .map(|placement| {
+                let bore = Name::created(self.feature.clone(), self.role, placement.sources.clone()).roots();
                 let mut faces: Vec<FaceId> = state
                     .bodies()
                     .iter()
                     .flat_map(|&b| world.body(b).faces())
-                    .filter(|f| {
-                        f.name()
-                            .roots()
-                            .iter()
-                            .any(|root| self.made(root, Some(&placement.sources)))
-                    })
+                    .filter(|f| f.name().roots().iter().any(|root| bore.binary_search(root).is_ok()))
                     .map(|f| f.id())
                     .collect();
                 faces.sort_unstable();
@@ -177,15 +176,10 @@ impl ThreadEntry {
             .collect()
     }
 
-    /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry, from
-    /// `sources` if given.
-    fn made(&self, root: &Name, sources: Option<&[Name]>) -> bool {
+    /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry.
+    fn made(&self, root: &Name) -> bool {
         match root.body() {
-            NameBody::Created {
-                creator,
-                role,
-                sources: of,
-            } => *creator == self.feature && *role == self.role && sources.is_none_or(|s| s == of.as_slice()),
+            NameBody::Created { creator, role, .. } => *creator == self.feature && *role == self.role,
             _ => false,
         }
     }

@@ -752,6 +752,8 @@ mod tests {
         for edit in refused {
             assert_eq!(s.edit(&[edit]).err(), Some(SketchError::Derived(c[0][1].clone())));
         }
+        let point = SketchEdit::RemovePoint { point: named(&c[0][2]) };
+        assert_eq!(s.edit(&[point]).err(), Some(SketchError::Derived(c[0][2].clone())));
         let (removed, _) = s
             .edit(&[SketchEdit::RemoveDerivation {
                 derivation: named(&c[0][0]),

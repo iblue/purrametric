@@ -62,6 +62,11 @@ pub enum SketchOp {
         /// Which.
         entity: SketchRef,
     },
+    /// Delete a point of the user with the entities and the constraints on it.
+    RemovePoint {
+        /// Which.
+        point: SketchRef,
+    },
     /// Replace `remove` by `keep` everywhere and delete `remove`.
     MergePoints {
         /// The point that stays.

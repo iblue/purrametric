@@ -504,7 +504,7 @@ describe('DIMENSION_TOOL', () => {
       {
         type: 'dimension',
         place: { kind: 'view', at: { x: 12, y: 3 } },
-        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', value: 10 },
+        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', range: 'positive', value: 10 },
       },
     ]);
     expect(instance.preview(null).picked).toEqual([]);
@@ -633,7 +633,7 @@ describe('SELECT_TOOL', () => {
       {
         type: 'dimension',
         place: { kind: 'view', at: { x: 5, y: 1 } },
-        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', value: 10 },
+        draft: { target: { kind: 'existing', constraint: 14 }, unit: 'length', range: 'positive', value: 10 },
       },
     ]);
   });
@@ -658,7 +658,7 @@ describe('SELECT_TOOL', () => {
       {
         type: 'dimension',
         place: OFFSET_PAGE,
-        draft: { target: { kind: 'existingOffset', derivation }, unit: 'length', value: -2 },
+        draft: { target: { kind: 'existingOffset', derivation }, unit: 'length', range: 'positive', value: -2 },
       },
     ]);
     // A line of the user has no distance to edit.

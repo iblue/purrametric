@@ -3,16 +3,17 @@
 import type { DerivationKindSpec, NameId } from '@purrametric/protocol';
 import { named, type Op } from '@purrametric/store';
 
-import type { SketchLookup } from './sketch-model';
+import { entityPoints, type SketchLookup } from './sketch-model';
 
 /**
- * The operations that delete the entities and constraints of the open sketch among the selection. An entity or a point
- * taken from the model goes with its derivation (once for several of its objects), as it follows what it is taken from:
- * a projected vertex has no entity, only its point, and is deleted by it, also when what it was taken from is lost.
- * The other points (they go with their entities) and objects of the model are not deleted.
+ * The operations that delete the entities, constraints and points of the open sketch among the selection. An entity or
+ * a point taken from the model goes with its derivation (once for several of its objects), as it follows what it is
+ * taken from: a projected vertex has no entity, only its point, and is deleted by it, also when what it was taken from
+ * is lost. A point of the user goes with its entities; one that no entity uses (e.g. placed on its own) is deleted by
+ * itself, with the constraints on it. The origin and objects of the model are not deleted.
  *
  * # Cost
- * O(selection).
+ * O(selection · entities).
  */
 export function deletionOps(selection: readonly NameId[], lookup: SketchLookup): readonly Op[] {
   const derivations = new Set<NameId>();
@@ -31,6 +32,10 @@ export function deletionOps(selection: readonly NameId[], lookup: SketchLookup):
     }
     if (lookup.constraint(name)) {
       return [{ type: 'removeConstraint', constraint: named(name) }];
+    }
+    const used = lookup.sketch.entities.some((e) => entityPoints(e.geometry).includes(name));
+    if (lookup.point(name) && name !== lookup.origin && !used) {
+      return [{ type: 'removePoint', point: named(name) }];
     }
     return [];
   });
