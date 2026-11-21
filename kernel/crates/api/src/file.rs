@@ -822,6 +822,8 @@ struct LinearDirectionFile {
     count: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     up_to: Option<UpToFile>,
+    #[serde(default)]
+    increment: f64,
 }
 
 /// Where the last instance of a linear direction lies: at a reference, less an offset.
@@ -843,6 +845,8 @@ struct UpToFile {
 struct CircularDirectionFile {
     spacing: AngularSpacingFile,
     count: u32,
+    #[serde(default)]
+    increment: f64,
 }
 
 /// How the instances of an arm of a circular pattern are spaced.
@@ -1893,6 +1897,7 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
             count_given: u.given == UpToGiven::Count,
             from: u.from.as_ref().map(|r| reference_file(r, table)),
         }),
+        increment: d.increment,
     };
     let circular = |d: &CircularDirection| CircularDirectionFile {
         spacing: match d.spacing {
@@ -1900,6 +1905,7 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
             AngularSpacing::Equal(total) => AngularSpacingFile::Equal { total },
         },
         count: d.count,
+        increment: d.increment,
     };
     match layout {
         PatternLayout::Linear {
@@ -2590,6 +2596,7 @@ impl NameReader<'_> {
                 spacing: d.spacing,
                 count: d.count,
                 up_to,
+                increment: d.increment,
             })
         };
         let circular = |d: &CircularDirectionFile| CircularDirection {
@@ -2598,6 +2605,7 @@ impl NameReader<'_> {
                 AngularSpacingFile::Equal { total } => AngularSpacing::Equal(total),
             },
             count: d.count,
+            increment: d.increment,
         };
         Ok(match layout {
             PatternLayoutFile::Linear {

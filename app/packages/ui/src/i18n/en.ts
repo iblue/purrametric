@@ -631,6 +631,8 @@ export const en = {
   'pattern.worldAxis.Z': 'Z axis',
   'pattern.spacing': 'Spacing',
   'pattern.count': 'Instances',
+  'pattern.increment': 'Spacing increment',
+  'pattern.angleIncrement': 'Angle increment',
   'pattern.extent': 'Instances',
   'pattern.extent.spacing': 'Spacing and instances',
   'pattern.extent.upTo': 'Up to reference',
@@ -993,6 +995,8 @@ export const en = {
   'error.Parameter.ReferenceParallel': 'The direction runs along the plane of the reference and never reaches it.',
   'error.Parameter.ReferenceBehind': 'The reference, less the offset, does not lie ahead of the seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'The spacing gives too many instances up to the reference.',
+  'error.Parameter.IncrementNotApplicable':
+    'An increment needs a given spacing: not up to a reference, not with equal spacing.',
   'error.Parameter.SeedNotBefore': '{o0} does not stand before this feature. Copy only features above it in the tree.',
   'error.Parameter.NotPatternable':
     '{o0} cannot be copied: it changes no body, or nothing of it moves with a copy (no sketch, no object of a feature copied before it).',

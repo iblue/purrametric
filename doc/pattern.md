@@ -145,7 +145,7 @@ UI: je Richtung die Wahl „Abstand und Anzahl“ / „Bis Referenz“; die Refe
 
 ### 12. Instances to Vary
 
-- **Spacing increment** δ je Richtung (nur bei Instance spacing bzw. Spacing and instances): Abstand zwischen Instanz k und k + 1 ist s + (k − 1) · δ, die Instanz i liegt also bei (i − 1) · s + δ · (i − 1)(i − 2) / 2; für das Circular Pattern dasselbe mit Winkeln. Das ist nur eine andere Bewegung M und gilt deshalb auch für Bodies.
+- **Spacing increment** δ je Richtung (gebaut): Abstand zwischen Instanz k und k + 1 ist s + (k − 1) · δ, die Instanz i liegt also bei (i − 1) · s + δ · (i − 1)(i − 2) / 2 (eine Funktion `position` für beide Patterns); für das Circular Pattern dasselbe mit Winkeln. Nur wo der Abstand gegeben ist: Spacing and instances bzw. Instance spacing, sonst `IncrementNotApplicable`. Jeder Abstand muss über 0 bleiben (der erste s, der letzte s + (n − 2) · δ), sonst `LengthNotPositive` bzw. `AngleNotPositive`. Das ist nur eine andere Bewegung M und gilt deshalb auch für Bodies und Ebenen.
 - **Dimension increments:** eine Liste aus Parameter eines Seed-Features (`FeatureParameter`: Länge, Winkel, Radius …) oder Dimension eines Seed-Sketches und den Inkrementen δ₁, δ₂. Wert in Instanz (i, j): v + (i − 1) · δ₁ + (j − 1) · δ₂. Eine geänderte Dimension eines Sketches wird für die Instanz neu gelöst, bevor der Sketch bewegt wird (Regel 1 aus Abschnitt 8). Ein Wert, den das Feature nicht annimmt (z. B. Länge ≤ 0), scheitert als `InstanceFailed` mit dem Fehler des Features.
 - **Modified instances:** je Index (i, j) überschriebene Werte: Lage (Abstand vom Seed in jeder Richtung bzw. Winkel) und Werte der Parameter. Ein überschriebener Wert ersetzt den aus den Inkrementen.
 
@@ -202,7 +202,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
 5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
 6. **Up to reference** (gebaut, Abschnitt 11): `UpTo` je lineare Richtung, Protokoll, Datei, UI.
-7. **Instances to Vary** (Abschnitt 12).
+7. **Instances to Vary** (Abschnitt 12): Spacing increment gebaut; Dimension increments und Modified instances offen.
 8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
 9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.
 

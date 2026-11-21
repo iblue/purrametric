@@ -833,6 +833,7 @@ fn a_pattern_and_a_mirror_of_a_plane_make_planes_through_its_images() {
             spacing: 5.0,
             count: 3,
             up_to: None,
+            increment: 0.0,
         },
         second: None,
         seed_only: false,

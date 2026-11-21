@@ -77,7 +77,14 @@ describe('the markers of the open page', () => {
           ? {
               type,
               seed: { type: 'bodies', bodies: [1] },
-              first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 30, count: 4, upTo: null },
+              first: {
+                direction: { type: 'base', axis: 'X' },
+                flip: false,
+                spacing: 30,
+                count: 4,
+                upTo: null,
+                increment: 0,
+              },
               second: null,
               seedOnly: false,
               skip,

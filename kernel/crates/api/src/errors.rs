@@ -313,6 +313,9 @@ impl Coded for ParameterError {
             ParameterError::TooManyInstances => {
                 data.segment("TooManyInstances");
             }
+            ParameterError::IncrementNotApplicable => {
+                data.segment("IncrementNotApplicable");
+            }
             ParameterError::SeedNotBefore { feature } => {
                 data.segment("SeedNotBefore").objects([feature]);
             }

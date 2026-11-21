@@ -68,6 +68,9 @@ pub struct LinearDirection {
     /// Up to a reference: the last instance lies at the reference, less an offset, and the number not given follows
     /// from it; none for spacing and instances as given.
     pub up_to: Option<UpTo>,
+    /// The increment of the spacing from one pair of neighbours to the next, in mm, 0 for none ([`position`]); only
+    /// with spacing and instances.
+    pub increment: f64,
 }
 
 impl LinearDirection {
@@ -170,6 +173,9 @@ pub struct CircularDirection {
     pub spacing: AngularSpacing,
     /// The number of instances in the arm, the seed included.
     pub count: u32,
+    /// The increment of the angle from one pair of neighbours to the next, in rad, 0 for none ([`position`]); only
+    /// with instance spacing.
+    pub increment: f64,
 }
 
 /// The second arm of a circular pattern, which turns the other way.
@@ -265,6 +271,15 @@ impl PatternLayout {
                             length: direction.spacing,
                         });
                     }
+                    if direction.up_to.is_some() && given_increment(direction.increment) {
+                        return Err(ParameterError::IncrementNotApplicable);
+                    }
+                    if direction.up_to.is_none() {
+                        let last = last_gap(direction.spacing, direction.increment, direction.count);
+                        if !given_positive(last) {
+                            return Err(ParameterError::LengthNotPositive { length: last });
+                        }
+                    }
                     if let Some(up_to) = &direction.up_to {
                         let below = !up_to.offset.is_finite()
                             || compare_exact(up_to.offset, 0.0, "an offset as the user gave it, 0 or above")
@@ -285,7 +300,16 @@ impl PatternLayout {
                     if direction.count == 0 {
                         return Err(ParameterError::InstanceCountZero);
                     }
-                    step(direction)?;
+                    let step = step(direction)?;
+                    if given_increment(direction.increment) {
+                        if matches!(direction.spacing, AngularSpacing::Equal(_)) {
+                            return Err(ParameterError::IncrementNotApplicable);
+                        }
+                        let last = last_gap(step, direction.increment, direction.count);
+                        if !given_positive(last) {
+                            return Err(ParameterError::AngleNotPositive { angle: last });
+                        }
+                    }
                 }
                 Ok(())
             }
@@ -347,6 +371,35 @@ fn numbers(
         UpToGiven::Count if direction.count > 1 => Ok((end / f64::from(direction.count - 1), direction.count)),
         UpToGiven::Count => Ok((0.0, 1)),
     }
+}
+
+/// The place of instance `index` (counted from 1 at the seed) along a direction or an arm whose first neighbours lie
+/// `spacing` apart, every further gap `increment` larger than the one before: the sum of the gaps s, s + δ, …, that is
+/// (i − 1) · s + δ · (i − 1)(i − 2) / 2. Without an increment, (i − 1) · s.
+///
+/// # Preconditions
+/// `index` is at least 1.
+///
+/// # Examples
+/// ```text
+/// spacing 1.5, increment 0.3: the instances at 0, 1.5, 3.3, 5.4, … (gaps 1.5, 1.8, 2.1, …)
+/// ```
+fn position(index: u32, spacing: f64, increment: f64) -> f64 {
+    assert!(index >= 1, "instances are counted from 1, got {index}");
+    let gaps = f64::from(index - 1);
+    gaps * spacing + increment * gaps * (gaps - 1.0) / 2.0
+}
+
+/// The gap between the last two of `count` instances whose first gap is `spacing`, each further one `increment` larger:
+/// s + (n − 2) · δ, the smallest gap if the increment is below 0 (the first, s, is checked by itself); `spacing` for
+/// fewer than three instances.
+fn last_gap(spacing: f64, increment: f64, count: u32) -> f64 {
+    spacing + f64::from(count.saturating_sub(2)) * increment
+}
+
+/// True if `value`, as the user gave it, is an increment: a number other than 0, which means none.
+fn given_increment(value: f64) -> bool {
+    value.is_nan() || compare_exact(value, 0.0, "an increment as the user gave it, 0 meaning none") != Ordering::Equal
 }
 
 /// True if `value`, as the user gave it, is a finite number above 0.
@@ -425,7 +478,7 @@ impl PatternFeature {
     /// use pm_naming::{Name, Token};
     ///
     /// let direction = AxisChoice::Base(BaseAxis::X);
-    /// let first = LinearDirection { direction, flip: false, spacing: 20.0, count: 4, up_to: None };
+    /// let first = LinearDirection { direction, flip: false, spacing: 20.0, count: 4, up_to: None, increment: 0.0 };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
     /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)], false);
@@ -751,7 +804,7 @@ impl PatternFeature {
                 seed_only,
             } => {
                 // Per direction its unit vector, spacing and count.
-                let directions: Vec<(Vec3, f64, u32)> = std::iter::once(first)
+                let directions: Vec<(Vec3, f64, u32, f64)> = std::iter::once(first)
                     .chain(second)
                     .zip(axes)
                     .zip(reaches)
@@ -767,26 +820,26 @@ impl PatternFeature {
                         };
                         let (spacing, count) =
                             numbers(direction, d, seed, reach.as_ref()).map_err(FeatureError::Parameter)?;
-                        Ok((d, spacing, count))
+                        Ok((d, spacing, count, direction.increment))
                     })
                     .collect::<Result<_, _>>()?;
-                let (d1, s1, n1) = directions[0];
+                let (d1, s1, n1, increment1) = directions[0];
                 // Without a second direction, the instances along it are the one at its start.
-                let (d2, s2, n2) = match directions.get(1) {
-                    Some(&(d2, s2, n2)) => {
+                let (d2, s2, n2, increment2) = match directions.get(1) {
+                    Some(&(d2, s2, n2, increment2)) => {
                         if d1.is_parallel_within(d2, seed.diagonal(), LINEAR_RESOLUTION) {
                             return Err(FeatureError::Parameter(ParameterError::DirectionsParallel));
                         }
-                        (d2, s2, n2)
+                        (d2, s2, n2, increment2)
                     }
-                    None => (Vec3::ZERO, 0.0, 1),
+                    None => (Vec3::ZERO, 0.0, 1, 0.0),
                 };
                 for i in 1..=n1 {
                     for j in 1..=n2 {
                         if *seed_only && i > 1 && j > 1 {
                             continue;
                         }
-                        let offset = d1 * (f64::from(i - 1) * s1) + d2 * (f64::from(j - 1) * s2);
+                        let offset = d1 * position(i, s1, increment1) + d2 * position(j, s2, increment2);
                         instances.push(((i, j), Transform::from_translation(offset)));
                     }
                 }
@@ -804,7 +857,7 @@ impl PatternFeature {
                 let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
                 let step1 = step(first).map_err(FeatureError::Parameter)?;
                 for i in 1..=first.count {
-                    instances.push(((i, 1), turn(f64::from(i - 1) * step1)));
+                    instances.push(((i, 1), turn(position(i, step1, first.increment))));
                 }
                 let other = match second {
                     Some(CircularSecond::Symmetric) => Some(*first),
@@ -814,7 +867,7 @@ impl PatternFeature {
                 if let Some(other) = other {
                     let step2 = step(&other).map_err(FeatureError::Parameter)?;
                     for j in 2..=other.count {
-                        instances.push(((1, j), turn(-f64::from(j - 1) * step2)));
+                        instances.push(((1, j), turn(-position(j, step2, other.increment))));
                     }
                 }
             }
@@ -876,7 +929,11 @@ mod tests {
     use super::*;
 
     fn arm(spacing: AngularSpacing, count: u32) -> CircularDirection {
-        CircularDirection { spacing, count }
+        CircularDirection {
+            spacing,
+            count,
+            increment: 0.0,
+        }
     }
 
     #[test]

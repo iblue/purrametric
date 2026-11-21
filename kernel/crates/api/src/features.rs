@@ -597,6 +597,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             },
             from: u.from.as_ref().map(|r| names.id(r.name())),
         }),
+        increment: d.increment,
     };
     match f.layout() {
         PatternLayout::Linear {
@@ -641,6 +642,7 @@ fn circular_view(direction: &KernelCircular) -> CircularDirection {
             KernelSpacing::Equal(total) => AngularSpacing::Equal { total },
         },
         count: direction.count,
+        increment: direction.increment,
     }
 }
 
@@ -971,6 +973,7 @@ pub fn build_feature(
                     spacing: d.spacing,
                     count: d.count,
                     up_to,
+                    increment: d.increment,
                 })
             };
             let layout = PatternLayout::Linear {
@@ -1256,6 +1259,7 @@ fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
             AngularSpacing::Equal { total } => KernelSpacing::Equal(total),
         },
         count: direction.count,
+        increment: direction.increment,
     }
 }
 

@@ -57,6 +57,7 @@ fn along(direction: AxisChoice, spacing: f64, count: u32) -> LinearDirection {
         spacing,
         count,
         up_to: None,
+        increment: 0.0,
     }
 }
 
@@ -74,7 +75,11 @@ fn circular(axis: AxisChoice, spacing: AngularSpacing, count: u32) -> PatternLay
     PatternLayout::Circular {
         axis,
         flip: false,
-        first: CircularDirection { spacing, count },
+        first: CircularDirection {
+            spacing,
+            count,
+            increment: 0.0,
+        },
         second: None,
     }
 }
@@ -308,6 +313,7 @@ fn a_symmetric_second_arm_turns_the_other_way() {
         first: CircularDirection {
             spacing: AngularSpacing::Instance(TAU / 4.0),
             count: 2,
+            increment: 0.0,
         },
         second: Some(CircularSecond::Symmetric),
     };
@@ -479,6 +485,7 @@ fn coinciding_instances_are_united_into_the_one_of_the_smaller_index() {
         first: CircularDirection {
             spacing: quarter,
             count: 3,
+            increment: 0.0,
         },
         second: Some(CircularSecond::Symmetric),
     };
@@ -757,4 +764,70 @@ fn a_reference_behind_the_seed_or_along_the_direction_fails() {
         ParameterError::ReferenceBehind { .. }
     ));
     assert_eq!(failure(100.0, BaseAxis::Y), ParameterError::ReferenceParallel);
+}
+
+#[test]
+fn an_increment_widens_every_gap_by_it_and_applies_only_where_the_spacing_is_given() {
+    // Gaps 30, 35: the copies 30 and 65 along X.
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let layout = linear(LinearDirection {
+        increment: 5.0,
+        ..along(AxisChoice::Base(BaseAxis::X), 30.0, 3)
+    });
+    let at = pattern(&mut block.part, layout, vec![body.clone()], Vec::new()).expect("patterns");
+    assert_blocks_at(
+        block.part.state_after(at).expect("computed"),
+        &[
+            block_at(Vec3::ZERO),
+            block_at(Vec3::new(30.0, 0.0, 0.0)),
+            block_at(Vec3::new(65.0, 0.0, 0.0)),
+        ],
+    );
+    // Angles 0, a quarter turn, then a quarter more and an eighth: the third copy at three eighths.
+    let mut block = self::block();
+    let layout = PatternLayout::Circular {
+        axis: AxisChoice::Base(BaseAxis::Z),
+        flip: false,
+        first: CircularDirection {
+            spacing: AngularSpacing::Instance(TAU / 4.0),
+            count: 3,
+            increment: TAU / 8.0,
+        },
+        second: None,
+    };
+    let at = pattern(&mut block.part, layout, vec![body.clone()], Vec::new()).expect("patterns");
+    let turn = |angle: f64| {
+        let motion = pm_numerics::Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, angle);
+        motion.apply_point(block_at(Vec3::ZERO))
+    };
+    assert_blocks_at(
+        block.part.state_after(at).expect("computed"),
+        &[turn(0.0), turn(TAU / 4.0), turn(TAU * 5.0 / 8.0)],
+    );
+    // A gap that shrinks to 0 or below fails; equal spacing takes no increment.
+    let mut block = self::block();
+    let layout = linear(LinearDirection {
+        increment: -15.0,
+        ..along(AxisChoice::Base(BaseAxis::X), 30.0, 4)
+    });
+    assert_eq!(
+        parameter_error(pattern(&mut block.part, layout, vec![body.clone()], Vec::new())),
+        ParameterError::LengthNotPositive { length: 0.0 }
+    );
+    let mut block = self::block();
+    let layout = PatternLayout::Circular {
+        axis: AxisChoice::Base(BaseAxis::Z),
+        flip: false,
+        first: CircularDirection {
+            spacing: AngularSpacing::Equal(TAU),
+            count: 4,
+            increment: 0.1,
+        },
+        second: None,
+    };
+    assert_eq!(
+        parameter_error(pattern(&mut block.part, layout, vec![body], Vec::new())),
+        ParameterError::IncrementNotApplicable
+    );
 }

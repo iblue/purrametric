@@ -27,4 +27,9 @@ count: number,
  * Up to a reference: the last instance lies at the reference less an offset, and the number not given follows;
  * none for spacing and instances as given.
  */
-upTo: UpTo | null, };
+upTo: UpTo | null, 
+/**
+ * The increment of the spacing from one pair of neighbours to the next, in mm; 0 for none. Only with spacing and
+ * instances.
+ */
+increment: number, };

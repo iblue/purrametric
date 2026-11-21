@@ -45,6 +45,9 @@ const DEFAULT_DIRECTION: Axis = { type: 'base', axis: 'X' };
 const SPACING_FAILURE = 'Parameter.LengthNotPositive';
 const COUNT_FAILURE = 'Parameter.InstanceCountZero';
 
+/** The code of the error of an increment where the direction does not give its spacing. */
+const INCREMENT_FAILURE = 'Parameter.IncrementNotApplicable';
+
 /** The field of the first direction. */
 const FIRST = axisChoiceField<LinearSpec>(
   { id: 'first', label: 'pattern.direction', hint: 'pattern.directionHint' },
@@ -195,6 +198,7 @@ export function secondAcross(first: Direction): Direction {
     spacing: first.spacing,
     count: DEFAULT_LINEAR_COUNT,
     upTo: null,
+    increment: 0,
   };
 }
 
@@ -215,6 +219,7 @@ export function newLinearPattern(state: AppState): LinearSpec {
       spacing: DEFAULT_LINEAR_SPACING,
       count: DEFAULT_LINEAR_COUNT,
       upTo: null,
+      increment: 0,
     },
     second: null,
     seedOnly: false,
@@ -295,6 +300,14 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
         <>
           {spacing}
           {count}
+          <MeasureField
+            label="pattern.increment"
+            unit="length"
+            range="any"
+            value={direction.increment}
+            change={(increment) => set({ ...direction, increment })}
+            invalid={failure === INCREMENT_FAILURE}
+          />
         </>
       )}
       {extent === 'upTo' && (

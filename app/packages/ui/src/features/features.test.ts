@@ -1552,6 +1552,7 @@ describe('the linear pattern', () => {
     spacing: 10,
     count: 2,
     upTo: null,
+    increment: 0,
   };
   const linear = {
     type: 'linearPattern' as const,
@@ -1638,7 +1639,7 @@ describe('the linear pattern', () => {
     expect(measured?.first.upTo?.from).toBe(4);
     expect(from?.pick(linear, { kind: 'vertex', name: 4 }, state)).toEqual(linear);
     expect(reference?.remove(measured ?? linear, { kind: 'name', name: PLANE }).first.upTo).toBeNull();
-    expect(upToReference({ ...first, upTo: null }, 3).upTo?.reference).toBe(3);
+    expect(upToReference({ ...first, upTo: null, increment: 0 }, 3).upTo?.reference).toBe(3);
   });
 
   it('is complete with a body or a feature', () => {
@@ -1653,7 +1654,14 @@ function linearOf(seed: SeedSpec) {
   return {
     type: 'linearPattern' as const,
     seed,
-    first: { direction: { type: 'base' as const, axis: 'X' as const }, flip: false, spacing: 10, count: 2, upTo: null },
+    first: {
+      direction: { type: 'base' as const, axis: 'X' as const },
+      flip: false,
+      spacing: 10,
+      count: 2,
+      upTo: null,
+      increment: 0,
+    },
     second: null,
     seedOnly: false,
     skip: [],
@@ -1754,7 +1762,7 @@ describe('the circular pattern', () => {
       seed: { type: 'bodies', bodies: [9] },
       axis: { type: 'base', axis: 'Z' },
       flip: false,
-      first: { spacing: { type: 'equal', total: 2 * Math.PI }, count: DEFAULT_CIRCULAR_COUNT },
+      first: { spacing: { type: 'equal', total: 2 * Math.PI }, count: DEFAULT_CIRCULAR_COUNT, increment: 0 },
       second: null,
       skip: [],
       propagate: false,
@@ -1762,11 +1770,13 @@ describe('the circular pattern', () => {
   });
 
   it('keeps the instances of a full turn where they are when the spacing changes its kind', () => {
-    const equal = { spacing: { type: 'equal' as const, total: 2 * Math.PI }, count: 6 };
+    const equal = { spacing: { type: 'equal' as const, total: 2 * Math.PI }, count: 6, increment: 0 };
     const instance = withSpacingMode(equal, 'instance');
-    expect(instance).toEqual({ spacing: { type: 'instance', angle: Math.PI / 3 }, count: 6 });
+    expect(instance).toEqual({ spacing: { type: 'instance', angle: Math.PI / 3 }, count: 6, increment: 0 });
     expect(withSpacingMode(instance, 'equal')).toEqual(equal);
     expect(withSpacingMode(equal, 'equal')).toBe(equal);
+    // Equal spacing takes no increment: switching to it drops one.
+    expect(withSpacingMode({ ...instance, increment: 0.1 }, 'equal')).toEqual(equal);
   });
 
   it('takes the axis from a picked object and only from one that can give a line or a direction', () => {

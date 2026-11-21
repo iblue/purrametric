@@ -522,6 +522,9 @@ pub struct LinearDirection {
     /// Up to a reference: the last instance lies at the reference less an offset, and the number not given follows;
     /// none for spacing and instances as given.
     pub up_to: Option<UpTo>,
+    /// The increment of the spacing from one pair of neighbours to the next, in mm; 0 for none. Only with spacing and
+    /// instances.
+    pub increment: f64,
 }
 
 /// Where the last instance of a linear direction lies: at a reference, less an offset.
@@ -580,6 +583,9 @@ pub struct CircularDirection {
     pub spacing: AngularSpacing,
     /// The number of instances in the arm, the bodies themselves included; at least 1.
     pub count: u32,
+    /// The increment of the angle from one pair of neighbours to the next, in rad; 0 for none. Only with instance
+    /// spacing.
+    pub increment: f64,
 }
 
 /// The second arm of a circular pattern.

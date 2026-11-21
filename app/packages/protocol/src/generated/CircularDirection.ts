@@ -12,4 +12,9 @@ spacing: AngularSpacing,
 /**
  * The number of instances in the arm, the bodies themselves included; at least 1.
  */
-count: number, };
+count: number, 
+/**
+ * The increment of the angle from one pair of neighbours to the next, in rad; 0 for none. Only with instance
+ * spacing.
+ */
+increment: number, };

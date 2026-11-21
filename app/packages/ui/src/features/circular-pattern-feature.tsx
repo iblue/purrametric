@@ -58,8 +58,9 @@ export function complete(spec: CircularSpec): boolean {
 }
 
 /**
- * The arm with its spacing switched to `mode`: equal spacing over a full turn, or instance spacing by the angle that
- * equal spacing over a full turn gives its count, so that the instances stay where they were on a full turn.
+ * The arm with its spacing switched to `mode`: equal spacing over a full turn, without an increment, which equal spacing
+ * takes none of; or instance spacing by the angle that equal spacing over a full turn gives its count, so that the
+ * instances stay where they were on a full turn.
  *
  * # Preconditions
  * `arm.count` is at least 1.
@@ -69,7 +70,7 @@ export function withSpacingMode(arm: Arm, mode: SpacingMode): Arm {
     return arm;
   }
   return mode === 'equal'
-    ? { ...arm, spacing: { type: 'equal', total: FULL_TURN } }
+    ? { ...arm, spacing: { type: 'equal', total: FULL_TURN }, increment: 0 }
     : { ...arm, spacing: { type: 'instance', angle: FULL_TURN / arm.count } };
 }
 
@@ -86,7 +87,7 @@ export function newCircularPattern(state: AppState): CircularSpec {
     seed: startingSeed(state),
     axis: DEFAULT_AXIS,
     flip: false,
-    first: { spacing: { type: 'equal', total: FULL_TURN }, count: DEFAULT_CIRCULAR_COUNT },
+    first: { spacing: { type: 'equal', total: FULL_TURN }, count: DEFAULT_CIRCULAR_COUNT, increment: 0 },
     second: null,
     skip: [],
     propagate: false,
@@ -130,6 +131,15 @@ function ArmRows({ arm, failure, change }: ArmRowsProps) {
         change={(count) => change({ ...arm, count })}
         invalid={failure === COUNT_FAILURE}
       />
+      {spacing.type === 'instance' && (
+        <MeasureField
+          label="pattern.angleIncrement"
+          unit="angle"
+          range="any"
+          value={arm.increment}
+          change={(increment) => change({ ...arm, increment })}
+        />
+      )}
     </>
   );
 }

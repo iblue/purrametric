@@ -649,6 +649,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.worldAxis.Z': 'Z-Achse',
   'pattern.spacing': 'Abstand',
   'pattern.count': 'Anzahl',
+  'pattern.increment': 'Zuwachs des Abstands',
+  'pattern.angleIncrement': 'Zuwachs des Winkels',
   'pattern.extent': 'Instanzen',
   'pattern.extent.spacing': 'Abstand und Anzahl',
   'pattern.extent.upTo': 'Bis Referenz',
@@ -1030,6 +1032,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ReferenceParallel': 'Die Richtung läuft entlang der Ebene der Referenz und erreicht sie nie.',
   'error.Parameter.ReferenceBehind': 'Die Referenz liegt abzüglich des Abstands nicht vor dem Seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'Der Abstand ergibt bis zur Referenz zu viele Instanzen.',
+  'error.Parameter.IncrementNotApplicable':
+    'Ein Zuwachs braucht einen vorgegebenen Abstand: nicht bis Referenz, nicht bei gleichmäßiger Verteilung.',
   'error.Parameter.SeedNotBefore': '{o0} steht nicht vor diesem Feature. Nur Features darüber im Baum kopieren.',
   'error.Parameter.NotPatternable':
     '{o0} lässt sich nicht kopieren: Es ändert keinen Körper, oder nichts daran bewegt sich mit einer Kopie (kein Sketch, kein Objekt eines vorher kopierten Features).',
