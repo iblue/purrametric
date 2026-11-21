@@ -22,6 +22,7 @@ use crate::feature::Feature;
 use crate::reference::Located;
 use crate::regeneration::Regeneration;
 use crate::state::State;
+use crate::thread::ThreadEntry;
 use crate::tool::bodies_box;
 
 /// What a pattern or a mirror copies.
@@ -187,8 +188,10 @@ impl Seeds<'_> {
     /// Makes the copy `copy` of the seed moved by `motion` (a rigid motion or a reflection) in the state of `ctx`:
     /// each body copied and moved, a body of its own ([`image`]); or the seed features regenerated again, one after
     /// the other on the state the one before left, by the rule of this module, each named as the copy and finished as
-    /// every feature is (naming, check). The sketches return to their place afterwards; cosmetic threads of the copies
-    /// are not kept; warnings of the copies are kept.
+    /// every feature is (naming, check). The sketches return to their place afterwards; warnings of the copies are
+    /// kept. With `propagate` the copies keep their cosmetic threads: a seed hole leaves the thread of its copy, and a
+    /// thread on a copied body is copied with it ([`ThreadEntry`] of the copied creator, its placements moved);
+    /// without, a copy has none.
     ///
     /// # Returns
     /// The copies of the bodies, in the order of the bodies, none for features; or, if a seed feature has no effect in
@@ -206,15 +209,21 @@ impl Seeds<'_> {
         ctx: &mut Regeneration<'_>,
         motion: &Transform,
         copy: &CopyOf,
+        propagate: bool,
     ) -> Result<Copied, (Name, FeatureError)> {
         match self {
-            Seeds::Bodies(bodies) => Ok(Copied::Made(
-                bodies
-                    .iter()
-                    .map(|(_, body)| image(ctx, *body, motion, copy.instance.as_ref()))
-                    .collect(),
-            )),
-            Seeds::Features(features) => copy_features(ctx, features, motion, copy),
+            Seeds::Bodies(bodies) => {
+                let ids: Vec<BodyId> = bodies.iter().map(|(_, body)| *body).collect();
+                if propagate {
+                    copy_threads(ctx.state_mut(), &ids, motion, copy);
+                }
+                Ok(Copied::Made(
+                    ids.iter()
+                        .map(|&body| image(ctx, body, motion, copy.instance.as_ref()))
+                        .collect(),
+                ))
+            }
+            Seeds::Features(features) => copy_features(ctx, features, motion, copy, propagate),
         }
     }
 }
@@ -228,6 +237,7 @@ fn copy_features(
     features: &[&Feature],
     motion: &Transform,
     copy: &CopyOf,
+    propagate: bool,
 ) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);
@@ -262,10 +272,41 @@ fn copy_features(
         };
     }
     state.restore_sketches(ctx.state(), &sketches);
-    state.truncate_threads(threads);
+    if !propagate {
+        state.truncate_threads(threads);
+    }
     state.prepend_warnings(&warnings);
     *ctx.state_mut() = state;
     Ok(Copied::Made(Vec::new()))
+}
+
+/// Copies the cosmetic threads that lie on `bodies` in `state` as the copy `copy` moved by `motion` makes them: per
+/// thread with a face on one of the bodies a thread of the copied creator ([`crate::Creator::copied`], which names the faces as
+/// [`image`] names the copies of the faces) with every placement moved. Before the copies of the bodies are made, so
+/// that the faces are those of the originals.
+///
+/// # Cost
+/// Per thread its faces in `state` ([`ThreadEntry::faces`]).
+fn copy_threads(state: &mut State, bodies: &[BodyId], motion: &Transform, copy: &CopyOf) {
+    let world = state.world();
+    let on_bodies: Vec<ThreadEntry> = state
+        .threads()
+        .filter(|entry| {
+            entry
+                .faces(state)
+                .iter()
+                .any(|&face| bodies.contains(&world.face(face).body().id()))
+        })
+        .map(|entry| ThreadEntry {
+            creator: entry.creator.copied(copy.clone()),
+            role: entry.role,
+            thread: entry.thread.clone(),
+            placements: entry.placements.iter().map(|p| p.moved(motion)).collect(),
+        })
+        .collect();
+    for entry in on_bodies {
+        state.push_thread(entry);
+    }
 }
 
 /// Whether `error` says that a feature has no effect: its tools reach no body of its scope (an addition that touches

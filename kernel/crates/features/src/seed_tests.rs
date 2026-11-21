@@ -13,9 +13,9 @@ use crate::Seed;
 use crate::prelude::*;
 use crate::tests::{block, body_reference, circle, extrude_into, rectangle, sketch_on};
 use crate::{
-    AxisChoice, BaseAxis, BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureWarning,
-    FilletFeature, FilletSet, LinearDirection, MirrorFeature, ParameterError, Part, PatternFeature, PatternLayout,
-    PlaneChoice, State, ToolOperation,
+    AppearanceTarget, AxisChoice, BaseAxis, BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError,
+    FeatureWarning, FilletFeature, FilletSet, LinearDirection, Look, MirrorFeature, ParameterError, Part,
+    PatternFeature, PatternLayout, PlaneChoice, State, ToolOperation,
 };
 
 /// A linear pattern along X with `count` instances `spacing` apart.
@@ -35,7 +35,13 @@ fn along_x(spacing: f64, count: u32) -> PatternLayout {
 /// Inserts a pattern of `seed` with `layout` at the marker and regenerates it; returns its index.
 fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(layout.kind());
-    let at = part.insert(Feature::Pattern(PatternFeature::new(name, layout, seed, Vec::new())));
+    let at = part.insert(Feature::Pattern(PatternFeature::new(
+        name,
+        layout,
+        seed,
+        Vec::new(),
+        false,
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -43,7 +49,7 @@ fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, 
 fn mirror(part: &mut Part, seed: Seed) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Mirror);
     let plane = PlaneChoice::Base(BasePlane::Right);
-    let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, seed, false)));
+    let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, seed, false, false)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -302,4 +308,92 @@ fn an_instance_in_which_a_seed_feature_has_no_effect_is_not_made_and_the_pattern
     );
     assert_eq!(solids(state).len(), 1, "the copy beside the block is not made");
     assert!((solids(state)[0].0 - grown).abs() < 1e-9);
+}
+
+/// The materials the faces of every body of the state after `at` show, per body in the order of the bodies, sorted.
+fn materials(part: &Part, at: usize) -> Vec<Vec<String>> {
+    let state = part.state_after(at).expect("computed");
+    let looks = part.appearance().resolve(state);
+    state
+        .bodies()
+        .iter()
+        .map(|&b| {
+            let mut shown: Vec<String> = state
+                .world()
+                .body(b)
+                .faces()
+                .filter_map(|f| looks.iter().find(|(face, _)| *face == f.id()))
+                .map(|(_, look)| look.material.clone())
+                .collect();
+            shown.sort();
+            shown
+        })
+        .collect()
+}
+
+#[test]
+fn copies_take_the_looks_of_their_originals_only_where_the_pattern_propagates_them() {
+    // The lid of the block in chrome, the cube in the look of its extrusion; copies of the block as bodies and of the
+    // cube as a feature.
+    for propagate in [false, true] {
+        let mut block = block();
+        let lid = face_of(&block.part, 1, &name_at(&block.part, 1), Token::End);
+        let boss = cube(&mut block.part);
+        let cube_name = name_at(&block.part, boss);
+        block
+            .part
+            .set_appearance(&AppearanceTarget::Faces(vec![lid]), Some(&Look::of("chrome")))
+            .expect("valid");
+        block
+            .part
+            .set_appearance(
+                &AppearanceTarget::Features(vec![cube_name.clone()]),
+                Some(&Look::of("abs")),
+            )
+            .expect("valid");
+        let body = body_reference(&block.part, 1);
+        let name = block.part.new_feature_name(Token::LinearPattern);
+        let bodies = PatternFeature::new(name, along_y(20.0), Seed::Bodies(vec![body]), Vec::new(), propagate);
+        let at = block.part.insert(Feature::Pattern(bodies));
+        block.part.regenerate(at).expect("patterns the block");
+        let name = block.part.new_feature_name(Token::LinearPattern);
+        let features = PatternFeature::new(
+            name,
+            along_y(20.0),
+            Seed::Features(vec![cube_name]),
+            Vec::new(),
+            propagate,
+        );
+        let at = block.part.insert(Feature::Pattern(features));
+        block.part.regenerate(at).expect("patterns the cube");
+        let shown = materials(&block.part, at);
+        assert_eq!(shown.len(), 4, "the block, the cube and their copies");
+        let lid_only = vec!["chrome".to_string()];
+        let all_abs = vec!["abs".to_string(); 6];
+        if propagate {
+            assert!(
+                shown.contains(&lid_only) && shown.iter().filter(|s| **s == lid_only).count() == 2,
+                "{shown:?}"
+            );
+            assert_eq!(shown.iter().filter(|s| **s == all_abs).count(), 2, "{shown:?}");
+        } else {
+            assert_eq!(shown.iter().filter(|s| **s == lid_only).count(), 1, "{shown:?}");
+            assert_eq!(shown.iter().filter(|s| **s == all_abs).count(), 1, "{shown:?}");
+            assert_eq!(shown.iter().filter(|s| s.is_empty()).count(), 2, "{shown:?}");
+        }
+    }
+}
+
+/// A linear pattern along Y with two instances `spacing` apart.
+fn along_y(spacing: f64) -> PatternLayout {
+    PatternLayout::Linear {
+        first: LinearDirection {
+            direction: AxisChoice::Base(BaseAxis::Y),
+            flip: false,
+            spacing,
+            count: 2,
+        },
+        second: None,
+        seed_only: false,
+    }
 }

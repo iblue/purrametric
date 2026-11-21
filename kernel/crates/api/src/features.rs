@@ -278,6 +278,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             plane: choice_view(f.plane(), names),
             seed: seed_view(f.seed(), names),
             merge: f.merge(),
+            propagate: f.propagate(),
         },
         Feature::Pattern(f) => pattern_view(f, names),
         Feature::DeleteFace(f) => FeatureSpec::DeleteFace {
@@ -589,6 +590,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             second: second.as_ref().map(linear),
             seed_only: *seed_only,
             skip,
+            propagate: f.propagate(),
         },
         PatternLayout::Circular {
             axis,
@@ -607,6 +609,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
                 },
             }),
             skip,
+            propagate: f.propagate(),
         },
     }
 }
@@ -909,10 +912,17 @@ pub fn build_feature(
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
         }
-        FeatureSpec::Mirror { plane, seed, merge } => {
+        FeatureSpec::Mirror {
+            plane,
+            seed,
+            merge,
+            propagate,
+        } => {
             let plane = kernel_choice(plane, input, names)?;
             let seed = kernel_seed(seed, input, names)?;
-            Ok(Feature::Mirror(MirrorFeature::new(name, plane, seed, *merge)))
+            Ok(Feature::Mirror(MirrorFeature::new(
+                name, plane, seed, *merge, *propagate,
+            )))
         }
         FeatureSpec::LinearPattern {
             seed,
@@ -920,6 +930,7 @@ pub fn build_feature(
             second,
             seed_only,
             skip,
+            propagate,
         } => {
             let mut linear = |d: &LinearDirection| -> Result<KernelLinear, Refusal> {
                 Ok(KernelLinear {
@@ -940,6 +951,7 @@ pub fn build_feature(
                 layout,
                 seed,
                 kernel_skip(skip),
+                *propagate,
             )))
         }
         FeatureSpec::CircularPattern {
@@ -949,6 +961,7 @@ pub fn build_feature(
             first,
             second,
             skip,
+            propagate,
         } => {
             let layout = PatternLayout::Circular {
                 axis: kernel_axis(axis, input, names)?,
@@ -965,6 +978,7 @@ pub fn build_feature(
                 layout,
                 seed,
                 kernel_skip(skip),
+                *propagate,
             )))
         }
         FeatureSpec::DeleteFace { faces } => {

@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 
 use pm_geometry::Line;
 use pm_naming::{Name, Token};
-use pm_numerics::{Vec3, compare_exact};
+use pm_numerics::{Transform, Vec3, compare_exact};
 use pm_topology::FaceId;
 
 use crate::copies::Creator;
@@ -127,6 +127,21 @@ impl Thread {
         match self.extent {
             ThreadExtent::Full => Ok(()),
             ThreadExtent::Depth(depth) => positive(HoleMeasure::ThreadDepth, depth),
+        }
+    }
+}
+
+impl ThreadPlacement {
+    /// The placement moved by `motion`, a rigid motion or a reflection: its axis and its radial direction, the same
+    /// sources (the copy of the hole is named after them by the creator of its entry).
+    pub fn moved(&self, motion: &Transform) -> ThreadPlacement {
+        ThreadPlacement {
+            sources: self.sources.clone(),
+            axis: Line::new(
+                motion.apply_point(self.axis.origin()),
+                motion.apply_vector(self.axis.direction()),
+            ),
+            radial: motion.apply_vector(self.radial),
         }
     }
 }

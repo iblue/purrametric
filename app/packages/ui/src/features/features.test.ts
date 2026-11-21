@@ -1548,6 +1548,7 @@ describe('the linear pattern', () => {
     second: null,
     seedOnly: false,
     skip: [],
+    propagate: false,
   };
 
   it('starts with the body of the selected face, once along X', () => {
@@ -1611,6 +1612,7 @@ function linearOf(seed: SeedSpec) {
     second: null,
     seedOnly: false,
     skip: [],
+    propagate: false,
   } as const;
 }
 
@@ -1698,6 +1700,7 @@ describe('the circular pattern', () => {
       first: { spacing: { type: 'equal', total: 2 * Math.PI }, count: DEFAULT_CIRCULAR_COUNT },
       second: null,
       skip: [],
+      propagate: false,
     });
   });
 
@@ -1730,6 +1733,7 @@ describe('the mirror feature', () => {
     plane: { type: 'on' as const, reference: 1 },
     seed: bodySeed([9]),
     merge: true,
+    propagate: false,
   };
 
   it('starts in the selected planar face with the body of that face, united with its image', () => {

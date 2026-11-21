@@ -612,6 +612,7 @@ export const en = {
   'seed.featuresHint': 'Click the features in the tree.',
   'seed.bodies': 'Bodies',
   'seed.bodiesHint': 'Pick a face of each body.',
+  'seed.propagate': 'Propagate visual properties',
   'pattern.first': 'Direction 1',
   'pattern.second': 'Direction 2',
   'pattern.direction': 'Direction',

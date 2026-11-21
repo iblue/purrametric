@@ -81,8 +81,15 @@ describe('the markers of the open page', () => {
               second: null,
               seedOnly: false,
               skip,
+              propagate: false,
             }
-          : { type, plane: { type: 'base', plane: 'Right' }, seed: { type: 'bodies', bodies: [1] }, merge: false },
+          : {
+              type,
+              plane: { type: 'base', plane: 'Right' },
+              seed: { type: 'bodies', bodies: [1] },
+              merge: false,
+              propagate: false,
+            },
       awaiting: [],
       previewable: true,
       previewMode: 'ghost',

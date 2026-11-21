@@ -1072,6 +1072,7 @@ fn a_pattern_of_a_threaded_hole_drills_every_instance_and_keeps_the_thread_of_th
         layout,
         seed,
         Vec::new(),
+        false,
     )));
     part.regenerate(at).expect("the holes copy");
     let state = after(&part, at);
@@ -1081,4 +1082,78 @@ fn a_pattern_of_a_threaded_hole_drills_every_instance_and_keeps_the_thread_of_th
     // The copies of the hole carry no cosmetic thread: only the seed's.
     let entry = only_thread(state);
     assert_holes(entry, state, &[(3.0, 3.0, 5.0)]);
+}
+
+#[test]
+fn propagated_copies_keep_their_threads_for_a_copied_hole_and_for_a_copied_body() {
+    let holes = Holes {
+        thread: thread(ThreadExtent::Full),
+        ..Holes::through()
+    };
+    let along_x = |count: u32| crate::PatternLayout::Linear {
+        first: crate::LinearDirection {
+            direction: crate::AxisChoice::Base(crate::BaseAxis::X),
+            flip: false,
+            spacing: 5.0,
+            count,
+        },
+        second: None,
+        seed_only: false,
+    };
+    // The hole copied as a feature: a thread per instance, each on the bore of its own hole.
+    let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
+    let hole = result.expect("the hole");
+    let name = part.new_feature_name(Token::LinearPattern);
+    let seed = crate::Seed::Features(vec![part.features()[hole].name().clone()]);
+    let at = part.insert(Feature::Pattern(crate::PatternFeature::new(
+        name,
+        along_x(3),
+        seed,
+        Vec::new(),
+        true,
+    )));
+    part.regenerate(at).expect("the holes copy");
+    let state = after(&part, at);
+    let threads: Vec<&ThreadEntry> = state.threads().collect();
+    assert_eq!(threads.len(), 3);
+    for (entry, x) in threads.iter().zip([3.0, 8.0, 13.0]) {
+        assert_holes(entry, state, &[(x, 3.0, 5.0)]);
+        assert_eq!(
+            entry.creator.owner(),
+            if x == 3.0 {
+                part.features()[hole].name()
+            } else {
+                part.features()[at].name()
+            }
+        );
+    }
+    // The block with its hole copied as a body 30 along Y: the thread of the copy on the bore of the copy.
+    let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
+    let hole = result.expect("the hole");
+    let body = crate::tests::body_reference(&part, hole);
+    let layout = crate::PatternLayout::Linear {
+        first: crate::LinearDirection {
+            direction: crate::AxisChoice::Base(crate::BaseAxis::Y),
+            flip: false,
+            spacing: 30.0,
+            count: 2,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let name = part.new_feature_name(Token::LinearPattern);
+    let seed = crate::Seed::Bodies(vec![body]);
+    let at = part.insert(Feature::Pattern(crate::PatternFeature::new(
+        name,
+        layout,
+        seed,
+        Vec::new(),
+        true,
+    )));
+    part.regenerate(at).expect("the block copies");
+    let state = after(&part, at);
+    let threads: Vec<&ThreadEntry> = state.threads().collect();
+    assert_eq!(threads.len(), 2);
+    assert_holes(threads[0], state, &[(3.0, 3.0, 5.0)]);
+    assert_holes(threads[1], state, &[(3.0, 33.0, 5.0)]);
 }

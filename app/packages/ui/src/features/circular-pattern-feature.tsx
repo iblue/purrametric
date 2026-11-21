@@ -89,6 +89,7 @@ export function newCircularPattern(state: AppState): CircularSpec {
     first: { spacing: { type: 'equal', total: FULL_TURN }, count: DEFAULT_CIRCULAR_COUNT },
     second: null,
     skip: [],
+    propagate: false,
   };
 }
 
@@ -179,6 +180,8 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           seed={spec.seed}
           change={change}
           setSeed={(seed) => change({ ...spec, seed })}
+          propagate={spec.propagate}
+          setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
       <Section title="pattern.skipSection" icon="circularPattern">

@@ -157,7 +157,10 @@ Eine Konstruktionsebene als Seed: Instanz I ist eine neue Konstruktionsebene `P 
 
 ### 15. Propagate visual properties
 
-Option für alle Arten von Seeds. Eine Face `P · Copy(x, I)` ohne eigene Look bekommt die Look von x (über die Face oder das Feature, das x erzeugt hat). Eine Hole in einer Instanz hinterlässt ihren Cosmetic Thread nur mit dieser Option.
+Option für alle Arten von Seeds, bei Pattern und Mirror. Ein Pattern oder Mirror mit der Option vermerkt sich im State (`State::propagates`).
+
+- **Looks:** Eine Face `P · Copy(x, I)` ohne eigene Look und ohne Look ihres Features P bekommt die Look, die x nach derselben Reihenfolge hat: die Look der Face x selbst, sonst die des Features, das x erzeugt hat, sonst die, die x von seinem eigenen Original übernimmt. Die Regel sitzt in der Auflösung der Looks (`Appearance::resolve`), nicht in den Features. Reihenfolge damit: eigene Look, Look des Features, übernommene Look, Look der Part.
+- **Cosmetic Threads:** Ein Thread hält fest, wie sein Feature die Faces benannt hat (`Creator`), nicht nur dessen Namen. Eine Hole, die als Seed-Feature neu regeneriert wird, hinterlässt mit der Option den Thread ihrer Kopie, ohne die Option keinen. Ein Thread auf einem kopierten Body wird mit der Option mitkopiert: derselbe Creator, um die Kopie erweitert (`Creator::copied`, er benennt die Faces so, wie die Kopie der Faces sie benennt), die Achsen bewegt.
 
 ### 16. Faces to Pattern
 
@@ -193,7 +196,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 2. **Instances to Skip in der UI** (gebaut, Abschnitt 10): `PatternFeature::markers`, die Marker in der Antwort auf die Vorschau, Marker im Viewer, Liste auf der Seite.
 3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum).
    **Geometry pattern** (Abschnitt 9) ist noch offen.
-4. **Propagate visual properties** (Abschnitt 15), für Pattern und Mirror.
+4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
 5. **Reference Geometry** (Abschnitt 14).
 7. **Instances to Vary** (Abschnitt 12).
 8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).

@@ -117,6 +117,52 @@ impl CopyOf {
         }
     }
 
+    /// The copy a name of a copy belongs to and its original: for `owner · Copy(x)` the copy without an instance and x,
+    /// for `owner · Copy(x, instance)` with the instance (the source that is an instance of a pattern) and x; none for
+    /// any other name.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, PatternFeature};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let pattern = Name::numbered(None, Token::LinearPattern, 1);
+    /// let copy = CopyOf { owner: pattern.clone(), instance: Some(PatternFeature::instance_name(&pattern, (2, 1))) };
+    /// let face = Name::created(Name::numbered(None, Token::Extrude, 1), Token::End, vec![]);
+    /// assert_eq!(CopyOf::of_name(&copy.copied(&face)), Some((copy, face.clone())));
+    /// assert_eq!(CopyOf::of_name(&face), None);
+    /// ```
+    pub fn of_name(name: &Name) -> Option<(CopyOf, Name)> {
+        let NameBody::Created {
+            creator,
+            role: Token::Copy,
+            sources,
+        } = name.body()
+        else {
+            return None;
+        };
+        let is_instance = |n: &Name| {
+            matches!(
+                n.body(),
+                NameBody::Numbered {
+                    kind: Token::Instance,
+                    ..
+                }
+            )
+        };
+        let (instance, original) = match sources.as_slice() {
+            [original] => (None, original),
+            [a, b] if is_instance(a) => (Some(a.clone()), b),
+            [a, b] if is_instance(b) => (Some(b.clone()), a),
+            _ => return None,
+        };
+        let copy = CopyOf {
+            owner: creator.clone(),
+            instance,
+        };
+        Some((copy, original.clone()))
+    }
+
     /// `name` with every object of the features `seeds` replaced by its copy ([`CopyOf::copied`]), the rest of the
     /// name as it is ([`Name::substituted`]): an object a seed feature created (its owning feature one of `seeds`)
     /// becomes its copy, an edge between such faces the edge between their copies. What a reference of a later seed
@@ -146,36 +192,61 @@ impl CopyOf {
 /// another feature (an instance of a pattern, the image of a mirror), as the copy of the name it would give in the
 /// original: `owner · Copy(feature · role(sources'), instance)`, where sources' are the sources taken back to their
 /// originals ([`CopyOf::unmapped`]). So the copy of an object is named after the object, also where it was made from
-/// copies of other objects (a fillet of an instance on the edge of the instance).
+/// copies of other objects (a fillet of an instance on the edge of the instance). A copy of a copy (the cosmetic thread
+/// of a hole on a body a pattern copies) is named by the copies in turn, the first innermost.
 ///
-/// Invariant: none beyond its parts. Established by [`Creator::of`] and [`Creator::copying`].
+/// Invariant: none beyond its parts. Established by [`Creator::of`], [`Creator::copying`] and [`Creator::copied`].
 ///
 /// # Cost
-/// The feature and a [`CopyOf`], 24 bytes.
+/// The feature and 16 bytes per copy.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Creator {
     feature: Name,
-    copy: Option<CopyOf>,
+    copies: Vec<CopyOf>,
 }
 
 impl Creator {
     /// The creator of `feature` naming as itself.
     pub fn of(feature: Name) -> Creator {
-        Creator { feature, copy: None }
+        Creator {
+            feature,
+            copies: Vec::new(),
+        }
     }
 
     /// The creator of `feature` regenerating as the copy `copy`.
     pub fn copying(feature: Name, copy: CopyOf) -> Creator {
         Creator {
             feature,
-            copy: Some(copy),
+            copies: vec![copy],
+        }
+    }
+
+    /// This creator with what it names copied once more by `copy`: the names of the copy of what it named.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, Creator};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let hole = Name::numbered(None, Token::Hole, 1);
+    /// let mirror = CopyOf { owner: Name::numbered(None, Token::Mirror, 1), instance: None };
+    /// let bore = Creator::of(hole.clone()).created(Token::Bore, vec![]);
+    /// assert_eq!(Creator::of(hole).copied(mirror.clone()).created(Token::Bore, vec![]), mirror.copied(&bore));
+    /// ```
+    pub fn copied(&self, copy: CopyOf) -> Creator {
+        let mut copies = self.copies.clone();
+        copies.push(copy);
+        Creator {
+            feature: self.feature.clone(),
+            copies,
         }
     }
 
     /// The feature that owns what this creator names: the feature itself, or for a copy the feature that makes the
-    /// copy (a pattern or a mirror).
+    /// outermost copy (a pattern or a mirror).
     pub fn owner(&self) -> &Name {
-        self.copy.as_ref().map_or(&self.feature, |copy| &copy.owner)
+        self.copies.last().map_or(&self.feature, |copy| &copy.owner)
     }
 
     /// Whether `name` is a name this creator gives in the role `role`, from any sources ([`Creator::created`]).
@@ -193,10 +264,11 @@ impl Creator {
     /// assert!(!Creator::of(hole).made(&bore, Token::Bore), "the bore of the image is not the bore of the hole");
     /// ```
     pub fn made(&self, name: &Name, role: Token) -> bool {
-        let original = match &self.copy {
-            None => Some(name.clone()),
-            Some(copy) => copy.original_of(name),
-        };
+        let original = self
+            .copies
+            .iter()
+            .rev()
+            .try_fold(name.clone(), |n, copy| copy.original_of(&n));
         original.is_some_and(|n| {
             matches!(n.body(), NameBody::Created { creator, role: r, .. } if *creator == self.feature && *r == role)
         })
@@ -218,12 +290,11 @@ impl Creator {
     /// assert_eq!(Creator::copying(extrude, copy.clone()).created(Token::End, vec![]), copy.copied(&end));
     /// ```
     pub fn created(&self, role: Token, sources: Vec<Name>) -> Name {
-        match &self.copy {
-            None => Name::created(self.feature.clone(), role, sources),
-            Some(copy) => {
-                let sources = sources.iter().map(|s| copy.unmapped(s)).collect();
-                copy.copied(&Name::created(self.feature.clone(), role, sources))
-            }
-        }
+        let sources = sources
+            .iter()
+            .map(|s| self.copies.iter().rev().fold(s.clone(), |n, copy| copy.unmapped(&n)))
+            .collect();
+        let original = Name::created(self.feature.clone(), role, sources);
+        self.copies.iter().fold(original, |n, copy| copy.copied(&n))
     }
 }

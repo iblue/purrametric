@@ -44,6 +44,7 @@ fn pattern(
         layout,
         Seed::Bodies(bodies),
         skip,
+        false,
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -420,6 +421,7 @@ fn a_reference_to_a_face_of_an_instance_survives_a_larger_count() {
         linear(along(AxisChoice::Base(BaseAxis::X), 30.0, 4)),
         Seed::Bodies(vec![body]),
         Vec::new(),
+        false,
     );
     block.part.replace(at, Feature::Pattern(bigger));
     block.part.regenerate(at).expect("patterns");

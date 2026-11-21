@@ -48,7 +48,13 @@ export function complete(spec: MirrorSpec): boolean {
  * None.
  */
 export function newMirror(state: AppState, kind: ResultKind): MirrorSpec {
-  return { type: 'mirror', plane: startingChoice(state, null), seed: startingSeed(state), merge: kind === 'solid' };
+  return {
+    type: 'mirror',
+    plane: startingChoice(state, null),
+    seed: startingSeed(state),
+    merge: kind === 'solid',
+    propagate: false,
+  };
 }
 
 function MirrorPage({ spec, change }: FeaturePageProps<'mirror'>) {
@@ -61,6 +67,8 @@ function MirrorPage({ spec, change }: FeaturePageProps<'mirror'>) {
         seed={spec.seed}
         change={change}
         setSeed={(seed) => change({ ...spec, seed })}
+        propagate={spec.propagate}
+        setPropagate={(propagate) => change({ ...spec, propagate })}
       />
       {spec.seed.type === 'bodies' && (
         <CheckField label="mirror.merge" checked={spec.merge} change={(merge) => change({ ...spec, merge })} />

@@ -133,6 +133,8 @@ pub enum FeatureSpec {
         /// Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
         /// then are solids that touch or overlap their images. No effect on features.
         merge: bool,
+        /// The images take the looks and the cosmetic threads of their originals.
+        propagate: bool,
     },
     /// Copies of bodies along one or two directions, each copy a body of its own.
     LinearPattern {
@@ -146,6 +148,8 @@ pub enum FeatureSpec {
         seed_only: bool,
         /// The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
         skip: Vec<InstanceIndex>,
+        /// The copies take the looks and the cosmetic threads of their originals.
+        propagate: bool,
     },
     /// Copies of bodies turned about an axis, each copy a body of its own.
     CircularPattern {
@@ -161,6 +165,8 @@ pub enum FeatureSpec {
         second: Option<CircularSecond>,
         /// The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
         skip: Vec<InstanceIndex>,
+        /// The copies take the looks and the cosmetic threads of their originals.
+        propagate: bool,
     },
     /// Faces removed from their bodies: a body that loses a face is a sheet of its other faces from then on, one
     /// sheet per piece where they share no edge any more.

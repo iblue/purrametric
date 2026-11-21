@@ -28,6 +28,7 @@ pub struct MirrorFeature {
     plane: PlaneChoice,
     seed: Seed,
     merge: bool,
+    propagate: bool,
 }
 
 impl MirrorFeature {
@@ -41,6 +42,8 @@ impl MirrorFeature {
     ///   bodies then have to be solids that touch or overlap their images, e.g. mirrored in one of their planar faces.
     ///   Features have no images of bodies to unite: their images act by their own operations, and `merge` has no
     ///   effect on them.
+    /// - `propagate`: the images take the looks and the cosmetic threads of their originals (Propagate visual
+    ///   properties).
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -52,18 +55,24 @@ impl MirrorFeature {
     ///
     /// let name = Name::numbered(None, Token::Mirror, 1);
     /// let seed = Seed::Bodies(Vec::new());
-    /// let mirror = MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, true);
+    /// let mirror = MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, true, false);
     /// assert_eq!(mirror.header().name(), &name);
     /// assert_eq!(mirror.plane(), &PlaneChoice::Base(BasePlane::Right));
     /// assert!(mirror.merge() && mirror.seed().references().is_empty());
     /// ```
-    pub fn new(name: Name, plane: PlaneChoice, seed: Seed, merge: bool) -> MirrorFeature {
+    pub fn new(name: Name, plane: PlaneChoice, seed: Seed, merge: bool, propagate: bool) -> MirrorFeature {
         MirrorFeature {
             header: FeatureHeader::new(name),
             plane,
             seed,
             merge,
+            propagate,
         }
+    }
+
+    /// Whether the images take the looks and the cosmetic threads of their originals.
+    pub fn propagate(&self) -> bool {
+        self.propagate
     }
 
     /// The name and whether the feature is suppressed.
@@ -175,8 +184,11 @@ impl MirrorFeature {
             owner: ctx.feature().clone(),
             instance: None,
         };
+        if self.propagate {
+            ctx.state_mut().propagate(copy.owner.clone());
+        }
         let copied = seeds
-            .copy(ctx, &reflection, &copy)
+            .copy(ctx, &reflection, &copy, self.propagate)
             .map_err(|(feature, error)| FeatureError::Instance {
                 index: None,
                 feature,

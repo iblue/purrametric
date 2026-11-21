@@ -190,7 +190,11 @@ seed: Seed,
  * Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
  * then are solids that touch or overlap their images. No effect on features.
  */
-merge: boolean, } | { "type": "linearPattern", 
+merge: boolean, 
+/**
+ * The images take the looks and the cosmetic threads of their originals.
+ */
+propagate: boolean, } | { "type": "linearPattern", 
 /**
  * What to copy: bodies, or features regenerated again at every instance.
  */
@@ -210,7 +214,11 @@ seedOnly: boolean,
 /**
  * The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
  */
-skip: Array<InstanceIndex>, } | { "type": "circularPattern", 
+skip: Array<InstanceIndex>, 
+/**
+ * The copies take the looks and the cosmetic threads of their originals.
+ */
+propagate: boolean, } | { "type": "circularPattern", 
 /**
  * What to copy: bodies, or features regenerated again at every instance.
  */
@@ -234,7 +242,11 @@ second: CircularSecond | null,
 /**
  * The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
  */
-skip: Array<InstanceIndex>, } | { "type": "deleteFace", 
+skip: Array<InstanceIndex>, 
+/**
+ * The copies take the looks and the cosmetic threads of their originals.
+ */
+propagate: boolean, } | { "type": "deleteFace", 
 /**
  * The faces to remove, of solids or sheets; at least one.
  */

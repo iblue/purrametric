@@ -142,6 +142,7 @@ fn a_later_feature_finds_what_remains_and_misses_what_went() {
         PlaneChoice::Base(BasePlane::Front),
         Seed::Bodies(vec![sheet]),
         false,
+        false,
     );
     let mirrored = part.insert(Feature::Mirror(mirror));
     part.regenerate(mirrored).expect("the sheet mirrors");

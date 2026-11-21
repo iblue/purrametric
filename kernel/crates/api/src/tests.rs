@@ -3116,6 +3116,7 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
         },
         seed: Seed::Bodies { bodies: vec![body] },
         merge,
+        propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: mirror(false) },
@@ -3159,7 +3160,8 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
                 plane: BasePlane::Right
             },
             seed: Seed::Bodies { ref bodies },
-            merge: true
+            merge: true,
+            ..
         } if bodies.len() == 1
     ));
     assert_eq!(views[0].bodies.len(), 1);
@@ -3184,6 +3186,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         second: Some(along(BaseAxis::Y, 20.0, 2)),
         seed_only: false,
         skip: vec![InstanceIndex { first: 2, second: 2 }],
+        propagate: false,
     };
     // The preview marks every instance but the seed, the skipped one included, for the user to pick.
     let ReplyBody::Previewed { instances, .. } = ui.send(RequestBody::Preview {
@@ -3225,6 +3228,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         },
         second: None,
         skip: Vec::new(),
+        propagate: false,
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: circular.clone() },
@@ -3274,6 +3278,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         },
         seed: features.clone(),
         merge: false,
+        propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: mirror.clone() },
@@ -3300,6 +3305,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         second: None,
         seed_only: false,
         skip: Vec::new(),
+        propagate: true,
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: linear },
@@ -3315,7 +3321,8 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert!(matches!(
         &opened.features[3].spec,
-        FeatureSpec::LinearPattern { seed: Seed::Features { features }, .. } if features == &vec![opened.features[1].name]
+        FeatureSpec::LinearPattern { seed: Seed::Features { features }, propagate: true, .. }
+            if features == &vec![opened.features[1].name]
     ));
     assert_eq!(views[0].bodies.len(), 3);
 }
@@ -3338,6 +3345,7 @@ fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a
         },
         second,
         skip: Vec::new(),
+        propagate: false,
     };
     let failure = |ui: &mut Ui, spec: FeatureSpec| {
         let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
@@ -3939,6 +3947,7 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
         plane: PlaneChoice::On { reference: plane },
         seed: Seed::Bodies { bodies: vec![body] },
         merge,
+        propagate: false,
     };
     let (apart, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert { spec: mirror(true) },
@@ -3959,6 +3968,7 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
                 plane: PlaneChoice::On { reference: plane },
                 seed: Seed::Bodies { bodies: Vec::new() },
                 merge: false,
+                propagate: false,
             },
         },
         quality: None,
@@ -4461,6 +4471,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 bodies: vec![n(7), n(8)],
             },
             merge: true,
+            propagate: false,
         },
     };
     assert_eq!(
@@ -4485,6 +4496,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             }),
             seed_only: false,
             skip: Vec::new(),
+            propagate: false,
         },
     };
     assert_eq!(
@@ -5908,6 +5920,7 @@ fn the_mass_properties_of_several_bodies_are_those_of_all_together_or_of_the_one
                 },
                 seed: Seed::Bodies { bodies: vec![body] },
                 merge: false,
+                propagate: false,
             },
         },
         quality: None,

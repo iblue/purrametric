@@ -93,6 +93,7 @@ export function newLinearPattern(state: AppState): LinearSpec {
     second: null,
     seedOnly: false,
     skip: [],
+    propagate: false,
   };
 }
 
@@ -182,6 +183,8 @@ function LinearPatternPage({ spec, failure, change }: FeaturePageProps<'linearPa
           seed={spec.seed}
           change={change}
           setSeed={(seed) => change({ ...spec, seed })}
+          propagate={spec.propagate}
+          setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
       <Section title="pattern.skipSection" icon="linearPattern">

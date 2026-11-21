@@ -15,6 +15,7 @@ use pm_naming::{EntityKind, Name, NameBody, Reference};
 use pm_numerics::compare_exact;
 use pm_topology::FaceId;
 
+use crate::copies::CopyOf;
 use crate::reference::{FeaturesReference, Located, Need};
 use crate::state::State;
 
@@ -267,11 +268,15 @@ impl Appearance {
 
     /// The look of every face of the bodies of `state` that has one, by precedence: the look of the face itself (the
     /// last that was set where several references hit it), else the look of the feature that created it (of the first
-    /// root of its name that a feature with a look created), else the look of the part. Ascending by ID of the face.
+    /// root of its name that a feature with a look created), else, for the copy of a face made by a pattern or a mirror
+    /// that propagates visual properties ([`State::propagates`]), the look its original has by the same precedence
+    /// (the original found by its name in `state`, or, where it is gone, by the feature that created it), else the
+    /// look of the part. Ascending by ID of the face.
     ///
     /// # Cost
     /// Per face reference its resolution ([`FeaturesReference::resolve`]); per face of the state the roots of its name
-    /// against the features with looks; one allocation for the result.
+    /// against the features with looks, and per copy that propagates the lookup of its original; one allocation for
+    /// the result.
     pub fn resolve(&self, state: &State) -> Vec<(FaceId, &Look)> {
         let world = state.world();
         let mut own: Vec<(FaceId, &Look)> = Vec::new();
@@ -293,16 +298,39 @@ impl Appearance {
             .flat_map(|&b| world.body(b).faces())
             .filter_map(|face| {
                 let id = face.id();
-                own.iter()
-                    .find(|(f, _)| *f == id)
-                    .map(|(_, look)| *look)
+                own_look(&own, id)
                     .or_else(|| self.creator_look(face.name()))
+                    .or_else(|| self.propagated_look(state, &own, face.name()))
                     .or(self.part.as_ref())
                     .map(|look| (id, look))
             })
             .collect();
         faces.sort_by_key(|(face, _)| *face);
         faces
+    }
+
+    /// The look the original of the face named `name` has, if `name` is the name of a copy made by a pattern or a
+    /// mirror that propagates visual properties: of the face of the original in `state` itself, else of the feature
+    /// that created the original, else the look its own original propagates; none otherwise.
+    ///
+    /// # Cost
+    /// Per copy along the chain of originals its lookup in the index of `state`.
+    fn propagated_look<'s>(&'s self, state: &State, own: &[(FaceId, &'s Look)], name: &Name) -> Option<&'s Look> {
+        let mut name = name.clone();
+        loop {
+            let (copy, original) = CopyOf::of_name(&name)?;
+            if !state.propagates(&copy.owner) {
+                return None;
+            }
+            let face = match state.locate(&original) {
+                Some(Located::Face(face)) => own_look(own, face),
+                _ => None,
+            };
+            if let Some(look) = face.or_else(|| self.creator_look(&original)) {
+                return Some(look);
+            }
+            name = original;
+        }
     }
 
     /// The look of the feature that created the face named `name`: of the first root of the name created by a
@@ -320,6 +348,11 @@ impl Appearance {
             _ => None,
         })
     }
+}
+
+/// The look set for the face `face` itself among `own`.
+fn own_look<'s>(own: &[(FaceId, &'s Look)], face: FaceId) -> Option<&'s Look> {
+    own.iter().find(|(f, _)| *f == face).map(|(_, look)| *look)
 }
 
 /// Sets or clears the look of `key` in `entries`, keyed by `same`: in its place if it has one, at the end otherwise.

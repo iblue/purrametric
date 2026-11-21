@@ -185,6 +185,7 @@ fn a_feature_that_only_refers_to_a_plane_or_bodies_consumes_nothing() {
         PlaneChoice::On(plane(1)),
         Seed::Bodies(Vec::new()),
         true,
+        false,
     ));
     assert!(mirror.consumes().is_empty());
     let definition = PlaneDefinition::Offset {
@@ -213,6 +214,7 @@ fn part() -> Part {
         PlaneChoice::On(plane(1)),
         Seed::Bodies(Vec::new()),
         true,
+        false,
     )));
     part
 }

@@ -429,6 +429,8 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
         merge: bool,
+        #[serde(default)]
+        propagate: bool,
     },
     /// The seed as for [`FeatureFile::Mirror`].
     Pattern {
@@ -439,6 +441,8 @@ enum FeatureFile {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
         skip: Vec<[u32; 2]>,
+        #[serde(default)]
+        propagate: bool,
     },
     DeleteFace {
         name: NameIndex,
@@ -1655,6 +1659,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
             merge: f.merge(),
+            propagate: f.propagate(),
         },
         Feature::Pattern(f) => FeatureFile::Pattern {
             name: table.name(f.header().name()),
@@ -1663,6 +1668,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
             skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
+            propagate: f.propagate(),
         },
         Feature::DeleteFace(f) => FeatureFile::DeleteFace {
             name: table.name(f.header().name()),
@@ -2818,11 +2824,12 @@ impl NameReader<'_> {
                 bodies,
                 features,
                 merge,
+                propagate,
                 ..
             } => {
                 let plane = self.choice(plane)?;
                 let seed = self.seed(bodies, features)?;
-                Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, seed, *merge))
+                Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, seed, *merge, *propagate))
             }
             FeatureFile::Pattern {
                 name,
@@ -2830,12 +2837,13 @@ impl NameReader<'_> {
                 bodies,
                 features,
                 skip,
+                propagate,
                 ..
             } => {
                 let layout = self.layout(layout)?;
                 let seed = self.seed(bodies, features)?;
                 let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
-                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip))
+                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip, *propagate))
             }
             FeatureFile::DeleteFace { name, faces, .. } => {
                 if faces.is_empty() {

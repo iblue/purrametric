@@ -246,6 +246,7 @@ pub struct PatternFeature {
     layout: PatternLayout,
     seed: Seed,
     skip: Vec<(u32, u32)>,
+    propagate: bool,
 }
 
 impl PatternFeature {
@@ -258,6 +259,8 @@ impl PatternFeature {
     /// - `seed`: what to copy, bodies (solids or sheets) or features of the part before the pattern.
     /// - `skip`: indices of instances not to make, each counted from 1 at the seed along a direction; an index that is
     ///   no instance of the layout is ignored, so that it takes effect again when a count grows.
+    /// - `propagate`: the copies take the looks and the cosmetic threads of their originals (Propagate visual
+    ///   properties).
     ///
     /// # Returns
     /// The feature; nothing is resolved or checked before it regenerates.
@@ -270,19 +273,31 @@ impl PatternFeature {
     /// let first = LinearDirection { direction: AxisChoice::Base(BaseAxis::X), flip: false, spacing: 20.0, count: 4 };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
-    /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)]);
+    /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)], false);
     /// assert_eq!(pattern.header().name(), &name);
     /// assert_eq!(pattern.layout().kind(), Token::LinearPattern);
     /// assert_eq!(pattern.skip(), &[(3, 1)]);
     /// assert!(pattern.seed().references().is_empty() && pattern.references().is_empty());
     /// ```
-    pub fn new(name: Name, layout: PatternLayout, seed: Seed, skip: Vec<(u32, u32)>) -> PatternFeature {
+    pub fn new(
+        name: Name,
+        layout: PatternLayout,
+        seed: Seed,
+        skip: Vec<(u32, u32)>,
+        propagate: bool,
+    ) -> PatternFeature {
         PatternFeature {
             header: FeatureHeader::new(name),
             layout,
             seed,
             skip,
+            propagate,
         }
+    }
+
+    /// Whether the copies take the looks and the cosmetic threads of their originals.
+    pub fn propagate(&self) -> bool {
+        self.propagate
     }
 
     /// The name and whether the feature is suppressed.
@@ -408,13 +423,16 @@ impl PatternFeature {
         let left_out = coinciding(&instances, &bounds);
         instances.retain(|(index, _)| !left_out.contains(index));
         let feature = ctx.feature().clone();
+        if self.propagate {
+            ctx.state_mut().propagate(feature.clone());
+        }
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
             let copy = CopyOf {
                 owner: feature.clone(),
                 instance: Some(PatternFeature::instance_name(&feature, *index)),
             };
             let copied = seeds
-                .copy(ctx, motion, &copy)
+                .copy(ctx, motion, &copy, self.propagate)
                 .map_err(|(feature, error)| FeatureError::Instance {
                     index: Some(*index),
                     feature,

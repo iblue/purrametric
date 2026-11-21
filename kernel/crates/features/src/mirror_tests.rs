@@ -33,6 +33,7 @@ fn mirror(part: &mut Part, plane: PlaneChoice, bodies: Vec<Reference>, merge: bo
         plane,
         Seed::Bodies(bodies),
         merge,
+        false,
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
@@ -702,6 +703,7 @@ fn a_mirror_tells_its_references_and_takes_refreshed_ones() {
         PlaneChoice::On(face.clone()),
         Seed::Bodies(vec![body.clone()]),
         true,
+        false,
     );
     assert_eq!(on_face.references(), vec![&face, &body], "the plane first");
     let side = face_reference(&block.part, 1, Token::Side);
@@ -713,6 +715,7 @@ fn a_mirror_tells_its_references_and_takes_refreshed_ones() {
         name,
         PlaneChoice::Base(BasePlane::Top),
         Seed::Bodies(vec![body.clone(), body.clone()]),
+        false,
         false,
     );
     assert_eq!(on_base.references().len(), 2, "a base plane is no reference");
@@ -730,6 +733,7 @@ fn state_with_a_sheet() -> State {
         Name::numbered(None, Token::Import, 1),
         PlaneChoice::Base(BasePlane::Top),
         Seed::Bodies(Vec::new()),
+        false,
         false,
     ));
     let empty = State::empty();
@@ -779,6 +783,7 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_but_not_united() {
             PlaneChoice::Base(BasePlane::Right),
             Seed::Bodies(vec![body.clone()]),
             merge,
+            false,
         ));
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(&feature, &input, &[], &operation);

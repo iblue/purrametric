@@ -630,6 +630,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'seed.featuresHint': 'Die Features im Baum anklicken.',
   'seed.bodies': 'Körper',
   'seed.bodiesHint': 'Eine Fläche jedes Körpers wählen.',
+  'seed.propagate': 'Optische Eigenschaften übernehmen',
   'pattern.first': 'Richtung 1',
   'pattern.second': 'Richtung 2',
   'pattern.direction': 'Richtung',

@@ -4,7 +4,7 @@
 import type { NameId, Revived, Seed } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
-import { ChoiceField, type ChoiceOption, SelectionBox } from './fields';
+import { CheckField, ChoiceField, type ChoiceOption, SelectionBox } from './fields';
 import { nameListField, pickedBody, type SpecField, startingBodies } from './feature-module';
 
 /** The seed in the parameters of a pattern or a mirror. */
@@ -121,10 +121,16 @@ export interface SeedRowsProps<S> {
   readonly seed: SeedSpec;
   readonly change: (spec: S) => void;
   readonly setSeed: (seed: SeedSpec) => void;
+  /** Whether the copies take the looks and the cosmetic threads of their originals. */
+  readonly propagate: boolean;
+  readonly setPropagate: (propagate: boolean) => void;
 }
 
-/** The rows of a seed: its kind, and the selection box of the features or of the bodies. */
-export function SeedRows<S>({ fields, spec, seed, change, setSeed }: SeedRowsProps<S>) {
+/**
+ * The rows of a seed: its kind, the selection box of the features or of the bodies, and whether the copies take the
+ * visual properties of their originals.
+ */
+export function SeedRows<S>({ fields, spec, seed, change, setSeed, propagate, setPropagate }: SeedRowsProps<S>) {
   return (
     <>
       <ChoiceField
@@ -134,6 +140,7 @@ export function SeedRows<S>({ fields, spec, seed, change, setSeed }: SeedRowsPro
         change={(kind) => setSeed(withSeedKind(seed, kind))}
       />
       <SelectionBox field={activeSeedField(fields, seed)} spec={spec} change={change} />
+      <CheckField label="seed.propagate" checked={propagate} change={setPropagate} />
     </>
   );
 }

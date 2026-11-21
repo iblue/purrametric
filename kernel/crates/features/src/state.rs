@@ -57,7 +57,8 @@ pub struct PlaneEntry {
 }
 
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
-/// index of the names, the sketches solved so far, the construction planes and the cosmetic threads.
+/// index of the names, the sketches solved so far, the construction planes, the cosmetic threads and the patterns and
+/// mirrors whose copies take the looks of their originals.
 ///
 /// A body is a body as the user sees it and always one connected piece. Bodies may touch and overlap; the invariants
 /// of the topology hold within a body. Solids and sheets stand in the same list. Bodies that arise from a body take
@@ -66,13 +67,13 @@ pub struct PlaneEntry {
 ///
 /// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
-/// sketch name occurs once in `sketches`, every plane name once in `planes` and every feature at most once in
-/// `threads`, each in the order of their features.
+/// sketch name occurs once in `sketches`, every plane name once in `planes`, every creator at most once in `threads`
+/// and every feature at most once in `propagating`, each in the order of their features.
 /// Established by [`State::empty`] and by the naming at the end of every feature.
 ///
 /// # Cost
-/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)) and a pointer per sketch, per
-/// plane and per thread. Cloning is O(bodies + sketches + planes + threads) pointers and IDs.
+/// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)), a pointer per sketch, per plane and
+/// per thread and a name per propagating feature. Cloning is O(bodies + sketches + planes + threads) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
     world: World,
@@ -81,6 +82,8 @@ pub struct State {
     sketches: Vec<Arc<SketchEntry>>,
     planes: Vec<Arc<PlaneEntry>>,
     threads: Vec<Arc<ThreadEntry>>,
+    /// The patterns and mirrors so far whose copies take the looks of their originals, in the order of the features.
+    propagating: Vec<Name>,
     /// What the feature that made this state said about it; nothing of the features before it.
     warnings: Vec<FeatureWarning>,
 }
@@ -96,6 +99,7 @@ impl State {
             sketches: Vec::new(),
             planes: Vec::new(),
             threads: Vec::new(),
+            propagating: Vec::new(),
             warnings: Vec::new(),
         }
     }
@@ -224,6 +228,22 @@ impl State {
                 .find(|s| s.name == *name)
                 .unwrap_or_else(|| panic!("the sketch {} to restore is in the state", name.to_text()));
             *entry = Arc::clone(original);
+        }
+    }
+
+    /// Whether the copies of the pattern or mirror `feature` take the looks of their originals (Propagate visual
+    /// properties).
+    ///
+    /// # Cost
+    /// O(such features).
+    pub fn propagates(&self, feature: &Name) -> bool {
+        self.propagating.contains(feature)
+    }
+
+    /// Notes that the copies of the pattern or mirror `feature` take the looks of their originals.
+    pub(crate) fn propagate(&mut self, feature: Name) {
+        if !self.propagates(&feature) {
+            self.propagating.push(feature);
         }
     }
 
