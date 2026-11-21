@@ -827,6 +827,8 @@ struct LinearDirectionFile {
     up_to: Option<UpToFile>,
     #[serde(default)]
     increment: f64,
+    #[serde(default)]
+    vary_sketch: bool,
 }
 
 /// Instances to vary of a pattern of features.
@@ -999,6 +1001,7 @@ enum CircularSecondFile {
 enum AxisChoiceFile {
     Base { axis: AxisFile },
     On { reference: ReferenceFile },
+    Dimension { dimension: NameIndex },
 }
 
 /// A base axis.
@@ -2038,6 +2041,7 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
             from: u.from.as_ref().map(|r| reference_file(r, table)),
         }),
         increment: d.increment,
+        vary_sketch: d.vary_sketch,
     };
     let circular = |d: &CircularDirection| CircularDirectionFile {
         spacing: match d.spacing {
@@ -2088,6 +2092,9 @@ fn axis_file(choice: &AxisChoice, table: &mut NameWriter) -> AxisChoiceFile {
         },
         AxisChoice::On(on) => AxisChoiceFile::On {
             reference: reference_file(on, table),
+        },
+        AxisChoice::Dimension(dimension) => AxisChoiceFile::Dimension {
+            dimension: table.name(dimension),
         },
     }
 }
@@ -2748,6 +2755,7 @@ impl NameReader<'_> {
                 count: d.count,
                 up_to,
                 increment: d.increment,
+                vary_sketch: d.vary_sketch,
             })
         };
         let circular = |d: &CircularDirectionFile| CircularDirection {
@@ -2797,6 +2805,7 @@ impl NameReader<'_> {
                 AxisFile::Z => BaseAxis::Z,
             }),
             AxisChoiceFile::On { reference } => AxisChoice::On(self.reference(reference)?),
+            AxisChoiceFile::Dimension { dimension } => AxisChoice::Dimension(self.at(*dimension)?),
         })
     }
 

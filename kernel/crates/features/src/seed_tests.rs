@@ -28,6 +28,7 @@ fn along_x(spacing: f64, count: u32) -> PatternLayout {
             count,
             up_to: None,
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -289,6 +290,7 @@ fn an_instance_in_which_a_seed_feature_has_no_effect_is_not_made_and_the_pattern
             count: 2,
             up_to: None,
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -398,6 +400,7 @@ fn along_y(spacing: f64) -> PatternLayout {
             count: 2,
             up_to: None,
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -563,4 +566,98 @@ fn a_varied_dimension_solves_the_sketch_of_each_instance_again_before_it_moves()
         })
         .flatten();
     assert_eq!(width, Some(4.0));
+}
+
+/// The cube of [`cube`] with the first dimension of its rectangle, its width from x 30 to 34.
+fn cube_with_width(part: &mut Part) -> (usize, Name) {
+    let boss = cube(part);
+    let state = part.state_after(boss).expect("computed");
+    let numbers = crate::seed_numbers(&[&part.features()[boss]], state);
+    let width = numbers
+        .into_iter()
+        .find_map(|n| match n.number {
+            crate::VariedNumber::Dimension(dimension) => Some(dimension),
+            crate::VariedNumber::Parameter(_) => None,
+        })
+        .expect("a dimension of the rectangle");
+    (boss, width)
+}
+
+/// A linear pattern along the dimension `dimension` with three instances 10 apart, varying the sketch if `vary`.
+fn along_dimension(dimension: Name, vary: bool) -> PatternLayout {
+    PatternLayout::Linear {
+        first: LinearDirection {
+            direction: AxisChoice::Dimension(dimension),
+            flip: false,
+            spacing: 10.0,
+            count: 3,
+            up_to: None,
+            increment: 0.0,
+            vary_sketch: vary,
+        },
+        second: None,
+        seed_only: false,
+    }
+}
+
+#[test]
+fn a_dimension_gives_the_direction_it_measures_and_with_vary_sketch_grows_instead_of_moving() {
+    let mut block = block();
+    let (boss, width) = cube_with_width(&mut block.part);
+    let seed = Seed::Features(vec![name_at(&block.part, boss)]);
+    let at = pattern(&mut block.part, along_dimension(width.clone(), false), seed.clone()).expect("patterns");
+    let cubes = solids(block.part.state_after(at).expect("computed"));
+    let xs: Vec<f64> = cubes[1..].iter().map(|(_, c)| c.x).collect();
+    assert!(
+        xs.iter().zip([32.0, 42.0, 52.0]).all(|(x, e)| (x - e).abs() < 1e-6),
+        "{xs:?}"
+    );
+    let sketch = width.owning_feature().expect("a dimension belongs to its sketch");
+    assert!(block.part.features()[at].depends_on().contains(&sketch));
+    // Vary sketch: the width grows by 10 per instance, the rectangle keeps its fixed corner.
+    let mut block = self::block();
+    let (boss, width) = cube_with_width(&mut block.part);
+    let seed = Seed::Features(vec![name_at(&block.part, boss)]);
+    let at = pattern(&mut block.part, along_dimension(width, true), seed).expect("patterns");
+    let volumes: Vec<f64> = solids(block.part.state_after(at).expect("computed"))[1..]
+        .iter()
+        .map(|(v, _)| *v)
+        .collect();
+    let mut sorted = volumes.clone();
+    sorted.sort_by(|a, b| a.partial_cmp(b).expect("finite"));
+    assert!(
+        sorted
+            .iter()
+            .zip([64.0, 224.0, 384.0])
+            .all(|(v, e)| (v - e).abs() < 1e-6),
+        "{volumes:?}"
+    );
+}
+
+#[test]
+fn vary_sketch_needs_a_dimension_as_its_direction() {
+    let mut block = block();
+    let boss = cube(&mut block.part);
+    let layout = PatternLayout::Linear {
+        first: LinearDirection {
+            direction: AxisChoice::Base(BaseAxis::X),
+            flip: false,
+            spacing: 10.0,
+            count: 3,
+            up_to: None,
+            increment: 0.0,
+            vary_sketch: true,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let seed = Seed::Features(vec![name_at(&block.part, boss)]);
+    let error = pattern(&mut block.part, layout, seed);
+    assert!(
+        matches!(
+            error,
+            Err(FeatureError::Parameter(ParameterError::VarySketchWithoutDimension))
+        ),
+        "{error:?}"
+    );
 }

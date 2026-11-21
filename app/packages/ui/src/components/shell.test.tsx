@@ -1411,6 +1411,7 @@ describe('Viewport', () => {
             count: 3,
             upTo: null,
             increment: 0,
+            varySketch: false,
           },
           second: null,
           seedOnly: false,
@@ -1627,6 +1628,7 @@ describe('Viewport', () => {
             count: 3,
             upTo: null,
             increment: 0,
+            varySketch: false,
           },
           second: null,
           seedOnly: false,
@@ -1647,6 +1649,47 @@ describe('Viewport', () => {
       features: [extrude],
     });
     expect(app.store.getState().selection).toEqual([]);
+  });
+
+  it('runs a pattern of features along a dimension of their sketch, which can vary instead of moving', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        {
+          type: 'linearPattern',
+          seed: { type: 'features', features: [12] },
+          first: {
+            direction: { type: 'base', axis: 'X' },
+            flip: false,
+            spacing: 30,
+            count: 2,
+            upTo: null,
+            increment: 0,
+            varySketch: false,
+          },
+          second: null,
+          seedOnly: false,
+          skip: [],
+          propagate: false,
+          vary: { variations: [], modified: [] },
+        },
+        null,
+        true,
+      ),
+    );
+    const direction = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' ? mode.draft.spec.first : null;
+    };
+    const choice = await screen.findByRole('combobox', { name: t('pattern.dimension') });
+    expect(screen.queryByRole('checkbox', { name: t('pattern.varySketch') })).toBeNull();
+    // The dimension 41 the preview names.
+    fireEvent.change(choice, { target: { value: '41' } });
+    expect(direction()?.direction).toEqual({ type: 'dimension', dimension: 41 });
+    fireEvent.click(await screen.findByRole('checkbox', { name: t('pattern.varySketch') }));
+    expect(direction()?.varySketch).toBe(true);
   });
 
   it('offers a sketch on a construction plane from its context menu, which selects the plane', async () => {

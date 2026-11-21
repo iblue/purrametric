@@ -436,11 +436,13 @@ impl Feature {
         }
     }
 
-    /// The seed features of a pattern or a mirror of features ([`crate::Seed::Features`]); none for the other kinds.
-    pub fn seed_features(&self) -> &[Name] {
+    /// The names a feature holds besides its references, of objects it finds by name: the seed features of a pattern or
+    /// a mirror ([`crate::Seed::Features`]), the dimensions a pattern runs along and the numbers it varies; none for the
+    /// other kinds.
+    pub fn named(&self) -> Vec<Name> {
         match self {
-            Feature::Mirror(f) => f.seed().features(),
-            Feature::Pattern(f) => f.seed().features(),
+            Feature::Mirror(f) => f.seed().features().to_vec(),
+            Feature::Pattern(f) => f.named(),
             Feature::Sketch(_)
             | Feature::Extrude(_)
             | Feature::Revolve(_)
@@ -458,12 +460,12 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
-            | Feature::Thicken(_) => &[],
+            | Feature::Thicken(_) => Vec::new(),
         }
     }
 
-    /// The names of the features the references of this feature name and its seed features
-    /// ([`Feature::seed_features`]), sorted, without duplicates: the features it must stay behind.
+    /// The names of the features the references of this feature and the names it holds ([`Feature::named`]) name,
+    /// sorted, without duplicates: the features it must stay behind.
     ///
     /// # Cost
     /// O(nodes of the names of the references).
@@ -472,7 +474,7 @@ impl Feature {
             .references()
             .iter()
             .flat_map(|r| r.name().features())
-            .chain(self.seed_features().iter().cloned())
+            .chain(self.named().iter().flat_map(Name::features))
             .collect();
         features.sort();
         features.dedup();

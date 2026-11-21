@@ -84,6 +84,7 @@ describe('the markers of the open page', () => {
                 count: 4,
                 upTo: null,
                 increment: 0,
+                varySketch: false,
               },
               second: null,
               seedOnly: false,

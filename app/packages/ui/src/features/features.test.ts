@@ -1553,6 +1553,7 @@ describe('the linear pattern', () => {
     count: 2,
     upTo: null,
     increment: 0,
+    varySketch: false,
   };
   const linear = {
     type: 'linearPattern' as const,
@@ -1640,7 +1641,7 @@ describe('the linear pattern', () => {
     expect(measured?.first.upTo?.from).toBe(4);
     expect(from?.pick(linear, { kind: 'vertex', name: 4 }, state)).toEqual(linear);
     expect(reference?.remove(measured ?? linear, { kind: 'name', name: PLANE }).first.upTo).toBeNull();
-    expect(upToReference({ ...first, upTo: null, increment: 0 }, 3).upTo?.reference).toBe(3);
+    expect(upToReference({ ...first, upTo: null, increment: 0, varySketch: false }, 3).upTo?.reference).toBe(3);
   });
 
   it('is complete with a body or a feature', () => {
@@ -1662,6 +1663,7 @@ function linearOf(seed: SeedSpec) {
       count: 2,
       upTo: null,
       increment: 0,
+      varySketch: false,
     },
     second: null,
     seedOnly: false,

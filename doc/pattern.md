@@ -151,8 +151,9 @@ UI: je Richtung die Wahl „Abstand und Anzahl“ / „Bis Referenz“; die Refe
 
 ### 13. Richtung aus einer Dimension, Vary sketch
 
-- **Dimension als Richtung:** Eine lineare Dimension eines Sketches gibt die Richtung, in der sie misst (in der Ebene des Sketches, zum wachsenden Wert); eine Winkel-Dimension gibt eine Gerade senkrecht zur Ebene des Sketches durch den Scheitel des Winkels. Das ergänzt die Tabelle aus Abschnitt 2 um eine Zeile, die Regel bleibt.
-- **Vary sketch** (nur Features als Seed, Richtung eine Dimension des Seed-Sketches): Statt den Sketch zu bewegen, bekommt die Instanz i den Sketch mit dem Wert v + (i − 1) · s der Dimension neu gelöst. Was im Sketch an fester Geometrie hängt (z. B. Endpunkte auf einer festen Construction Line), passt sich an. Ohne Vary sketch ist die Dimension nur eine Richtung.
+- **Dimension als Richtung** (gebaut, `AxisChoice::Dimension`, die Dimension über den Namen ihres Constraints): wo die Dimension im gelösten Sketch liegt (`Sketch::measure`), mit dem Frame des Sketches in den Raum getragen. Eine lineare Dimension gibt die Gerade von ihrem ersten Punkt zum zweiten (bei horizontal und vertikal entlang der Achse des Sketches, mit dem Vorzeichen von b − a; bei einem Abstand von einer Linie ist b der Fußpunkt); Reverse kehrt sie um. Eine Winkel-Dimension gibt die Gerade senkrecht zur Ebene des Sketches durch den Scheitel; Radius, Durchmesser und Bogenwinkel die Achse des Kreises, wie ein Kreis in Abschnitt 2. Das ergänzt die Tabelle aus Abschnitt 2 um Zeilen, die Regel bleibt. Ein Pattern hängt von den Sketches seiner Dimensionen ab (`Feature::named`).
+- **Vary sketch** (gebaut, nur Linear Pattern, Features als Seed, Richtung eine Dimension eines Sketches, den die Seed-Features verwenden): Statt den Sketch der Dimension entlang dieser Richtung zu bewegen, löst die Instanz i ihn mit dem Wert v + Lage der Instanz (Abschnitt 12, `position`) neu; die Bewegung entlang dieser Richtung fällt für die Kopie weg. Was im Sketch an fester oder aus dem Modell abgeleiteter Geometrie hängt, passt sich an. Ohne Dimension als Richtung: `VarySketchWithoutDimension`. Ohne Vary sketch ist die Dimension nur eine Richtung.
+- **UI:** Die Dimensionen der Sketches der Seed-Features liefert der Kernel mit der Vorschau (dieselbe Liste wie für Instances to Vary); die Seite bietet sie neben den Achsen der Welt an.
 
 ### 14. Reference Geometry
 
@@ -203,7 +204,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
 6. **Up to reference** (gebaut, Abschnitt 11): `UpTo` je lineare Richtung, Protokoll, Datei, UI.
 7. **Instances to Vary** (Abschnitt 12): Spacing increment, Dimension increments (Parameter der Seed-Features und Dimensionen ihrer Sketches) und Modified instances (Werte) gebaut; eigene Lagen offen.
-8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
+8. **Dimension als Richtung, Vary sketch** (gebaut, Abschnitt 13).
 9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.
 
 Jede Stufe hat Kernel, Protokoll, Datei und UI und hält main grün.

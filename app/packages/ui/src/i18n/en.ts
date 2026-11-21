@@ -631,6 +631,9 @@ export const en = {
   'pattern.worldAxis.Z': 'Z axis',
   'pattern.spacing': 'Spacing',
   'pattern.count': 'Instances',
+  'pattern.dimension': 'Dimension',
+  'pattern.dimension.none': 'None',
+  'pattern.varySketch': 'Vary sketch',
   'pattern.increment': 'Spacing increment',
   'pattern.angleIncrement': 'Angle increment',
   'pattern.extent': 'Instances',
@@ -1019,6 +1022,7 @@ export const en = {
   'error.Parameter.ReferenceParallel': 'The direction runs along the plane of the reference and never reaches it.',
   'error.Parameter.ReferenceBehind': 'The reference, less the offset, does not lie ahead of the seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'The spacing gives too many instances up to the reference.',
+  'error.Parameter.VarySketchWithoutDimension': 'Vary sketch needs a dimension of a sketch as the direction.',
   'error.Parameter.IncrementNotApplicable':
     'An increment needs a given spacing: not up to a reference, not with equal spacing.',
   'error.Parameter.VariedNotSeed': '{o0} is not copied by the pattern; only numbers of its features can vary.',

@@ -58,6 +58,7 @@ fn along(direction: AxisChoice, spacing: f64, count: u32) -> LinearDirection {
         count,
         up_to: None,
         increment: 0.0,
+        vary_sketch: false,
     }
 }
 

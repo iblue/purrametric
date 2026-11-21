@@ -649,6 +649,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.worldAxis.Z': 'Z-Achse',
   'pattern.spacing': 'Abstand',
   'pattern.count': 'Anzahl',
+  'pattern.dimension': 'Bemaßung',
+  'pattern.dimension.none': 'Keine',
+  'pattern.varySketch': 'Sketch variieren',
   'pattern.increment': 'Zuwachs des Abstands',
   'pattern.angleIncrement': 'Zuwachs des Winkels',
   'pattern.extent': 'Instanzen',
@@ -1056,6 +1059,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.ReferenceParallel': 'Die Richtung läuft entlang der Ebene der Referenz und erreicht sie nie.',
   'error.Parameter.ReferenceBehind': 'Die Referenz liegt abzüglich des Abstands nicht vor dem Seed ({n0} mm).',
   'error.Parameter.TooManyInstances': 'Der Abstand ergibt bis zur Referenz zu viele Instanzen.',
+  'error.Parameter.VarySketchWithoutDimension': 'Sketch variieren braucht eine Bemaßung eines Sketches als Richtung.',
   'error.Parameter.IncrementNotApplicable':
     'Ein Zuwachs braucht einen vorgegebenen Abstand: nicht bis Referenz, nicht bei gleichmäßiger Verteilung.',
   'error.Parameter.VariedNotSeed': '{o0} wird vom Pattern nicht kopiert; nur Zahlen seiner Features können variieren.',

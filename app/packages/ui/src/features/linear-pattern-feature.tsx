@@ -200,6 +200,7 @@ export function secondAcross(first: Direction): Direction {
     count: DEFAULT_LINEAR_COUNT,
     upTo: null,
     increment: 0,
+    varySketch: false,
   };
 }
 
@@ -221,6 +222,7 @@ export function newLinearPattern(state: AppState): LinearSpec {
       count: DEFAULT_LINEAR_COUNT,
       upTo: null,
       increment: 0,
+      varySketch: false,
     },
     second: null,
     seedOnly: false,
@@ -282,6 +284,13 @@ function DirectionRows({ field, slot, spec, awaiting, change, failure, direction
         flip={direction.flip}
         setFlip={(flip) => set({ ...direction, flip })}
       />
+      {direction.direction.type === 'dimension' && (
+        <CheckField
+          label="pattern.varySketch"
+          checked={direction.varySketch}
+          change={(varySketch) => set({ ...direction, varySketch })}
+        />
+      )}
       <ChoiceField
         label="pattern.extent"
         value={extent}

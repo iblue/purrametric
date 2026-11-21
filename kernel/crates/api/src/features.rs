@@ -601,6 +601,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             from: u.from.as_ref().map(|r| names.id(r.name())),
         }),
         increment: d.increment,
+        vary_sketch: d.vary_sketch,
     };
     match f.layout() {
         PatternLayout::Linear {
@@ -663,6 +664,9 @@ fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
         },
         KernelAxisChoice::On(reference) => AxisChoice::On {
             reference: names.id(reference.name()),
+        },
+        KernelAxisChoice::Dimension(dimension) => AxisChoice::Dimension {
+            dimension: names.id(dimension),
         },
     }
 }
@@ -980,6 +984,7 @@ pub fn build_feature(
                     count: d.count,
                     up_to,
                     increment: d.increment,
+                    vary_sketch: d.vary_sketch,
                 })
             };
             let layout = PatternLayout::Linear {
@@ -1249,6 +1254,7 @@ fn kernel_axis(choice: &AxisChoice, input: &mut Input<'_>, names: &NameTable) ->
             BaseAxis::Z => KernelBaseAxis::Z,
         }),
         AxisChoice::On { reference: on } => KernelAxisChoice::On(reference(*on, input, names)?),
+        AxisChoice::Dimension { dimension } => KernelAxisChoice::Dimension(known(*dimension, names)?),
     })
 }
 
@@ -1425,7 +1431,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             ..
         }) => {
             for direction in std::iter::once(first).chain(second) {
-                found.extend(direction.direction.reference());
+                found.extend(direction.direction.name());
                 found.extend(
                     direction
                         .up_to
@@ -1437,7 +1443,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(vary_names(vary));
         }
         Some(FeatureSpec::CircularPattern { seed, axis, vary, .. }) => {
-            found.extend(axis.reference());
+            found.extend(axis.name());
             found.extend(seed.names());
             found.extend(vary_names(vary));
         }

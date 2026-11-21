@@ -24,7 +24,7 @@ use crate::feature::FeatureHeader;
 use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::seed::{Copied, Seed, Seeds, VariedNumber, seed_value};
+use crate::seed::{Copied, Seed, SeedValue, Seeds, VariedNumber, seed_value};
 use crate::state::State;
 
 /// The index of the seed: the first instance along both directions.
@@ -32,6 +32,9 @@ pub const SEED: (u32, u32) = (1, 1);
 
 /// An instance of a pattern: its index (along the first direction, along the second) and its rigid motion.
 type Instance = ((u32, u32), Transform);
+
+/// A linear direction as its instances are placed along it: its unit vector, its spacing and its increment.
+type Step = (Vec3, f64, f64);
 
 /// A number of the seed that changes from instance to instance: in the instance (i, j) its value in the seed plus
 /// (i − 1) times the first increment plus (j − 1) times the second.
@@ -84,7 +87,7 @@ impl Vary {
         features: &[&Feature],
         state: &State,
         index: (u32, u32),
-    ) -> Result<Vec<(Name, VariedNumber, f64)>, ParameterError> {
+    ) -> Result<Vec<SeedValue>, ParameterError> {
         let mut values = Vec::new();
         for v in &self.variations {
             let value = seed_value(features, state, &v.feature, &v.number)?
@@ -122,6 +125,8 @@ struct Placed<'f> {
     seeds: Seeds<'f>,
     bounds: Box3,
     instances: Vec<Instance>,
+    /// Per linear direction its unit vector, spacing and increment; none for a circular pattern.
+    steps: Vec<Step>,
 }
 
 /// One direction of a linear pattern: where it runs, how far apart its instances lie and how many there are.
@@ -145,6 +150,11 @@ pub struct LinearDirection {
     /// The increment of the spacing from one pair of neighbours to the next, in mm, 0 for none ([`position`]); only
     /// with spacing and instances.
     pub increment: f64,
+    /// Vary sketch: the direction is a dimension of a sketch the seed features use ([`AxisChoice::Dimension`]), and
+    /// an instance does not move that sketch along it but solves it again with the dimension larger by the distance the
+    /// instance lies along the direction, so that what the sketch holds to (fixed or derived geometry) shapes each
+    /// instance.
+    pub vary_sketch: bool,
 }
 
 impl LinearDirection {
@@ -344,6 +354,9 @@ impl PatternLayout {
                         return Err(ParameterError::LengthNotPositive {
                             length: direction.spacing,
                         });
+                    }
+                    if direction.vary_sketch && direction.direction.dimension().is_none() {
+                        return Err(ParameterError::VarySketchWithoutDimension);
                     }
                     if direction.up_to.is_some() && given_increment(direction.increment) {
                         return Err(ParameterError::IncrementNotApplicable);
@@ -553,7 +566,9 @@ impl PatternFeature {
     /// use pm_naming::{Name, Token};
     ///
     /// let direction = AxisChoice::Base(BaseAxis::X);
-    /// let first = LinearDirection { direction, flip: false, spacing: 20.0, count: 4, up_to: None, increment: 0.0 };
+    /// let (spacing, count) = (20.0, 4);
+    /// let first =
+    ///     LinearDirection { direction, flip: false, spacing, count, up_to: None, increment: 0.0, vary_sketch: false };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
     /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)], false);
@@ -577,6 +592,44 @@ impl PatternFeature {
             propagate,
             vary: Vary::default(),
         }
+    }
+
+    /// The names the pattern holds besides its references: the seed features, the dimensions of its directions or its
+    /// axis, and the features, sketches and dimensions it varies.
+    pub fn named(&self) -> Vec<Name> {
+        let dimensions = match &self.layout {
+            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
+                .chain(second)
+                .filter_map(|d| d.direction.dimension())
+                .cloned()
+                .collect(),
+            PatternLayout::Circular { axis, .. } => axis.dimension().into_iter().cloned().collect::<Vec<_>>(),
+        };
+        let numbers = |feature: &Name, number: &VariedNumber| {
+            let dimension = match number {
+                VariedNumber::Dimension(dimension) => Some(dimension.clone()),
+                VariedNumber::Parameter(_) => None,
+            };
+            std::iter::once(feature.clone()).chain(dimension)
+        };
+        let varied = self
+            .vary
+            .variations
+            .iter()
+            .flat_map(|v| numbers(&v.feature, &v.number).collect::<Vec<_>>())
+            .chain(
+                self.vary
+                    .modified
+                    .iter()
+                    .flat_map(|m| m.values.iter().flat_map(|(f, n, _)| numbers(f, n)).collect::<Vec<_>>()),
+            );
+        self.seed
+            .features()
+            .iter()
+            .cloned()
+            .chain(dimensions)
+            .chain(varied)
+            .collect()
     }
 
     /// The pattern with the instances to vary `vary`.
@@ -710,6 +763,7 @@ impl PatternFeature {
             seeds,
             bounds,
             mut instances,
+            steps,
         } = self.placed(ctx)?;
         instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
         let left_out = coinciding(&instances, &bounds);
@@ -727,12 +781,11 @@ impl PatternFeature {
                 owner: feature.clone(),
                 instance: Some(PatternFeature::instance_name(&feature, *index)),
             };
-            let values = self
-                .vary
-                .values(&features, ctx.input(), *index)
+            let (motion, values) = self
+                .varied_sketches(&features, ctx.input(), &steps, *index, motion)
                 .map_err(FeatureError::Parameter)?;
             let copied = seeds
-                .copy(ctx, motion, &copy, self.propagate, &values)
+                .copy(ctx, &motion, &copy, self.propagate, &values)
                 .map_err(|(feature, error)| FeatureError::Instance {
                     index: Some(*index),
                     feature,
@@ -746,6 +799,44 @@ impl PatternFeature {
             }
         }
         Ok(())
+    }
+
+    /// The motion of the copy of the instance `index` and the numbers of its seed ([`Vary`]): per direction with Vary
+    /// sketch the distance `motion` moves the instance along it taken back, and the dimension of the direction
+    /// larger by that distance in place of any other value of it.
+    ///
+    /// # Errors
+    /// Those of [`Vary`] and of [`seed_value`] for the dimension.
+    fn varied_sketches(
+        &self,
+        features: &[&Feature],
+        state: &State,
+        steps: &[Step],
+        index: (u32, u32),
+        motion: &Transform,
+    ) -> Result<(Transform, Vec<SeedValue>), ParameterError> {
+        let mut values = self.vary.values(features, state, index)?;
+        let mut offset = motion.translation();
+        if let PatternLayout::Linear { first, second, .. } = &self.layout {
+            let at = [index.0, index.1];
+            for ((direction, &(d, spacing, increment)), i) in std::iter::once(first).chain(second).zip(steps).zip(at) {
+                let Some(dimension) = direction.direction.dimension().filter(|_| direction.vary_sketch) else {
+                    continue;
+                };
+                let sketch = dimension.owning_feature().expect("a dimension belongs to its sketch");
+                let number = VariedNumber::Dimension(dimension.clone());
+                let along = position(i, spacing, increment);
+                let value = seed_value(features, state, &sketch, &number)? + along;
+                values.retain(|(f, n, _)| !(*f == sketch && *n == number));
+                values.push((sketch, number, value));
+                offset = offset - d * along;
+            }
+        }
+        let motion = match &self.layout {
+            PatternLayout::Linear { .. } => Transform::from_translation(offset),
+            PatternLayout::Circular { .. } => *motion,
+        };
+        Ok((motion, values))
     }
 
     /// The markers of the instances in the state of `ctx`, the input of the feature, so that an application can show
@@ -813,11 +904,12 @@ impl PatternFeature {
                 _ => None,
             });
         }
-        let instances = self.instances(ctx, &axes, &bounds, &resolved)?;
+        let (instances, steps) = self.instances(&axes, &bounds, &resolved)?;
         Ok(Placed {
             seeds,
             bounds,
             instances,
+            steps,
         })
     }
 
@@ -881,16 +973,13 @@ impl PatternFeature {
     /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`].
     fn instances(
         &self,
-        ctx: &Regeneration<'_>,
-        axes: &[(Option<ChosenAxis>, Option<Located>)],
+        axes: &[(Option<ChosenAxis>, Option<Name>)],
         seed: &Box3,
         reaches: &[Option<Reach>],
-    ) -> Result<Vec<Instance>, FeatureError> {
-        let named = |object: Option<Located>| {
-            ctx.input()
-                .name_of(object.expect("only an object, never a base axis, gives no line"))
-        };
+    ) -> Result<(Vec<Instance>, Vec<Step>), FeatureError> {
+        let named = |object: Option<Name>| object.expect("only an object, never a base axis, gives no line");
         let mut instances = Vec::new();
+        let mut steps = Vec::new();
         match &self.layout {
             PatternLayout::Linear {
                 first,
@@ -908,7 +997,7 @@ impl PatternFeature {
                             Some(axis) => axis.direction(),
                             None => {
                                 return Err(FeatureError::Parameter(ParameterError::NoDirection {
-                                    object: named(*object),
+                                    object: named(object.clone()),
                                 }));
                             }
                         };
@@ -917,6 +1006,10 @@ impl PatternFeature {
                         Ok((d, spacing, count, direction.increment))
                     })
                     .collect::<Result<_, _>>()?;
+                steps = directions
+                    .iter()
+                    .map(|&(d, s, _, increment)| (d, s, increment))
+                    .collect();
                 let (d1, s1, n1, increment1) = directions[0];
                 // Without a second direction, the instances along it are the one at its start.
                 let (d2, s2, n2, increment2) = match directions.get(1) {
@@ -941,7 +1034,7 @@ impl PatternFeature {
             PatternLayout::Circular {
                 flip, first, second, ..
             } => {
-                let (chosen, object) = axes[0];
+                let (chosen, object) = axes[0].clone();
                 let Some(line) = chosen.and_then(|axis| axis.line()) else {
                     return Err(FeatureError::Parameter(ParameterError::NoAxisLine {
                         object: named(object),
@@ -967,7 +1060,7 @@ impl PatternFeature {
             }
         }
         instances.sort_by_key(|(index, _)| *index);
-        Ok(instances)
+        Ok((instances, steps))
     }
 }
 

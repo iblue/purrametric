@@ -285,6 +285,8 @@ pub enum ParameterError {
     /// Pattern: an increment of the spacing of a direction that does not give its spacing: up to a reference, or
     /// with equal spacing.
     IncrementNotApplicable,
+    /// Linear pattern: Vary sketch on a direction that is no dimension of a sketch.
+    VarySketchWithoutDimension,
     /// Pattern, instances to vary: the feature is not one of the seed features.
     VariedNotSeed {
         /// The feature.

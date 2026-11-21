@@ -4,10 +4,11 @@
 use pm_analysis::prelude::*;
 use pm_analysis::{Element, Shape};
 use pm_geometry::{Curve, Line};
-use pm_naming::{EntityKind, Reference};
-use pm_numerics::Vec3;
+use pm_naming::{EntityKind, Name, Reference};
+use pm_numerics::{Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify};
+use pm_sketch::DimensionGeometry;
 
-use crate::error::FeatureError;
+use crate::error::{FeatureError, ParameterError};
 use crate::reference::{Located, Resolution};
 use crate::state::State;
 
@@ -88,6 +89,9 @@ pub enum AxisChoice {
     Base(BaseAxis),
     /// An edge, an entity of a sketch, a face or a construction plane, resolved with [`crate::Need::One`].
     On(Reference),
+    /// A dimension of a sketch, by the name of its constraint (e.g. Sketch 3 / Constraint 12), found in the sketch of
+    /// that name in the state.
+    Dimension(Name),
 }
 
 impl AxisChoice {
@@ -102,15 +106,23 @@ impl AxisChoice {
     /// The reference of [`AxisChoice::On`]; none for a base axis.
     pub fn reference(&self) -> Option<&Reference> {
         match self {
-            AxisChoice::Base(_) => None,
+            AxisChoice::Base(_) | AxisChoice::Dimension(_) => None,
             AxisChoice::On(reference) => Some(reference),
+        }
+    }
+
+    /// The dimension of [`AxisChoice::Dimension`]; none otherwise.
+    pub fn dimension(&self) -> Option<&Name> {
+        match self {
+            AxisChoice::Dimension(dimension) => Some(dimension),
+            AxisChoice::Base(_) | AxisChoice::On(_) => None,
         }
     }
 
     /// The reference of [`AxisChoice::On`] to write, when it is refreshed; none for a base axis.
     pub(crate) fn reference_mut(&mut self) -> Option<&mut Reference> {
         match self {
-            AxisChoice::Base(_) => None,
+            AxisChoice::Base(_) | AxisChoice::Dimension(_) => None,
             AxisChoice::On(reference) => Some(reference),
         }
     }
@@ -126,7 +138,9 @@ impl AxisChoice {
     /// | face on a cylinder, a cone or a torus | the axis of the surface ([`Shape::axis`]) |
     /// | planar face | its normal out of the material |
     /// | construction plane | the z axis of its frame |
-    /// | anything else (a free form, an ellipse, a sphere) | nothing |
+    /// | linear dimension of a sketch | the line from its first point to its second, along its axis for a horizontal or vertical distance ([`pm_sketch::DimensionGeometry`]) |
+    /// | angle, radius or diameter of a sketch | the line through the vertex or the centre along the normal of the sketch |
+    /// | anything else (a free form, an ellipse, a sphere, a distance of no extent) | nothing |
     ///
     /// `resolve` lets the caller resolve the reference as it must: inside a regeneration through
     /// [`crate::Regeneration`], which notes the resolution for refreshing.
@@ -135,11 +149,12 @@ impl AxisChoice {
     /// The resolution `resolve` returns is that of this reference in `input`, of the kinds [`AxisChoice::KINDS`].
     ///
     /// # Returns
-    /// The line or the normal, and the object for an error that names it; `Ok((None, object))` if the object gives
-    /// nothing, `object` none for a base axis.
+    /// The line or the normal, and the name of the object for an error that names it; `Ok((None, object))` if the
+    /// object gives nothing, `object` none for a base axis.
     ///
     /// # Errors
-    /// Those of `resolve`; [`FeatureError::Sketch`] if an entity of a sketch gives no curve at its solved position.
+    /// Those of `resolve`; [`FeatureError::Sketch`] if an entity of a sketch gives no curve at its solved position;
+    /// [`ParameterError::NoSuchParameter`] for a dimension that is not a dimension of a sketch of `input`.
     ///
     /// # Cost
     /// The resolution; O(1) for a curve, the range of the face for a face of revolution.
@@ -147,9 +162,12 @@ impl AxisChoice {
         &self,
         input: &State,
         resolve: impl FnOnce(&Reference) -> Result<Resolution, FeatureError>,
-    ) -> Result<(Option<ChosenAxis>, Option<Located>), FeatureError> {
+    ) -> Result<(Option<ChosenAxis>, Option<Name>), FeatureError> {
         let reference = match self {
             AxisChoice::Base(axis) => return Ok((Some(ChosenAxis::Line(axis.line())), None)),
+            AxisChoice::Dimension(dimension) => {
+                return Ok((dimension_axis(input, dimension)?, Some(dimension.clone())));
+            }
             AxisChoice::On(reference) => reference,
         };
         let hit = resolve(reference)?.hits[0];
@@ -173,8 +191,53 @@ impl AxisChoice {
             Located::Plane(p) => Some(ChosenAxis::Normal(input.plane_at(p).frame.z())),
             other => panic!("a reference of the kinds of an axis choice resolves to them, not to {other:?}"),
         };
-        Ok((chosen, Some(hit)))
+        Ok((chosen, Some(input.name_of(hit))))
     }
+}
+
+/// What the dimension `dimension` gives in `input` (see [`AxisChoice::chosen`]): where the dimension lies in its
+/// solved sketch ([`pm_sketch::Sketch::measure`]), carried into space by the frame of the sketch.
+///
+/// # Errors
+/// [`ParameterError::NoSuchParameter`] for a name of no dimension of a sketch of `input`.
+fn dimension_axis(input: &State, dimension: &Name) -> Result<Option<ChosenAxis>, FeatureError> {
+    let missing = || {
+        FeatureError::Parameter(ParameterError::NoSuchParameter {
+            feature: dimension.clone(),
+        })
+    };
+    let entry = dimension
+        .owning_feature()
+        .and_then(|sketch| input.sketch(&sketch))
+        .ok_or_else(missing)?;
+    let sketch = &entry.sketch;
+    let id = sketch
+        .constraints()
+        .find(|(_, c)| c.name == *dimension)
+        .map(|(id, _)| id)
+        .ok_or_else(missing)?;
+    let measured = sketch.measure(id).ok_or_else(missing)?;
+    let frame = sketch.frame();
+    let place = frame.to_world();
+    let at = |p: Vec2| place.apply_point(Vec3::new(p.x, p.y, 0.0));
+    Ok(match measured.geometry {
+        DimensionGeometry::Linear { a, b, axis } => {
+            let along = match axis {
+                Some(axis) => match classify((b - a).dot(axis), LINEAR_RESOLUTION) {
+                    Comparison::Less => -axis,
+                    Comparison::Within | Comparison::Greater => axis,
+                },
+                None => b - a,
+            };
+            place
+                .apply_vector(Vec3::new(along.x, along.y, 0.0))
+                .normalized()
+                .map(|direction| ChosenAxis::Line(Line::new(at(a), direction)))
+        }
+        DimensionGeometry::Radial { center, .. } | DimensionGeometry::Angular { vertex: center, .. } => {
+            Some(ChosenAxis::Line(Line::new(at(center), frame.z())))
+        }
+    })
 }
 
 #[cfg(test)]

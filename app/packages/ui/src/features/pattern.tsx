@@ -4,8 +4,9 @@
 // Also the list of the instances to skip, which the user picks by the markers of the instances in the 3D view.
 import type { AxisChoice, BaseAxis, InstanceIndex, Revived } from '@purrametric/protocol';
 
-import { useTranslate } from '../context';
-import { ChoiceField, type ChoiceOption, DirectionToggle, SelectionBox } from './fields';
+import { useAppState, useNameLabel, useTranslate } from '../context';
+import { ChoiceField, type ChoiceOption, type CodeOption, DirectionToggle, SelectionBox } from './fields';
+import { pageSeedParameters } from './vary';
 import type { PickedObject, SpecField } from './feature-module';
 
 /** The least number of instances along a direction or in an arm: the bodies themselves, no copy. */
@@ -113,11 +114,22 @@ export interface AxisRowProps<S> {
 }
 
 /**
- * A direction or an axis: the selection box of a picked object, and the choice of an axis of the world with the button
- * that reverses it in front. Choosing an axis of the world replaces the picked object; picking an object shows the
- * choice as `none`.
+ * A direction or an axis: the selection box of a picked object, the choice of an axis of the world with the button
+ * that reverses it in front, and, for a pattern of features, the choice of a dimension of a sketch the seed features
+ * use (from the preview). Choosing one replaces the others; the choice of an axis of the world shows `none` then.
  */
 export function AxisRow<S>({ field, spec, change, axis, setAxis, flip, setFlip }: AxisRowProps<S>) {
+  const t = useTranslate();
+  const nameLabel = useNameLabel();
+  const dimensions = useAppState(pageSeedParameters).filter((n) => n.number.type === 'dimension');
+  const options: readonly CodeOption<string>[] = [
+    { value: '', code: t('pattern.dimension.none') },
+    ...dimensions.flatMap((n) =>
+      n.number.type === 'dimension'
+        ? [{ value: String(n.number.dimension), code: `${nameLabel(n.feature)}: ${nameLabel(n.number.dimension)}` }]
+        : [],
+    ),
+  ];
   return (
     <>
       <SelectionBox field={field} spec={spec} change={change} />
@@ -132,6 +144,21 @@ export function AxisRow<S>({ field, spec, change, axis, setAxis, flip, setFlip }
         }}
         leading={<DirectionToggle pressed={flip} change={setFlip} />}
       />
+      {dimensions.length > 0 && (
+        <ChoiceField
+          label="pattern.dimension"
+          value={axis.type === 'dimension' ? String(axis.dimension) : ''}
+          options={options}
+          change={(value) => {
+            const dimension = dimensions.find(
+              (n) => n.number.type === 'dimension' && String(n.number.dimension) === value,
+            );
+            if (dimension?.number.type === 'dimension') {
+              setAxis({ type: 'dimension', dimension: dimension.number.dimension });
+            }
+          }}
+        />
+      )}
     </>
   );
 }

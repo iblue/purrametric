@@ -178,6 +178,9 @@ pub enum VariedNumber {
     Dimension(Name),
 }
 
+/// The value of a number of the seed in one instance: the seed feature or sketch, the number, the value.
+pub(crate) type SeedValue = (Name, VariedNumber, f64);
+
 /// A number of the seed with its value in the seed, for an application that lets the user pick numbers to vary.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SeedNumber {
@@ -340,7 +343,7 @@ impl Seeds<'_> {
         motion: &Transform,
         copy: &CopyOf,
         propagate: bool,
-        values: &[(Name, VariedNumber, f64)],
+        values: &[SeedValue],
     ) -> Result<Copied, (Name, FeatureError)> {
         match self {
             Seeds::Bodies(bodies) => {
@@ -383,7 +386,7 @@ fn copy_features(
     motion: &Transform,
     copy: &CopyOf,
     propagate: bool,
-    values: &[(Name, VariedNumber, f64)],
+    values: &[SeedValue],
 ) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);

@@ -29,6 +29,11 @@ count: number,
  */
 upTo: UpTo | null, 
 /**
+ * Vary sketch: with a dimension as the direction, every instance solves its sketch again with the dimension
+ * larger by its distance instead of moving it.
+ */
+varySketch: boolean, 
+/**
  * The increment of the spacing from one pair of neighbours to the next, in mm; 0 for none. Only with spacing and
  * instances.
  */

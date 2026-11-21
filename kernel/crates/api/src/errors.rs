@@ -316,6 +316,9 @@ impl Coded for ParameterError {
             ParameterError::IncrementNotApplicable => {
                 data.segment("IncrementNotApplicable");
             }
+            ParameterError::VarySketchWithoutDimension => {
+                data.segment("VarySketchWithoutDimension");
+            }
             ParameterError::VariedNotSeed { feature } => {
                 data.segment("VariedNotSeed").objects([feature]);
             }

@@ -3181,6 +3181,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         count,
         up_to: None,
         increment: 0.0,
+        vary_sketch: false,
     };
     let linear = FeatureSpec::LinearPattern {
         seed: Seed::Bodies { bodies: vec![body] },
@@ -3308,6 +3309,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
             count: 2,
             up_to: None,
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -3403,6 +3405,7 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
             count: 3,
             up_to: None,
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -3465,6 +3468,7 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
                 from: None,
             }),
             increment: 0.0,
+            vary_sketch: false,
         },
         second: None,
         seed_only: false,
@@ -3491,6 +3495,103 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
             if *offset == 5.0
     ));
     assert_eq!(views[0].bodies.len(), 4);
+}
+
+#[test]
+fn a_pattern_along_a_dimension_with_vary_sketch_survives_the_file() {
+    // The rectangle with its width as a dimension, extruded.
+    let mut ui = Ui::new();
+    let (region, drawn) = rectangle_on_top(&mut ui);
+    let corner = |x: f64| {
+        drawn
+            .points
+            .iter()
+            .find(|p| p.position == [x, 0.0, 0.0] && p.name != drawn.origin)
+            .expect("a corner")
+            .name
+    };
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: drawn.feature,
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::AddConstraint {
+            constraint: ConstraintSpec::HorizontalDistance {
+                a: SketchRef::Name { name: corner(0.0) },
+                b: SketchRef::Name { name: corner(20.0) },
+                value: 20.0,
+            },
+        }],
+    }));
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let (extruded, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: blind(vec![region], 10.0),
+        },
+        quality: None,
+    }));
+    let extrusion = extruded.features[1].name;
+    let direction = |direction: AxisChoice, vary_sketch: bool| LinearDirection {
+        direction,
+        flip: false,
+        spacing: 30.0,
+        count: 2,
+        up_to: None,
+        increment: 0.0,
+        vary_sketch,
+    };
+    let linear = |first: LinearDirection| FeatureSpec::LinearPattern {
+        seed: Seed::Features {
+            features: vec![extrusion],
+        },
+        first,
+        second: None,
+        seed_only: false,
+        skip: Vec::new(),
+        propagate: false,
+        vary: Vary::default(),
+    };
+    // The preview of a pattern of the extrusion names the dimensions of its sketch.
+    let ReplyBody::Previewed { seed_parameters, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: linear(direction(AxisChoice::Base { axis: BaseAxis::X }, false)),
+        },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    let dimension = seed_parameters
+        .iter()
+        .find_map(|p| match p.number {
+            VariedNumber::Dimension { dimension } => Some(dimension),
+            VariedNumber::Parameter { .. } => None,
+        })
+        .expect("a dimension of the rectangle");
+    let spec = linear(direction(AxisChoice::Dimension { dimension }, true));
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[2].status, FeatureStatus::Ok);
+    assert_eq!(patterned.features[2].spec, spec);
+    assert_eq!(views[0].bodies.len(), 2);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut opened_ui = Ui::new();
+    let (opened, _) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(matches!(
+        &opened.features[2].spec,
+        FeatureSpec::LinearPattern {
+            first: LinearDirection {
+                direction: AxisChoice::Dimension { .. },
+                vary_sketch: true,
+                ..
+            },
+            ..
+        }
+    ));
 }
 
 #[test]
@@ -4657,6 +4758,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 count: 2,
                 up_to: None,
                 increment: 0.0,
+                vary_sketch: false,
             },
             second: Some(LinearDirection {
                 direction: AxisChoice::Base { axis: BaseAxis::X },
@@ -4665,6 +4767,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 count: 2,
                 up_to: None,
                 increment: 0.0,
+                vary_sketch: false,
             }),
             seed_only: false,
             skip: Vec::new(),

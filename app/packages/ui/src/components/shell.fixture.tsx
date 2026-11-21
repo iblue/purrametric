@@ -11,6 +11,7 @@ import {
   type MeasureView,
   type FeatureView,
   type InstanceMarkerView,
+  type SeedParameterView,
   type LoftConnectorsView,
   type ModelView,
   type ModelViews,
@@ -234,6 +235,15 @@ export const PREVIEWED_INSTANCES: readonly InstanceMarkerView[] = [
   { index: { first: 3, second: 1 }, position: [100, 0, 0] },
 ];
 
+/**
+ * The numbers the kernel names for a pattern of features: the length of Extrude 1 (12) and the width of its sketch, the
+ * dimension 41 of Sketch 1 (11).
+ */
+export const PREVIEWED_SEED_NUMBERS: readonly SeedParameterView[] = [
+  { feature: 12, number: { type: 'parameter', parameter: { type: 'extent' } }, value: 10, angle: false },
+  { feature: 11, number: { type: 'dimension', dimension: 41 }, value: 20, angle: false },
+];
+
 /** Answers the requests of the UI for the test part. */
 export function answer(request: Request): ScriptedAnswer {
   const body = request.body;
@@ -309,7 +319,10 @@ export function answer(request: Request): ScriptedAnswer {
           parameters: [...PREVIEWED_PARAMETERS],
           connectors: spec?.type === 'loft' ? PREVIEWED_CONNECTORS : null,
           instances: spec?.type === 'linearPattern' || spec?.type === 'circularPattern' ? [...PREVIEWED_INSTANCES] : [],
-          seedParameters: [],
+          seedParameters:
+            (spec?.type === 'linearPattern' || spec?.type === 'circularPattern') && spec.seed.type === 'features'
+              ? [...PREVIEWED_SEED_NUMBERS]
+              : [],
         },
       };
     }

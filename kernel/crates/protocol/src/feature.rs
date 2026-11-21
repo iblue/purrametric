@@ -478,6 +478,12 @@ pub enum AxisChoice {
         /// The object.
         reference: NameId,
     },
+    /// A dimension of a sketch: a distance gives the line it measures along, an angle, a radius or a diameter the line
+    /// through its vertex or centre along the normal of the sketch.
+    Dimension {
+        /// The constraint of the dimension.
+        dimension: NameId,
+    },
 }
 
 impl AxisChoice {
@@ -493,8 +499,25 @@ impl AxisChoice {
     /// ```
     pub fn reference(&self) -> Option<NameId> {
         match self {
+            AxisChoice::Base { .. } | AxisChoice::Dimension { .. } => None,
+            AxisChoice::On { reference } => Some(*reference),
+        }
+    }
+
+    /// The name the choice holds: the object or the dimension; none for a base axis.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::AxisChoice;
+    ///
+    /// assert_eq!(AxisChoice::Dimension { dimension: NameId(5) }.name(), Some(NameId(5)));
+    /// ```
+    pub fn name(&self) -> Option<NameId> {
+        match self {
             AxisChoice::Base { .. } => None,
             AxisChoice::On { reference } => Some(*reference),
+            AxisChoice::Dimension { dimension } => Some(*dimension),
         }
     }
 }
@@ -528,6 +551,9 @@ pub struct LinearDirection {
     /// Up to a reference: the last instance lies at the reference less an offset, and the number not given follows;
     /// none for spacing and instances as given.
     pub up_to: Option<UpTo>,
+    /// Vary sketch: with a dimension as the direction, every instance solves its sketch again with the dimension
+    /// larger by its distance instead of moving it.
+    pub vary_sketch: bool,
     /// The increment of the spacing from one pair of neighbours to the next, in mm; 0 for none. Only with spacing and
     /// instances.
     pub increment: f64,

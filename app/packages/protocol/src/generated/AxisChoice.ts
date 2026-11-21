@@ -13,4 +13,8 @@ axis: BaseAxis, } | { "type": "on",
 /**
  * The object.
  */
-reference: NameId, };
+reference: NameId, } | { "type": "dimension", 
+/**
+ * The constraint of the dimension.
+ */
+dimension: NameId, };
