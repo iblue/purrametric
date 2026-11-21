@@ -1,0 +1,40 @@
+# Ziel: 9000 korrekte Teile in CADFS 10000
+
+## Ziel
+
+Der Lauf der Library über 10.000 Teile der aufbereiteten Programme (`cargo run --release -p pm-testing -- library run --data <daten> --limit 10000`, Bericht `kernel/library/report.md`) baut mindestens 9000 Teile korrekt. Stand beim Start (22. November 2026, `5997914a`): 6242 korrekt, 3335 Unsupported, 194 FeatureFailed, 136 Built, 59 TranslationFailed, 26 ReferenceFailed, 6 Bug, 2 Invalid.
+
+## Prinzip
+
+Jede Operation von CADFS wird zum Feature des Kernels, das dasselbe tut; fehlt es, bekommt der Kernel das Feature (mit Protokoll, Datei und UI, wie jedes Feature), nicht der Translator eine Nachbildung. Jede Query wird strukturell übersetzt, nie über Positionen oder über Sonderregeln für einzelne Teile. Fortschritt wird am Lauf gemessen: Jeder Schritt läuft über die 10.000 Teile, wird mit 0 Regressionen aufgezeichnet und committet.
+
+Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weitere stehen; die Zahlen sind obere Schranken dessen, was ein Block bringt.
+
+## Blöcke (erster Grund, Teile)
+
+| Block | Teile | Art | Wer |
+|---|---|---|---|
+| `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline |
+| `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
+| IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
+| `skText` | 299 | Kernel (Schrift) | offen, zuletzt |
+| Surface-Extrude/Revolve (`surfaceEntities`, `bodyType SURFACE`) | ~260 | Translator (Solid ignoriert `surfaceEntities`), Kernel hat Surface | ich |
+| Faces als Profil (`region query CAP_FACE`, `SWEPT_FACE`, `SPLIT`, `COPY`, `MERGE`, `qUnion`) | ~290 | Kernel: Extrude einer planaren Face | ich |
+| `assignVariable` | 131 | Programmleser: `getVariable` durch den Wert ersetzen | ich |
+| `transform` | 101 | Kernel-Feature Move/Copy/Scale Body + Translator | Zweig Transform |
+| `hasDraft` | 93 | Kernel: Extrude mit Draft | offen |
+| TDD-Disambiguierung | 70 | Translator | offen |
+| zweite Richtung auf der Seite der ersten | 61 | Kernel: Extrude mit Start-Offset | offen |
+| Rest (Loft-Optionen, Chamfer, Ellipsenbogen ohne Geometrie …) | ~300 | verschieden | offen |
+
+Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Built 136, TranslationFailed 59, ReferenceFailed 26, Bug 6, Invalid 2).
+
+## Arbeitsweise
+
+- Branches arbeiten in Worktrees an je einem Block, mit vollem Gate, und committen auf ihrem Branch; zusammengeführt wird auf main nach grünem Gate und einem Lauf ohne Regressionen.
+- Translator-Code eines Blocks steht in einem eigenen Untermodul von `translator/`, damit sich Branches nur im Verteiler `Builder::call` berühren.
+- Jeder Wakeup (stündlich um xx:23) prüft den Stand: Branches, Läufe, Bericht, und macht mit dem nächsten offenen Block weiter.
+
+## Verlauf
+
+- 22.11.: Start bei 6242.
