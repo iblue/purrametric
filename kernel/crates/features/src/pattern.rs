@@ -1,0 +1,592 @@
+//! The pattern features: copies of bodies at the instances of a linear pattern (along one or two directions) or of a
+//! circular pattern (about an axis, in one or two arms). The seed, the instance (1, 1), is the original; every other
+//! instance is a copy of every chosen body moved by the rigid motion of the instance, a body of its own.
+//!
+//! **Instances.** An instance has an index (i, j), each counted from 1 at the seed along a direction, and a rigid
+//! motion. The name of an instance depends only on its index, never on the counts or on the instances skipped, so that
+//! references to the faces of an instance survive a change of the counts.
+
+use std::cmp::Ordering;
+use std::f64::consts::TAU;
+
+use pm_naming::{Name, Reference, Token};
+use pm_numerics::{
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
+    total_order_key,
+};
+
+use crate::axis_choice::{AxisChoice, ChosenAxis};
+use crate::copies::image;
+use crate::error::{FeatureError, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::reference::{Located, Need};
+use crate::regeneration::Regeneration;
+use crate::tool::bodies_box;
+
+/// The index of the seed: the first instance along both directions.
+pub const SEED: (u32, u32) = (1, 1);
+
+/// An instance of a pattern: its index (along the first direction, along the second) and its rigid motion.
+type Instance = ((u32, u32), Transform);
+
+/// One direction of a linear pattern: where it runs, how far apart its instances lie and how many there are.
+///
+/// Invariant: none beyond its fields; a spacing above 0 and a count of at least 1 are checked when the pattern
+/// regenerates, so that a wrong value is a failure the user can repair.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LinearDirection {
+    /// The direction: of a line its direction, of a plane or a planar face its normal (`AxisChoice::chosen`).
+    pub direction: AxisChoice,
+    /// Reverses the direction.
+    pub flip: bool,
+    /// The distance between neighbouring instances, in mm.
+    pub spacing: f64,
+    /// The number of instances along the direction, the seed included.
+    pub count: u32,
+}
+
+/// How the instances of an arm of a circular pattern are spaced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum AngularSpacing {
+    /// The angle between neighbouring instances, in rad.
+    Instance(f64),
+    /// The total angle the instances are spread over evenly, in rad, the last at its end; a full turn is closed, so
+    /// that its end is the seed and the instances divide it into equal parts.
+    Equal(f64),
+}
+
+/// One arm of a circular pattern: how its instances are spaced and how many there are.
+///
+/// Invariant: none beyond its fields; checked when the pattern regenerates, as for [`LinearDirection`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CircularDirection {
+    /// The spacing of the instances.
+    pub spacing: AngularSpacing,
+    /// The number of instances in the arm, the seed included.
+    pub count: u32,
+}
+
+/// The second arm of a circular pattern, which turns the other way.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum CircularSecond {
+    /// The same spacing and count as the first arm: a pattern symmetric about the seed.
+    Symmetric,
+    /// A spacing and count of its own.
+    Own(CircularDirection),
+}
+
+/// Where the instances of a pattern lie.
+///
+/// | Layout | Instances | Motion of (i, j) |
+/// |---|---|---|
+/// | linear, one direction | (i, 1) | translation by (i − 1) · s₁ · d₁ |
+/// | linear, two directions | every (i, j) | translation by (i − 1) · s₁ · d₁ + (j − 1) · s₂ · d₂ |
+/// | linear, two directions, seed only | (i, 1) and (1, j) | as above |
+/// | circular, one arm | (i, 1) | rotation about the axis by (i − 1) · Δ₁ |
+/// | circular, two arms | (i, 1) and (1, j) | (1, j): rotation by −(j − 1) · Δ₂ |
+#[derive(Clone, Debug, PartialEq)]
+pub enum PatternLayout {
+    /// Along one or two directions.
+    Linear {
+        /// The first direction.
+        first: LinearDirection,
+        /// The second direction, if any.
+        second: Option<LinearDirection>,
+        /// With a second direction: copy only the seed along it, not the instances of the first direction.
+        seed_only: bool,
+    },
+    /// About an axis.
+    Circular {
+        /// The axis: a line ([`ChosenAxis::Line`]); the turn is right-handed about its direction.
+        axis: AxisChoice,
+        /// Reverses the sense of the turn.
+        flip: bool,
+        /// The first arm.
+        first: CircularDirection,
+        /// The second arm, turning the other way, if any.
+        second: Option<CircularSecond>,
+    },
+}
+
+impl PatternLayout {
+    /// The kind of the feature: [`Token::LinearPattern`] or [`Token::CircularPattern`].
+    pub fn kind(&self) -> Token {
+        match self {
+            PatternLayout::Linear { .. } => Token::LinearPattern,
+            PatternLayout::Circular { .. } => Token::CircularPattern,
+        }
+    }
+
+    /// The choices of directions and axes, in the order of their references.
+    fn axis_choices(&self) -> Vec<&AxisChoice> {
+        match self {
+            PatternLayout::Linear { first, second, .. } => std::iter::once(&first.direction)
+                .chain(second.iter().map(|d| &d.direction))
+                .collect(),
+            PatternLayout::Circular { axis, .. } => vec![axis],
+        }
+    }
+
+    /// The choices of directions and axes to write, in the order of their references.
+    fn axis_choices_mut(&mut self) -> Vec<&mut AxisChoice> {
+        match self {
+            PatternLayout::Linear { first, second, .. } => std::iter::once(&mut first.direction)
+                .chain(second.iter_mut().map(|d| &mut d.direction))
+                .collect(),
+            PatternLayout::Circular { axis, .. } => vec![axis],
+        }
+    }
+
+    /// Checks the numbers of the layout, as the user gave them.
+    ///
+    /// # Errors
+    /// [`ParameterError::InstanceCountZero`]; [`ParameterError::LengthNotPositive`] for a spacing,
+    /// [`ParameterError::AngleNotPositive`] for an angle not above 0 (or not a finite number);
+    /// [`ParameterError::AngleAboveFullTurn`] for a total angle above a full turn by more than the angular resolution.
+    fn check(&self) -> Result<(), ParameterError> {
+        match self {
+            PatternLayout::Linear { first, second, .. } => {
+                for direction in std::iter::once(first).chain(second) {
+                    if direction.count == 0 {
+                        return Err(ParameterError::InstanceCountZero);
+                    }
+                    if !given_positive(direction.spacing) {
+                        return Err(ParameterError::LengthNotPositive {
+                            length: direction.spacing,
+                        });
+                    }
+                }
+                Ok(())
+            }
+            PatternLayout::Circular { first, second, .. } => {
+                let own = match second {
+                    Some(CircularSecond::Own(direction)) => Some(direction),
+                    Some(CircularSecond::Symmetric) | None => None,
+                };
+                for direction in std::iter::once(first).chain(own) {
+                    if direction.count == 0 {
+                        return Err(ParameterError::InstanceCountZero);
+                    }
+                    step(direction)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// True if `value`, as the user gave it, is a finite number above 0.
+fn given_positive(value: f64) -> bool {
+    value.is_finite()
+        && compare_exact(
+            value,
+            0.0,
+            "a spacing or an angle as the user gave it, checked against the rule of the parameter: 0 places every \
+             instance on the seed",
+        ) == Ordering::Greater
+}
+
+/// The angle between neighbouring instances of an arm (see [`AngularSpacing`]): the angle itself; for equal spacing
+/// the total angle divided by the count on a full turn, which is closed, and by the count less 1 otherwise. An arm of
+/// one instance has no neighbours, and its angle is 0.
+///
+/// A total angle within the angular resolution of a full turn is a full turn, exactly 2π, as for a revolution.
+///
+/// # Errors
+/// [`ParameterError::AngleNotPositive`]; [`ParameterError::AngleAboveFullTurn`].
+fn step(direction: &CircularDirection) -> Result<f64, ParameterError> {
+    let angle = match direction.spacing {
+        AngularSpacing::Instance(angle) | AngularSpacing::Equal(angle) => angle,
+    };
+    if !given_positive(angle) {
+        return Err(ParameterError::AngleNotPositive { angle });
+    }
+    let AngularSpacing::Equal(total) = direction.spacing else {
+        return Ok(angle);
+    };
+    let parts = match compare_with_tolerance(total, TAU, ANGULAR_RESOLUTION) {
+        Comparison::Less => direction.count - 1,
+        Comparison::Within => return Ok(TAU / f64::from(direction.count)),
+        Comparison::Greater => return Err(ParameterError::AngleAboveFullTurn { angle: total }),
+    };
+    Ok(if parts == 0 { 0.0 } else { total / f64::from(parts) })
+}
+
+/// Copies of bodies of the part at the instances of a linear or a circular pattern.
+///
+/// Invariant: none beyond its fields; the layout, the instances to skip and that there is a body to copy are checked
+/// when it regenerates.
+///
+/// # Cost
+/// The header, the layout with up to two references and a pointer per body and per instance to skip: about 200 bytes
+/// plus 8 per body and per skipped instance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PatternFeature {
+    header: FeatureHeader,
+    layout: PatternLayout,
+    bodies: Vec<Reference>,
+    skip: Vec<(u32, u32)>,
+}
+
+impl PatternFeature {
+    /// The feature named `name` (e.g. LinearPattern 1, drawn with [`crate::Part::new_feature_name`] for the kind of
+    /// `layout`), not suppressed.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `layout`: where the instances lie.
+    /// - `bodies`: references to the bodies to copy, solids or sheets.
+    /// - `skip`: indices of instances not to make, each counted from 1 at the seed along a direction; an index that is
+    ///   no instance of the layout is ignored, so that it takes effect again when a count grows.
+    ///
+    /// # Returns
+    /// The feature; nothing is resolved or checked before it regenerates.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{AxisChoice, BaseAxis, LinearDirection, PatternFeature, PatternLayout};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let first = LinearDirection { direction: AxisChoice::Base(BaseAxis::X), flip: false, spacing: 20.0, count: 4 };
+    /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
+    /// let name = Name::numbered(None, layout.kind(), 1);
+    /// let pattern = PatternFeature::new(name.clone(), layout, Vec::new(), vec![(3, 1)]);
+    /// assert_eq!(pattern.header().name(), &name);
+    /// assert_eq!(pattern.layout().kind(), Token::LinearPattern);
+    /// assert_eq!(pattern.skip(), &[(3, 1)]);
+    /// assert!(pattern.bodies().is_empty() && pattern.references().is_empty());
+    /// ```
+    pub fn new(name: Name, layout: PatternLayout, bodies: Vec<Reference>, skip: Vec<(u32, u32)>) -> PatternFeature {
+        PatternFeature {
+            header: FeatureHeader::new(name),
+            layout,
+            bodies,
+            skip,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The writing access to the header.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// Where the instances lie.
+    pub fn layout(&self) -> &PatternLayout {
+        &self.layout
+    }
+
+    /// The bodies to copy.
+    pub fn bodies(&self) -> &[Reference] {
+        &self.bodies
+    }
+
+    /// The indices of the instances not to make.
+    pub fn skip(&self) -> &[(u32, u32)] {
+        &self.skip
+    }
+
+    /// The references: the objects of the directions or the axis that are no base axes, in the order of the layout,
+    /// then the bodies.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.layout
+            .axis_choices()
+            .into_iter()
+            .filter_map(AxisChoice::reference)
+            .chain(&self.bodies)
+            .collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`PatternFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        let slot = self
+            .layout
+            .axis_choices_mut()
+            .into_iter()
+            .filter_map(AxisChoice::reference_mut)
+            .chain(&mut self.bodies)
+            .nth(index)
+            .unwrap_or_else(|| panic!("the pattern has no reference at {index}"));
+        *slot = reference;
+    }
+
+    /// The name of the instance `index` of this feature: `<feature> / Instance i / Instance j`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::PatternFeature;
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let feature = Name::numbered(None, Token::CircularPattern, 1);
+    /// let instance = PatternFeature::instance_name(&feature, (3, 1));
+    /// let first = Name::numbered(Some(feature), Token::Instance, 3);
+    /// assert_eq!(instance, Name::numbered(Some(first), Token::Instance, 1));
+    /// ```
+    pub fn instance_name(feature: &Name, index: (u32, u32)) -> Name {
+        let first = Name::numbered(Some(feature.clone()), Token::Instance, index.0);
+        Name::numbered(Some(first), Token::Instance, index.1)
+    }
+
+    /// Regenerates the pattern:
+    ///
+    /// 1. **Numbers:** every count at least 1, every spacing and angle above 0, a total angle at most a full turn;
+    ///    the seed not among the instances to skip.
+    /// 2. **Resolving:** the directions or the axis (`AxisChoice::chosen`: an object gives a line, a normal or
+    ///    nothing), each reversed with its flag; a linear direction takes the direction of a line or a normal, the
+    ///    axis of a circular pattern needs a line. Then the bodies by the common rules
+    ///    ([`Regeneration::resolve_bodies`]), at least one.
+    /// 3. **Instances:** the indices of the layout ([`PatternLayout`]) in their order, each with its motion; for two
+    ///    linear directions first the check that they are not parallel: |d₁ × d₂| times the diagonal of the box of the
+    ///    bodies at most the linear resolution.
+    /// 4. **Coincidence:** two instances, the seed among them, coincide if their motions move every corner of the
+    ///    box of the bodies to the same point within the linear resolution. The images of the centre of the box are
+    ///    sorted along x, and only instances whose centres lie within the linear resolution along x are compared.
+    /// 5. **Copies:** per instance that is not skipped, in the order of the indices, per body in the order of their
+    ///    names, a copy moved by the motion of the instance and named after its original with the name of the
+    ///    instance (`copies::image`, [`PatternFeature::instance_name`]): a body of its own, never united.
+    /// 6. **Naming** at the end of the feature, as for every feature.
+    ///
+    /// A pattern whose instances are all skipped, or whose counts are all 1, copies nothing and leaves the part as it
+    /// is. A copy carries no cosmetic thread, as an image of a mirror carries none.
+    ///
+    /// # Errors
+    /// [`ParameterError::InstanceCountZero`], [`ParameterError::LengthNotPositive`],
+    /// [`ParameterError::AngleNotPositive`], [`ParameterError::AngleAboveFullTurn`] and [`ParameterError::SkipSeed`]
+    /// for the numbers; [`FeatureError::Reference`] for a direction, the axis or a body;
+    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; [`ParameterError::TooFewBodies`] without a
+    /// body; [`ParameterError::DirectionsParallel`]; [`ParameterError::InstancesCoincide`].
+    ///
+    /// # Cost
+    /// The resolutions; the box of the bodies; O(N log N) for N instances to sort them plus the pairs compared; per
+    /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        self.layout.check().map_err(FeatureError::Parameter)?;
+        if self.skip.contains(&SEED) {
+            return Err(FeatureError::Parameter(ParameterError::SkipSeed));
+        }
+        let mut axes = Vec::new();
+        let mut index = 0;
+        for choice in self.layout.axis_choices() {
+            let at = index;
+            index += usize::from(choice.reference().is_some());
+            let input = ctx.input();
+            axes.push(choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?);
+        }
+        let bodies = ctx.resolve_bodies(index..index + self.bodies.len())?;
+        if bodies.is_empty() {
+            return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
+        }
+        let ids: Vec<_> = bodies.iter().map(|(_, body)| *body).collect();
+        let seed = bodies_box(ctx.input(), &ids);
+        let instances = self.instances(ctx, &axes, &seed)?;
+        coincidence(&instances, &seed).map_err(FeatureError::Parameter)?;
+        let feature = ctx.feature().clone();
+        for (index, motion) in instances
+            .iter()
+            .filter(|(index, _)| *index != SEED && !self.skip.contains(index))
+        {
+            let instance = PatternFeature::instance_name(&feature, *index);
+            for &body in &ids {
+                image(ctx, body, motion, Some(&instance));
+            }
+        }
+        Ok(())
+    }
+
+    /// Every instance of the layout with its motion, the seed first and the others in the order of their indices,
+    /// skipped ones included: they take part in the check for coinciding instances only if not skipped, which the
+    /// caller decides.
+    ///
+    /// # Errors
+    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`].
+    fn instances(
+        &self,
+        ctx: &Regeneration<'_>,
+        axes: &[(Option<ChosenAxis>, Option<Located>)],
+        seed: &Box3,
+    ) -> Result<Vec<Instance>, FeatureError> {
+        let named = |object: Option<Located>| {
+            ctx.input()
+                .name_of(object.expect("only an object, never a base axis, gives no line"))
+        };
+        let mut instances = Vec::new();
+        match &self.layout {
+            PatternLayout::Linear {
+                first,
+                second,
+                seed_only,
+            } => {
+                let directions: Vec<(Vec3, &LinearDirection)> = std::iter::once(first)
+                    .chain(second)
+                    .zip(axes)
+                    .map(|(direction, (chosen, object))| match chosen {
+                        Some(axis) if direction.flip => Ok((-axis.direction(), direction)),
+                        Some(axis) => Ok((axis.direction(), direction)),
+                        None => Err(FeatureError::Parameter(ParameterError::NoDirection {
+                            object: named(*object),
+                        })),
+                    })
+                    .collect::<Result<_, _>>()?;
+                let (d1, first) = directions[0];
+                // Without a second direction, the instances along it are the one at its start.
+                let (d2, second) = match directions.get(1) {
+                    Some(&(d2, second)) => {
+                        if d1.is_parallel_within(d2, seed.diagonal(), LINEAR_RESOLUTION) {
+                            return Err(FeatureError::Parameter(ParameterError::DirectionsParallel));
+                        }
+                        (d2, second)
+                    }
+                    None => (Vec3::ZERO, first),
+                };
+                let count2 = if directions.len() > 1 { second.count } else { 1 };
+                for i in 1..=first.count {
+                    for j in 1..=count2 {
+                        if *seed_only && i > 1 && j > 1 {
+                            continue;
+                        }
+                        let offset = d1 * (f64::from(i - 1) * first.spacing) + d2 * (f64::from(j - 1) * second.spacing);
+                        instances.push(((i, j), Transform::from_translation(offset)));
+                    }
+                }
+            }
+            PatternLayout::Circular {
+                flip, first, second, ..
+            } => {
+                let (chosen, object) = axes[0];
+                let Some(line) = chosen.and_then(|axis| axis.line()) else {
+                    return Err(FeatureError::Parameter(ParameterError::NoAxisLine {
+                        object: named(object),
+                    }));
+                };
+                let axis = if *flip { -line.direction() } else { line.direction() };
+                let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
+                let step1 = step(first).map_err(FeatureError::Parameter)?;
+                for i in 1..=first.count {
+                    instances.push(((i, 1), turn(f64::from(i - 1) * step1)));
+                }
+                let other = match second {
+                    Some(CircularSecond::Symmetric) => Some(*first),
+                    Some(CircularSecond::Own(direction)) => Some(*direction),
+                    None => None,
+                };
+                if let Some(other) = other {
+                    let step2 = step(&other).map_err(FeatureError::Parameter)?;
+                    for j in 2..=other.count {
+                        instances.push(((1, j), turn(-f64::from(j - 1) * step2)));
+                    }
+                }
+            }
+        }
+        instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
+        instances.sort_by_key(|(index, _)| *index);
+        Ok(instances)
+    }
+}
+
+/// Fails if two of `instances` coincide: their motions move every corner of `seed` to the same point within the linear
+/// resolution.
+///
+/// The images of the centre of `seed` are sorted along x; two instances whose corners all coincide have centres within
+/// the linear resolution, so only those whose centres lie that close along x are compared.
+///
+/// # Errors
+/// [`ParameterError::InstancesCoincide`] with the first pair found, the smaller index first.
+///
+/// # Cost
+/// O(N log N) for N instances to sort, plus 8 points per pair of instances compared.
+fn coincidence(instances: &[Instance], seed: &Box3) -> Result<(), ParameterError> {
+    let centre = seed.center();
+    let mut order: Vec<(Vec3, usize)> = instances
+        .iter()
+        .enumerate()
+        .map(|(k, (_, motion))| (motion.apply_point(centre), k))
+        .collect();
+    order.sort_by_key(|(point, k)| (total_order_key(point.x), *k));
+    let corners = seed.corners();
+    let same = |a: &Transform, b: &Transform| {
+        corners
+            .iter()
+            .all(|&p| a.apply_point(p).coincides(b.apply_point(p), LINEAR_RESOLUTION))
+    };
+    for (n, (point, k)) in order.iter().enumerate() {
+        for (other, l) in &order[n + 1..] {
+            match compare_with_tolerance(other.x, point.x, LINEAR_RESOLUTION) {
+                Comparison::Greater => break,
+                Comparison::Less | Comparison::Within => {}
+            }
+            if same(&instances[*k].1, &instances[*l].1) {
+                let (a, b) = (instances[*k].0, instances[*l].0);
+                let (first, second) = if a < b { (a, b) } else { (b, a) };
+                return Err(ParameterError::InstancesCoincide { first, second });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn arm(spacing: AngularSpacing, count: u32) -> CircularDirection {
+        CircularDirection { spacing, count }
+    }
+
+    #[test]
+    fn equal_spacing_divides_a_full_turn_by_the_count_and_an_open_arc_by_the_gaps() {
+        assert_eq!(step(&arm(AngularSpacing::Equal(TAU), 4)), Ok(TAU / 4.0));
+        assert_eq!(
+            step(&arm(AngularSpacing::Equal(TAU - ANGULAR_RESOLUTION / 2.0), 4)),
+            Ok(TAU / 4.0)
+        );
+        assert_eq!(step(&arm(AngularSpacing::Equal(TAU / 2.0), 3)), Ok(TAU / 4.0));
+        assert_eq!(step(&arm(AngularSpacing::Equal(1.0), 1)), Ok(0.0));
+        assert_eq!(step(&arm(AngularSpacing::Instance(0.5), 7)), Ok(0.5));
+    }
+
+    #[test]
+    fn angles_not_above_zero_or_beyond_a_full_turn_fail() {
+        for angle in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            for spacing in [AngularSpacing::Instance(angle), AngularSpacing::Equal(angle)] {
+                assert!(matches!(
+                    step(&arm(spacing, 3)),
+                    Err(ParameterError::AngleNotPositive { .. })
+                ));
+            }
+        }
+        assert_eq!(
+            step(&arm(AngularSpacing::Equal(7.0), 3)),
+            Err(ParameterError::AngleAboveFullTurn { angle: 7.0 })
+        );
+    }
+
+    #[test]
+    fn coinciding_motions_fail_with_their_indices_and_distinct_ones_pass() {
+        let seed = Box3::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
+        let turn = |angle: f64| Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, angle);
+        let full = [((1, 1), turn(0.0)), ((2, 1), turn(TAU / 2.0)), ((3, 1), turn(TAU))];
+        assert_eq!(
+            coincidence(&full, &seed),
+            Err(ParameterError::InstancesCoincide {
+                first: (1, 1),
+                second: (3, 1)
+            })
+        );
+        let distinct = [
+            ((1, 1), turn(0.0)),
+            ((2, 1), turn(TAU / 3.0)),
+            ((3, 1), turn(2.0 * TAU / 3.0)),
+        ];
+        assert_eq!(coincidence(&distinct, &seed), Ok(()));
+        let shift = |x: f64| Transform::from_translation(Vec3::new(x, 0.0, 0.0));
+        let close = [((1, 1), shift(0.0)), ((2, 1), shift(LINEAR_RESOLUTION / 2.0))];
+        assert!(coincidence(&close, &seed).is_err());
+    }
+}

@@ -35,7 +35,7 @@ pub enum Token {
     Thicken = 10,
     /// Feature.
     Fill = 11,
-    /// Feature.
+    /// Feature, reserved and not assigned: the patterns are `LinearPattern` and `CircularPattern`.
     Pattern = 12,
     /// Feature.
     Mirror = 13,
@@ -159,10 +159,17 @@ pub enum Token {
     PlanarSurface = 72,
     /// The offset surface feature: faces moved by a distance along their normals, as a new sheet.
     OffsetSurface = 73,
+    /// Feature: copies of bodies along one or two directions.
+    LinearPattern = 74,
+    /// Feature: copies of bodies turned about an axis.
+    CircularPattern = 75,
+    /// Instance of a pattern: numbered by its index along a direction, owned by the pattern or by the instance of the
+    /// first direction.
+    Instance = 76,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::OffsetSurface as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Instance as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -240,6 +247,9 @@ impl Token {
         Token::ExtendSurface,
         Token::PlanarSurface,
         Token::OffsetSurface,
+        Token::LinearPattern,
+        Token::CircularPattern,
+        Token::Instance,
     ];
 
     /// The stored value.
@@ -338,6 +348,9 @@ impl Token {
             Token::ExtendSurface => "ExtendSurface",
             Token::PlanarSurface => "PlanarSurface",
             Token::OffsetSurface => "OffsetSurface",
+            Token::LinearPattern => "LinearPattern",
+            Token::CircularPattern => "CircularPattern",
+            Token::Instance => "Instance",
         }
     }
 }
@@ -413,7 +426,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 73] = [
+    const STORED: [(Token, u16); 76] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -487,6 +500,9 @@ mod tests {
         (Token::ExtendSurface, 71),
         (Token::PlanarSurface, 72),
         (Token::OffsetSurface, 73),
+        (Token::LinearPattern, 74),
+        (Token::CircularPattern, 75),
+        (Token::Instance, 76),
     ];
 
     #[test]

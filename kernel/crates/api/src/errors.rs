@@ -270,6 +270,28 @@ impl Coded for ParameterError {
             ParameterError::ImageApart(bodies) => {
                 data.segment("ImageApart").objects(bodies);
             }
+            ParameterError::NoDirection { object } => {
+                data.segment("NoDirection").objects([object]);
+            }
+            ParameterError::NoAxisLine { object } => {
+                data.segment("NoAxisLine").objects([object]);
+            }
+            ParameterError::InstanceCountZero => {
+                data.segment("InstanceCountZero");
+            }
+            ParameterError::DirectionsParallel => {
+                data.segment("DirectionsParallel");
+            }
+            ParameterError::InstancesCoincide { first, second } => {
+                data.segment("InstancesCoincide")
+                    .number(f64::from(first.0))
+                    .number(f64::from(first.1))
+                    .number(f64::from(second.0))
+                    .number(f64::from(second.1));
+            }
+            ParameterError::SkipSeed => {
+                data.segment("SkipSeed");
+            }
             ParameterError::HoleMeasureNotPositive { measure, value } => {
                 data.segment("HoleMeasureNotPositive")
                     .segment(hole_measure(*measure))

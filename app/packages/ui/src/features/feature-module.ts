@@ -246,6 +246,26 @@ export function pickedBody(hit: PickedObject, state: AppState): NameId | null {
 }
 
 /**
+ * The bodies a new feature that copies bodies starts with (a mirror, a pattern): those of the selected faces, each
+ * once, or the one body of the part if no face of a body is selected.
+ *
+ * # Preconditions
+ * None.
+ *
+ * # Cost
+ * O(selection) lookups of the body of a face.
+ */
+export function startingBodies(state: AppState): readonly NameId[] {
+  const view = inputView(state);
+  const selected = state.selection
+    .map((name) => bodyOfFace(view, name))
+    .filter((body): body is NameId => body !== null);
+  const [only] = view.bodies;
+  const bodies = selected.length === 0 && view.bodies.length === 1 && only !== undefined ? [only.name] : selected;
+  return [...new Set(bodies)];
+}
+
+/**
  * The selection field of a list of names, on parameters of type `S` that hold it where `get` and `set` say. Picking
  * toggles the name `accept` makes of a hit (by default the name of an object of one of the field's kinds); a hit it
  * makes no name of does not fit the field.

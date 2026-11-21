@@ -1,0 +1,217 @@
+// The circular pattern: copies of bodies turned about an axis, in one arm or two arms that turn opposite ways, each
+// copy a body of its own. The axis is an axis of the world or a picked object that gives a line; the kernel decides
+// which objects do.
+import type { CircularDirection, Revived } from '@purrametric/protocol';
+import type { AppState } from '@purrametric/store';
+
+import { command, hasBody, inModel } from '../commands/command';
+import { FULL_TURN } from './expression';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  MeasureField,
+  Section,
+  SelectionBox,
+  WholeNumberField,
+} from './fields';
+import {
+  type FeatureModule,
+  type FeaturePageProps,
+  ghostPreview,
+  ON_BOTH_TABS,
+  openPage,
+  type SpecOf,
+  startingBodies,
+} from './feature-module';
+import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES } from './pattern';
+
+type CircularSpec = SpecOf<'circularPattern'>;
+type Arm = Revived<CircularDirection>;
+type SpacingMode = Arm['spacing']['type'];
+
+/** The number of instances of a new pattern, the bodies themselves included: a quarter turn apart. */
+export const DEFAULT_CIRCULAR_COUNT = 4;
+
+/** The axis of a new pattern, and what the axis falls back to when its object is removed: Z, upright on Top. */
+const DEFAULT_AXIS: Axis = { type: 'base', axis: 'Z' };
+
+/** The codes of the errors of an angle and of a count. */
+const ANGLE_FAILURES: ReadonlySet<string> = new Set(['Parameter.AngleNotPositive', 'Parameter.AngleAboveFullTurn']);
+const COUNT_FAILURE = 'Parameter.InstanceCountZero';
+
+/** The field of the axis. */
+const AXIS = axisChoiceField<CircularSpec>(
+  { id: 'axis', label: 'pattern.axis', hint: 'pattern.axisHint' },
+  (spec) => spec.axis,
+  (spec, axis) => ({ ...spec, axis }),
+  DEFAULT_AXIS,
+);
+
+/** The field of the bodies to copy. */
+const BODIES = bodiesField<CircularSpec>(
+  (spec) => spec.bodies,
+  (spec, bodies) => ({ ...spec, bodies }),
+);
+
+/** The options of the spacing of an arm. */
+const SPACING_MODES: readonly ChoiceOption<SpacingMode>[] = [
+  { value: 'equal', label: 'pattern.spacingMode.equal' },
+  { value: 'instance', label: 'pattern.spacingMode.instance' },
+];
+
+/** Whether the pattern has a body to copy. */
+export function complete(spec: CircularSpec): boolean {
+  return spec.bodies.length > 0;
+}
+
+/**
+ * The arm with its spacing switched to `mode`: equal spacing over a full turn, or instance spacing by the angle that
+ * equal spacing over a full turn gives its count, so that the instances stay where they were on a full turn.
+ *
+ * # Preconditions
+ * `arm.count` is at least 1.
+ */
+export function withSpacingMode(arm: Arm, mode: SpacingMode): Arm {
+  if (mode === arm.spacing.type) {
+    return arm;
+  }
+  return mode === 'equal'
+    ? { ...arm, spacing: { type: 'equal', total: FULL_TURN } }
+    : { ...arm, spacing: { type: 'instance', angle: FULL_TURN / arm.count } };
+}
+
+/**
+ * The parameters of a new circular pattern: the bodies of the selected faces, or the one body of the part,
+ * `DEFAULT_CIRCULAR_COUNT` times spread evenly over a full turn about Z.
+ *
+ * # Preconditions
+ * None.
+ */
+export function newCircularPattern(state: AppState): CircularSpec {
+  return {
+    type: 'circularPattern',
+    bodies: startingBodies(state),
+    axis: DEFAULT_AXIS,
+    flip: false,
+    first: { spacing: { type: 'equal', total: FULL_TURN }, count: DEFAULT_CIRCULAR_COUNT },
+    second: null,
+    skip: [],
+  };
+}
+
+/** Properties of the rows of one arm. */
+interface ArmRowsProps {
+  readonly arm: Arm;
+  readonly failure: string | null;
+  readonly change: (arm: Arm) => void;
+}
+
+/** The rows of one arm: its spacing, the angle that goes with it, and the number of instances. */
+function ArmRows({ arm, failure, change }: ArmRowsProps) {
+  const { spacing } = arm;
+  return (
+    <>
+      <ChoiceField
+        label="pattern.spacingMode"
+        value={spacing.type}
+        options={SPACING_MODES}
+        change={(mode) => change(withSpacingMode(arm, mode))}
+      />
+      <MeasureField
+        label={spacing.type === 'equal' ? 'pattern.totalAngle' : 'pattern.angle'}
+        unit="angle"
+        value={spacing.type === 'equal' ? spacing.total : spacing.angle}
+        change={(angle) =>
+          change({
+            ...arm,
+            spacing: spacing.type === 'equal' ? { type: 'equal', total: angle } : { type: 'instance', angle },
+          })
+        }
+        invalid={failure !== null && ANGLE_FAILURES.has(failure)}
+      />
+      <WholeNumberField
+        label="pattern.count"
+        value={arm.count}
+        min={MIN_INSTANCES}
+        change={(count) => change({ ...arm, count })}
+        invalid={failure === COUNT_FAILURE}
+      />
+    </>
+  );
+}
+
+function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circularPattern'>) {
+  const { second } = spec;
+  return (
+    <>
+      <Section title="pattern.first" icon="circularPattern">
+        <AxisRow
+          field={AXIS}
+          spec={spec}
+          change={change}
+          axis={spec.axis}
+          setAxis={(axis) => change({ ...spec, axis })}
+          flip={spec.flip}
+          setFlip={(flip) => change({ ...spec, flip })}
+        />
+        <ArmRows arm={spec.first} failure={failure} change={(first) => change({ ...spec, first })} />
+      </Section>
+      <Section title="pattern.second" icon="circularPattern">
+        <CheckField
+          label="pattern.useSecond"
+          checked={second !== null}
+          change={(on) => change({ ...spec, second: on ? { type: 'symmetric' } : null })}
+        />
+        {second !== null && (
+          <CheckField
+            label="pattern.symmetric"
+            checked={second.type === 'symmetric'}
+            change={(symmetric) =>
+              change({ ...spec, second: symmetric ? { type: 'symmetric' } : { type: 'own', direction: spec.first } })
+            }
+          />
+        )}
+        {second?.type === 'own' && (
+          <ArmRows
+            arm={second.direction}
+            failure={failure}
+            change={(direction) => change({ ...spec, second: { type: 'own', direction } })}
+          />
+        )}
+      </Section>
+      <Section title="pattern.bodiesSection" icon="solidBody">
+        <SelectionBox field={BODIES} spec={spec} change={change} />
+      </Section>
+    </>
+  );
+}
+
+/** The circular pattern in the registry. */
+export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
+  kind: 'circularPattern',
+  icon: 'circularPattern',
+  label: 'token.CircularPattern',
+  fields: () => [AXIS, BODIES],
+  previewable: complete,
+  previewModes: true,
+  complete,
+  Page: CircularPatternPage,
+  measures: null,
+  commands: [
+    command({
+      id: 'circularPattern',
+      icon: 'circularPattern',
+      label: 'token.CircularPattern',
+      tip: 'tip.circularPattern',
+      enabled: (context) => inModel(context) && hasBody(context.state),
+      run: ({ app, ui, state }) => openPage(app, ui, CIRCULAR_PATTERN_FEATURE, newCircularPattern(state), null),
+    }),
+  ],
+  defaultPreview: ghostPreview,
+  toolbar: ['circularPattern'],
+  tabs: ON_BOTH_TABS,
+  treeMenu: [],
+  placement: null,
+  open: null,
+};

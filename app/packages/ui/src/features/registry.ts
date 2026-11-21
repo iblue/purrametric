@@ -9,6 +9,7 @@ import { type Command, SEPARATOR } from '../commands/command';
 import type { FeatureTab, UiState } from '../ui-store';
 import { BOOLEAN_FEATURE } from './boolean-feature';
 import { CHAMFER_FEATURE } from './chamfer-feature';
+import { CIRCULAR_PATTERN_FEATURE } from './circular-pattern-feature';
 import { DELETE_BODY_FEATURE } from './delete-body-feature';
 import { DELETE_FACE_FEATURE } from './delete-face-feature';
 import { EXTEND_SURFACE_FEATURE } from './extend-surface-feature';
@@ -26,6 +27,7 @@ import { FILLET_FEATURE } from './fillet-feature';
 import { HOLE_FEATURE } from './hole-feature';
 import { KNIT_FEATURE } from './knit-feature';
 import { THICKEN_FEATURE } from './thicken-feature';
+import { LINEAR_PATTERN_FEATURE } from './linear-pattern-feature';
 import { LOFT_FEATURE } from './loft-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
@@ -48,6 +50,8 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   hole: HOLE_FEATURE,
   plane: PLANE_FEATURE,
   mirror: MIRROR_FEATURE,
+  linearPattern: LINEAR_PATTERN_FEATURE,
+  circularPattern: CIRCULAR_PATTERN_FEATURE,
   deleteFace: DELETE_FACE_FEATURE,
   deleteBody: DELETE_BODY_FEATURE,
   trimSurface: TRIM_SURFACE_FEATURE,
@@ -91,6 +95,10 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.plane, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
+    case 'linearPattern':
+      return apply(FEATURES.linearPattern, spec);
+    case 'circularPattern':
+      return apply(FEATURES.circularPattern, spec);
     case 'deleteFace':
       return apply(FEATURES.deleteFace, spec);
     case 'deleteBody':
@@ -147,6 +155,8 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.chamfer,
   FEATURES.hole,
   FEATURES.mirror,
+  FEATURES.linearPattern,
+  FEATURES.circularPattern,
   FEATURES.planarSurface,
   FEATURES.trimSurface,
   FEATURES.extendSurface,

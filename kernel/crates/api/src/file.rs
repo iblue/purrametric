@@ -27,14 +27,15 @@ use std::sync::Arc;
 
 use pm_arena::PersistentMap;
 use pm_features::{
-    AngleFrom, Appearance, BasePlane, BooleanFeature, BooleanSpec, BugFile, BuildDirection, ChamferFeature,
-    ChamferMeasure, ChamferSet, DeleteBodyFeature, DeleteFaceFeature, EndCondition, ExtendSurfaceFeature,
-    ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, KnitFeature, KnitResult, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature,
-    OffsetSurfaceFeature, Overflow, Part, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature,
-    ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
-    TrimSurfaceFeature, TrimTool,
+    AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
+    BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
+    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature,
+    FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult, LinearDirection,
+    LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
+    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ThickenFeature,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature,
+    TrimTool,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -425,6 +426,13 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         merge: bool,
     },
+    Pattern {
+        name: NameIndex,
+        suppressed: bool,
+        layout: PatternLayoutFile,
+        bodies: Vec<ReferenceFile>,
+        skip: Vec<[u32; 2]>,
+    },
     DeleteFace {
         name: NameIndex,
         suppressed: bool,
@@ -765,6 +773,93 @@ enum PlaneChoiceFile {
     OnFace {
         face: ReferenceFile,
     },
+}
+
+/// Where the instances of a pattern lie.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PatternLayoutFile {
+    Linear {
+        first: LinearDirectionFile,
+        second: Option<LinearDirectionFile>,
+        seed_only: bool,
+    },
+    Circular {
+        axis: AxisChoiceFile,
+        flip: bool,
+        first: CircularDirectionFile,
+        second: Option<CircularSecondFile>,
+    },
+}
+
+/// One direction of a linear pattern.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LinearDirectionFile {
+    direction: AxisChoiceFile,
+    flip: bool,
+    spacing: f64,
+    count: u32,
+}
+
+/// One arm of a circular pattern.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct CircularDirectionFile {
+    spacing: AngularSpacingFile,
+    count: u32,
+}
+
+/// How the instances of an arm of a circular pattern are spaced.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum AngularSpacingFile {
+    Instance { angle: f64 },
+    Equal { total: f64 },
+}
+
+/// The second arm of a circular pattern.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum CircularSecondFile {
+    Symmetric,
+    Own { direction: CircularDirectionFile },
+}
+
+/// The choice of a direction or an axis.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum AxisChoiceFile {
+    Base { axis: AxisFile },
+    On { reference: ReferenceFile },
+}
+
+/// A base axis.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+enum AxisFile {
+    X,
+    Y,
+    Z,
 }
 
 /// How a construction plane is made.
@@ -1553,6 +1648,13 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
             merge: f.merge(),
         },
+        Feature::Pattern(f) => FeatureFile::Pattern {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            layout: layout_file(f.layout(), table),
+            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
+        },
         Feature::DeleteFace(f) => FeatureFile::DeleteFace {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -1724,6 +1826,66 @@ fn point_file(choice: &PointChoice, table: &mut NameWriter) -> PointChoiceFile {
     match choice {
         PointChoice::Origin => PointChoiceFile::Origin,
         PointChoice::On(on) => PointChoiceFile::On {
+            reference: reference_file(on, table),
+        },
+    }
+}
+
+/// The file form of the layout of a pattern.
+fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutFile {
+    let mut linear = |d: &LinearDirection| LinearDirectionFile {
+        direction: axis_file(&d.direction, table),
+        flip: d.flip,
+        spacing: d.spacing,
+        count: d.count,
+    };
+    let circular = |d: &CircularDirection| CircularDirectionFile {
+        spacing: match d.spacing {
+            AngularSpacing::Instance(angle) => AngularSpacingFile::Instance { angle },
+            AngularSpacing::Equal(total) => AngularSpacingFile::Equal { total },
+        },
+        count: d.count,
+    };
+    match layout {
+        PatternLayout::Linear {
+            first,
+            second,
+            seed_only,
+        } => PatternLayoutFile::Linear {
+            first: linear(first),
+            second: second.as_ref().map(linear),
+            seed_only: *seed_only,
+        },
+        PatternLayout::Circular {
+            axis,
+            flip,
+            first,
+            second,
+        } => PatternLayoutFile::Circular {
+            axis: axis_file(axis, table),
+            flip: *flip,
+            first: circular(first),
+            second: second.map(|second| match second {
+                CircularSecond::Symmetric => CircularSecondFile::Symmetric,
+                CircularSecond::Own(direction) => CircularSecondFile::Own {
+                    direction: circular(&direction),
+                },
+            }),
+        },
+    }
+}
+
+/// The file form of the choice of a direction or an axis.
+fn axis_file(choice: &AxisChoice, table: &mut NameWriter) -> AxisChoiceFile {
+    match choice {
+        AxisChoice::Base(axis) => AxisChoiceFile::Base {
+            axis: match axis {
+                BaseAxis::X => AxisFile::X,
+                BaseAxis::Y => AxisFile::Y,
+                BaseAxis::Z => AxisFile::Z,
+            },
+        },
+        AxisChoice::On(on) => AxisChoiceFile::On {
             reference: reference_file(on, table),
         },
     }
@@ -2326,6 +2488,68 @@ impl NameReader<'_> {
         })
     }
 
+    /// The layout of a pattern.
+    ///
+    /// # Errors
+    /// Those of the references.
+    fn layout(&self, layout: &PatternLayoutFile) -> Result<PatternLayout, Refusal> {
+        let linear = |d: &LinearDirectionFile| -> Result<LinearDirection, Refusal> {
+            Ok(LinearDirection {
+                direction: self.axis(&d.direction)?,
+                flip: d.flip,
+                spacing: d.spacing,
+                count: d.count,
+            })
+        };
+        let circular = |d: &CircularDirectionFile| CircularDirection {
+            spacing: match d.spacing {
+                AngularSpacingFile::Instance { angle } => AngularSpacing::Instance(angle),
+                AngularSpacingFile::Equal { total } => AngularSpacing::Equal(total),
+            },
+            count: d.count,
+        };
+        Ok(match layout {
+            PatternLayoutFile::Linear {
+                first,
+                second,
+                seed_only,
+            } => PatternLayout::Linear {
+                first: linear(first)?,
+                second: second.as_ref().map(linear).transpose()?,
+                seed_only: *seed_only,
+            },
+            PatternLayoutFile::Circular {
+                axis,
+                flip,
+                first,
+                second,
+            } => PatternLayout::Circular {
+                axis: self.axis(axis)?,
+                flip: *flip,
+                first: circular(first),
+                second: second.as_ref().map(|second| match second {
+                    CircularSecondFile::Symmetric => CircularSecond::Symmetric,
+                    CircularSecondFile::Own { direction } => CircularSecond::Own(circular(direction)),
+                }),
+            },
+        })
+    }
+
+    /// The choice of a direction or an axis.
+    ///
+    /// # Errors
+    /// Those of the reference.
+    fn axis(&self, choice: &AxisChoiceFile) -> Result<AxisChoice, Refusal> {
+        Ok(match choice {
+            AxisChoiceFile::Base { axis } => AxisChoice::Base(match axis {
+                AxisFile::X => BaseAxis::X,
+                AxisFile::Y => BaseAxis::Y,
+                AxisFile::Z => BaseAxis::Z,
+            }),
+            AxisChoiceFile::On { reference } => AxisChoice::On(self.reference(reference)?),
+        })
+    }
+
     /// The profile of a feature and what it builds from it: a surface, or a solid with its operation. `feature` names
     /// the feature in a refusal, e.g. "an extrusion".
     ///
@@ -2579,6 +2803,21 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, bodies, *merge))
             }
+            FeatureFile::Pattern {
+                name,
+                layout,
+                bodies,
+                skip,
+                ..
+            } => {
+                let layout = self.layout(layout)?;
+                let bodies = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
+                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, bodies, skip))
+            }
             FeatureFile::DeleteFace { name, faces, .. } => {
                 if faces.is_empty() {
                     return Err(Refusal::BadRequest("a delete face feature without a face".to_string()));
@@ -2759,6 +2998,7 @@ impl NameReader<'_> {
         | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }
         | FeatureFile::Mirror { suppressed, .. }
+        | FeatureFile::Pattern { suppressed, .. }
         | FeatureFile::DeleteFace { suppressed, .. }
         | FeatureFile::DeleteBody { suppressed, .. }
         | FeatureFile::TrimSurface { suppressed, .. }

@@ -1,7 +1,6 @@
 // The mirror feature: the mirror images of bodies in a plane (a base plane, a planar face or a construction plane), as
 // bodies of their own or united with their originals. Bodies are picked by one of their faces.
-import type { NameId } from '@purrametric/protocol';
-import { type AppState, bodyOfFace, inputView } from '@purrametric/store';
+import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { CheckField, Section, SelectionBox } from './fields';
@@ -13,6 +12,7 @@ import {
   openPage,
   pickedBody,
   type SpecOf,
+  startingBodies,
   ON_BOTH_TABS,
 } from './feature-module';
 import { planeChoiceField, startingChoice } from './plane-choice';
@@ -51,13 +51,7 @@ export function complete(spec: MirrorSpec): boolean {
  * None.
  */
 export function newMirror(state: AppState, kind: ResultKind): MirrorSpec {
-  const view = inputView(state);
-  const selected = state.selection
-    .map((name) => bodyOfFace(view, name))
-    .filter((body): body is NameId => body !== null);
-  const [only] = view.bodies;
-  const bodies = selected.length === 0 && view.bodies.length === 1 && only !== undefined ? [only.name] : selected;
-  return { type: 'mirror', plane: startingChoice(state, null), bodies: [...new Set(bodies)], merge: kind === 'solid' };
+  return { type: 'mirror', plane: startingChoice(state, null), bodies: startingBodies(state), merge: kind === 'solid' };
 }
 
 function MirrorPage({ spec, change }: FeaturePageProps<'mirror'>) {

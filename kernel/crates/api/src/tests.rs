@@ -8,8 +8,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use pm_protocol::debug::{DebugGeometry, DebugInspection, DebugObjectKind};
 use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
-    AngleFrom, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, KnitResult, LoftConnectionSpec, OutlinePointView,
+    AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
+    CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, HoleEnd,
+    HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, OutlinePointView,
     Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     ProfilePointSpec, ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
     TrimTool,
@@ -3166,6 +3167,135 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
 }
 
 #[test]
+fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file() {
+    // The block 20 × 10 × 10: a grid of 3 × 2 along X and Y without the instance (2, 2), then four copies about Z.
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let along = |axis: BaseAxis, spacing: f64, count: u32| LinearDirection {
+        direction: AxisChoice::Base { axis },
+        flip: false,
+        spacing,
+        count,
+    };
+    let linear = FeatureSpec::LinearPattern {
+        bodies: vec![body],
+        first: along(BaseAxis::X, 30.0, 3),
+        second: Some(along(BaseAxis::Y, 20.0, 2)),
+        seed_only: false,
+        skip: vec![InstanceIndex { first: 2, second: 2 }],
+    };
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: linear.clone() },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[2].status, FeatureStatus::Ok);
+    assert_eq!(
+        patterned.features[2].spec, linear,
+        "the parameters come back as they were set"
+    );
+    assert_eq!(ui.text(patterned.features[2].name), "LinearPattern 1");
+    assert_eq!(views[0].bodies.len(), 5, "six instances less the one skipped");
+    assert_eq!(views[0].bodies[0].name, body, "the body stays the first");
+
+    let circular = FeatureSpec::CircularPattern {
+        bodies: vec![body],
+        axis: AxisChoice::Base { axis: BaseAxis::Z },
+        flip: false,
+        first: CircularDirection {
+            spacing: AngularSpacing::Equal {
+                total: std::f64::consts::TAU,
+            },
+            count: 4,
+        },
+        second: None,
+        skip: Vec::new(),
+    };
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: circular.clone() },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
+    assert_eq!(ui.text(patterned.features[3].name), "CircularPattern 1");
+    assert_eq!(views[0].bodies.len(), 8);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut opened_ui = Ui::new();
+    let (opened, views) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features.len(), 4);
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let FeatureSpec::LinearPattern {
+        ref skip, ref second, ..
+    } = opened.features[2].spec
+    else {
+        panic!("a linear pattern, got {:?}", opened.features[2].spec);
+    };
+    assert_eq!(skip, &vec![InstanceIndex { first: 2, second: 2 }]);
+    assert_eq!(*second, Some(along(BaseAxis::Y, 20.0, 2)));
+    assert!(matches!(
+        opened.features[3].spec,
+        FeatureSpec::CircularPattern {
+            axis: AxisChoice::Base { axis: BaseAxis::Z },
+            second: None,
+            ..
+        }
+    ));
+    assert_eq!(views[0].bodies.len(), 8);
+}
+
+#[test]
+fn a_pattern_reports_coinciding_instances_and_a_plane_without_a_line_as_codes() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let face = views[0].bodies[0].faces[0];
+    let circular = |axis: AxisChoice, count: u32, second: Option<CircularSecond>| FeatureSpec::CircularPattern {
+        bodies: vec![body],
+        axis,
+        flip: false,
+        first: CircularDirection {
+            spacing: AngularSpacing::Instance {
+                angle: std::f64::consts::FRAC_PI_2,
+            },
+            count,
+        },
+        second,
+        skip: Vec::new(),
+    };
+    let failure = |ui: &mut Ui, spec: FeatureSpec| {
+        let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &preview.features[2].status else {
+            panic!("fails: {:?}", preview.features[2].status);
+        };
+        error.clone()
+    };
+    let error = failure(&mut ui, circular(AxisChoice::Base { axis: BaseAxis::Z }, 5, None));
+    assert_eq!(error.code, "Parameter.InstancesCoincide");
+    assert_eq!(error.numbers, vec![1.0, 1.0, 5.0, 1.0]);
+    let error = failure(
+        &mut ui,
+        circular(
+            AxisChoice::Base { axis: BaseAxis::Z },
+            3,
+            Some(CircularSecond::Symmetric),
+        ),
+    );
+    assert_eq!(
+        error.code, "Parameter.InstancesCoincide",
+        "the arms meet half a turn away"
+    );
+    assert_eq!(error.numbers, vec![1.0, 3.0, 3.0, 1.0]);
+    let error = failure(&mut ui, circular(AxisChoice::On { reference: face }, 2, None));
+    assert_eq!(error.code, "Parameter.NoAxisLine");
+    assert_eq!(error.objects, vec![face]);
+}
+
+#[test]
 fn faces_and_bodies_are_deleted_by_features_that_survive_the_file() {
     // The block 20 × 10 × 10 without one of its faces is a sheet of five; deleted as a body, nothing remains.
     let mut ui = Ui::new();
@@ -4267,6 +4397,30 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
         names_in_edit(&mirror(PlaneChoice::On { reference: n(5) })),
         [5, 7, 8].map(n),
         "the plane, then the bodies"
+    );
+    let pattern = FeatureEdit::Insert {
+        spec: FeatureSpec::LinearPattern {
+            bodies: vec![n(7)],
+            first: LinearDirection {
+                direction: AxisChoice::On { reference: n(5) },
+                flip: false,
+                spacing: 1.0,
+                count: 2,
+            },
+            second: Some(LinearDirection {
+                direction: AxisChoice::Base { axis: BaseAxis::X },
+                flip: false,
+                spacing: 1.0,
+                count: 2,
+            }),
+            seed_only: false,
+            skip: Vec::new(),
+        },
+    };
+    assert_eq!(
+        names_in_edit(&pattern),
+        [5, 7].map(n),
+        "the directions, then the bodies"
     );
     let on_base = mirror(PlaneChoice::Base {
         plane: BasePlane::Front,

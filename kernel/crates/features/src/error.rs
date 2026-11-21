@@ -115,17 +115,19 @@ pub enum ParameterError {
     /// Sweep as a surface: a sheet along a path of several segments runs through itself.
     SurfaceCrossesItself,
     /// Extrude: a blind or symmetric length not above 0; chamfer: a length not above 0; extend surface: a distance
-    /// not above 0.
+    /// not above 0; linear pattern: a spacing not above 0.
     LengthNotPositive {
         /// The length.
         length: f64,
     },
-    /// Revolve: an angle of the extent not above 0.
+    /// Revolve: an angle of the extent not above 0; circular pattern: an angle between instances or a total angle not
+    /// above 0.
     AngleNotPositive {
         /// The angle, in rad.
         angle: f64,
     },
-    /// Revolve: the angles of the extent add up to more than a full turn.
+    /// Revolve: the angles of the extent add up to more than a full turn; circular pattern with equal spacing: the
+    /// total angle is more than a full turn.
     AngleAboveFullTurn {
         /// Their sum, in rad.
         angle: f64,
@@ -221,7 +223,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
-    /// Mirror: no body.
+    /// Mirror, pattern: no body.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -236,6 +238,34 @@ pub enum ParameterError {
     /// Mirror with merging: these bodies neither touch nor overlap their mirror images, so that each image would stay
     /// a body of its own instead of becoming part of its original; the bodies, sorted.
     ImageApart(Vec<Name>),
+    /// Linear pattern: the object chosen as a direction gives none: it is no straight edge or line of a sketch, no
+    /// circle or arc, no planar face or face of revolution, and no construction plane.
+    NoDirection {
+        /// The object.
+        object: Name,
+    },
+    /// Circular pattern: the object chosen as the axis gives no line: it is a planar face or a construction plane,
+    /// which gives only a normal, or gives no direction at all.
+    NoAxisLine {
+        /// The object.
+        object: Name,
+    },
+    /// Pattern: a direction with no instance. The count includes the seed and is at least 1.
+    InstanceCountZero,
+    /// Linear pattern: the two directions are parallel, either way, so that the instances would not form a grid.
+    DirectionsParallel,
+    /// Pattern: two instances coincide: their motions move every corner of the box of the bodies to the same point
+    /// within the linear resolution. The two instances by their indices (along the first direction, along the
+    /// second), each counted from 1 at the seed.
+    InstancesCoincide {
+        /// The instance first in the order of the indices.
+        first: (u32, u32),
+        /// The other instance.
+        second: (u32, u32),
+    },
+    /// Pattern: the seed, the instance (1, 1), is among the instances to skip; the seed is the original and is never
+    /// copied.
+    SkipSeed,
     /// Sketch: the silhouette of a face whose surface the kernel cannot outline yet (every curved surface but a
     /// cylinder).
     SilhouetteUnsupported {

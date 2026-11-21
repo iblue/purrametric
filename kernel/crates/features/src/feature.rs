@@ -18,6 +18,7 @@ use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::ParameterLocation;
+use crate::pattern::PatternFeature;
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -94,6 +95,8 @@ pub enum Feature {
     Plane(PlaneFeature),
     /// Bodies mirrored in a plane.
     Mirror(MirrorFeature),
+    /// Bodies copied along one or two directions or about an axis.
+    Pattern(PatternFeature),
     /// Faces removed from their bodies, which leaves sheets.
     DeleteFace(DeleteFaceFeature),
     /// Bodies removed from the part.
@@ -127,6 +130,7 @@ impl Feature {
             Feature::Hole(f) => f.header(),
             Feature::Plane(f) => f.header(),
             Feature::Mirror(f) => f.header(),
+            Feature::Pattern(f) => f.header(),
             Feature::DeleteFace(f) => f.header(),
             Feature::DeleteBody(f) => f.header(),
             Feature::TrimSurface(f) => f.header(),
@@ -157,6 +161,7 @@ impl Feature {
             Feature::Hole(_) => Token::Hole,
             Feature::Plane(_) => Token::Plane,
             Feature::Mirror(_) => Token::Mirror,
+            Feature::Pattern(f) => f.layout().kind(),
             Feature::DeleteFace(_) => Token::DeleteFace,
             Feature::DeleteBody(_) => Token::DeleteBody,
             Feature::TrimSurface(_) => Token::TrimSurface,
@@ -187,6 +192,7 @@ impl Feature {
             Feature::Hole(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
             Feature::Mirror(f) => f.header_mut(),
+            Feature::Pattern(f) => f.header_mut(),
             Feature::DeleteFace(f) => f.header_mut(),
             Feature::DeleteBody(f) => f.header_mut(),
             Feature::TrimSurface(f) => f.header_mut(),
@@ -220,6 +226,7 @@ impl Feature {
             | Feature::Chamfer(_)
             | Feature::Hole(_)
             | Feature::Mirror(_)
+            | Feature::Pattern(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
@@ -273,6 +280,7 @@ impl Feature {
             Feature::Hole(f) => f.references(),
             Feature::Plane(f) => f.references(),
             Feature::Mirror(f) => f.references(),
+            Feature::Pattern(f) => f.references(),
             Feature::DeleteFace(f) => f.references(),
             Feature::DeleteBody(f) => f.references(),
             Feature::TrimSurface(f) => f.references(),
@@ -302,6 +310,7 @@ impl Feature {
             Feature::Hole(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
             Feature::Mirror(f) => f.set_reference(index, reference),
+            Feature::Pattern(f) => f.set_reference(index, reference),
             Feature::DeleteFace(f) => f.set_reference(index, reference),
             Feature::DeleteBody(f) => f.set_reference(index, reference),
             Feature::TrimSurface(f) => f.set_reference(index, reference),
@@ -389,6 +398,7 @@ impl Feature {
             | Feature::Chamfer(_)
             | Feature::Plane(_)
             | Feature::Mirror(_)
+            | Feature::Pattern(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
@@ -430,6 +440,7 @@ impl Feature {
             Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
             Feature::Mirror(f) => f.regenerate(ctx),
+            Feature::Pattern(f) => f.regenerate(ctx),
             Feature::DeleteFace(f) => f.regenerate(ctx),
             Feature::DeleteBody(f) => f.regenerate(ctx),
             Feature::TrimSurface(f) => f.regenerate(ctx),
@@ -471,6 +482,7 @@ impl Feature {
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)
+            | Feature::Pattern(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)

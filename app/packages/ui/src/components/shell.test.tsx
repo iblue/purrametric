@@ -498,6 +498,8 @@ describe('Shell', () => {
           'Loft',
           'Boolean',
           'Mirror',
+          'LinearPattern',
+          'CircularPattern',
           'PlanarSurface',
           'TrimSurface',
           'ExtendSurface',

@@ -1,11 +1,12 @@
 //! The mirror feature: the mirror images of bodies in a plane, as bodies of their own or united with their originals.
 //! It creates no new shapes, only copies: every face of an image is named after the face it is the image of.
 
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{Name, Reference};
 use pm_numerics::Transform;
 use pm_operations::BoolOp;
-use pm_topology::{BodyId, BodyKind, FaceId};
+use pm_topology::{BodyId, BodyKind};
 
+use crate::copies::image;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PlaneChoice;
@@ -114,9 +115,8 @@ impl MirrorFeature {
     /// 1. **Resolving:** the plane chosen in the input ([`PlaneChoice`]: a base plane, a planar face resolved with
     ///    [`Need::One`], or a construction plane), and the bodies by the common rules
     ///    ([`Regeneration::resolve_bodies`]); at least one body, and with `merge` every body a solid.
-    /// 2. **Images:** per body, in the order of their names, a copy ([`pm_topology::World::copy_body`]) moved by the
-    ///    reflection in the plane ([`Transform::from_reflection`], [`pm_topology::World::transform_body`]) and named
-    ///    after its original (below).
+    /// 2. **Images:** per body, in the order of their names, a copy moved by the reflection in the plane
+    ///    ([`Transform::from_reflection`], `copies::image`) and named after its original (below).
     /// 3. **Uniting** with `merge`: every body united with its own image, by one boolean each, which also merges the
     ///    faces the two leave side by side on one surface ([`Regeneration::boolean`]): the body keeps its name and
     ///    grows by its image. A body that neither touches nor overlaps its image would leave the image a body of its
@@ -159,7 +159,10 @@ impl MirrorFeature {
             }
         }
         let reflection = Transform::from_reflection(plane.origin, plane.normal);
-        let images: Vec<BodyId> = bodies.iter().map(|(_, body)| image(ctx, *body, &reflection)).collect();
+        let images: Vec<BodyId> = bodies
+            .iter()
+            .map(|(_, body)| image(ctx, *body, &reflection, None))
+            .collect();
         if !self.merge {
             return Ok(());
         }
@@ -176,45 +179,4 @@ impl MirrorFeature {
             Err(FeatureError::Parameter(ParameterError::ImageApart(apart)))
         }
     }
-}
-
-/// The image of `body` under `motion` as a new body of the state of `ctx`, named after its original by the rule of
-/// [`MirrorFeature::regenerate`]: the body and every face `Copy` of its original, an edge or a vertex `Copy` of its
-/// original if a feature prescribed that name and unnamed otherwise, for the naming at the end of the feature.
-///
-/// The copy takes over the names of its original ([`pm_topology::World::copy_body`]), so the name of the original of
-/// every object is read at its copy; nothing has to match the objects of the two bodies.
-///
-/// # Cost
-/// A copy of the body and an image of its geometry, O(objects of the body) plus O(faces of the world) to find them.
-fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform) -> BodyId {
-    let feature = ctx.feature().clone();
-    let copy_of = |original: &Name| Name::created(feature.clone(), Token::Copy, vec![original.clone()]);
-    let world = ctx.state_mut().world_mut();
-    let copy = world.copy_body(body);
-    world.transform_body(copy, motion);
-    let name = copy_of(world.body(copy).name());
-    world.body_mut(copy).set_name(name);
-    let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
-    let (edges, vertices) = world.edges_and_vertices(&faces);
-    for face in faces {
-        let name = copy_of(world.face(face).name());
-        world.face_mut(face).set_name(name);
-    }
-    // A name that follows from the faces around is formed again from their new names; a prescribed one is carried
-    // over.
-    let prescribed = |original: Option<&Name>| original.filter(|n| !n.is_implicit()).map(copy_of);
-    for edge in edges {
-        match prescribed(world.edge(edge).name()) {
-            Some(name) => world.edge_mut(edge).set_name(name),
-            None => world.edge_mut(edge).clear_name(),
-        }
-    }
-    for vertex in vertices {
-        match prescribed(world.vertex(vertex).name()) {
-            Some(name) => world.vertex_mut(vertex).set_name(name),
-            None => world.vertex_mut(vertex).clear_name(),
-        }
-    }
-    copy
 }

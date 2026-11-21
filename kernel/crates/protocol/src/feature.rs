@@ -134,6 +134,34 @@ pub enum FeatureSpec {
         /// solids that touch or overlap their images.
         merge: bool,
     },
+    /// Copies of bodies along one or two directions, each copy a body of its own.
+    LinearPattern {
+        /// The bodies to copy, solids or sheets.
+        bodies: Vec<NameId>,
+        /// The first direction.
+        first: LinearDirection,
+        /// The second direction, if any.
+        second: Option<LinearDirection>,
+        /// With a second direction: copy only the bodies themselves along it, not their copies along the first.
+        seed_only: bool,
+        /// The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
+        skip: Vec<InstanceIndex>,
+    },
+    /// Copies of bodies turned about an axis, each copy a body of its own.
+    CircularPattern {
+        /// The bodies to copy, solids or sheets.
+        bodies: Vec<NameId>,
+        /// The axis: a line; a plane or a planar face gives none.
+        axis: AxisChoice,
+        /// Reverses the sense of the turn, otherwise right-handed about the direction of the axis.
+        flip: bool,
+        /// The first arm.
+        first: CircularDirection,
+        /// The second arm, turning the other way, if any.
+        second: Option<CircularSecond>,
+        /// The instances not to make, by their indices; the bodies themselves are the instance (1, 1).
+        skip: Vec<InstanceIndex>,
+    },
     /// Faces removed from their bodies: a body that loses a face is a sheet of its other faces from then on, one
     /// sheet per piece where they share no edge any more.
     DeleteFace {
@@ -420,6 +448,124 @@ pub enum AngleFrom {
         /// A straight edge or line of a sketch, or a circle or an arc for its axis.
         line: NameId,
     },
+}
+
+/// The choice of a direction or an axis of a pattern: a base axis or an object of the model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum AxisChoice {
+    /// One of the axes of the world through the origin.
+    Base {
+        /// Which axis.
+        axis: BaseAxis,
+    },
+    /// An edge, a line, circle or arc of a sketch, a face or a construction plane: a line gives its direction, a
+    /// circle and a face of revolution their axis, a planar face and a plane their normal.
+    On {
+        /// The object.
+        reference: NameId,
+    },
+}
+
+impl AxisChoice {
+    /// The object chosen; none for a base axis.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::{AxisChoice, BaseAxis};
+    ///
+    /// assert_eq!(AxisChoice::On { reference: NameId(4) }.reference(), Some(NameId(4)));
+    /// assert_eq!(AxisChoice::Base { axis: BaseAxis::Z }.reference(), None);
+    /// ```
+    pub fn reference(&self) -> Option<NameId> {
+        match self {
+            AxisChoice::Base { .. } => None,
+            AxisChoice::On { reference } => Some(*reference),
+        }
+    }
+}
+
+/// The axes of the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub enum BaseAxis {
+    /// The x axis.
+    X,
+    /// The y axis.
+    Y,
+    /// The z axis.
+    Z,
+}
+
+/// One direction of a linear pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct LinearDirection {
+    /// Where the direction runs.
+    pub direction: AxisChoice,
+    /// Reverses the direction.
+    pub flip: bool,
+    /// The distance between neighbouring instances, in mm; above 0.
+    pub spacing: f64,
+    /// The number of instances along the direction, the bodies themselves included; at least 1.
+    pub count: u32,
+}
+
+/// How the instances of an arm of a circular pattern are spaced.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum AngularSpacing {
+    /// The angle between neighbouring instances.
+    Instance {
+        /// In rad; above 0.
+        angle: f64,
+    },
+    /// The instances spread evenly over a total angle, the last at its end; over a full turn they divide it into
+    /// equal parts.
+    Equal {
+        /// In rad; above 0, at most a full turn.
+        total: f64,
+    },
+}
+
+/// One arm of a circular pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct CircularDirection {
+    /// How the instances are spaced.
+    pub spacing: AngularSpacing,
+    /// The number of instances in the arm, the bodies themselves included; at least 1.
+    pub count: u32,
+}
+
+/// The second arm of a circular pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum CircularSecond {
+    /// The spacing and count of the first arm.
+    Symmetric,
+    /// A spacing and count of its own.
+    Own {
+        /// The arm.
+        direction: CircularDirection,
+    },
+}
+
+/// The index of an instance of a pattern: its place along the first and along the second direction, each counted
+/// from 1 at the bodies themselves.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InstanceIndex {
+    /// Along the first direction or arm.
+    pub first: u32,
+    /// Along the second direction or arm.
+    pub second: u32,
 }
 
 /// The base planes.

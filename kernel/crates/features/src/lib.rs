@@ -23,13 +23,15 @@
 //! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope; Extrude, Revolve and Sweep also as a surface, sheets from
 //! the contours of regions and curves), the boolean feature, the fillet, the chamfer, the hole with its cosmetic
-//! thread, the construction plane and the mirror of bodies.
+//! thread, the construction plane, the mirror of bodies and the linear and circular patterns of bodies.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod appearance;
+mod axis_choice;
 mod blend_targets;
 mod boolean_feature;
 mod chamfer;
+mod copies;
 mod delete_body;
 mod delete_face;
 mod derive;
@@ -47,6 +49,7 @@ mod namer;
 mod offset_surface;
 mod parameter;
 mod part;
+mod pattern;
 mod planar_surface;
 mod plane_choice;
 mod plane_feature;
@@ -62,6 +65,7 @@ mod tool;
 mod trim_surface;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
+pub use axis_choice::{AxisChoice, BaseAxis, ChosenAxis};
 pub use boolean_feature::{BooleanFeature, BooleanSpec};
 pub use chamfer::{ChamferFeature, ChamferMeasure, ChamferSet};
 pub use delete_body::DeleteBodyFeature;
@@ -83,6 +87,9 @@ pub use namer::Namer;
 pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
+pub use pattern::{
+    AngularSpacing, CircularDirection, CircularSecond, LinearDirection, PatternFeature, PatternLayout, SEED,
+};
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
@@ -132,6 +139,8 @@ mod loft_tests;
 mod mirror_tests;
 #[cfg(test)]
 mod offset_surface_tests;
+#[cfg(test)]
+mod pattern_tests;
 #[cfg(test)]
 mod planar_tests;
 #[cfg(test)]

@@ -39,6 +39,9 @@ import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
+import { DEFAULT_LINEAR_COUNT, DEFAULT_LINEAR_SPACING, newLinearPattern, secondAcross } from './linear-pattern-feature';
+import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
+import { pickedAxis } from './pattern';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
@@ -998,6 +1001,10 @@ describe('the registry of features', () => {
       SEPARATOR,
       'mirror',
       SEPARATOR,
+      'linearPattern',
+      SEPARATOR,
+      'circularPattern',
+      SEPARATOR,
       'deleteFace',
       SEPARATOR,
       'deleteBody',
@@ -1014,6 +1021,8 @@ describe('the registry of features', () => {
       'loft',
       'boolean',
       'mirror',
+      'linearPattern',
+      'circularPattern',
       'planarSurface',
       'trimSurface',
       'extendSurface',
@@ -1526,6 +1535,94 @@ describe('the trim surface feature', () => {
       targets: [111],
       tool: { type: 'bodies', bodies: [109] },
     });
+  });
+});
+
+describe('the linear pattern', () => {
+  const first = { direction: { type: 'base' as const, axis: 'X' as const }, flip: false, spacing: 10, count: 2 };
+  const linear = {
+    type: 'linearPattern' as const,
+    bodies: [9],
+    first,
+    second: null,
+    seedOnly: false,
+    skip: [],
+  };
+
+  it('starts with the body of the selected face, once along X', () => {
+    expect(newLinearPattern(stateWithFaces([1, 2]))).toEqual({
+      ...linear,
+      first: { ...first, spacing: DEFAULT_LINEAR_SPACING, count: DEFAULT_LINEAR_COUNT },
+    });
+    expect(newLinearPattern(stateWithFaces([])).bodies).toEqual([9]);
+  });
+
+  it('starts a second direction across the first', () => {
+    expect(secondAcross(first).direction).toEqual({ type: 'base', axis: 'Y' });
+    expect(secondAcross({ ...first, direction: { type: 'on', reference: 5 } }).direction).toEqual({
+      type: 'base',
+      axis: 'X',
+    });
+    expect(secondAcross({ ...first, spacing: 7 })).toMatchObject({ spacing: 7, count: DEFAULT_LINEAR_COUNT });
+  });
+
+  it('takes a direction from an edge, a sketch curve, a face or a plane, and falls back to X', () => {
+    const state = stateWithFaces([]);
+    const [direction, bodies] = FEATURES.linearPattern.fields(linear);
+    expect([direction?.id, bodies?.id]).toEqual(['first', 'bodies']);
+    const onEdge = direction?.pick(linear, { kind: 'edge', name: 5 }, state);
+    expect(onEdge).toEqual({ ...linear, first: { ...first, direction: { type: 'on', reference: 5 } } });
+    expect(direction?.items(onEdge ?? linear)).toEqual([{ kind: 'name', name: 5 }]);
+    expect(direction?.items(linear)).toEqual([]);
+    expect(direction?.pick(onEdge ?? linear, { kind: 'edge', name: 5 }, state)).toEqual(linear);
+    expect(direction?.remove(onEdge ?? linear, { kind: 'name', name: 5 })).toEqual(linear);
+    expect(direction?.pick(linear, { kind: 'vertex', name: 7 }, state)).toBeNull();
+    expect(SPEC_NAMES.renamed(onEdge ?? linear, (name) => name + 100)).toMatchObject({
+      bodies: [109],
+      first: { direction: { type: 'on', reference: 105 } },
+    });
+  });
+
+  it('has a field for the second direction only while there is one', () => {
+    const two = { ...linear, second: secondAcross(first) };
+    expect(FEATURES.linearPattern.fields(linear).map((field) => field.id)).toEqual(['first', 'bodies']);
+    expect(FEATURES.linearPattern.fields(two).map((field) => field.id)).toEqual(['first', 'second', 'bodies']);
+  });
+
+  it('is complete with a body', () => {
+    expect(FEATURES.linearPattern.complete(linear)).toBe(true);
+    expect(FEATURES.linearPattern.previewable({ ...linear, bodies: [] })).toBe(false);
+  });
+});
+
+describe('the circular pattern', () => {
+  it('starts with the body of the selected face, spread evenly over a full turn about Z', () => {
+    expect(newCircularPattern(stateWithFaces([1]))).toEqual({
+      type: 'circularPattern',
+      bodies: [9],
+      axis: { type: 'base', axis: 'Z' },
+      flip: false,
+      first: { spacing: { type: 'equal', total: 2 * Math.PI }, count: DEFAULT_CIRCULAR_COUNT },
+      second: null,
+      skip: [],
+    });
+  });
+
+  it('keeps the instances of a full turn where they are when the spacing changes its kind', () => {
+    const equal = { spacing: { type: 'equal' as const, total: 2 * Math.PI }, count: 6 };
+    const instance = withSpacingMode(equal, 'instance');
+    expect(instance).toEqual({ spacing: { type: 'instance', angle: Math.PI / 3 }, count: 6 });
+    expect(withSpacingMode(instance, 'equal')).toEqual(equal);
+    expect(withSpacingMode(equal, 'equal')).toBe(equal);
+  });
+
+  it('takes the axis from a picked object and only from one that can give a line or a direction', () => {
+    expect(pickedAxis({ kind: 'face', name: 1 })).toEqual({ type: 'on', reference: 1 });
+    expect(pickedAxis({ kind: 'sketchCurve', name: 4 })).toEqual({ type: 'on', reference: 4 });
+    expect(pickedAxis({ kind: 'plane', name: 8 })).toEqual({ type: 'on', reference: 8 });
+    expect(pickedAxis({ kind: 'region', name: 6 })).toBeNull();
+    expect(pickedAxis({ kind: 'basePlane', plane: 'Top' })).toBeNull();
+    expect(pickedAxis({ kind: 'origin' })).toBeNull();
   });
 });
 

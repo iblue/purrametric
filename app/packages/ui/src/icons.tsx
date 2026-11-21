@@ -200,6 +200,55 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
     ` stroke-width="${OUTLINE}"/>`,
+  linearPattern:
+    `<path d="M4.20 3.00L7.32 4.80L4.20 6.60L1.08 4.80Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.08 4.80L4.20 6.60L4.20 10.20L1.08 8.40Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M7.32 4.80L4.20 6.60L4.20 10.20L7.32 8.40Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M4.20 3.00L7.32 4.80L7.32 8.40L4.20 10.20L1.08 8.40L1.08 4.80Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.08 4.80L4.20 6.60L7.32 4.80M4.20 6.60L4.20 10.20" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.13 7.00L14.25 8.80L11.13 10.60L8.01 8.80Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M8.01 8.80L11.13 10.60L11.13 14.20L8.01 12.40Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M14.25 8.80L11.13 10.60L11.13 14.20L14.25 12.40Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M11.13 7.00L14.25 8.80L14.25 12.40L11.13 14.20L8.01 12.40L8.01 8.80Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M8.01 8.80L11.13 10.60L14.25 8.80M11.13 10.60L11.13 14.20" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M18.06 11.00L21.17 12.80L18.06 14.60L14.94 12.80Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M14.94 12.80L18.06 14.60L18.06 18.20L14.94 16.40Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M21.17 12.80L18.06 14.60L18.06 18.20L21.17 16.40Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M18.06 11.00L21.17 12.80L21.17 16.40L18.06 18.20L14.94 16.40L14.94 12.80Z"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M14.94 12.80L18.06 14.60L21.17 12.80M18.06 14.60L18.06 18.20" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
+  circularPattern:
+    `<path d="M12 1.5L12 22.5" stroke="${REFERENCE}" stroke-width="${OUTLINE}"/>` +
+    `<ellipse cx="12" cy="13" rx="8.2" ry="4.7" stroke="${REFERENCE}" stroke-width="${OUTLINE}"` +
+    ` stroke-dasharray="1.4 1.2"/>` +
+    `<path d="M12.00 5.40L14.51 6.85L12.00 8.30L9.49 6.85Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M9.49 6.85L12.00 8.30L12.00 11.20L9.49 9.75Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M14.51 6.85L12.00 8.30L12.00 11.20L14.51 9.75Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12.00 5.40L14.51 6.85L14.51 9.75L12.00 11.20L9.49 9.75L9.49 6.85Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.49 6.85L12.00 8.30L14.51 6.85M12.00 8.30L12.00 11.20" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.80 10.10L6.31 11.55L3.80 13.00L1.29 11.55Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M1.29 11.55L3.80 13.00L3.80 15.90L1.29 14.45Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M6.31 11.55L3.80 13.00L3.80 15.90L6.31 14.45Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M3.80 10.10L6.31 11.55L6.31 14.45L3.80 15.90L1.29 14.45L1.29 11.55Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.29 11.55L3.80 13.00L6.31 11.55M3.80 13.00L3.80 15.90" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M20.20 10.10L22.71 11.55L20.20 13.00L17.69 11.55Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M17.69 11.55L20.20 13.00L20.20 15.90L17.69 14.45Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M22.71 11.55L20.20 13.00L20.20 15.90L22.71 14.45Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M20.20 10.10L22.71 11.55L22.71 14.45L20.20 15.90L17.69 14.45L17.69 11.55Z"` +
+    ` stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.69 11.55L20.20 13.00L22.71 11.55M20.20 13.00L20.20 15.90" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M12.00 14.80L14.51 16.25L12.00 17.70L9.49 16.25Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M9.49 16.25L12.00 17.70L12.00 20.60L9.49 19.15Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M14.51 16.25L12.00 17.70L12.00 20.60L14.51 19.15Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M12.00 14.80L14.51 16.25L14.51 19.15L12.00 20.60L9.49 19.15L9.49 16.25Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M9.49 16.25L12.00 17.70L14.51 16.25M12.00 17.70L12.00 20.60" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   massProperties:
     `<path d="M12.00 4.00L18.93 8.00L12.00 12.00L5.07 8.00Z" fill="${GREY_LIGHT}" stroke="none"/>` +
     `<path d="M5.07 8.00L12.00 12.00L12.00 20.00L5.07 16.00Z" fill="${GREY_MID}" stroke="none"/>` +

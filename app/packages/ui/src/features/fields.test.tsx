@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { translate } from '../i18n/i18n';
-import { ChoiceField, IconSelectField, type IconSelectOption } from './fields';
+import { ChoiceField, enteredWholeNumber, IconSelectField, type IconSelectOption } from './fields';
 
 // The field needs nothing of the context but the language.
 vi.mock('../context', async (original) => ({
@@ -134,5 +134,18 @@ describe('ChoiceField', () => {
     rerender(choiceField(true));
     expect(list.className).toContain('invalid');
     expect(list.getAttribute('aria-invalid')).toBe('true');
+  });
+});
+
+describe('enteredWholeNumber', () => {
+  it('takes digits alone as a whole number of at least the least value', () => {
+    expect(enteredWholeNumber(' 12 ', 1)).toBe(12);
+    expect(enteredWholeNumber('1', 1)).toBe(1);
+    expect(enteredWholeNumber('0', 1)).toBeNull();
+    expect(enteredWholeNumber('2.5', 1)).toBeNull();
+    expect(enteredWholeNumber('-3', 1)).toBeNull();
+    expect(enteredWholeNumber('', 1)).toBeNull();
+    expect(enteredWholeNumber('1e3', 1)).toBeNull();
+    expect(enteredWholeNumber('99999999999999999999', 1)).toBeNull();
   });
 });

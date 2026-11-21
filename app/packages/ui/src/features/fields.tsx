@@ -1,5 +1,5 @@
 // The reusable fields the pages of the feature settings are built from: sections, lengths and angles with their unit
-// in the field (stepped by the wheel), toggle buttons, check boxes, choices as a list, as icons or as a list with icons,
+// in the field (stepped by the wheel), whole numbers typed in, toggle buttons, check boxes, choices as a list, as icons or as a list with icons,
 // values shown as they are, selection boxes that take objects picked in the 3D view, and lists of objects the page only
 // shows.
 import type { NameId } from '@purrametric/protocol';
@@ -151,6 +151,74 @@ export function MeasureField({
           />
           <span className="pm-unit">{t(UNIT_LABELS[unit])}</span>
         </span>
+      </span>
+    </div>
+  );
+}
+
+/** Properties of a whole number typed in. */
+export interface WholeNumberFieldProps {
+  readonly label: MessageKey;
+  readonly value: number;
+  /** The least value allowed. */
+  readonly min: number;
+  readonly change: (value: number) => void;
+  /** Whether the value is why the feature failed: the field is marked, as an invalid entry is. */
+  readonly invalid?: boolean;
+}
+
+/**
+ * The whole number `text` stands for if it is one of at least `min`, digits alone; none otherwise.
+ *
+ * # Preconditions
+ * None.
+ */
+export function enteredWholeNumber(text: string, min: number): number | null {
+  const trimmed = text.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    return null;
+  }
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= min ? value : null;
+}
+
+/**
+ * A whole number of at least `min`, typed in, e.g. the number of instances of a pattern. An entry that is no whole
+ * number of at least `min` is marked and not passed on.
+ */
+export function WholeNumberField({ label, value, min, change, invalid = false }: WholeNumberFieldProps) {
+  const t = useTranslate();
+  const [text, setText] = useState(() => String(value));
+  const [shown, setShown] = useState(value);
+  if (shown !== value) {
+    // A value changed from outside replaces what is shown, unless it is what was typed.
+    setShown(value);
+    if (enteredWholeNumber(text, min) !== value) {
+      setText(String(value));
+    }
+  }
+  const valid = enteredWholeNumber(text, min) !== null;
+  const id = useId();
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <span className="pm-field">
+        <input
+          id={id}
+          className={`pm-input${valid && !invalid ? '' : ' invalid'}`}
+          aria-invalid={!valid || invalid}
+          inputMode="numeric"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            const next = enteredWholeNumber(event.target.value, min);
+            if (next !== null) {
+              change(next);
+            }
+          }}
+        />
       </span>
     </div>
   );
