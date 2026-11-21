@@ -832,3 +832,31 @@ fn an_increment_widens_every_gap_by_it_and_applies_only_where_the_spacing_is_giv
         ParameterError::IncrementNotApplicable
     );
 }
+
+#[test]
+fn a_modified_instance_lies_where_its_own_place_puts_it_along_its_direction() {
+    // Bodies copied 30 apart along X, the third at 45 instead of 60.
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let name = block.part.new_feature_name(Token::LinearPattern);
+    let layout = linear(along(AxisChoice::Base(BaseAxis::X), 30.0, 3));
+    let vary = crate::Vary {
+        variations: Vec::new(),
+        modified: vec![crate::ModifiedInstance {
+            index: (3, 1),
+            values: Vec::new(),
+            place: (Some(45.0), None),
+        }],
+    };
+    let feature = PatternFeature::new(name, layout, Seed::Bodies(vec![body]), Vec::new(), false).with_vary(vary);
+    let at = block.part.insert(Feature::Pattern(feature));
+    block.part.regenerate(at).expect("patterns");
+    assert_blocks_at(
+        block.part.state_after(at).expect("computed"),
+        &[
+            block_at(Vec3::ZERO),
+            block_at(Vec3::new(30.0, 0.0, 0.0)),
+            block_at(Vec3::new(45.0, 0.0, 0.0)),
+        ],
+    );
+}

@@ -8,7 +8,7 @@ import { useState } from 'react';
 
 import { useAppState, useNameLabel, useTranslate } from '../context';
 import type { MessageKey } from '../i18n/i18n';
-import { ChoiceField, type CodeOption, MeasureField, WholeNumberField } from './fields';
+import { CheckField, ChoiceField, type CodeOption, MeasureField, WholeNumberField } from './fields';
 
 /** Instances to vary in the parameters of a pattern. */
 export type VarySpec = Revived<Vary>;
@@ -94,6 +94,27 @@ export function withVariation(vary: VarySpec, number: SeedParameter): VarySpec {
   };
 }
 
+/** The modified instance of `vary` with the index (`first`, `second`), or one with nothing of its own yet. */
+function modifiedAt(vary: VarySpec, first: number, second: number): Revived<Vary>['modified'][number] {
+  return (
+    vary.modified.find((m) => m.index.first === first && m.index.second === second) ?? {
+      index: { first, second },
+      values: [],
+      first: null,
+      second: null,
+    }
+  );
+}
+
+/** The instances to vary with `modified` in place of the modified instance of its index, last if it is new. */
+function withModified(vary: VarySpec, modified: Revived<Vary>['modified'][number]): VarySpec {
+  const same = (m: typeof modified) =>
+    m.index.first === modified.index.first && m.index.second === modified.index.second;
+  return vary.modified.some(same)
+    ? { ...vary, modified: vary.modified.map((m) => (same(m) ? modified : m)) }
+    : { ...vary, modified: [...vary.modified, modified] };
+}
+
 /**
  * The instances to vary with the instance (`first`, `second`) given the value `value` for the number `number`, in
  * place of a value it had for it.
@@ -109,17 +130,29 @@ export function withModifiedValue(
   value: number,
 ): VarySpec {
   const key = parameterKey(number.feature, number.number);
+  const modified = modifiedAt(vary, first, second);
   const own = { feature: number.feature, number: number.number, value };
-  const at = vary.modified.findIndex((m) => m.index.first === first && m.index.second === second);
-  if (at < 0) {
-    return { ...vary, modified: [...vary.modified, { index: { first, second }, values: [own] }] };
-  }
-  return {
-    ...vary,
-    modified: vary.modified.map((m, i) =>
-      i === at ? { ...m, values: [...m.values.filter((v) => parameterKey(v.feature, v.number) !== key), own] } : m,
-    ),
-  };
+  return withModified(vary, {
+    ...modified,
+    values: [...modified.values.filter((v) => parameterKey(v.feature, v.number) !== key), own],
+  });
+}
+
+/**
+ * The instances to vary with the instance (`first`, `second`) given its own place `place` along the direction or arm
+ * `along`, or none to take the place its index gives.
+ *
+ * # Preconditions
+ * None.
+ */
+export function withModifiedPlace(
+  vary: VarySpec,
+  first: number,
+  second: number,
+  along: 'first' | 'second',
+  place: number | null,
+): VarySpec {
+  return withModified(vary, { ...modifiedAt(vary, first, second), [along]: place });
 }
 
 /** Properties of the rows of the instances to vary. */
@@ -128,14 +161,16 @@ export interface VaryRowsProps {
   readonly change: (vary: VarySpec) => void;
   /** Whether the pattern has a second direction or arm, along which an increment applies too. */
   readonly twoDirections: boolean;
+  /** The unit of the place of an instance: a length along a direction, an angle about an axis. */
+  readonly placeUnit: 'length' | 'angle';
 }
 
 /**
- * The instances to vary: per varied number its increments and a button that stops varying it, a choice that adds a
- * number to vary; per modified instance its values with a button that removes each, and the rows that give an
- * instance a value of its own.
+ * The instances to vary: per varied number its increments and a button that stops varying it, and a choice that adds
+ * a number to vary, for features as the seed (the numbers the preview names); per modified instance its own place
+ * along each direction and its own values, a button that removes it, and the rows that add an instance or a value.
  */
-export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
+export function VaryRows({ vary, change, twoDirections, placeUnit }: VaryRowsProps) {
   const t = useTranslate();
   const nameLabel = useNameLabel();
   const numbers = useAppState(pageSeedParameters);
@@ -155,11 +190,15 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
     ...numbers.map((n) => ({ value: parameterKey(n.feature, n.number), code: text(n.feature, n.number) })),
   ];
   const chosen = (key: string) => numbers.find((n) => parameterKey(n.feature, n.number) === key);
-  if (numbers.length === 0) {
-    return <div className="pm-selhint">{t('pattern.varyHint')}</div>;
-  }
+  const remove = (onClick: () => void) => (
+    <button type="button" className="pm-x" title={t('pm.removeItem')} aria-label={t('pm.removeItem')} onClick={onClick}>
+      {t('pm.removeSymbol')}
+    </button>
+  );
+  const alongs: readonly ('first' | 'second')[] = twoDirections ? ['first', 'second'] : ['first'];
   return (
     <>
+      {numbers.length === 0 && <div className="pm-selhint">{t('pattern.varyHint')}</div>}
       {vary.variations.map((variation, i) => {
         const unit = find(variation.feature, variation.number)?.angle === true ? 'angle' : 'length';
         const set = (next: typeof variation) =>
@@ -168,15 +207,7 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
           <div key={parameterKey(variation.feature, variation.number)} className="pm-selwrap">
             <div className="pm-label">
               {text(variation.feature, variation.number)}
-              <button
-                type="button"
-                className="pm-x"
-                title={t('pm.removeItem')}
-                aria-label={t('pm.removeItem')}
-                onClick={() => change({ ...vary, variations: vary.variations.filter((_, k) => k !== i) })}
-              >
-                {t('pm.removeSymbol')}
-              </button>
+              {remove(() => change({ ...vary, variations: vary.variations.filter((_, k) => k !== i) }))}
             </div>
             <MeasureField
               label="pattern.varyFirst"
@@ -197,58 +228,75 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
           </div>
         );
       })}
-      <ChoiceField
-        label="pattern.varyAdd"
-        value=""
-        options={options}
-        change={(key) => {
-          const number = chosen(key);
-          if (number !== undefined) {
-            change(withVariation(vary, number));
-          }
-        }}
-      />
-      {vary.modified.flatMap((modified) =>
-        modified.values.map((value) => {
-          const unit = find(value.feature, value.number)?.angle === true ? 'angle' : 'length';
-          const { first, second } = modified.index;
-          const number = find(value.feature, value.number);
-          return (
-            <div key={`${first}-${second}-${parameterKey(value.feature, value.number)}`} className="pm-selwrap">
-              <div className="pm-label">
-                {t('pattern.instance', { first, second })} · {text(value.feature, value.number)}
-                <button
-                  type="button"
-                  className="pm-x"
-                  title={t('pm.removeItem')}
-                  aria-label={t('pm.removeItem')}
-                  onClick={() =>
-                    change({
-                      ...vary,
-                      modified: vary.modified
-                        .map((m) => (m === modified ? { ...m, values: m.values.filter((v) => v !== value) } : m))
-                        .filter((m) => m.values.length > 0),
-                    })
-                  }
-                >
-                  {t('pm.removeSymbol')}
-                </button>
-              </div>
-              <MeasureField
-                label="pattern.modifiedValue"
-                unit={unit}
-                range="any"
-                value={value.value}
-                change={(next) => {
-                  if (number !== undefined) {
-                    change(withModifiedValue(vary, first, second, number, next));
-                  }
-                }}
-              />
-            </div>
-          );
-        }),
+      {numbers.length > 0 && (
+        <ChoiceField
+          label="pattern.varyAdd"
+          value=""
+          options={options}
+          change={(key) => {
+            const number = chosen(key);
+            if (number !== undefined) {
+              change(withVariation(vary, number));
+            }
+          }}
+        />
       )}
+      {vary.modified.map((modified) => {
+        const { first, second } = modified.index;
+        return (
+          <div key={`${first}-${second}`} className="pm-selwrap">
+            <div className="pm-label">
+              {t('pattern.instance', { first, second })}
+              {remove(() => change({ ...vary, modified: vary.modified.filter((m) => m !== modified) }))}
+            </div>
+            {alongs.map((along) => {
+              const place = modified[along];
+              return (
+                <div key={along}>
+                  <CheckField
+                    label={along === 'first' ? 'pattern.ownPlaceFirst' : 'pattern.ownPlaceSecond'}
+                    checked={place !== null}
+                    change={(own) => change(withModifiedPlace(vary, first, second, along, own ? 0 : null))}
+                  />
+                  {place !== null && (
+                    <MeasureField
+                      label="pattern.ownPlace"
+                      unit={placeUnit}
+                      range="any"
+                      value={place}
+                      change={(next) => change(withModifiedPlace(vary, first, second, along, next))}
+                    />
+                  )}
+                </div>
+              );
+            })}
+            {modified.values.map((value) => {
+              const number = find(value.feature, value.number);
+              return (
+                <div key={parameterKey(value.feature, value.number)}>
+                  <div className="pm-label">
+                    {text(value.feature, value.number)}
+                    {remove(() =>
+                      change(withModified(vary, { ...modified, values: modified.values.filter((v) => v !== value) })),
+                    )}
+                  </div>
+                  <MeasureField
+                    label="pattern.modifiedValue"
+                    unit={number?.angle === true ? 'angle' : 'length'}
+                    range="any"
+                    value={value.value}
+                    change={(next) => {
+                      if (number !== undefined) {
+                        change(withModifiedValue(vary, first, second, number, next));
+                      }
+                    }}
+                  />
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
       <WholeNumberField
         label="pattern.modifiedFirst"
         value={index.first}
@@ -263,17 +311,28 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
           change={(second) => setIndex({ ...index, second })}
         />
       )}
-      <ChoiceField
-        label="pattern.modifiedAdd"
-        value=""
-        options={options}
-        change={(key) => {
-          const number = chosen(key);
-          if (number !== undefined) {
-            change(withModifiedValue(vary, index.first, index.second, number, number.value));
-          }
-        }}
-      />
+      <div className="pm-buttons">
+        <button
+          type="button"
+          className="pm-btn"
+          onClick={() => change(withModified(vary, modifiedAt(vary, index.first, index.second)))}
+        >
+          {t('pattern.modifiedInstanceAdd')}
+        </button>
+      </div>
+      {numbers.length > 0 && (
+        <ChoiceField
+          label="pattern.modifiedAdd"
+          value=""
+          options={options}
+          change={(key) => {
+            const number = chosen(key);
+            if (number !== undefined) {
+              change(withModifiedValue(vary, index.first, index.second, number, number.value));
+            }
+          }}
+        />
+      )}
     </>
   );
 }

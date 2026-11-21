@@ -3,7 +3,7 @@ import type { InstanceIndex } from "./InstanceIndex";
 import type { ParameterValue } from "./ParameterValue";
 
 /**
- * An instance with numbers of its own instead of those its variations give it.
+ * An instance with numbers or a place of its own instead of those its variations and its spacing give it.
  */
 export type ModifiedInstance = { 
 /**
@@ -11,6 +11,14 @@ export type ModifiedInstance = {
  */
 index: InstanceIndex, 
 /**
- * The numbers of the seed features in this instance.
+ * The numbers of the seed in this instance; only for features as the seed.
  */
-values: Array<ParameterValue>, };
+values: Array<ParameterValue>, 
+/**
+ * Its own place along the first direction or arm, from the seed, in mm or rad; none for the place its index gives.
+ */
+first: number | null, 
+/**
+ * Its own place along the second direction or arm.
+ */
+second: number | null, };

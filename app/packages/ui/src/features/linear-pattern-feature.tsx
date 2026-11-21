@@ -411,15 +411,14 @@ function LinearPatternPage({ spec, awaiting, failure, change }: FeaturePageProps
           setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
-      {spec.seed.type === 'features' && (
-        <Section title="pattern.varySection" icon="solidBody">
-          <VaryRows
-            vary={spec.vary}
-            change={(vary) => change({ ...spec, vary })}
-            twoDirections={spec.second !== null}
-          />
-        </Section>
-      )}
+      <Section title="pattern.varySection" icon="solidBody">
+        <VaryRows
+          vary={spec.vary}
+          change={(vary) => change({ ...spec, vary })}
+          twoDirections={spec.second !== null}
+          placeUnit="length"
+        />
+      </Section>
       <Section title="pattern.skipSection" icon="linearPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>

@@ -48,17 +48,21 @@ pub struct Variation {
     pub increments: (f64, f64),
 }
 
-/// The numbers one instance has instead of those its variations give it.
+/// The numbers and the place one instance has instead of those its variations and its spacing give it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ModifiedInstance {
     /// The index of the instance.
     pub index: (u32, u32),
     /// The seed feature or sketch, its number and the value in this instance.
     pub values: Vec<(Name, VariedNumber, f64)>,
+    /// Its place along the first and the second direction or arm, from the seed, in mm or rad, where it has one of its
+    /// own instead of the one of [`position`]; for an instance of one arm of a circular pattern the place along its
+    /// arm.
+    pub place: (Option<f64>, Option<f64>),
 }
 
-/// Instances to vary: numbers of seed features that change from instance to instance, and instances with numbers of
-/// their own. Only for features as the seed.
+/// Instances to vary: numbers of seed features that change from instance to instance, and instances with numbers or a
+/// place of their own. Numbers only for features as the seed; a place for every seed.
 ///
 /// Invariant: none beyond its fields; that every feature is a seed feature with that parameter is checked when the
 /// pattern regenerates.
@@ -74,6 +78,18 @@ impl Vary {
     /// Whether nothing varies.
     pub fn is_empty(&self) -> bool {
         self.variations.is_empty() && self.modified.is_empty()
+    }
+
+    /// The place of the instance `index` along direction or arm `along` (0 the first, 1 the second): its own, if a
+    /// modified instance gives one, else the place of its index there ([`position`]) with `spacing` and `increment`.
+    fn place(&self, index: (u32, u32), along: usize, spacing: f64, increment: f64) -> f64 {
+        let own = self
+            .modified
+            .iter()
+            .find(|m| m.index == index)
+            .and_then(|m| if along == 0 { m.place.0 } else { m.place.1 });
+        let at = if along == 0 { index.0 } else { index.1 };
+        own.unwrap_or_else(|| position(at, spacing, increment))
     }
 
     /// The numbers of the seed in the instance `index`: per variation its value in the seed (of `features` in
@@ -818,14 +834,15 @@ impl PatternFeature {
         let mut values = self.vary.values(features, state, index)?;
         let mut offset = motion.translation();
         if let PatternLayout::Linear { first, second, .. } = &self.layout {
-            let at = [index.0, index.1];
-            for ((direction, &(d, spacing, increment)), i) in std::iter::once(first).chain(second).zip(steps).zip(at) {
+            for (along_index, (direction, &(d, spacing, increment))) in
+                std::iter::once(first).chain(second).zip(steps).enumerate()
+            {
                 let Some(dimension) = direction.direction.dimension().filter(|_| direction.vary_sketch) else {
                     continue;
                 };
                 let sketch = dimension.owning_feature().expect("a dimension belongs to its sketch");
                 let number = VariedNumber::Dimension(dimension.clone());
-                let along = position(i, spacing, increment);
+                let along = self.vary.place(index, along_index, spacing, increment);
                 let value = seed_value(features, state, &sketch, &number)? + along;
                 values.retain(|(f, n, _)| !(*f == sketch && *n == number));
                 values.push((sketch, number, value));
@@ -1026,7 +1043,8 @@ impl PatternFeature {
                         if *seed_only && i > 1 && j > 1 {
                             continue;
                         }
-                        let offset = d1 * position(i, s1, increment1) + d2 * position(j, s2, increment2);
+                        let offset = d1 * self.vary.place((i, j), 0, s1, increment1)
+                            + d2 * self.vary.place((i, j), 1, s2, increment2);
                         instances.push(((i, j), Transform::from_translation(offset)));
                     }
                 }
@@ -1044,7 +1062,7 @@ impl PatternFeature {
                 let turn = |angle: f64| Transform::from_rotation_about(line.origin(), axis, angle);
                 let step1 = step(first).map_err(FeatureError::Parameter)?;
                 for i in 1..=first.count {
-                    instances.push(((i, 1), turn(position(i, step1, first.increment))));
+                    instances.push(((i, 1), turn(self.vary.place((i, 1), 0, step1, first.increment))));
                 }
                 let other = match second {
                     Some(CircularSecond::Symmetric) => Some(*first),
@@ -1054,7 +1072,7 @@ impl PatternFeature {
                 if let Some(other) = other {
                     let step2 = step(&other).map_err(FeatureError::Parameter)?;
                     for j in 2..=other.count {
-                        instances.push(((1, j), turn(-position(j, step2, other.increment))));
+                        instances.push(((1, j), turn(-self.vary.place((1, j), 1, step2, other.increment))));
                     }
                 }
             }

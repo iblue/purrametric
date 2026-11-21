@@ -1,7 +1,7 @@
 import type { Mode } from '@purrametric/store';
 import { describe, expect, it } from 'vitest';
 
-import { NO_VARY, pageSeedParameters, parameterKey, withModifiedValue, withVariation } from './vary';
+import { NO_VARY, pageSeedParameters, parameterKey, withModifiedPlace, withModifiedValue, withVariation } from './vary';
 
 /** The length of the extrusion 4 and the radius of the second set of the fillet 7. */
 const LENGTH = {
@@ -39,11 +39,24 @@ describe('the instances to vary', () => {
     const once = withModifiedValue(NO_VARY, 3, 1, LENGTH, 12);
     const twice = withModifiedValue(once, 3, 1, LENGTH, 14);
     expect(twice.modified).toEqual([
-      { index: { first: 3, second: 1 }, values: [{ feature: 4, number: LENGTH.number, value: 14 }] },
+      {
+        index: { first: 3, second: 1 },
+        values: [{ feature: 4, number: LENGTH.number, value: 14 }],
+        first: null,
+        second: null,
+      },
     ]);
     const other = withModifiedValue(twice, 3, 1, WIDTH, 3);
     expect(other.modified[0]?.values).toHaveLength(2);
     expect(withModifiedValue(other, 2, 1, LENGTH, 11).modified).toHaveLength(2);
+  });
+
+  it('give an instance a place of its own along a direction, and take it back', () => {
+    const placed = withModifiedPlace(NO_VARY, 3, 1, 'first', 45);
+    expect(placed.modified).toEqual([{ index: { first: 3, second: 1 }, values: [], first: 45, second: null }]);
+    const valued = withModifiedValue(placed, 3, 1, LENGTH, 12);
+    expect(valued.modified[0]).toMatchObject({ first: 45, values: [{ value: 12 }] });
+    expect(withModifiedPlace(valued, 3, 1, 'first', null).modified[0]?.first).toBeNull();
   });
 
   it('take the numbers of the seed features from the preview of the page', () => {

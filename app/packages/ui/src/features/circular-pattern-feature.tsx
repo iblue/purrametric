@@ -196,15 +196,14 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
-      {spec.seed.type === 'features' && (
-        <Section title="pattern.varySection" icon="solidBody">
-          <VaryRows
-            vary={spec.vary}
-            change={(vary) => change({ ...spec, vary })}
-            twoDirections={spec.second !== null}
-          />
-        </Section>
-      )}
+      <Section title="pattern.varySection" icon="solidBody">
+        <VaryRows
+          vary={spec.vary}
+          change={(vary) => change({ ...spec, vary })}
+          twoDirections={spec.second !== null}
+          placeUnit="angle"
+        />
+      </Section>
       <Section title="pattern.skipSection" icon="circularPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>

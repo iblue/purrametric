@@ -869,6 +869,8 @@ enum NumberFile {
 struct ModifiedFile {
     index: [u32; 2],
     values: Vec<(NameIndex, NumberFile, f64)>,
+    #[serde(default)]
+    place: [Option<f64>; 2],
 }
 
 /// A number of a feature's parameters; a set by its index.
@@ -1839,6 +1841,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     .iter()
                     .map(|m| ModifiedFile {
                         index: [m.index.0, m.index.1],
+                        place: [m.place.0, m.place.1],
                         values: m
                             .values
                             .iter()
@@ -3094,6 +3097,7 @@ impl NameReader<'_> {
                         .map(|m| {
                             Ok(ModifiedInstance {
                                 index: (m.index[0], m.index[1]),
+                                place: (m.place[0], m.place[1]),
                                 values: m
                                     .values
                                     .iter()

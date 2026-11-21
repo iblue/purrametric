@@ -1391,15 +1391,19 @@ pub struct Variation {
     pub second: f64,
 }
 
-/// An instance with numbers of its own instead of those its variations give it.
+/// An instance with numbers or a place of its own instead of those its variations and its spacing give it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ModifiedInstance {
     /// The index of the instance.
     pub index: InstanceIndex,
-    /// The numbers of the seed features in this instance.
+    /// The numbers of the seed in this instance; only for features as the seed.
     pub values: Vec<ParameterValue>,
+    /// Its own place along the first direction or arm, from the seed, in mm or rad; none for the place its index gives.
+    pub first: Option<f64>,
+    /// Its own place along the second direction or arm.
+    pub second: Option<f64>,
 }
 
 /// A number of a seed feature with its value in one instance.

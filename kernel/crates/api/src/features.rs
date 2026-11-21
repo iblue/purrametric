@@ -1709,6 +1709,8 @@ fn vary_view(vary: &KernelVary, names: &mut NameTable) -> Vary {
                     first: m.index.0,
                     second: m.index.1,
                 },
+                first: m.place.0,
+                second: m.place.1,
                 values: m
                     .values
                     .iter()
@@ -1746,6 +1748,7 @@ fn kernel_vary(vary: &Vary, names: &NameTable) -> Result<KernelVary, Refusal> {
             .map(|m| {
                 Ok(KernelModified {
                     index: (m.index.first, m.index.second),
+                    place: (m.first, m.second),
                     values: m
                         .values
                         .iter()

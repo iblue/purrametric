@@ -3334,6 +3334,8 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
             }],
             modified: vec![ModifiedInstance {
                 index: InstanceIndex { first: 2, second: 1 },
+                first: Some(25.0),
+                second: None,
                 values: vec![ParameterValue {
                     feature: extrusion,
                     number: VariedNumber::Parameter {
@@ -3380,6 +3382,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
             if features == &vec![opened.features[1].name]
                 && vary.variations.len() == 1
                 && vary.modified[0].values[0].value == 7.0
+                && vary.modified[0].first == Some(25.0)
     ));
     assert_eq!(views[0].bodies.len(), 3);
 }

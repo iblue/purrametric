@@ -472,6 +472,7 @@ fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_i
             crate::VariedNumber::Parameter(crate::FeatureParameter::Extent),
             5.0,
         )],
+        place: (None, None),
     };
     let (block, at, _) = run(crate::Vary {
         variations: vec![grow.clone()],
