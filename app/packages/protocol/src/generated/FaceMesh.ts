@@ -20,6 +20,12 @@ face: NameId,
  */
 body: NameId, 
 /**
+ * The feature the face belongs to by its name (the feature that created it, also a pattern or a mirror for a
+ * copy), so that a page can take a feature by one of its faces; none for a face between the objects of several
+ * features.
+ */
+feature: NameId | null, 
+/**
  * Whether its surface is a plane, so that a sketch can be placed on it.
  */
 planar: boolean, 

@@ -17,6 +17,7 @@ export function mesh(
     face,
     body,
     planar: true,
+    feature: null,
     positions: empty,
     normals: empty,
     sideNormals: empty,

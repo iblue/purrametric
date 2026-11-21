@@ -11,6 +11,7 @@ function mesh(face: number, body: number): Revived<FaceMesh> {
     face,
     body,
     planar: true,
+    feature: null,
     positions: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]),
     normals: Float32Array.from([0, 0, 1, 0, 0, 1, 0, 0, 1]),
     sideNormals: new Float32Array(9),

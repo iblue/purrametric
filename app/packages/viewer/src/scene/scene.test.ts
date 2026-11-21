@@ -72,6 +72,7 @@ function curvedTriangle(): Revived<FaceMesh> {
     face: 1,
     body: 2,
     planar: false,
+    feature: null,
     positions: Float32Array.from([1, 0, 0, 0, 1, 0, 1, 0, 1]),
     normals: Float32Array.from([1, 0, 0, 0, 1, 0, 1, 0, 0]),
     sideNormals: Float32Array.from([s, s, 0, s, s, 0, 1, 0, 0]),

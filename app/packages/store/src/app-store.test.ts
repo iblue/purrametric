@@ -64,6 +64,7 @@ function wireMesh(face: number, edge: number): FaceMesh {
     face,
     body: 1,
     planar: true,
+    feature: null,
     positions: f32,
     normals: f32,
     sideNormals: f32,

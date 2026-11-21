@@ -149,6 +149,10 @@ pub struct FaceMesh {
     pub face: NameId,
     /// The body the face belongs to.
     pub body: NameId,
+    /// The feature the face belongs to by its name (the feature that created it, also a pattern or a mirror for a
+    /// copy), so that a page can take a feature by one of its faces; none for a face between the objects of several
+    /// features.
+    pub feature: Option<NameId>,
     /// Whether its surface is a plane, so that a sketch can be placed on it.
     pub planar: bool,
     /// Corner points of all triangles, each once: `x, y, z` per point.

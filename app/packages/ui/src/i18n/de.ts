@@ -627,7 +627,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'seed.kind.features': 'Features',
   'seed.kind.bodies': 'Körper',
   'seed.features': 'Features',
-  'seed.featuresHint': 'Die Features im Baum anklicken.',
+  'seed.featuresHint': 'Die Features im Baum oder eine ihrer Flächen anklicken.',
   'seed.bodies': 'Körper',
   'seed.bodiesHint': 'Eine Fläche jedes Körpers wählen.',
   'seed.kind.planes': 'Ebenen',

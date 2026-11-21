@@ -3300,6 +3300,14 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         2,
         "the extrusion again in the mirror image, a body of its own"
     );
+    // Every face names its feature: the new faces of the view, those of the image, the mirror.
+    assert!(!views[0].faces.is_empty());
+    assert!(
+        views[0]
+            .faces
+            .iter()
+            .all(|f| f.feature == Some(mirrored.features[2].name))
+    );
     let linear = FeatureSpec::LinearPattern {
         seed: features,
         first: LinearDirection {

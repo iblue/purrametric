@@ -274,6 +274,7 @@ fn face_mesh(
     FaceMesh {
         face: names.id(face.name()),
         body,
+        feature: face.name().owning_feature().map(|feature| names.id(&feature)),
         planar: matches!(face.surface(), Surface::Plane(_)),
         positions: writer.push_f32(&flat(&mesh.points, None)),
         normals: writer.push_f32(&flat(&mesh.normals, None)),

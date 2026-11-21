@@ -198,7 +198,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 
 1. **Bodies** (gebaut): Abschnitte 1 bis 4, 6, 7; Protokoll, Datei, UI.
 2. **Instances to Skip in der UI** (gebaut, Abschnitt 10): `PatternFeature::markers`, die Marker in der Antwort auf die Vorschau, Marker im Viewer, Liste auf der Seite.
-3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum).
+3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum oder auf eine ihrer Faces: Der Kernel nennt in der Ansicht zu jeder Face ihr Feature, `Name::owning_feature`).
    **Geometry pattern** (Abschnitt 9) ist noch offen.
 4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
 5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
@@ -211,7 +211,6 @@ Jede Stufe hat Kernel, Protokoll, Datei und UI und hält main grün.
 
 ### Offene Punkte
 
-- Wir wählen über den Baum; die Face → Feature braucht eine Antwort des Kernels, welchem Feature eine Face gehört.
 - Ob sie in einem Pattern zusammen vorkommen dürfen, ist zu prüfen; bis dahin hat ein Pattern eine Art.
 
 ## Nicht in diesem Umbau

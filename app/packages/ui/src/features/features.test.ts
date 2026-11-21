@@ -459,6 +459,7 @@ function face(name: number, planar: boolean): Revived<FaceMesh> {
   return {
     face: name,
     body: 9,
+    feature: 21,
     planar,
     positions: empty,
     normals: empty,
@@ -1694,7 +1695,12 @@ describe('the seed of a pattern or a mirror', () => {
     const bodyField = fields.find((field) => field.id === 'bodies');
     const picked = features?.pick(linearOf({ type: 'bodies', bodies: [9] }), { kind: 'feature', name: 4 }, state);
     expect(picked?.seed).toEqual({ type: 'features', features: [4] });
-    expect(features?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)).toBeNull();
+    expect(
+      features?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)?.seed,
+    ).toEqual({
+      type: 'features',
+      features: [4, 21],
+    });
     expect(
       bodyField?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'feature', name: 4 }, state),
     ).toBeNull();
@@ -1711,6 +1717,14 @@ describe('the seed of a pattern or a mirror', () => {
     expect(picked?.seed).toEqual({ type: 'planes', planes: [PLANE] });
     expect(planes?.pick(linearOf({ type: 'planes', planes: [] }), { kind: 'face', name: 1 }, state)).toBeNull();
     expect(withSeedKind({ type: 'planes', planes: [PLANE] }, 'bodies')).toEqual({ type: 'bodies', bodies: [] });
+  });
+
+  it('takes a feature also by one of its faces, as the kernel names the feature of the face', () => {
+    const state = stateWithFaces([]);
+    const fields = FEATURES.linearPattern.fields(linearOf({ type: 'features', features: [] }));
+    const features = fields.find((field) => field.id === 'features');
+    const picked = features?.pick(linearOf({ type: 'features', features: [] }), { kind: 'face', name: 1 }, state);
+    expect(picked?.seed).toEqual({ type: 'features', features: [21] });
   });
 
   it('renames only the names of its own kind', () => {

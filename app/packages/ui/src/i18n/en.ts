@@ -609,7 +609,7 @@ export const en = {
   'seed.kind.features': 'Features',
   'seed.kind.bodies': 'Bodies',
   'seed.features': 'Features',
-  'seed.featuresHint': 'Click the features in the tree.',
+  'seed.featuresHint': 'Click the features in the tree or one of their faces.',
   'seed.bodies': 'Bodies',
   'seed.bodiesHint': 'Pick a face of each body.',
   'seed.kind.planes': 'Planes',

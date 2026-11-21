@@ -2,7 +2,7 @@
 // features, each picked by its row in the feature tree; or construction planes. Which features can be copied, and how, is the kernel's
 // decision when the feature regenerates.
 import type { NameId, Revived, Seed } from '@purrametric/protocol';
-import type { AppState } from '@purrametric/store';
+import { type AppState, inputView } from '@purrametric/store';
 
 import { CheckField, ChoiceField, type ChoiceOption, SelectionBox } from './fields';
 import { nameListField, type PickedObject, pickedBody, type SpecField, startingBodies } from './feature-module';
@@ -98,8 +98,13 @@ const SEED_FIELDS: Readonly<
     accept: (hit, state) => pickedBody(hit, state),
   },
   features: {
-    texts: { id: 'features', label: 'seed.features', hint: 'seed.featuresHint', kinds: [] },
-    accept: (hit) => (hit.kind === 'feature' ? hit.name : null),
+    texts: { id: 'features', label: 'seed.features', hint: 'seed.featuresHint', kinds: ['face'] },
+    accept: (hit, state) => {
+      if (hit.kind === 'feature') {
+        return hit.name;
+      }
+      return hit.kind === 'face' ? (inputView(state).faces.get(hit.name)?.feature ?? null) : null;
+    },
   },
   planes: {
     texts: { id: 'planes', label: 'seed.planes', hint: 'seed.planesHint', kinds: ['plane'] },
@@ -109,7 +114,8 @@ const SEED_FIELDS: Readonly<
 
 /**
  * The fields of the seed of parameters of type `S` that hold it where `get` and `set` say, one per kind: the bodies,
- * each picked by one of its faces; the features, each picked by its row in the tree; the construction planes, picked
+ * each picked by one of its faces; the features, each picked by its row in the tree or by one of its faces (the feature
+ * the kernel names for the face); the construction planes, picked
  * in the view or in the tree. A field holds nothing while the seed is of another kind; a pick into it switches the
  * seed to its kind. Renaming touches the seed only through the field of its kind.
  *
