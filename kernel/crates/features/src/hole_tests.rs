@@ -1151,7 +1151,7 @@ fn propagated_copies_keep_their_threads_for_a_copied_hole_and_for_a_copied_body(
         seed_only: false,
     };
     let name = part.new_feature_name(Token::LinearPattern);
-    let seed = crate::Seed::Bodies(vec![body]);
+    let seed = crate::Seed::bodies(vec![body]);
     let at = part.insert(Feature::Pattern(crate::PatternFeature::new(
         name,
         layout,

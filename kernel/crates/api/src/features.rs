@@ -280,7 +280,6 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
             seed: seed_view(f.seed(), names),
-            merge: f.merge(),
             propagate: f.propagate(),
         },
         Feature::Pattern(f) => pattern_view(f, names),
@@ -540,8 +539,9 @@ fn point_view(choice: &KernelPoint, names: &mut NameTable) -> PointChoice {
 /// The wire form of the seed of a pattern or a mirror.
 fn seed_view(seed: &KernelSeed, names: &mut NameTable) -> Seed {
     match seed {
-        KernelSeed::Bodies(bodies) => Seed::Bodies {
+        KernelSeed::Bodies { bodies, operation } => Seed::Bodies {
             bodies: bodies.iter().map(|r| names.id(r.name())).collect(),
+            operation: operation_view(operation, names),
         },
         KernelSeed::Features(features) => Seed::Features {
             features: features.iter().map(|f| names.id(f)).collect(),
@@ -559,12 +559,13 @@ fn seed_view(seed: &KernelSeed, names: &mut NameTable) -> Seed {
 /// Those of making a reference to a body or a plane; [`Refusal::BadRequest`] for a number the session never gave.
 fn kernel_seed(seed: &Seed, input: &mut Input<'_>, names: &NameTable) -> Result<KernelSeed, Refusal> {
     match seed {
-        Seed::Bodies { bodies } => Ok(KernelSeed::Bodies(
-            bodies
+        Seed::Bodies { bodies, operation } => Ok(KernelSeed::Bodies {
+            bodies: bodies
                 .iter()
                 .map(|&id| reference(id, input, names))
                 .collect::<Result<_, _>>()?,
-        )),
+            operation: kernel_operation(operation, input, names)?,
+        }),
         Seed::Planes { planes } => Ok(KernelSeed::Planes(
             planes
                 .iter()
@@ -942,17 +943,10 @@ pub fn build_feature(
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
         }
-        FeatureSpec::Mirror {
-            plane,
-            seed,
-            merge,
-            propagate,
-        } => {
+        FeatureSpec::Mirror { plane, seed, propagate } => {
             let plane = kernel_choice(plane, input, names)?;
             let seed = kernel_seed(seed, input, names)?;
-            Ok(Feature::Mirror(MirrorFeature::new(
-                name, plane, seed, *merge, *propagate,
-            )))
+            Ok(Feature::Mirror(MirrorFeature::new(name, plane, seed, *propagate)))
         }
         FeatureSpec::LinearPattern {
             seed,

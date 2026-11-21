@@ -140,8 +140,7 @@ fn a_later_feature_finds_what_remains_and_misses_what_went() {
     let mirror = MirrorFeature::new(
         name,
         PlaneChoice::Base(BasePlane::Front),
-        Seed::Bodies(vec![sheet]),
-        false,
+        Seed::bodies(vec![sheet]),
         false,
     );
     let mirrored = part.insert(Feature::Mirror(mirror));

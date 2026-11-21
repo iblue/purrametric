@@ -587,7 +587,7 @@ impl PatternFeature {
     ///     LinearDirection { direction, flip: false, spacing, count, up_to: None, increment: 0.0, vary_sketch: false };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
-    /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)], false);
+    /// let pattern = PatternFeature::new(name.clone(), layout, Seed::bodies(Vec::new()), vec![(3, 1)], false);
     /// assert_eq!(pattern.header().name(), &name);
     /// assert_eq!(pattern.layout().kind(), Token::LinearPattern);
     /// assert_eq!(pattern.skip(), &[(3, 1)]);
@@ -736,8 +736,8 @@ impl PatternFeature {
     ///    the seed not among the instances to skip.
     /// 2. **Resolving:** the directions or the axis (`AxisChoice::chosen`: an object gives a line, a normal or
     ///    nothing), each reversed with its flag; a linear direction takes the direction of a line or a normal, the
-    ///    axis of a circular pattern needs a line. Then the seed ([`Seed::resolve`]): the bodies by the common rules, or
-    ///    the seed features.
+    ///    axis of a circular pattern needs a line. Then the seed ([`Seed::resolve`]): the bodies by the common rules
+    ///    with the scope of the operation of their copies, or the seed features.
     /// 3. **Instances:** the indices of the layout ([`PatternLayout`]) in their order, each with its motion; for two
     ///    linear directions first the check that they are not parallel: |d₁ × d₂| times the diagonal of the box of the
     ///    seed at most the linear resolution. The box of the seed is that of the bodies or of the faces the seed
@@ -748,12 +748,15 @@ impl PatternFeature {
     ///    coinciding instances only the one of the smallest index is made: they are united, the seed always kept.
     /// 5. **Copies:** per instance that is not skipped, in the order of the indices, per body in the order of their
     ///    names, a copy moved by the motion of the instance and named after its original with the name of the
-    ///    instance (`copies::image`, [`PatternFeature::instance_name`]): a body of its own, never united; or the seed
+    ///    instance (`copies::image`, [`PatternFeature::instance_name`]); or the seed
     ///    features regenerated again where the motion puts them ([`crate::Seed`]), each on the state the one before
     ///    left, the objects they create named as copies with the name of the instance. An instance in which a seed
     ///    feature has no effect (its tools reach no body of its scope) is not made, and the pattern warns
     ///    ([`FeatureWarning::CopyWithoutEffect`]).
-    /// 6. **Naming** at the end of the feature, as for every feature.
+    /// 6. **Operation** of the copies of bodies, all instances together ([`crate::seed::Seeds::apply`]): as the tools
+    ///    of an extrude, each a body of its own, or all united with, subtracted from or intersected with the bodies of
+    ///    the scope.
+    /// 7. **Naming** at the end of the feature, as for every feature.
     ///
     /// A pattern whose instances are all skipped, or whose counts are all 1, copies nothing and leaves the part as it
     /// is. A copy carries no cosmetic thread, as an image of a mirror carries none.
@@ -764,12 +767,13 @@ impl PatternFeature {
     /// for the numbers; [`FeatureError::Reference`] for a direction, the axis or a body;
     /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; those of [`Seed::resolve`];
     /// [`ParameterError::DirectionsParallel`]; [`FeatureError::Instance`] with
-    /// the index for a seed feature that fails in an instance.
+    /// the index for a seed feature that fails in an instance; those of the operation of the copies
+    /// ([`crate::seed::Seeds::apply`]).
     ///
     /// # Cost
     /// The resolutions; the box of the seed; O(N log N) for N instances to sort them plus the pairs compared; per
-    /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them; per instance and seed
-    /// feature its regeneration.
+    /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them; the booleans of the
+    /// operation of the copies; per instance and seed feature its regeneration.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         self.layout.check().map_err(FeatureError::Parameter)?;
         if self.skip.contains(&SEED) {
@@ -790,8 +794,9 @@ impl PatternFeature {
         }
         let features = match &seeds {
             Seeds::Features(features) => features.clone(),
-            Seeds::Bodies(_) | Seeds::Planes(_) => Vec::new(),
+            Seeds::Bodies { .. } | Seeds::Planes(_) => Vec::new(),
         };
+        let mut copies = Vec::new();
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
             let copy = CopyOf {
                 owner: feature.clone(),
@@ -807,14 +812,15 @@ impl PatternFeature {
                     feature,
                     error: Box::new(error),
                 })?;
-            if let Copied::WithoutEffect(feature) = copied {
-                ctx.warn(FeatureWarning::CopyWithoutEffect {
+            match copied {
+                Copied::Made(made) => copies.extend(made),
+                Copied::WithoutEffect(feature) => ctx.warn(FeatureWarning::CopyWithoutEffect {
                     index: Some(*index),
                     feature,
-                });
+                }),
             }
         }
-        Ok(())
+        seeds.apply(ctx, &copies)
     }
 
     /// The motion of the copy of the instance `index` and the numbers of its seed ([`Vary`]): per direction with Vary

@@ -1,5 +1,7 @@
 //! What a pattern or a mirror copies, its seed: bodies, features, or construction planes. A copy of bodies is a copy of
-//! each body moved by the motion of the copy ([`crate::copies::image`]); a copy of a construction plane is a new plane
+//! each body moved by the motion of the copy ([`crate::copies::image`]); the copies of all instances are then the tools
+//! of the operation of the seed, as the tools of an extrude are ([`ToolOperation::apply`]). A copy of a construction
+//! plane is a new plane
 //! through the image of the plane. A copy of features is the seed features regenerated again where
 //! the motion puts them, by one rule for every feature:
 //!
@@ -16,7 +18,7 @@
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Transform};
 use pm_sketch::{SketchEdit, SketchRef};
-use pm_topology::BodyId;
+use pm_topology::{BodyId, BodyKind};
 
 use crate::copies::{CopyOf, image};
 use crate::error::{FeatureError, ParameterError};
@@ -27,18 +29,26 @@ use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::state::{PlaneEntry, State};
 use crate::thread::ThreadEntry;
-use crate::tool::bodies_box;
+use crate::tool::{Tool, ToolOperation, bodies_box};
 
 /// What a pattern or a mirror copies.
 ///
 /// Invariant: none beyond its fields; that there is something to copy is checked when the feature regenerates.
 ///
 /// # Cost
-/// A pointer per body or per feature, 8 bytes each.
+/// A pointer per body or per feature, 8 bytes each; for bodies the operation with its scope.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Seed {
-    /// Bodies, solids or sheets, each copied as a body of its own.
-    Bodies(Vec<Reference>),
+    /// Bodies, solids or sheets, each copied; the copies of all instances are the tools of `operation`.
+    Bodies {
+        /// The bodies.
+        bodies: Vec<Reference>,
+        /// What happens to the copies, as to the tools of an extrude ([`ToolOperation::apply`]): each a body of its
+        /// own, or united with, subtracted from or intersected with the bodies of its scope, all copies in one
+        /// operation. Uniting the images of a mirror with their originals (merge solids) is `Add` with the bodies of
+        /// the seed as the scope. Any operation but `NewBody` takes solids.
+        operation: ToolOperation,
+    },
     /// Features of the part before the pattern or the mirror, by their names, regenerated again for each copy in the
     /// order of the part.
     Features(Vec<Name>),
@@ -47,38 +57,78 @@ pub enum Seed {
 }
 
 impl Seed {
-    /// The references of the seed: the bodies or the planes; none for features, which are no objects of a state.
-    pub fn references(&self) -> &[Reference] {
-        match self {
-            Seed::Bodies(references) | Seed::Planes(references) => references,
-            Seed::Features(_) => &[],
+    /// Bodies as the seed, each copy a body of its own ([`ToolOperation::NewBody`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{Seed, ToolOperation};
+    ///
+    /// let seed = Seed::bodies(Vec::new());
+    /// assert!(matches!(seed, Seed::Bodies { operation: ToolOperation::NewBody, .. }));
+    /// ```
+    pub fn bodies(bodies: Vec<Reference>) -> Seed {
+        Seed::Bodies {
+            bodies,
+            operation: ToolOperation::NewBody,
         }
     }
 
-    /// The references of the seed, writable.
-    pub(crate) fn references_mut(&mut self) -> &mut [Reference] {
+    /// Bodies as the seed, each united with its copies (merge solids): [`ToolOperation::Add`] with the bodies as the
+    /// scope.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{Seed, ToolOperation};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let body = Reference::restore(EntityKind::Body, Name::numbered(None, Token::Extrude, 1));
+    /// let seed = Seed::merged(vec![body.clone()]);
+    /// assert_eq!(seed, Seed::Bodies { bodies: vec![body.clone()], operation: ToolOperation::Add(vec![body]) });
+    /// ```
+    pub fn merged(bodies: Vec<Reference>) -> Seed {
+        Seed::Bodies {
+            operation: ToolOperation::Add(bodies.clone()),
+            bodies,
+        }
+    }
+
+    /// The references of the seed: the bodies and then the scope of their operation, or the planes; none for features,
+    /// which are no objects of a state.
+    pub fn references(&self) -> Vec<&Reference> {
         match self {
-            Seed::Bodies(references) | Seed::Planes(references) => references,
-            Seed::Features(_) => &mut [],
+            Seed::Bodies { bodies, operation } => bodies.iter().chain(operation.scope()).collect(),
+            Seed::Planes(references) => references.iter().collect(),
+            Seed::Features(_) => Vec::new(),
+        }
+    }
+
+    /// The references of the seed in the order of [`Seed::references`], writable.
+    pub(crate) fn references_mut(&mut self) -> Vec<&mut Reference> {
+        match self {
+            Seed::Bodies { bodies, operation } => bodies.iter_mut().chain(operation.scope_mut()).collect(),
+            Seed::Planes(references) => references.iter_mut().collect(),
+            Seed::Features(_) => Vec::new(),
         }
     }
 
     /// The seed features by their names; none for bodies and planes.
     pub fn features(&self) -> &[Name] {
         match self {
-            Seed::Bodies(_) | Seed::Planes(_) => &[],
+            Seed::Bodies { .. } | Seed::Planes(_) => &[],
             Seed::Features(features) => features,
         }
     }
 
-    /// The seed resolved in `ctx`: the bodies its references at `first` and after resolve to, ordered by name; the
-    /// planes they resolve to, each with [`Need::One`], each once, in their order; or the seed features found among the
+    /// The seed resolved in `ctx`: the bodies its references at `first` and after resolve to, ordered by name, with
+    /// the bodies of the scope of their operation ([`ToolOperation::resolve_scope`]); the planes they resolve to, each with [`Need::One`], each once, in their order; or the seed features found among the
     /// features before the one of `ctx`, in the order of the part. A suppressed seed
     /// feature is in the part as if it were not: it is left out.
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a body or a plane that does not resolve; [`ParameterError::TooFewBodies`],
-    /// [`ParameterError::TooFewPlanes`] or [`ParameterError::TooFewFeatures`] if nothing is left; [`ParameterError::SeedNotBefore`] for a feature that is
+    /// [`ParameterError::TooFewPlanes`] or [`ParameterError::TooFewFeatures`] if nothing is left; for bodies with an
+    /// operation other than `NewBody` [`ParameterError::NotSolid`] for a sheet among them or in the scope, and those of
+    /// [`ToolOperation::resolve_scope`]; [`ParameterError::SeedNotBefore`] for a feature that is
     /// not before the one of `ctx`; [`ParameterError::NotPatternable`] for a feature that changes no body or has
     /// nothing that moves with a copy (no sketch and no object of an earlier seed feature).
     ///
@@ -86,12 +136,23 @@ impl Seed {
     /// The resolutions of the bodies; O(features of the part + references of the seed features) for features.
     pub(crate) fn resolve<'r>(&self, ctx: &mut Regeneration<'r>, first: usize) -> Result<Seeds<'r>, FeatureError> {
         match self {
-            Seed::Bodies(bodies) => {
+            Seed::Bodies { bodies, operation } => {
                 let resolved = ctx.resolve_bodies(first..first + bodies.len())?;
                 if resolved.is_empty() {
                     return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
                 }
-                Ok(Seeds::Bodies(resolved))
+                if *operation != ToolOperation::NewBody {
+                    let world = ctx.input().world();
+                    if let Some((name, _)) = resolved.iter().find(|(_, b)| world.body(*b).kind() != BodyKind::Solid) {
+                        return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+                    }
+                }
+                let scope = operation.resolve_scope(ctx, first + bodies.len())?;
+                Ok(Seeds::Bodies {
+                    bodies: resolved,
+                    operation: operation.clone(),
+                    scope,
+                })
             }
             Seed::Planes(planes) => {
                 let mut resolved = Vec::new();
@@ -270,8 +331,12 @@ pub(crate) fn seed_value(
 
 /// A seed resolved in the state before the pattern or the mirror ([`Seed::resolve`]).
 pub(crate) enum Seeds<'f> {
-    /// The bodies with their names, ordered by name.
-    Bodies(Vec<(Name, BodyId)>),
+    /// The bodies with their names, ordered by name; the operation of their copies and the bodies of its scope.
+    Bodies {
+        bodies: Vec<(Name, BodyId)>,
+        operation: ToolOperation,
+        scope: Vec<BodyId>,
+    },
     /// The seed features, in the order of the part.
     Features(Vec<&'f Feature>),
     /// The construction planes, by their indices in the planes of the state.
@@ -287,7 +352,7 @@ impl Seeds<'_> {
     /// O(faces of the bodies) for bodies; O(faces of the part) for features.
     pub(crate) fn bounds(&self, state: &State) -> Box3 {
         match self {
-            Seeds::Bodies(bodies) => {
+            Seeds::Bodies { bodies, .. } => {
                 let ids: Vec<BodyId> = bodies.iter().map(|(_, body)| *body).collect();
                 bodies_box(state, &ids)
             }
@@ -346,7 +411,7 @@ impl Seeds<'_> {
         values: &[SeedValue],
     ) -> Result<Copied, (Name, FeatureError)> {
         match self {
-            Seeds::Bodies(bodies) => {
+            Seeds::Bodies { bodies, .. } => {
                 let ids: Vec<BodyId> = bodies.iter().map(|(_, body)| *body).collect();
                 if propagate {
                     copy_threads(ctx.state_mut(), &ids, motion, copy);
@@ -373,6 +438,40 @@ impl Seeds<'_> {
                 Ok(Copied::Made(Vec::new()))
             }
         }
+    }
+
+    /// Applies the operation of a seed of bodies to `copies`, the copies of the bodies of all instances the feature
+    /// made ([`Seeds::copy`]), as an extrude applies its operation to its tools ([`ToolOperation::apply`]): nothing for
+    /// `NewBody`, and nothing for features and planes, whose copies act by their own operations. Every copy is a tool,
+    /// told apart after a union by its first face and named in an error by its name.
+    ///
+    /// # Errors
+    /// Those of [`ToolOperation::apply`]: [`ParameterError::NoContact`] with the copies that would stay bodies of their
+    /// own under `Add`, [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`], and the errors of the
+    /// booleans.
+    ///
+    /// # Cost
+    /// That of [`ToolOperation::apply`] on the copies, plus a visit of the faces of each copy for its first face.
+    pub(crate) fn apply(&self, ctx: &mut Regeneration<'_>, copies: &[BodyId]) -> Result<(), FeatureError> {
+        let Seeds::Bodies { operation, scope, .. } = self else {
+            return Ok(());
+        };
+        if *operation == ToolOperation::NewBody || copies.is_empty() {
+            return Ok(());
+        }
+        let world = ctx.state().world();
+        let tools: Vec<Tool> = copies
+            .iter()
+            .map(|&body| {
+                let copy = world.body(body);
+                Tool {
+                    body,
+                    marker: copy.faces().next().expect("a copy of a solid has faces").name().clone(),
+                    regions: vec![copy.name().clone()],
+                }
+            })
+            .collect();
+        operation.apply(ctx, scope, &tools)
     }
 }
 

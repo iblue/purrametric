@@ -855,7 +855,7 @@ fn a_pattern_and_a_mirror_of_a_plane_make_planes_through_its_images() {
         assert!(near(frame.z(), plane_frame(&part, at).z()));
     }
     let name = part.new_feature_name(Token::Mirror);
-    let mirror = crate::MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, false, false);
+    let mirror = crate::MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, false);
     let mirrored = part.insert(Feature::Mirror(mirror));
     part.regenerate(mirrored).expect("the plane mirrors");
     let state = part.state_after(mirrored).expect("computed");

@@ -1,17 +1,32 @@
-// What a pattern or a mirror copies, its seed, on their pages: bodies, each picked by one of its faces in the 3D view;
-// features, each picked by its row in the feature tree; or construction planes. Which features can be copied, and how, is the kernel's
-// decision when the feature regenerates.
-import type { NameId, Revived, Seed } from '@purrametric/protocol';
+// What a pattern or a mirror copies, its seed, on their pages: bodies, each picked by one of its faces in the 3D view,
+// with what happens to their copies (as to the tool bodies of an extrusion: new bodies, or added to, removed from or
+// intersected with bodies); features, each picked by its row in the feature tree; or construction planes. Which
+// features can be copied, and how, is the kernel's decision when the feature regenerates.
+import type { NameId, Revived, Seed, ToolOperation } from '@purrametric/protocol';
 import { type AppState, inputView } from '@purrametric/store';
 
 import { CheckField, ChoiceField, type ChoiceOption, SelectionBox } from './fields';
 import { nameListField, type PickedObject, pickedBody, type SpecField, startingBodies } from './feature-module';
+import { OperationRows, operationScopeField } from './tool-body';
 
 /** The seed in the parameters of a pattern or a mirror. */
 export type SeedSpec = Revived<Seed>;
 
 /** The kinds of seeds, as the page offers them. */
 export type SeedKind = SeedSpec['type'];
+
+/** Each copy a body of its own: the operation of the copies of a new seed of bodies. */
+const NEW_BODIES: Revived<ToolOperation> = { type: 'newBody' };
+
+/**
+ * Bodies as the seed, each copy a body of its own.
+ *
+ * # Preconditions
+ * None.
+ */
+export function bodiesSeed(bodies: readonly NameId[]): SeedSpec {
+  return { type: 'bodies', bodies, operation: NEW_BODIES };
+}
 
 /** The options of the kind of the seed. */
 const SEED_KINDS: readonly ChoiceOption<SeedKind>[] = [
@@ -38,14 +53,14 @@ export function startingSeed(state: AppState): SeedSpec {
   if (features.length > 0) {
     return { type: 'features', features };
   }
-  return planes.length > 0 ? { type: 'planes', planes } : { type: 'bodies', bodies: startingBodies(state) };
+  return planes.length > 0 ? { type: 'planes', planes } : bodiesSeed(startingBodies(state));
 }
 
-/** The seed of the kind `kind` with the names `names`. */
-function seedOf(kind: SeedKind, names: readonly NameId[]): SeedSpec {
+/** The seed of the kind `kind` with the names `names`; bodies with the operation of their copies in `seed`, if it has bodies. */
+function seedOf(kind: SeedKind, names: readonly NameId[], seed?: SeedSpec): SeedSpec {
   switch (kind) {
     case 'bodies':
-      return { type: 'bodies', bodies: names };
+      return seed?.type === 'bodies' ? { ...seed, bodies: names } : bodiesSeed(names);
     case 'features':
       return { type: 'features', features: names };
     case 'planes':
@@ -80,8 +95,11 @@ export function seedComplete(seed: SeedSpec): boolean {
   return namesOf(seed).length > 0;
 }
 
-/** The fields of a seed, one per kind, of which the page shows the one of the kind of the seed. */
-export type SeedFields<S> = Readonly<Record<SeedKind, SpecField<S>>>;
+/**
+ * The fields of a seed, one per kind, of which the page shows the one of the kind of the seed, and the field of the
+ * scope of the operation of the copies of bodies.
+ */
+export type SeedFields<S> = Readonly<Record<SeedKind | 'scope', SpecField<S>>>;
 
 /** What a field of a kind of seed shows and takes: its texts, what the view picks, and the name a pick stands for. */
 const SEED_FIELDS: Readonly<
@@ -131,17 +149,27 @@ export function seedFields<S>(get: (spec: S) => SeedSpec, set: (spec: S, seed: S
         const seed = get(spec);
         return seed.type === kind ? namesOf(seed) : [];
       },
-      (spec, list) => set(spec, seedOf(kind, list)),
+      (spec, list) => set(spec, seedOf(kind, list, get(spec))),
       (hit, _, state) => accept(hit, state),
     );
     return { ...names, renamed: (spec, rename) => (get(spec).type === kind ? names.renamed(spec, rename) : spec) };
   };
-  return { bodies: field('bodies'), features: field('features'), planes: field('planes') };
+  const scope = operationScopeField<S>(
+    (spec) => {
+      const seed = get(spec);
+      return seed.type === 'bodies' ? seed.operation : null;
+    },
+    (spec, operation) => {
+      const seed = get(spec);
+      return seed.type === 'bodies' ? set(spec, { ...seed, operation }) : spec;
+    },
+  );
+  return { bodies: field('bodies'), features: field('features'), planes: field('planes'), scope };
 }
 
 /** Every field of `fields`, in the order the page lists them. */
 export function allSeedFields<S>(fields: SeedFields<S>): readonly SpecField<S>[] {
-  return [fields.features, fields.bodies, fields.planes];
+  return [fields.features, fields.bodies, fields.scope, fields.planes];
 }
 
 /** Properties of the rows of a seed. */
@@ -157,8 +185,8 @@ export interface SeedRowsProps<S> {
 }
 
 /**
- * The rows of a seed: its kind, the selection box of its kind, and whether the copies take the
- * visual properties of their originals.
+ * The rows of a seed: its kind, the selection box of its kind, for bodies the operation of their copies with its
+ * scope, and whether the copies take the visual properties of their originals.
  */
 export function SeedRows<S>({ fields, spec, seed, change, setSeed, propagate, setPropagate }: SeedRowsProps<S>) {
   return (
@@ -170,6 +198,15 @@ export function SeedRows<S>({ fields, spec, seed, change, setSeed, propagate, se
         change={(kind) => setSeed(withSeedKind(seed, kind))}
       />
       <SelectionBox field={fields[seed.type]} spec={spec} change={change} />
+      {seed.type === 'bodies' && (
+        <OperationRows
+          operation={seed.operation}
+          setOperation={(operation) => setSeed({ ...seed, operation })}
+          scope={fields.scope}
+          spec={spec}
+          change={change}
+        />
+      )}
       <CheckField label="seed.propagate" checked={propagate} change={setPropagate} />
     </>
   );

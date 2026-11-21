@@ -223,8 +223,9 @@ pub enum ParameterError {
     },
     /// Trim surface: no tool cuts these sheets, which would stay whole or go as a whole. The sheets, sorted.
     NothingTrimmed(Vec<Name>),
-    /// Extrude with `Add`: a tool touches no body of the scope, or only in an edge or a point, and would stay a body
-    /// of its own. The regions of the profiles whose tools stay separate, sorted.
+    /// Extrude with `Add`, or a pattern or a mirror whose copies of bodies are added: a tool touches no body of the
+    /// scope, or only in an edge or a point, and would stay a body of its own. The regions of the profiles, or the
+    /// copies, whose tools stay separate, sorted.
     NoContact(Vec<Name>),
     /// Extrude with `Remove`, Boolean with `Subtract`: no tool shares volume with a body of the scope or a target,
     /// e.g. because the direction points away from the part.
@@ -245,9 +246,6 @@ pub enum ParameterError {
     },
     /// Boolean with `Unite`: no two bodies touch or overlap, nothing merged; the bodies.
     NothingMerged(Vec<Name>),
-    /// Mirror with merging: these bodies neither touch nor overlap their mirror images, so that each image would stay
-    /// a body of its own instead of becoming part of its original; the bodies, sorted.
-    ImageApart(Vec<Name>),
     /// Linear pattern: the object chosen as a direction gives none: it is no straight edge or line of a sketch, no
     /// circle or arc, no planar face or face of revolution, and no construction plane.
     NoDirection {

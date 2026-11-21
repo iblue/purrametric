@@ -21,8 +21,9 @@ use crate::tests::{
     block, body_reference, circle, convert, extrude_into, face_reference, rectangle, sketch_on, solved_sketch,
 };
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, Located, MirrorFeature,
-    Need, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError, State, ToolOperation,
+    BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, Located,
+    MirrorFeature, Need, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError, State,
+    ToolOperation,
 };
 
 /// Inserts a mirror of `bodies` in `plane` at the marker and regenerates it; returns its index.
@@ -31,8 +32,11 @@ fn mirror(part: &mut Part, plane: PlaneChoice, bodies: Vec<Reference>, merge: bo
     let at = part.insert(Feature::Mirror(MirrorFeature::new(
         name,
         plane,
-        Seed::Bodies(bodies),
-        merge,
+        if merge {
+            Seed::merged(bodies)
+        } else {
+            Seed::bodies(bodies)
+        },
         false,
     )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
@@ -646,7 +650,13 @@ fn the_parameters_of_a_mirror_are_checked() {
     block.part.regenerate(plane).expect("the plane regenerates");
     let on = PlaneChoice::On(Reference::new(block.part.current(), plane_name).expect("the plane exists"));
     let apart = parameter(mirror(&mut block.part, on, vec![body.clone()], true));
-    assert_eq!(apart, ParameterError::ImageApart(vec![name]));
+    // The image is the copy that touches nothing.
+    let image = CopyOf {
+        owner: Name::numbered(None, Token::Mirror, 1),
+        instance: None,
+    }
+    .copied(&name);
+    assert_eq!(apart, ParameterError::NoContact(vec![image]));
     assert_eq!(
         block.part.current().bodies().len(),
         1,
@@ -701,26 +711,28 @@ fn a_mirror_tells_its_references_and_takes_refreshed_ones() {
     let mut on_face = MirrorFeature::new(
         name.clone(),
         PlaneChoice::On(face.clone()),
-        Seed::Bodies(vec![body.clone()]),
-        true,
+        Seed::merged(vec![body.clone()]),
         false,
     );
-    assert_eq!(on_face.references(), vec![&face, &body], "the plane first");
+    assert_eq!(
+        on_face.references(),
+        vec![&face, &body, &body],
+        "the plane first, then the bodies and the scope"
+    );
     let side = face_reference(&block.part, 1, Token::Side);
     on_face.set_reference(0, side.clone());
     on_face.set_reference(1, body.clone());
     assert_eq!(on_face.plane(), &PlaneChoice::On(side));
-    assert_eq!(on_face.seed().references(), std::slice::from_ref(&body));
+    assert_eq!(on_face.seed().references(), vec![&body, &body]);
     let mut on_base = MirrorFeature::new(
         name,
         PlaneChoice::Base(BasePlane::Top),
-        Seed::Bodies(vec![body.clone(), body.clone()]),
-        false,
+        Seed::bodies(vec![body.clone(), body.clone()]),
         false,
     );
     assert_eq!(on_base.references().len(), 2, "a base plane is no reference");
     on_base.set_reference(1, face.clone());
-    assert_eq!(on_base.seed().references(), &[body, face][..]);
+    assert_eq!(on_base.seed().references(), vec![&body, &face]);
     let feature = Feature::Mirror(on_base);
     assert_eq!(feature.kind(), Token::Mirror);
     assert!(!feature.is_hideable());
@@ -732,8 +744,7 @@ fn state_with_a_sheet() -> State {
     let maker = Feature::Mirror(MirrorFeature::new(
         Name::numbered(None, Token::Import, 1),
         PlaneChoice::Base(BasePlane::Top),
-        Seed::Bodies(Vec::new()),
-        false,
+        Seed::bodies(Vec::new()),
         false,
     ));
     let empty = State::empty();
@@ -781,8 +792,11 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_but_not_united() {
         let feature = Feature::Mirror(MirrorFeature::new(
             name.clone(),
             PlaneChoice::Base(BasePlane::Right),
-            Seed::Bodies(vec![body.clone()]),
-            merge,
+            if merge {
+                Seed::merged(vec![body.clone()])
+            } else {
+                Seed::bodies(vec![body.clone()])
+            },
             false,
         ));
         let operation = Cell::new(None);

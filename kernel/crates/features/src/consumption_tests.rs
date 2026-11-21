@@ -183,8 +183,7 @@ fn a_feature_that_only_refers_to_a_plane_or_bodies_consumes_nothing() {
     let mirror = Feature::Mirror(MirrorFeature::new(
         feature(Token::Mirror, 1),
         PlaneChoice::On(plane(1)),
-        Seed::Bodies(Vec::new()),
-        true,
+        Seed::merged(Vec::new()),
         false,
     ));
     assert!(mirror.consumes().is_empty());
@@ -212,8 +211,7 @@ fn part() -> Part {
     part.insert(Feature::Mirror(MirrorFeature::new(
         feature(Token::Mirror, 1),
         PlaneChoice::On(plane(1)),
-        Seed::Bodies(Vec::new()),
-        true,
+        Seed::merged(Vec::new()),
         false,
     )));
     part

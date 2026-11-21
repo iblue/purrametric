@@ -5,7 +5,7 @@ description = "A block 20 × 10 × 5 united with its mirror image in a plane 30 
 
 [fails]
 feature = "Mirror 1"
-error = "Parameter.ImageApart"
+error = "Parameter.NoContact"
 
 [[bodies]]
 name = "Extrude 1 · Body()"

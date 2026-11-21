@@ -4,7 +4,7 @@
     "type": "featureFailed",
     "feature": 3,
     "name": "Mirror 1",
-    "error": "Parameter.ImageApart"
+    "error": "Parameter.NoContact"
   },
   "bodies": [
     {

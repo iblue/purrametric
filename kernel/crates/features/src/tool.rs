@@ -734,24 +734,29 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
 }
 
 /// `Add`: one union of the first body of the scope with the other bodies and the tools. A tool that stays a body of
-/// its own carries the name `Body()` of this feature after it, and is recognised by its marker.
+/// its own keeps its name after it (the name `Body()` of the feature for the tool of a profile, the name of the copy for
+/// a copy of a body), and is recognised by that name and its marker.
 ///
 /// # Errors
-/// [`ParameterError::NoContact`] with the regions of the profiles whose tools stay separate; the errors of the
-/// boolean.
+/// [`ParameterError::NoContact`] with the regions of the profiles, or the names of the copies, whose tools stay
+/// separate; the errors of the boolean.
 fn add(ctx: &mut Regeneration<'_>, targets: &[BodyId], tools: &[Tool]) -> Result<(), FeatureError> {
     let others: Vec<BodyId> = targets[1..]
         .iter()
         .copied()
         .chain(tools.iter().map(|t| t.body))
         .collect();
+    let names: Vec<Name> = tools
+        .iter()
+        .map(|t| ctx.state().world().body(t.body).name().clone())
+        .collect();
     let result = ctx.boolean(targets[0], &others, BoolOp::Unite)?;
-    let new = ctx.created(Token::Body, Vec::new());
     let world = ctx.state().world();
     let mut regions: Vec<Name> = Vec::new();
-    for &b in result.bodies.iter().filter(|&&b| *world.body(b).name() == new) {
-        for tool in tools {
-            if world.body(b).faces().any(|f| *f.name() == tool.marker) {
+    for &b in &result.bodies {
+        let body = world.body(b);
+        for (tool, name) in tools.iter().zip(&names) {
+            if body.name() == name && body.faces().any(|f| *f.name() == tool.marker) {
                 regions.extend(tool.regions.iter().cloned());
             }
         }

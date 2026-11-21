@@ -128,11 +128,9 @@ pub enum FeatureSpec {
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
         plane: PlaneChoice,
-        /// What to mirror: bodies, or features regenerated again in the mirror image.
+        /// What to mirror: bodies with the operation of their images, or features regenerated again in the mirror
+        /// image.
         seed: Seed,
-        /// Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
-        /// then are solids that touch or overlap their images. No effect on features.
-        merge: bool,
         /// The images take the looks and the cosmetic threads of their originals.
         propagate: bool,
     },
@@ -639,10 +637,14 @@ pub enum CircularSecond {
 #[serde(tag = "type", rename_all = "camelCase")]
 #[ts(export)]
 pub enum Seed {
-    /// Bodies, solids or sheets, each copied as a body of its own.
+    /// Bodies, solids or sheets, each copied; the copies of all instances are the tools of `operation`.
     Bodies {
         /// The bodies.
         bodies: Vec<NameId>,
+        /// What happens to the copies, as to the bodies an extrusion makes: each a body of its own, or all united
+        /// with, subtracted from or intersected with the bodies of the scope. Merge solids of a mirror is `add` with
+        /// the bodies as the scope. Any operation but `newBody` takes solids.
+        operation: ToolOperation,
     },
     /// Features before the pattern or the mirror, regenerated again for every copy in the order of the part.
     Features {
@@ -657,20 +659,22 @@ pub enum Seed {
 }
 
 impl Seed {
-    /// The names the seed refers to: the bodies, the features or the planes.
+    /// The names the seed refers to: the bodies and the scope of their operation, the features or the planes.
     ///
     /// # Examples
     /// ```
     /// use pm_protocol::NameId;
-    /// use pm_protocol::feature::Seed;
+    /// use pm_protocol::feature::{Seed, ToolOperation};
     ///
-    /// assert_eq!(Seed::Features { features: vec![NameId(4)] }.names(), &[NameId(4)]);
+    /// assert_eq!(Seed::Features { features: vec![NameId(4)] }.names(), [NameId(4)]);
+    /// let operation = ToolOperation::Add { scope: vec![NameId(2)] };
+    /// assert_eq!(Seed::Bodies { bodies: vec![NameId(1)], operation }.names(), [NameId(1), NameId(2)]);
     /// ```
-    pub fn names(&self) -> &[NameId] {
+    pub fn names(&self) -> Vec<NameId> {
         match self {
-            Seed::Bodies { bodies } => bodies,
-            Seed::Features { features } => features,
-            Seed::Planes { planes } => planes,
+            Seed::Bodies { bodies, operation } => bodies.iter().chain(operation.scope()).copied().collect(),
+            Seed::Features { features } => features.clone(),
+            Seed::Planes { planes } => planes.clone(),
         }
     }
 }

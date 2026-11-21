@@ -9,17 +9,13 @@ use std::cmp::Ordering;
 
 use pm_features::{
     AngularSpacing, AxisChoice, BooleanFeature, BooleanSpec, CircularDirection, DeleteBodyFeature, Feature,
-    MirrorFeature, PatternFeature, PatternLayout, PlaneChoice, Seed,
+    MirrorFeature, PatternFeature, PatternLayout, PlaneChoice, Seed, ToolOperation,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::compare_exact;
 
-use super::{Builder, PlaneObject, Step, TranslationError, describe, reference, syntax, unsupported};
+use super::{Builder, PlaneObject, Step, TranslationError, describe, reference, result_kind, syntax, unsupported};
 use crate::featurescript::Expr;
-
-/// The value of `operationType` of a mirror or a pattern that makes every copy a body of its own, which is also its
-/// default where the program writes none.
-const NEW_BODIES: &str = "NewBodyOperationType.NEW";
 
 impl Builder<'_> {
     /// The mirror `mirror` of the program as the kernel's mirror of bodies, as CADFS's `mirror` defines
@@ -27,19 +23,18 @@ impl Builder<'_> {
     ///
     /// - `entities`: the bodies to mirror ([`Builder::body_references`]); `mirrorPlane`: a base plane, a planar face or
     ///   a construction plane ([`Builder::plane_object`]).
-    /// - `operationType` only `NEW`, the default: every image a body of its own, as the kernel's mirror without
-    ///   `merge`.
+    /// - `operationType`: `NEW`, the default, every image a body of its own; `ADD`, `REMOVE` or `INTERSECT` the images
+    ///   as the tools of that operation on the bodies of the part, as for an extrude ([`Builder::operation_on_bodies`]).
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, e.g. the faces of
-    /// `patternType` `FACE` or the boolean of `operationType` `ADD`, each with its own reason, and a plane that is no
-    /// plane; [`TranslationError::Syntax`] for missing bodies or a missing plane; those of the queries.
+    /// `patternType` `FACE`, each with its own reason, and a plane that is no plane; [`TranslationError::Syntax`] for missing bodies or a missing plane; those of the queries.
     pub(super) fn mirror(&mut self, args: &[Expr]) -> Step {
         (self.started)(self.part.features().len());
         let (id, map) = feature_call(args, "mirror")?;
+        let kind = result_kind(map, "mirror", true)?;
         supported_keys(map, "mirror", &|key, value| match key {
-            "entities" | "mirrorPlane" => true,
-            "operationType" => is_new_bodies(value),
+            "entities" | "mirrorPlane" | "operationType" => true,
             "patternType" => matches!(value, Expr::Name(n) if n == "MirrorType.PART"),
             _ => false,
         })?;
@@ -55,8 +50,15 @@ impl Builder<'_> {
         };
         let name = self.part.new_feature_name(Token::Mirror);
         self.features.insert(id.to_string(), name.clone());
-        let feature = MirrorFeature::new(name, plane, Seed::Bodies(bodies), false, false);
-        let at = self.part.insert(Feature::Mirror(feature));
+        let mirror = |operation: ToolOperation| {
+            let seed = Seed::Bodies {
+                bodies: bodies.clone(),
+                operation,
+            };
+            Feature::Mirror(MirrorFeature::new(name.clone(), plane.clone(), seed, false))
+        };
+        let operation = self.operation_on_bodies(kind, &mirror, &all_copies_apart)?;
+        let at = self.part.insert(mirror(operation));
         Ok(self.part.regenerate(at))
     }
 
@@ -67,19 +69,20 @@ impl Builder<'_> {
     ///   circular edge or a face of revolution ([`Builder::plane_object`]), turned by `oppositeDirection`.
     /// - `instanceCount` instances, the seed among them; `angle` between neighbouring instances, or with `equalSpace`
     ///   the angle they are spread over ([`AngularSpacing`]). A negative angle turns the other way.
-    /// - `operationType` only `NEW`, the default: every copy a body of its own, as the kernel's pattern of bodies.
+    /// - `operationType` as for a mirror ([`Builder::mirror`]), with the copies of all instances as the tools.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, e.g. the faces of
-    /// `patternType` `FACE`, the boolean of `operationType` `ADD` or `REMOVE` or a centred pattern, each with its own
-    /// reason, and an axis that is no line; [`TranslationError::Syntax`] for a missing or malformed number, axis or
+    /// `patternType` `FACE` or a centred pattern, each with its own reason, and an axis that is no line; [`TranslationError::Syntax`] for a missing or malformed number, axis or
     /// body; those of the queries.
     pub(super) fn circular_pattern(&mut self, args: &[Expr]) -> Step {
         (self.started)(self.part.features().len());
         let (id, map) = feature_call(args, "circular pattern")?;
+        let kind = result_kind(map, "circularPattern", true)?;
         supported_keys(map, "circularPattern", &|key, value| match key {
-            "entities" | "axis" | "angle" | "instanceCount" | "equalSpace" | "oppositeDirection" => true,
-            "operationType" => is_new_bodies(value),
+            "entities" | "axis" | "angle" | "instanceCount" | "equalSpace" | "oppositeDirection" | "operationType" => {
+                true
+            }
             "patternType" => matches!(value, Expr::Name(n) if n == "PatternType.PART"),
             "isCentered" | "fullFeaturePattern" => *value == Expr::Bool(false),
             _ => false,
@@ -129,8 +132,21 @@ impl Builder<'_> {
         };
         let name = self.part.new_feature_name(Token::CircularPattern);
         self.features.insert(id.to_string(), name.clone());
-        let feature = PatternFeature::new(name, layout, Seed::Bodies(bodies), Vec::new(), false);
-        let at = self.part.insert(Feature::Pattern(feature));
+        let pattern = |operation: ToolOperation| {
+            let seed = Seed::Bodies {
+                bodies: bodies.clone(),
+                operation,
+            };
+            Feature::Pattern(PatternFeature::new(
+                name.clone(),
+                layout.clone(),
+                seed,
+                Vec::new(),
+                false,
+            ))
+        };
+        let operation = self.operation_on_bodies(kind, &pattern, &all_copies_apart)?;
+        let at = self.part.insert(pattern(operation));
         Ok(self.part.regenerate(at))
     }
 
@@ -253,9 +269,10 @@ fn supported_keys(map: &Expr, function: &str, supported: &dyn Fn(&str, &Expr) ->
     }
 }
 
-/// True for the `operationType` of a mirror or a pattern that makes every copy a body of its own ([`NEW_BODIES`]).
-fn is_new_bodies(value: &Expr) -> bool {
-    matches!(value, Expr::Name(n) if n == NEW_BODIES)
+/// True if the kernel's `Add` of the copies of a mirror or a pattern reports all of them as apart: it names every copy
+/// that stays a body of its own, and `tools` copies were made.
+fn all_copies_apart(apart: &[Name], tools: usize) -> bool {
+    apart.len() == tools
 }
 
 /// The queries of `qUnion([…])`; empty for anything else.
@@ -408,14 +425,10 @@ mod tests {
     }
 
     #[test]
-    fn a_mirror_that_adds_its_images_is_unsupported() {
-        let result = translate(&mirrored(", \"operationType\" : NewBodyOperationType.ADD"));
-        assert_eq!(
-            result.err(),
-            Some(TranslationError::Unsupported(
-                "mirror operationType NewBodyOperationType.ADD".to_string()
-            ))
-        );
+    fn a_mirror_that_adds_its_images_unites_them_with_the_bodies_they_touch() {
+        // The image of the box in Top touches it in its bottom face: one body of twice its volume.
+        let translation = built(&mirrored(", \"operationType\" : NewBodyOperationType.ADD"));
+        assert_volumes(&translation, &[2000.0]);
     }
 
     /// [`block`], a circle `E4` of radius 1 about its centre in a sketch `F2` on Top, and the pattern `F3` of the box
@@ -497,6 +510,21 @@ mod tests {
     }
 
     #[test]
+    fn a_pattern_adds_or_removes_its_copies_as_tools() {
+        // The box and its copy turned by a quarter turn about its centre overlap in a square 10 × 10 × 5: added, one
+        // body of 1500; removed, the two ends of the box, 5 × 10 × 5 each.
+        let numbers = "\"angle\" : 90 * degree, \"instanceCount\" : 2";
+        let add = built(&turned(&format!(
+            "{numbers}, \"operationType\" : NewBodyOperationType.ADD"
+        )));
+        assert_volumes(&add, &[1500.0]);
+        let remove = built(&turned(&format!(
+            "{numbers}, \"operationType\" : NewBodyOperationType.REMOVE"
+        )));
+        assert_volumes(&remove, &[250.0, 250.0]);
+    }
+
+    #[test]
     fn a_boolean_unites_subtracts_or_intersects_bodies_and_their_copies() {
         // The box and its copy turned by a quarter turn about its centre overlap in a square 10 × 10 × 5.
         let pattern = turned("\"angle\" : 90 * degree, \"instanceCount\" : 2");
@@ -528,12 +556,8 @@ mod tests {
     }
 
     #[test]
-    fn a_pattern_that_adds_or_removes_its_copies_or_patterns_faces_is_unsupported() {
+    fn a_pattern_of_faces_or_a_centred_pattern_is_unsupported() {
         for (more, reason) in [
-            (
-                ", \"operationType\" : NewBodyOperationType.REMOVE",
-                "circularPattern operationType NewBodyOperationType.REMOVE",
-            ),
             (
                 ", \"patternType\" : PatternType.FACE",
                 "circularPattern patternType PatternType.FACE",

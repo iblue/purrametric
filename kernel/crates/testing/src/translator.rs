@@ -1458,14 +1458,14 @@ impl Builder<'_> {
     }
 
     /// The operation of the tool feature named `name` of `regions` swept by `sweep` with the result kind `kind`, on the
-    /// bodies of the part: an `Add` on those its tools touch ([`Builder::touched`]), a new body where they touch none;
-    /// a removal and an intersection on every body.
+    /// bodies of the part ([`Builder::operation_on_bodies`]); its tools are apart where the kernel's `Add` names all
+    /// regions as apart.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] if a body cannot be referred to.
+    /// Those of [`Builder::operation_on_bodies`].
     ///
     /// # Cost
-    /// That of [`Builder::touched`] for an `Add`, a reference per body.
+    /// That of [`Builder::operation_on_bodies`].
     fn tool_operation(
         &mut self,
         kind: ResultKind,
@@ -1473,9 +1473,29 @@ impl Builder<'_> {
         regions: &[Reference],
         sweep: &Sweep,
     ) -> Result<ToolOperation, TranslationError> {
+        let trial = |operation: ToolOperation| sweep.feature(name.clone(), regions.to_vec(), operation);
+        self.operation_on_bodies(kind, &trial, &|apart: &[Name], _| apart.len() == regions.len())
+    }
+
+    /// The operation with the result kind `kind` of the tools of the feature `trial` builds with an operation, on the
+    /// bodies of the part: an `Add` on those its tools touch ([`Builder::touched`]), a new body where they touch none;
+    /// a removal and an intersection on every body. `apart` tells from the names the kernel's `Add` reports as apart
+    /// (`NoContact`) and the number of tools whether all tools are.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] if a body cannot be referred to.
+    ///
+    /// # Cost
+    /// That of [`Builder::touched`] for an `Add`, a reference per body.
+    pub(super) fn operation_on_bodies(
+        &mut self,
+        kind: ResultKind,
+        trial: &dyn Fn(ToolOperation) -> Feature,
+        apart: &dyn Fn(&[Name], usize) -> bool,
+    ) -> Result<ToolOperation, TranslationError> {
         let all = self.body_names();
         let scope = if kind == ResultKind::Add {
-            self.touched(name, regions, sweep, all.clone())
+            self.touched(trial, apart, all.clone())
         } else {
             all.clone()
         };
@@ -2772,25 +2792,30 @@ impl Builder<'_> {
             .collect()
     }
 
-    /// The bodies of `all` that the tools of an `Add` named `name` of `regions` swept by `sweep` touch, as CADFS
+    /// The bodies of `all` that the tools of an `Add` of the feature `trial` builds with an operation touch, as CADFS
     /// adds them: a part the tools do not touch stays as it is, also where it touches another part
     /// that they touch.
     ///
-    /// First the tools alone, from a preview of the feature without a boolean: a body whose box misses the boxes of
-    /// all tools (each grown by the largest tolerance) touches none of them. If at most one body is left, it is the
-    /// scope: a tool that does not touch it after all stays a body of its own through [`Builder::separate`]. Otherwise
-    /// each of the bodies left is tried as the only scope of the feature in a preview: the kernel's `Add` fails with
-    /// `NoContact` for all regions exactly if no tool touches the body. A preview that fails otherwise keeps the body
-    /// in the scope, so that the feature itself reports the failure.
+    /// First the tools alone, from a preview of the feature without a boolean (its new bodies): a body whose box misses
+    /// the boxes of all tools (each grown by the largest tolerance) touches none of them. If at most one body is left,
+    /// it is the scope: a tool that does not touch it after all stays a body of its own, which the feature reports
+    /// (`NoContact`). Otherwise each of the bodies left is tried as the only scope of the feature in a preview: no tool
+    /// touches the body exactly if the kernel's `Add` fails with `NoContact` and `apart` says, from the names it reports
+    /// and the number of tools, that all tools are apart. A preview that fails otherwise keeps the body in the scope,
+    /// so that the feature itself reports the failure.
     ///
     /// # Cost
     /// For one body none; otherwise a preview of the feature without a boolean, the box of every body, and a preview
     /// with a boolean per body whose box meets that of a tool, if there are two or more.
-    fn touched(&mut self, name: &Name, regions: &[Reference], sweep: &Sweep, all: Vec<Name>) -> Vec<Name> {
+    fn touched(
+        &mut self,
+        trial: &dyn Fn(ToolOperation) -> Feature,
+        apart: &dyn Fn(&[Name], usize) -> bool,
+        all: Vec<Name>,
+    ) -> Vec<Name> {
         if all.len() < 2 {
             return all;
         }
-        let trial = |operation: ToolOperation| sweep.feature(name.clone(), regions.to_vec(), operation);
         let at = self.part.insert(trial(ToolOperation::NewBody));
         let reach = |body: BodyRef<'_>| body.bounding_box(&Transform::IDENTITY).expanded(MAX_LOCAL_TOL);
         let tools: Vec<Box3> = match self.part.preview(at) {
@@ -2825,14 +2850,14 @@ impl Builder<'_> {
                 continue;
             };
             self.part.replace(at, trial(ToolOperation::Add(vec![scope])));
-            let apart = match self.part.preview(at) {
+            let missed = match self.part.preview(at) {
                 Err(FeatureFailure {
-                    error: FeatureError::Parameter(ParameterError::NoContact(apart)),
+                    error: FeatureError::Parameter(ParameterError::NoContact(names)),
                     ..
-                }) => apart.len() == regions.len(),
+                }) => apart(&names, tools.len()),
                 _ => false,
             };
-            if !apart {
+            if !missed {
                 touched.push(body);
             }
         }
@@ -4082,7 +4107,7 @@ impl Sweep {
 
 /// The result kind of a tool feature of the program, its `operationType`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ResultKind {
+pub(super) enum ResultKind {
     /// `NEW`, the default: new bodies.
     New,
     /// `ADD`: united with the bodies it touches.
@@ -4099,7 +4124,7 @@ enum ResultKind {
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for another kind, and for an intersection of several features.
-fn result_kind(map: &Expr, what: &str, single: bool) -> Result<ResultKind, TranslationError> {
+pub(super) fn result_kind(map: &Expr, what: &str, single: bool) -> Result<ResultKind, TranslationError> {
     match map.get("operationType") {
         None => Ok(ResultKind::New),
         Some(Expr::Name(n)) => match n.rsplit('.').next() {

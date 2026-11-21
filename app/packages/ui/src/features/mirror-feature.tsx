@@ -1,10 +1,10 @@
 // The mirror feature: the mirror images of features or bodies in a plane (a base plane, a planar face or a construction
-// plane). Images of bodies are bodies of their own or united with their originals; images of features are the features
-// regenerated again in the mirror image. Bodies are picked by one of their faces, features by their rows in the tree.
+// plane). Images of bodies are bodies of their own, or the tools of an operation, e.g. added to their originals (merge
+// solids); images of features are the features regenerated again in the mirror image. Bodies are picked by one of their faces, features by their rows in the tree.
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import { CheckField, Section, SelectionBox } from './fields';
+import { Section, SelectionBox } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -40,19 +40,21 @@ export function complete(spec: MirrorSpec): boolean {
 /**
  * The parameters of a new mirror: in the one selected face or construction plane, else in the default plane; of the
  * selected features, else of the bodies of the selected faces, or of the one body of the part if nothing of a body is
- * selected (`startingSeed`). So a selected planar face mirrors its body in that face. Where new features build solids (`kind`), the bodies are united with their
- * images, as a body mirrored in one of its own faces is meant in most cases; where they build sheets, the images stay
- * bodies of their own: the kernel unites no sheet with its image.
+ * selected (`startingSeed`). So a selected planar face mirrors its body in that face. Where new features build solids
+ * (`kind`), the images of bodies are added to their originals (merge solids), as a body mirrored in one of its own
+ * faces is meant in most cases; where they build sheets, the images stay bodies of their own: the kernel adds no
+ * sheet.
  *
  * # Preconditions
  * None.
  */
 export function newMirror(state: AppState, kind: ResultKind): MirrorSpec {
+  const seed = startingSeed(state);
   return {
     type: 'mirror',
     plane: startingChoice(state, null),
-    seed: startingSeed(state),
-    merge: kind === 'solid',
+    seed:
+      seed.type === 'bodies' && kind === 'solid' ? { ...seed, operation: { type: 'add', scope: seed.bodies } } : seed,
     propagate: false,
   };
 }
@@ -70,9 +72,6 @@ function MirrorPage({ spec, change }: FeaturePageProps<'mirror'>) {
         propagate={spec.propagate}
         setPropagate={(propagate) => change({ ...spec, propagate })}
       />
-      {spec.seed.type === 'bodies' && (
-        <CheckField label="mirror.merge" checked={spec.merge} change={(merge) => change({ ...spec, merge })} />
-      )}
     </Section>
   );
 }

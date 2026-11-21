@@ -184,14 +184,10 @@ flip: boolean, } | { "type": "mirror",
  */
 plane: PlaneChoice, 
 /**
- * What to mirror: bodies, or features regenerated again in the mirror image.
+ * What to mirror: bodies with the operation of their images, or features regenerated again in the mirror
+ * image.
  */
 seed: Seed, 
-/**
- * Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
- * then are solids that touch or overlap their images. No effect on features.
- */
-merge: boolean, 
 /**
  * The images take the looks and the cosmetic threads of their originals.
  */

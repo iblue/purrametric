@@ -234,26 +234,41 @@ export function profileFields<S extends ProfileSpec>(texts: ProfileTexts = PROFI
 }
 
 /**
- * The field of the bodies the solids of a feature act on, picked by their faces; it takes nothing while the feature
+ * The field of the bodies an operation of parameters of type `S` acts on, picked by their faces, where `get` finds the
+ * operation (none where the parameters have none, e.g. while they build sheets) and `set` stores it; it takes nothing
+ * while there is no operation or it makes a new body.
+ *
+ * # Preconditions
+ * `set` stores the operation so that `get` returns it.
+ */
+export function operationScopeField<S>(
+  get: (spec: S) => Operation | null,
+  set: (spec: S, operation: Operation) => S,
+): SpecField<S> {
+  const scoped = (spec: S): Operation | null => {
+    const operation = get(spec);
+    return operation === null || operation.type === 'newBody' ? null : operation;
+  };
+  return nameListField(
+    { id: 'scope', label: 'toolBody.scope', hint: 'toolBody.scopeHint', kinds: ['face'] },
+    (spec) => scopeOf(get(spec)),
+    (spec, scope) => {
+      const operation = scoped(spec);
+      return operation === null ? spec : set(spec, operationOf(operation.type, scope));
+    },
+    (hit, spec, state) => (scoped(spec) === null ? null : pickedBody(hit, state)),
+  );
+}
+
+/**
+ * The field of the bodies the solids of a feature act on (`operationScopeField`); it takes nothing while the feature
  * builds sheets or a new body.
  *
  * # Preconditions
  * None.
  */
 export function scopeField<S extends ProfileSpec>(): SpecField<S> {
-  const scoped = (spec: S): Operation | null => {
-    const operation = solidOperation(spec);
-    return operation === null || operation.type === 'newBody' ? null : operation;
-  };
-  return nameListField(
-    { id: 'scope', label: 'toolBody.scope', hint: 'toolBody.scopeHint', kinds: ['face'] },
-    (spec) => scopeOf(solidOperation(spec)),
-    (spec, scope) => {
-      const operation = scoped(spec);
-      return operation === null ? spec : withOperation(spec, operationOf(operation.type, scope));
-    },
-    (hit, spec, state) => (scoped(spec) === null ? null : pickedBody(hit, state)),
-  );
+  return operationScopeField<S>(solidOperation, withOperation);
 }
 
 /** The parameters with the operation of their solids set; they build solids then. */
@@ -304,26 +319,51 @@ interface OperationSectionProps<S> extends ToolSectionProps<S> {
 }
 
 /**
- * The section of the result of solids: the operation chosen by icon, and the bodies it acts on. Nothing while the
+ * The section of the result of solids: the operation and the bodies it acts on (`OperationRows`). Nothing while the
  * parameters build sheets, which are always new bodies.
  */
 export function OperationSection<S extends ProfileSpec>({ spec, change, scope }: OperationSectionProps<S>) {
-  const { app } = useUiContext();
   const operation = solidOperation(spec);
   if (operation === null) {
     return null;
   }
   return (
     <Section title="toolBody.operationSection" icon="part">
+      <OperationRows
+        operation={operation}
+        setOperation={(next) => change(withOperation(spec, next))}
+        scope={scope}
+        spec={spec}
+        change={change}
+      />
+    </Section>
+  );
+}
+
+/** Properties of the rows of an operation. */
+export interface OperationRowsProps<S> extends ToolSectionProps<S> {
+  readonly operation: Operation;
+  /** Stores another operation in the parameters. */
+  readonly setOperation: (operation: Operation) => void;
+  /** The field of the scope (`operationScopeField`), the module's own. */
+  readonly scope: SpecField<S>;
+}
+
+/**
+ * The rows of an operation on tool bodies: its kind chosen by icon, and for any but a new body the bodies it acts on.
+ * A kind with a scope that has none yet acts on every body of the part (`withOperationKind`).
+ */
+export function OperationRows<S>({ operation, setOperation, scope, spec, change }: OperationRowsProps<S>) {
+  const { app } = useUiContext();
+  return (
+    <>
       <IconChoiceField
         label="toolBody.operation"
         value={operation.type}
         options={OPERATION_OPTIONS}
-        change={(kind) =>
-          change(withOperation(spec, withOperationKind(operation, kind, bodyNames(app.store.getState()))))
-        }
+        change={(kind) => setOperation(withOperationKind(operation, kind, bodyNames(app.store.getState())))}
       />
       {operation.type !== 'newBody' && <SelectionBox field={scope} spec={spec} change={change} />}
-    </Section>
+    </>
   );
 }

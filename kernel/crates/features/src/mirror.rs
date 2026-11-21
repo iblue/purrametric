@@ -1,33 +1,31 @@
-//! The mirror feature: the mirror images of bodies in a plane, as bodies of their own or united with their originals,
-//! or of features, regenerated again in the mirror image ([`crate::Seed`]). Every face of an image is named after the
+//! The mirror feature: the mirror images of bodies in a plane, as bodies of their own or as the tools of an operation
+//! (e.g. united with their originals), or of features, regenerated again in the mirror image ([`crate::Seed`]). Every face of an image is named after the
 //! face it is the image of.
 
 use pm_naming::{Name, Reference};
 use pm_numerics::Transform;
-use pm_operations::BoolOp;
-use pm_topology::BodyKind;
 
 use crate::copies::CopyOf;
-use crate::error::{FeatureError, FeatureWarning, ParameterError};
+use crate::error::{FeatureError, FeatureWarning};
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PlaneChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
-use crate::seed::{Copied, Seed, Seeds};
+use crate::seed::{Copied, Seed};
 
 /// The mirror images of bodies of the part in a plane.
 ///
-/// Invariant: none beyond its fields; that there is a body to mirror, and what `merge` asks of the bodies, is checked
-/// when it regenerates.
+/// Invariant: none beyond its fields; that there is a body to mirror, and what the operation of the images asks of the
+/// bodies, is checked when it regenerates.
 ///
 /// # Cost
-/// The header, the plane, a flag and a pointer per body: about 80 bytes plus 8 per body.
+/// The header, the plane, a flag and a pointer per body: about 80 bytes plus 8 per body, plus the scope of the
+/// operation of the images.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MirrorFeature {
     header: FeatureHeader,
     plane: PlaneChoice,
     seed: Seed,
-    merge: bool,
     propagate: bool,
 }
 
@@ -37,11 +35,10 @@ impl MirrorFeature {
     /// # Parameters
     /// - `name`: the name of the feature.
     /// - `plane`: the mirror plane: a base plane, a planar face or a construction plane.
-    /// - `seed`: what to mirror, bodies (solids or sheets) or features of the part before the mirror.
-    /// - `merge`: unite every body of the seed with its image instead of leaving the image a body of its own. The
-    ///   bodies then have to be solids that touch or overlap their images, e.g. mirrored in one of their planar faces.
-    ///   Features have no images of bodies to unite: their images act by their own operations, and `merge` has no
-    ///   effect on them.
+    /// - `seed`: what to mirror, bodies (solids or sheets) with the operation of their images, or features of the part
+    ///   before the mirror. Merge solids, every body united with its image, is the operation `Add` with the bodies as
+    ///   the scope; the bodies then are solids that touch or overlap their images, e.g. mirrored in one of their planar
+    ///   faces.
     /// - `propagate`: the images take the looks and the cosmetic threads of their originals (Propagate visual
     ///   properties).
     ///
@@ -54,18 +51,17 @@ impl MirrorFeature {
     /// use pm_naming::{Name, Token};
     ///
     /// let name = Name::numbered(None, Token::Mirror, 1);
-    /// let seed = Seed::Bodies(Vec::new());
-    /// let mirror = MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, true, false);
+    /// let seed = Seed::bodies(Vec::new());
+    /// let mirror = MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, false);
     /// assert_eq!(mirror.header().name(), &name);
     /// assert_eq!(mirror.plane(), &PlaneChoice::Base(BasePlane::Right));
-    /// assert!(mirror.merge() && mirror.seed().references().is_empty());
+    /// assert!(mirror.seed().references().is_empty());
     /// ```
-    pub fn new(name: Name, plane: PlaneChoice, seed: Seed, merge: bool, propagate: bool) -> MirrorFeature {
+    pub fn new(name: Name, plane: PlaneChoice, seed: Seed, propagate: bool) -> MirrorFeature {
         MirrorFeature {
             header: FeatureHeader::new(name),
             plane,
             seed,
-            merge,
             propagate,
         }
     }
@@ -95,12 +91,8 @@ impl MirrorFeature {
         &self.seed
     }
 
-    /// True if every body is united with its image.
-    pub fn merge(&self) -> bool {
-        self.merge
-    }
-
-    /// The references: the face or construction plane of [`PlaneChoice::On`], then the bodies of the seed.
+    /// The references: the face or construction plane of [`PlaneChoice::On`], then those of the seed
+    /// ([`Seed::references`]).
     pub fn references(&self) -> Vec<&Reference> {
         self.plane
             .reference()
@@ -125,25 +117,27 @@ impl MirrorFeature {
         *self
             .seed
             .references_mut()
-            .get_mut(body)
+            .into_iter()
+            .nth(body)
             .unwrap_or_else(|| panic!("the mirror has no reference at {index}")) = reference;
     }
 
     /// Regenerates the mirror:
     ///
     /// 1. **Resolving:** the plane chosen in the input ([`PlaneChoice`]: a base plane, a planar face resolved with
-    ///    [`Need::One`], or a construction plane), and the seed ([`Seed::resolve`]): the bodies by the common rules,
-    ///    with `merge` every body a solid, or the seed features.
+    ///    [`Need::One`], or a construction plane), and the seed ([`Seed::resolve`]): the bodies by the common rules
+    ///    with the scope of the operation of their images, or the seed features.
     /// 2. **Images:** per body, in the order of their names, a copy moved by the reflection in the plane
     ///    ([`Transform::from_reflection`], `copies::image`) and named after its original (below); or the seed features
     ///    regenerated again in the mirror image ([`crate::Seed`]: their sketches mirrored, each feature taken into the
     ///    mirror image, the objects they create named as images). An image in which a seed feature has no effect
     ///    (its tools reach no body of its scope) is not made, and the mirror warns
     ///    ([`FeatureWarning::CopyWithoutEffect`]).
-    /// 3. **Uniting** with `merge` and bodies: every body united with its own image, by one boolean each, which also merges the
-    ///    faces the two leave side by side on one surface ([`Regeneration::boolean`]): the body keeps its name and
-    ///    grows by its image. A body that neither touches nor overlaps its image would leave the image a body of its
-    ///    own, and the feature fails.
+    /// 3. **Operation** of the images of bodies ([`crate::seed::Seeds::apply`]): as the tools of an extrude, each a
+    ///    body of its own, or all united with, subtracted from or intersected with the bodies of the scope. Merge solids
+    ///    (`Add` with the bodies as the scope) unites the bodies with their images in one boolean, which also merges the
+    ///    faces they leave side by side on one surface ([`Regeneration::boolean`]); an image that neither touches nor
+    ///    overlaps a body of the scope would stay a body of its own, and the feature fails.
     /// 4. **Naming** at the end of the feature, as for every feature.
     ///
     /// **Names.** The image of a body is named `Copy(body)` of this feature, the image of a face `Copy(face)`: the
@@ -153,32 +147,24 @@ impl MirrorFeature {
     /// ([`Name::is_implicit`]) and gets it from the names of the images of those faces at the end of the feature,
     /// like the edges of every new body.
     ///
-    /// Two chosen bodies whose images reach into each other stay two bodies; nothing is united but a body with its own
-    /// image. An image carries no cosmetic thread: a thread is found by the names of the faces of the feature that made
+    /// Without an operation, two chosen bodies whose images reach into each other stay two bodies. An image carries no cosmetic thread: a thread is found by the names of the faces of the feature that made
     /// it ([`crate::ThreadEntry`]), which the faces of an image do not have.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for the plane or a body; [`ParameterError::NotPlanarFace`] for a face on a curved
+    /// [`FeatureError::Reference`] for the plane or a body; [`crate::ParameterError::NotPlanarFace`] for a face on a curved
     /// surface; those of [`Seed::resolve`]; [`FeatureError::Instance`] (without an index) for a seed feature that fails
-    /// in the image; with `merge`, [`ParameterError::NotSolid`] for a
-    /// sheet, [`ParameterError::ImageApart`] for the bodies that do not meet their images, and
-    /// [`FeatureError::Operation`] with the error of a boolean.
+    /// in the image; those of the operation of the images ([`crate::seed::Seeds::apply`]), e.g.
+    /// [`crate::ParameterError::NoContact`] for the images that would stay apart under `Add`.
     ///
     /// # Cost
     /// The resolutions; per body a copy and its image, O(objects of the body) plus O(faces of the world) to find
-    /// them; with `merge` a boolean per body; per seed feature its regeneration.
+    /// them; the booleans of the operation; per seed feature its regeneration.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         let first = usize::from(self.plane.reference().is_some());
         let plane = self
             .plane
             .chosen(ctx.input(), |_| ctx.resolve_among(0, &PlaneChoice::KINDS, Need::One))?;
         let seeds = self.seed.resolve(ctx, first)?;
-        if let (true, Seeds::Bodies(bodies)) = (self.merge, &seeds) {
-            let world = ctx.input().world();
-            if let Some((name, _)) = bodies.iter().find(|(_, b)| world.body(*b).kind() != BodyKind::Solid) {
-                return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
-            }
-        }
         let reflection = Transform::from_reflection(plane.origin, plane.normal);
         let copy = CopyOf {
             owner: ctx.feature().clone(),
@@ -201,23 +187,6 @@ impl MirrorFeature {
                 return Ok(());
             }
         };
-        let Seeds::Bodies(bodies) = &seeds else {
-            return Ok(());
-        };
-        if !self.merge {
-            return Ok(());
-        }
-        let mut apart = Vec::new();
-        for ((name, body), image) in bodies.iter().zip(images) {
-            // A union never splits a body: two bodies afterwards are the two it began with.
-            if ctx.boolean(*body, &[image], BoolOp::Unite)?.bodies.len() > 1 {
-                apart.push(name.clone());
-            }
-        }
-        if apart.is_empty() {
-            Ok(())
-        } else {
-            Err(FeatureError::Parameter(ParameterError::ImageApart(apart)))
-        }
+        seeds.apply(ctx, &images)
     }
 }

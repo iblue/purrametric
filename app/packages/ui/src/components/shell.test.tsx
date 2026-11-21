@@ -517,7 +517,7 @@ describe('Shell', () => {
     cancel();
     // A mirror keeps its image apart there, and a boolean subtracts: the kernel unites no sheet.
     fireEvent.click(tools.getByRole('button', { name: t('token.Mirror') }));
-    expect(draft()?.spec).toMatchObject({ type: 'mirror', merge: false });
+    expect(draft()?.spec).toMatchObject({ type: 'mirror', seed: { operation: { type: 'newBody' } } });
     cancel();
     fireEvent.click(tools.getByRole('button', { name: t('token.Boolean') }));
     expect(draft()?.spec).toMatchObject({ type: 'boolean', operation: { type: 'subtract' } });
@@ -1403,7 +1403,7 @@ describe('Viewport', () => {
       app.actions.beginFeature(
         {
           type: 'linearPattern',
-          seed: { type: 'bodies', bodies: [12] },
+          seed: { type: 'bodies', bodies: [12], operation: { type: 'newBody' } },
           first: {
             direction: { type: 'base', axis: 'X' },
             flip: false,
@@ -1443,6 +1443,7 @@ describe('Viewport', () => {
     expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.seed).toEqual({
       type: 'bodies',
       bodies: [12],
+      operation: { type: 'newBody' },
     });
     const item = await screen.findByText(t('pattern.instance', { first: 2, second: 1 }));
     const remove = item.parentElement?.querySelector('button');

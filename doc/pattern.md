@@ -65,11 +65,13 @@ Ein Pattern hat eine Art von Seed. Wo eine Instanz liegt, hängt nur von M ab (A
 
 | Seed | Instanz | Abschnitt |
 |---|---|---|
-| Bodies (Solids und Sheets) | Kopie jedes Bodies unter M, jede Kopie ein eigener Body, nie vereinigt | gebaut |
+| Bodies (Solids und Sheets) | Kopie jedes Bodies unter M; die Kopien aller Instanzen sind die Tools der Operation des Seeds (unten) | gebaut |
 | Features | die Seed-Features an der bewegten Stelle neu regeneriert | 8 |
 | Features mit Geometry pattern | die Tools der Seed-Features kopiert, bewegt und mit der Operation des Seeds angewendet | 9 |
 | Reference Geometry (Konstruktionsebenen) | eine neue Konstruktionsebene durch das Bild der Ebene | 14 |
 | Faces | Faces to Pattern | 16 |
+
+**Operation der Kopien von Bodies.** Die Kopien eines Seeds aus Bodies sind Tools wie die eines Extrude: Ein Seed aus Bodies hat eine `ToolOperation`, und nachdem alle Instanzen kopiert sind, wendet `ToolOperation::apply` sie einmal auf alle Kopien an, nach denselben Regeln und mit denselben Fehlern wie beim Extrude (`NoContact`, `NothingRemoved`, `NoOverlap`). Add, Remove und Intersect mit einem Scope gehen darüber hinaus (Onshape: Result body operation des Part Pattern und Mirror). Merge solids des Mirror ist Add mit den Bodies des Seeds als Scope; der eigene Fehler `ImageApart` entfällt, ein Bild, das keinen Body des Scope berührt, ist `NoContact`. Ein Tool, das nach der Vereinigung ein eigener Body bleibt, behält seinen Namen (beim Extrude `Body()`, bei einer Kopie ihr Name) und wird daran und an seinem Marker erkannt. Die Operation gehört zum Seed aus Bodies: Features wirken durch ihre eigenen Operationen, Ebenen haben keine. Abschnitt 4 (Instanzen ohne Wirkung) gilt für Seed-Features in einer Instanz, nicht für die Operation der Kopien von Bodies, die als Ganzes scheitert wie die Tools eines Extrude.
 
 ### 6. Namen
 
@@ -172,7 +174,7 @@ Faces als Seed: eine Menge von Faces, die zusammen mit der Face, in der sie sitz
 
 ### 17. Mirror mit denselben Seeds
 
-Mirror ist ein Pattern mit genau einer Instanz, deren Bewegung die Spiegelung an der Ebene ist. Alles aus den Abschnitten 5, 8, 9, 15 und 16 gilt für Mirror unverändert, mit M = Spiegelung und der Instanz ohne Index (Namen `Mirror n · Copy(x)` wie heute). Merge solids bleibt eine Option der Bodies.
+Mirror ist ein Pattern mit genau einer Instanz, deren Bewegung die Spiegelung an der Ebene ist. Alles aus den Abschnitten 5, 8, 9, 15 und 16 gilt für Mirror unverändert, mit M = Spiegelung und der Instanz ohne Index (Namen `Mirror n · Copy(x)` wie heute). Merge solids ist die Operation der Kopien von Bodies (Abschnitt 5): Add mit den Bodies des Seeds als Scope.
 
 **Eine Spiegelung kehrt die Orientierung um.** Ein Frame eines Sketches ist rechtshändig; das Bild eines Frames unter einer Spiegelung R ist es nicht. Regel: Der gespiegelte Sketch bekommt den rechtshändigen Frame (R x, R y, −R z). Seine Geometrie in der Ebene bleibt damit dieselbe (ein Punkt o + u x + v y geht auf R o + u R x + v R y), nur die Normale zeigt nach −R z statt R z. Deshalb kehrt die Instanz jede Angabe um, die ein Feature relativ zur Normalen des Sketches oder als Drehsinn macht. Was relativ zu einer Face (deren Normale die Spiegelung mitnimmt) oder als Betrag angegeben ist, bleibt:
 
@@ -196,7 +198,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 
 ## Stufen
 
-1. **Bodies** (gebaut): Abschnitte 1 bis 4, 6, 7; Protokoll, Datei, UI.
+1. **Bodies** (gebaut): Abschnitte 1 bis 4, 6, 7; Protokoll, Datei, UI. Die Operation der Kopien (Abschnitt 5) gebaut für Pattern und Mirror, in Protokoll (`Seed::Bodies.operation`), Datei (`operation`; ältere Dateien mit `merge` werden als Add gelesen) und UI (Operation mit Scope bei den Seeds wie beim Extrude).
 2. **Instances to Skip in der UI** (gebaut, Abschnitt 10): `PatternFeature::markers`, die Marker in der Antwort auf die Vorschau, Marker im Viewer, Liste auf der Seite.
 3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum oder auf eine ihrer Faces: Der Kernel nennt in der Ansicht zu jeder Face ihr Feature, `Name::owning_feature`).
    **Geometry pattern** (Abschnitt 9) ist noch offen.

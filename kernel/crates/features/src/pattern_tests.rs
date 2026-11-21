@@ -42,7 +42,7 @@ fn pattern(
     let at = part.insert(Feature::Pattern(PatternFeature::new(
         name,
         layout,
-        Seed::Bodies(bodies),
+        Seed::bodies(bodies),
         skip,
         false,
     )));
@@ -427,7 +427,7 @@ fn a_reference_to_a_face_of_an_instance_survives_a_larger_count() {
     let bigger = PatternFeature::new(
         name,
         linear(along(AxisChoice::Base(BaseAxis::X), 30.0, 4)),
-        Seed::Bodies(vec![body]),
+        Seed::bodies(vec![body]),
         Vec::new(),
         false,
     );
@@ -848,7 +848,7 @@ fn a_modified_instance_lies_where_its_own_place_puts_it_along_its_direction() {
             place: (Some(45.0), None),
         }],
     };
-    let feature = PatternFeature::new(name, layout, Seed::Bodies(vec![body]), Vec::new(), false).with_vary(vary);
+    let feature = PatternFeature::new(name, layout, Seed::bodies(vec![body]), Vec::new(), false).with_vary(vary);
     let at = block.part.insert(Feature::Pattern(feature));
     block.part.regenerate(at).expect("patterns");
     assert_blocks_at(
@@ -859,4 +859,61 @@ fn a_modified_instance_lies_where_its_own_place_puts_it_along_its_direction() {
             block_at(Vec3::new(45.0, 0.0, 0.0)),
         ],
     );
+}
+
+#[test]
+fn the_copies_of_bodies_are_the_tools_of_the_operation_of_the_seed() {
+    // The block 20 × 10 × 5 copied twice along x by 10: the copies reach from x = 10 to 40. Added to the block they
+    // make one body 40 long; removed from it, the block keeps x < 10; intersected with it, x from 10 to 20.
+    let run = |operation: fn(Vec<Reference>) -> ToolOperation| {
+        let mut block = block();
+        let body = body_reference(&block.part, 1);
+        let name = block.part.new_feature_name(Token::LinearPattern);
+        let seed = Seed::Bodies {
+            bodies: vec![body.clone()],
+            operation: operation(vec![body]),
+        };
+        let layout = linear(along(AxisChoice::Base(BaseAxis::X), 10.0, 3));
+        let at = block.part.insert(Feature::Pattern(PatternFeature::new(
+            name,
+            layout,
+            seed,
+            Vec::new(),
+            false,
+        )));
+        block.part.regenerate(at).map_err(|f| f.error)?;
+        let volumes: Vec<f64> = solids(block.part.current()).iter().map(|(v, _)| *v).collect();
+        Ok::<Vec<f64>, FeatureError>(volumes)
+    };
+    let close = |got: Vec<f64>, want: &[f64]| {
+        assert_eq!(got.len(), want.len(), "{got:?}");
+        for (g, w) in got.iter().zip(want) {
+            assert!((g - w).abs() < 1e-6 * w, "{got:?} instead of {want:?}");
+        }
+    };
+    close(run(ToolOperation::Add).expect("added"), &[2000.0]);
+    close(run(ToolOperation::Remove).expect("removed"), &[500.0]);
+    close(run(ToolOperation::Intersect).expect("intersected"), &[500.0]);
+    close(run(|_| ToolOperation::NewBody).expect("new bodies"), &[1000.0; 3]);
+}
+
+#[test]
+fn copies_that_touch_no_body_of_the_scope_fail_to_be_added() {
+    // Copies 30 apart from the block of length 20 touch it nowhere: both would stay bodies of their own.
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let name = block.part.new_feature_name(Token::LinearPattern);
+    let seed = Seed::merged(vec![body]);
+    let layout = linear(along(AxisChoice::Base(BaseAxis::X), 30.0, 3));
+    let at = block.part.insert(Feature::Pattern(PatternFeature::new(
+        name,
+        layout,
+        seed,
+        Vec::new(),
+        false,
+    )));
+    match parameter_error(block.part.regenerate(at).map(|()| at).map_err(|f| f.error)) {
+        ParameterError::NoContact(copies) => assert_eq!(copies.len(), 2, "{copies:?}"),
+        other => panic!("the copies touch nothing, got {other:?}"),
+    }
 }

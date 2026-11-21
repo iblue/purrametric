@@ -225,6 +225,17 @@ fn blind(regions: Vec<NameId>, length: f64) -> FeatureSpec {
     }
 }
 
+/// Bodies as the seed of a pattern or a mirror: each copy a body of its own, or with `merge` added to the bodies
+/// themselves (merge solids).
+fn bodies_seed(bodies: Vec<NameId>, merge: bool) -> Seed {
+    let operation = if merge {
+        ToolOperation::Add { scope: bodies.clone() }
+    } else {
+        ToolOperation::NewBody
+    };
+    Seed::Bodies { bodies, operation }
+}
+
 /// A session with the 20 × 10 rectangle of `rectangle_on_top` extruded blind by `length`; returns the region and the
 /// extrusion.
 fn block(ui: &mut Ui, length: f64) -> (NameId, NameId, Vec<ModelView>) {
@@ -3114,8 +3125,7 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
         plane: PlaneChoice::Base {
             plane: BasePlane::Right,
         },
-        seed: Seed::Bodies { bodies: vec![body] },
-        merge,
+        seed: bodies_seed(vec![body], merge),
         propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
@@ -3159,10 +3169,9 @@ fn a_mirror_feature_mirrors_a_body_unites_it_and_survives_the_file() {
             plane: PlaneChoice::Base {
                 plane: BasePlane::Right
             },
-            seed: Seed::Bodies { ref bodies },
-            merge: true,
+            seed: Seed::Bodies { ref bodies, operation: ToolOperation::Add { ref scope } },
             ..
-        } if bodies.len() == 1
+        } if bodies.len() == 1 && scope == bodies
     ));
     assert_eq!(views[0].bodies.len(), 1);
     assert_eq!(views[0].bodies[0].faces.len(), 6);
@@ -3184,7 +3193,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         vary_sketch: false,
     };
     let linear = FeatureSpec::LinearPattern {
-        seed: Seed::Bodies { bodies: vec![body] },
+        seed: bodies_seed(vec![body], false),
         first: along(BaseAxis::X, 30.0, 3),
         second: Some(along(BaseAxis::Y, 20.0, 2)),
         seed_only: false,
@@ -3221,7 +3230,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
     assert_eq!(views[0].bodies[0].name, body, "the body stays the first");
 
     let circular = FeatureSpec::CircularPattern {
-        seed: Seed::Bodies { bodies: vec![body] },
+        seed: bodies_seed(vec![body], false),
         axis: AxisChoice::Base { axis: BaseAxis::Z },
         flip: false,
         first: CircularDirection {
@@ -3283,7 +3292,6 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
             plane: BasePlane::Right,
         },
         seed: features.clone(),
-        merge: false,
         propagate: false,
     };
     let (mirrored, views) = part(ui.send(RequestBody::Edit {
@@ -3465,7 +3473,7 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
     }));
     let plane = with_plane.features[2].name;
     let linear = FeatureSpec::LinearPattern {
-        seed: Seed::Bodies { bodies: vec![body] },
+        seed: bodies_seed(vec![body], false),
         first: LinearDirection {
             direction: AxisChoice::Base { axis: BaseAxis::X },
             flip: false,
@@ -3612,7 +3620,7 @@ fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a
     let body = views[0].bodies[0].name;
     let face = views[0].bodies[0].faces[0];
     let circular = |axis: AxisChoice, count: u32, second: Option<CircularSecond>| FeatureSpec::CircularPattern {
-        seed: Seed::Bodies { bodies: vec![body] },
+        seed: bodies_seed(vec![body], false),
         axis,
         flip: false,
         first: CircularDirection {
@@ -4225,8 +4233,7 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
     let plane = with_plane.features[2].name;
     let mirror = |merge: bool| FeatureSpec::Mirror {
         plane: PlaneChoice::On { reference: plane },
-        seed: Seed::Bodies { bodies: vec![body] },
-        merge,
+        seed: bodies_seed(vec![body], merge),
         propagate: false,
     };
     let (apart, _, _) = previewed(ui.send(RequestBody::Preview {
@@ -4239,15 +4246,16 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
             apart.features[3].status
         );
     };
-    assert_eq!(error.code, "Parameter.ImageApart");
-    assert_eq!(error.objects, vec![body]);
+    // The error names the image that touches nothing, not the body.
+    assert_eq!(error.code, "Parameter.NoContact");
+    assert_eq!(error.objects.len(), 1);
+    assert_ne!(error.objects, vec![body]);
     // Without a body the mirror has nothing to do.
     let (empty, _, _) = previewed(ui.send(RequestBody::Preview {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Mirror {
                 plane: PlaneChoice::On { reference: plane },
-                seed: Seed::Bodies { bodies: Vec::new() },
-                merge: false,
+                seed: bodies_seed(Vec::new(), false),
                 propagate: false,
             },
         },
@@ -4271,7 +4279,10 @@ fn a_mirror_in_a_construction_plane_keeps_it_in_the_file_and_fails_united_apart_
     assert_eq!(opened.features[3].status, FeatureStatus::Ok);
     let FeatureSpec::Mirror {
         plane: PlaneChoice::On { reference },
-        merge: false,
+        seed: Seed::Bodies {
+            operation: ToolOperation::NewBody,
+            ..
+        },
         ..
     } = opened.features[3].spec
     else {
@@ -4747,10 +4758,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     let mirror = |plane: PlaneChoice| FeatureEdit::Insert {
         spec: FeatureSpec::Mirror {
             plane,
-            seed: Seed::Bodies {
-                bodies: vec![n(7), n(8)],
-            },
-            merge: true,
+            seed: bodies_seed(vec![n(7), n(8)], true),
             propagate: false,
         },
     };
@@ -4761,7 +4769,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
     );
     let pattern = FeatureEdit::Insert {
         spec: FeatureSpec::LinearPattern {
-            seed: Seed::Bodies { bodies: vec![n(7)] },
+            seed: bodies_seed(vec![n(7)], false),
             first: LinearDirection {
                 direction: AxisChoice::On { reference: n(5) },
                 flip: false,
@@ -6205,8 +6213,7 @@ fn the_mass_properties_of_several_bodies_are_those_of_all_together_or_of_the_one
                 plane: PlaneChoice::Base {
                     plane: BasePlane::Right,
                 },
-                seed: Seed::Bodies { bodies: vec![body] },
-                merge: false,
+                seed: bodies_seed(vec![body], false),
                 propagate: false,
             },
         },

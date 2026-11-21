@@ -76,7 +76,7 @@ describe('the markers of the open page', () => {
         type === 'linearPattern'
           ? {
               type,
-              seed: { type: 'bodies', bodies: [1] },
+              seed: { type: 'bodies', bodies: [1], operation: { type: 'newBody' } },
               first: {
                 direction: { type: 'base', axis: 'X' },
                 flip: false,
@@ -95,8 +95,7 @@ describe('the markers of the open page', () => {
           : {
               type,
               plane: { type: 'base', plane: 'Right' },
-              seed: { type: 'bodies', bodies: [1] },
-              merge: false,
+              seed: { type: 'bodies', bodies: [1], operation: { type: 'newBody' } },
               propagate: false,
             },
       awaiting: [],

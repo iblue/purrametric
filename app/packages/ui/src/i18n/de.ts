@@ -621,7 +621,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'trimSurface.keep.front': 'Vor dem Werkzeug',
   'trimSurface.keep.behind': 'Hinter dem Werkzeug',
   'mirror.plane': 'Spiegelebene',
-  'mirror.merge': 'Mit dem Original vereinigen',
   'pattern.seedSection': 'Was gemustert wird',
   'seed.kind': 'Kopieren',
   'seed.kind.features': 'Features',
@@ -1109,15 +1108,13 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NotSolid': '{o0} ist ein Flächenkörper; verknüpfen lassen sich nur Volumenkörper.',
   'error.Parameter.NotSheet': '{o0} ist ein Volumenkörper; dieses Feature arbeitet nur mit Flächenkörpern.',
   'error.Parameter.NothingTrimmed': 'Nichts wurde getrimmt: Das Werkzeug schneidet {o0} nicht.',
-  'error.Parameter.NoContact': 'Der Körper aus {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
+  'error.Parameter.NoContact': 'Der Körper von {objects} berührt keinen der Körper, zu denen hinzugefügt wird.',
   'error.Parameter.NothingRemoved':
     'Nichts wurde entfernt: Kein Werkzeug trifft einen Körper. Bei einem Schnitt die Richtung umkehren?',
   'error.Parameter.NoOverlap': '{objects} haben kein gemeinsames Volumen.',
   'error.Parameter.TooFewBodies': 'Zu wenige Körper ({n0}).',
   'error.Parameter.BodyInBothRoles': '{o0} ist zugleich Ziel und Werkzeug.',
   'error.Parameter.NothingMerged': 'Kein Körper berührt einen anderen; nichts wurde vereinigt.',
-  'error.Parameter.ImageApart':
-    '{objects} berühren ihre Spiegelbilder nicht; es gibt nichts zu vereinigen. Eine andere Ebene wählen oder nicht vereinigen.',
   'error.Parameter.EdgeInTwoSets': '{o0} gehört zu zwei Sätzen mit verschiedenen Maßen.',
   'error.Parameter.NothingToBlend':
     'Keine Kante zum Verrunden oder Fasen: Die gewählten Flächen haben nur glatte oder offene Kanten.',

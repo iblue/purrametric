@@ -52,7 +52,7 @@ fn pattern(part: &mut Part, layout: PatternLayout, seed: Seed) -> Result<usize, 
 fn mirror(part: &mut Part, seed: Seed) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Mirror);
     let plane = PlaneChoice::Base(BasePlane::Right);
-    let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, seed, false, false)));
+    let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, seed, false)));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -359,7 +359,7 @@ fn copies_take_the_looks_of_their_originals_only_where_the_pattern_propagates_th
             .expect("valid");
         let body = body_reference(&block.part, 1);
         let name = block.part.new_feature_name(Token::LinearPattern);
-        let bodies = PatternFeature::new(name, along_y(20.0), Seed::Bodies(vec![body]), Vec::new(), propagate);
+        let bodies = PatternFeature::new(name, along_y(20.0), Seed::bodies(vec![body]), Vec::new(), propagate);
         let at = block.part.insert(Feature::Pattern(bodies));
         block.part.regenerate(at).expect("patterns the block");
         let name = block.part.new_feature_name(Token::LinearPattern);
