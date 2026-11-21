@@ -292,8 +292,8 @@ export interface ChoiceOption<T extends string> {
 }
 
 /**
- * An option of a choice named by a code of a standard, shown as it is: e.g. the size M6 of a metric thread, which
- * every language writes alike.
+ * An option of a choice shown as it is: a code of a standard, e.g. the size M6 of a metric thread, which every language
+ * writes alike, or a text the page made up from names of the model and its own texts, e.g. a feature and its number.
  */
 export interface CodeOption<T extends string> {
   readonly value: T;

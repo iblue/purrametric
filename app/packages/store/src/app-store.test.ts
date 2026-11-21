@@ -216,6 +216,7 @@ class FakeKernel {
             parameters: [PARAMETER],
             connectors: null,
             instances: [],
+            seedParameters: [],
           },
         };
       }

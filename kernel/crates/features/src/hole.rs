@@ -176,6 +176,22 @@ impl HoleFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match (parameter, &mut self.shape.head, &mut self.end) {
+            (FeatureParameter::HoleDiameter, _, _) => Some(&mut self.shape.diameter),
+            (FeatureParameter::HoleDepth, _, HoleEnd::Blind(depth)) => Some(depth),
+            (
+                FeatureParameter::HeadDiameter,
+                HoleHead::Counterbore { diameter, .. } | HoleHead::Countersink { diameter, .. },
+                _,
+            ) => Some(diameter),
+            (FeatureParameter::HeadDepth, HoleHead::Counterbore { depth, .. }, _) => Some(depth),
+            _ => None,
+        }
+    }
+
     /// Takes the holes into a mirror image: their sketches lie mirrored with the opposite normal, so the side they
     /// are drilled to is swapped to keep its place relative to the points.
     pub(crate) fn reflect(&mut self) {

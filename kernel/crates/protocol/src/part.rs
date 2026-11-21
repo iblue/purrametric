@@ -10,7 +10,9 @@ use ts_rs::TS;
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
-use crate::feature::{BasePlane, FeatureSpec, InstanceMarkerView, LoftConnectorsView, ParameterView};
+use crate::feature::{
+    BasePlane, FeatureSpec, InstanceMarkerView, LoftConnectorsView, ParameterView, SeedParameterView,
+};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
@@ -479,6 +481,10 @@ pub enum ReplyBody {
         /// changes and other features, and where the state before the pattern is not computed or its instances cannot
         /// be placed.
         instances: Vec<InstanceMarkerView>,
+        /// The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
+        /// of their numbers, for the user to pick those to vary; empty for other changes, other features and other
+        /// seeds.
+        seed_parameters: Vec<SeedParameterView>,
     },
     /// The open sketch changed.
     Sketch {

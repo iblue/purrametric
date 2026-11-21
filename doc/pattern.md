@@ -146,8 +146,8 @@ UI: je Richtung die Wahl „Abstand und Anzahl“ / „Bis Referenz“; die Refe
 ### 12. Instances to Vary
 
 - **Spacing increment** δ je Richtung (gebaut): Abstand zwischen Instanz k und k + 1 ist s + (k − 1) · δ, die Instanz i liegt also bei (i − 1) · s + δ · (i − 1)(i − 2) / 2 (eine Funktion `position` für beide Patterns); für das Circular Pattern dasselbe mit Winkeln. Nur wo der Abstand gegeben ist: Spacing and instances bzw. Instance spacing, sonst `IncrementNotApplicable`. Jeder Abstand muss über 0 bleiben (der erste s, der letzte s + (n − 2) · δ), sonst `LengthNotPositive` bzw. `AngleNotPositive`. Das ist nur eine andere Bewegung M und gilt deshalb auch für Bodies und Ebenen.
-- **Dimension increments:** eine Liste aus Parameter eines Seed-Features (`FeatureParameter`: Länge, Winkel, Radius …) oder Dimension eines Seed-Sketches und den Inkrementen δ₁, δ₂. Wert in Instanz (i, j): v + (i − 1) · δ₁ + (j − 1) · δ₂. Eine geänderte Dimension eines Sketches wird für die Instanz neu gelöst, bevor der Sketch bewegt wird (Regel 1 aus Abschnitt 8). Ein Wert, den das Feature nicht annimmt (z. B. Länge ≤ 0), scheitert als `InstanceFailed` mit dem Fehler des Features.
-- **Modified instances:** je Index (i, j) überschriebene Werte: Lage (Abstand vom Seed in jeder Richtung bzw. Winkel) und Werte der Parameter. Ein überschriebener Wert ersetzt den aus den Inkrementen.
+- **Dimension increments** (gebaut für Parameter der Seed-Features): eine Liste aus Parameter eines Seed-Features (`FeatureParameter`: Länge, Winkel, Radius …, derselbe Bezeichner wie für die Maßmarken; jedes Feature gibt seine Zahl über `parameter_mut` heraus) und den Inkrementen δ₁, δ₂. Wert in Instanz (i, j): v + (i − 1) · δ₁ + (j − 1) · δ₂. Ein Wert, den das Feature nicht annimmt (z. B. Länge ≤ 0), scheitert als `FeatureError::Instance` mit dem Fehler des Features. Ein Feature, das kein Seed-Feature ist, ist `VariedNotSeed`; eine Zahl, die es so nicht hat, `NoSuchParameter`. Welche Zahlen ein Seed-Feature hat, mit Wert und Einheit, liefert der Kernel mit der Vorschau (`Feature::parameters`). *Offen:* eine Dimension eines Seed-Sketches (braucht das Neulösen des Sketches, zusammen mit Vary sketch, Abschnitt 13).
+- **Modified instances** (gebaut für Werte): je Index (i, j) überschriebene Werte der Parameter; ein überschriebener Wert ersetzt den aus den Inkrementen. *Offen:* eine eigene Lage (Abstand vom Seed) einer Instanz.
 
 ### 13. Richtung aus einer Dimension, Vary sketch
 
@@ -202,7 +202,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
 5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
 6. **Up to reference** (gebaut, Abschnitt 11): `UpTo` je lineare Richtung, Protokoll, Datei, UI.
-7. **Instances to Vary** (Abschnitt 12): Spacing increment gebaut; Dimension increments und Modified instances offen.
+7. **Instances to Vary** (Abschnitt 12): Spacing increment, Dimension increments der Feature-Parameter und Modified instances (Werte) gebaut; Dimensionen von Sketches und eigene Lagen offen.
 8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
 9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.
 

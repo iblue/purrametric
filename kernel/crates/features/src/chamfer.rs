@@ -363,6 +363,25 @@ impl ChamferFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        let (set, which) = match parameter {
+            FeatureParameter::ChamferFirst(set)
+            | FeatureParameter::ChamferSecond(set)
+            | FeatureParameter::ChamferAngle(set) => (set, parameter),
+            _ => return None,
+        };
+        match (&mut self.sets.get_mut(set)?.measure, which) {
+            (ChamferMeasure::Equal { width }, FeatureParameter::ChamferFirst(_))
+            | (ChamferMeasure::TwoOffsets { first: width, .. }, FeatureParameter::ChamferFirst(_))
+            | (ChamferMeasure::OffsetAngle { width, .. }, FeatureParameter::ChamferFirst(_))
+            | (ChamferMeasure::TwoOffsets { second: width, .. }, FeatureParameter::ChamferSecond(_))
+            | (ChamferMeasure::OffsetAngle { angle: width, .. }, FeatureParameter::ChamferAngle(_)) => Some(width),
+            _ => None,
+        }
+    }
+
     /// The sets.
     pub fn sets(&self) -> &[ChamferSet] {
         &self.sets

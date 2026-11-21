@@ -11,14 +11,16 @@ use pm_features::{
     FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature,
     HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, KnitFeature,
     KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
-    MirrorFeature, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry,
-    ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
-    PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    MirrorFeature, ModifiedInstance as KernelModified, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow,
+    ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature,
+    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
+    PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
+    RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State, SweepFeature,
+    ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
     TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven,
+    Variation as KernelVariation, Vary as KernelVary,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -28,9 +30,10 @@ use pm_protocol::feature::{
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter,
     FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, InstanceIndex,
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
-    PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
+    ModifiedInstance, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
+    PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
+    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
+    UpToGiven, Variation, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -611,6 +614,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             seed_only: *seed_only,
             skip,
             propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
         },
         PatternLayout::Circular {
             axis,
@@ -630,6 +634,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             }),
             skip,
             propagate: f.propagate(),
+            vary: vary_view(f.vary(), names),
         },
     }
 }
@@ -952,6 +957,7 @@ pub fn build_feature(
             seed_only,
             skip,
             propagate,
+            vary,
         } => {
             let mut linear = |d: &LinearDirection| -> Result<KernelLinear, Refusal> {
                 let up_to = match &d.up_to {
@@ -982,13 +988,10 @@ pub fn build_feature(
                 seed_only: *seed_only,
             };
             let seed = kernel_seed(seed, input, names)?;
-            Ok(Feature::Pattern(PatternFeature::new(
-                name,
-                layout,
-                seed,
-                kernel_skip(skip),
-                *propagate,
-            )))
+            Ok(Feature::Pattern(
+                PatternFeature::new(name, layout, seed, kernel_skip(skip), *propagate)
+                    .with_vary(kernel_vary(vary, names)?),
+            ))
         }
         FeatureSpec::CircularPattern {
             seed,
@@ -998,6 +1001,7 @@ pub fn build_feature(
             second,
             skip,
             propagate,
+            vary,
         } => {
             let layout = PatternLayout::Circular {
                 axis: kernel_axis(axis, input, names)?,
@@ -1009,13 +1013,10 @@ pub fn build_feature(
                 }),
             };
             let seed = kernel_seed(seed, input, names)?;
-            Ok(Feature::Pattern(PatternFeature::new(
-                name,
-                layout,
-                seed,
-                kernel_skip(skip),
-                *propagate,
-            )))
+            Ok(Feature::Pattern(
+                PatternFeature::new(name, layout, seed, kernel_skip(skip), *propagate)
+                    .with_vary(kernel_vary(vary, names)?),
+            ))
         }
         FeatureSpec::DeleteFace { faces } => {
             let faces = references(faces, "a delete face feature removes at least one face", input, names)?;
@@ -1417,15 +1418,28 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             found.extend(seed.names());
         }
         Some(FeatureSpec::LinearPattern {
-            seed, first, second, ..
+            seed,
+            first,
+            second,
+            vary,
+            ..
         }) => {
-            found.extend(first.direction.reference());
-            found.extend(second.and_then(|d| d.direction.reference()));
+            for direction in std::iter::once(first).chain(second) {
+                found.extend(direction.direction.reference());
+                found.extend(
+                    direction
+                        .up_to
+                        .iter()
+                        .flat_map(|u| std::iter::once(u.reference).chain(u.from)),
+                );
+            }
             found.extend(seed.names());
+            found.extend(vary_names(vary));
         }
-        Some(FeatureSpec::CircularPattern { seed, axis, .. }) => {
+        Some(FeatureSpec::CircularPattern { seed, axis, vary, .. }) => {
             found.extend(axis.reference());
             found.extend(seed.names());
+            found.extend(vary_names(vary));
         }
         Some(FeatureSpec::DeleteFace { faces }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
@@ -1513,6 +1527,37 @@ pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<I
         .collect()
 }
 
+/// The numbers of the seed features of the pattern that `edit` inserts or replaces in `part` (the part with the edit
+/// applied), each with its value ([`Feature::parameters`]), for the reply to a preview; empty for other edits, other
+/// features and patterns of bodies or planes.
+///
+/// # Cost
+/// O(features) to find the seed features, and their numbers.
+pub fn seed_parameter_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -> Vec<SeedParameterView> {
+    let Some(at) = edited_at(part, edit, names) else {
+        return Vec::new();
+    };
+    let features = part.features();
+    let Feature::Pattern(pattern) = &features[at] else {
+        return Vec::new();
+    };
+    features[..at]
+        .iter()
+        .filter(|f| pattern.seed().features().contains(f.name()))
+        .flat_map(|f| {
+            f.parameters()
+                .into_iter()
+                .map(move |(parameter, value, angle)| (f.name().clone(), parameter, value, angle))
+        })
+        .map(|(feature, parameter, value, angle)| SeedParameterView {
+            feature: names.id(&feature),
+            parameter: wire_parameter(parameter),
+            value,
+            angle,
+        })
+        .collect()
+}
+
 /// The wire form of the connectors of a loft.
 fn connectors_view(connectors: &LoftConnectors, names: &mut NameTable) -> LoftConnectorsView {
     let mut point = |p: &OutlinePoint| OutlinePointView {
@@ -1558,14 +1603,24 @@ fn edited_at(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Option<usize
     }
 }
 
+/// The features the instances to vary of a pattern name, in their order.
+fn vary_names(vary: &Vary) -> Vec<NameId> {
+    vary.variations
+        .iter()
+        .map(|v| v.feature)
+        .chain(vary.modified.iter().flat_map(|m| m.values.iter().map(|v| v.feature)))
+        .collect()
+}
+
 /// The index of a set of a fillet or a chamfer on the wire.
 fn wire_set(set: usize) -> u32 {
     u32::try_from(set).expect("the sets of a feature are numbered on the wire")
 }
 
 /// The wire form of where a number of a feature's parameters lies.
-fn parameter_view(location: &ParameterLocation) -> ParameterView {
-    let parameter = match location.parameter {
+/// The wire form of a number of a feature's parameters.
+pub fn wire_parameter(parameter: KernelParameter) -> FeatureParameter {
+    match parameter {
         KernelParameter::Extent => FeatureParameter::Extent,
         KernelParameter::First => FeatureParameter::First,
         KernelParameter::Second => FeatureParameter::Second,
@@ -1580,7 +1635,101 @@ fn parameter_view(location: &ParameterLocation) -> ParameterView {
         KernelParameter::HoleDepth => FeatureParameter::HoleDepth,
         KernelParameter::HeadDiameter => FeatureParameter::HeadDiameter,
         KernelParameter::HeadDepth => FeatureParameter::HeadDepth,
-    };
+    }
+}
+
+/// The kernel's form of a number of a feature's parameters from the wire.
+pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
+    let set = |set: u32| usize::try_from(set).expect("a set index on the wire fits an index");
+    match parameter {
+        FeatureParameter::Extent => KernelParameter::Extent,
+        FeatureParameter::First => KernelParameter::First,
+        FeatureParameter::Second => KernelParameter::Second,
+        FeatureParameter::Radius { set: s } => KernelParameter::Radius(set(s)),
+        FeatureParameter::ChamferFirst { set: s } => KernelParameter::ChamferFirst(set(s)),
+        FeatureParameter::ChamferSecond { set: s } => KernelParameter::ChamferSecond(set(s)),
+        FeatureParameter::ChamferAngle { set: s } => KernelParameter::ChamferAngle(set(s)),
+        FeatureParameter::Distance => KernelParameter::Distance,
+        FeatureParameter::Angle => KernelParameter::Angle,
+        FeatureParameter::Twist => KernelParameter::Twist,
+        FeatureParameter::HoleDiameter => KernelParameter::HoleDiameter,
+        FeatureParameter::HoleDepth => KernelParameter::HoleDepth,
+        FeatureParameter::HeadDiameter => KernelParameter::HeadDiameter,
+        FeatureParameter::HeadDepth => KernelParameter::HeadDepth,
+    }
+}
+
+/// The wire form of the instances to vary of a pattern.
+fn vary_view(vary: &KernelVary, names: &mut NameTable) -> Vary {
+    Vary {
+        variations: vary
+            .variations
+            .iter()
+            .map(|v| Variation {
+                feature: names.id(&v.feature),
+                parameter: wire_parameter(v.parameter),
+                first: v.increments.0,
+                second: v.increments.1,
+            })
+            .collect(),
+        modified: vary
+            .modified
+            .iter()
+            .map(|m| ModifiedInstance {
+                index: InstanceIndex {
+                    first: m.index.0,
+                    second: m.index.1,
+                },
+                values: m
+                    .values
+                    .iter()
+                    .map(|(feature, parameter, value)| ParameterValue {
+                        feature: names.id(feature),
+                        parameter: wire_parameter(*parameter),
+                        value: *value,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    }
+}
+
+/// The kernel's form of the instances to vary from the wire; the features by their names.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave.
+fn kernel_vary(vary: &Vary, names: &NameTable) -> Result<KernelVary, Refusal> {
+    Ok(KernelVary {
+        variations: vary
+            .variations
+            .iter()
+            .map(|v| {
+                Ok(KernelVariation {
+                    feature: known(v.feature, names)?,
+                    parameter: kernel_parameter(v.parameter),
+                    increments: (v.first, v.second),
+                })
+            })
+            .collect::<Result<_, Refusal>>()?,
+        modified: vary
+            .modified
+            .iter()
+            .map(|m| {
+                Ok(KernelModified {
+                    index: (m.index.first, m.index.second),
+                    values: m
+                        .values
+                        .iter()
+                        .map(|v| Ok((known(v.feature, names)?, kernel_parameter(v.parameter), v.value)))
+                        .collect::<Result<_, Refusal>>()?,
+                })
+            })
+            .collect::<Result<_, Refusal>>()?,
+    })
+}
+
+fn parameter_view(location: &ParameterLocation) -> ParameterView {
+    let parameter = wire_parameter(location.parameter);
     let geometry = match location.geometry {
         ParameterGeometry::Linear { frame, rate } => ParameterGeometryView::Linear {
             frame: frame_view(&frame),

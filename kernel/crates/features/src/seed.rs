@@ -20,6 +20,7 @@ use pm_topology::BodyId;
 use crate::copies::{CopyOf, image};
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::Feature;
+use crate::parameter::FeatureParameter;
 use crate::plane_choice::ChosenPlane;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -240,6 +241,7 @@ impl Seeds<'_> {
         motion: &Transform,
         copy: &CopyOf,
         propagate: bool,
+        values: &[(Name, FeatureParameter, f64)],
     ) -> Result<Copied, (Name, FeatureError)> {
         match self {
             Seeds::Bodies(bodies) => {
@@ -253,7 +255,7 @@ impl Seeds<'_> {
                         .collect(),
                 ))
             }
-            Seeds::Features(features) => copy_features(ctx, features, motion, copy, propagate),
+            Seeds::Features(features) => copy_features(ctx, features, motion, copy, propagate, values),
             Seeds::Planes(planes) => {
                 for &plane in planes {
                     let entry = ctx.state().plane_at(plane);
@@ -282,6 +284,7 @@ fn copy_features(
     motion: &Transform,
     copy: &CopyOf,
     propagate: bool,
+    values: &[(Name, FeatureParameter, f64)],
 ) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);
@@ -301,6 +304,11 @@ fn copy_features(
         }
         if motion.is_mirror() {
             feature.reflect();
+        }
+        for (_, parameter, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
+            *feature
+                .parameter_mut(*parameter)
+                .expect("the values of an instance are of parameters its seed features have") = *value;
         }
         let next = {
             let mut nested = ctx.copying(&feature, &state, copy.clone());

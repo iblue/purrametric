@@ -19,7 +19,9 @@ use pm_numerics::{
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::CopyOf;
 use crate::error::{FeatureError, FeatureWarning, ParameterError};
+use crate::feature::Feature;
 use crate::feature::FeatureHeader;
+use crate::parameter::FeatureParameter;
 use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
@@ -30,6 +32,86 @@ pub const SEED: (u32, u32) = (1, 1);
 
 /// An instance of a pattern: its index (along the first direction, along the second) and its rigid motion.
 type Instance = ((u32, u32), Transform);
+
+/// A number of a seed feature that changes from instance to instance: in the instance (i, j) its value in the seed plus
+/// (i − 1) times the first increment plus (j − 1) times the second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Variation {
+    /// The seed feature.
+    pub feature: Name,
+    /// Its number, as the marks of its parameters name it.
+    pub parameter: FeatureParameter,
+    /// The increments per instance along the first and along the second direction or arm.
+    pub increments: (f64, f64),
+}
+
+/// The numbers of seed features one instance has instead of those its variations give it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ModifiedInstance {
+    /// The index of the instance.
+    pub index: (u32, u32),
+    /// The seed feature, its number and the value in this instance.
+    pub values: Vec<(Name, FeatureParameter, f64)>,
+}
+
+/// Instances to vary: numbers of seed features that change from instance to instance, and instances with numbers of
+/// their own. Only for features as the seed.
+///
+/// Invariant: none beyond its fields; that every feature is a seed feature with that parameter is checked when the
+/// pattern regenerates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Vary {
+    /// The numbers that change, each with its increments.
+    pub variations: Vec<Variation>,
+    /// The instances with numbers of their own.
+    pub modified: Vec<ModifiedInstance>,
+}
+
+impl Vary {
+    /// Whether nothing varies.
+    pub fn is_empty(&self) -> bool {
+        self.variations.is_empty() && self.modified.is_empty()
+    }
+
+    /// The numbers of the seed features in the instance `index`: per variation its value in the seed (from
+    /// `features`) plus the increments times the index less 1, then the values of a modified instance in their place.
+    ///
+    /// # Errors
+    /// [`ParameterError::VariedNotSeed`] for a feature that is not one of `features`;
+    /// [`ParameterError::NoSuchParameter`] for a parameter the feature does not have.
+    fn values(
+        &self,
+        features: &[&Feature],
+        index: (u32, u32),
+    ) -> Result<Vec<(Name, FeatureParameter, f64)>, ParameterError> {
+        let base = |name: &Name, parameter: FeatureParameter| {
+            let feature = features
+                .iter()
+                .find(|f| f.name() == name)
+                .ok_or_else(|| ParameterError::VariedNotSeed { feature: name.clone() })?;
+            feature
+                .parameter(parameter)
+                .ok_or_else(|| ParameterError::NoSuchParameter { feature: name.clone() })
+        };
+        let mut values = Vec::new();
+        for v in &self.variations {
+            let value = base(&v.feature, v.parameter)?
+                + f64::from(index.0 - 1) * v.increments.0
+                + f64::from(index.1 - 1) * v.increments.1;
+            values.push((v.feature.clone(), v.parameter, value));
+        }
+        for modified in &self.modified {
+            for (feature, parameter, value) in &modified.values {
+                base(feature, *parameter)?;
+                if modified.index == index {
+                    values.retain(|(f, p, _)| !(f == feature && p == parameter));
+                    values.push((feature.clone(), *parameter, *value));
+                }
+            }
+        }
+        Ok(values)
+    }
+}
 
 /// Where an application shows an instance of a pattern, for the user to pick it as one to skip.
 ///
@@ -454,6 +536,7 @@ pub struct PatternFeature {
     seed: Seed,
     skip: Vec<(u32, u32)>,
     propagate: bool,
+    vary: Vary,
 }
 
 impl PatternFeature {
@@ -500,7 +583,18 @@ impl PatternFeature {
             seed,
             skip,
             propagate,
+            vary: Vary::default(),
         }
+    }
+
+    /// The pattern with the instances to vary `vary`.
+    pub fn with_vary(self, vary: Vary) -> PatternFeature {
+        PatternFeature { vary, ..self }
+    }
+
+    /// The instances to vary.
+    pub fn vary(&self) -> &Vary {
+        &self.vary
     }
 
     /// Whether the copies take the looks and the cosmetic threads of their originals.
@@ -632,13 +726,18 @@ impl PatternFeature {
         if self.propagate {
             ctx.state_mut().propagate(feature.clone());
         }
+        let features = match &seeds {
+            Seeds::Features(features) => features.clone(),
+            Seeds::Bodies(_) | Seeds::Planes(_) => Vec::new(),
+        };
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
             let copy = CopyOf {
                 owner: feature.clone(),
                 instance: Some(PatternFeature::instance_name(&feature, *index)),
             };
+            let values = self.vary.values(&features, *index).map_err(FeatureError::Parameter)?;
             let copied = seeds
-                .copy(ctx, motion, &copy, self.propagate)
+                .copy(ctx, motion, &copy, self.propagate, &values)
                 .map_err(|(feature, error)| FeatureError::Instance {
                     index: Some(*index),
                     feature,

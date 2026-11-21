@@ -18,6 +18,7 @@ import type { NameId } from "./NameId";
 import type { ParameterView } from "./ParameterView";
 import type { PartView } from "./PartView";
 import type { RequestError } from "./RequestError";
+import type { SeedParameterView } from "./SeedParameterView";
 import type { SketchView } from "./SketchView";
 import type { SnapPointView } from "./SnapPointView";
 
@@ -112,7 +113,13 @@ connectors: LoftConnectorsView | null,
  * changes and other features, and where the state before the pattern is not computed or its instances cannot
  * be placed.
  */
-instances: Array<InstanceMarkerView>, } | { "type": "sketch", 
+instances: Array<InstanceMarkerView>, 
+/**
+ * The numbers of the seed features of a changed or inserted pattern of features, in the order of the part and
+ * of their numbers, for the user to pick those to vary; empty for other changes, other features and other
+ * seeds.
+ */
+seedParameters: Array<SeedParameterView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

@@ -89,6 +89,7 @@ describe('the markers of the open page', () => {
               seedOnly: false,
               skip,
               propagate: false,
+              vary: { variations: [], modified: [] },
             }
           : {
               type,
@@ -101,7 +102,15 @@ describe('the markers of the open page', () => {
       previewable: true,
       previewMode: 'ghost',
       reference: 'Main',
-      preview: { status: 'shown', feature: null, parameters: [], connectors: null, instances: ROW, changedObjects: [] },
+      preview: {
+        status: 'shown',
+        feature: null,
+        parameters: [],
+        connectors: null,
+        instances: ROW,
+        seedParameters: [],
+        changedObjects: [],
+      },
     },
   });
 

@@ -183,6 +183,30 @@ impl ExtrudeFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match (&mut self.extent, parameter) {
+            (ExtrudeExtent::OneSide(EndCondition::Blind(length)), FeatureParameter::Extent)
+            | (ExtrudeExtent::Symmetric(length), FeatureParameter::Extent)
+            | (
+                ExtrudeExtent::TwoSides {
+                    first: EndCondition::Blind(length),
+                    ..
+                },
+                FeatureParameter::First,
+            )
+            | (
+                ExtrudeExtent::TwoSides {
+                    second: EndCondition::Blind(length),
+                    ..
+                },
+                FeatureParameter::Second,
+            ) => Some(length),
+            _ => None,
+        }
+    }
+
     /// Takes the extrusion into a mirror image: its sketch lies mirrored with the opposite normal, so the sides are
     /// swapped to keep their place relative to the profile.
     pub(crate) fn reflect(&mut self) {

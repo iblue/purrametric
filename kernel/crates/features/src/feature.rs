@@ -17,7 +17,7 @@ use crate::knit::KnitFeature;
 use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
-use crate::parameter::ParameterLocation;
+use crate::parameter::{FeatureParameter, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
@@ -319,6 +319,90 @@ impl Feature {
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
             Feature::Thicken(f) => f.set_reference(index, reference),
+        }
+    }
+
+    /// The numbers of the parameters the feature has as it is, with their values and whether they are angles (else
+    /// lengths), in a fixed order: the extent or its sides, the sets of a fillet or a chamfer by their index, the
+    /// distance or angle of a plane, the twist of a sweep, the measures of a hole. E.g. for an application that lets
+    /// the user pick a number of a seed feature to vary in a pattern.
+    ///
+    /// # Cost
+    /// A clone of the feature per candidate number.
+    pub fn parameters(&self) -> Vec<(FeatureParameter, f64, bool)> {
+        let fixed = [
+            FeatureParameter::Extent,
+            FeatureParameter::First,
+            FeatureParameter::Second,
+            FeatureParameter::Distance,
+            FeatureParameter::Angle,
+            FeatureParameter::Twist,
+            FeatureParameter::HoleDiameter,
+            FeatureParameter::HoleDepth,
+            FeatureParameter::HeadDiameter,
+            FeatureParameter::HeadDepth,
+        ];
+        let sets: Vec<FeatureParameter> = match self {
+            Feature::Fillet(f) => (0..f.sets().len()).map(FeatureParameter::Radius).collect(),
+            Feature::Chamfer(f) => (0..f.sets().len())
+                .flat_map(|set| {
+                    [
+                        FeatureParameter::ChamferFirst(set),
+                        FeatureParameter::ChamferSecond(set),
+                        FeatureParameter::ChamferAngle(set),
+                    ]
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        fixed
+            .into_iter()
+            .chain(sets)
+            .filter_map(|parameter| {
+                let value = self.parameter(parameter)?;
+                let angle = matches!(self, Feature::Revolve(_))
+                    || matches!(
+                        parameter,
+                        FeatureParameter::Angle | FeatureParameter::Twist | FeatureParameter::ChamferAngle(_)
+                    );
+                Some((parameter, value, angle))
+            })
+            .collect()
+    }
+
+    /// The number of the parameter `parameter` ([`Feature::parameter_mut`]); none where it has none.
+    ///
+    /// # Cost
+    /// A clone of the feature.
+    pub(crate) fn parameter(&self, parameter: FeatureParameter) -> Option<f64> {
+        self.clone().parameter_mut(parameter).copied()
+    }
+
+    /// The number of the parameter `parameter` to write ([`FeatureParameter`], as the marks of
+    /// [`Feature::parameter_locations`] name it), e.g. for an instance of a pattern that varies it; none for a
+    /// parameter the feature does not have as it is, and for the kinds without such numbers.
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match self {
+            Feature::Extrude(f) => f.parameter_mut(parameter),
+            Feature::Revolve(f) => f.parameter_mut(parameter),
+            Feature::Sweep(f) => f.parameter_mut(parameter),
+            Feature::Fillet(f) => f.parameter_mut(parameter),
+            Feature::Chamfer(f) => f.parameter_mut(parameter),
+            Feature::Plane(f) => f.parameter_mut(parameter),
+            Feature::Hole(f) => f.parameter_mut(parameter),
+            Feature::Sketch(_)
+            | Feature::Loft(_)
+            | Feature::Boolean(_)
+            | Feature::Mirror(_)
+            | Feature::Pattern(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
+            | Feature::PlanarSurface(_)
+            | Feature::Knit(_)
+            | Feature::Thicken(_) => None,
         }
     }
 

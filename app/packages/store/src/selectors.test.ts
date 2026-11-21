@@ -99,6 +99,7 @@ describe('markedErrors', () => {
       parameters: [],
       connectors: null,
       instances: [],
+      seedParameters: [],
     };
     expect(markedErrors({ mode: editing(shown), part, hover: 2, selection: [2] })).toEqual([errorAt(31)]);
     // The answer stays in view while the next preview is pending, and its error with it.
@@ -114,6 +115,7 @@ describe('markedErrors', () => {
       parameters: [],
       connectors: null,
       instances: [],
+      seedParameters: [],
     };
     const refused: PreviewState = { status: 'refused', error: { type: 'refused', error: errorAt(31) } };
     for (const preview of [built, refused, { status: 'none' } as const]) {

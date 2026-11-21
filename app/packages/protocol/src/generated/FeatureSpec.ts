@@ -24,6 +24,7 @@ import type { ThickenSide } from "./ThickenSide";
 import type { Thread } from "./Thread";
 import type { TrimKeep } from "./TrimKeep";
 import type { TrimTool } from "./TrimTool";
+import type { Vary } from "./Vary";
 
 /**
  * The parameters of a feature.
@@ -218,7 +219,12 @@ skip: Array<InstanceIndex>,
 /**
  * The copies take the looks and the cosmetic threads of their originals.
  */
-propagate: boolean, } | { "type": "circularPattern", 
+propagate: boolean, 
+/**
+ * Numbers of the seed features that change from instance to instance, and instances with numbers of
+ * their own; only for features as the seed.
+ */
+vary: Vary, } | { "type": "circularPattern", 
 /**
  * What to copy: bodies, or features regenerated again at every instance.
  */
@@ -246,7 +252,12 @@ skip: Array<InstanceIndex>,
 /**
  * The copies take the looks and the cosmetic threads of their originals.
  */
-propagate: boolean, } | { "type": "deleteFace", 
+propagate: boolean, 
+/**
+ * Numbers of the seed features that change from instance to instance, and instances with numbers of
+ * their own; only for features as the seed.
+ */
+vary: Vary, } | { "type": "deleteFace", 
 /**
  * The faces to remove, of solids or sheets; at least one.
  */

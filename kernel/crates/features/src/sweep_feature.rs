@@ -86,6 +86,15 @@ impl SweepFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match parameter {
+            FeatureParameter::Twist => Some(&mut self.twist),
+            _ => None,
+        }
+    }
+
     /// Takes the sweep into a mirror image: a reflection reverses the sense of the twist.
     pub(crate) fn reflect(&mut self) {
         self.twist = -self.twist;

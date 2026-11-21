@@ -150,6 +150,9 @@ pub enum FeatureSpec {
         skip: Vec<InstanceIndex>,
         /// The copies take the looks and the cosmetic threads of their originals.
         propagate: bool,
+        /// Numbers of the seed features that change from instance to instance, and instances with numbers of
+        /// their own; only for features as the seed.
+        vary: Vary,
     },
     /// Copies of bodies turned about an axis, each copy a body of its own.
     CircularPattern {
@@ -167,6 +170,9 @@ pub enum FeatureSpec {
         skip: Vec<InstanceIndex>,
         /// The copies take the looks and the cosmetic threads of their originals.
         propagate: bool,
+        /// Numbers of the seed features that change from instance to instance, and instances with numbers of
+        /// their own; only for features as the seed.
+        vary: Vary,
     },
     /// Faces removed from their bodies: a body that loses a face is a sheet of its other faces from then on, one
     /// sheet per piece where they share no edge any more.
@@ -1297,6 +1303,72 @@ mod tests {
         );
         assert_eq!(serde_json::from_str::<FeatureSpec>(&json).expect("parses"), spec);
     }
+}
+
+/// A number of a seed feature of a pattern, with its value in the seed, for the user to pick it as one to vary.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct SeedParameterView {
+    /// The seed feature.
+    pub feature: NameId,
+    /// Its number.
+    pub parameter: FeatureParameter,
+    /// The value in the seed, in mm or rad.
+    pub value: f64,
+    /// Whether the number is an angle; else a length.
+    pub angle: bool,
+}
+
+/// Instances to vary of a pattern of features.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Vary {
+    /// The numbers that change, each with its increments.
+    pub variations: Vec<Variation>,
+    /// The instances with numbers of their own.
+    pub modified: Vec<ModifiedInstance>,
+}
+
+/// A number of a seed feature that changes from instance to instance: in the instance (i, j) its value in the seed plus
+/// (i − 1) times the first increment plus (j − 1) times the second.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct Variation {
+    /// The seed feature.
+    pub feature: NameId,
+    /// Its number.
+    pub parameter: FeatureParameter,
+    /// The increment per instance along the first direction or arm.
+    pub first: f64,
+    /// The increment per instance along the second direction or arm.
+    pub second: f64,
+}
+
+/// An instance with numbers of its own instead of those its variations give it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ModifiedInstance {
+    /// The index of the instance.
+    pub index: InstanceIndex,
+    /// The numbers of the seed features in this instance.
+    pub values: Vec<ParameterValue>,
+}
+
+/// A number of a seed feature with its value in one instance.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct ParameterValue {
+    /// The seed feature.
+    pub feature: NameId,
+    /// Its number.
+    pub parameter: FeatureParameter,
+    /// The value, in mm or rad.
+    pub value: f64,
 }
 
 /// Which number of a feature's parameters a [`ParameterView`] is about.

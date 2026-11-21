@@ -403,3 +403,107 @@ fn along_y(spacing: f64) -> PatternLayout {
         seed_only: false,
     }
 }
+
+#[test]
+fn a_feature_lists_the_numbers_it_has_with_their_values() {
+    let mut block = block();
+    let boss = cube(&mut block.part);
+    assert_eq!(
+        block.part.features()[boss].parameters(),
+        vec![(crate::FeatureParameter::Extent, 4.0, false)]
+    );
+    assert!(block.part.features()[0].parameters().is_empty(), "a sketch has none");
+}
+
+#[test]
+fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_its_own() {
+    // The cube 4 × 4 × 4 copied twice 10 along X, its extrusion 2 longer per instance; the third 5 long instead.
+    let run = |vary: crate::Vary| {
+        let mut block = block();
+        let boss = cube(&mut block.part);
+        let seed = name_at(&block.part, boss);
+        let name = block.part.new_feature_name(Token::LinearPattern);
+        let feature = PatternFeature::new(
+            name,
+            along_x(10.0, 3),
+            Seed::Features(vec![seed.clone()]),
+            Vec::new(),
+            false,
+        )
+        .with_vary(vary);
+        let at = block.part.insert(Feature::Pattern(feature));
+        block
+            .part
+            .regenerate(at)
+            .map(|()| (block, at, seed))
+            .map_err(|f| f.error)
+    };
+    let seed = {
+        let mut block = block();
+        let boss = cube(&mut block.part);
+        name_at(&block.part, boss)
+    };
+    let grow = crate::Variation {
+        feature: seed.clone(),
+        parameter: crate::FeatureParameter::Extent,
+        increments: (2.0, 0.0),
+    };
+    let (block, at, _) = run(crate::Vary {
+        variations: vec![grow.clone()],
+        modified: Vec::new(),
+    })
+    .expect("patterns");
+    let volumes: Vec<f64> = solids(block.part.state_after(at).expect("computed"))[1..]
+        .iter()
+        .map(|(v, _)| *v)
+        .collect();
+    let expected = [64.0, 96.0, 128.0];
+    assert!(
+        volumes.iter().zip(expected).all(|(v, e)| (v - e).abs() < 1e-6),
+        "{volumes:?}"
+    );
+    let modified = crate::ModifiedInstance {
+        index: (3, 1),
+        values: vec![(seed.clone(), crate::FeatureParameter::Extent, 5.0)],
+    };
+    let (block, at, _) = run(crate::Vary {
+        variations: vec![grow.clone()],
+        modified: vec![modified],
+    })
+    .expect("patterns");
+    let last = solids(block.part.state_after(at).expect("computed"))[3].0;
+    assert!((last - 80.0).abs() < 1e-6, "{last}");
+    // A parameter the extrusion has not, and a feature that is no seed.
+    let second = crate::Variation {
+        parameter: crate::FeatureParameter::Second,
+        ..grow.clone()
+    };
+    let error = run(crate::Vary {
+        variations: vec![second],
+        modified: Vec::new(),
+    })
+    .err();
+    assert!(
+        matches!(
+            error,
+            Some(FeatureError::Parameter(ParameterError::NoSuchParameter { .. }))
+        ),
+        "{error:?}"
+    );
+    let other = crate::Variation {
+        feature: Name::numbered(None, Token::Extrude, 1),
+        ..grow
+    };
+    let error = run(crate::Vary {
+        variations: vec![other],
+        modified: Vec::new(),
+    })
+    .err();
+    assert!(
+        matches!(
+            error,
+            Some(FeatureError::Parameter(ParameterError::VariedNotSeed { .. }))
+        ),
+        "{error:?}"
+    );
+}

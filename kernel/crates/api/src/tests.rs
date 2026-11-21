@@ -10,10 +10,10 @@ use pm_protocol::error::RequestError;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, HoleEnd,
-    HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, OutlinePointView,
-    Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    ProfilePointSpec, ProfileResult, RevolveExtent, Seed, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven,
+    HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
+    PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide,
+    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3189,6 +3189,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         seed_only: false,
         skip: vec![InstanceIndex { first: 2, second: 2 }],
         propagate: false,
+        vary: Vary::default(),
     };
     // The preview marks every instance but the seed, the skipped one included, for the user to pick.
     let ReplyBody::Previewed { instances, .. } = ui.send(RequestBody::Preview {
@@ -3232,6 +3233,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         second: None,
         skip: Vec::new(),
         propagate: false,
+        vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: circular.clone() },
@@ -3311,7 +3313,39 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         seed_only: false,
         skip: Vec::new(),
         propagate: true,
+        vary: Vary {
+            variations: vec![Variation {
+                feature: extrusion,
+                parameter: FeatureParameter::Extent,
+                first: 2.0,
+                second: 0.0,
+            }],
+            modified: vec![ModifiedInstance {
+                index: InstanceIndex { first: 2, second: 1 },
+                values: vec![ParameterValue {
+                    feature: extrusion,
+                    parameter: FeatureParameter::Extent,
+                    value: 7.0,
+                }],
+            }],
+        },
     };
+    // The preview names the numbers of the seed feature to vary: the length of the extrusion.
+    let ReplyBody::Previewed { seed_parameters, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: linear.clone() },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    assert_eq!(
+        seed_parameters,
+        vec![SeedParameterView {
+            feature: extrusion,
+            parameter: FeatureParameter::Extent,
+            value: 10.0,
+            angle: false,
+        }]
+    );
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: linear },
         quality: None,
@@ -3326,8 +3360,10 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
     assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
     assert!(matches!(
         &opened.features[3].spec,
-        FeatureSpec::LinearPattern { seed: Seed::Features { features }, propagate: true, .. }
+        FeatureSpec::LinearPattern { seed: Seed::Features { features }, propagate: true, vary, .. }
             if features == &vec![opened.features[1].name]
+                && vary.variations.len() == 1
+                && vary.modified[0].values[0].value == 7.0
     ));
     assert_eq!(views[0].bodies.len(), 3);
 }
@@ -3366,6 +3402,7 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
         seed_only: false,
         skip: Vec::new(),
         propagate: false,
+        vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: linear.clone() },
@@ -3427,6 +3464,7 @@ fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
         seed_only: false,
         skip: Vec::new(),
         propagate: false,
+        vary: Vary::default(),
     };
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: linear.clone() },
@@ -3469,6 +3507,7 @@ fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a
         second,
         skip: Vec::new(),
         propagate: false,
+        vary: Vary::default(),
     };
     let failure = |ui: &mut Ui, spec: FeatureSpec| {
         let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
@@ -4624,6 +4663,7 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             seed_only: false,
             skip: Vec::new(),
             propagate: false,
+            vary: Vary::default(),
         },
     };
     assert_eq!(

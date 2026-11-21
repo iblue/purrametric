@@ -28,6 +28,7 @@ import {
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
+import { NO_VARY, VaryRows } from './vary';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
@@ -225,6 +226,7 @@ export function newLinearPattern(state: AppState): LinearSpec {
     seedOnly: false,
     skip: [],
     propagate: false,
+    vary: NO_VARY,
   };
 }
 
@@ -400,6 +402,15 @@ function LinearPatternPage({ spec, awaiting, failure, change }: FeaturePageProps
           setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
+      {spec.seed.type === 'features' && (
+        <Section title="pattern.varySection" icon="solidBody">
+          <VaryRows
+            vary={spec.vary}
+            change={(vary) => change({ ...spec, vary })}
+            twoDirections={spec.second !== null}
+          />
+        </Section>
+      )}
       <Section title="pattern.skipSection" icon="linearPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>

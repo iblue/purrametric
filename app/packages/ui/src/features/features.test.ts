@@ -1562,6 +1562,7 @@ describe('the linear pattern', () => {
     seedOnly: false,
     skip: [],
     propagate: false,
+    vary: { variations: [], modified: [] },
   };
 
   it('starts with the body of the selected face, once along X', () => {
@@ -1666,6 +1667,7 @@ function linearOf(seed: SeedSpec) {
     seedOnly: false,
     skip: [],
     propagate: false,
+    vary: { variations: [], modified: [] },
   } as const;
 }
 
@@ -1766,6 +1768,7 @@ describe('the circular pattern', () => {
       second: null,
       skip: [],
       propagate: false,
+      vary: { variations: [], modified: [] },
     });
   });
 

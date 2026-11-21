@@ -319,6 +319,16 @@ impl PlaneFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match (&mut self.definition, parameter) {
+            (PlaneDefinition::Offset { distance, .. }, FeatureParameter::Distance) => Some(distance),
+            (PlaneDefinition::AtAngle { angle, .. }, FeatureParameter::Angle) => Some(angle),
+            _ => None,
+        }
+    }
+
     /// True if the plane is hidden: the views of the application do not show it. As for a sketch, hiding changes no
     /// state, so a hidden plane regenerates and sketches can lie on it as before.
     pub fn is_hidden(&self) -> bool {

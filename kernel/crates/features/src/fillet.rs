@@ -150,6 +150,15 @@ impl FilletFeature {
         &mut self.header
     }
 
+    /// The number of the parameter `parameter` to write, as [`FeatureParameter`] names it; none for a parameter the
+    /// feature does not have as it is (e.g. the second side of a one-sided extent).
+    pub(crate) fn parameter_mut(&mut self, parameter: FeatureParameter) -> Option<&mut f64> {
+        match parameter {
+            FeatureParameter::Radius(set) => self.sets.get_mut(set).map(|s| &mut s.radius),
+            _ => None,
+        }
+    }
+
     /// The sets.
     pub fn sets(&self) -> &[FilletSet] {
         &self.sets

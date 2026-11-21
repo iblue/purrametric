@@ -285,6 +285,17 @@ pub enum ParameterError {
     /// Pattern: an increment of the spacing of a direction that does not give its spacing: up to a reference, or
     /// with equal spacing.
     IncrementNotApplicable,
+    /// Pattern, instances to vary: the feature is not one of the seed features.
+    VariedNotSeed {
+        /// The feature.
+        feature: Name,
+    },
+    /// Pattern, instances to vary: the seed feature has no such parameter as it is (e.g. the second side of a
+    /// one-sided extrusion).
+    NoSuchParameter {
+        /// The seed feature.
+        feature: Name,
+    },
     /// Pattern, mirror: no construction plane to copy; the planes the list resolved to.
     TooFewPlanes {
         /// The planes the list resolved to.

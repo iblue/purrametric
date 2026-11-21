@@ -17,6 +17,7 @@ import {
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
 import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
+import { NO_VARY, VaryRows } from './vary';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
@@ -91,6 +92,7 @@ export function newCircularPattern(state: AppState): CircularSpec {
     second: null,
     skip: [],
     propagate: false,
+    vary: NO_VARY,
   };
 }
 
@@ -194,6 +196,15 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           setPropagate={(propagate) => change({ ...spec, propagate })}
         />
       </Section>
+      {spec.seed.type === 'features' && (
+        <Section title="pattern.varySection" icon="solidBody">
+          <VaryRows
+            vary={spec.vary}
+            change={(vary) => change({ ...spec, vary })}
+            twoDirections={spec.second !== null}
+          />
+        </Section>
+      )}
       <Section title="pattern.skipSection" icon="circularPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>

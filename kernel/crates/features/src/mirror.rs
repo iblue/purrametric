@@ -188,7 +188,7 @@ impl MirrorFeature {
             ctx.state_mut().propagate(copy.owner.clone());
         }
         let copied = seeds
-            .copy(ctx, &reflection, &copy, self.propagate)
+            .copy(ctx, &reflection, &copy, self.propagate, &[])
             .map_err(|(feature, error)| FeatureError::Instance {
                 index: None,
                 feature,

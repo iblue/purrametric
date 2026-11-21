@@ -316,6 +316,12 @@ impl Coded for ParameterError {
             ParameterError::IncrementNotApplicable => {
                 data.segment("IncrementNotApplicable");
             }
+            ParameterError::VariedNotSeed { feature } => {
+                data.segment("VariedNotSeed").objects([feature]);
+            }
+            ParameterError::NoSuchParameter { feature } => {
+                data.segment("NoSuchParameter").objects([feature]);
+            }
             ParameterError::SeedNotBefore { feature } => {
                 data.segment("SeedNotBefore").objects([feature]);
             }

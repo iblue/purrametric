@@ -154,6 +154,7 @@ describe('activeView', () => {
     parameters: [],
     connectors: null,
     instances: [],
+    seedParameters: [],
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };
@@ -191,6 +192,7 @@ describe('shownAnswer', () => {
     parameters: [],
     connectors: null,
     instances: [],
+    seedParameters: [],
     changedObjects: [],
   };
   const refused: PreviewAnswer = { status: 'refused', error: { type: 'unsupported', code: 'Edit' } };

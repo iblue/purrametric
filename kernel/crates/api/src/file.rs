@@ -29,13 +29,14 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FilletFeature,
-    FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature,
-    TrimTool, UpTo, UpToGiven,
+    DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter,
+    FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult,
+    LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance,
+    OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
+    Vary,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -447,6 +448,8 @@ enum FeatureFile {
         skip: Vec<[u32; 2]>,
         #[serde(default)]
         propagate: bool,
+        #[serde(default, skip_serializing_if = "VaryFile::is_empty")]
+        vary: VaryFile,
     },
     DeleteFace {
         name: NameIndex,
@@ -824,6 +827,100 @@ struct LinearDirectionFile {
     up_to: Option<UpToFile>,
     #[serde(default)]
     increment: f64,
+}
+
+/// Instances to vary of a pattern of features.
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VaryFile {
+    variations: Vec<VariationFile>,
+    modified: Vec<ModifiedFile>,
+}
+
+impl VaryFile {
+    /// Whether nothing varies, the default of a file without it.
+    fn is_empty(&self) -> bool {
+        self.variations.is_empty() && self.modified.is_empty()
+    }
+}
+
+/// A number of a seed feature that changes from instance to instance.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct VariationFile {
+    feature: NameIndex,
+    parameter: ParameterFile,
+    increments: [f64; 2],
+}
+
+/// An instance with numbers of its own.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ModifiedFile {
+    index: [u32; 2],
+    values: Vec<(NameIndex, ParameterFile, f64)>,
+}
+
+/// A number of a feature's parameters; a set by its index.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum ParameterFile {
+    Extent,
+    First,
+    Second,
+    Radius(usize),
+    ChamferFirst(usize),
+    ChamferSecond(usize),
+    ChamferAngle(usize),
+    Distance,
+    Angle,
+    Twist,
+    HoleDiameter,
+    HoleDepth,
+    HeadDiameter,
+    HeadDepth,
+}
+
+impl ParameterFile {
+    /// The file form of a number of a feature's parameters.
+    fn of(parameter: FeatureParameter) -> ParameterFile {
+        match parameter {
+            FeatureParameter::Extent => ParameterFile::Extent,
+            FeatureParameter::First => ParameterFile::First,
+            FeatureParameter::Second => ParameterFile::Second,
+            FeatureParameter::Radius(set) => ParameterFile::Radius(set),
+            FeatureParameter::ChamferFirst(set) => ParameterFile::ChamferFirst(set),
+            FeatureParameter::ChamferSecond(set) => ParameterFile::ChamferSecond(set),
+            FeatureParameter::ChamferAngle(set) => ParameterFile::ChamferAngle(set),
+            FeatureParameter::Distance => ParameterFile::Distance,
+            FeatureParameter::Angle => ParameterFile::Angle,
+            FeatureParameter::Twist => ParameterFile::Twist,
+            FeatureParameter::HoleDiameter => ParameterFile::HoleDiameter,
+            FeatureParameter::HoleDepth => ParameterFile::HoleDepth,
+            FeatureParameter::HeadDiameter => ParameterFile::HeadDiameter,
+            FeatureParameter::HeadDepth => ParameterFile::HeadDepth,
+        }
+    }
+
+    /// The kernel's form.
+    fn parameter(self) -> FeatureParameter {
+        match self {
+            ParameterFile::Extent => FeatureParameter::Extent,
+            ParameterFile::First => FeatureParameter::First,
+            ParameterFile::Second => FeatureParameter::Second,
+            ParameterFile::Radius(set) => FeatureParameter::Radius(set),
+            ParameterFile::ChamferFirst(set) => FeatureParameter::ChamferFirst(set),
+            ParameterFile::ChamferSecond(set) => FeatureParameter::ChamferSecond(set),
+            ParameterFile::ChamferAngle(set) => FeatureParameter::ChamferAngle(set),
+            ParameterFile::Distance => FeatureParameter::Distance,
+            ParameterFile::Angle => FeatureParameter::Angle,
+            ParameterFile::Twist => FeatureParameter::Twist,
+            ParameterFile::HoleDiameter => FeatureParameter::HoleDiameter,
+            ParameterFile::HoleDepth => FeatureParameter::HoleDepth,
+            ParameterFile::HeadDiameter => FeatureParameter::HeadDiameter,
+            ParameterFile::HeadDepth => FeatureParameter::HeadDepth,
+        }
+    }
 }
 
 /// Where the last instance of a linear direction lies: at a reference, less an offset.
@@ -1706,6 +1803,33 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             },
             skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
             propagate: f.propagate(),
+            vary: VaryFile {
+                variations: f
+                    .vary()
+                    .variations
+                    .iter()
+                    .map(|v| VariationFile {
+                        feature: table.name(&v.feature),
+                        parameter: ParameterFile::of(v.parameter),
+                        increments: [v.increments.0, v.increments.1],
+                    })
+                    .collect(),
+                modified: f
+                    .vary()
+                    .modified
+                    .iter()
+                    .map(|m| ModifiedFile {
+                        index: [m.index.0, m.index.1],
+                        values: m
+                            .values
+                            .iter()
+                            .map(|(feature, parameter, value)| {
+                                (table.name(feature), ParameterFile::of(*parameter), *value)
+                            })
+                            .collect(),
+                    })
+                    .collect(),
+            },
         },
         Feature::DeleteFace(f) => FeatureFile::DeleteFace {
             name: table.name(f.header().name()),
@@ -2910,12 +3034,42 @@ impl NameReader<'_> {
                 planes,
                 skip,
                 propagate,
+                vary,
                 ..
             } => {
                 let layout = self.layout(layout)?;
                 let seed = self.seed(bodies, features, planes)?;
                 let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
-                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip, *propagate))
+                let vary = Vary {
+                    variations: vary
+                        .variations
+                        .iter()
+                        .map(|v| {
+                            Ok(Variation {
+                                feature: self.at(v.feature)?,
+                                parameter: v.parameter.parameter(),
+                                increments: (v.increments[0], v.increments[1]),
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
+                    modified: vary
+                        .modified
+                        .iter()
+                        .map(|m| {
+                            Ok(ModifiedInstance {
+                                index: (m.index[0], m.index[1]),
+                                values: m
+                                    .values
+                                    .iter()
+                                    .map(|(feature, parameter, value)| {
+                                        Ok((self.at(*feature)?, parameter.parameter(), *value))
+                                    })
+                                    .collect::<Result<_, Refusal>>()?,
+                            })
+                        })
+                        .collect::<Result<_, Refusal>>()?,
+                };
+                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip, *propagate).with_vary(vary))
             }
             FeatureFile::DeleteFace { name, faces, .. } => {
                 if faces.is_empty() {

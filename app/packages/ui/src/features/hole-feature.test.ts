@@ -289,7 +289,15 @@ function previewing(shown: boolean): AppState {
         previewMode: 'ghost',
         reference: 'Main',
         preview: shown
-          ? { status: 'shown', changedObjects: [], feature, parameters: [], connectors: null, instances: [] }
+          ? {
+              status: 'shown',
+              changedObjects: [],
+              feature,
+              parameters: [],
+              connectors: null,
+              instances: [],
+              seedParameters: [],
+            }
           : { status: 'pending', previous: null },
       },
     },

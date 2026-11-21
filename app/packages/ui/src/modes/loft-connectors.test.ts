@@ -271,7 +271,15 @@ describe('the connectors of the open page', () => {
       previewable: true,
       previewMode: 'ghost',
       reference: 'Main',
-      preview: { status: 'shown', feature: null, parameters: [], connectors, instances: [], changedObjects: [] },
+      preview: {
+        status: 'shown',
+        feature: null,
+        parameters: [],
+        connectors,
+        instances: [],
+        seedParameters: [],
+        changedObjects: [],
+      },
     },
   });
 
