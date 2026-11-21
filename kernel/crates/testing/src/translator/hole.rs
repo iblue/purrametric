@@ -279,6 +279,7 @@ impl Builder<'_> {
             entities: vec![point.clone()],
             rule: FaceRule::Each,
             scope: Vec::new(),
+            through: Vec::new(),
         })
     }
 }

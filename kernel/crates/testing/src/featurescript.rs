@@ -4,6 +4,10 @@
 //! in which variables hold queries. A variable is replaced by its value where it is used, so that every operation
 //! carries its queries as whole expressions. What the operations mean is the business of the translator.
 
+use std::cmp::Ordering;
+
+use pm_numerics::compare_exact;
+
 /// One degree in radians, the unit `degree` of the programs: a half turn of π is 180 degrees.
 pub const DEGREE: f64 = std::f64::consts::PI / 180.0;
 
@@ -80,7 +84,8 @@ impl Expr {
         })
     }
 
-    /// The value of the arithmetic of numbers and of the names `unit` gives a value, e.g. the units of a quantity.
+    /// The value of the arithmetic of numbers, `round(…)` to the nearest whole number, and of the names `unit` gives a
+    /// value, e.g. the units of a quantity.
     fn value(&self, unit: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
         match self {
             Expr::Number(n) => Some(*n),
@@ -90,8 +95,29 @@ impl Expr {
             Expr::Sub(a, b) => Some(a.value(unit)? - b.value(unit)?),
             Expr::Mul(a, b) => Some(a.value(unit)? * b.value(unit)?),
             Expr::Div(a, b) => Some(a.value(unit)? / b.value(unit)?),
+            Expr::Call(f, args) if f == "round" => match args.as_slice() {
+                [a] => Some(a.value(unit)?.round()),
+                _ => None,
+            },
             _ => None,
         }
+    }
+
+    /// The value of a count: a whole number of at least 1 without a unit, e.g. the `instanceCount` of a pattern. Empty
+    /// for anything else, e.g. a fraction, a length or a variable of the part.
+    pub fn count(&self) -> Option<u32> {
+        let value = self.value(&|_| None)?;
+        // A count as the program writes it is a datum, exactly whole or not.
+        let whole = compare_exact(value.fract(), 0.0, "a count as the program writes it, a datum") == Ordering::Equal
+            && compare_exact(value, 1.0, "a count as the program writes it, a datum") != Ordering::Less
+            && compare_exact(value, f64::from(u32::MAX), "a count as the program writes it, a datum")
+                != Ordering::Greater;
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a whole number from 1 to the largest u32, checked above"
+        )]
+        whole.then_some(value as u32)
     }
 
     /// The point of `v(x, y) * mm`, in millimetres.
@@ -609,5 +635,22 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         assert_eq!(times(2.0, "mm").angle(), None);
         assert_eq!(times(2.0, "degree").number(), None);
         assert_eq!(Expr::Number(0.5).angle(), Some(0.5));
+    }
+
+    #[test]
+    fn a_count_is_a_whole_number_of_at_least_one_without_a_unit() {
+        assert_eq!(Expr::Number(4.0).count(), Some(4));
+        assert_eq!(
+            Expr::Div(Box::new(Expr::Number(8.0)), Box::new(Expr::Number(2.0))).count(),
+            Some(4)
+        );
+        assert_eq!(Expr::Number(1.0).count(), Some(1));
+        let rounded = Expr::Call("round".into(), vec![Expr::Number(3.0)]);
+        assert_eq!(rounded.count(), Some(3));
+        assert_eq!(Expr::Number(0.0).count(), None);
+        assert_eq!(Expr::Number(2.5).count(), None);
+        assert_eq!(Expr::Number(-3.0).count(), None);
+        let length = Expr::Mul(Box::new(Expr::Number(4.0)), Box::new(Expr::Name("mm".into())));
+        assert_eq!(length.count(), None);
     }
 }

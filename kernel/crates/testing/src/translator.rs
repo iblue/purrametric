@@ -13,7 +13,7 @@
 //!   (intersections with other entities or with the edges of the face of the sketch, by their order where several):
 //!   the region bounded by these pieces of the entities on the side. For a sketch on a face, the regions of the
 //!   sketch with the edges of the face imprinted, which divide and close them as CADFS's imprint does.
-//! - The `SWEPT_FACE` of an extrude or a revolve from entities: the faces `Side` of the feature from them.
+//! - The `SWEPT_FACE` of an extrude, a revolve or a sweep from entities: the faces `Side` of the feature from them.
 //! - The `CAP_FACE` of an extrude or a revolve, `isStart`: the face `Start` or `End` whose regions are bounded by the
 //!   entities; for a sketch plane the faces whose regions most of them bound.
 //! - `COPY`, `MERGE`, `SPLIT` of a boolean, for a sketch plane: the face it derives from, which lies in the same
@@ -27,6 +27,10 @@
 //!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
 //! - The `SWEPT_BODY` of an extrude or a revolve from entities: every body with a face that feature created from one of
 //!   them.
+//! - The `COPY` of a mirror or a pattern (`opPattern`) of what a query `derivedFrom` names, the copy `instanceName`: the
+//!   objects of the copy whose originals that query names, its criteria seen through the copy (the kernel's names of a
+//!   copy are those of its originals wrapped, `CopyOf`). The faces, edges and bodies of an extrude, a revolve or a
+//!   sweep, and copies of copies.
 //! - The points of a hole: points of sketches (`sQuery(…, VERTEX, …)`), a point entity by its own id or the start, end
 //!   or centre of an entity.
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
@@ -64,11 +68,11 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, EndCondition, ExtrudeExtent,
+    AngleFrom, BasePlane, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf, EndCondition, ExtrudeExtent,
     ExtrudeFeature, Feature, FeatureError, FeatureFailure, FilletFeature, FilletSet, Located, LoftConnection,
-    LoftFeature, Need, Overflow, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
-    PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State,
-    ToolOperation,
+    LoftFeature, Need, Overflow, ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature,
+    State, SweepFeature, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -86,7 +90,9 @@ use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef,
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
 
+mod bodies;
 mod hole;
+mod sweep;
 
 use hole::hole_instance;
 
@@ -94,6 +100,13 @@ use hole::hole_instance;
 /// tries (see `Builder::regions`): 4! for four intersections of one pair, or two pairs of two and one of three. The
 /// regions are resolved once per order; the library's extrudes name at most a few pairs of two.
 const MAX_INTERSECTION_ORDERS: usize = 24;
+
+/// The number of the first copy of a pattern in the queries of CADFS, which number the copies of each
+/// pattern from 1, the seed not among them.
+const FIRST_COPY: u32 = 1;
+
+/// The index of the kernel's instances along the single direction of a pattern of the library: the seed's.
+const FIRST_INDEX: u32 = 1;
 
 /// The distance within which two ends of entities of a program are one point of its sketch: the minimum size of an
 /// edge at the linear resolution, `MIN_FEATURE_FACTOR` · `LINEAR_RESOLUTION`, 10⁻⁴ mm. A gap narrower than that is no
@@ -405,6 +418,11 @@ impl Builder<'_> {
             "fillet" => self.fillet(&call.args),
             "chamfer" => self.chamfer(&call.args),
             "hole" => self.hole(&call.args),
+            "mirror" => self.mirror(&call.args),
+            "circularPattern" => self.circular_pattern(&call.args),
+            "booleanBodies" => self.boolean_bodies(&call.args),
+            "sweep" => self.sweep_along(&call.args),
+            "deleteBodies" => self.delete_bodies(&call.args),
             "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
@@ -1403,8 +1421,8 @@ impl Builder<'_> {
         }
     }
 
-    /// Inserts the tool features of the extrude or revolve `id` of the program with the parameters `map`, which sweep
-    /// its regions by `sweep`: the regions of its `entities` grouped by sketch ([`Builder::regions`]), one feature per
+    /// Inserts the tool features of the extrude, revolve or sweep `id` of the program with the parameters `map`, which
+    /// sweep its regions by `sweep`: the regions of its `entities` (of a sweep its `profiles`) grouped by sketch ([`Builder::regions`]), one feature per
     /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part.
     ///
     /// # Errors
@@ -1413,7 +1431,7 @@ impl Builder<'_> {
     fn sweep(&mut self, id: &str, map: &Expr, sweep: &Sweep) -> Step {
         let what = sweep.what();
         let entities = map
-            .get("entities")
+            .get(sweep.regions_key())
             .ok_or_else(|| syntax(&format!("the regions of the {what}")))?;
         let groups = self.regions(entities)?;
         if groups.is_empty() {
@@ -1712,29 +1730,32 @@ impl Builder<'_> {
         }
         let mut curves = Vec::new();
         for query in queries {
-            curves.extend(self.guide_curves(query)?);
+            curves.extend(self.curves(query, "a loft guide")?);
         }
         Ok(curves)
     }
 
-    /// The curves one query of a guide of a loft names (see [`Builder::loft_guide`]).
+    /// The curves one query of a guide of a loft or of the path of a sweep names, `what` (e.g. "a loft guide"): an
+    /// entity of a sketch that is no point (`sQuery`), the curves of a sketch that are no construction geometry
+    /// ([`sketch_wires`]), or the edges an edge query names ([`Builder::edge_names`]).
     ///
     /// # Errors
-    /// Those of [`Builder::loft_guide`] for the query.
-    fn guide_curves(&self, query: &Expr) -> Result<Vec<Reference>, TranslationError> {
+    /// [`TranslationError::Query`] if the query names no entity a sketch has, a sketch without curves, or no edge;
+    /// [`TranslationError::Unsupported`] for a point of a sketch and for another query.
+    pub(super) fn curves(&self, query: &Expr, what: &str) -> Result<Vec<Reference>, TranslationError> {
         if let Some((sketch, entity)) = sketch_entity(query) {
             let name = self
                 .sketches
                 .get(sketch)
                 .and_then(|entities| entities.get(entity))
                 .cloned()
-                .ok_or_else(|| query_error("a guide a sketch has", query))?;
+                .ok_or_else(|| query_error(&format!("{what} a sketch has"), query))?;
             let solved = &self.sketch_entry(sketch)?.sketch;
             let Ok(SketchObject::Entity(entity)) = solved.object(&name) else {
                 return Err(query_error("an entity of a sketch", query));
             };
             if matches!(solved.entity(entity).geometry, EntityGeometry::Point(_)) {
-                return Err(unsupported("a loft guide of a point"));
+                return Err(unsupported(&format!("{what} of a point")));
             }
             return Ok(vec![reference(self.state(), name)?]);
         }
@@ -1752,11 +1773,11 @@ impl Builder<'_> {
         }
         let edge = matches!(query, Expr::Call(_, args) if args.get(2) == Some(&Expr::Name("EDGE".to_string())));
         if !edge {
-            return Err(TranslationError::Unsupported(format!("loft guide {}", describe(query))));
+            return Err(TranslationError::Unsupported(format!("{what} {}", describe(query))));
         }
         let names = self.edge_names(query)?;
         if names.is_empty() {
-            return Err(query_error("a guide named so", query));
+            return Err(query_error(&format!("{what} named so"), query));
         }
         names.into_iter().map(|name| reference(self.state(), name)).collect()
     }
@@ -2239,6 +2260,7 @@ impl Builder<'_> {
                     entities,
                     rule: FaceRule::Each,
                     scope: Vec::new(),
+                    through: Vec::new(),
                 };
                 let criteria = [EdgeCriterion::OnAnOlderPlane { wall: wall.clone() }];
                 let found = self.edges_meeting(&criteria).unwrap_or_default();
@@ -2253,8 +2275,12 @@ impl Builder<'_> {
                 if walls.len() < 2 {
                     return Vec::new();
                 }
-                self.edges_meeting(&[EdgeCriterion::Sides { creators, walls }])
-                    .unwrap_or_default()
+                self.edges_meeting(&[EdgeCriterion::Sides {
+                    creators,
+                    walls,
+                    through: Vec::new(),
+                }])
+                .unwrap_or_default()
             }
             _ => Vec::new(),
         }
@@ -2366,6 +2392,13 @@ impl Builder<'_> {
             .first()
             .and_then(Expr::feature_id)
             .ok_or_else(|| query_error("the feature of an edge query", query))?;
+        if let Some((copy, original)) = self.copy_query(query)? {
+            return self
+                .edge_criteria(original)?
+                .into_iter()
+                .map(|c| c.seen_through(&copy))
+                .collect();
+        }
         let data = args.get(3);
         let kind = kind_of(args);
         let derived = || -> Result<Vec<&Expr>, TranslationError> {
@@ -2451,6 +2484,7 @@ impl Builder<'_> {
                             entities: entities.clone(),
                             rule: FaceRule::Each,
                             scope: Vec::new(),
+                            through: Vec::new(),
                         };
                         let cap = FaceCriterion {
                             creators: creators.clone(),
@@ -2458,6 +2492,7 @@ impl Builder<'_> {
                             entities,
                             rule: FaceRule::Each,
                             scope: Vec::new(),
+                            through: Vec::new(),
                         };
                         EdgeCriterion::Between(vec![side], vec![cap])
                     })
@@ -2478,7 +2513,11 @@ impl Builder<'_> {
                 if walls.len() < 2 {
                     return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
                 }
-                Ok(vec![EdgeCriterion::Sides { creators, walls }])
+                Ok(vec![EdgeCriterion::Sides {
+                    creators,
+                    walls,
+                    through: Vec::new(),
+                }])
             }
             _ => Err(TranslationError::Unsupported(format!("edge query {}", describe(query)))),
         }
@@ -3620,6 +3659,9 @@ impl Builder<'_> {
     /// sweep starts (`isStart`) and the cap where it ends. So does the kernel, whose revolve starts at the sketch for
     /// one direction and at the far end of the second for two. A face query into a hole is [`Builder::hole_face`].
     fn swept_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
+        if let Some((copy, original)) = self.copy_query(query)? {
+            return Ok(self.swept_face(original)?.seen_through(&copy));
+        }
         let Expr::Call(_, args) = query else {
             return Err(query_error("a face query", query));
         };
@@ -3662,6 +3704,7 @@ impl Builder<'_> {
             entities,
             rule: FaceRule::Each,
             scope: Vec::new(),
+            through: Vec::new(),
         })
     }
 
@@ -3707,21 +3750,52 @@ impl Builder<'_> {
             entities,
             rule: FaceRule::Among,
             scope,
+            through: Vec::new(),
         })
     }
 
     /// The names of the bodies a body query names: the `SWEPT_BODY` of an extrude or a revolve from entities, every
     /// body of the state with a face that feature created from one of the entities (a face `Side` from it, or a cap
-    /// whose regions it bounds). Every such body is named, not only the one with the most of the entities; a body an
-    /// `Add` joined to an older body is that older body.
+    /// whose regions it bounds); the `COPY` of a mirror or a pattern, every body with a face of the copy whose original
+    /// the query it derives from names ([`Builder::body_criteria`]). Every such body is named, not only the one with
+    /// the most of the entities; a body an `Add` joined to an older body is that older body.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for a query of another operation or kind; [`TranslationError::Query`] if no
-    /// body has such a face or the query is malformed.
+    /// Those of [`Builder::body_criteria`]; [`TranslationError::Query`] if no body has such a face.
     ///
     /// # Cost
     /// Per body of the state a pass over its faces per entity of the query.
     fn queried_bodies(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
+        let criteria = self.body_criteria(query)?;
+        let state = self.state();
+        let names: Vec<Name> = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .filter(|body| body.faces().any(|face| criteria.iter().any(|c| c.matches(face.name()))))
+            .map(|body| body.name().clone())
+            .collect();
+        if names.is_empty() {
+            return Err(query_error("a body named so", query));
+        }
+        Ok(names)
+    }
+
+    /// The criteria of the faces of the bodies a body query names: per entity of a `SWEPT_BODY` of an extrude or a
+    /// revolve the faces the feature created from it; of a `COPY` of a mirror or a pattern those of the query it
+    /// derives from, seen through the copy ([`Builder::copy_query`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a query of another kind or feature; [`TranslationError::Query`] for
+    /// malformed data or a feature the program has not made.
+    fn body_criteria(&self, query: &Expr) -> Result<Vec<FaceCriterion>, TranslationError> {
+        if let Some((copy, original)) = self.copy_query(query)? {
+            return Ok(self
+                .body_criteria(original)?
+                .into_iter()
+                .map(|c| c.seen_through(&copy))
+                .collect());
+        }
         let Expr::Call(f, args) = query else {
             return Err(query_error("a body query", query));
         };
@@ -3737,7 +3811,7 @@ impl Builder<'_> {
             return Err(refused());
         }
         let creators = self.creators(id)?;
-        let criteria: Vec<FaceCriterion> = self
+        Ok(self
             .disambiguation_entities(args.get(3), query)?
             .into_iter()
             .map(|entity| FaceCriterion {
@@ -3746,20 +3820,60 @@ impl Builder<'_> {
                 entities: vec![entity],
                 rule: FaceRule::Each,
                 scope: Vec::new(),
+                through: Vec::new(),
             })
-            .collect();
-        let state = self.state();
-        let names: Vec<Name> = state
-            .bodies()
-            .iter()
-            .map(|&b| state.world().body(b))
-            .filter(|body| body.faces().any(|face| criteria.iter().any(|c| c.matches(face.name()))))
-            .map(|body| body.name().clone())
-            .collect();
-        if names.is_empty() {
-            return Err(query_error("a body named so", query));
+            .collect())
+    }
+
+    /// The copy a `COPY` query of a mirror or a pattern of the program names, `makeQuery(id + "F2.opPattern", "COPY",
+    /// …, {"derivedFrom": q, "instanceName": "k"})`, and the query `q` of the original it derives from; empty for any
+    /// other query. CADFS numbers the copies of a pattern from 1, the seed not among them, where the
+    /// kernel's instance (1, 1) is the seed: its copy k is the kernel's instance (k + 1, 1). A mirror makes one copy,
+    /// which the kernel names without an instance.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a feature the program has not made, no query it derives from, or an instance
+    /// that is no copy; [`TranslationError::Unsupported`] for a copy of another feature.
+    fn copy_query<'q>(&self, query: &'q Expr) -> Result<Option<(CopyOf, &'q Expr)>, TranslationError> {
+        let Expr::Call(f, args) = query else {
+            return Ok(None);
+        };
+        let Some((id, "opPattern")) = args.first().and_then(Expr::feature_id) else {
+            return Ok(None);
+        };
+        if f != "makeQuery" || kind_of(args) != Some("COPY") {
+            return Ok(None);
         }
-        Ok(names)
+        let data = args.get(3);
+        let original = match data.and_then(|d| d.get("derivedFrom")) {
+            Some(Expr::List(list)) => match list.as_slice() {
+                [one] => one,
+                _ => return Err(unsupported("a copy derived from several queries")),
+            },
+            Some(one) => one,
+            None => return Err(query_error("what a copy derives from", query)),
+        };
+        let owner = self
+            .features
+            .get(id)
+            .cloned()
+            .ok_or_else(|| query_error("a copy of a feature the program has made", query))?;
+        let NameBody::Numbered { kind, .. } = owner.body() else {
+            return Err(query_error("a copy of a feature", query));
+        };
+        let instance = match kind {
+            Token::Mirror => None,
+            Token::CircularPattern | Token::LinearPattern => {
+                let copy = match data.and_then(|d| d.get("instanceName")) {
+                    Some(Expr::String(k)) => k.parse::<u32>().ok().filter(|&k| k >= FIRST_COPY),
+                    _ => None,
+                }
+                .ok_or_else(|| query_error("the instance of a copy", query))?;
+                Some(PatternFeature::instance_name(&owner, (copy + 1, FIRST_INDEX)))
+            }
+            _ => return Err(unsupported("a copy of a feature that is no mirror or pattern")),
+        };
+        Ok(Some((CopyOf { owner, instance }, original)))
     }
 
     /// The cap of the loft of `naming` that a `CAP_FACE` query names: `Start` where its original set names the sketch
@@ -3883,6 +3997,11 @@ enum Sweep {
         /// The other way about the axis.
         flip: bool,
     },
+    /// A sweep along a path of entities of a sketch, without twist.
+    Path {
+        /// The entities of the path.
+        path: Vec<Reference>,
+    },
     /// A loft through the sections of the regions, one per sketch.
     Loft {
         /// The point where the matching begins; none for the default of the kernel.
@@ -3922,6 +4041,21 @@ impl Sweep {
                 guides.clone(),
                 ProfileResult::Solid(operation),
             )),
+            Sweep::Path { path } => Feature::Sweep(SweepFeature::new(
+                name,
+                regions,
+                path.clone(),
+                0.0,
+                ProfileResult::Solid(operation),
+            )),
+        }
+    }
+
+    /// The key of the program under which its operation names the regions.
+    fn regions_key(&self) -> &'static str {
+        match self {
+            Sweep::Path { .. } => "profiles",
+            Sweep::Extrude { .. } | Sweep::Revolve { .. } | Sweep::Loft { .. } => "entities",
         }
     }
 
@@ -3931,6 +4065,7 @@ impl Sweep {
             Sweep::Extrude { .. } => Token::Extrude,
             Sweep::Revolve { .. } => Token::Revolve,
             Sweep::Loft { .. } => Token::Loft,
+            Sweep::Path { .. } => Token::Sweep,
         }
     }
 
@@ -3940,6 +4075,7 @@ impl Sweep {
             Sweep::Extrude { .. } => "extrude",
             Sweep::Revolve { .. } => "revolve",
             Sweep::Loft { .. } => "loft",
+            Sweep::Path { .. } => "sweep",
         }
     }
 }
@@ -4008,10 +4144,10 @@ fn is_blend(op: &str) -> bool {
     matches!(op, "opFillet" | "opChamfer")
 }
 
-/// True for the operation of an id of the program that creates the faces of a tool feature: `opExtrude` or
-/// `opRevolve`, whose faces both name as `SWEPT_FACE` and `CAP_FACE`, and the kernel as `Side`, `Start` and `End`.
+/// True for the operation of an id of the program that creates the faces of a tool feature: `opExtrude`, `opRevolve`
+/// or `opSweep`, whose faces all name as `SWEPT_FACE` and `CAP_FACE`, and the kernel as `Side`, `Start` and `End`.
 fn is_sweep(op: &str) -> bool {
-    matches!(op, "opExtrude" | "opRevolve")
+    matches!(op, "opExtrude" | "opRevolve" | "opSweep")
 }
 
 /// An edge of the plane graph of a sketch, as the loops of its regions run along it.
@@ -4166,6 +4302,10 @@ struct FaceCriterion {
     /// For [`FaceRule::Among`] the entities of the loops of the sections the query names; a source of a side face from
     /// none of them is not asked about. Empty otherwise.
     scope: Vec<Name>,
+    /// The copies its faces are seen through, the outermost first ([`seen_parts`]): a query of the copy of a face (a
+    /// `COPY` of a mirror or a pattern) names the faces of the copy whose originals the query of the original names.
+    /// Empty for the faces themselves.
+    through: Vec<CopyOf>,
 }
 
 /// How the entities of a [`FaceCriterion`] tell its faces.
@@ -4235,8 +4375,13 @@ enum EdgeCriterion {
     /// One face meets one of the first criteria, the other one of the second.
     Between(Vec<FaceCriterion>, Vec<FaceCriterion>),
     /// Both faces are faces `Side` (or merged from such faces) of one of `creators`, each from entities of `walls`, and
-    /// both together from one entity of every wall ([`Builder::walls_of`]).
-    Sides { creators: Vec<Name>, walls: Vec<Vec<Name>> },
+    /// both together from one entity of every wall ([`Builder::walls_of`]), the faces seen through the copies
+    /// `through` ([`seen_parts`]).
+    Sides {
+        creators: Vec<Name>,
+        walls: Vec<Vec<Name>>,
+        through: Vec<CopyOf>,
+    },
     /// One face meets `wall`, the other is no face of the creators of `wall`: where a wall of a tool ends on an older
     /// face that took the place of its cap ([`Builder::names_on_the_older_body`]).
     OnAnOlderPlane { wall: FaceCriterion },
@@ -4263,6 +4408,40 @@ enum EdgeCriterion {
 }
 
 impl EdgeCriterion {
+    /// The criterion of the copies under `copy` of the edges this one names: the same, with the faces seen through
+    /// `copy` ([`seen_parts`]).
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for an edge of a blend, whose faces it reads by the edges they come from.
+    fn seen_through(self, copy: &CopyOf) -> Result<EdgeCriterion, TranslationError> {
+        let faces = |criteria: Vec<FaceCriterion>| criteria.into_iter().map(|c| c.seen_through(copy)).collect();
+        Ok(match self {
+            EdgeCriterion::Between(x, y) => EdgeCriterion::Between(faces(x), faces(y)),
+            EdgeCriterion::Sides {
+                creators,
+                walls,
+                mut through,
+            } => {
+                through.insert(0, copy.clone());
+                EdgeCriterion::Sides {
+                    creators,
+                    walls,
+                    through,
+                }
+            }
+            EdgeCriterion::OnAnOlderPlane { wall } => EdgeCriterion::OnAnOlderPlane {
+                wall: wall.seen_through(copy),
+            },
+            EdgeCriterion::Touching { edges, faces: touched } => EdgeCriterion::Touching {
+                edges: Box::new(edges.seen_through(copy)?),
+                faces: faces(touched),
+            },
+            EdgeCriterion::Blended { .. } | EdgeCriterion::BetweenBlends { .. } => {
+                return Err(unsupported("an edge of the copy of a blend"));
+            }
+        })
+    }
+
     /// True if `edge`, which has the faces of [`EdgeCriterion::matches`], touches what the criterion asks it to touch.
     ///
     /// # Cost
@@ -4297,16 +4476,20 @@ impl EdgeCriterion {
             }
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
             EdgeCriterion::OnAnOlderPlane { wall } => wall.matches(a)
-                && face_parts(b).iter().all(
+                && seen_parts(&wall.through, b).iter().all(
                     |part| !matches!(part.body(), NameBody::Created { creator, .. } if wall.creators.contains(creator)),
                 ),
-            EdgeCriterion::Sides { creators, walls } => {
+            EdgeCriterion::Sides {
+                creators,
+                walls,
+                through,
+            } => {
                 // The sources of the parts of a face (all of them of the entities) that are faces `Side` of one of the
                 // creators: a face a boolean merged from the sides of entities in a row, e.g. two lines on one cone,
                 // counts with the parts the query names.
                 let sources = |name: &Name| {
                     let mut from: Vec<Name> = Vec::new();
-                    for part in face_parts(name) {
+                    for part in seen_parts(through, name) {
                         if let NameBody::Created {
                             creator: c,
                             role: Token::Side,
@@ -4369,6 +4552,13 @@ fn blended_from(face: &Name, creators: &[Name], edge: &EdgeCriterion) -> bool {
 }
 
 impl FaceCriterion {
+    /// The criterion of the copies under `copy` of the faces this one names: the same, with the faces seen through
+    /// `copy` as well, outside the copies it sees through already.
+    fn seen_through(mut self, copy: &CopyOf) -> FaceCriterion {
+        self.through.insert(0, copy.clone());
+        self
+    }
+
     /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.
     fn matches(&self, name: &Name) -> bool {
         match self.rule {
@@ -4383,10 +4573,10 @@ impl FaceCriterion {
     /// By [`FaceRule::Among`] 1 for a face that meets the criterion and 0 otherwise.
     fn score(&self, name: &Name) -> usize {
         if self.rule == FaceRule::Among {
-            return usize::from(face_parts(name).iter().any(|part| self.among(part)));
+            return usize::from(seen_parts(&self.through, name).iter().any(|part| self.among(part)));
         }
         let mut bounded: Vec<Name> = Vec::new();
-        for part in face_parts(name) {
+        for part in seen_parts(&self.through, name) {
             let NameBody::Created { creator, role, sources } = part.body() else {
                 continue;
             };
@@ -5065,6 +5255,27 @@ fn face_parts(name: &Name) -> Vec<Name> {
         NameBody::Merged { parts } => parts.iter().map(Name::stem).collect(),
         _ => vec![stem],
     }
+}
+
+/// The parts of the face named `name` ([`face_parts`]) as seen through the copies `through`, the outermost first: per
+/// copy the parts that are faces of the copy, each taken back to the parts of its original ([`CopyOf::original_of`]);
+/// a part that is no face of the copy (of a face a boolean merged with a face of the copy) drops out. The parts
+/// themselves without copies.
+///
+/// # Examples
+/// The face `Mirror 1 · Copy(Extrude 1 · End)` seen through Mirror 1 is `Extrude 1 · End`; `Extrude 1 · End` seen
+/// through it is nothing.
+///
+/// # Cost
+/// O(parts) per copy.
+fn seen_parts(through: &[CopyOf], name: &Name) -> Vec<Name> {
+    through.iter().fold(face_parts(name), |parts, copy| {
+        parts
+            .iter()
+            .filter_map(|part| copy.original_of(part))
+            .flat_map(|original| face_parts(&original))
+            .collect()
+    })
 }
 
 /// True if the face named `name` (or a part of it) is a face an extrude or a revolve created in one of `roles`.
@@ -7091,6 +7302,7 @@ mod tests {
             entities: naming.own(&named),
             rule: FaceRule::Among,
             scope: naming.scope(&named),
+            through: Vec::new(),
         };
         let side = |a: u32, b: u32, c: u32| Name::created(loft.clone(), Token::Side, vec![e(a), e(b), e(c)]);
         assert!(criterion.matches(&side(11, 21, 31)));
