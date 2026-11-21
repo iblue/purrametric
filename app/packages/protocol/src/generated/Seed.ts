@@ -12,4 +12,8 @@ bodies: Array<NameId>, } | { "type": "features",
 /**
  * The features.
  */
-features: Array<NameId>, };
+features: Array<NameId>, } | { "type": "planes", 
+/**
+ * The planes, by the names of their plane features.
+ */
+planes: Array<NameId>, };

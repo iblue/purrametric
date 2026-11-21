@@ -1587,12 +1587,18 @@ describe('the linear pattern', () => {
 
   it('has a field for the second direction only while there is one', () => {
     const two = { ...linear, second: secondAcross(first) };
-    expect(FEATURES.linearPattern.fields(linear).map((field) => field.id)).toEqual(['first', 'features', 'bodies']);
+    expect(FEATURES.linearPattern.fields(linear).map((field) => field.id)).toEqual([
+      'first',
+      'features',
+      'bodies',
+      'planes',
+    ]);
     expect(FEATURES.linearPattern.fields(two).map((field) => field.id)).toEqual([
       'first',
       'second',
       'features',
       'bodies',
+      'planes',
     ]);
   });
 
@@ -1642,6 +1648,16 @@ describe('the seed of a pattern or a mirror', () => {
     expect(
       bodyField?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)?.seed,
     ).toEqual({ type: 'bodies', bodies: [9] });
+  });
+
+  it('takes construction planes picked in the view or by their rows in the tree', () => {
+    const state = stateWithFaces([]);
+    const fields = FEATURES.linearPattern.fields(linearOf({ type: 'bodies', bodies: [9] }));
+    const planes = fields.find((field) => field.id === 'planes');
+    const picked = planes?.pick(linearOf({ type: 'bodies', bodies: [9] }), { kind: 'plane', name: PLANE }, state);
+    expect(picked?.seed).toEqual({ type: 'planes', planes: [PLANE] });
+    expect(planes?.pick(linearOf({ type: 'planes', planes: [] }), { kind: 'face', name: 1 }, state)).toBeNull();
+    expect(withSeedKind({ type: 'planes', planes: [PLANE] }, 'bodies')).toEqual({ type: 'bodies', bodies: [] });
   });
 
   it('renames only the names of its own kind', () => {

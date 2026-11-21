@@ -612,6 +612,9 @@ export const en = {
   'seed.featuresHint': 'Click the features in the tree.',
   'seed.bodies': 'Bodies',
   'seed.bodiesHint': 'Pick a face of each body.',
+  'seed.kind.planes': 'Planes',
+  'seed.planes': 'Planes',
+  'seed.planesHint': 'Pick construction planes in the view or in the tree.',
   'seed.propagate': 'Propagate visual properties',
   'pattern.first': 'Direction 1',
   'pattern.second': 'Direction 2',
@@ -975,6 +978,7 @@ export const en = {
   'error.Parameter.DirectionsParallel': 'The two directions are parallel. Choose a second direction across the first.',
   'error.Parameter.SkipSeed': 'The original bodies cannot be skipped.',
   'error.Parameter.TooFewFeatures': 'Choose at least one feature in the tree.',
+  'error.Parameter.TooFewPlanes': 'Choose at least one construction plane.',
   'error.Parameter.SeedNotBefore': '{o0} does not stand before this feature. Copy only features above it in the tree.',
   'error.Parameter.NotPatternable':
     '{o0} cannot be copied: it changes no body, or nothing of it moves with a copy (no sketch, no object of a feature copied before it).',

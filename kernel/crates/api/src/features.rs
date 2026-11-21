@@ -543,18 +543,27 @@ fn seed_view(seed: &KernelSeed, names: &mut NameTable) -> Seed {
         KernelSeed::Features(features) => Seed::Features {
             features: features.iter().map(|f| names.id(f)).collect(),
         },
+        KernelSeed::Planes(planes) => Seed::Planes {
+            planes: planes.iter().map(|r| names.id(r.name())).collect(),
+        },
     }
 }
 
-/// The seed of a pattern or a mirror from its wire form: the bodies as references in `input`, the features by their
-/// names, which the feature looks for among the features before it when it regenerates.
+/// The seed of a pattern or a mirror from its wire form: the bodies and the planes as references in `input`, the
+/// features by their names, which the feature looks for among the features before it when it regenerates.
 ///
 /// # Errors
-/// Those of making a reference to a body; [`Refusal::BadRequest`] for a number the session never gave.
+/// Those of making a reference to a body or a plane; [`Refusal::BadRequest`] for a number the session never gave.
 fn kernel_seed(seed: &Seed, input: &mut Input<'_>, names: &NameTable) -> Result<KernelSeed, Refusal> {
     match seed {
         Seed::Bodies { bodies } => Ok(KernelSeed::Bodies(
             bodies
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<_, _>>()?,
+        )),
+        Seed::Planes { planes } => Ok(KernelSeed::Planes(
+            planes
                 .iter()
                 .map(|&id| reference(id, input, names))
                 .collect::<Result<_, _>>()?,

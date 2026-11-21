@@ -272,6 +272,11 @@ pub enum ParameterError {
         /// The features the list resolved to.
         count: usize,
     },
+    /// Pattern, mirror: no construction plane to copy; the planes the list resolved to.
+    TooFewPlanes {
+        /// The planes the list resolved to.
+        count: usize,
+    },
     /// Pattern, mirror: a seed feature is not a feature of the part before the pattern or the mirror (it was deleted
     /// or moved behind it).
     SeedNotBefore {

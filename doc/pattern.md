@@ -68,7 +68,7 @@ Ein Pattern hat eine Art von Seed. Wo eine Instanz liegt, hängt nur von M ab (A
 | Bodies (Solids und Sheets) | Kopie jedes Bodies unter M, jede Kopie ein eigener Body, nie vereinigt | gebaut |
 | Features | die Seed-Features an der bewegten Stelle neu regeneriert | 8 |
 | Features mit Geometry pattern | die Tools der Seed-Features kopiert, bewegt und mit der Operation des Seeds angewendet | 9 |
-| Reference Geometry | Kopie einer Konstruktionsebene | 14 |
+| Reference Geometry (Konstruktionsebenen) | eine neue Konstruktionsebene durch das Bild der Ebene | 14 |
 | Faces | Faces to Pattern | 16 |
 
 ### 6. Namen
@@ -153,7 +153,7 @@ Anstelle von Spacing and instances legt eine Referenz fest, wo die letzte Instan
 
 ### 14. Reference Geometry
 
-Eine Konstruktionsebene als Seed: Instanz I ist eine neue Konstruktionsebene `P · Copy(plane, I)` mit dem Frame M ∘ F. Sketches auf der Ebene werden nicht mitgemustert. Mehrere Ebenen in einem Pattern sind erlaubt. Achsen kommen dazu, sobald es eine Reference Axis gibt.
+Konstruktionsebenen als Seed: Instanz I ist eine neue Konstruktionsebene `P · Copy(Ebene, I)` durch das Bild der Ebene, ihr Frame nach der Regel jeder Ebene (`ChosenPlane::free` aus Ursprung und Normale des Bilds, rechtshändig auch nach einer Spiegelung). Sketches auf der Ebene werden nicht mitgemustert. Mehrere Ebenen in einem Pattern sind erlaubt. Die Box des Seeds für zusammenfallende Instanzen und Marker ist die der Einheitsquadrate um die Ursprünge (Ursprung ± x ± y), damit gedrehte Ebenen mit gleichem Ursprung verschieden bleiben. Achsen kommen dazu, sobald es eine Reference Axis gibt.
 
 ### 15. Propagate visual properties
 
@@ -197,7 +197,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum).
    **Geometry pattern** (Abschnitt 9) ist noch offen.
 4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
-5. **Reference Geometry** (Abschnitt 14).
+5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
 7. **Instances to Vary** (Abschnitt 12).
 8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
 9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.

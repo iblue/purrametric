@@ -578,10 +578,15 @@ pub enum Seed {
         /// The features.
         features: Vec<NameId>,
     },
+    /// Construction planes, each copied as a construction plane of its own.
+    Planes {
+        /// The planes, by the names of their plane features.
+        planes: Vec<NameId>,
+    },
 }
 
 impl Seed {
-    /// The names the seed refers to: the bodies or the features.
+    /// The names the seed refers to: the bodies, the features or the planes.
     ///
     /// # Examples
     /// ```
@@ -594,6 +599,7 @@ impl Seed {
         match self {
             Seed::Bodies { bodies } => bodies,
             Seed::Features { features } => features,
+            Seed::Planes { planes } => planes,
         }
     }
 }

@@ -3328,6 +3328,58 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
 }
 
 #[test]
+fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
+    let mut ui = Ui::new();
+    block(&mut ui, 10.0);
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Offset {
+                    base: PlaneChoice::Base {
+                        plane: BasePlane::Right,
+                    },
+                    distance: 5.0,
+                    reverse: false,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let plane = with_plane.features[2].name;
+    let linear = FeatureSpec::LinearPattern {
+        seed: Seed::Planes { planes: vec![plane] },
+        first: LinearDirection {
+            direction: AxisChoice::Base { axis: BaseAxis::X },
+            flip: false,
+            spacing: 10.0,
+            count: 3,
+        },
+        second: None,
+        seed_only: false,
+        skip: Vec::new(),
+        propagate: false,
+    };
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: linear.clone() },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
+    assert_eq!(patterned.features[3].spec, linear);
+    assert_eq!(views[0].planes.len(), 3, "the plane and its two copies");
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut opened_ui = Ui::new();
+    let (opened, views) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(
+        matches!(&opened.features[3].spec, FeatureSpec::LinearPattern { seed: Seed::Planes { planes }, .. } if planes.len() == 1)
+    );
+    assert_eq!(views[0].planes.len(), 3);
+}
+
+#[test]
 fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a_code() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

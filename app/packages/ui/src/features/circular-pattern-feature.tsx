@@ -16,7 +16,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
-import { SeedRows, seedComplete, seedFields, startingSeed } from './seed';
+import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
@@ -196,7 +196,7 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   kind: 'circularPattern',
   icon: 'circularPattern',
   label: 'token.CircularPattern',
-  fields: () => [AXIS, SEED.features, SEED.bodies],
+  fields: () => [AXIS, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,
   complete,

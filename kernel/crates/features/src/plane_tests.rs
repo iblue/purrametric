@@ -818,3 +818,49 @@ fn every_reference_of_a_definition_can_be_refreshed_and_keeps_its_place() {
         }
     }
 }
+
+#[test]
+fn a_pattern_and_a_mirror_of_a_plane_make_planes_through_its_images() {
+    let mut part = crate::tests::block().part;
+    // The plane 10 behind Right, x = 10, copied twice 5 further along X, then turned a quarter about Z, then mirrored
+    // in Front.
+    let at = plane(&mut part, PlaneChoice::Base(BasePlane::Right), 10.0, false);
+    let seed = crate::Seed::Planes(vec![plane_reference(&part, at)]);
+    let linear = crate::PatternLayout::Linear {
+        first: crate::LinearDirection {
+            direction: crate::AxisChoice::Base(crate::BaseAxis::X),
+            flip: false,
+            spacing: 5.0,
+            count: 3,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let name = part.new_feature_name(Token::LinearPattern);
+    let pattern = crate::PatternFeature::new(name.clone(), linear, seed.clone(), Vec::new(), false);
+    let patterned = part.insert(Feature::Pattern(pattern));
+    part.regenerate(patterned).expect("the planes copy");
+    let state = part.state_after(patterned).expect("computed");
+    let plane_name = part.features()[at].name().clone();
+    for (i, x) in [(2, 15.0), (3, 20.0)] {
+        let copy = crate::CopyOf {
+            owner: name.clone(),
+            instance: Some(crate::PatternFeature::instance_name(&name, (i, 1))),
+        };
+        let frame = state.plane(&copy.copied(&plane_name)).expect("the copy").frame;
+        assert!(near(frame.origin(), Vec3::new(x, 0.0, 0.0)), "{frame:?}");
+        assert!(near(frame.z(), plane_frame(&part, at).z()));
+    }
+    let name = part.new_feature_name(Token::Mirror);
+    let mirror = crate::MirrorFeature::new(name.clone(), PlaneChoice::Base(BasePlane::Right), seed, false, false);
+    let mirrored = part.insert(Feature::Mirror(mirror));
+    part.regenerate(mirrored).expect("the plane mirrors");
+    let state = part.state_after(mirrored).expect("computed");
+    let copy = crate::CopyOf {
+        owner: name,
+        instance: None,
+    };
+    let frame = state.plane(&copy.copied(&plane_name)).expect("the image").frame;
+    assert!(near(frame.origin(), Vec3::new(-10.0, 0.0, 0.0)), "{frame:?}");
+    assert!(!frame.is_mirrored(), "the frame of a plane is right-handed");
+}

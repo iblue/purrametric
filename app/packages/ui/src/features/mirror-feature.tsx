@@ -14,7 +14,7 @@ import {
   ON_BOTH_TABS,
 } from './feature-module';
 import { planeChoiceField, startingChoice } from './plane-choice';
-import { SeedRows, seedComplete, seedFields, startingSeed } from './seed';
+import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 import { type ResultKind, tabResultKind } from './tool-body';
 
 type MirrorSpec = SpecOf<'mirror'>;
@@ -82,7 +82,7 @@ export const MIRROR_FEATURE: FeatureModule<'mirror'> = {
   kind: 'mirror',
   icon: 'mirror',
   label: 'token.Mirror',
-  fields: () => [PLANE, SEED.features, SEED.bodies],
+  fields: () => [PLANE, ...allSeedFields(SEED)],
   previewable: complete,
   previewModes: true,
   complete,

@@ -1,5 +1,6 @@
-//! What a pattern or a mirror copies, its seed: bodies, or features. A copy of bodies is a copy of each body moved by
-//! the motion of the copy ([`crate::copies::image`]). A copy of features is the seed features regenerated again where
+//! What a pattern or a mirror copies, its seed: bodies, features, or construction planes. A copy of bodies is a copy of
+//! each body moved by the motion of the copy ([`crate::copies::image`]); a copy of a construction plane is a new plane
+//! through the image of the plane. A copy of features is the seed features regenerated again where
 //! the motion puts them, by one rule for every feature:
 //!
 //! 1. **A sketch a seed feature uses moves**: the copy sees it with its frame moved ([`State::move_sketch`]), and with
@@ -12,16 +13,17 @@
 //!
 //! The copy of an object a seed feature creates is named after the object ([`crate::copies::Creator`]).
 
-use pm_naming::{Name, Reference};
+use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Transform};
 use pm_topology::BodyId;
 
 use crate::copies::{CopyOf, image};
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::Feature;
-use crate::reference::Located;
+use crate::plane_choice::ChosenPlane;
+use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::state::State;
+use crate::state::{PlaneEntry, State};
 use crate::thread::ThreadEntry;
 use crate::tool::bodies_box;
 
@@ -38,13 +40,15 @@ pub enum Seed {
     /// Features of the part before the pattern or the mirror, by their names, regenerated again for each copy in the
     /// order of the part.
     Features(Vec<Name>),
+    /// Construction planes, each copied as a construction plane of its own; the sketches on them are not copied.
+    Planes(Vec<Reference>),
 }
 
 impl Seed {
-    /// The references of the seed: the bodies; none for features, which are no objects of a state.
+    /// The references of the seed: the bodies or the planes; none for features, which are no objects of a state.
     pub fn references(&self) -> &[Reference] {
         match self {
-            Seed::Bodies(bodies) => bodies,
+            Seed::Bodies(references) | Seed::Planes(references) => references,
             Seed::Features(_) => &[],
         }
     }
@@ -52,26 +56,27 @@ impl Seed {
     /// The references of the seed, writable.
     pub(crate) fn references_mut(&mut self) -> &mut [Reference] {
         match self {
-            Seed::Bodies(bodies) => bodies,
+            Seed::Bodies(references) | Seed::Planes(references) => references,
             Seed::Features(_) => &mut [],
         }
     }
 
-    /// The seed features by their names; none for bodies.
+    /// The seed features by their names; none for bodies and planes.
     pub fn features(&self) -> &[Name] {
         match self {
-            Seed::Bodies(_) => &[],
+            Seed::Bodies(_) | Seed::Planes(_) => &[],
             Seed::Features(features) => features,
         }
     }
 
-    /// The seed resolved in `ctx`: the bodies its references at `first` and after resolve to, ordered by name, or the
-    /// seed features found among the features before the one of `ctx`, in the order of the part. A suppressed seed
+    /// The seed resolved in `ctx`: the bodies its references at `first` and after resolve to, ordered by name; the
+    /// planes they resolve to, each with [`Need::One`], each once, in their order; or the seed features found among the
+    /// features before the one of `ctx`, in the order of the part. A suppressed seed
     /// feature is in the part as if it were not: it is left out.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a body that does not resolve; [`ParameterError::TooFewBodies`] or
-    /// [`ParameterError::TooFewFeatures`] if nothing is left; [`ParameterError::SeedNotBefore`] for a feature that is
+    /// [`FeatureError::Reference`] for a body or a plane that does not resolve; [`ParameterError::TooFewBodies`],
+    /// [`ParameterError::TooFewPlanes`] or [`ParameterError::TooFewFeatures`] if nothing is left; [`ParameterError::SeedNotBefore`] for a feature that is
     /// not before the one of `ctx`; [`ParameterError::NotPatternable`] for a feature that changes no body or has
     /// nothing that moves with a copy (no sketch and no object of an earlier seed feature).
     ///
@@ -85,6 +90,23 @@ impl Seed {
                     return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
                 }
                 Ok(Seeds::Bodies(resolved))
+            }
+            Seed::Planes(planes) => {
+                let mut resolved = Vec::new();
+                for index in first..first + planes.len() {
+                    for hit in ctx.resolve(index, EntityKind::Plane, Need::One)?.hits {
+                        let Located::Plane(plane) = hit else {
+                            panic!("a reference to a plane resolves to planes");
+                        };
+                        if !resolved.contains(&plane) {
+                            resolved.push(plane);
+                        }
+                    }
+                }
+                if resolved.is_empty() {
+                    return Err(FeatureError::Parameter(ParameterError::TooFewPlanes { count: 0 }));
+                }
+                Ok(Seeds::Planes(resolved))
             }
             Seed::Features(names) => {
                 let earlier = ctx.earlier();
@@ -149,11 +171,14 @@ pub(crate) enum Seeds<'f> {
     Bodies(Vec<(Name, BodyId)>),
     /// The seed features, in the order of the part.
     Features(Vec<&'f Feature>),
+    /// The construction planes, by their indices in the planes of the state.
+    Planes(Vec<u32>),
 }
 
 impl Seeds<'_> {
-    /// The box of what the seed is in `state`: the box of the bodies, or of the faces the seed features created (those
-    /// whose owning feature is a seed feature). Empty if the seed features left no face.
+    /// The box of what the seed is in `state`: the box of the bodies; of the faces the seed features created (those
+    /// whose owning feature is a seed feature), empty if they left none; or of the unit squares of the planes about
+    /// their origins (origin ± x ± y of their frames), which tell turned planes apart that share their origin.
     ///
     /// # Cost
     /// O(faces of the bodies) for bodies; O(faces of the part) for features.
@@ -182,6 +207,11 @@ impl Seeds<'_> {
                 }
                 bounds
             }
+            Seeds::Planes(planes) => Box3::from_points(planes.iter().flat_map(|&p| {
+                let frame = state.plane_at(p).frame;
+                let (o, x, y) = (frame.origin(), frame.x(), frame.y());
+                [o + x + y, o + x - y, o - x + y, o - x - y]
+            })),
         }
     }
 
@@ -194,7 +224,7 @@ impl Seeds<'_> {
     /// without, a copy has none.
     ///
     /// # Returns
-    /// The copies of the bodies, in the order of the bodies, none for features; or, if a seed feature has no effect in
+    /// The copies of the bodies, in the order of the bodies, none for features and planes; or, if a seed feature has no effect in
     /// the copy (its tools reach no body of its scope: [`ParameterError::NoContact`],
     /// [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`]), that feature, and the copy is not made: the
     /// state of `ctx` stays as it was.
@@ -224,6 +254,20 @@ impl Seeds<'_> {
                 ))
             }
             Seeds::Features(features) => copy_features(ctx, features, motion, copy, propagate),
+            Seeds::Planes(planes) => {
+                for &plane in planes {
+                    let entry = ctx.state().plane_at(plane);
+                    let (origin, normal) = (entry.frame.origin(), entry.frame.z());
+                    let image = ChosenPlane::free(motion.apply_point(origin), motion.apply_vector(normal));
+                    let copied = PlaneEntry {
+                        name: copy.copied(&entry.name),
+                        frame: image.frame(false),
+                        parallel_to_z: image.parallel_to_z,
+                    };
+                    ctx.state_mut().push_plane(copied);
+                }
+                Ok(Copied::Made(Vec::new()))
+            }
         }
     }
 }

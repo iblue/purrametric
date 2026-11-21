@@ -419,8 +419,8 @@ enum FeatureFile {
         definition: PlaneDefinitionFile,
         flip: bool,
     },
-    /// The seed is `bodies`, or the features of `features` if it holds any ([`NameReader::seed`]); files before
-    /// features as seeds have no `features`.
+    /// The seed is `bodies`, or the features of `features` or the planes of `planes` if one of them holds any
+    /// ([`NameReader::seed`]); files before features and planes as seeds have neither.
     Mirror {
         name: NameIndex,
         suppressed: bool,
@@ -428,6 +428,8 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        planes: Vec<ReferenceFile>,
         merge: bool,
         #[serde(default)]
         propagate: bool,
@@ -440,6 +442,8 @@ enum FeatureFile {
         bodies: Vec<ReferenceFile>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         features: Vec<NameIndex>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        planes: Vec<ReferenceFile>,
         skip: Vec<[u32; 2]>,
         #[serde(default)]
         propagate: bool,
@@ -1656,8 +1660,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             plane: choice_file(f.plane(), table),
-            bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
+            bodies: match f.seed() {
+                Seed::Bodies(bodies) => bodies.iter().map(|r| reference(r, table)).collect(),
+                Seed::Features(_) | Seed::Planes(_) => Vec::new(),
+            },
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
+            planes: match f.seed() {
+                Seed::Planes(planes) => planes.iter().map(|r| reference(r, table)).collect(),
+                Seed::Bodies(_) | Seed::Features(_) => Vec::new(),
+            },
             merge: f.merge(),
             propagate: f.propagate(),
         },
@@ -1665,8 +1676,15 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             layout: layout_file(f.layout(), table),
-            bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
+            bodies: match f.seed() {
+                Seed::Bodies(bodies) => bodies.iter().map(|r| reference(r, table)).collect(),
+                Seed::Features(_) | Seed::Planes(_) => Vec::new(),
+            },
             features: f.seed().features().iter().map(|n| table.name(n)).collect(),
+            planes: match f.seed() {
+                Seed::Planes(planes) => planes.iter().map(|r| reference(r, table)).collect(),
+                Seed::Bodies(_) | Seed::Features(_) => Vec::new(),
+            },
             skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
             propagate: f.propagate(),
         },
@@ -2288,17 +2306,24 @@ struct NameReader<'f> {
 
 impl NameReader<'_> {
     /// The name at an index that was read before.
-    /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the bodies of `bodies`.
+    /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the planes of `planes` if
+    /// it holds any, else the bodies of `bodies`.
     ///
     /// # Errors
     /// [`Refusal::BadRequest`] for a name not in the table or a reference that cannot be read.
-    fn seed(&self, bodies: &[ReferenceFile], features: &[NameIndex]) -> Result<Seed, Refusal> {
-        if features.is_empty() {
-            Ok(Seed::Bodies(
-                bodies.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
-            ))
-        } else {
+    fn seed(
+        &self,
+        bodies: &[ReferenceFile],
+        features: &[NameIndex],
+        planes: &[ReferenceFile],
+    ) -> Result<Seed, Refusal> {
+        let references = |files: &[ReferenceFile]| files.iter().map(|r| self.reference(r)).collect::<Result<_, _>>();
+        if !features.is_empty() {
             Ok(Seed::Features(self.all(features)?))
+        } else if !planes.is_empty() {
+            Ok(Seed::Planes(references(planes)?))
+        } else {
+            Ok(Seed::Bodies(references(bodies)?))
         }
     }
 
@@ -2823,12 +2848,13 @@ impl NameReader<'_> {
                 plane,
                 bodies,
                 features,
+                planes,
                 merge,
                 propagate,
                 ..
             } => {
                 let plane = self.choice(plane)?;
-                let seed = self.seed(bodies, features)?;
+                let seed = self.seed(bodies, features, planes)?;
                 Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, seed, *merge, *propagate))
             }
             FeatureFile::Pattern {
@@ -2836,12 +2862,13 @@ impl NameReader<'_> {
                 layout,
                 bodies,
                 features,
+                planes,
                 skip,
                 propagate,
                 ..
             } => {
                 let layout = self.layout(layout)?;
-                let seed = self.seed(bodies, features)?;
+                let seed = self.seed(bodies, features, planes)?;
                 let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
                 Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip, *propagate))
             }

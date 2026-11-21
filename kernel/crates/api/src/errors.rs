@@ -301,6 +301,9 @@ impl Coded for ParameterError {
             ParameterError::TooFewFeatures { count } => {
                 data.segment("TooFewFeatures").index(*count);
             }
+            ParameterError::TooFewPlanes { count } => {
+                data.segment("TooFewPlanes").index(*count);
+            }
             ParameterError::SeedNotBefore { feature } => {
                 data.segment("SeedNotBefore").objects([feature]);
             }

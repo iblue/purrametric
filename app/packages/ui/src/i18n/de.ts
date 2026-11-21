@@ -630,6 +630,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'seed.featuresHint': 'Die Features im Baum anklicken.',
   'seed.bodies': 'Körper',
   'seed.bodiesHint': 'Eine Fläche jedes Körpers wählen.',
+  'seed.kind.planes': 'Ebenen',
+  'seed.planes': 'Ebenen',
+  'seed.planesHint': 'Konstruktionsebenen in der Ansicht oder im Baum wählen.',
   'seed.propagate': 'Optische Eigenschaften übernehmen',
   'pattern.first': 'Richtung 1',
   'pattern.second': 'Richtung 2',
@@ -1012,6 +1015,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die beiden Richtungen sind parallel. Eine zweite Richtung quer zur ersten wählen.',
   'error.Parameter.SkipSeed': 'Die Originalkörper können nicht ausgelassen werden.',
   'error.Parameter.TooFewFeatures': 'Mindestens ein Feature im Baum wählen.',
+  'error.Parameter.TooFewPlanes': 'Mindestens eine Konstruktionsebene wählen.',
   'error.Parameter.SeedNotBefore': '{o0} steht nicht vor diesem Feature. Nur Features darüber im Baum kopieren.',
   'error.Parameter.NotPatternable':
     '{o0} lässt sich nicht kopieren: Es ändert keinen Körper, oder nichts daran bewegt sich mit einer Kopie (kein Sketch, kein Objekt eines vorher kopierten Features).',

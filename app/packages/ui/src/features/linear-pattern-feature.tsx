@@ -16,7 +16,7 @@ import {
   type SpecOf,
 } from './feature-module';
 import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
-import { SeedRows, seedComplete, seedFields, startingSeed } from './seed';
+import { allSeedFields, SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
@@ -199,8 +199,7 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   kind: 'linearPattern',
   icon: 'linearPattern',
   label: 'token.LinearPattern',
-  fields: (spec) =>
-    spec.second === null ? [FIRST, SEED.features, SEED.bodies] : [FIRST, SECOND, SEED.features, SEED.bodies],
+  fields: (spec) => (spec.second === null ? [FIRST, ...allSeedFields(SEED)] : [FIRST, SECOND, ...allSeedFields(SEED)]),
   previewable: complete,
   previewModes: true,
   complete,
