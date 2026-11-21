@@ -10,6 +10,7 @@ import {
   type FaceMesh,
   type MeasureView,
   type FeatureView,
+  type InstanceMarkerView,
   type LoftConnectorsView,
   type ModelView,
   type ModelViews,
@@ -224,6 +225,15 @@ export const PREVIEWED_CONNECTORS: LoftConnectorsView = (() => {
   };
 })();
 
+/**
+ * Where the kernel says the instances of a previewed pattern lie: the copies (2, 1) and (3, 1) at 50 and 100 along x on
+ * the ground, seen there on the screen of the viewer double.
+ */
+export const PREVIEWED_INSTANCES: readonly InstanceMarkerView[] = [
+  { index: { first: 2, second: 1 }, position: [50, 0, 0] },
+  { index: { first: 3, second: 1 }, position: [100, 0, 0] },
+];
+
 /** Answers the requests of the UI for the test part. */
 export function answer(request: Request): ScriptedAnswer {
   const body = request.body;
@@ -298,6 +308,7 @@ export function answer(request: Request): ScriptedAnswer {
           views: [{ ...MAIN_VIEW, kind: 'Base' }],
           parameters: [...PREVIEWED_PARAMETERS],
           connectors: spec?.type === 'loft' ? PREVIEWED_CONNECTORS : null,
+          instances: spec?.type === 'linearPattern' || spec?.type === 'circularPattern' ? [...PREVIEWED_INSTANCES] : [],
         },
       };
     }

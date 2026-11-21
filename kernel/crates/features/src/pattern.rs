@@ -14,6 +14,7 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
     total_order_key,
 };
+use pm_topology::BodyId;
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::image;
@@ -28,6 +29,25 @@ pub const SEED: (u32, u32) = (1, 1);
 
 /// An instance of a pattern: its index (along the first direction, along the second) and its rigid motion.
 type Instance = ((u32, u32), Transform);
+
+/// Where an application shows an instance of a pattern, for the user to pick it as one to skip.
+///
+/// Invariant: `index` is an instance of the layout other than the seed. Established by [`PatternFeature::markers`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InstanceMarker {
+    /// The index of the instance: along the first direction, along the second.
+    pub index: (u32, u32),
+    /// The image of the centre of the box of the bodies under the motion of the instance.
+    pub point: Vec3,
+}
+
+/// What the instances of a pattern are placed by: the bodies, the box of the bodies, and every instance of the layout
+/// in the order of their indices, the seed first.
+struct Placed {
+    bodies: Vec<BodyId>,
+    seed: Box3,
+    instances: Vec<Instance>,
+}
 
 /// One direction of a linear pattern: where it runs, how far apart its instances lie and how many there are.
 ///
@@ -371,6 +391,55 @@ impl PatternFeature {
         if self.skip.contains(&SEED) {
             return Err(FeatureError::Parameter(ParameterError::SkipSeed));
         }
+        let Placed {
+            bodies,
+            seed,
+            mut instances,
+        } = self.placed(ctx)?;
+        instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
+        coincidence(&instances, &seed).map_err(FeatureError::Parameter)?;
+        let feature = ctx.feature().clone();
+        for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
+            let instance = PatternFeature::instance_name(&feature, *index);
+            for &body in &bodies {
+                image(ctx, body, motion, Some(&instance));
+            }
+        }
+        Ok(())
+    }
+
+    /// The markers of the instances in the state of `ctx`, the input of the feature, so that an application can show
+    /// them and let the user pick the instances to skip: per instance except the seed, in the order of the indices,
+    /// skipped ones included, the image of the centre of the box of the bodies under its motion, the point the check
+    /// for coinciding instances moves. Coinciding instances each have their marker, so that one of them can be
+    /// skipped.
+    ///
+    /// # Errors
+    /// Those of steps 1 to 3 of [`PatternFeature::regenerate`] except [`ParameterError::SkipSeed`].
+    ///
+    /// # Cost
+    /// The resolutions, the box of the bodies and O(N log N) for N instances.
+    pub fn markers(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<InstanceMarker>, FeatureError> {
+        self.layout.check().map_err(FeatureError::Parameter)?;
+        let Placed { seed, instances, .. } = self.placed(ctx)?;
+        let centre = seed.center();
+        Ok(instances
+            .iter()
+            .filter(|(index, _)| *index != SEED)
+            .map(|(index, motion)| InstanceMarker {
+                index: *index,
+                point: motion.apply_point(centre),
+            })
+            .collect())
+    }
+
+    /// Steps 2 and 3 of [`PatternFeature::regenerate`]: the bodies resolved, the box of the bodies, and every instance
+    /// with its motion ([`PatternFeature::instances`]).
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for a direction, the axis or a body; [`ParameterError::NoDirection`],
+    /// [`ParameterError::NoAxisLine`], [`ParameterError::TooFewBodies`], [`ParameterError::DirectionsParallel`].
+    fn placed(&self, ctx: &mut Regeneration<'_>) -> Result<Placed, FeatureError> {
         let mut axes = Vec::new();
         let mut index = 0;
         for choice in self.layout.axis_choices() {
@@ -379,30 +448,22 @@ impl PatternFeature {
             let input = ctx.input();
             axes.push(choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?);
         }
-        let bodies = ctx.resolve_bodies(index..index + self.bodies.len())?;
-        if bodies.is_empty() {
+        let resolved = ctx.resolve_bodies(index..index + self.bodies.len())?;
+        if resolved.is_empty() {
             return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
         }
-        let ids: Vec<_> = bodies.iter().map(|(_, body)| *body).collect();
-        let seed = bodies_box(ctx.input(), &ids);
+        let bodies: Vec<_> = resolved.iter().map(|(_, body)| *body).collect();
+        let seed = bodies_box(ctx.input(), &bodies);
         let instances = self.instances(ctx, &axes, &seed)?;
-        coincidence(&instances, &seed).map_err(FeatureError::Parameter)?;
-        let feature = ctx.feature().clone();
-        for (index, motion) in instances
-            .iter()
-            .filter(|(index, _)| *index != SEED && !self.skip.contains(index))
-        {
-            let instance = PatternFeature::instance_name(&feature, *index);
-            for &body in &ids {
-                image(ctx, body, motion, Some(&instance));
-            }
-        }
-        Ok(())
+        Ok(Placed {
+            bodies,
+            seed,
+            instances,
+        })
     }
 
-    /// Every instance of the layout with its motion, the seed first and the others in the order of their indices,
-    /// skipped ones included: they take part in the check for coinciding instances only if not skipped, which the
-    /// caller decides.
+    /// Every instance of the layout with its motion, in the order of their indices (the seed first), skipped ones
+    /// included: which take part in the copies and in the check for coinciding instances is the caller's to decide.
     ///
     /// # Errors
     /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`].
@@ -484,7 +545,6 @@ impl PatternFeature {
                 }
             }
         }
-        instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
         instances.sort_by_key(|(index, _)| *index);
         Ok(instances)
     }

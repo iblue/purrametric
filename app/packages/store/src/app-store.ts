@@ -909,11 +909,18 @@ export function createApp(dependencies: AppDependencies): App {
       return;
     }
     if (outcome.kind === 'ok' && outcome.body.type === 'previewed') {
-      const { part, parameters, connectors, changedObjects, views } = outcome.body;
+      const { part, parameters, connectors, instances, changedObjects, views } = outcome.body;
       setDraft({
         ...current,
         reference: views.some((view) => view.kind === 'Base') ? 'Base' : current.reference,
-        preview: { status: 'shown', feature: previewedFeature(current, part), parameters, connectors, changedObjects },
+        preview: {
+          status: 'shown',
+          feature: previewedFeature(current, part),
+          parameters,
+          connectors,
+          instances,
+          changedObjects,
+        },
       });
     } else if (outcome.kind === 'failed') {
       setDraft({ ...current, preview: { status: 'refused', error: outcome.error } });

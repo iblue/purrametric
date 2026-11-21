@@ -2,6 +2,7 @@
 import type {
   FeatureSpec,
   FeatureView,
+  InstanceMarkerView,
   LoftConnectorsView,
   NameId,
   ParameterView,
@@ -21,7 +22,8 @@ export type PreviewAnswer =
   /**
    * The kernel previewed the draft; `feature` is the previewed feature with its status, if the part lists it,
    * `parameters` its lengths and angles with where they lie in the model, for the marks the user drags, and
-   * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them.
+   * `connectors` those of a loft with the outlines of its sections, for the handles the user drags along them, and
+   * `instances` the markers of the instances of a pattern, for the user to pick the instances to skip.
    */
   | {
       readonly status: 'shown';
@@ -30,6 +32,7 @@ export type PreviewAnswer =
       readonly feature: Revived<FeatureView> | null;
       readonly parameters: readonly Revived<ParameterView>[];
       readonly connectors: Revived<LoftConnectorsView> | null;
+      readonly instances: readonly Revived<InstanceMarkerView>[];
     }
   /** The kernel refused the preview as a whole, e.g. as unsupported. */
   | { readonly status: 'refused'; readonly error: Revived<RequestError> };

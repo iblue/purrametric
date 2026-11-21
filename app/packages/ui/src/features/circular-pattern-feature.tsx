@@ -24,7 +24,7 @@ import {
   type SpecOf,
   startingBodies,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES, SkipList } from './pattern';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
@@ -182,6 +182,9 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
       </Section>
       <Section title="pattern.bodiesSection" icon="solidBody">
         <SelectionBox field={BODIES} spec={spec} change={change} />
+      </Section>
+      <Section title="pattern.skipSection" icon="circularPattern">
+        <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>
     </>
   );

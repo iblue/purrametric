@@ -18,7 +18,7 @@ use crate::loft_feature::{LoftConnectors, LoftFeature};
 use crate::mirror::MirrorFeature;
 use crate::offset_surface::OffsetSurfaceFeature;
 use crate::parameter::ParameterLocation;
-use crate::pattern::PatternFeature;
+use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
 use crate::regeneration::Regeneration;
@@ -516,6 +516,25 @@ impl Feature {
         let operation = Cell::new(None);
         let mut ctx = Regeneration::new(self, input, &operation);
         f.connectors(&mut ctx, chord, angle).map(Some)
+    }
+
+    /// The markers of the instances of a pattern in `input`, the state before the feature, so that an application can
+    /// show them and let the user pick the instances to skip ([`PatternFeature::markers`]); none for the other kinds.
+    /// The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose state is
+    /// dropped afterwards.
+    ///
+    /// # Errors
+    /// Those of [`PatternFeature::markers`].
+    ///
+    /// # Cost
+    /// That of [`PatternFeature::markers`]; the context clones `input` in O(1).
+    pub fn pattern_markers(&self, input: &State) -> Result<Option<Vec<InstanceMarker>>, FeatureError> {
+        let Feature::Pattern(f) = self else {
+            return Ok(None);
+        };
+        let operation = Cell::new(None);
+        let mut ctx = Regeneration::new(self, input, &operation);
+        f.markers(&mut ctx).map(Some)
     }
 }
 

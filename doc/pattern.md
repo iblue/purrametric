@@ -4,7 +4,7 @@ Dieses Dokument legt fest, wie Linear Pattern und Circular Pattern Kopien erzeug
 
 ## Ziel
 
-Ein Teil kann Bodies und, in einer zweiten Stufe, Features entlang einer oder zweier Richtungen (Linear Pattern) oder um eine Achse (Circular Pattern) vervielfältigen, mit denselben Eingaben: Richtung bzw. Achse mit Reverse, Abstand bzw. Winkel, Anzahl der Instanzen einschließlich des Seeds, eine zweite Richtung, Instances to Skip.
+Achse mit Reverse, Abstand bzw. Winkel oder Up to reference, Anzahl der Instanzen einschließlich des Seeds, eine zweite Richtung, Instances to Skip, Instances to Vary, Vary sketch, Geometry pattern und Propagate visual properties.
 
 Vorhanden ist bereits, was eine Kopie unter einer Bewegung braucht: Mirror kopiert Bodies (`World::copy_body`), bewegt sie (`World::transform_body`) und benennt sie nach ihren Originalen (`Copy`). Pattern verwendet dieselbe Funktion; sie wird dazu um die Instanz erweitert, nicht verdoppelt.
 
@@ -53,8 +53,6 @@ Zwei Richtungen eines Linear Pattern dürfen nicht parallel sein (`DirectionsPar
 
 **Equal spacing** verteilt die n Instanzen gleichmäßig auf den Bogen [0, θ], die letzte am Ende des Bogens. Bei einer vollen Umdrehung ist das Ende des Bogens sein Anfang, der Seed; der Bogen ist geschlossen, und die n Instanzen teilen ihn in n gleiche Teile. Beides ist dieselbe Regel: n Punkte gleichmäßig auf einem Bogen, wobei auf einem geschlossenen Bogen Anfang und Ende ein Punkt sind. Eine volle Umdrehung ist θ innerhalb der Winkelauflösung von 2π; θ wird dann genau 2π, wie beim Revolve. Equal spacing mit n = 1 ergibt keine Kopie, unabhängig von θ.
 
-Die Hilfe sagt nur „Sets Angle to 360°“.
-
 ### 4. Instanzen, die nichts sind
 
 - **Instances to Skip:** eine Liste von Indizes (i, j). Eine übersprungene Instanz wird nicht erzeugt. Ein Index außerhalb der Menge der Instanzen wird ignoriert und bleibt gespeichert, damit er wieder wirkt, wenn die Anzahl wächst. Der Seed (1, 1) kann nicht übersprungen werden (`SkipSeed`).
@@ -62,12 +60,15 @@ Die Hilfe sagt nur „Sets Angle to 360°“.
 
 ### 5. Was gemustert wird
 
-| Stufe | Seed | Kopie einer Instanz | Ergebnis |
-|---|---|---|---|
-| 1 | Bodies (Solids und Sheets) | Kopie jedes Bodies unter M | jede Kopie ein eigener Body, nie vereinigt |
-| 2 | Features, die ein Tool aus einem Sketch bauen: Extrude, Revolve, Sweep, Loft, Hole | das Feature an der bewegten Stelle neu regeneriert | dieselbe `ToolOperation` wie der Seed (Add, Remove, Intersect, NewBody) |
+Ein Pattern hat eine Art von Seed. Wo eine Instanz liegt, hängt nur von M ab (Abschnitt 1); was sie ist, von der Art des Seeds:
 
-**Stufe 2, Prinzip:** Eine Instanz eines Features ist dasselbe Feature mit bewegter Lage. Was die Form des Tools bestimmt, wird bewegt: der Sketch des Profils, des Pfads oder der Punkte, und damit Achse und Richtung, die aus ihm kommen. Was bestimmt, wo das Tool endet oder worauf es wirkt, wird nicht bewegt und für jede Instanz neu gelöst: Ende an einer Face, einem Vertex oder einem Body, Through All, das Scope. Technisch bekommt das Bauen des Tools eine Lage (eine Starrbewegung, sonst die Identität), die an der einen Stelle wirkt, an der ein Feature seinen Sketch in den Raum trägt. Fillet, Chamfer und die Features der Surfaces sind in Stufe 2 nicht musterbar (`NotPatternable`). Stufe 2 wird erst gebaut, wenn dieser Abschnitt im Detail (Tabelle je Feature: was bewegt wird, was nicht) abgenommen ist.
+| Seed | Instanz | Abschnitt |
+|---|---|---|
+| Bodies (Solids und Sheets) | Kopie jedes Bodies unter M, jede Kopie ein eigener Body, nie vereinigt | gebaut |
+| Features | die Seed-Features an der bewegten Stelle neu regeneriert | 8 |
+| Features mit Geometry pattern | die Tools der Seed-Features kopiert, bewegt und mit der Operation des Seeds angewendet | 9 |
+| Reference Geometry | Kopie einer Konstruktionsebene | 14 |
+| Faces | Faces to Pattern | 16 |
 
 ### 6. Namen
 
@@ -92,19 +93,118 @@ Der Name einer Instanz hängt nur von ihrem Index ab, nicht von n oder von über
 
 Ein Pattern, das nach dem Überspringen keine Kopie erzeugt, ist kein Fehler: Es lässt das Teil, wie es ist, wie n = 1.
 
+### 8. Features als Seed
+
+**Regel:** Eine Instanz ist dieselbe Folge von Seed-Features, regeneriert in einem Zustand, in dem sich die Seed-Features an der Stelle M befinden. Was dabei mit einer Eingabe eines Seed-Features geschieht, folgt aus ihrer Herkunft, nicht aus dem Feature:
+
+1. **Ein Sketch, den ein Seed-Feature verwendet, wird bewegt.** Die Instanz sieht ihn mit dem Frame M ∘ F statt F. Mit ihm bewegt sich alles, was aus ihm folgt: Profil, Pfad, Querschnitte, Guides und Punkte aus dem Sketch, die Normale des Sketches als Richtung eines Extrude und als Achse einer Hole, eine Line des Sketches als Achse eines Revolve. Das ist die eine Stelle, an der ein Feature seinen Sketch in den Raum trägt (der Frame des `SketchEntry`); kein Feature bekommt dafür eigenen Code.
+2. **Ein Objekt, das ein früheres Seed-Feature erzeugt hat, wird durch dasselbe Objekt der Instanz ersetzt.** Die Referenz auf x wird in Instanz I zur Referenz auf `P · Copy(x, I)` (Abschnitt 6). So wird ein Fillet mit dem Extrude gemustert, dessen Edges es verrundet.
+3. **Alles andere bleibt, wo es ist, und wird für jede Instanz neu gelöst:** das Ende an einem Vertex, einer Face, einer Ebene oder einem Body, Up to next, Through all, der Scope, eine Edge des Modells als Achse oder Guide, die Face, auf der ein Sketch liegt.
+
+Die Instanzen werden in der Reihenfolge ihrer Indizes regeneriert, in jeder Instanz die Seed-Features in ihrer Reihenfolge im Baum. Jede Instanz wirkt auf den Zustand nach der vorigen Instanz, mit der Operation des Seeds (Add, Remove, Intersect, New Body).
+
+Ein Seed-Feature, an dem sich nach Regel 1 und 2 nichts bewegt, würde in jeder Instanz dasselbe tun: `NotPatternable`. Sketch und Plane verändern keinen Body; sie sind keine Seeds, sondern Eingaben (ein Sketch bewegt sich mit dem Feature, das ihn verwendet; eine Plane ist Reference Geometry, Abschnitt 14).
+
+| Feature | bewegt (Regel 1) | ersetzt, wenn von einem Seed-Feature erzeugt (Regel 2), sonst neu gelöst (Regel 3) |
+|---|---|---|
+| Extrude | Profil, Richtung (Normale des Sketches) | Ende Up to vertex, Up to face/plane, Up to body; Scope. Up to next, Through all neu gelöst |
+| Revolve | Profil; Achse als Line des Sketches | Achse als Edge des Modells; Scope |
+| Sweep | Profil, Pfad | Scope |
+| Loft | Querschnitte, Guides aus Sketches, Start und Connections (Punkte der Querschnitte) | Guides als Edges des Modells; Scope |
+| Hole | Punkte, Achse (Normale des Sketches) | Start an der Part (wo die Achse eintritt), Through all; Scope |
+| Planar Surface | Rand aus Sketch | Rand aus Edges des Modells |
+| Fillet, Chamfer | – | Edges und Faces der Sets |
+| Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit | – | Faces, Edges, Sheets und Tool |
+| Boolean, Delete Body, Mirror, Linear Pattern, Circular Pattern | – | Bodies, Ebene bzw. Richtung und Achse |
+
+Die letzten drei Zeilen sind nur zusammen mit dem Feature musterbar, das ihre Objekte erzeugt (sonst `NotPatternable`): ein Fillet mit seinem Extrude, ein Boolean mit den Features, die seine Bodies erzeugen. Ein Pattern als Seed ergibt ein Pattern von Patterns.
+
+**Scheitern:** Scheitert ein Seed-Feature in einer Instanz, scheitert das Pattern mit dem Fehler des Features und dem Index der Instanz (`InstanceFailed`). Ob zwei Instanzen zusammenfallen, entscheidet die Regel aus Abschnitt 4 mit der Box der Objekte, die die Seed-Features erzeugt haben.
+
+**Namen:** Ein Objekt, das ein Seed-Feature in Instanz I erzeugt, heißt `P · Copy(x, I)`, wobei x der Name ist, den es im Seed trägt: dieselbe Regel wie für Bodies (Abschnitt 6). Ein Fillet auf der Edge einer Instanz referenziert also `Copy(…, I)`, und der Name überlebt, wenn n wächst.
+
+### 9. Geometry pattern
+
+Option für Features als Seed. Die Tools, die die Seed-Features bauen (Extrude, Revolve, Sweep, Loft, Hole: ein Body je Profil oder Punkt), werden einmal im Seed gebaut, je Instanz kopiert und bewegt (`copies::image`) und mit Operation und Scope des Seeds angewendet; die Enden werden nicht neu gelöst. Alle Tools einer Operation gehen in einen Boolean je Body, wie bei der Hole. Ein Seed-Feature ohne Tool (Fillet, Chamfer, Surface-Features) hat mit Geometry pattern nichts zu kopieren: `NotPatternable`.
+
+### 10. Instances to Skip in der UI
+
+Der Kernel liefert zu einem Pattern für jede Instanz außer dem Seed ihren Index und einen Marker: das Bild des Mittelpunkts der Box des Seeds unter M(i, j), derselbe Punkt, den die Prüfung auf zusammenfallende Instanzen verwendet. Übersprungene Instanzen haben ihren Marker auch, damit man sie zurückholen kann. Wie die Connectors des Loft ist das eine Abfrage am Feature (`PatternFeature::markers`), kein Teil des Ergebnisses. Der Viewer zeichnet die Marker, solange die Seite offen ist; ein Klick schaltet die Instanz in Instances to Skip ein oder aus. Die Seite zeigt die Liste mit den Indizes (i, j).
+
+### 11. Up to reference (Linear Pattern)
+
+Anstelle von Spacing and instances legt eine Referenz fest, wo die letzte Instanz liegt.
+
+- **Länge:** L = Abstand vom Seed-Punkt p zur Referenz entlang d. Vertex oder Punkt q: L = (q − p) · d. Ebene oder planare Face mit Punkt q und Normale m: L = ((q − p) · m) / (d · m); d parallel zur Ebene ist `ReferenceParallel`. Die Offset distance o verkürzt L (Reverse offset: verlängert); die letzte Instanz liegt bei L − o.
+- **Seed-Punkt:** Centroid (Schwerpunkt der Seed-Bodies bzw. der Objekte der Seed-Features) oder ein gewählter Vertex des Seeds (Selected reference).
+- **Spacing gegeben:** n = ⌊(L − o) / s⌋ + 1, eine Instanz genau auf L − o (innerhalb der linearen Auflösung) zählt mit. **Anzahl gegeben:** s = (L − o) / (n − 1).
+- L − o ≤ 0 (Referenz hinter oder am Seed) ist `ReferenceBehind`.
+
+### 12. Instances to Vary
+
+- **Spacing increment** δ je Richtung (nur bei Instance spacing bzw. Spacing and instances): Abstand zwischen Instanz k und k + 1 ist s + (k − 1) · δ, die Instanz i liegt also bei (i − 1) · s + δ · (i − 1)(i − 2) / 2; für das Circular Pattern dasselbe mit Winkeln. Das ist nur eine andere Bewegung M und gilt deshalb auch für Bodies.
+- **Dimension increments:** eine Liste aus Parameter eines Seed-Features (`FeatureParameter`: Länge, Winkel, Radius …) oder Dimension eines Seed-Sketches und den Inkrementen δ₁, δ₂. Wert in Instanz (i, j): v + (i − 1) · δ₁ + (j − 1) · δ₂. Eine geänderte Dimension eines Sketches wird für die Instanz neu gelöst, bevor der Sketch bewegt wird (Regel 1 aus Abschnitt 8). Ein Wert, den das Feature nicht annimmt (z. B. Länge ≤ 0), scheitert als `InstanceFailed` mit dem Fehler des Features.
+- **Modified instances:** je Index (i, j) überschriebene Werte: Lage (Abstand vom Seed in jeder Richtung bzw. Winkel) und Werte der Parameter. Ein überschriebener Wert ersetzt den aus den Inkrementen.
+
+### 13. Richtung aus einer Dimension, Vary sketch
+
+- **Dimension als Richtung:** Eine lineare Dimension eines Sketches gibt die Richtung, in der sie misst (in der Ebene des Sketches, zum wachsenden Wert); eine Winkel-Dimension gibt eine Gerade senkrecht zur Ebene des Sketches durch den Scheitel des Winkels. Das ergänzt die Tabelle aus Abschnitt 2 um eine Zeile, die Regel bleibt.
+- **Vary sketch** (nur Features als Seed, Richtung eine Dimension des Seed-Sketches): Statt den Sketch zu bewegen, bekommt die Instanz i den Sketch mit dem Wert v + (i − 1) · s der Dimension neu gelöst. Was im Sketch an fester Geometrie hängt (z. B. Endpunkte auf einer festen Construction Line), passt sich an. Ohne Vary sketch ist die Dimension nur eine Richtung.
+
+### 14. Reference Geometry
+
+Eine Konstruktionsebene als Seed: Instanz I ist eine neue Konstruktionsebene `P · Copy(plane, I)` mit dem Frame M ∘ F. Sketches auf der Ebene werden nicht mitgemustert. Mehrere Ebenen in einem Pattern sind erlaubt. Achsen kommen dazu, sobald es eine Reference Axis gibt.
+
+### 15. Propagate visual properties
+
+Option für alle Arten von Seeds. Eine Face `P · Copy(x, I)` ohne eigene Look bekommt die Look von x (über die Face oder das Feature, das x erzeugt hat). Eine Hole in einer Instanz hinterlässt ihren Cosmetic Thread nur mit dieser Option.
+
+### 16. Faces to Pattern
+
+Faces als Seed: eine Menge von Faces, die zusammen mit der Face, in der sie sitzen, einen Boss oder eine Tasche begrenzen. Dafür fehlt eine Operation (eine Menge von Faces mit der Fläche der Host-Face zu einem Tool schließen). Das bekommt ein eigenes Dokument, bevor es gebaut wird.
+
+### 17. Mirror mit denselben Seeds
+
+Mirror ist ein Pattern mit genau einer Instanz, deren Bewegung die Spiegelung an der Ebene ist. Alles aus den Abschnitten 5, 8, 9, 15 und 16 gilt für Mirror unverändert, mit M = Spiegelung und der Instanz ohne Index (Namen `Mirror n · Copy(x)` wie heute). Merge solids bleibt eine Option der Bodies.
+
+**Eine Spiegelung kehrt die Orientierung um.** Ein Frame eines Sketches ist rechtshändig; das Bild eines Frames unter einer Spiegelung R ist es nicht. Regel: Der gespiegelte Sketch bekommt den rechtshändigen Frame (R x, R y, −R z). Seine Geometrie in der Ebene bleibt damit dieselbe (ein Punkt o + u x + v y geht auf R o + u R x + v R y), nur die Normale zeigt nach −R z statt R z. Deshalb kehrt die Instanz jede Angabe um, die ein Feature relativ zur Normalen des Sketches oder als Drehsinn macht. Was relativ zu einer Face (deren Normale die Spiegelung mitnimmt) oder als Betrag angegeben ist, bleibt:
+
+| Feature | unter einer Spiegelung umgekehrt |
+|---|---|
+| Extrude | `flip` (Richtung zur Normalen des Sketches) |
+| Revolve | `flip` (Drehsinn) |
+| Sweep | Vorzeichen von `twist` |
+| Hole | `flip` (Seite der Normalen, auf der gebohrt wird) |
+| Loft, Planar Surface | nichts |
+| Fillet, Chamfer, Delete Face, Offset Surface, Thicken, Extend Surface, Trim Surface, Knit, Boolean | nichts: ihre Angaben beziehen sich auf Faces und Edges oder sind Beträge |
+
+Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Regeneration ruft sie für eine Instanz mit Orientierungsumkehr auf, für eine Starrbewegung nicht.
+
 ## Kosten
 
-Pro Instanz und Body eine Kopie, O(Objekte des Bodies), plus O(Faces der World) zum Finden. Bei k Bodies und N Instanzen O(k · N · Objekte). Die Bewegungen sind Daten (eine `Transform` pro Instanz), keine Allokation pro Objekt. Die Prüfung auf zusammenfallende Instanzen sortiert die Bilder des Mittelpunkts der Box nach x und vergleicht nur Instanzen, deren Mittelpunkte in x innerhalb der linearen Auflösung liegen: O(N log N) plus 8 Punkte je verglichenem Paar.
+- **Bodies:** pro Instanz und Body eine Kopie, O(Objekte des Bodies), plus O(Faces der World) zum Finden. Bei k Bodies und N Instanzen O(k · N · Objekte). Die Bewegungen sind Daten (eine `Transform` pro Instanz), keine Allokation pro Objekt. Die Prüfung auf zusammenfallende Instanzen sortiert die Bilder des Mittelpunkts der Box nach x und vergleicht nur Instanzen, deren Mittelpunkte in x innerhalb der linearen Auflösung liegen: O(N log N) plus 8 Punkte je verglichenem Paar.
+- **Features:** N-mal die Regeneration der Seed-Features, mit ihren Booleans. Der bewegte Sketch ist ein neuer Frame, keine Kopie der Geometrie.
+- **Geometry pattern:** die Tools einmal, N Kopien und ein Boolean je Body der Scope mit allen N Tools.
+- **Vary sketch, Dimension increments:** zusätzlich ein Lösen des Sketches je Instanz.
 
 ## Stufen
 
-1. **Bodies** (gebaut): Linear Pattern und Circular Pattern im Kernel (`PatternFeature` in `pm-features`, ein Feature mit dem Layout als Enum, die Tokens `LinearPattern` und `CircularPattern` je nach Layout), Abschnitte 1 bis 4, 6, 7; die Kopierfunktion von Mirror (`copies::image`) um die Instanz erweitert; Protokoll (`FeatureSpec::LinearPattern`, `FeatureSpec::CircularPattern`), Datei, UI (Commands, Seiten, Icons, Texte).
-2. **Features:** Abschnitt 5, Stufe 2, nach Abnahme der Tabelle je Feature.
+1. **Bodies** (gebaut): Abschnitte 1 bis 4, 6, 7; Protokoll, Datei, UI.
+2. **Instances to Skip in der UI** (gebaut, Abschnitt 10): `PatternFeature::markers`, die Marker in der Antwort auf die Vorschau, Marker im Viewer, Liste auf der Seite.
+3. **Features als Seed** mit Geometry pattern (Abschnitte 8, 9), für Pattern und Mirror (Abschnitt 17).
+4. **Propagate visual properties** (Abschnitt 15), für Pattern und Mirror.
+5. **Reference Geometry** (Abschnitt 14).
+7. **Instances to Vary** (Abschnitt 12).
+8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
+9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.
+
+Jede Stufe hat Kernel, Protokoll, Datei und UI und hält main grün.
 
 ### Offene Punkte
 
-- **Instances to Skip in der UI:** Der Kernel, das Protokoll und die Datei kennen die Liste; die Seiten zeigen sie noch nicht.
+- Zu entscheiden, ob eine Instanz, die mit einer früheren zusammenfällt, wie eine übersprungene behandelt wird, mit einer Warnung.
+- Ob sie in einem Pattern zusammen vorkommen dürfen, ist zu prüfen; bis dahin hat ein Pattern eine Art.
 
 ## Nicht in diesem Umbau
 
-Up to reference (Abstand oder Anzahl aus einer Referenzgeometrie), Instances to Vary und Vary sketch, Faces to Pattern, Reference Geometry to Pattern, Geometry pattern als Option, Propagate visual properties, Feature Scope; Sketch Patterns; Curve/Sketch/Table Driven, Fill und Variable Pattern.
+Eigene Features mit eigenem Dokument, die die Bewegungen anders bestimmen und alles andere (Seeds, Namen, Skip, Scheitern) von hier übernehmen: Sketch Patterns, Curve Driven, Sketch Driven, Table Driven, Fill und Variable Pattern. Eine Reference Axis als Feature (Abschnitt 14 und die Tabelle in Abschnitt 2 nehmen sie dann auf).

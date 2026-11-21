@@ -1,13 +1,36 @@
 // What the linear and the circular pattern share on their pages: the bodies to copy, and the choice of a direction or
 // an axis, which is an axis of the world or a picked object (an edge, a line, circle or arc of a sketch, a face or a
 // construction plane). Which direction or axis an object gives is the kernel's decision when the pattern regenerates.
-import type { AxisChoice, BaseAxis, NameId, Revived } from '@purrametric/protocol';
+// Also the list of the instances to skip, which the user picks by the markers of the instances in the 3D view.
+import type { AxisChoice, BaseAxis, InstanceIndex, NameId, Revived } from '@purrametric/protocol';
 
+import { useTranslate } from '../context';
 import { ChoiceField, type ChoiceOption, DirectionToggle, SelectionBox } from './fields';
 import { nameListField, type PickedObject, pickedBody, type SpecField } from './feature-module';
 
 /** The least number of instances along a direction or in an arm: the bodies themselves, no copy. */
 export const MIN_INSTANCES = 1;
+
+/** The index of an instance of a pattern. */
+type Index = Revived<InstanceIndex>;
+
+/** Whether two indices name the same instance. */
+export function sameInstance(a: Index, b: Index): boolean {
+  return a.first === b.first && a.second === b.second;
+}
+
+/**
+ * The instances to skip with `index` skipped, if it was not, or brought back, if it was; the others stay in their
+ * order, a new one comes last.
+ *
+ * # Preconditions
+ * None.
+ */
+export function toggledSkip(skip: readonly Index[], index: Index): readonly Index[] {
+  return skip.some((s) => sameInstance(s, index))
+    ? skip.filter((s) => !sameInstance(s, index))
+    : [...skip, { first: index.first, second: index.second }];
+}
 
 /** A choice of a direction or an axis in the parameters of a pattern. */
 export type Axis = Revived<AxisChoice>;
@@ -129,5 +152,40 @@ export function bodiesField<S>(
     get,
     set,
     (hit, _, state) => pickedBody(hit, state),
+  );
+}
+
+/** Properties of the list of the instances to skip. */
+export interface SkipListProps {
+  readonly skip: readonly Index[];
+  readonly change: (skip: readonly Index[]) => void;
+}
+
+/**
+ * The instances to skip, each by its index with a button that brings it back. The user adds one by clicking its marker
+ * in the 3D view; until then the list says so.
+ */
+export function SkipList({ skip, change }: SkipListProps) {
+  const t = useTranslate();
+  return (
+    <div className="pm-selwrap">
+      <div className="pm-label">{t('pattern.skip')}</div>
+      <div className="pm-selbox" role="listbox" aria-label={t('pattern.skip')}>
+        {skip.length === 0 && <div className="pm-selhint">{t('pattern.skipHint')}</div>}
+        {skip.map((index) => (
+          <div key={`${index.first}-${index.second}`} className="pm-selitem" role="option" aria-selected="true">
+            <span>{t('pattern.instance', { first: index.first, second: index.second })}</span>
+            <button
+              className="pm-x"
+              title={t('pm.removeItem')}
+              aria-label={t('pm.removeItem')}
+              onClick={() => change(skip.filter((s) => !sameInstance(s, index)))}
+            >
+              {t('pm.removeSymbol')}
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
   );
 }

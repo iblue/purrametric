@@ -88,7 +88,8 @@ pub use offset_surface::OffsetSurfaceFeature;
 pub use parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 pub use part::{Part, ReorderError};
 pub use pattern::{
-    AngularSpacing, CircularDirection, CircularSecond, LinearDirection, PatternFeature, PatternLayout, SEED,
+    AngularSpacing, CircularDirection, CircularSecond, InstanceMarker, LinearDirection, PatternFeature, PatternLayout,
+    SEED,
 };
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};

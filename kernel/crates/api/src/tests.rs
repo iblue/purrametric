@@ -3185,6 +3185,21 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         seed_only: false,
         skip: vec![InstanceIndex { first: 2, second: 2 }],
     };
+    // The preview marks every instance but the seed, the skipped one included, for the user to pick.
+    let ReplyBody::Previewed { instances, .. } = ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert { spec: linear.clone() },
+        quality: None,
+    }) else {
+        panic!("a preview")
+    };
+    let indices: Vec<(u32, u32)> = instances.iter().map(|m| (m.index.first, m.index.second)).collect();
+    assert_eq!(indices, vec![(1, 2), (2, 1), (2, 2), (3, 1), (3, 2)]);
+    let [x, y, z] = instances[2].position;
+    let [x0, y0, z0] = instances[0].position;
+    assert!(
+        (x - x0 - 30.0).abs() < 1e-9 && y == y0 && z == z0,
+        "(2, 2) lies 30 along X from (1, 2)"
+    );
     let (patterned, views) = part(ui.send(RequestBody::Edit {
         edit: FeatureEdit::Insert { spec: linear.clone() },
         quality: None,

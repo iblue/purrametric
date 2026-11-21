@@ -1,7 +1,8 @@
 // The controllers of the model, of a feature's page and of a bug report: hovering emphasizes the object under the
 // pointer (or, for a drawn debug value, tells the UI which of its shapes is under it); a click selects it (in the
 // model), puts it into the page's active field, or marks it in the report. On a feature's page the marks of its lengths
-// and angles and the connectors of a loft come first: their knobs are dragged, those of the marks stepped by the wheel.
+// and angles, the connectors of a loft and the markers of the instances of a pattern come first: their knobs are
+// dragged, those of the marks stepped by the wheel, the markers clicked.
 import type { BugReporter } from '@purrametric/store';
 import type { PickKind } from '@purrametric/viewer/api';
 
@@ -9,6 +10,7 @@ import { pickableOnPage, pickIntoDraft } from '../features/pages';
 import { combinedHandles } from './handles';
 import { connectorsController } from './loft-connectors';
 import { marksController } from './parameter-marks';
+import { markersController } from './pattern-markers';
 import {
   type ControllerDependencies,
   hitName,
@@ -84,7 +86,8 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
 
 /**
  * A feature's page: a press on the knob of a mark drags its value, the wheel over it steps it (see `marksController`);
- * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); elsewhere a
+ * a press on the knob of a connector of a loft slides it along its section (see `connectorsController`); a press on
+ * the marker of an instance of a pattern skips it or brings it back (see `markersController`); elsewhere a
  * click puts the object under the pointer into the active selection field, or takes it out.
  *
  * # Preconditions
@@ -93,7 +96,11 @@ export function modelController(dependencies: ControllerDependencies): ModeContr
 export function featureController(dependencies: ControllerDependencies): ModeController {
   const { app, ui, viewer } = dependencies;
   const hover = hoverController(dependencies, () => pickableOnPage(app, ui));
-  const marks = combinedHandles([marksController(dependencies), connectorsController(dependencies)]);
+  const marks = combinedHandles([
+    marksController(dependencies),
+    connectorsController(dependencies),
+    markersController(dependencies),
+  ]);
   return {
     ...hover,
     pointerMove(input) {

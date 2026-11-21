@@ -10,7 +10,7 @@ use ts_rs::TS;
 use crate::appearance::{AppearanceTarget, AppearanceView, LookView};
 use crate::debug::{DebugField, DebugInspection};
 use crate::error::{ErrorView, RequestError};
-use crate::feature::{BasePlane, FeatureSpec, LoftConnectorsView, ParameterView};
+use crate::feature::{BasePlane, FeatureSpec, InstanceMarkerView, LoftConnectorsView, ParameterView};
 use crate::measure::{
     CombView, ContinuityLevel, ContinuityScope, ContinuityTolerancesView, ContinuityView, CurvatureAtView,
     CurvatureMapView, DirectionTarget, DirectionView, IsolineDirections, MassPropertiesView, MeasureView,
@@ -474,6 +474,11 @@ pub enum ReplyBody {
         /// matching; none for other changes and other features, and where the state before the loft is not computed or
         /// its sections cannot be matched.
         connectors: Option<LoftConnectorsView>,
+        /// The markers of the instances of a changed or inserted pattern in the state before it, in the order of their
+        /// indices, also if the pattern fails after placing them (e.g. for coinciding instances); empty for other
+        /// changes and other features, and where the state before the pattern is not computed or its instances cannot
+        /// be placed.
+        instances: Vec<InstanceMarkerView>,
     },
     /// The open sketch changed.
     Sketch {

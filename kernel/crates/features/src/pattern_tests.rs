@@ -554,3 +554,56 @@ fn a_line_of_a_sketch_gives_its_direction() {
         &[block_at(Vec3::ZERO), block_at(Vec3::new(6.0, 8.0, 0.0))],
     );
 }
+
+#[test]
+fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinciding_ones_included() {
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let layout = PatternLayout::Linear {
+        first: along(AxisChoice::Base(BaseAxis::X), 30.0, 2),
+        second: Some(along(AxisChoice::Base(BaseAxis::Y), 20.0, 2)),
+        seed_only: false,
+    };
+    let at = pattern(&mut block.part, layout, vec![body.clone()], vec![(2, 1)]).expect("patterns");
+    let input = block.part.state_before(at).expect("computed");
+    let markers = block.part.features()[at]
+        .pattern_markers(input)
+        .expect("resolves")
+        .expect("a pattern");
+    let indices: Vec<(u32, u32)> = markers.iter().map(|m| m.index).collect();
+    assert_eq!(
+        indices,
+        vec![(1, 2), (2, 1), (2, 2)],
+        "the skipped (2, 1) has its marker"
+    );
+    let centre = block_at(Vec3::ZERO);
+    for (marker, offset) in markers.iter().zip([
+        Vec3::new(0.0, 20.0, 0.0),
+        Vec3::new(30.0, 0.0, 0.0),
+        Vec3::new(30.0, 20.0, 0.0),
+    ]) {
+        assert!(marker.point.dist(centre + offset) < 1e-9, "{marker:?}");
+    }
+    // A pattern that fails for coinciding instances still marks both, so that one can be skipped.
+    let mut block = self::block();
+    let layout = circular(AxisChoice::Base(BaseAxis::Z), AngularSpacing::Instance(TAU / 4.0), 5);
+    assert!(pattern(&mut block.part, layout, vec![body], Vec::new()).is_err());
+    let at = block.part.features().len() - 1;
+    let input = block.part.state_before(at).expect("computed");
+    let markers = block.part.features()[at]
+        .pattern_markers(input)
+        .expect("resolves")
+        .expect("a pattern");
+    assert_eq!(markers.len(), 4);
+    assert!(
+        markers[3].point.dist(centre) < 1e-9,
+        "(5, 1) turns a full turn back onto the seed"
+    );
+    // Other kinds have no markers.
+    assert!(
+        block.part.features()[0]
+            .pattern_markers(input)
+            .expect("no failure")
+            .is_none()
+    );
+}

@@ -632,6 +632,10 @@ export const en = {
   'pattern.spacingMode.instance': 'Instance spacing',
   'pattern.angle': 'Angle between instances',
   'pattern.totalAngle': 'Total angle',
+  'pattern.skipSection': 'Instances to skip',
+  'pattern.skip': 'Skipped',
+  'pattern.skipHint': 'Click the marker of an instance in the view.',
+  'pattern.instance': 'Instance ({first}, {second})',
 
   'unit.mm': 'mm',
   'unit.deg': '°',

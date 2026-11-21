@@ -650,6 +650,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'pattern.spacingMode.instance': 'Abstand zwischen Instanzen',
   'pattern.angle': 'Winkel zwischen Instanzen',
   'pattern.totalAngle': 'Gesamtwinkel',
+  'pattern.skipSection': 'Zu überspringende Instanzen',
+  'pattern.skip': 'Übersprungen',
+  'pattern.skipHint': 'Klicke den Marker einer Instanz in der Ansicht an.',
+  'pattern.instance': 'Instanz ({first}, {second})',
 
   'unit.mm': 'mm',
   'unit.deg': '°',

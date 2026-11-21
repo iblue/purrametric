@@ -168,7 +168,7 @@ describe('the marks of the open page', () => {
       previewable: true,
       previewMode: 'ghost',
       reference: 'Main',
-      preview: { status: 'shown', feature: null, parameters, connectors: null, changedObjects: [] },
+      preview: { status: 'shown', feature: null, parameters, connectors: null, instances: [], changedObjects: [] },
     },
   });
 

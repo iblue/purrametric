@@ -25,8 +25,8 @@ use crate::evaluate::{
 };
 use crate::export::step_file;
 use crate::features::{
-    Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, names_in_edit, parameter_views,
-    part_view, sketch_feature,
+    Input, apply_edit, base_plane_views, connector_views, consumed_in_edit, feature_at, marker_views, names_in_edit,
+    parameter_views, part_view, sketch_feature,
 };
 use crate::file::{read_part, write_part};
 use crate::measure::mass_properties_view;
@@ -845,6 +845,7 @@ impl SessionState {
             views,
             parameters: parameter_views(&step.part, edit, &self.names),
             connectors: connector_views(&step.part, edit, &mut self.names),
+            instances: marker_views(&step.part, edit, &self.names),
         })
     }
 

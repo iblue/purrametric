@@ -568,6 +568,17 @@ pub struct InstanceIndex {
     pub second: u32,
 }
 
+/// Where the UI shows an instance of a pattern, for the user to pick it as one to skip: every instance but the seed,
+/// skipped ones included.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct InstanceMarkerView {
+    /// The index of the instance.
+    pub index: InstanceIndex,
+    /// The centre of the box of the bodies moved by the motion of the instance.
+    pub position: [f64; 3],
+}
+
 /// The base planes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]

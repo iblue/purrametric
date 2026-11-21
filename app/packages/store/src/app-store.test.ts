@@ -215,6 +215,7 @@ class FakeKernel {
             views: [this.view('Preview')],
             parameters: [PARAMETER],
             connectors: null,
+            instances: [],
           },
         };
       }

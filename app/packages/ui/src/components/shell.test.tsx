@@ -1395,6 +1395,53 @@ describe('Viewport', () => {
     expect(connectionsOfDraft()).toEqual([]);
   });
 
+  it('skips the instance of a pattern whose marker is clicked, and the list on the page brings it back', async () => {
+    const viewer = new ViewerDouble();
+    const { app, container } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    act(() =>
+      app.actions.beginFeature(
+        {
+          type: 'linearPattern',
+          bodies: [12],
+          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3 },
+          second: null,
+          seedOnly: false,
+          skip: [],
+        },
+        null,
+        true,
+      ),
+    );
+    const skipOfDraft = () => {
+      const { mode } = app.store.getState();
+      return mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' ? mode.draft.spec.skip : null;
+    };
+    await waitFor(() => {
+      const { mode } = app.store.getState();
+      expect(mode.kind === 'editFeature' && mode.draft.preview.status).toBe('shown');
+    });
+    expect(screen.getByText(t('pattern.skipHint'))).toBeTruthy();
+    // The marker of (2, 1) lies at (50, 0) on the screen of the double; a press there skips it instead of picking what
+    // lies behind it.
+    const overlay = overlayOf(container);
+    viewer.hit = { kind: 'face', name: 13, point: [0, 0, 0] };
+    fireEvent.pointerDown(overlay, { button: 0, clientX: 51, clientY: 1 });
+    fireEvent.pointerUp(overlay, { button: 0, clientX: 51, clientY: 1 });
+    expect(skipOfDraft()).toEqual([{ first: 2, second: 1 }]);
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.bodies).toEqual([
+      12,
+    ]);
+    const item = await screen.findByText(t('pattern.instance', { first: 2, second: 1 }));
+    const remove = item.parentElement?.querySelector('button');
+    if (remove === null || remove === undefined) {
+      throw new Error('the item has a button that removes it');
+    }
+    fireEvent.click(remove);
+    expect(skipOfDraft()).toEqual([]);
+  });
+
   it('marks the place of the error of the feature being edited and takes the mark away with the edit', async () => {
     const viewer = new ViewerDouble();
     const { app } = renderShell({ viewer, answer: placed });

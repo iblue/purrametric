@@ -1,6 +1,6 @@
-// The handles a feature's page draws over the model and lets the user drag: the marks of its lengths and angles, the
-// connectors of a loft. Each kind has a controller of its own; the page's controller asks them in order, so that a
-// handle in front takes the pointer before the model under it.
+// The handles a feature's page draws over the model and lets the user drag or click: the marks of its lengths and
+// angles, the connectors of a loft, the markers of the instances of a pattern. Each kind has a controller of its own;
+// the page's controller asks them in order, so that a handle in front takes the pointer before the model under it.
 import type { App } from '@purrametric/store';
 import type { OverlayContext, Viewer } from '@purrametric/viewer/api';
 import type { StoreApi } from 'zustand/vanilla';

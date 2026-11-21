@@ -9,6 +9,7 @@ import type { CurvatureMapView } from "./CurvatureMapView";
 import type { DebugInspection } from "./DebugInspection";
 import type { DimensionCandidate } from "./DimensionCandidate";
 import type { DirectionView } from "./DirectionView";
+import type { InstanceMarkerView } from "./InstanceMarkerView";
 import type { LoftConnectorsView } from "./LoftConnectorsView";
 import type { MassPropertiesView } from "./MassPropertiesView";
 import type { MeasureView } from "./MeasureView";
@@ -104,7 +105,14 @@ parameters: Array<ParameterView>,
  * matching; none for other changes and other features, and where the state before the loft is not computed or
  * its sections cannot be matched.
  */
-connectors: LoftConnectorsView | null, } | { "type": "sketch", 
+connectors: LoftConnectorsView | null, 
+/**
+ * The markers of the instances of a changed or inserted pattern in the state before it, in the order of their
+ * indices, also if the pattern fails after placing them (e.g. for coinciding instances); empty for other
+ * changes and other features, and where the state before the pattern is not computed or its instances cannot
+ * be placed.
+ */
+instances: Array<InstanceMarkerView>, } | { "type": "sketch", 
 /**
  * The sketch. Boxed, because it is far larger than the other variants.
  */

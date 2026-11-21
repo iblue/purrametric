@@ -26,11 +26,11 @@ use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure as WireChamferMeasure,
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter,
-    FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult,
-    LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, OutlinePointView, Overflow,
-    ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TrimKeep, TrimTool,
+    FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, InstanceIndex,
+    InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
+    OutlinePointView, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
+    PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
+    ThreadStandard, ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -1411,6 +1411,30 @@ pub fn connector_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -
         .loft_connectors(input, DISPLAY_CHORD, DISPLAY_ANGLE)
         .ok()??;
     Some(connectors_view(&connectors, names))
+}
+
+/// The markers of the instances of the pattern that `edit` inserts or replaces in `part` (the part with the edit applied
+/// and regenerated), in the state before it ([`Feature::pattern_markers`]), for the reply to a preview. Empty for other
+/// edits and other features, if the state before the feature is not computed, and if the instances cannot be placed:
+/// the status of the feature tells the user why then.
+///
+/// # Cost
+/// That of [`Feature::pattern_markers`]; finding a replaced feature is O(features).
+pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<InstanceMarkerView> {
+    let markers = edited_at(part, edit, names)
+        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
+        .and_then(|(feature, input)| feature.pattern_markers(input).ok().flatten())
+        .unwrap_or_default();
+    markers
+        .iter()
+        .map(|marker| InstanceMarkerView {
+            index: InstanceIndex {
+                first: marker.index.0,
+                second: marker.index.1,
+            },
+            position: marker.point.into(),
+        })
+        .collect()
 }
 
 /// The wire form of the connectors of a loft.

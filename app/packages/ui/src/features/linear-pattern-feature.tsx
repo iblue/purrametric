@@ -15,7 +15,7 @@ import {
   type SpecOf,
   startingBodies,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES, SkipList } from './pattern';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
@@ -176,6 +176,9 @@ function LinearPatternPage({ spec, failure, change }: FeaturePageProps<'linearPa
       </Section>
       <Section title="pattern.bodiesSection" icon="solidBody">
         <SelectionBox field={BODIES} spec={spec} change={change} />
+      </Section>
+      <Section title="pattern.skipSection" icon="linearPattern">
+        <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
       </Section>
     </>
   );

@@ -41,7 +41,7 @@ import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import { DEFAULT_LINEAR_COUNT, DEFAULT_LINEAR_SPACING, newLinearPattern, secondAcross } from './linear-pattern-feature';
 import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
-import { pickedAxis } from './pattern';
+import { pickedAxis, sameInstance, toggledSkip } from './pattern';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
 import { DEFAULT_FILLET_RADIUS, newFillet, overflowAtFault, overflowOptions } from './fillet-feature';
 import { newTrimSurface, pickedSheet, withToolKind } from './trim-surface-feature';
@@ -1592,6 +1592,23 @@ describe('the linear pattern', () => {
   it('is complete with a body', () => {
     expect(FEATURES.linearPattern.complete(linear)).toBe(true);
     expect(FEATURES.linearPattern.previewable({ ...linear, bodies: [] })).toBe(false);
+  });
+});
+
+describe('the instances to skip', () => {
+  it('skips an instance clicked once and brings it back when clicked again, the others kept in their order', () => {
+    const skip = [{ first: 2, second: 1 }];
+    const added = toggledSkip(skip, { first: 1, second: 3 });
+    expect(added).toEqual([
+      { first: 2, second: 1 },
+      { first: 1, second: 3 },
+    ]);
+    expect(toggledSkip(added, { first: 2, second: 1 })).toEqual([{ first: 1, second: 3 }]);
+  });
+
+  it('tells instances apart by both indices', () => {
+    expect(sameInstance({ first: 2, second: 1 }, { first: 2, second: 1 })).toBe(true);
+    expect(sameInstance({ first: 2, second: 1 }, { first: 1, second: 2 })).toBe(false);
   });
 });
 
