@@ -13,9 +13,9 @@ use crate::Seed;
 use crate::prelude::*;
 use crate::tests::{block, body_reference, circle, extrude_into, rectangle, sketch_on};
 use crate::{
-    AxisChoice, BaseAxis, BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature,
-    FilletSet, LinearDirection, MirrorFeature, ParameterError, Part, PatternFeature, PatternLayout, PlaneChoice, State,
-    ToolOperation,
+    AxisChoice, BaseAxis, BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError, FeatureWarning,
+    FilletFeature, FilletSet, LinearDirection, MirrorFeature, ParameterError, Part, PatternFeature, PatternLayout,
+    PlaneChoice, State, ToolOperation,
 };
 
 /// A linear pattern along X with `count` instances `spacing` apart.
@@ -251,14 +251,15 @@ fn the_sketches_a_copy_moved_are_back_in_place_after_the_pattern() {
 }
 
 #[test]
-fn a_seed_feature_that_fails_in_an_instance_fails_the_pattern_with_the_index() {
+fn an_instance_in_which_a_seed_feature_has_no_effect_is_not_made_and_the_pattern_warns() {
     let mut block = block();
     let body = body_reference(&block.part, 1);
-    // A boss on the block near its end at x = 20: its copy 10 further stands beside the block and unites with nothing.
+    // A boss on the block near its end at x = 20: its copy 10 further stands beside the block and unites with nothing,
+    // the one 5 further still overlaps the block.
     let sketch = sketch_on(
         &mut block.part,
         PlaneChoice::Base(BasePlane::Top),
-        &rectangle(15.0, 2.0, 4.0, 4.0),
+        &rectangle(15.0, 2.0, 2.0, 2.0),
     );
     let extent = ExtrudeExtent::OneSide(EndCondition::Blind(8.0));
     let boss = extrude_into(
@@ -270,10 +271,35 @@ fn a_seed_feature_that_fails_in_an_instance_fails_the_pattern_with_the_index() {
         ToolOperation::Add(vec![body]),
     )
     .expect("the boss unites with the block");
+    let before = solids(block.part.state_after(boss).expect("computed"))[0].0;
     let seed = name_at(&block.part, boss);
-    let error = pattern(&mut block.part, along_x(10.0, 2), Seed::Features(vec![seed.clone()]));
+    let layout = PatternLayout::Linear {
+        first: LinearDirection {
+            direction: AxisChoice::Base(BaseAxis::X),
+            flip: true,
+            spacing: 5.0,
+            count: 2,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let near = pattern(&mut block.part, layout, Seed::Features(vec![seed.clone()])).expect("patterns");
+    let state = block.part.state_after(near).expect("computed");
+    assert!(state.warnings().is_empty());
+    let grown = solids(state)[0].0;
     assert!(
-        matches!(error, Err(FeatureError::Instance { index: Some((2, 1)), ref feature, .. }) if *feature == seed),
-        "{error:?}"
+        (grown - before - 2.0 * 2.0 * 3.0).abs() < 1e-6,
+        "the copy at x 10 adds its 3 above the block"
     );
+    let far = pattern(&mut block.part, along_x(10.0, 2), Seed::Features(vec![seed.clone()])).expect("patterns");
+    let state = block.part.state_after(far).expect("computed");
+    assert_eq!(
+        state.warnings(),
+        &[FeatureWarning::CopyWithoutEffect {
+            index: Some((2, 1)),
+            feature: seed,
+        }]
+    );
+    assert_eq!(solids(state).len(), 1, "the copy beside the block is not made");
+    assert!((solids(state)[0].0 - grown).abs() < 1e-9);
 }

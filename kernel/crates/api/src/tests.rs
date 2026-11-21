@@ -3321,7 +3321,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
 }
 
 #[test]
-fn a_pattern_reports_coinciding_instances_and_a_plane_without_a_line_as_codes() {
+fn a_pattern_unites_coinciding_instances_and_reports_a_plane_without_a_line_as_a_code() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);
     let body = views[0].bodies[0].name;
@@ -3349,22 +3349,15 @@ fn a_pattern_reports_coinciding_instances_and_a_plane_without_a_line_as_codes() 
         };
         error.clone()
     };
-    let error = failure(&mut ui, circular(AxisChoice::Base { axis: BaseAxis::Z }, 5, None));
-    assert_eq!(error.code, "Parameter.InstancesCoincide");
-    assert_eq!(error.numbers, vec![1.0, 1.0, 5.0, 1.0]);
-    let error = failure(
-        &mut ui,
-        circular(
-            AxisChoice::Base { axis: BaseAxis::Z },
-            3,
-            Some(CircularSecond::Symmetric),
-        ),
-    );
-    assert_eq!(
-        error.code, "Parameter.InstancesCoincide",
-        "the arms meet half a turn away"
-    );
-    assert_eq!(error.numbers, vec![1.0, 3.0, 3.0, 1.0]);
+    // A fifth quarter turn lies on the seed: united with it, the pattern makes four bodies and fails not.
+    let (preview, views, _) = previewed(ui.send(RequestBody::Preview {
+        edit: FeatureEdit::Insert {
+            spec: circular(AxisChoice::Base { axis: BaseAxis::Z }, 5, None),
+        },
+        quality: None,
+    }));
+    assert_eq!(preview.features[2].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 4);
     let error = failure(&mut ui, circular(AxisChoice::On { reference: face }, 2, None));
     assert_eq!(error.code, "Parameter.NoAxisLine");
     assert_eq!(error.objects, vec![face]);

@@ -56,7 +56,8 @@ Zwei Richtungen eines Linear Pattern dürfen nicht parallel sein (`DirectionsPar
 ### 4. Instanzen, die nichts sind
 
 - **Instances to Skip:** eine Liste von Indizes (i, j). Eine übersprungene Instanz wird nicht erzeugt. Ein Index außerhalb der Menge der Instanzen wird ignoriert und bleibt gespeichert, damit er wieder wirkt, wenn die Anzahl wächst. Der Seed (1, 1) kann nicht übersprungen werden (`SkipSeed`).
-- **Zusammenfallende Instanzen:** Zwei Instanzen mit derselben Bewegung wären zwei identische Kopien. Zwei Instanzen fallen zusammen, wenn ihre Bewegungen jede Ecke der Box des Seeds auf denselben Punkt innerhalb der linearen Auflösung bringen. Das ist eine Regel für beide Patterns: beim Circular Pattern z. B. Instance spacing 90° mit n = 5 oder zwei Arme, die sich nach einer halben Umdrehung treffen, beim Linear Pattern ein Abstand unter der linearen Auflösung. Das Pattern scheitert dann (`InstancesCoincide` mit den beiden Indizes, der kleinere zuerst), statt doppelte Bodies zu erzeugen. Übersprungene Instanzen zählen dabei nicht.
+- **Zusammenfallende Instanzen:** Zwei Instanzen fallen zusammen, wenn ihre Bewegungen jede Ecke der Box des Seeds auf denselben Punkt innerhalb der linearen Auflösung bringen. Das ist eine Regel für beide Patterns: beim Circular Pattern z. B. Instance spacing 90° mit n = 5 oder zwei Arme, die sich nach einer halben Umdrehung treffen, beim Linear Pattern ein Abstand unter der linearen Auflösung. Übersprungene Instanzen zählen dabei nicht; die Marker bleiben.
+- **Instanzen ohne Wirkung:** Hat ein Seed-Feature in einer Instanz keine Wirkung, weil seine Tools keinen Körper seines Scope erreichen (`NoContact`, `NothingRemoved`, `NoOverlap`), wird die Instanz nicht erzeugt. Jeder andere Fehler eines Seed-Features scheitert (Abschnitt 8).
 
 ### 5. Was gemustert wird
 
@@ -88,7 +89,6 @@ Der Name einer Instanz hängt nur von ihrem Index ab, nicht von n oder von über
 | `AngleAboveFullTurn` | θ > 2π (Equal spacing) |
 | `InstanceCountZero` | n < 1 |
 | `DirectionsParallel` | zwei Richtungen eines Linear Pattern parallel |
-| `InstancesCoincide` | zwei Instanzen fallen zusammen (Abschnitt 4) |
 | `SkipSeed` | der Seed steht in Instances to Skip |
 
 Ein Pattern, das nach dem Überspringen keine Kopie erzeugt, ist kein Fehler: Es lässt das Teil, wie es ist, wie n = 1.
@@ -119,7 +119,7 @@ Ein Seed-Feature, an dem sich nach Regel 1 und 2 nichts bewegt, würde in jeder 
 
 Die letzten drei Zeilen sind nur zusammen mit dem Feature musterbar, das ihre Objekte erzeugt (sonst `NotPatternable`): ein Fillet mit seinem Extrude, ein Boolean mit den Features, die seine Bodies erzeugen. Ein Pattern als Seed ergibt ein Pattern von Patterns.
 
-**Scheitern:** Scheitert ein Seed-Feature in einer Instanz, scheitert das Pattern mit dem Fehler des Features, dem Feature und dem Index der Instanz (`FeatureError::Instance`, Code `Instance.<Code des Features>`; beim Mirror `Image.<…>` ohne Index). Ob zwei Instanzen zusammenfallen, entscheidet die Regel aus Abschnitt 4 mit der Box der Objekte, die die Seed-Features erzeugt haben.
+**Scheitern:** Scheitert ein Seed-Feature in einer Instanz aus einem anderen Grund als fehlender Wirkung (Abschnitt 4), scheitert das Pattern mit dem Fehler des Features, dem Feature und dem Index der Instanz (`FeatureError::Instance`, Code `Instance.<Code des Features>`; beim Mirror `Image.<…>` ohne Index). Ob zwei Instanzen zusammenfallen, entscheidet die Regel aus Abschnitt 4 mit der Box der Objekte, die die Seed-Features erzeugt haben.
 
 **Namen:** Ein Objekt, das ein Seed-Feature in Instanz I erzeugt, heißt `P · Copy(x, I)`, wobei x der Name ist, den es im Seed trägt: dieselbe Regel wie für Bodies (Abschnitt 6). Ein Fillet auf der Edge einer Instanz referenziert also `Copy(…, I)`, und der Name überlebt, wenn n wächst.
 
@@ -203,9 +203,7 @@ Jede Stufe hat Kernel, Protokoll, Datei und UI und hält main grün.
 
 ### Offene Punkte
 
-- Zu entscheiden, ob eine Instanz, die mit einer früheren zusammenfällt, wie eine übersprungene behandelt wird, mit einer Warnung.
 - Wir wählen über den Baum; die Face → Feature braucht eine Antwort des Kernels, welchem Feature eine Face gehört.
-- Zu entscheiden zusammen mit den zusammenfallenden Instanzen.
 - Ob sie in einem Pattern zusammen vorkommen dürfen, ist zu prüfen; bis dahin hat ein Pattern eine Art.
 
 ## Nicht in diesem Umbau

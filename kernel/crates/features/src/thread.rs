@@ -13,10 +13,11 @@
 use std::cmp::Ordering;
 
 use pm_geometry::Line;
-use pm_naming::{Name, NameBody, Token};
+use pm_naming::{Name, Token};
 use pm_numerics::{Vec3, compare_exact};
 use pm_topology::FaceId;
 
+use crate::copies::Creator;
 use crate::error::{HoleMeasure, ParameterError};
 use crate::state::State;
 
@@ -68,16 +69,18 @@ pub enum ThreadStandard {
 
 /// A thread a feature made, as the states after it carry it ([`State::threads`]).
 ///
-/// Invariant: `placements` is not empty, and every placement names the sources of faces the feature created in the
-/// role `role`. Established by the feature that pushes the entry (the hole, one placement per instance it bored).
+/// Invariant: `placements` is not empty, and every placement names the sources of faces `creator` named in the role
+/// `role`. Established by the feature that pushes the entry (the hole, one placement per instance it bored; a copy of
+/// the hole made by a pattern or a mirror names its faces as the copy).
 ///
 /// # Cost
 /// The thread, two names and per placement its sources, an axis and a direction: about 100 bytes plus 80 per hole,
 /// shared by the states after the feature.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ThreadEntry {
-    /// The feature that made the thread, e.g. Hole 1.
-    pub feature: Name,
+    /// How the feature that made the thread named its faces: e.g. Hole 1, or Hole 1 as a copy made by a pattern; its
+    /// owner is the feature the thread belongs to ([`Creator::owner`]).
+    pub creator: Creator,
     /// The role in which the feature created the faces that carry the thread, e.g. `Bore`.
     pub role: Token,
     /// The thread.
@@ -161,7 +164,7 @@ impl ThreadEntry {
         self.placements
             .iter()
             .map(|placement| {
-                let bore = Name::created(self.feature.clone(), self.role, placement.sources.clone()).roots();
+                let bore = self.creator.created(self.role, placement.sources.clone()).roots();
                 let mut faces: Vec<FaceId> = state
                     .bodies()
                     .iter()
@@ -178,10 +181,7 @@ impl ThreadEntry {
 
     /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry.
     fn made(&self, root: &Name) -> bool {
-        match root.body() {
-            NameBody::Created { creator, role, .. } => *creator == self.feature && *role == self.role,
-            _ => false,
-        }
+        self.creator.made(root, self.role)
     }
 }
 

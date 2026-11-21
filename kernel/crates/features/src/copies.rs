@@ -172,6 +172,36 @@ impl Creator {
         }
     }
 
+    /// The feature that owns what this creator names: the feature itself, or for a copy the feature that makes the
+    /// copy (a pattern or a mirror).
+    pub fn owner(&self) -> &Name {
+        self.copy.as_ref().map_or(&self.feature, |copy| &copy.owner)
+    }
+
+    /// Whether `name` is a name this creator gives in the role `role`, from any sources ([`Creator::created`]).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, Creator};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let hole = Name::numbered(None, Token::Hole, 1);
+    /// let mirror = CopyOf { owner: Name::numbered(None, Token::Mirror, 1), instance: None };
+    /// let copying = Creator::copying(hole.clone(), mirror);
+    /// let bore = copying.created(Token::Bore, vec![]);
+    /// assert!(copying.made(&bore, Token::Bore) && !copying.made(&bore, Token::Shoulder));
+    /// assert!(!Creator::of(hole).made(&bore, Token::Bore), "the bore of the image is not the bore of the hole");
+    /// ```
+    pub fn made(&self, name: &Name, role: Token) -> bool {
+        let original = match &self.copy {
+            None => Some(name.clone()),
+            Some(copy) => copy.original_of(name),
+        };
+        original.is_some_and(|n| {
+            matches!(n.body(), NameBody::Created { creator, role: r, .. } if *creator == self.feature && *r == role)
+        })
+    }
+
     /// The name of an object created in the role `role` from `sources`.
     ///
     /// # Examples

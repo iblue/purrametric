@@ -8,12 +8,12 @@ use pm_operations::BoolOp;
 use pm_topology::BodyKind;
 
 use crate::copies::CopyOf;
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::plane_choice::PlaneChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
-use crate::seed::{Seed, Seeds};
+use crate::seed::{Copied, Seed, Seeds};
 
 /// The mirror images of bodies of the part in a plane.
 ///
@@ -128,7 +128,9 @@ impl MirrorFeature {
     /// 2. **Images:** per body, in the order of their names, a copy moved by the reflection in the plane
     ///    ([`Transform::from_reflection`], `copies::image`) and named after its original (below); or the seed features
     ///    regenerated again in the mirror image ([`crate::Seed`]: their sketches mirrored, each feature taken into the
-    ///    mirror image, the objects they create named as images).
+    ///    mirror image, the objects they create named as images). An image in which a seed feature has no effect
+    ///    (its tools reach no body of its scope) is not made, and the mirror warns
+    ///    ([`FeatureWarning::CopyWithoutEffect`]).
     /// 3. **Uniting** with `merge` and bodies: every body united with its own image, by one boolean each, which also merges the
     ///    faces the two leave side by side on one surface ([`Regeneration::boolean`]): the body keeps its name and
     ///    grows by its image. A body that neither touches nor overlaps its image would leave the image a body of its
@@ -173,13 +175,20 @@ impl MirrorFeature {
             owner: ctx.feature().clone(),
             instance: None,
         };
-        let images = seeds
+        let copied = seeds
             .copy(ctx, &reflection, &copy)
             .map_err(|(feature, error)| FeatureError::Instance {
                 index: None,
                 feature,
                 error: Box::new(error),
             })?;
+        let images = match copied {
+            Copied::Made(images) => images,
+            Copied::WithoutEffect(feature) => {
+                ctx.warn(FeatureWarning::CopyWithoutEffect { index: None, feature });
+                return Ok(());
+            }
+        };
         let Seeds::Bodies(bodies) = &seeds else {
             return Ok(());
         };

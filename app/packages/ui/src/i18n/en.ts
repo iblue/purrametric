@@ -935,6 +935,8 @@ export const en = {
 
   'error.unknownCode': 'The kernel reported an error without a text here ({code}).',
   'warning.unknownCode': 'The kernel reported a warning without a text here ({code}).',
+  'warning.Pattern.InstanceWithoutEffect': 'Instance ({n0}, {n1}) is not made: there {o0} reaches no body.',
+  'warning.Mirror.ImageWithoutEffect': 'The mirror image is not made: there {o0} reaches no body.',
   'warning.Sweep.SelfIntersecting':
     'The sweep of {objects} runs through itself: the result is the union of what the profile passes.',
   'error.Parameter.ProfileFromDifferentSketches':
@@ -970,8 +972,6 @@ export const en = {
     '{o0} gives no axis to turn about. Choose a straight or circular edge, a line or circle of a sketch, or a cylindrical, conical or toroidal face.',
   'error.Parameter.InstanceCountZero': 'Each direction needs at least one instance.',
   'error.Parameter.DirectionsParallel': 'The two directions are parallel. Choose a second direction across the first.',
-  'error.Parameter.InstancesCoincide':
-    'The instances ({n0}, {n1}) and ({n2}, {n3}) lie on top of each other. Change the spacing or the number of instances.',
   'error.Parameter.SkipSeed': 'The original bodies cannot be skipped.',
   'error.Parameter.TooFewFeatures': 'Choose at least one feature in the tree.',
   'error.Parameter.SeedNotBefore': '{o0} does not stand before this feature. Copy only features above it in the tree.',

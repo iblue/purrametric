@@ -191,7 +191,10 @@ impl Seeds<'_> {
     /// are not kept; warnings of the copies are kept.
     ///
     /// # Returns
-    /// The copies of the bodies, in the order of the bodies; none for features.
+    /// The copies of the bodies, in the order of the bodies, none for features; or, if a seed feature has no effect in
+    /// the copy (its tools reach no body of its scope: [`ParameterError::NoContact`],
+    /// [`ParameterError::NothingRemoved`], [`ParameterError::NoOverlap`]), that feature, and the copy is not made: the
+    /// state of `ctx` stays as it was.
     ///
     /// # Errors
     /// The seed feature that fails in the copy, with its error there.
@@ -203,13 +206,15 @@ impl Seeds<'_> {
         ctx: &mut Regeneration<'_>,
         motion: &Transform,
         copy: &CopyOf,
-    ) -> Result<Vec<BodyId>, (Name, FeatureError)> {
+    ) -> Result<Copied, (Name, FeatureError)> {
         match self {
-            Seeds::Bodies(bodies) => Ok(bodies
-                .iter()
-                .map(|(_, body)| image(ctx, *body, motion, copy.instance.as_ref()))
-                .collect()),
-            Seeds::Features(features) => copy_features(ctx, features, motion, copy).map(|()| Vec::new()),
+            Seeds::Bodies(bodies) => Ok(Copied::Made(
+                bodies
+                    .iter()
+                    .map(|(_, body)| image(ctx, *body, motion, copy.instance.as_ref()))
+                    .collect(),
+            )),
+            Seeds::Features(features) => copy_features(ctx, features, motion, copy),
         }
     }
 }
@@ -217,13 +222,13 @@ impl Seeds<'_> {
 /// The seed features `features` regenerated as the copy `copy` moved by `motion` ([`Seeds::copy`]).
 ///
 /// # Errors
-/// The seed feature that failed with its error.
+/// The seed feature that failed with its error, unless the error is that it has no effect.
 fn copy_features(
     ctx: &mut Regeneration<'_>,
     features: &[&Feature],
     motion: &Transform,
     copy: &CopyOf,
-) -> Result<(), (Name, FeatureError)> {
+) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);
     let threads = ctx.state().thread_count();
@@ -243,18 +248,41 @@ fn copy_features(
         if motion.is_mirror() {
             feature.reflect();
         }
-        let failed = |error| (seed.name().clone(), error);
         let next = {
             let mut nested = ctx.copying(&feature, &state, copy.clone());
-            feature.regenerate(&mut nested).map_err(failed)?;
-            nested.finish().map_err(failed)?;
-            nested.into_parts().0
+            feature
+                .regenerate(&mut nested)
+                .and_then(|()| nested.finish())
+                .map(|()| nested.into_parts().0)
         };
-        state = next;
+        state = match next {
+            Ok(next) => next,
+            Err(error) if without_effect(&error) => return Ok(Copied::WithoutEffect(seed.name().clone())),
+            Err(error) => return Err((seed.name().clone(), error)),
+        };
     }
     state.restore_sketches(ctx.state(), &sketches);
     state.truncate_threads(threads);
     state.prepend_warnings(&warnings);
     *ctx.state_mut() = state;
-    Ok(())
+    Ok(Copied::Made(Vec::new()))
+}
+
+/// Whether `error` says that a feature has no effect: its tools reach no body of its scope (an addition that touches
+/// nothing, a removal or an intersection that shares no volume).
+fn without_effect(error: &FeatureError) -> bool {
+    matches!(
+        error,
+        FeatureError::Parameter(
+            ParameterError::NoContact(_) | ParameterError::NothingRemoved | ParameterError::NoOverlap(_)
+        )
+    )
+}
+
+/// What a copy of a seed made ([`Seeds::copy`]).
+pub(crate) enum Copied {
+    /// The copy is made; the copies of the bodies, in the order of the bodies, none for features.
+    Made(Vec<BodyId>),
+    /// The copy is not made: this seed feature has no effect there.
+    WithoutEffect(Name),
 }

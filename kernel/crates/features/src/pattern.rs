@@ -18,11 +18,11 @@ use pm_numerics::{
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::CopyOf;
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::seed::{Seed, Seeds};
+use crate::seed::{Copied, Seed, Seeds};
 
 /// The index of the seed: the first instance along both directions.
 pub const SEED: (u32, u32) = (1, 1);
@@ -368,12 +368,15 @@ impl PatternFeature {
     ///    features created.
     /// 4. **Coincidence:** two instances, the seed among them, coincide if their motions move every corner of the
     ///    box of the seed to the same point within the linear resolution. The images of the centre of the box are
-    ///    sorted along x, and only instances whose centres lie within the linear resolution along x are compared.
+    ///    sorted along x, and only instances whose centres lie within the linear resolution along x are compared. Of
+    ///    coinciding instances only the one of the smallest index is made: they are united, the seed always kept.
     /// 5. **Copies:** per instance that is not skipped, in the order of the indices, per body in the order of their
     ///    names, a copy moved by the motion of the instance and named after its original with the name of the
     ///    instance (`copies::image`, [`PatternFeature::instance_name`]): a body of its own, never united; or the seed
     ///    features regenerated again where the motion puts them ([`crate::Seed`]), each on the state the one before
-    ///    left, the objects they create named as copies with the name of the instance.
+    ///    left, the objects they create named as copies with the name of the instance. An instance in which a seed
+    ///    feature has no effect (its tools reach no body of its scope) is not made, and the pattern warns
+    ///    ([`FeatureWarning::CopyWithoutEffect`]).
     /// 6. **Naming** at the end of the feature, as for every feature.
     ///
     /// A pattern whose instances are all skipped, or whose counts are all 1, copies nothing and leaves the part as it
@@ -384,7 +387,7 @@ impl PatternFeature {
     /// [`ParameterError::AngleNotPositive`], [`ParameterError::AngleAboveFullTurn`] and [`ParameterError::SkipSeed`]
     /// for the numbers; [`FeatureError::Reference`] for a direction, the axis or a body;
     /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; those of [`Seed::resolve`];
-    /// [`ParameterError::DirectionsParallel`]; [`ParameterError::InstancesCoincide`]; [`FeatureError::Instance`] with
+    /// [`ParameterError::DirectionsParallel`]; [`FeatureError::Instance`] with
     /// the index for a seed feature that fails in an instance.
     ///
     /// # Cost
@@ -402,29 +405,35 @@ impl PatternFeature {
             mut instances,
         } = self.placed(ctx)?;
         instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
-        coincidence(&instances, &bounds).map_err(FeatureError::Parameter)?;
+        let left_out = coinciding(&instances, &bounds);
+        instances.retain(|(index, _)| !left_out.contains(index));
         let feature = ctx.feature().clone();
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
             let copy = CopyOf {
                 owner: feature.clone(),
                 instance: Some(PatternFeature::instance_name(&feature, *index)),
             };
-            seeds
+            let copied = seeds
                 .copy(ctx, motion, &copy)
                 .map_err(|(feature, error)| FeatureError::Instance {
                     index: Some(*index),
                     feature,
                     error: Box::new(error),
                 })?;
+            if let Copied::WithoutEffect(feature) = copied {
+                ctx.warn(FeatureWarning::CopyWithoutEffect {
+                    index: Some(*index),
+                    feature,
+                });
+            }
         }
         Ok(())
     }
 
     /// The markers of the instances in the state of `ctx`, the input of the feature, so that an application can show
     /// them and let the user pick the instances to skip: per instance except the seed, in the order of the indices,
-    /// skipped ones included, the image of the centre of the box of the bodies under its motion, the point the check
-    /// for coinciding instances moves. Coinciding instances each have their marker, so that one of them can be
-    /// skipped.
+    /// skipped ones included, the image of the centre of the box of the seed under its motion, the point the check
+    /// for coinciding instances moves. An instance united with one it coincides with has its marker too.
     ///
     /// # Errors
     /// Those of steps 1 to 3 of [`PatternFeature::regenerate`] except [`ParameterError::SkipSeed`].
@@ -561,20 +570,22 @@ impl PatternFeature {
     }
 }
 
-/// Fails if two of `instances` coincide: their motions move every corner of `seed` to the same point within the linear
-/// resolution. A seed without a box (seed features that left no face) has nothing to coincide.
+/// The instances of `instances` that coincide with one of a smaller index: their motions move every corner of `seed`
+/// to the same point within the linear resolution. Such an instance is the instance it coincides with, and its copy
+/// would add nothing: the pattern unites them by making the one of the smaller index only, the seed always. A seed
+/// without a box (seed features that left no face) has nothing to coincide.
 ///
 /// The images of the centre of `seed` are sorted along x; two instances whose corners all coincide have centres within
 /// the linear resolution, so only those whose centres lie that close along x are compared.
 ///
-/// # Errors
-/// [`ParameterError::InstancesCoincide`] with the first pair found, the smaller index first.
+/// # Returns
+/// The indices of the instances to leave out, sorted, each once.
 ///
 /// # Cost
 /// O(N log N) for N instances to sort, plus 8 points per pair of instances compared.
-fn coincidence(instances: &[Instance], seed: &Box3) -> Result<(), ParameterError> {
+fn coinciding(instances: &[Instance], seed: &Box3) -> Vec<(u32, u32)> {
     if seed.is_empty() {
-        return Ok(());
+        return Vec::new();
     }
     let centre = seed.center();
     let mut order: Vec<(Vec3, usize)> = instances
@@ -589,6 +600,7 @@ fn coincidence(instances: &[Instance], seed: &Box3) -> Result<(), ParameterError
             .iter()
             .all(|&p| a.apply_point(p).coincides(b.apply_point(p), LINEAR_RESOLUTION))
     };
+    let mut left_out = Vec::new();
     for (n, (point, k)) in order.iter().enumerate() {
         for (other, l) in &order[n + 1..] {
             match compare_with_tolerance(other.x, point.x, LINEAR_RESOLUTION) {
@@ -596,13 +608,13 @@ fn coincidence(instances: &[Instance], seed: &Box3) -> Result<(), ParameterError
                 Comparison::Less | Comparison::Within => {}
             }
             if same(&instances[*k].1, &instances[*l].1) {
-                let (a, b) = (instances[*k].0, instances[*l].0);
-                let (first, second) = if a < b { (a, b) } else { (b, a) };
-                return Err(ParameterError::InstancesCoincide { first, second });
+                left_out.push(instances[*k].0.max(instances[*l].0));
             }
         }
     }
-    Ok(())
+    left_out.sort_unstable();
+    left_out.dedup();
+    left_out
 }
 
 #[cfg(test)]
@@ -642,25 +654,32 @@ mod tests {
     }
 
     #[test]
-    fn coinciding_motions_fail_with_their_indices_and_distinct_ones_pass() {
+    fn of_coinciding_motions_the_one_of_the_larger_index_is_left_out() {
         let seed = Box3::new(Vec3::new(1.0, 0.0, 0.0), Vec3::new(2.0, 1.0, 1.0));
         let turn = |angle: f64| Transform::from_rotation_about(Vec3::ZERO, Vec3::Z, angle);
-        let full = [((1, 1), turn(0.0)), ((2, 1), turn(TAU / 2.0)), ((3, 1), turn(TAU))];
+        let full = [
+            ((1, 1), turn(0.0)),
+            ((2, 1), turn(TAU / 2.0)),
+            ((3, 1), turn(TAU)),
+            ((4, 1), turn(3.0 * TAU / 2.0)),
+        ];
         assert_eq!(
-            coincidence(&full, &seed),
-            Err(ParameterError::InstancesCoincide {
-                first: (1, 1),
-                second: (3, 1)
-            })
+            coinciding(&full, &seed),
+            vec![(3, 1), (4, 1)],
+            "(3, 1) is the seed, (4, 1) is (2, 1)"
         );
         let distinct = [
             ((1, 1), turn(0.0)),
             ((2, 1), turn(TAU / 3.0)),
             ((3, 1), turn(2.0 * TAU / 3.0)),
         ];
-        assert_eq!(coincidence(&distinct, &seed), Ok(()));
+        assert!(coinciding(&distinct, &seed).is_empty());
         let shift = |x: f64| Transform::from_translation(Vec3::new(x, 0.0, 0.0));
         let close = [((1, 1), shift(0.0)), ((2, 1), shift(LINEAR_RESOLUTION / 2.0))];
-        assert!(coincidence(&close, &seed).is_err());
+        assert_eq!(coinciding(&close, &seed), vec![(2, 1)]);
+        assert!(
+            coinciding(&close, &Box3::empty()).is_empty(),
+            "a seed without a box coincides with nothing"
+        );
     }
 }

@@ -867,7 +867,7 @@ fn a_thread_lies_on_the_bores_of_its_holes_from_top_to_bottom() {
     let at = result.expect("the holes");
     let state = after(&part, at);
     let entry = only_thread(state);
-    assert_eq!(&entry.feature, part.features()[at].name());
+    assert_eq!(entry.creator.owner(), part.features()[at].name());
     assert_eq!(entry.thread, holes.thread.clone().expect("a thread"));
     let faces = entry.faces(state);
     assert_eq!(faces.len(), 2);
@@ -1045,4 +1045,40 @@ fn a_thread_follows_its_bore_through_a_later_cut_and_lies_on_no_face_once_the_bo
     let holes = only_thread(state).holes(state);
     assert_eq!(holes.len(), 1);
     assert!(holes[0].1.is_empty());
+}
+
+#[test]
+fn a_pattern_of_a_threaded_hole_drills_every_instance_and_keeps_the_thread_of_the_seed() {
+    let holes = Holes {
+        thread: thread(ThreadExtent::Full),
+        ..Holes::through()
+    };
+    let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
+    let hole = result.expect("the hole");
+    let layout = crate::PatternLayout::Linear {
+        first: crate::LinearDirection {
+            direction: crate::AxisChoice::Base(crate::BaseAxis::X),
+            flip: false,
+            spacing: 5.0,
+            count: 3,
+        },
+        second: None,
+        seed_only: false,
+    };
+    let name = part.new_feature_name(layout.kind());
+    let seed = crate::Seed::Features(vec![part.features()[hole].name().clone()]);
+    let at = part.insert(Feature::Pattern(crate::PatternFeature::new(
+        name,
+        layout,
+        seed,
+        Vec::new(),
+    )));
+    part.regenerate(at).expect("the holes copy");
+    let state = after(&part, at);
+    let one = volume(after(&part, hole));
+    let before = volume(after(&part, hole - 2));
+    assert_volume(volume(state), before - 3.0 * (before - one));
+    // The copies of the hole carry no cosmetic thread: only the seed's.
+    let entry = only_thread(state);
+    assert_holes(entry, state, &[(3.0, 3.0, 5.0)]);
 }

@@ -968,6 +968,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'error.unknownCode': 'Der Kernel hat einen Fehler gemeldet, für den es hier keinen Text gibt ({code}).',
   'warning.unknownCode': 'Der Kernel meldet eine Warnung, zu der es hier keinen Text gibt ({code}).',
+  'warning.Pattern.InstanceWithoutEffect':
+    'Die Instanz ({n0}, {n1}) wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
+  'warning.Mirror.ImageWithoutEffect': 'Das Spiegelbild wird nicht angelegt: Dort erreicht {o0} keinen Körper.',
   'warning.Sweep.SelfIntersecting':
     'Der Sweep von {objects} durchdringt sich selbst: Das Ergebnis ist die Vereinigung dessen, was das Profil überstreicht.',
   'error.Parameter.ProfileFromDifferentSketches':
@@ -1006,8 +1009,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.InstanceCountZero': 'Jede Richtung braucht mindestens eine Instanz.',
   'error.Parameter.DirectionsParallel':
     'Die beiden Richtungen sind parallel. Eine zweite Richtung quer zur ersten wählen.',
-  'error.Parameter.InstancesCoincide':
-    'Die Instanzen ({n0}, {n1}) und ({n2}, {n3}) liegen aufeinander. Den Abstand oder die Anzahl ändern.',
   'error.Parameter.SkipSeed': 'Die Originalkörper können nicht ausgelassen werden.',
   'error.Parameter.TooFewFeatures': 'Mindestens ein Feature im Baum wählen.',
   'error.Parameter.SeedNotBefore': '{o0} steht nicht vor diesem Feature. Nur Features darüber im Baum kopieren.',

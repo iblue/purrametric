@@ -285,12 +285,12 @@ impl State {
     /// Appends a cosmetic thread.
     ///
     /// # Preconditions
-    /// No thread of the state comes from its feature: a feature makes at most one thread.
+    /// No thread of the state has its creator: a feature makes at most one thread, and each copy of it one.
     pub(crate) fn push_thread(&mut self, entry: ThreadEntry) {
         assert!(
-            self.threads.iter().all(|t| t.feature != entry.feature),
-            "the feature {} makes one thread per state",
-            entry.feature.to_text()
+            self.threads.iter().all(|t| t.creator != entry.creator),
+            "the feature {} makes one thread per state and copy",
+            entry.creator.owner().to_text()
         );
         self.threads.push(Arc::new(entry));
     }

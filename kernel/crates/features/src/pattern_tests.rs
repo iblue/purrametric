@@ -460,22 +460,28 @@ fn a_sheet_is_patterned_like_a_solid() {
 }
 
 #[test]
-fn coinciding_instances_fail_with_their_indices() {
-    let mut block = block();
-    let body = body_reference(&block.part, 1);
-    let layout = circular(AxisChoice::Base(BaseAxis::Z), AngularSpacing::Instance(TAU / 4.0), 5);
-    assert_eq!(
-        parameter_error(pattern(&mut block.part, layout, vec![body.clone()], Vec::new())),
-        ParameterError::InstancesCoincide {
-            first: (1, 1),
-            second: (5, 1)
-        }
-    );
-    // Skipping one of the two leaves no pair.
-    let mut block = self::block();
-    let layout = circular(AxisChoice::Base(BaseAxis::Z), AngularSpacing::Instance(TAU / 4.0), 5);
-    let at = pattern(&mut block.part, layout, vec![body], vec![(5, 1)]).expect("patterns");
-    assert_eq!(block.part.state_after(at).expect("computed").bodies().len(), 4);
+fn coinciding_instances_are_united_into_the_one_of_the_smaller_index() {
+    // A fifth quarter turn lies on the seed; two arms of three quarter turns meet half a turn away.
+    let bodies_after = |layout: PatternLayout| {
+        let mut block = block();
+        let body = body_reference(&block.part, 1);
+        let at = pattern(&mut block.part, layout, vec![body], Vec::new()).expect("patterns");
+        block.part.state_after(at).expect("computed").bodies().len()
+    };
+    let quarter = AngularSpacing::Instance(TAU / 4.0);
+    assert_eq!(bodies_after(circular(AxisChoice::Base(BaseAxis::Z), quarter, 5)), 4);
+    let arms = PatternLayout::Circular {
+        axis: AxisChoice::Base(BaseAxis::Z),
+        flip: false,
+        first: CircularDirection {
+            spacing: quarter,
+            count: 3,
+        },
+        second: Some(CircularSecond::Symmetric),
+    };
+    assert_eq!(bodies_after(arms), 4, "(1, 3) is (3, 1)");
+    // The same as the four quarter turns without the fifth.
+    assert_eq!(bodies_after(circular(AxisChoice::Base(BaseAxis::Z), quarter, 4)), 4);
 }
 
 #[test]
@@ -562,7 +568,7 @@ fn a_line_of_a_sketch_gives_its_direction() {
 }
 
 #[test]
-fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinciding_ones_included() {
+fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_united_ones_included() {
     let mut block = block();
     let body = body_reference(&block.part, 1);
     let layout = PatternLayout::Linear {
@@ -590,11 +596,10 @@ fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinc
     ]) {
         assert!(marker.point.dist(centre + offset) < 1e-9, "{marker:?}");
     }
-    // A pattern that fails for coinciding instances still marks both, so that one can be skipped.
+    // An instance united with the one it coincides with keeps its marker.
     let mut block = self::block();
     let layout = circular(AxisChoice::Base(BaseAxis::Z), AngularSpacing::Instance(TAU / 4.0), 5);
-    assert!(pattern(&mut block.part, layout, vec![body], Vec::new()).is_err());
-    let at = block.part.features().len() - 1;
+    let at = pattern(&mut block.part, layout, vec![body], Vec::new()).expect("patterns");
     let input = block.part.state_before(at).expect("computed");
     let markers = block.part.features()[at]
         .pattern_markers(input, block.part.features())

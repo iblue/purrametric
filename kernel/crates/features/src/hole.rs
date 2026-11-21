@@ -318,8 +318,9 @@ impl HoleFeature {
         }
         remove(ctx, &targets, &tools)?;
         if let Some(thread) = &self.thread {
+            let creator = ctx.creator().clone();
             ctx.state_mut().push_thread(ThreadEntry {
-                feature: self.header.name().clone(),
+                creator,
                 role: Token::Bore,
                 thread: thread.clone(),
                 placements,

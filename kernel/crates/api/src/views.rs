@@ -226,7 +226,7 @@ pub fn thread_views(state: &State, names: &mut NameTable) -> Vec<ThreadView> {
             })
             .collect();
         threads.push(ThreadView {
-            feature: names.id(&entry.feature),
+            feature: names.id(entry.creator.owner()),
             thread: wire_thread(&entry.thread),
             faces,
             holes,

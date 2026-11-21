@@ -264,15 +264,6 @@ pub enum ParameterError {
     InstanceCountZero,
     /// Linear pattern: the two directions are parallel, either way, so that the instances would not form a grid.
     DirectionsParallel,
-    /// Pattern: two instances coincide: their motions move every corner of the box of the bodies to the same point
-    /// within the linear resolution. The two instances by their indices (along the first direction, along the
-    /// second), each counted from 1 at the seed.
-    InstancesCoincide {
-        /// The instance first in the order of the indices.
-        first: (u32, u32),
-        /// The other instance.
-        second: (u32, u32),
-    },
     /// Pattern: the seed, the instance (1, 1), is among the instances to skip; the seed is the original and is never
     /// copied.
     SkipSeed,
@@ -545,6 +536,15 @@ pub enum FeatureWarning {
     SweepSelfIntersecting {
         /// The regions of the profile.
         regions: Vec<Name>,
+    },
+    /// Pattern, mirror: a copy is not made, because a seed feature has no effect there: its tools reach no body of its
+    /// scope (e.g. a boss whose copy stands beside the part). The instance by its index (none for the image of a
+    /// mirror) and the seed feature.
+    CopyWithoutEffect {
+        /// The index of the instance: along the first direction, along the second.
+        index: Option<(u32, u32)>,
+        /// The seed feature without effect.
+        feature: Name,
     },
 }
 

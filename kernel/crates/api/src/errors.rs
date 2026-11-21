@@ -295,13 +295,6 @@ impl Coded for ParameterError {
             ParameterError::DirectionsParallel => {
                 data.segment("DirectionsParallel");
             }
-            ParameterError::InstancesCoincide { first, second } => {
-                data.segment("InstancesCoincide")
-                    .number(f64::from(first.0))
-                    .number(f64::from(first.1))
-                    .number(f64::from(second.0))
-                    .number(f64::from(second.1));
-            }
             ParameterError::SkipSeed => {
                 data.segment("SkipSeed");
             }
@@ -837,6 +830,17 @@ pub fn warning_view(warning: &FeatureWarning, names: &mut NameTable) -> ErrorVie
             code: "Sweep.SelfIntersecting".to_string(),
             objects: regions.iter().map(|r| names.id(r)).collect(),
             numbers: Vec::new(),
+            position: None,
+        },
+        FeatureWarning::CopyWithoutEffect { index, feature } => ErrorView {
+            code: if index.is_some() {
+                "Pattern.InstanceWithoutEffect"
+            } else {
+                "Mirror.ImageWithoutEffect"
+            }
+            .to_string(),
+            objects: vec![names.id(feature)],
+            numbers: index.map_or_else(Vec::new, |(first, second)| vec![f64::from(first), f64::from(second)]),
             position: None,
         },
     }
