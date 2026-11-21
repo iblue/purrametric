@@ -51,6 +51,16 @@ pub enum FeatureError {
     Check(CheckFailure),
     /// A bug of the kernel, caught at the boundary of the feature.
     Internal(BugReport),
+    /// Pattern, mirror: a seed feature failed in its copy, the instance with this index of a pattern (none for the
+    /// image of a mirror), with the error of the seed feature there.
+    Instance {
+        /// The index of the instance: along the first direction, along the second.
+        index: Option<(u32, u32)>,
+        /// The seed feature that failed, e.g. Extrude 3.
+        feature: Name,
+        /// Why it failed there.
+        error: Box<FeatureError>,
+    },
 }
 
 /// The parameters of a feature do not fit together or to the model.
@@ -266,6 +276,23 @@ pub enum ParameterError {
     /// Pattern: the seed, the instance (1, 1), is among the instances to skip; the seed is the original and is never
     /// copied.
     SkipSeed,
+    /// Pattern, mirror: no seed feature; the features the list names resolved to.
+    TooFewFeatures {
+        /// The features the list resolved to.
+        count: usize,
+    },
+    /// Pattern, mirror: a seed feature is not a feature of the part before the pattern or the mirror (it was deleted
+    /// or moved behind it).
+    SeedNotBefore {
+        /// The feature.
+        feature: Name,
+    },
+    /// Pattern, mirror: a seed feature has nothing that moves with a copy (no sketch and no object of an earlier seed
+    /// feature), so every copy would do what it does, or it changes no body (a sketch, a construction plane).
+    NotPatternable {
+        /// The feature.
+        feature: Name,
+    },
     /// Sketch: the silhouette of a face whose surface the kernel cannot outline yet (every curved surface but a
     /// cylinder).
     SilhouetteUnsupported {

@@ -91,6 +91,11 @@ impl RevolveFeature {
         &mut self.header
     }
 
+    /// Takes the revolution into a mirror image: a reflection reverses the sense of a turn.
+    pub(crate) fn reflect(&mut self) {
+        self.flip = !self.flip;
+    }
+
     /// The references of the profile, each resolved with [`Need::Many`]: to regions, and for a surface also to
     /// curves, entities of the sketch.
     pub fn profile(&self) -> &[Reference] {

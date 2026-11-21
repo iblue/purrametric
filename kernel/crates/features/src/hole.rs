@@ -23,6 +23,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, Direction, FaceId, World};
 use pm_trace::Module;
 
+use crate::copies::Creator;
 use crate::error::{FeatureError, HoleMeasure, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -175,6 +176,12 @@ impl HoleFeature {
         &mut self.header
     }
 
+    /// Takes the holes into a mirror image: their sketches lie mirrored with the opposite normal, so the side they
+    /// are drilled to is swapped to keep its place relative to the points.
+    pub(crate) fn reflect(&mut self) {
+        self.flip = !self.flip;
+    }
+
     /// The references to the points, each resolved with [`Need::Many`].
     pub fn locations(&self) -> &[Reference] {
         &self.locations
@@ -289,9 +296,9 @@ impl HoleFeature {
                 continue;
             };
             let loops = [self.half_section(ctx, instance, reach)?];
-            let feature = ctx.feature().clone();
+            let creator = ctx.creator().clone();
             let sources = instance.sources.clone();
-            let name = move |world: &World, cell| cell_name(&feature, &sources, world, cell);
+            let name = move |world: &World, cell| cell_name(&creator, &sources, world, cell);
             let axis = Line::new(instance.point + instance.direction * reach.start, instance.direction);
             let plane = section_plane(instance, &axis);
             placements.push(ThreadPlacement {
@@ -766,7 +773,7 @@ fn section_plane(instance: &Instance, axis: &Line) -> Plane {
 /// The name of a cell of the tool of an instance with the points `sources`: a side face the name of the segment of
 /// its edge, which the half-section names by the role of its face; the caps a full turn has none of, named `Start` and
 /// `End` all the same; edges and vertices stay implicit.
-fn cell_name(feature: &Name, sources: &[Name], world: &World, cell: SweepCell) -> Option<Name> {
+fn cell_name(creator: &Creator, sources: &[Name], world: &World, cell: SweepCell) -> Option<Name> {
     match cell {
         SweepCell::Side(edge, _) => Some(
             world
@@ -775,8 +782,8 @@ fn cell_name(feature: &Name, sources: &[Name], world: &World, cell: SweepCell) -
                 .expect("the edges of the half-section carry the names of their faces")
                 .clone(),
         ),
-        SweepCell::Cap(_, SweepEnd::Start) => Some(Name::created(feature.clone(), Token::Start, sources.to_vec())),
-        SweepCell::Cap(_, SweepEnd::End) => Some(Name::created(feature.clone(), Token::End, sources.to_vec())),
+        SweepCell::Cap(_, SweepEnd::Start) => Some(creator.created(Token::Start, sources.to_vec())),
+        SweepCell::Cap(_, SweepEnd::End) => Some(creator.created(Token::End, sources.to_vec())),
         SweepCell::Rail(..) | SweepCell::EdgeCopy(..) | SweepCell::VertexCopy(..) => None,
     }
 }

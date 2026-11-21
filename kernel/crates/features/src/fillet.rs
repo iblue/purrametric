@@ -245,7 +245,7 @@ impl FilletFeature {
             overflow: self.overflow.policy(),
             ..BlendOptions::default()
         };
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         blend_each_body(ctx, edges, |ctx, body, edges| {
             let chains: Vec<BlendChainSpec> = edges
                 .iter()
@@ -255,7 +255,7 @@ impl FilletFeature {
                     skip_unblendable: !chosen.explicit,
                 })
                 .collect();
-            let name = |world: &World, cell: BlendCell| cell_name(&feature, world, cell);
+            let name = |world: &World, cell: BlendCell| cell_name(&creator, world, cell);
             // For `KeepEdgeOrFallback` keeping every edge is a wish: a blend the sheet cannot build with them
             // overflows by convexity, the defaults of the blend, and where the ball cannot roll along an edge of the
             // opposite convexity either, it runs on along its support and the face behind that edge grows up to it:

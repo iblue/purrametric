@@ -33,7 +33,7 @@ use pm_features::{
     FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult, LinearDirection,
     LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchFeature, SweepFeature, ThickenFeature,
+    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature,
     ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature,
     TrimTool,
 };
@@ -419,18 +419,25 @@ enum FeatureFile {
         definition: PlaneDefinitionFile,
         flip: bool,
     },
+    /// The seed is `bodies`, or the features of `features` if it holds any ([`NameReader::seed`]); files before
+    /// features as seeds have no `features`.
     Mirror {
         name: NameIndex,
         suppressed: bool,
         plane: PlaneChoiceFile,
         bodies: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<NameIndex>,
         merge: bool,
     },
+    /// The seed as for [`FeatureFile::Mirror`].
     Pattern {
         name: NameIndex,
         suppressed: bool,
         layout: PatternLayoutFile,
         bodies: Vec<ReferenceFile>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        features: Vec<NameIndex>,
         skip: Vec<[u32; 2]>,
     },
     DeleteFace {
@@ -1645,14 +1652,16 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             plane: choice_file(f.plane(), table),
-            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
+            features: f.seed().features().iter().map(|n| table.name(n)).collect(),
             merge: f.merge(),
         },
         Feature::Pattern(f) => FeatureFile::Pattern {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             layout: layout_file(f.layout(), table),
-            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            bodies: f.seed().references().iter().map(|r| reference(r, table)).collect(),
+            features: f.seed().features().iter().map(|n| table.name(n)).collect(),
             skip: f.skip().iter().map(|&(i, j)| [i, j]).collect(),
         },
         Feature::DeleteFace(f) => FeatureFile::DeleteFace {
@@ -2273,6 +2282,20 @@ struct NameReader<'f> {
 
 impl NameReader<'_> {
     /// The name at an index that was read before.
+    /// The seed of a pattern or a mirror: the features of `features` if it holds any, else the bodies of `bodies`.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a name not in the table or a reference that cannot be read.
+    fn seed(&self, bodies: &[ReferenceFile], features: &[NameIndex]) -> Result<Seed, Refusal> {
+        if features.is_empty() {
+            Ok(Seed::Bodies(
+                bodies.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?,
+            ))
+        } else {
+            Ok(Seed::Features(self.all(features)?))
+        }
+    }
+
     fn at(&self, i: NameIndex) -> Result<Name, Refusal> {
         self.names
             .get(i as usize)
@@ -2793,30 +2816,26 @@ impl NameReader<'_> {
                 name,
                 plane,
                 bodies,
+                features,
                 merge,
                 ..
             } => {
                 let plane = self.choice(plane)?;
-                let bodies = bodies
-                    .iter()
-                    .map(|r| self.reference(r))
-                    .collect::<Result<Vec<_>, _>>()?;
-                Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, bodies, *merge))
+                let seed = self.seed(bodies, features)?;
+                Feature::Mirror(MirrorFeature::new(self.at(*name)?, plane, seed, *merge))
             }
             FeatureFile::Pattern {
                 name,
                 layout,
                 bodies,
+                features,
                 skip,
                 ..
             } => {
                 let layout = self.layout(layout)?;
-                let bodies = bodies
-                    .iter()
-                    .map(|r| self.reference(r))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let seed = self.seed(bodies, features)?;
                 let skip = skip.iter().map(|&[i, j]| (i, j)).collect();
-                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, bodies, skip))
+                Feature::Pattern(PatternFeature::new(self.at(*name)?, layout, seed, skip))
             }
             FeatureFile::DeleteFace { name, faces, .. } => {
                 if faces.is_empty() {

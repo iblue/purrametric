@@ -113,6 +113,19 @@ impl Coded for FeatureError {
             FeatureError::Sketch(error) => error.describe(data),
             FeatureError::Check(failure) => failure.describe(data),
             FeatureError::Internal(report) => report.describe(data),
+            // The copy and the seed feature first, then the error of the seed feature there, so that the UI tells
+            // where the error of the seed feature arose and words it as it words the error of any feature.
+            FeatureError::Instance { index, feature, error } => {
+                match index {
+                    Some((first, second)) => data
+                        .segment("Instance")
+                        .objects([feature])
+                        .number(f64::from(*first))
+                        .number(f64::from(*second)),
+                    None => data.segment("Image").objects([feature]),
+                };
+                error.describe(data);
+            }
         }
     }
 }
@@ -291,6 +304,15 @@ impl Coded for ParameterError {
             }
             ParameterError::SkipSeed => {
                 data.segment("SkipSeed");
+            }
+            ParameterError::TooFewFeatures { count } => {
+                data.segment("TooFewFeatures").index(*count);
+            }
+            ParameterError::SeedNotBefore { feature } => {
+                data.segment("SeedNotBefore").objects([feature]);
+            }
+            ParameterError::NotPatternable { feature } => {
+                data.segment("NotPatternable").objects([feature]);
             }
             ParameterError::HoleMeasureNotPositive { measure, value } => {
                 data.segment("HoleMeasureNotPositive")
@@ -1476,5 +1498,33 @@ mod tests {
             panic!("a sketch error")
         };
         assert_eq!(error.code, "Sketch.NotConverged");
+    }
+
+    #[test]
+    fn an_error_in_an_instance_names_the_instance_and_the_seed_feature_before_its_own_code() {
+        let mut names = NameTable::new();
+        let seed = Name::numbered(None, Token::Extrude, 3);
+        let inner = FeatureError::Parameter(ParameterError::LengthNotPositive { length: -2.0 });
+        let view = error_view(
+            &FeatureError::Instance {
+                index: Some((2, 1)),
+                feature: seed.clone(),
+                error: Box::new(inner.clone()),
+            },
+            &mut names,
+        );
+        assert_eq!(view.code, "Instance.Parameter.LengthNotPositive");
+        assert_eq!(view.objects, vec![names.id(&seed)]);
+        assert_eq!(view.numbers, vec![2.0, 1.0, -2.0]);
+        let image = error_view(
+            &FeatureError::Instance {
+                index: None,
+                feature: seed.clone(),
+                error: Box::new(inner),
+            },
+            &mut names,
+        );
+        assert_eq!(image.code, "Image.Parameter.LengthNotPositive");
+        assert_eq!(image.numbers, vec![-2.0]);
     }
 }

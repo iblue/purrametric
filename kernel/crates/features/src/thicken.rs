@@ -163,14 +163,12 @@ impl ThickenFeature {
             ThickenSide::Behind => (0.0, self.thickness),
             ThickenSide::Both => (self.thickness, self.thickness),
         };
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         for (_, sheet) in sheets {
             let name = |cell: ThickenCell<'_>| match cell {
-                ThickenCell::Front(source) => Name::created(feature.clone(), Token::Front, vec![source.clone()]),
-                ThickenCell::Behind(source) => Name::created(feature.clone(), Token::Back, vec![source.clone()]),
-                ThickenCell::Side(source) => {
-                    Name::created(feature.clone(), Token::Side, source.into_iter().cloned().collect())
-                }
+                ThickenCell::Front(source) => creator.created(Token::Front, vec![source.clone()]),
+                ThickenCell::Behind(source) => creator.created(Token::Back, vec![source.clone()]),
+                ThickenCell::Side(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
             };
             let thickened = ctx.operation(OperationKind::Thicken, |world| {
                 world.thicken(sheet, front, behind, name)

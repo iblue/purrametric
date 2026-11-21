@@ -6,6 +6,7 @@ use pm_analysis::prelude::*;
 use pm_naming::{Name, NameBody, Reference, Token};
 use pm_topology::{BodyKind, Closedness};
 
+use crate::Seed;
 use crate::prelude::*;
 use crate::tests::{boxes, face_reference};
 use crate::{
@@ -136,7 +137,12 @@ fn a_later_feature_finds_what_remains_and_misses_what_went() {
     let state = part.state_after(at).expect("computed");
     let sheet = body(&part, at, state.world().body(state.bodies()[0]).name());
     let name = part.new_feature_name(Token::Mirror);
-    let mirror = MirrorFeature::new(name, PlaneChoice::Base(BasePlane::Front), vec![sheet], false);
+    let mirror = MirrorFeature::new(
+        name,
+        PlaneChoice::Base(BasePlane::Front),
+        Seed::Bodies(vec![sheet]),
+        false,
+    );
     let mirrored = part.insert(Feature::Mirror(mirror));
     part.regenerate(mirrored).expect("the sheet mirrors");
     let state = part.state_after(mirrored).expect("computed");

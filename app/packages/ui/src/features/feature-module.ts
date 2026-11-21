@@ -36,12 +36,14 @@ export type PickedItem =
 
 /**
  * An object picked for a selection field, in the 3D view or in the feature tree: a named object of the model with its
- * kind, a base plane or the origin of the world. Where it was hit does not count; a hit of the viewer is one.
+ * kind, a base plane, the origin of the world, or a feature by its row in the tree. Where it was hit does not count; a
+ * hit of the viewer is one.
  */
 export type PickedObject =
   | { readonly kind: ModelPickKind; readonly name: NameId }
   | { readonly kind: 'basePlane'; readonly plane: BasePlane }
-  | { readonly kind: 'origin' };
+  | { readonly kind: 'origin' }
+  | { readonly kind: 'feature'; readonly name: NameId };
 
 /**
  * A field of a page that takes objects picked in the 3D view, on parameters of type `S`. Generic in the parameters
@@ -232,7 +234,10 @@ export function itemName(item: PickedItem): NameId | null {
 
 /** The name of a picked object of one of `kinds`, or none for any other object, a base plane and the origin. */
 function namedOfKinds(kinds: readonly PickKind[]): (hit: PickedObject) => NameId | null {
-  return (hit) => (hit.kind !== 'basePlane' && hit.kind !== 'origin' && kinds.includes(hit.kind) ? hit.name : null);
+  return (hit) =>
+    hit.kind !== 'basePlane' && hit.kind !== 'origin' && hit.kind !== 'feature' && kinds.includes(hit.kind)
+      ? hit.name
+      : null;
 }
 
 /**

@@ -10,6 +10,7 @@ use pm_operations::{BlendCell, BlendError, BlendUnsupported, ExtendTarget, SewPa
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 
+use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::parameter::ParameterGeometry;
 use crate::reference::{Located, Need, ReferenceError};
@@ -155,22 +156,18 @@ pub(crate) fn blend_each_body<M>(
 ///
 /// # Cost
 /// O(1) lookups, a clone of the names.
-pub(crate) fn cell_name(feature: &Name, world: &World, cell: BlendCell) -> Option<Name> {
+pub(crate) fn cell_name(creator: &Creator, world: &World, cell: BlendCell) -> Option<Name> {
     match cell {
         BlendCell::Blend(e) => world
             .edge(e)
             .name()
-            .map(|n| Name::created(feature.clone(), Token::Blend, vec![n.clone()])),
+            .map(|n| creator.created(Token::Blend, vec![n.clone()])),
         BlendCell::Corner(v) => world
             .vertex(v)
             .name()
-            .map(|n| Name::created(feature.clone(), Token::Corner, vec![n.clone()])),
+            .map(|n| creator.created(Token::Corner, vec![n.clone()])),
         BlendCell::End(e, v) => match (world.edge(e).name(), world.vertex(v).name()) {
-            (Some(edge), Some(vertex)) => Some(Name::created(
-                feature.clone(),
-                Token::End,
-                vec![edge.clone(), vertex.clone()],
-            )),
+            (Some(edge), Some(vertex)) => Some(creator.created(Token::End, vec![edge.clone(), vertex.clone()])),
             _ => None,
         },
     }

@@ -86,6 +86,11 @@ impl SweepFeature {
         &mut self.header
     }
 
+    /// Takes the sweep into a mirror image: a reflection reverses the sense of the twist.
+    pub(crate) fn reflect(&mut self) {
+        self.twist = -self.twist;
+    }
+
     /// The references of the profile, each resolved with [`Need::Many`]: to regions, and for a surface also to
     /// curves, entities of the sketch.
     pub fn profile(&self) -> &[Reference] {

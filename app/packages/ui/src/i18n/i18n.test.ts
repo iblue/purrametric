@@ -310,6 +310,19 @@ describe('warningMessage', () => {
 });
 
 describe('errorMessage', () => {
+  it('says in which instance and seed feature an error of a copy arose, then words the error itself', () => {
+    const error = {
+      code: 'Instance.Sketch.NotOnEntity',
+      objects: [9, 3, 4],
+      numbers: [2, 1],
+      position: null,
+    };
+    const inner = DICTIONARIES.en['error.Sketch.NotOnEntity'].replace('{o0}', '#3').replace('{o1}', '#4');
+    expect(messageText(errorMessage('en', error, nameOf))).toBe(`Instance (2, 1), #9: ${inner}`);
+    const image = { ...error, code: 'Image.Sketch.NotOnEntity', numbers: [] };
+    expect(messageText(errorMessage('en', image, nameOf))).toBe(`Mirror image, #9: ${inner}`);
+  });
+
   it('fills the objects and numbers of an error', () => {
     const error = { code: 'Sketch.NotOnEntity', objects: [3, 4], numbers: [], position: null };
     expect(messageText(errorMessage('en', error, nameOf))).toBe(

@@ -330,7 +330,8 @@ export function FeatureTree() {
             if (modeKind === 'editFeature' && feature.spec.type === 'plane') {
               // A plane feature is also its plane: with a page open, its row is picked like the plane in the view.
               pickIntoDraft(app, ui, { kind: 'plane', name: feature.name });
-            } else {
+            } else if (modeKind !== 'editFeature' || !pickIntoDraft(app, ui, { kind: 'feature', name: feature.name })) {
+              // With a page open, a field that takes features (e.g. those a pattern copies) takes the row first.
               select(feature.name, multiple);
             }
           }}

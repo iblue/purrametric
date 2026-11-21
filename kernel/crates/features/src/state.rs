@@ -179,6 +179,70 @@ impl State {
         self.sketches.push(Arc::new(entry));
     }
 
+    /// Moves the sketch named `name` by `motion`, a rigid motion or a reflection: its frame becomes the image of its
+    /// frame, made right-handed again after a reflection ([`Frame::right_handed`]: the axes in the plane are the images,
+    /// the normal the opposite of the image of the normal). The geometry in the plane of the sketch stays as it is, so
+    /// everything the sketch places in space moves with it. Used for the copy of a feature of a pattern or a mirror.
+    ///
+    /// # Preconditions
+    /// The state has a sketch named `name`.
+    ///
+    /// # Cost
+    /// O(sketches) to find it and a clone of the sketch.
+    pub(crate) fn move_sketch(&mut self, name: &Name, motion: &Transform) {
+        let entry = self
+            .sketches
+            .iter_mut()
+            .find(|s| s.name == *name)
+            .unwrap_or_else(|| panic!("the sketch {} to move is in the state", name.to_text()));
+        let frame = entry.sketch.frame().transformed(motion).right_handed();
+        let moved = SketchEntry {
+            sketch: entry.sketch.with_frame(frame),
+            ..(**entry).clone()
+        };
+        *entry = Arc::new(moved);
+    }
+
+    /// Takes the sketches of `names` over from `other` as they are there, e.g. a sketch moved for a copy back to its
+    /// place.
+    ///
+    /// # Preconditions
+    /// Both states have a sketch of every name of `names`.
+    ///
+    /// # Cost
+    /// O(sketches) per name.
+    pub(crate) fn restore_sketches(&mut self, other: &State, names: &[Name]) {
+        for name in names {
+            let original = other
+                .sketches
+                .iter()
+                .find(|s| s.name == *name)
+                .unwrap_or_else(|| panic!("the sketch {} to restore is in the other state", name.to_text()));
+            let entry = self
+                .sketches
+                .iter_mut()
+                .find(|s| s.name == *name)
+                .unwrap_or_else(|| panic!("the sketch {} to restore is in the state", name.to_text()));
+            *entry = Arc::clone(original);
+        }
+    }
+
+    /// The number of cosmetic threads.
+    pub(crate) fn thread_count(&self) -> usize {
+        self.threads.len()
+    }
+
+    /// Drops the cosmetic threads after the first `count`, e.g. those a copy of a hole left.
+    pub(crate) fn truncate_threads(&mut self, count: usize) {
+        self.threads.truncate(count);
+    }
+
+    /// Puts `warnings` before the warnings of this state: those its feature gave before a part of it regenerated in
+    /// a context of its own.
+    pub(crate) fn prepend_warnings(&mut self, warnings: &[FeatureWarning]) {
+        self.warnings.splice(0..0, warnings.iter().cloned());
+    }
+
     /// The construction planes so far, in the order of their features.
     pub fn planes(&self) -> impl Iterator<Item = &PlaneEntry> + '_ {
         self.planes.iter().map(|p| &**p)

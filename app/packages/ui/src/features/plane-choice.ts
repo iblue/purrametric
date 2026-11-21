@@ -52,6 +52,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'sketchCurve':
     case 'sketchPoint':
     case 'origin':
+    case 'feature':
       return false;
   }
 }

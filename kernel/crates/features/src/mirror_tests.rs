@@ -14,6 +14,7 @@ use pm_operations::prelude::*;
 use pm_operations::{ProfileLoop, ProfileSegment};
 use pm_topology::{BodyKind, Direction, Facing};
 
+use crate::Seed;
 use crate::prelude::*;
 use crate::regeneration::Regeneration;
 use crate::tests::{
@@ -27,7 +28,12 @@ use crate::{
 /// Inserts a mirror of `bodies` in `plane` at the marker and regenerates it; returns its index.
 fn mirror(part: &mut Part, plane: PlaneChoice, bodies: Vec<Reference>, merge: bool) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(Token::Mirror);
-    let at = part.insert(Feature::Mirror(MirrorFeature::new(name, plane, bodies, merge)));
+    let at = part.insert(Feature::Mirror(MirrorFeature::new(
+        name,
+        plane,
+        Seed::Bodies(bodies),
+        merge,
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -691,22 +697,27 @@ fn a_mirror_tells_its_references_and_takes_refreshed_ones() {
     let body = body_reference(&block.part, 1);
     let face = face_reference(&block.part, 1, Token::End);
     let name = Name::numbered(None, Token::Mirror, 1);
-    let mut on_face = MirrorFeature::new(name.clone(), PlaneChoice::On(face.clone()), vec![body.clone()], true);
+    let mut on_face = MirrorFeature::new(
+        name.clone(),
+        PlaneChoice::On(face.clone()),
+        Seed::Bodies(vec![body.clone()]),
+        true,
+    );
     assert_eq!(on_face.references(), vec![&face, &body], "the plane first");
     let side = face_reference(&block.part, 1, Token::Side);
     on_face.set_reference(0, side.clone());
     on_face.set_reference(1, body.clone());
     assert_eq!(on_face.plane(), &PlaneChoice::On(side));
-    assert_eq!(on_face.bodies(), std::slice::from_ref(&body));
+    assert_eq!(on_face.seed().references(), std::slice::from_ref(&body));
     let mut on_base = MirrorFeature::new(
         name,
         PlaneChoice::Base(BasePlane::Top),
-        vec![body.clone(), body.clone()],
+        Seed::Bodies(vec![body.clone(), body.clone()]),
         false,
     );
     assert_eq!(on_base.references().len(), 2, "a base plane is no reference");
     on_base.set_reference(1, face.clone());
-    assert_eq!(on_base.bodies(), &[body, face][..]);
+    assert_eq!(on_base.seed().references(), &[body, face][..]);
     let feature = Feature::Mirror(on_base);
     assert_eq!(feature.kind(), Token::Mirror);
     assert!(!feature.is_hideable());
@@ -718,12 +729,12 @@ fn state_with_a_sheet() -> State {
     let maker = Feature::Mirror(MirrorFeature::new(
         Name::numbered(None, Token::Import, 1),
         PlaneChoice::Base(BasePlane::Top),
-        Vec::new(),
+        Seed::Bodies(Vec::new()),
         false,
     ));
     let empty = State::empty();
     let operation = Cell::new(None);
-    let mut ctx = Regeneration::new(&maker, &empty, &operation);
+    let mut ctx = Regeneration::new(&maker, &empty, &[], &operation);
     let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)].map(|(x, y)| Vec3::new(x, y, 0.0));
     let sketch = Name::numbered(None, Token::Sketch, 1);
     let segments = (0..4)
@@ -766,11 +777,11 @@ fn a_sheet_is_mirrored_with_the_names_of_its_boundary_but_not_united() {
         let feature = Feature::Mirror(MirrorFeature::new(
             name.clone(),
             PlaneChoice::Base(BasePlane::Right),
-            vec![body.clone()],
+            Seed::Bodies(vec![body.clone()]),
             merge,
         ));
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(&feature, &input, &operation);
+        let mut ctx = Regeneration::new(&feature, &input, &[], &operation);
         feature.regenerate(&mut ctx)?;
         ctx.finish()?;
         Ok::<State, FeatureError>(ctx.into_parts().0)

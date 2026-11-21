@@ -19,6 +19,7 @@ import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
+import type { Seed } from "./Seed";
 import type { ThickenSide } from "./ThickenSide";
 import type { Thread } from "./Thread";
 import type { TrimKeep } from "./TrimKeep";
@@ -182,18 +183,18 @@ flip: boolean, } | { "type": "mirror",
  */
 plane: PlaneChoice, 
 /**
- * The bodies to mirror.
+ * What to mirror: bodies, or features regenerated again in the mirror image.
  */
-bodies: Array<NameId>, 
+seed: Seed, 
 /**
- * Unite every body with its image instead of leaving the image a body of its own; the bodies then are
- * solids that touch or overlap their images.
+ * Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
+ * then are solids that touch or overlap their images. No effect on features.
  */
 merge: boolean, } | { "type": "linearPattern", 
 /**
- * The bodies to copy, solids or sheets.
+ * What to copy: bodies, or features regenerated again at every instance.
  */
-bodies: Array<NameId>, 
+seed: Seed, 
 /**
  * The first direction.
  */
@@ -211,9 +212,9 @@ seedOnly: boolean,
  */
 skip: Array<InstanceIndex>, } | { "type": "circularPattern", 
 /**
- * The bodies to copy, solids or sheets.
+ * What to copy: bodies, or features regenerated again at every instance.
  */
-bodies: Array<NameId>, 
+seed: Seed, 
 /**
  * The axis: a line; a plane or a planar face gives none.
  */

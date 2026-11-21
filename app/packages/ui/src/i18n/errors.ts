@@ -8,6 +8,7 @@ import type { NoticeMessage } from '@purrametric/store';
 
 import {
   isMessageKey,
+  type MessageKey,
   listMessage,
   type Locale,
   type Message,
@@ -37,12 +38,43 @@ function errorValues(locale: Locale, error: Revived<ErrorView>, nameOf: NameText
 }
 
 /**
- * The message of an error of the kernel, by its code; a code without a text shows a general text with the code.
+ * The first segments of codes that wrap the error of another feature: where it arose (the instance of a pattern or the
+ * image of a mirror, and the seed feature), with the objects and numbers of the wrapper first, then those of the error.
+ */
+const WRAPPERS: Readonly<
+  Record<string, { readonly key: MessageKey; readonly objects: number; readonly numbers: number }>
+> = {
+  Instance: { key: 'error.Instance', objects: 1, numbers: 2 },
+  Image: { key: 'error.Image', objects: 1, numbers: 0 },
+};
+
+/**
+ * The message of an error of the kernel, by its code; a code without a text shows a general text with the code. A code
+ * that wraps the error of a seed feature in a copy (`WRAPPERS`) says where it arose and then words the error itself.
  *
  * # Preconditions
  * None.
  */
 export function errorMessage(locale: Locale, error: Revived<ErrorView>, nameOf: NameTextOf): Message {
+  const [first, ...rest] = error.code.split('.');
+  const wrapper = first === undefined ? undefined : WRAPPERS[first];
+  if (wrapper !== undefined && rest.length > 0) {
+    const own = {
+      ...error,
+      objects: error.objects.slice(0, wrapper.objects),
+      numbers: error.numbers.slice(0, wrapper.numbers),
+    };
+    const inner = {
+      ...error,
+      code: rest.join('.'),
+      objects: error.objects.slice(wrapper.objects),
+      numbers: error.numbers.slice(wrapper.numbers),
+    };
+    return translateMessage(locale, wrapper.key, {
+      ...errorValues(locale, own, nameOf),
+      error: errorMessage(locale, inner, nameOf),
+    });
+  }
   const key = `error.${error.code}`;
   return translateMessage(locale, isMessageKey(key) ? key : 'error.unknownCode', errorValues(locale, error, nameOf));
 }

@@ -18,6 +18,7 @@ use pm_sketch::{
 };
 use pm_topology::{BodyId, EdgeId, VertexId, World};
 
+use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
@@ -306,12 +307,12 @@ impl LoftFeature {
         let start = start.and_then(|(section, corner)| placed.corner(world, section, corner));
         let connections = placed.connections(world, &connections);
         let (first, last) = sections.cap_regions();
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         let body = ctx.created(Token::Body, Vec::new());
         let guide_names: Vec<&[Name]> = guides.iter().map(|g| g.names.as_slice()).collect();
         let surface = matches!(self.result, ProfileResult::Surface);
         let name =
-            |world: &World, cell: LoftCell<'_>| cell_name(&feature, (first, last), &guide_names, surface, world, cell);
+            |world: &World, cell: LoftCell<'_>| cell_name(&creator, (first, last), &guide_names, surface, world, cell);
         let lofted = ctx.operation(OperationKind::Loft, |world| match (&self.result, &mut placed) {
             (ProfileResult::Solid(_), Placed::Sheets(sheets)) => world
                 .loft(sheets, start, &connections, &sheet_guides, body, name)
@@ -990,14 +991,14 @@ fn outline(
 /// | side edge through vertices that all carry a name, the ends of open sections | `SideEdge(points)` after the points of the sketches there, one per section, and the pieces of the guides as for the side face beside it: the boundary of the sheet beside the contours |
 /// | every other edge and every vertex | implicit |
 fn cell_name(
-    feature: &Name,
+    creator: &Creator,
     (first, last): (&[Name], &[Name]),
     guides: &[&[Name]],
     surface: bool,
     world: &World,
     cell: LoftCell<'_>,
 ) -> Option<Name> {
-    let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
+    let created = |role, sources| Some(creator.created(role, sources));
     let entity = |edge: EdgeId| {
         let name = world.edge(edge).name();
         name.expect("the edges of a section carry the names of their entities")

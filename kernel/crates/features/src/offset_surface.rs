@@ -144,10 +144,10 @@ impl OffsetSurfaceFeature {
             }
         }
         let distance = if self.flip { -self.distance } else { self.distance };
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         let name = |cell: SkinCell<'_>| match cell {
-            SkinCell::Body => Name::created(feature.clone(), Token::Body, Vec::new()),
-            SkinCell::Face(source) => Name::created(feature.clone(), Token::Face, vec![source.clone()]),
+            SkinCell::Body => creator.created(Token::Body, Vec::new()),
+            SkinCell::Face(source) => creator.created(Token::Face, vec![source.clone()]),
         };
         ctx.operation(OperationKind::OffsetFaces, |world| {
             world.offset_faces(&faces, distance, name)

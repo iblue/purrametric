@@ -461,7 +461,7 @@ impl ChamferFeature {
             overflow: Overflow::KeepSurface.policy(),
             ..BlendOptions::default()
         };
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         blend_each_body(ctx, edges, |ctx, body, mut edges| {
             edges.sort_by_key(|(_, _, chosen)| (chosen.set, chosen.order));
             let chains = chains(ctx, &edges)?;
@@ -471,7 +471,7 @@ impl ChamferFeature {
                     if let BlendCell::Blend(edge) = cell {
                         blended.push(edge);
                     }
-                    cell_name(&feature, world, cell)
+                    cell_name(&creator, world, cell)
                 })
             });
             let new = result

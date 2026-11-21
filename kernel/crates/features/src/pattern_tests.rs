@@ -12,6 +12,7 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Vec3};
 use pm_topology::BodyKind;
 
+use crate::Seed;
 use crate::prelude::*;
 use crate::surface_tests::polyline;
 use crate::tests::{Collect, block, body_reference, circle, extrude_into, face_reference, rectangle, sketch_on};
@@ -38,7 +39,12 @@ fn pattern(
     skip: Vec<(u32, u32)>,
 ) -> Result<usize, FeatureError> {
     let name = part.new_feature_name(layout.kind());
-    let at = part.insert(Feature::Pattern(PatternFeature::new(name, layout, bodies, skip)));
+    let at = part.insert(Feature::Pattern(PatternFeature::new(
+        name,
+        layout,
+        Seed::Bodies(bodies),
+        skip,
+    )));
     part.regenerate(at).map(|()| at).map_err(|f| f.error)
 }
 
@@ -412,7 +418,7 @@ fn a_reference_to_a_face_of_an_instance_survives_a_larger_count() {
     let bigger = PatternFeature::new(
         name,
         linear(along(AxisChoice::Base(BaseAxis::X), 30.0, 4)),
-        vec![body],
+        Seed::Bodies(vec![body]),
         Vec::new(),
     );
     block.part.replace(at, Feature::Pattern(bigger));
@@ -567,7 +573,7 @@ fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinc
     let at = pattern(&mut block.part, layout, vec![body.clone()], vec![(2, 1)]).expect("patterns");
     let input = block.part.state_before(at).expect("computed");
     let markers = block.part.features()[at]
-        .pattern_markers(input)
+        .pattern_markers(input, block.part.features())
         .expect("resolves")
         .expect("a pattern");
     let indices: Vec<(u32, u32)> = markers.iter().map(|m| m.index).collect();
@@ -591,7 +597,7 @@ fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinc
     let at = block.part.features().len() - 1;
     let input = block.part.state_before(at).expect("computed");
     let markers = block.part.features()[at]
-        .pattern_markers(input)
+        .pattern_markers(input, block.part.features())
         .expect("resolves")
         .expect("a pattern");
     assert_eq!(markers.len(), 4);
@@ -602,7 +608,7 @@ fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_coinc
     // Other kinds have no markers.
     assert!(
         block.part.features()[0]
-            .pattern_markers(input)
+            .pattern_markers(input, block.part.features())
             .expect("no failure")
             .is_none()
     );

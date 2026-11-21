@@ -21,6 +21,7 @@ use pm_operations::{BoolOp, ProfileContour, ProfileLoop, ProfileSegment, SweepCe
 use pm_sketch::{EntityId, SketchContour, SketchLoop, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, BodyKind, Direction, World};
 
+use crate::copies::Creator;
 use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
@@ -284,10 +285,10 @@ pub(crate) fn swept_tool(
     motion: ToolMotion<'_>,
 ) -> Result<Tool, FeatureError> {
     let loops = profile_loops(&profile.loops, place);
-    let feature = ctx.feature().clone();
+    let creator = ctx.creator().clone();
     let cap = ctx.created(Token::Start, profile.regions.clone());
     let names = motion.path_names();
-    let name = |world: &World, cell| cell_name(&feature, &profile.regions, names, None, world, cell);
+    let name = |world: &World, cell| cell_name(&creator, &profile.regions, names, None, world, cell);
     let solid = swept_body(ctx, &loops, plane, motion, cap, name)?;
     let marker = marker(ctx, solid, &profile.regions);
     Ok(Tool {
@@ -372,10 +373,10 @@ pub(crate) fn swept_sheets(
             world.curve_profile(plane, &contours)
         })
         .unwrap_or_else(|e| impossible(OperationError::Profile(e)));
-    let feature = ctx.feature().clone();
+    let creator = ctx.creator().clone();
     let body = ctx.created(Token::Body, Vec::new());
     let (kind, names, boundary) = (motion.kind(), motion.path_names(), motion.last_joint());
-    let name = |world: &World, cell| cell_name(&feature, &[], names, boundary, world, cell);
+    let name = |world: &World, cell| cell_name(&creator, &[], names, boundary, world, cell);
     let swept = ctx.operation(kind, |world| match motion {
         ToolMotion::Extrude(vector) => world.extrude_curves(&profile, vector, body, name),
         ToolMotion::Revolve(axis, angle) => world.revolve_curves(&profile, axis, angle, body, name),
@@ -664,14 +665,14 @@ fn sheet(ctx: &mut Regeneration<'_>, loops: &[ProfileLoop], plane: Plane, face: 
 /// `boundary` is the last joint of an open path for a profile of curves ([`ToolMotion::last_joint`]), none for a
 /// profile with a face, whose copies lie between a side face and a cap.
 fn cell_name(
-    feature: &Name,
+    creator: &Creator,
     regions: &[Name],
     path: Option<&[Name]>,
     boundary: Option<u32>,
     world: &World,
     cell: SweepCell,
 ) -> Option<Name> {
-    let created = |role, sources| Some(Name::created(feature.clone(), role, sources));
+    let created = |role, sources| Some(creator.created(role, sources));
     let entity = |edge| {
         let name = world.edge(edge).name();
         name.expect("the edges of a profile carry the names of their entities")

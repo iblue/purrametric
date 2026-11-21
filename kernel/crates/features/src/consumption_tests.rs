@@ -7,6 +7,7 @@ use std::sync::Arc;
 use pm_naming::{EntityKind, Evidence, Key, Link, LinkKind, Name, Reference, Token};
 use pm_sketch::Sketch;
 
+use crate::Seed;
 use crate::tests::Collect;
 use crate::{
     BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, HoleEnd, HoleFeature, HoleHead, HoleShape,
@@ -182,7 +183,7 @@ fn a_feature_that_only_refers_to_a_plane_or_bodies_consumes_nothing() {
     let mirror = Feature::Mirror(MirrorFeature::new(
         feature(Token::Mirror, 1),
         PlaneChoice::On(plane(1)),
-        Vec::new(),
+        Seed::Bodies(Vec::new()),
         true,
     ));
     assert!(mirror.consumes().is_empty());
@@ -210,7 +211,7 @@ fn part() -> Part {
     part.insert(Feature::Mirror(MirrorFeature::new(
         feature(Token::Mirror, 1),
         PlaneChoice::On(plane(1)),
-        Vec::new(),
+        Seed::Bodies(Vec::new()),
         true,
     )));
     part

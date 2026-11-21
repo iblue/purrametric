@@ -322,13 +322,74 @@ impl Feature {
         }
     }
 
-    /// The names of the features the references of this feature name, sorted, without duplicates: the features it
-    /// must stay behind.
+    /// Takes the feature into a mirror image, for its copy under a reflection: a sketch moves into the mirror image
+    /// with the opposite normal ([`State::move_sketch`]), so every input given relative to the normal of a sketch or
+    /// as the sense of a turn is reversed (the side of an extrusion and of a hole, the turn of a revolution, the twist
+    /// of a sweep). An input given relative to a face or an edge, whose normal the reflection takes along, or as an
+    /// amount stays.
+    pub(crate) fn reflect(&mut self) {
+        match self {
+            Feature::Extrude(f) => f.reflect(),
+            Feature::Revolve(f) => f.reflect(),
+            Feature::Sweep(f) => f.reflect(),
+            Feature::Hole(f) => f.reflect(),
+            Feature::Sketch(_)
+            | Feature::Loft(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Plane(_)
+            | Feature::Mirror(_)
+            | Feature::Pattern(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
+            | Feature::PlanarSurface(_)
+            | Feature::Knit(_)
+            | Feature::Thicken(_) => {}
+        }
+    }
+
+    /// The seed features of a pattern or a mirror of features ([`crate::Seed::Features`]); none for the other kinds.
+    pub fn seed_features(&self) -> &[Name] {
+        match self {
+            Feature::Mirror(f) => f.seed().features(),
+            Feature::Pattern(f) => f.seed().features(),
+            Feature::Sketch(_)
+            | Feature::Extrude(_)
+            | Feature::Revolve(_)
+            | Feature::Sweep(_)
+            | Feature::Loft(_)
+            | Feature::Boolean(_)
+            | Feature::Fillet(_)
+            | Feature::Chamfer(_)
+            | Feature::Hole(_)
+            | Feature::Plane(_)
+            | Feature::DeleteFace(_)
+            | Feature::DeleteBody(_)
+            | Feature::TrimSurface(_)
+            | Feature::ExtendSurface(_)
+            | Feature::OffsetSurface(_)
+            | Feature::PlanarSurface(_)
+            | Feature::Knit(_)
+            | Feature::Thicken(_) => &[],
+        }
+    }
+
+    /// The names of the features the references of this feature name and its seed features
+    /// ([`Feature::seed_features`]), sorted, without duplicates: the features it must stay behind.
     ///
     /// # Cost
     /// O(nodes of the names of the references).
     pub fn depends_on(&self) -> Vec<Name> {
-        let mut features: Vec<Name> = self.references().iter().flat_map(|r| r.name().features()).collect();
+        let mut features: Vec<Name> = self
+            .references()
+            .iter()
+            .flat_map(|r| r.name().features())
+            .chain(self.seed_features().iter().cloned())
+            .collect();
         features.sort();
         features.dedup();
         features
@@ -469,7 +530,7 @@ impl Feature {
     /// The resolution of those references and a few evaluations per number; the context clones `input` in O(1).
     pub fn parameter_locations(&self, input: &State) -> Result<Vec<ParameterLocation>, FeatureError> {
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &operation);
+        let mut ctx = Regeneration::new(self, input, &[], &operation);
         match self {
             Feature::Extrude(f) => f.parameter_locations(&mut ctx),
             Feature::Revolve(f) => f.parameter_locations(&mut ctx),
@@ -514,12 +575,13 @@ impl Feature {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &operation);
+        let mut ctx = Regeneration::new(self, input, &[], &operation);
         f.connectors(&mut ctx, chord, angle).map(Some)
     }
 
-    /// The markers of the instances of a pattern in `input`, the state before the feature, so that an application can
-    /// show them and let the user pick the instances to skip ([`PatternFeature::markers`]); none for the other kinds.
+    /// The markers of the instances of a pattern in `input`, the state before the feature, after the features
+    /// `earlier` (whose seed features it finds there), so that an application can show them and let the user pick the
+    /// instances to skip ([`PatternFeature::markers`]); none for the other kinds.
     /// The references resolve as in [`Feature::regenerate`], through a context of the feature on `input` whose state is
     /// dropped afterwards.
     ///
@@ -528,12 +590,16 @@ impl Feature {
     ///
     /// # Cost
     /// That of [`PatternFeature::markers`]; the context clones `input` in O(1).
-    pub fn pattern_markers(&self, input: &State) -> Result<Option<Vec<InstanceMarker>>, FeatureError> {
+    pub fn pattern_markers(
+        &self,
+        input: &State,
+        earlier: &[Feature],
+    ) -> Result<Option<Vec<InstanceMarker>>, FeatureError> {
         let Feature::Pattern(f) = self else {
             return Ok(None);
         };
         let operation = Cell::new(None);
-        let mut ctx = Regeneration::new(self, input, &operation);
+        let mut ctx = Regeneration::new(self, input, earlier, &operation);
         f.markers(&mut ctx).map(Some)
     }
 }

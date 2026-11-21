@@ -1,12 +1,12 @@
-// What the linear and the circular pattern share on their pages: the bodies to copy, and the choice of a direction or
+// What the linear and the circular pattern share on their pages: the choice of a direction or
 // an axis, which is an axis of the world or a picked object (an edge, a line, circle or arc of a sketch, a face or a
 // construction plane). Which direction or axis an object gives is the kernel's decision when the pattern regenerates.
 // Also the list of the instances to skip, which the user picks by the markers of the instances in the 3D view.
-import type { AxisChoice, BaseAxis, InstanceIndex, NameId, Revived } from '@purrametric/protocol';
+import type { AxisChoice, BaseAxis, InstanceIndex, Revived } from '@purrametric/protocol';
 
 import { useTranslate } from '../context';
 import { ChoiceField, type ChoiceOption, DirectionToggle, SelectionBox } from './fields';
-import { nameListField, type PickedObject, pickedBody, type SpecField } from './feature-module';
+import type { PickedObject, SpecField } from './feature-module';
 
 /** The least number of instances along a direction or in an arm: the bodies themselves, no copy. */
 export const MIN_INSTANCES = 1;
@@ -133,25 +133,6 @@ export function AxisRow<S>({ field, spec, change, axis, setAxis, flip, setFlip }
         leading={<DirectionToggle pressed={flip} change={setFlip} />}
       />
     </>
-  );
-}
-
-/**
- * The selection field of the bodies to copy, each picked by one of its faces, on parameters of type `S` that hold them
- * where `get` and `set` say.
- *
- * # Preconditions
- * `set` stores the list so that `get` returns it.
- */
-export function bodiesField<S>(
-  get: (spec: S) => readonly NameId[],
-  set: (spec: S, bodies: readonly NameId[]) => S,
-): SpecField<S> {
-  return nameListField<S>(
-    { id: 'bodies', label: 'pattern.bodies', hint: 'pattern.bodiesHint', kinds: ['face'] },
-    get,
-    set,
-    (hit, _, state) => pickedBody(hit, state),
   );
 }
 

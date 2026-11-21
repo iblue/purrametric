@@ -15,8 +15,8 @@ use pm_features::{
     ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
     ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
-    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
+    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
     TrimSurfaceFeature, TrimTool as KernelTrimTool,
 };
@@ -29,8 +29,8 @@ use pm_protocol::feature::{
     FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, InstanceIndex,
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
     OutlinePointView, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
-    PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, ThickenSide, Thread, ThreadDesignation, ThreadExtent,
-    ThreadStandard, ToolOperation, TrimKeep, TrimTool,
+    PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -276,7 +276,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
-            bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
+            seed: seed_view(f.seed(), names),
             merge: f.merge(),
         },
         Feature::Pattern(f) => pattern_view(f, names),
@@ -533,9 +533,40 @@ fn point_view(choice: &KernelPoint, names: &mut NameTable) -> PointChoice {
     }
 }
 
+/// The wire form of the seed of a pattern or a mirror.
+fn seed_view(seed: &KernelSeed, names: &mut NameTable) -> Seed {
+    match seed {
+        KernelSeed::Bodies(bodies) => Seed::Bodies {
+            bodies: bodies.iter().map(|r| names.id(r.name())).collect(),
+        },
+        KernelSeed::Features(features) => Seed::Features {
+            features: features.iter().map(|f| names.id(f)).collect(),
+        },
+    }
+}
+
+/// The seed of a pattern or a mirror from its wire form: the bodies as references in `input`, the features by their
+/// names, which the feature looks for among the features before it when it regenerates.
+///
+/// # Errors
+/// Those of making a reference to a body; [`Refusal::BadRequest`] for a number the session never gave.
+fn kernel_seed(seed: &Seed, input: &mut Input<'_>, names: &NameTable) -> Result<KernelSeed, Refusal> {
+    match seed {
+        Seed::Bodies { bodies } => Ok(KernelSeed::Bodies(
+            bodies
+                .iter()
+                .map(|&id| reference(id, input, names))
+                .collect::<Result<_, _>>()?,
+        )),
+        Seed::Features { features } => Ok(KernelSeed::Features(
+            features.iter().map(|&id| known(id, names)).collect::<Result<_, _>>()?,
+        )),
+    }
+}
+
 /// The wire form of a pattern: a linear or a circular pattern by its layout.
 fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
-    let bodies = f.bodies().iter().map(|r| names.id(r.name())).collect();
+    let seed = seed_view(f.seed(), names);
     let skip = f
         .skip()
         .iter()
@@ -553,7 +584,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             second,
             seed_only,
         } => FeatureSpec::LinearPattern {
-            bodies,
+            seed,
             first: linear(first),
             second: second.as_ref().map(linear),
             seed_only: *seed_only,
@@ -565,7 +596,7 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
             first,
             second,
         } => FeatureSpec::CircularPattern {
-            bodies,
+            seed,
             axis: axis_view(axis, names),
             flip: *flip,
             first: circular_view(first),
@@ -878,16 +909,13 @@ pub fn build_feature(
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
         }
-        FeatureSpec::Mirror { plane, bodies, merge } => {
+        FeatureSpec::Mirror { plane, seed, merge } => {
             let plane = kernel_choice(plane, input, names)?;
-            let bodies = bodies
-                .iter()
-                .map(|&id| reference(id, input, names))
-                .collect::<Result<Vec<_>, Refusal>>()?;
-            Ok(Feature::Mirror(MirrorFeature::new(name, plane, bodies, *merge)))
+            let seed = kernel_seed(seed, input, names)?;
+            Ok(Feature::Mirror(MirrorFeature::new(name, plane, seed, *merge)))
         }
         FeatureSpec::LinearPattern {
-            bodies,
+            seed,
             first,
             second,
             seed_only,
@@ -906,19 +934,16 @@ pub fn build_feature(
                 second: second.as_ref().map(&mut linear).transpose()?,
                 seed_only: *seed_only,
             };
-            let bodies = bodies
-                .iter()
-                .map(|&id| reference(id, input, names))
-                .collect::<Result<Vec<_>, Refusal>>()?;
+            let seed = kernel_seed(seed, input, names)?;
             Ok(Feature::Pattern(PatternFeature::new(
                 name,
                 layout,
-                bodies,
+                seed,
                 kernel_skip(skip),
             )))
         }
         FeatureSpec::CircularPattern {
-            bodies,
+            seed,
             axis,
             flip,
             first,
@@ -934,14 +959,11 @@ pub fn build_feature(
                     CircularSecond::Own { direction } => KernelSecond::Own(kernel_circular(&direction)),
                 }),
             };
-            let bodies = bodies
-                .iter()
-                .map(|&id| reference(id, input, names))
-                .collect::<Result<Vec<_>, Refusal>>()?;
+            let seed = kernel_seed(seed, input, names)?;
             Ok(Feature::Pattern(PatternFeature::new(
                 name,
                 layout,
-                bodies,
+                seed,
                 kernel_skip(skip),
             )))
         }
@@ -1339,20 +1361,20 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         Some(FeatureSpec::Fillet { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Chamfer { sets, .. }) => found.extend(sets.iter().flat_map(|s| s.targets.iter().copied())),
         Some(FeatureSpec::Hole { locations, scope, .. }) => found.extend(locations.iter().chain(scope)),
-        Some(FeatureSpec::Mirror { plane, bodies, .. }) => {
+        Some(FeatureSpec::Mirror { plane, seed, .. }) => {
             found.extend(plane.reference());
-            found.extend(bodies);
+            found.extend(seed.names());
         }
         Some(FeatureSpec::LinearPattern {
-            bodies, first, second, ..
+            seed, first, second, ..
         }) => {
             found.extend(first.direction.reference());
             found.extend(second.and_then(|d| d.direction.reference()));
-            found.extend(bodies);
+            found.extend(seed.names());
         }
-        Some(FeatureSpec::CircularPattern { bodies, axis, .. }) => {
+        Some(FeatureSpec::CircularPattern { seed, axis, .. }) => {
             found.extend(axis.reference());
-            found.extend(bodies);
+            found.extend(seed.names());
         }
         Some(FeatureSpec::DeleteFace { faces }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
@@ -1422,8 +1444,11 @@ pub fn connector_views(part: &Part, edit: &FeatureEdit, names: &mut NameTable) -
 /// That of [`Feature::pattern_markers`]; finding a replaced feature is O(features).
 pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<InstanceMarkerView> {
     let markers = edited_at(part, edit, names)
-        .and_then(|at| Some((&part.features()[at], part.state_before(at)?)))
-        .and_then(|(feature, input)| feature.pattern_markers(input).ok().flatten())
+        .and_then(|at| Some((at, part.state_before(at)?)))
+        .and_then(|(at, input)| {
+            let features = part.features();
+            features[at].pattern_markers(input, &features[..at]).ok().flatten()
+        })
         .unwrap_or_default();
     markers
         .iter()

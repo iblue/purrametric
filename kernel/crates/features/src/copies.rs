@@ -1,14 +1,16 @@
-//! Copies of bodies under a motion, named after their originals: the images of a mirror and the instances of a
-//! pattern. Copying, moving and naming a copy happen here and nowhere else.
+//! Copies under a motion, named after their originals: the images of a mirror and the instances of a pattern. Copying,
+//! moving and naming a copy happen here and nowhere else: the name of a copy ([`CopyOf`]), the copy of a body
+//! ([`image`]), and the name a feature gives what it creates, which for a feature regenerated as a copy is the name of
+//! the copy ([`Creator`]).
 
-use pm_naming::{Name, Token};
+use pm_naming::{Name, NameBody, Token};
 use pm_numerics::Transform;
 use pm_topology::{BodyId, FaceId};
 
 use crate::regeneration::Regeneration;
 
 /// The image of `body` under `motion` as a new body of the state of `ctx`, named after its original: the body and
-/// every face `Copy(original)` of the running feature, with `instance` as a second source where the feature makes
+/// every face `Copy(original)` of the running feature (as it names what it creates, [`Creator::created`]), with `instance` as a second source where the feature makes
 /// several copies of one original (the instance of a pattern, e.g. Linear Pattern 1 / Instance 2 / Instance 1); an
 /// edge or a vertex `Copy` of its original likewise if a feature prescribed that name ([`Name::is_implicit`] false),
 /// unnamed otherwise, for the naming at the end of the feature, which forms its name from the faces around.
@@ -26,17 +28,17 @@ use crate::regeneration::Regeneration;
 /// # Cost
 /// A copy of the body and an image of its geometry, O(objects of the body) plus O(faces of the world) to find them.
 pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform, instance: Option<&Name>) -> BodyId {
-    let feature = ctx.feature().clone();
+    let creator = ctx.creator().clone();
     let copy_of = |original: &Name| {
         let sources = std::iter::once(original).chain(instance).cloned().collect();
-        Name::created(feature.clone(), Token::Copy, sources)
+        creator.created(Token::Copy, sources)
     };
     let world = ctx.state_mut().world_mut();
-    let copy = world.copy_body(body);
-    world.transform_body(copy, motion);
-    let name = copy_of(world.body(copy).name());
-    world.body_mut(copy).set_name(name);
-    let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
+    let image = world.copy_body(body);
+    world.transform_body(image, motion);
+    let name = copy_of(world.body(image).name());
+    world.body_mut(image).set_name(name);
+    let faces: Vec<FaceId> = world.body(image).faces().map(|f| f.id()).collect();
     let (edges, vertices) = world.edges_and_vertices(&faces);
     for face in faces {
         let name = copy_of(world.face(face).name());
@@ -57,5 +59,141 @@ pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform
             None => world.vertex_mut(vertex).clear_name(),
         }
     }
-    copy
+    image
+}
+
+/// One copy made by a feature: the feature that makes it (a mirror or a pattern) and, where the feature makes several
+/// copies of one original, the instance (e.g. Linear Pattern 1 / Instance 2 / Instance 1).
+///
+/// The copy of an object named x is named `owner · Copy(x, instance)` ([`CopyOf::copied`]). Mapping names between an
+/// original and its copy happens here and nowhere else.
+///
+/// # Cost
+/// Two shared names, 16 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CopyOf {
+    /// The feature that makes the copy.
+    pub owner: Name,
+    /// The instance, if the owner makes several copies of one original.
+    pub instance: Option<Name>,
+}
+
+impl CopyOf {
+    /// The name of the copy of the object named `original`: `owner · Copy(original, instance)`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::CopyOf;
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let mirror = Name::numbered(None, Token::Mirror, 1);
+    /// let face = Name::created(Name::numbered(None, Token::Extrude, 1), Token::End, vec![]);
+    /// let copy = CopyOf { owner: mirror.clone(), instance: None };
+    /// assert_eq!(copy.copied(&face), Name::created(mirror, Token::Copy, vec![face]));
+    /// ```
+    pub fn copied(&self, original: &Name) -> Name {
+        let sources = std::iter::once(original).chain(&self.instance).cloned().collect();
+        Name::created(self.owner.clone(), Token::Copy, sources)
+    }
+
+    /// The original of a name of this copy: `x` for `owner · Copy(x, instance)`; none for any other name.
+    pub fn original_of(&self, name: &Name) -> Option<Name> {
+        let NameBody::Created {
+            creator,
+            role: Token::Copy,
+            sources,
+        } = name.body()
+        else {
+            return None;
+        };
+        if creator != &self.owner {
+            return None;
+        }
+        match (&self.instance, sources.as_slice()) {
+            (None, [original]) => Some(original.clone()),
+            (Some(instance), [a, b]) if a == instance => Some(b.clone()),
+            (Some(instance), [a, b]) if b == instance => Some(a.clone()),
+            _ => None,
+        }
+    }
+
+    /// `name` with every object of the features `seeds` replaced by its copy ([`CopyOf::copied`]), the rest of the
+    /// name as it is ([`Name::substituted`]): an object a seed feature created (its owning feature one of `seeds`)
+    /// becomes its copy, an edge between such faces the edge between their copies. What a reference of a later seed
+    /// feature names in the original names its copy.
+    ///
+    /// # Cost
+    /// O(nodes of the name), O(seeds) per node.
+    pub fn mapped(&self, name: &Name, seeds: &[Name]) -> Name {
+        name.substituted(&mut |n| {
+            let created = matches!(n.body(), NameBody::Created { .. });
+            let seeded = n.owning_feature().is_some_and(|f| seeds.contains(&f));
+            (created && seeded).then(|| self.copied(n))
+        })
+    }
+
+    /// `name` with every name of this copy taken back to its original ([`CopyOf::original_of`]), the rest as it is:
+    /// the inverse of [`CopyOf::mapped`] on what it maps.
+    ///
+    /// # Cost
+    /// O(nodes of the name).
+    pub fn unmapped(&self, name: &Name) -> Name {
+        name.substituted(&mut |n| self.original_of(n))
+    }
+}
+
+/// How a feature names what it creates: as itself, `feature · role(sources)`, or, regenerating as a copy made by
+/// another feature (an instance of a pattern, the image of a mirror), as the copy of the name it would give in the
+/// original: `owner · Copy(feature · role(sources'), instance)`, where sources' are the sources taken back to their
+/// originals ([`CopyOf::unmapped`]). So the copy of an object is named after the object, also where it was made from
+/// copies of other objects (a fillet of an instance on the edge of the instance).
+///
+/// Invariant: none beyond its parts. Established by [`Creator::of`] and [`Creator::copying`].
+///
+/// # Cost
+/// The feature and a [`CopyOf`], 24 bytes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Creator {
+    feature: Name,
+    copy: Option<CopyOf>,
+}
+
+impl Creator {
+    /// The creator of `feature` naming as itself.
+    pub fn of(feature: Name) -> Creator {
+        Creator { feature, copy: None }
+    }
+
+    /// The creator of `feature` regenerating as the copy `copy`.
+    pub fn copying(feature: Name, copy: CopyOf) -> Creator {
+        Creator {
+            feature,
+            copy: Some(copy),
+        }
+    }
+
+    /// The name of an object created in the role `role` from `sources`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{CopyOf, Creator};
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let pattern = Name::numbered(None, Token::LinearPattern, 1);
+    /// let instance = Name::numbered(Some(pattern.clone()), Token::Instance, 2);
+    /// let copy = CopyOf { owner: pattern, instance: Some(instance) };
+    /// let end = Name::created(extrude.clone(), Token::End, vec![]);
+    /// assert_eq!(Creator::of(extrude.clone()).created(Token::End, vec![]), end);
+    /// assert_eq!(Creator::copying(extrude, copy.clone()).created(Token::End, vec![]), copy.copied(&end));
+    /// ```
+    pub fn created(&self, role: Token, sources: Vec<Name>) -> Name {
+        match &self.copy {
+            None => Name::created(self.feature.clone(), role, sources),
+            Some(copy) => {
+                let sources = sources.iter().map(|s| copy.unmapped(s)).collect();
+                copy.copied(&Name::created(self.feature.clone(), role, sources))
+            }
+        }
+    }
 }

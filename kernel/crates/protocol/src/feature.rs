@@ -128,16 +128,16 @@ pub enum FeatureSpec {
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
         plane: PlaneChoice,
-        /// The bodies to mirror.
-        bodies: Vec<NameId>,
-        /// Unite every body with its image instead of leaving the image a body of its own; the bodies then are
-        /// solids that touch or overlap their images.
+        /// What to mirror: bodies, or features regenerated again in the mirror image.
+        seed: Seed,
+        /// Unite every body of the seed with its image instead of leaving the image a body of its own; the bodies
+        /// then are solids that touch or overlap their images. No effect on features.
         merge: bool,
     },
     /// Copies of bodies along one or two directions, each copy a body of its own.
     LinearPattern {
-        /// The bodies to copy, solids or sheets.
-        bodies: Vec<NameId>,
+        /// What to copy: bodies, or features regenerated again at every instance.
+        seed: Seed,
         /// The first direction.
         first: LinearDirection,
         /// The second direction, if any.
@@ -149,8 +149,8 @@ pub enum FeatureSpec {
     },
     /// Copies of bodies turned about an axis, each copy a body of its own.
     CircularPattern {
-        /// The bodies to copy, solids or sheets.
-        bodies: Vec<NameId>,
+        /// What to copy: bodies, or features regenerated again at every instance.
+        seed: Seed,
         /// The axis: a line; a plane or a planar face gives none.
         axis: AxisChoice,
         /// Reverses the sense of the turn, otherwise right-handed about the direction of the axis.
@@ -555,6 +555,41 @@ pub enum CircularSecond {
         /// The arm.
         direction: CircularDirection,
     },
+}
+
+/// What a pattern or a mirror copies.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase")]
+#[ts(export)]
+pub enum Seed {
+    /// Bodies, solids or sheets, each copied as a body of its own.
+    Bodies {
+        /// The bodies.
+        bodies: Vec<NameId>,
+    },
+    /// Features before the pattern or the mirror, regenerated again for every copy in the order of the part.
+    Features {
+        /// The features.
+        features: Vec<NameId>,
+    },
+}
+
+impl Seed {
+    /// The names the seed refers to: the bodies or the features.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::Seed;
+    ///
+    /// assert_eq!(Seed::Features { features: vec![NameId(4)] }.names(), &[NameId(4)]);
+    /// ```
+    pub fn names(&self) -> &[NameId] {
+        match self {
+            Seed::Bodies { bodies } => bodies,
+            Seed::Features { features } => features,
+        }
+    }
 }
 
 /// The index of an instance of a pattern: its place along the first and along the second direction, each counted

@@ -599,7 +599,7 @@ impl Part {
         let (outcome, record) = Trace::record(level, feature.name().to_text(), self.clock, || {
             Trace::span(Span::Feature, Module::Features, || {
                 Bug::guard(|| {
-                    let mut ctx = Regeneration::new(feature, input, &operation);
+                    let mut ctx = Regeneration::new(feature, input, &self.features[..at], &operation);
                     feature.regenerate(&mut ctx)?;
                     ctx.finish()?;
                     Ok(ctx.into_parts())

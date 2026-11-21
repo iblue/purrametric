@@ -1403,7 +1403,7 @@ describe('Viewport', () => {
       app.actions.beginFeature(
         {
           type: 'linearPattern',
-          bodies: [12],
+          seed: { type: 'bodies', bodies: [12] },
           first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3 },
           second: null,
           seedOnly: false,
@@ -1430,9 +1430,10 @@ describe('Viewport', () => {
     fireEvent.pointerUp(overlay, { button: 0, clientX: 51, clientY: 1 });
     expect(skipOfDraft()).toEqual([{ first: 2, second: 1 }]);
     const { mode } = app.store.getState();
-    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.bodies).toEqual([
-      12,
-    ]);
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.seed).toEqual({
+      type: 'bodies',
+      bodies: [12],
+    });
     const item = await screen.findByText(t('pattern.instance', { first: 2, second: 1 }));
     const remove = item.parentElement?.querySelector('button');
     if (remove === null || remove === undefined) {
@@ -1596,6 +1597,36 @@ describe('Viewport', () => {
     expect(mode.kind === 'editFeature' && mode.draft.spec).toMatchObject({
       type: 'plane',
       definition: { type: 'offset', base: { type: 'on', reference: 17 } },
+    });
+    expect(app.store.getState().selection).toEqual([]);
+  });
+
+  it('takes a feature clicked in the tree into the features a pattern copies', async () => {
+    const viewer = new ViewerDouble();
+    const { app } = renderShell({ viewer });
+    await row(feature('Extrude', 1));
+    const extrude = app.store.getState().part?.features[1]?.name;
+    act(() =>
+      app.actions.beginFeature(
+        {
+          type: 'linearPattern',
+          seed: { type: 'features', features: [] },
+          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3 },
+          second: null,
+          seedOnly: false,
+          skip: [],
+        },
+        null,
+        true,
+      ),
+    );
+    fireEvent.click(await screen.findByRole('listbox', { name: t('seed.features') }));
+    fireEvent.click(screen.getByRole('tab', { name: t('left.tree') }));
+    fireEvent.click(await row(feature('Extrude', 1)));
+    const { mode } = app.store.getState();
+    expect(mode.kind === 'editFeature' && mode.draft.spec.type === 'linearPattern' && mode.draft.spec.seed).toEqual({
+      type: 'features',
+      features: [extrude],
     });
     expect(app.store.getState().selection).toEqual([]);
   });

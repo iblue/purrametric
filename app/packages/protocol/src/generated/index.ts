@@ -132,6 +132,7 @@ export * from './Request';
 export * from './RequestBody';
 export * from './RequestError';
 export * from './RevolveExtent';
+export * from './Seed';
 export * from './ShapeSpec';
 export * from './SketchConstraintView';
 export * from './SketchCurveView';

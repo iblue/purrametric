@@ -208,11 +208,11 @@ impl PlanarSurfaceFeature {
                 loops.extend(profile_loops(&profile.loops, &place));
             }
         }
-        let feature = ctx.feature().clone();
+        let creator = ctx.creator().clone();
         let name = |cell: PlanarCell<'_>| match cell {
-            PlanarCell::Body => Name::created(feature.clone(), Token::Body, Vec::new()),
-            PlanarCell::Face(sources) => Name::created(feature.clone(), Token::Face, sources.to_vec()),
-            PlanarCell::Edge(source) => Name::created(feature.clone(), Token::Copy, vec![source.clone()]),
+            PlanarCell::Body => creator.created(Token::Body, Vec::new()),
+            PlanarCell::Face(sources) => creator.created(Token::Face, sources.to_vec()),
+            PlanarCell::Edge(source) => creator.created(Token::Copy, vec![source.clone()]),
         };
         ctx.operation(OperationKind::PlanarFaces, |world| {
             world.planar_faces(side, &loops, &curves, name)

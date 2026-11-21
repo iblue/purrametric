@@ -119,7 +119,7 @@ Ein Seed-Feature, an dem sich nach Regel 1 und 2 nichts bewegt, würde in jeder 
 
 Die letzten drei Zeilen sind nur zusammen mit dem Feature musterbar, das ihre Objekte erzeugt (sonst `NotPatternable`): ein Fillet mit seinem Extrude, ein Boolean mit den Features, die seine Bodies erzeugen. Ein Pattern als Seed ergibt ein Pattern von Patterns.
 
-**Scheitern:** Scheitert ein Seed-Feature in einer Instanz, scheitert das Pattern mit dem Fehler des Features und dem Index der Instanz (`InstanceFailed`). Ob zwei Instanzen zusammenfallen, entscheidet die Regel aus Abschnitt 4 mit der Box der Objekte, die die Seed-Features erzeugt haben.
+**Scheitern:** Scheitert ein Seed-Feature in einer Instanz, scheitert das Pattern mit dem Fehler des Features, dem Feature und dem Index der Instanz (`FeatureError::Instance`, Code `Instance.<Code des Features>`; beim Mirror `Image.<…>` ohne Index). Ob zwei Instanzen zusammenfallen, entscheidet die Regel aus Abschnitt 4 mit der Box der Objekte, die die Seed-Features erzeugt haben.
 
 **Namen:** Ein Objekt, das ein Seed-Feature in Instanz I erzeugt, heißt `P · Copy(x, I)`, wobei x der Name ist, den es im Seed trägt: dieselbe Regel wie für Bodies (Abschnitt 6). Ein Fillet auf der Edge einer Instanz referenziert also `Copy(…, I)`, und der Name überlebt, wenn n wächst.
 
@@ -191,7 +191,8 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
 
 1. **Bodies** (gebaut): Abschnitte 1 bis 4, 6, 7; Protokoll, Datei, UI.
 2. **Instances to Skip in der UI** (gebaut, Abschnitt 10): `PatternFeature::markers`, die Marker in der Antwort auf die Vorschau, Marker im Viewer, Liste auf der Seite.
-3. **Features als Seed** mit Geometry pattern (Abschnitte 8, 9), für Pattern und Mirror (Abschnitt 17).
+3. **Features als Seed** für Pattern und Mirror (gebaut, Abschnitte 8 und 17): `Seed` und die Regeneration als Kopie in `pm-features` (`seed.rs`), die eine Stelle der Namen (`Creator`, `CopyOf`, `Name::substituted`), `Feature::reflect`, Fehler `InstanceFailed` als `FeatureError::Instance`, Protokoll (`Seed`), Datei, UI (Wahl Features/Körper, Features per Klick im Baum).
+   **Geometry pattern** (Abschnitt 9) ist noch offen.
 4. **Propagate visual properties** (Abschnitt 15), für Pattern und Mirror.
 5. **Reference Geometry** (Abschnitt 14).
 7. **Instances to Vary** (Abschnitt 12).
@@ -203,6 +204,8 @@ Jede Stufe hat Kernel, Protokoll, Datei und UI und hält main grün.
 ### Offene Punkte
 
 - Zu entscheiden, ob eine Instanz, die mit einer früheren zusammenfällt, wie eine übersprungene behandelt wird, mit einer Warnung.
+- Wir wählen über den Baum; die Face → Feature braucht eine Antwort des Kernels, welchem Feature eine Face gehört.
+- Zu entscheiden zusammen mit den zusammenfallenden Instanzen.
 - Ob sie in einem Pattern zusammen vorkommen dürfen, ist zu prüfen; bis dahin hat ein Pattern eine Art.
 
 ## Nicht in diesem Umbau

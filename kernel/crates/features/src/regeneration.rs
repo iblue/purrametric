@@ -14,6 +14,7 @@ use pm_operations::{BoolOp, BooleanError, BooleanResult, CandidatePair};
 use pm_topology::{BodyId, EdgeId, FaceId, World};
 use pm_trace::Module;
 
+use crate::copies::{CopyOf, Creator};
 use crate::error::{
     CheckError, CheckFailure, FeatureError, FeatureWarning, OperationError, OperationFailure, OperationKind,
 };
@@ -30,6 +31,8 @@ use crate::state::State;
 /// per reference of the feature. Established by the part, which creates the context for every feature.
 pub struct Regeneration<'a> {
     feature: Name,
+    creator: Creator,
+    earlier: &'a [Feature],
     input: &'a State,
     state: State,
     references: Vec<&'a Reference>,
@@ -38,23 +41,51 @@ pub struct Regeneration<'a> {
 }
 
 impl<'a> Regeneration<'a> {
-    /// The context of `feature` on `input`.
+    /// The context of `feature` on `input`; `earlier` are the features before it in the part, which a pattern or a
+    /// mirror of features regenerates again.
     pub(crate) fn new(
         feature: &'a Feature,
         input: &'a State,
+        earlier: &'a [Feature],
         operation: &'a Cell<Option<OperationKind>>,
+    ) -> Regeneration<'a> {
+        Regeneration::with_creator(feature, input, earlier, operation, Creator::of(feature.name().clone()))
+    }
+
+    /// The context of `feature`, a seed feature of the feature of this context (a pattern or a mirror), on `input`,
+    /// regenerating as the copy `copy`: it names what it creates as that copy ([`Creator::copying`]); its operations
+    /// are noted where this context notes them.
+    pub(crate) fn copying<'b>(&'b self, feature: &'b Feature, input: &'b State, copy: CopyOf) -> Regeneration<'b> {
+        let creator = Creator::copying(feature.name().clone(), copy);
+        Regeneration::with_creator(feature, input, self.earlier, self.operation, creator)
+    }
+
+    /// The context of `feature` on `input`, naming with `creator`.
+    fn with_creator(
+        feature: &'a Feature,
+        input: &'a State,
+        earlier: &'a [Feature],
+        operation: &'a Cell<Option<OperationKind>>,
+        creator: Creator,
     ) -> Regeneration<'a> {
         let references = feature.references();
         let mut state = input.clone();
         state.clear_warnings();
         Regeneration {
             feature: feature.name().clone(),
+            creator,
+            earlier,
             input,
             state,
             resolutions: vec![None; references.len()],
             references,
             operation,
         }
+    }
+
+    /// The features before this one in the part, in their order.
+    pub(crate) fn earlier(&self) -> &'a [Feature] {
+        self.earlier
     }
 
     /// Records what the feature has to say about its result.
@@ -115,9 +146,15 @@ impl<'a> Regeneration<'a> {
         Ok(resolution)
     }
 
-    /// The name of an object this feature creates in the role `role` from `sources`.
+    /// The name of an object this feature creates in the role `role` from `sources` ([`Creator::created`]).
     pub fn created(&self, role: Token, sources: Vec<Name>) -> Name {
-        Name::created(self.feature.clone(), role, sources)
+        self.creator.created(role, sources)
+    }
+
+    /// How this feature names what it creates; cloned where a name is given inside an operation that borrows the
+    /// context.
+    pub fn creator(&self) -> &Creator {
+        &self.creator
     }
 
     /// Runs an operation on the world of the state and notes it as the running operation meanwhile, so that a bug

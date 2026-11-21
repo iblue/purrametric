@@ -373,6 +373,69 @@ impl Name {
         self.0.variants.get_or_build(|| compute_variants(self))
     }
 
+    /// The name with sub-names replaced: from the outside in, every sub-name for which `replace` gives a name is replaced
+    /// by it (and not looked into further), every other node is rebuilt from its replaced parts. Nodes in which nothing
+    /// is replaced are shared, not rebuilt. A sub-name that occurs several times is replaced at every occurrence.
+    ///
+    /// The structure stays: an edge stays the edge between the replaced faces, a link stays on its replaced base, so
+    /// that, e.g., the edge between two faces of a feature is mapped by mapping the faces.
+    ///
+    /// # Preconditions
+    /// A replacement of a face, edge or vertex name is again such a name, and replacing keeps the faces of an edge (or
+    /// the parts of a merge) distinct, as the constructors of [`Name::edge`] and [`Name::merged_or_single`] require.
+    ///
+    /// # Cost
+    /// O(nodes of the name) calls of `replace`, one node per rebuilt node.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_naming::{Name, Token};
+    ///
+    /// let extrude = Name::numbered(None, Token::Extrude, 1);
+    /// let side = Name::created(extrude.clone(), Token::Side, vec![]);
+    /// let cap = Name::created(extrude.clone(), Token::End, vec![]);
+    /// let other = Name::created(Name::numbered(None, Token::Extrude, 2), Token::End, vec![]);
+    /// // Every object of Extrude 1 is wrapped; the edge between them follows.
+    /// let wrapped = |n: &Name| {
+    ///     (n.owning_feature().as_ref() == Some(&extrude)).then(|| Name::created(n.clone(), Token::Copy, vec![]))
+    /// };
+    /// let edge = Name::edge(vec![side.clone(), cap.clone()]);
+    /// let copied = edge.substituted(&mut |n| wrapped(n));
+    /// assert_eq!(copied, Name::edge(vec![wrapped(&side).unwrap(), wrapped(&cap).unwrap()]));
+    /// // Without a replacement the name stays itself.
+    /// assert!(other.substituted(&mut |n| wrapped(n)).same_node(&other));
+    /// ```
+    pub fn substituted(&self, replace: &mut impl FnMut(&Name) -> Option<Name>) -> Name {
+        if let Some(replaced) = replace(self) {
+            return replaced;
+        }
+        let rebuilt = match &self.0.body {
+            NameBody::Numbered { owner: None, .. } => None,
+            NameBody::Numbered {
+                owner: Some(owner),
+                kind,
+                number,
+            } => {
+                let new = owner.substituted(replace);
+                (!new.same_node(owner)).then(|| Name::numbered(Some(new), *kind, *number))
+            }
+            NameBody::Created { creator, role, sources } => {
+                let new_creator = creator.substituted(replace);
+                let new_sources = substituted_all(sources, replace);
+                (new_sources.is_some() || !new_creator.same_node(creator))
+                    .then(|| Name::created(new_creator, *role, new_sources.unwrap_or_else(|| sources.clone())))
+            }
+            NameBody::Edge { faces } => substituted_all(faces, replace).map(Name::edge),
+            NameBody::Vertex { around } => substituted_all(around, replace).map(Name::vertex),
+            NameBody::Merged { parts } => substituted_all(parts, replace).map(Name::merged_or_single),
+            NameBody::Linked { base, link } => {
+                let new = base.substituted(replace);
+                (!new.same_node(base)).then(|| Name::linked(new, link.clone()))
+            }
+        };
+        rebuilt.unwrap_or_else(|| self.clone())
+    }
+
     /// True if a key somewhere in the name, also in embedded names, is ambiguous.
     ///
     /// # Cost
@@ -591,6 +654,12 @@ impl Name {
 }
 
 /// The root of `name`, empty if it is `name` itself.
+/// `names` each substituted ([`Name::substituted`]); none if every one stays the same node.
+fn substituted_all(names: &[Name], replace: &mut impl FnMut(&Name) -> Option<Name>) -> Option<Vec<Name>> {
+    let new: Vec<Name> = names.iter().map(|n| n.substituted(replace)).collect();
+    (!new.iter().zip(names).all(|(a, b)| a.same_node(b))).then_some(new)
+}
+
 fn compute_root(name: &Name) -> Option<Name> {
     let roots = |names: &[Name]| -> (Vec<Name>, bool) {
         let roots: Vec<Name> = names.iter().map(Name::root).collect();
@@ -1184,5 +1253,55 @@ mod tests {
         let text = "Sketch 1 · Region() ‹Sketch 1: Twin, Bounded(Sketch 1 / Circle 1 Left), Ambiguous›";
         assert_eq!(region.to_text(), text);
         assert_eq!(format!("{:?}", feature(Token::Fillet, 2)), "Fillet 2");
+    }
+
+    #[test]
+    fn substituting_reaches_sources_owners_links_and_vertices_and_shares_what_stays() {
+        let extrude = feature(Token::Extrude, 1);
+        let copy = |n: &Name| Name::created(feature(Token::LinearPattern, 1), Token::Copy, vec![n.clone()]);
+        let mut of_extrude = |n: &Name| (n.owning_feature().as_ref() == Some(&extrude)).then(|| copy(n));
+        let (a, b) = (side(entity(1, Token::Line, 1)), side(entity(1, Token::Line, 2)));
+        // A face made from a face of the extrusion: the source is replaced, the creator stays.
+        let blend = Name::created(
+            feature(Token::Fillet, 1),
+            Token::Blend,
+            vec![Name::edge(vec![a.clone(), b.clone()])],
+        );
+        assert_eq!(
+            blend.substituted(&mut of_extrude),
+            Name::created(
+                feature(Token::Fillet, 1),
+                Token::Blend,
+                vec![Name::edge(vec![copy(&a), copy(&b)])]
+            )
+        );
+        // A piece of a face of the extrusion is a name of the extrusion and replaced whole, links and all.
+        let split = piece(&a, feature(Token::Fillet, 2), FIRST_NUMBER, false);
+        assert_eq!(split.substituted(&mut of_extrude), copy(&split));
+        // A piece of another feature's face keeps its link on the replaced base.
+        let other = Name::edge(vec![
+            a.clone(),
+            Name::created(feature(Token::Extrude, 2), Token::End, vec![]),
+        ]);
+        let linked = piece(&other, feature(Token::Fillet, 2), FIRST_NUMBER, false);
+        let NameBody::Linked { link, .. } = &linked.0.body else {
+            panic!("a linked name")
+        };
+        let expected = Name::linked(
+            Name::edge(vec![
+                copy(&a),
+                Name::created(feature(Token::Extrude, 2), Token::End, vec![]),
+            ]),
+            link.clone(),
+        );
+        assert_eq!(linked.substituted(&mut of_extrude), expected);
+        let corner = Name::vertex(vec![a.clone(), b.clone()]);
+        assert_eq!(
+            corner.substituted(&mut of_extrude),
+            Name::vertex(vec![copy(&a), copy(&b)])
+        );
+        // Nothing to replace: the very node comes back.
+        let line = entity(1, Token::Line, 1);
+        assert!(line.substituted(&mut of_extrude).same_node(&line));
     }
 }

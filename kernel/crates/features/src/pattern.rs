@@ -1,6 +1,7 @@
-//! The pattern features: copies of bodies at the instances of a linear pattern (along one or two directions) or of a
-//! circular pattern (about an axis, in one or two arms). The seed, the instance (1, 1), is the original; every other
-//! instance is a copy of every chosen body moved by the rigid motion of the instance, a body of its own.
+//! The pattern features: copies of the seed (bodies or features, [`crate::Seed`]) at the instances of a linear pattern
+//! (along one or two directions) or of a circular pattern (about an axis, in one or two arms). The seed, the instance
+//! (1, 1), is the original; every other instance is a copy of it moved by the rigid motion of the instance: a body of
+//! its own per body, or the seed features regenerated again there.
 //!
 //! **Instances.** An instance has an index (i, j), each counted from 1 at the seed along a direction, and a rigid
 //! motion. The name of an instance depends only on its index, never on the counts or on the instances skipped, so that
@@ -14,15 +15,14 @@ use pm_numerics::{
     ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
     total_order_key,
 };
-use pm_topology::BodyId;
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
-use crate::copies::image;
+use crate::copies::CopyOf;
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
-use crate::tool::bodies_box;
+use crate::seed::{Seed, Seeds};
 
 /// The index of the seed: the first instance along both directions.
 pub const SEED: (u32, u32) = (1, 1);
@@ -41,11 +41,11 @@ pub struct InstanceMarker {
     pub point: Vec3,
 }
 
-/// What the instances of a pattern are placed by: the bodies, the box of the bodies, and every instance of the layout
-/// in the order of their indices, the seed first.
-struct Placed {
-    bodies: Vec<BodyId>,
-    seed: Box3,
+/// What the instances of a pattern are placed by: the seed, its box ([`Seeds::bounds`]), and every instance of the
+/// layout in the order of their indices, the seed first.
+struct Placed<'f> {
+    seeds: Seeds<'f>,
+    bounds: Box3,
     instances: Vec<Instance>,
 }
 
@@ -234,17 +234,17 @@ fn step(direction: &CircularDirection) -> Result<f64, ParameterError> {
 
 /// Copies of bodies of the part at the instances of a linear or a circular pattern.
 ///
-/// Invariant: none beyond its fields; the layout, the instances to skip and that there is a body to copy are checked
-/// when it regenerates.
+/// Invariant: none beyond its fields; the layout, the instances to skip and that there is something to copy are
+/// checked when it regenerates.
 ///
 /// # Cost
-/// The header, the layout with up to two references and a pointer per body and per instance to skip: about 200 bytes
-/// plus 8 per body and per skipped instance.
+/// The header, the layout with up to two references and a pointer per body or seed feature and per instance to skip:
+/// about 200 bytes plus 8 per body or feature and per skipped instance.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PatternFeature {
     header: FeatureHeader,
     layout: PatternLayout,
-    bodies: Vec<Reference>,
+    seed: Seed,
     skip: Vec<(u32, u32)>,
 }
 
@@ -255,7 +255,7 @@ impl PatternFeature {
     /// # Parameters
     /// - `name`: the name of the feature.
     /// - `layout`: where the instances lie.
-    /// - `bodies`: references to the bodies to copy, solids or sheets.
+    /// - `seed`: what to copy, bodies (solids or sheets) or features of the part before the pattern.
     /// - `skip`: indices of instances not to make, each counted from 1 at the seed along a direction; an index that is
     ///   no instance of the layout is ignored, so that it takes effect again when a count grows.
     ///
@@ -264,23 +264,23 @@ impl PatternFeature {
     ///
     /// # Examples
     /// ```
-    /// use pm_features::{AxisChoice, BaseAxis, LinearDirection, PatternFeature, PatternLayout};
+    /// use pm_features::{AxisChoice, BaseAxis, LinearDirection, PatternFeature, PatternLayout, Seed};
     /// use pm_naming::{Name, Token};
     ///
     /// let first = LinearDirection { direction: AxisChoice::Base(BaseAxis::X), flip: false, spacing: 20.0, count: 4 };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
-    /// let pattern = PatternFeature::new(name.clone(), layout, Vec::new(), vec![(3, 1)]);
+    /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)]);
     /// assert_eq!(pattern.header().name(), &name);
     /// assert_eq!(pattern.layout().kind(), Token::LinearPattern);
     /// assert_eq!(pattern.skip(), &[(3, 1)]);
-    /// assert!(pattern.bodies().is_empty() && pattern.references().is_empty());
+    /// assert!(pattern.seed().references().is_empty() && pattern.references().is_empty());
     /// ```
-    pub fn new(name: Name, layout: PatternLayout, bodies: Vec<Reference>, skip: Vec<(u32, u32)>) -> PatternFeature {
+    pub fn new(name: Name, layout: PatternLayout, seed: Seed, skip: Vec<(u32, u32)>) -> PatternFeature {
         PatternFeature {
             header: FeatureHeader::new(name),
             layout,
-            bodies,
+            seed,
             skip,
         }
     }
@@ -300,9 +300,9 @@ impl PatternFeature {
         &self.layout
     }
 
-    /// The bodies to copy.
-    pub fn bodies(&self) -> &[Reference] {
-        &self.bodies
+    /// What to copy.
+    pub fn seed(&self) -> &Seed {
+        &self.seed
     }
 
     /// The indices of the instances not to make.
@@ -311,13 +311,13 @@ impl PatternFeature {
     }
 
     /// The references: the objects of the directions or the axis that are no base axes, in the order of the layout,
-    /// then the bodies.
+    /// then the bodies of the seed.
     pub fn references(&self) -> Vec<&Reference> {
         self.layout
             .axis_choices()
             .into_iter()
             .filter_map(AxisChoice::reference)
-            .chain(&self.bodies)
+            .chain(self.seed.references())
             .collect()
     }
 
@@ -331,7 +331,7 @@ impl PatternFeature {
             .axis_choices_mut()
             .into_iter()
             .filter_map(AxisChoice::reference_mut)
-            .chain(&mut self.bodies)
+            .chain(self.seed.references_mut())
             .nth(index)
             .unwrap_or_else(|| panic!("the pattern has no reference at {index}"));
         *slot = reference;
@@ -360,17 +360,20 @@ impl PatternFeature {
     ///    the seed not among the instances to skip.
     /// 2. **Resolving:** the directions or the axis (`AxisChoice::chosen`: an object gives a line, a normal or
     ///    nothing), each reversed with its flag; a linear direction takes the direction of a line or a normal, the
-    ///    axis of a circular pattern needs a line. Then the bodies by the common rules
-    ///    ([`Regeneration::resolve_bodies`]), at least one.
+    ///    axis of a circular pattern needs a line. Then the seed ([`Seed::resolve`]): the bodies by the common rules, or
+    ///    the seed features.
     /// 3. **Instances:** the indices of the layout ([`PatternLayout`]) in their order, each with its motion; for two
     ///    linear directions first the check that they are not parallel: |d₁ × d₂| times the diagonal of the box of the
-    ///    bodies at most the linear resolution.
+    ///    seed at most the linear resolution. The box of the seed is that of the bodies or of the faces the seed
+    ///    features created.
     /// 4. **Coincidence:** two instances, the seed among them, coincide if their motions move every corner of the
-    ///    box of the bodies to the same point within the linear resolution. The images of the centre of the box are
+    ///    box of the seed to the same point within the linear resolution. The images of the centre of the box are
     ///    sorted along x, and only instances whose centres lie within the linear resolution along x are compared.
     /// 5. **Copies:** per instance that is not skipped, in the order of the indices, per body in the order of their
     ///    names, a copy moved by the motion of the instance and named after its original with the name of the
-    ///    instance (`copies::image`, [`PatternFeature::instance_name`]): a body of its own, never united.
+    ///    instance (`copies::image`, [`PatternFeature::instance_name`]): a body of its own, never united; or the seed
+    ///    features regenerated again where the motion puts them ([`crate::Seed`]), each on the state the one before
+    ///    left, the objects they create named as copies with the name of the instance.
     /// 6. **Naming** at the end of the feature, as for every feature.
     ///
     /// A pattern whose instances are all skipped, or whose counts are all 1, copies nothing and leaves the part as it
@@ -380,30 +383,39 @@ impl PatternFeature {
     /// [`ParameterError::InstanceCountZero`], [`ParameterError::LengthNotPositive`],
     /// [`ParameterError::AngleNotPositive`], [`ParameterError::AngleAboveFullTurn`] and [`ParameterError::SkipSeed`]
     /// for the numbers; [`FeatureError::Reference`] for a direction, the axis or a body;
-    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; [`ParameterError::TooFewBodies`] without a
-    /// body; [`ParameterError::DirectionsParallel`]; [`ParameterError::InstancesCoincide`].
+    /// [`ParameterError::NoDirection`], [`ParameterError::NoAxisLine`]; those of [`Seed::resolve`];
+    /// [`ParameterError::DirectionsParallel`]; [`ParameterError::InstancesCoincide`]; [`FeatureError::Instance`] with
+    /// the index for a seed feature that fails in an instance.
     ///
     /// # Cost
-    /// The resolutions; the box of the bodies; O(N log N) for N instances to sort them plus the pairs compared; per
-    /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them.
+    /// The resolutions; the box of the seed; O(N log N) for N instances to sort them plus the pairs compared; per
+    /// instance and body a copy, O(objects of the body) plus O(faces of the world) to find them; per instance and seed
+    /// feature its regeneration.
     pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
         self.layout.check().map_err(FeatureError::Parameter)?;
         if self.skip.contains(&SEED) {
             return Err(FeatureError::Parameter(ParameterError::SkipSeed));
         }
         let Placed {
-            bodies,
-            seed,
+            seeds,
+            bounds,
             mut instances,
         } = self.placed(ctx)?;
         instances.retain(|(index, _)| *index == SEED || !self.skip.contains(index));
-        coincidence(&instances, &seed).map_err(FeatureError::Parameter)?;
+        coincidence(&instances, &bounds).map_err(FeatureError::Parameter)?;
         let feature = ctx.feature().clone();
         for (index, motion) in instances.iter().filter(|(index, _)| *index != SEED) {
-            let instance = PatternFeature::instance_name(&feature, *index);
-            for &body in &bodies {
-                image(ctx, body, motion, Some(&instance));
-            }
+            let copy = CopyOf {
+                owner: feature.clone(),
+                instance: Some(PatternFeature::instance_name(&feature, *index)),
+            };
+            seeds
+                .copy(ctx, motion, &copy)
+                .map_err(|(feature, error)| FeatureError::Instance {
+                    index: Some(*index),
+                    feature,
+                    error: Box::new(error),
+                })?;
         }
         Ok(())
     }
@@ -421,8 +433,11 @@ impl PatternFeature {
     /// The resolutions, the box of the bodies and O(N log N) for N instances.
     pub fn markers(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<InstanceMarker>, FeatureError> {
         self.layout.check().map_err(FeatureError::Parameter)?;
-        let Placed { seed, instances, .. } = self.placed(ctx)?;
-        let centre = seed.center();
+        let Placed { bounds, instances, .. } = self.placed(ctx)?;
+        if bounds.is_empty() {
+            return Ok(Vec::new());
+        }
+        let centre = bounds.center();
         Ok(instances
             .iter()
             .filter(|(index, _)| *index != SEED)
@@ -433,13 +448,13 @@ impl PatternFeature {
             .collect())
     }
 
-    /// Steps 2 and 3 of [`PatternFeature::regenerate`]: the bodies resolved, the box of the bodies, and every instance
-    /// with its motion ([`PatternFeature::instances`]).
+    /// Steps 2 and 3 of [`PatternFeature::regenerate`]: the seed resolved, its box, and every instance with its motion
+    /// ([`PatternFeature::instances`]).
     ///
     /// # Errors
     /// [`FeatureError::Reference`] for a direction, the axis or a body; [`ParameterError::NoDirection`],
-    /// [`ParameterError::NoAxisLine`], [`ParameterError::TooFewBodies`], [`ParameterError::DirectionsParallel`].
-    fn placed(&self, ctx: &mut Regeneration<'_>) -> Result<Placed, FeatureError> {
+    /// [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`]; those of [`Seed::resolve`].
+    fn placed<'r>(&self, ctx: &mut Regeneration<'r>) -> Result<Placed<'r>, FeatureError> {
         let mut axes = Vec::new();
         let mut index = 0;
         for choice in self.layout.axis_choices() {
@@ -448,16 +463,12 @@ impl PatternFeature {
             let input = ctx.input();
             axes.push(choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?);
         }
-        let resolved = ctx.resolve_bodies(index..index + self.bodies.len())?;
-        if resolved.is_empty() {
-            return Err(FeatureError::Parameter(ParameterError::TooFewBodies { count: 0 }));
-        }
-        let bodies: Vec<_> = resolved.iter().map(|(_, body)| *body).collect();
-        let seed = bodies_box(ctx.input(), &bodies);
-        let instances = self.instances(ctx, &axes, &seed)?;
+        let seeds = self.seed.resolve(ctx, index)?;
+        let bounds = seeds.bounds(ctx.input());
+        let instances = self.instances(ctx, &axes, &bounds)?;
         Ok(Placed {
-            bodies,
-            seed,
+            seeds,
+            bounds,
             instances,
         })
     }
@@ -551,7 +562,7 @@ impl PatternFeature {
 }
 
 /// Fails if two of `instances` coincide: their motions move every corner of `seed` to the same point within the linear
-/// resolution.
+/// resolution. A seed without a box (seed features that left no face) has nothing to coincide.
 ///
 /// The images of the centre of `seed` are sorted along x; two instances whose corners all coincide have centres within
 /// the linear resolution, so only those whose centres lie that close along x are compared.
@@ -562,6 +573,9 @@ impl PatternFeature {
 /// # Cost
 /// O(N log N) for N instances to sort, plus 8 points per pair of instances compared.
 fn coincidence(instances: &[Instance], seed: &Box3) -> Result<(), ParameterError> {
+    if seed.is_empty() {
+        return Ok(());
+    }
     let centre = seed.center();
     let mut order: Vec<(Vec3, usize)> = instances
         .iter()

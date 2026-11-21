@@ -1,20 +1,12 @@
-// The circular pattern: copies of bodies turned about an axis, in one arm or two arms that turn opposite ways, each
-// copy a body of its own. The axis is an axis of the world or a picked object that gives a line; the kernel decides
+// The circular pattern: copies of features or bodies turned about an axis, in one arm or two arms that turn opposite
+// ways; a copy of a body is a body of its own, a copy of features the features regenerated again there. The axis is an axis of the world or a picked object that gives a line; the kernel decides
 // which objects do.
 import type { CircularDirection, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
 import { FULL_TURN } from './expression';
-import {
-  CheckField,
-  ChoiceField,
-  type ChoiceOption,
-  MeasureField,
-  Section,
-  SelectionBox,
-  WholeNumberField,
-} from './fields';
+import { CheckField, ChoiceField, type ChoiceOption, MeasureField, Section, WholeNumberField } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -22,9 +14,9 @@ import {
   ON_BOTH_TABS,
   openPage,
   type SpecOf,
-  startingBodies,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
+import { SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 
 type CircularSpec = SpecOf<'circularPattern'>;
 type Arm = Revived<CircularDirection>;
@@ -48,10 +40,10 @@ const AXIS = axisChoiceField<CircularSpec>(
   DEFAULT_AXIS,
 );
 
-/** The field of the bodies to copy. */
-const BODIES = bodiesField<CircularSpec>(
-  (spec) => spec.bodies,
-  (spec, bodies) => ({ ...spec, bodies }),
+/** The fields of what to copy: features or bodies. */
+const SEED = seedFields<CircularSpec>(
+  (spec) => spec.seed,
+  (spec, seed) => ({ ...spec, seed }),
 );
 
 /** The options of the spacing of an arm. */
@@ -60,9 +52,9 @@ const SPACING_MODES: readonly ChoiceOption<SpacingMode>[] = [
   { value: 'instance', label: 'pattern.spacingMode.instance' },
 ];
 
-/** Whether the pattern has a body to copy. */
+/** Whether the pattern has something to copy. */
 export function complete(spec: CircularSpec): boolean {
-  return spec.bodies.length > 0;
+  return seedComplete(spec.seed);
 }
 
 /**
@@ -82,7 +74,7 @@ export function withSpacingMode(arm: Arm, mode: SpacingMode): Arm {
 }
 
 /**
- * The parameters of a new circular pattern: the bodies of the selected faces, or the one body of the part,
+ * The parameters of a new circular pattern: the selected features, or the bodies to start with (`startingSeed`),
  * `DEFAULT_CIRCULAR_COUNT` times spread evenly over a full turn about Z.
  *
  * # Preconditions
@@ -91,7 +83,7 @@ export function withSpacingMode(arm: Arm, mode: SpacingMode): Arm {
 export function newCircularPattern(state: AppState): CircularSpec {
   return {
     type: 'circularPattern',
-    bodies: startingBodies(state),
+    seed: startingSeed(state),
     axis: DEFAULT_AXIS,
     flip: false,
     first: { spacing: { type: 'equal', total: FULL_TURN }, count: DEFAULT_CIRCULAR_COUNT },
@@ -180,8 +172,14 @@ function CircularPatternPage({ spec, failure, change }: FeaturePageProps<'circul
           />
         )}
       </Section>
-      <Section title="pattern.bodiesSection" icon="solidBody">
-        <SelectionBox field={BODIES} spec={spec} change={change} />
+      <Section title="pattern.seedSection" icon="solidBody">
+        <SeedRows
+          fields={SEED}
+          spec={spec}
+          seed={spec.seed}
+          change={change}
+          setSeed={(seed) => change({ ...spec, seed })}
+        />
       </Section>
       <Section title="pattern.skipSection" icon="circularPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
@@ -195,7 +193,7 @@ export const CIRCULAR_PATTERN_FEATURE: FeatureModule<'circularPattern'> = {
   kind: 'circularPattern',
   icon: 'circularPattern',
   label: 'token.CircularPattern',
-  fields: () => [AXIS, BODIES],
+  fields: () => [AXIS, SEED.features, SEED.bodies],
   previewable: complete,
   previewModes: true,
   complete,

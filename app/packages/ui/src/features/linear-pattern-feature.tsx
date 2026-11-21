@@ -1,10 +1,11 @@
-// The linear pattern: copies of bodies along one or two directions, each copy a body of its own. A direction is an
-// axis of the world or a picked object; the kernel takes the direction of a line or the normal of a plane from it.
+// The linear pattern: copies of features or bodies along one or two directions; a copy of a body is a body of its own,
+// a copy of features the features regenerated again there. A direction is an axis of the world or a picked object; the
+// kernel takes the direction of a line or the normal of a plane from it.
 import type { LinearDirection, Revived } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import { CheckField, MeasureField, Section, SelectionBox, WholeNumberField } from './fields';
+import { CheckField, MeasureField, Section, WholeNumberField } from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -13,9 +14,9 @@ import {
   openPage,
   type SpecField,
   type SpecOf,
-  startingBodies,
 } from './feature-module';
-import { type Axis, AxisRow, axisChoiceField, bodiesField, MIN_INSTANCES, SkipList } from './pattern';
+import { type Axis, AxisRow, axisChoiceField, MIN_INSTANCES, SkipList } from './pattern';
+import { SeedRows, seedComplete, seedFields, startingSeed } from './seed';
 
 type LinearSpec = SpecOf<'linearPattern'>;
 type Direction = Revived<LinearDirection>;
@@ -49,15 +50,15 @@ const SECOND = axisChoiceField<LinearSpec>(
   DEFAULT_DIRECTION,
 );
 
-/** The field of the bodies to copy. */
-const BODIES = bodiesField<LinearSpec>(
-  (spec) => spec.bodies,
-  (spec, bodies) => ({ ...spec, bodies }),
+/** The fields of what to copy: features or bodies. */
+const SEED = seedFields<LinearSpec>(
+  (spec) => spec.seed,
+  (spec, seed) => ({ ...spec, seed }),
 );
 
-/** Whether the pattern has a body to copy. */
+/** Whether the pattern has something to copy. */
 export function complete(spec: LinearSpec): boolean {
-  return spec.bodies.length > 0;
+  return seedComplete(spec.seed);
 }
 
 /**
@@ -78,8 +79,8 @@ export function secondAcross(first: Direction): Direction {
 }
 
 /**
- * The parameters of a new linear pattern: the bodies of the selected faces, or the one body of the part, copied once
- * along X by `DEFAULT_LINEAR_SPACING`.
+ * The parameters of a new linear pattern: the selected features, or the bodies to start with (`startingSeed`),
+ * copied once along X by `DEFAULT_LINEAR_SPACING`.
  *
  * # Preconditions
  * None.
@@ -87,7 +88,7 @@ export function secondAcross(first: Direction): Direction {
 export function newLinearPattern(state: AppState): LinearSpec {
   return {
     type: 'linearPattern',
-    bodies: startingBodies(state),
+    seed: startingSeed(state),
     first: { direction: DEFAULT_DIRECTION, flip: false, spacing: DEFAULT_LINEAR_SPACING, count: DEFAULT_LINEAR_COUNT },
     second: null,
     seedOnly: false,
@@ -174,8 +175,14 @@ function LinearPatternPage({ spec, failure, change }: FeaturePageProps<'linearPa
           </>
         )}
       </Section>
-      <Section title="pattern.bodiesSection" icon="solidBody">
-        <SelectionBox field={BODIES} spec={spec} change={change} />
+      <Section title="pattern.seedSection" icon="solidBody">
+        <SeedRows
+          fields={SEED}
+          spec={spec}
+          seed={spec.seed}
+          change={change}
+          setSeed={(seed) => change({ ...spec, seed })}
+        />
       </Section>
       <Section title="pattern.skipSection" icon="linearPattern">
         <SkipList skip={spec.skip} change={(skip) => change({ ...spec, skip })} />
@@ -189,7 +196,8 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   kind: 'linearPattern',
   icon: 'linearPattern',
   label: 'token.LinearPattern',
-  fields: (spec) => (spec.second === null ? [FIRST, BODIES] : [FIRST, SECOND, BODIES]),
+  fields: (spec) =>
+    spec.second === null ? [FIRST, SEED.features, SEED.bodies] : [FIRST, SECOND, SEED.features, SEED.bodies],
   previewable: complete,
   previewModes: true,
   complete,
