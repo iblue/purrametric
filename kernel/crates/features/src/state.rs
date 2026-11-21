@@ -7,7 +7,7 @@ use pm_analysis::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame};
 use pm_naming::{EntityKind, Locator, Name};
 use pm_numerics::{Box3, Transform, Vec3, equal_exact};
-use pm_sketch::{Region, Sketch, SketchObject};
+use pm_sketch::{Region, Sketch, SketchEdit, SketchError, SketchObject};
 use pm_topology::{BodyId, World};
 
 use crate::error::{FeatureError, FeatureWarning};
@@ -205,6 +205,34 @@ impl State {
             ..(**entry).clone()
         };
         *entry = Arc::new(moved);
+    }
+
+    /// Solves the sketch named `name` again with `edits` (e.g. a dimension with another value, for an instance of a
+    /// pattern that varies it): the geometry derived from the model stays as it was derived, the regions are formed
+    /// again.
+    ///
+    /// # Preconditions
+    /// The state has a sketch named `name`.
+    ///
+    /// # Errors
+    /// The error of the solve or of the regions.
+    ///
+    /// # Cost
+    /// A solve of the sketch and its regions.
+    pub(crate) fn solve_sketch_with(&mut self, name: &Name, edits: &[SketchEdit]) -> Result<(), SketchError> {
+        let entry = self
+            .sketches
+            .iter_mut()
+            .find(|s| s.name == *name)
+            .unwrap_or_else(|| panic!("the sketch {} to solve is in the state", name.to_text()));
+        let (sketch, _) = entry.sketch.edit(edits)?;
+        let regions = sketch.regions()?;
+        *entry = Arc::new(SketchEntry {
+            name: name.clone(),
+            sketch,
+            regions,
+        });
+        Ok(())
     }
 
     /// Takes the sketches of `names` over from `other` as they are there, e.g. a sketch moved for a copy back to its

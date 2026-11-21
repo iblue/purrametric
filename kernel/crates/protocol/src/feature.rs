@@ -1305,15 +1305,33 @@ mod tests {
     }
 }
 
-/// A number of a seed feature of a pattern, with its value in the seed, for the user to pick it as one to vary.
+/// A number of the seed of a pattern that can vary: a parameter of a seed feature, or a dimension of a sketch the seed
+/// features use.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum VariedNumber {
+    /// A parameter of the seed feature.
+    Parameter {
+        /// The parameter.
+        parameter: FeatureParameter,
+    },
+    /// A dimension of the sketch.
+    Dimension {
+        /// The constraint of the dimension.
+        dimension: NameId,
+    },
+}
+
+/// A number of the seed of a pattern, with its value in the seed, for the user to pick it as one to vary.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct SeedParameterView {
-    /// The seed feature.
+    /// The seed feature, or for a dimension its sketch.
     pub feature: NameId,
-    /// Its number.
-    pub parameter: FeatureParameter,
+    /// The number.
+    pub number: VariedNumber,
     /// The value in the seed, in mm or rad.
     pub value: f64,
     /// Whether the number is an angle; else a length.
@@ -1337,10 +1355,10 @@ pub struct Vary {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct Variation {
-    /// The seed feature.
+    /// The seed feature, or for a dimension its sketch.
     pub feature: NameId,
-    /// Its number.
-    pub parameter: FeatureParameter,
+    /// The number.
+    pub number: VariedNumber,
     /// The increment per instance along the first direction or arm.
     pub first: f64,
     /// The increment per instance along the second direction or arm.
@@ -1363,10 +1381,10 @@ pub struct ModifiedInstance {
 #[serde(rename_all = "camelCase")]
 #[ts(export)]
 pub struct ParameterValue {
-    /// The seed feature.
+    /// The seed feature, or for a dimension its sketch.
     pub feature: NameId,
-    /// Its number.
-    pub parameter: FeatureParameter,
+    /// The number.
+    pub number: VariedNumber,
     /// The value, in mm or rad.
     pub value: f64,
 }

@@ -99,7 +99,7 @@ pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
-pub use seed::Seed;
+pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::SketchFeature;
 pub use state::{PlaneEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;

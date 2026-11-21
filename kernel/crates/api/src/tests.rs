@@ -13,7 +13,7 @@ use pm_protocol::feature::{
     HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance,
     OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
     PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide,
-    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, Vary,
+    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3316,7 +3316,9 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         vary: Vary {
             variations: vec![Variation {
                 feature: extrusion,
-                parameter: FeatureParameter::Extent,
+                number: VariedNumber::Parameter {
+                    parameter: FeatureParameter::Extent,
+                },
                 first: 2.0,
                 second: 0.0,
             }],
@@ -3324,7 +3326,9 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
                 index: InstanceIndex { first: 2, second: 1 },
                 values: vec![ParameterValue {
                     feature: extrusion,
-                    parameter: FeatureParameter::Extent,
+                    number: VariedNumber::Parameter {
+                        parameter: FeatureParameter::Extent,
+                    },
                     value: 7.0,
                 }],
             }],
@@ -3338,10 +3342,12 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
         panic!("a preview")
     };
     assert_eq!(
-        seed_parameters,
-        vec![SeedParameterView {
+        seed_parameters[..1],
+        [SeedParameterView {
             feature: extrusion,
-            parameter: FeatureParameter::Extent,
+            number: VariedNumber::Parameter {
+                parameter: FeatureParameter::Extent,
+            },
             value: 10.0,
             angle: false,
         }]

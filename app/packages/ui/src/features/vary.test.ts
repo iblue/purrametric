@@ -4,18 +4,34 @@ import { describe, expect, it } from 'vitest';
 import { NO_VARY, pageSeedParameters, parameterKey, withModifiedValue, withVariation } from './vary';
 
 /** The length of the extrusion 4 and the radius of the second set of the fillet 7. */
-const LENGTH = { feature: 4, parameter: { type: 'extent' as const }, value: 10, angle: false };
-const RADIUS = { feature: 7, parameter: { type: 'radius' as const, set: 1 }, value: 2, angle: false };
+const LENGTH = {
+  feature: 4,
+  number: { type: 'parameter' as const, parameter: { type: 'extent' as const } },
+  value: 10,
+  angle: false,
+};
+const RADIUS = {
+  feature: 7,
+  number: { type: 'parameter' as const, parameter: { type: 'radius' as const, set: 1 } },
+  value: 2,
+  angle: false,
+};
+
+/** The dimension 31 of the sketch 3. */
+const WIDTH = { feature: 3, number: { type: 'dimension' as const, dimension: 31 }, value: 4, angle: false };
 
 describe('the instances to vary', () => {
   it('tell numbers apart by feature, kind and set', () => {
-    expect(parameterKey(4, { type: 'extent' })).toBe('4:extent');
-    expect(parameterKey(7, { type: 'radius', set: 1 })).not.toBe(parameterKey(7, { type: 'radius', set: 0 }));
+    expect(parameterKey(4, LENGTH.number)).toBe('4:extent');
+    expect(parameterKey(7, RADIUS.number)).not.toBe(
+      parameterKey(7, { type: 'parameter', parameter: { type: 'radius', set: 0 } }),
+    );
+    expect(parameterKey(3, WIDTH.number)).toBe('3:dimension:31');
   });
 
   it('vary a number once, by no increment yet', () => {
     const varied = withVariation(NO_VARY, LENGTH);
-    expect(varied.variations).toEqual([{ feature: 4, parameter: { type: 'extent' }, first: 0, second: 0 }]);
+    expect(varied.variations).toEqual([{ feature: 4, number: LENGTH.number, first: 0, second: 0 }]);
     expect(withVariation(varied, LENGTH)).toBe(varied);
   });
 
@@ -23,9 +39,9 @@ describe('the instances to vary', () => {
     const once = withModifiedValue(NO_VARY, 3, 1, LENGTH, 12);
     const twice = withModifiedValue(once, 3, 1, LENGTH, 14);
     expect(twice.modified).toEqual([
-      { index: { first: 3, second: 1 }, values: [{ feature: 4, parameter: { type: 'extent' }, value: 14 }] },
+      { index: { first: 3, second: 1 }, values: [{ feature: 4, number: LENGTH.number, value: 14 }] },
     ]);
-    const other = withModifiedValue(twice, 3, 1, RADIUS, 3);
+    const other = withModifiedValue(twice, 3, 1, WIDTH, 3);
     expect(other.modified[0]?.values).toHaveLength(2);
     expect(withModifiedValue(other, 2, 1, LENGTH, 11).modified).toHaveLength(2);
   });

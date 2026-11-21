@@ -1,7 +1,8 @@
-// Instances to vary of a pattern of features on its page: numbers of seed features that change from instance to
-// instance by an increment per direction, and instances with numbers of their own. Which numbers a seed feature has,
+// Instances to vary of a pattern of features on its page: numbers of the seed (parameters of seed features, dimensions
+// of the sketches they use) that change from instance to instance by an increment per direction, and instances with
+// numbers of their own. Which numbers a seed feature has,
 // with its values and units, the kernel tells with the preview; the page only lists and edits them.
-import type { FeatureParameter, NameId, Revived, SeedParameterView, Vary } from '@purrametric/protocol';
+import type { FeatureParameter, NameId, Revived, SeedParameterView, VariedNumber, Vary } from '@purrametric/protocol';
 import { type AppState, shownAnswer } from '@purrametric/store';
 import { useState } from 'react';
 
@@ -24,13 +25,21 @@ export const NO_VARY: VarySpec = { variations: [], modified: [] };
 /** The least index of an instance along a direction: the seed. */
 const FIRST_INDEX = 1;
 
+/** A number of the seed that can vary: a parameter of a seed feature or a dimension of a sketch. */
+type Number = Revived<VariedNumber>;
+
 /**
- * A key that tells numbers of features apart: the feature, the kind of the number and its set.
+ * A key that tells numbers of the seed apart: the feature or sketch, and the kind of the parameter with its set, or the
+ * dimension.
  *
  * # Preconditions
  * None.
  */
-export function parameterKey(feature: NameId, parameter: Revived<FeatureParameter>): string {
+export function parameterKey(feature: NameId, number: Number): string {
+  if (number.type === 'dimension') {
+    return `${feature}:dimension:${number.dimension}`;
+  }
+  const { parameter } = number;
   return 'set' in parameter ? `${feature}:${parameter.type}:${parameter.set}` : `${feature}:${parameter.type}`;
 }
 
@@ -75,13 +84,13 @@ export function pageSeedParameters(state: Pick<AppState, 'mode'>): readonly Seed
  * None.
  */
 export function withVariation(vary: VarySpec, number: SeedParameter): VarySpec {
-  const key = parameterKey(number.feature, number.parameter);
-  if (vary.variations.some((v) => parameterKey(v.feature, v.parameter) === key)) {
+  const key = parameterKey(number.feature, number.number);
+  if (vary.variations.some((v) => parameterKey(v.feature, v.number) === key)) {
     return vary;
   }
   return {
     ...vary,
-    variations: [...vary.variations, { feature: number.feature, parameter: number.parameter, first: 0, second: 0 }],
+    variations: [...vary.variations, { feature: number.feature, number: number.number, first: 0, second: 0 }],
   };
 }
 
@@ -99,8 +108,8 @@ export function withModifiedValue(
   number: SeedParameter,
   value: number,
 ): VarySpec {
-  const key = parameterKey(number.feature, number.parameter);
-  const own = { feature: number.feature, parameter: number.parameter, value };
+  const key = parameterKey(number.feature, number.number);
+  const own = { feature: number.feature, number: number.number, value };
   const at = vary.modified.findIndex((m) => m.index.first === first && m.index.second === second);
   if (at < 0) {
     return { ...vary, modified: [...vary.modified, { index: { first, second }, values: [own] }] };
@@ -108,7 +117,7 @@ export function withModifiedValue(
   return {
     ...vary,
     modified: vary.modified.map((m, i) =>
-      i === at ? { ...m, values: [...m.values.filter((v) => parameterKey(v.feature, v.parameter) !== key), own] } : m,
+      i === at ? { ...m, values: [...m.values.filter((v) => parameterKey(v.feature, v.number) !== key), own] } : m,
     ),
   };
 }
@@ -131,30 +140,34 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
   const nameLabel = useNameLabel();
   const numbers = useAppState(pageSeedParameters);
   const [index, setIndex] = useState({ first: 2, second: 1 });
-  const find = (feature: NameId, parameter: Revived<FeatureParameter>) =>
-    numbers.find((n) => parameterKey(n.feature, n.parameter) === parameterKey(feature, parameter));
-  const text = (feature: NameId, parameter: Revived<FeatureParameter>) => {
+  const find = (feature: NameId, number: Number) =>
+    numbers.find((n) => parameterKey(n.feature, n.number) === parameterKey(feature, number));
+  const text = (feature: NameId, number: Number) => {
+    if (number.type === 'dimension') {
+      return `${nameLabel(feature)}: ${nameLabel(number.dimension)}`;
+    }
+    const { parameter } = number;
     const set = 'set' in parameter ? ` ${parameter.set + 1}` : '';
     return `${nameLabel(feature)}: ${t(PARAMETER_LABELS[parameter.type])}${set}`;
   };
   const options: readonly CodeOption<string>[] = [
     { value: '', code: t('pattern.varyChoose') },
-    ...numbers.map((n) => ({ value: parameterKey(n.feature, n.parameter), code: text(n.feature, n.parameter) })),
+    ...numbers.map((n) => ({ value: parameterKey(n.feature, n.number), code: text(n.feature, n.number) })),
   ];
-  const chosen = (key: string) => numbers.find((n) => parameterKey(n.feature, n.parameter) === key);
+  const chosen = (key: string) => numbers.find((n) => parameterKey(n.feature, n.number) === key);
   if (numbers.length === 0) {
     return <div className="pm-selhint">{t('pattern.varyHint')}</div>;
   }
   return (
     <>
       {vary.variations.map((variation, i) => {
-        const unit = find(variation.feature, variation.parameter)?.angle === true ? 'angle' : 'length';
+        const unit = find(variation.feature, variation.number)?.angle === true ? 'angle' : 'length';
         const set = (next: typeof variation) =>
           change({ ...vary, variations: vary.variations.map((v, k) => (k === i ? next : v)) });
         return (
-          <div key={parameterKey(variation.feature, variation.parameter)} className="pm-selwrap">
+          <div key={parameterKey(variation.feature, variation.number)} className="pm-selwrap">
             <div className="pm-label">
-              {text(variation.feature, variation.parameter)}
+              {text(variation.feature, variation.number)}
               <button
                 type="button"
                 className="pm-x"
@@ -197,13 +210,13 @@ export function VaryRows({ vary, change, twoDirections }: VaryRowsProps) {
       />
       {vary.modified.flatMap((modified) =>
         modified.values.map((value) => {
-          const unit = find(value.feature, value.parameter)?.angle === true ? 'angle' : 'length';
+          const unit = find(value.feature, value.number)?.angle === true ? 'angle' : 'length';
           const { first, second } = modified.index;
-          const number = find(value.feature, value.parameter);
+          const number = find(value.feature, value.number);
           return (
-            <div key={`${first}-${second}-${parameterKey(value.feature, value.parameter)}`} className="pm-selwrap">
+            <div key={`${first}-${second}-${parameterKey(value.feature, value.number)}`} className="pm-selwrap">
               <div className="pm-label">
-                {t('pattern.instance', { first, second })} · {text(value.feature, value.parameter)}
+                {t('pattern.instance', { first, second })} · {text(value.feature, value.number)}
                 <button
                   type="button"
                   className="pm-x"

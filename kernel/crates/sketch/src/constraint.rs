@@ -403,6 +403,14 @@ impl<P: Clone, E: Clone> Constraint<P, E> {
         entities
     }
 
+    /// Whether the constraint is a dimension of an angle (between two lines, or of an arc); else a length or none.
+    pub fn is_angle(&self) -> bool {
+        matches!(
+            self,
+            Constraint::Value(ValueConstraint::Angle { .. } | ValueConstraint::ArcAngle { .. })
+        )
+    }
+
     /// The value of a dimension; empty for a geometric constraint.
     pub fn value(&self) -> Option<f64> {
         match self {

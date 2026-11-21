@@ -36,7 +36,7 @@ use pm_features::{
     PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
     RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
     ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
-    Vary,
+    VariedNumber, Vary,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -849,8 +849,16 @@ impl VaryFile {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct VariationFile {
     feature: NameIndex,
-    parameter: ParameterFile,
+    number: NumberFile,
     increments: [f64; 2],
+}
+
+/// A number of a seed that can vary: a parameter of a seed feature, or a dimension of a sketch by its constraint.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum NumberFile {
+    Parameter(ParameterFile),
+    Dimension(NameIndex),
 }
 
 /// An instance with numbers of its own.
@@ -858,7 +866,7 @@ struct VariationFile {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct ModifiedFile {
     index: [u32; 2],
-    values: Vec<(NameIndex, ParameterFile, f64)>,
+    values: Vec<(NameIndex, NumberFile, f64)>,
 }
 
 /// A number of a feature's parameters; a set by its index.
@@ -879,6 +887,14 @@ enum ParameterFile {
     HoleDepth,
     HeadDiameter,
     HeadDepth,
+}
+
+/// The file form of a number of a seed that can vary.
+fn number_file(number: &VariedNumber, table: &mut NameWriter) -> NumberFile {
+    match number {
+        VariedNumber::Parameter(parameter) => NumberFile::Parameter(ParameterFile::of(*parameter)),
+        VariedNumber::Dimension(dimension) => NumberFile::Dimension(table.name(dimension)),
+    }
 }
 
 impl ParameterFile {
@@ -1810,7 +1826,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     .iter()
                     .map(|v| VariationFile {
                         feature: table.name(&v.feature),
-                        parameter: ParameterFile::of(v.parameter),
+                        number: number_file(&v.number, table),
                         increments: [v.increments.0, v.increments.1],
                     })
                     .collect(),
@@ -1824,7 +1840,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                             .values
                             .iter()
                             .map(|(feature, parameter, value)| {
-                                (table.name(feature), ParameterFile::of(*parameter), *value)
+                                (table.name(feature), number_file(parameter, table), *value)
                             })
                             .collect(),
                     })
@@ -2479,6 +2495,17 @@ impl NameReader<'_> {
         }
     }
 
+    /// A number of a seed that can vary.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for a name not in the table.
+    fn number(&self, number: NumberFile) -> Result<VariedNumber, Refusal> {
+        Ok(match number {
+            NumberFile::Parameter(parameter) => VariedNumber::Parameter(parameter.parameter()),
+            NumberFile::Dimension(dimension) => VariedNumber::Dimension(self.at(dimension)?),
+        })
+    }
+
     fn at(&self, i: NameIndex) -> Result<Name, Refusal> {
         self.names
             .get(i as usize)
@@ -3047,7 +3074,7 @@ impl NameReader<'_> {
                         .map(|v| {
                             Ok(Variation {
                                 feature: self.at(v.feature)?,
-                                parameter: v.parameter.parameter(),
+                                number: self.number(v.number)?,
                                 increments: (v.increments[0], v.increments[1]),
                             })
                         })
@@ -3062,7 +3089,7 @@ impl NameReader<'_> {
                                     .values
                                     .iter()
                                     .map(|(feature, parameter, value)| {
-                                        Ok((self.at(*feature)?, parameter.parameter(), *value))
+                                        Ok((self.at(*feature)?, self.number(*parameter)?, *value))
                                     })
                                     .collect::<Result<_, Refusal>>()?,
                             })

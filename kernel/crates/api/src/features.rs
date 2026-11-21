@@ -20,7 +20,7 @@ use pm_features::{
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
     TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven,
-    Variation as KernelVariation, Vary as KernelVary,
+    Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary, seed_numbers,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -33,7 +33,7 @@ use pm_protocol::feature::{
     ModifiedInstance, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
     PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
     ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, Vary,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -1527,9 +1527,9 @@ pub fn marker_views(part: &Part, edit: &FeatureEdit, names: &NameTable) -> Vec<I
         .collect()
 }
 
-/// The numbers of the seed features of the pattern that `edit` inserts or replaces in `part` (the part with the edit
-/// applied), each with its value ([`Feature::parameters`]), for the reply to a preview; empty for other edits, other
-/// features and patterns of bodies or planes.
+/// The numbers of the seed of the pattern that `edit` inserts or replaces in `part` (the part with the edit applied),
+/// each with its value ([`pm_features::seed_numbers`]), for the reply to a preview; empty for other edits, other
+/// features, patterns of bodies or planes, and where the state before the pattern is not computed.
 ///
 /// # Cost
 /// O(features) to find the seed features, and their numbers.
@@ -1537,23 +1537,23 @@ pub fn seed_parameter_views(part: &Part, edit: &FeatureEdit, names: &mut NameTab
     let Some(at) = edited_at(part, edit, names) else {
         return Vec::new();
     };
-    let features = part.features();
+    let (features, Some(input)) = (part.features(), part.state_before(at)) else {
+        return Vec::new();
+    };
     let Feature::Pattern(pattern) = &features[at] else {
         return Vec::new();
     };
-    features[..at]
+    let seeds: Vec<&Feature> = features[..at]
         .iter()
         .filter(|f| pattern.seed().features().contains(f.name()))
-        .flat_map(|f| {
-            f.parameters()
-                .into_iter()
-                .map(move |(parameter, value, angle)| (f.name().clone(), parameter, value, angle))
-        })
-        .map(|(feature, parameter, value, angle)| SeedParameterView {
-            feature: names.id(&feature),
-            parameter: wire_parameter(parameter),
-            value,
-            angle,
+        .collect();
+    seed_numbers(&seeds, input)
+        .into_iter()
+        .map(|n| SeedParameterView {
+            feature: names.id(&n.feature),
+            number: wire_number(&n.number, names),
+            value: n.value,
+            angle: n.angle,
         })
         .collect()
 }
@@ -1659,6 +1659,29 @@ pub fn kernel_parameter(parameter: FeatureParameter) -> KernelParameter {
     }
 }
 
+/// The wire form of a number of a seed that can vary.
+fn wire_number(number: &KernelNumber, names: &mut NameTable) -> VariedNumber {
+    match number {
+        KernelNumber::Parameter(parameter) => VariedNumber::Parameter {
+            parameter: wire_parameter(*parameter),
+        },
+        KernelNumber::Dimension(dimension) => VariedNumber::Dimension {
+            dimension: names.id(dimension),
+        },
+    }
+}
+
+/// The kernel's form of a number of a seed that can vary, from the wire.
+///
+/// # Errors
+/// [`Refusal::BadRequest`] for a number the session never gave.
+fn kernel_number(number: &VariedNumber, names: &NameTable) -> Result<KernelNumber, Refusal> {
+    Ok(match number {
+        VariedNumber::Parameter { parameter } => KernelNumber::Parameter(kernel_parameter(*parameter)),
+        VariedNumber::Dimension { dimension } => KernelNumber::Dimension(known(*dimension, names)?),
+    })
+}
+
 /// The wire form of the instances to vary of a pattern.
 fn vary_view(vary: &KernelVary, names: &mut NameTable) -> Vary {
     Vary {
@@ -1667,7 +1690,7 @@ fn vary_view(vary: &KernelVary, names: &mut NameTable) -> Vary {
             .iter()
             .map(|v| Variation {
                 feature: names.id(&v.feature),
-                parameter: wire_parameter(v.parameter),
+                number: wire_number(&v.number, names),
                 first: v.increments.0,
                 second: v.increments.1,
             })
@@ -1683,9 +1706,9 @@ fn vary_view(vary: &KernelVary, names: &mut NameTable) -> Vary {
                 values: m
                     .values
                     .iter()
-                    .map(|(feature, parameter, value)| ParameterValue {
+                    .map(|(feature, number, value)| ParameterValue {
                         feature: names.id(feature),
-                        parameter: wire_parameter(*parameter),
+                        number: wire_number(number, names),
                         value: *value,
                     })
                     .collect(),
@@ -1706,7 +1729,7 @@ fn kernel_vary(vary: &Vary, names: &NameTable) -> Result<KernelVary, Refusal> {
             .map(|v| {
                 Ok(KernelVariation {
                     feature: known(v.feature, names)?,
-                    parameter: kernel_parameter(v.parameter),
+                    number: kernel_number(&v.number, names)?,
                     increments: (v.first, v.second),
                 })
             })
@@ -1720,7 +1743,7 @@ fn kernel_vary(vary: &Vary, names: &NameTable) -> Result<KernelVary, Refusal> {
                     values: m
                         .values
                         .iter()
-                        .map(|v| Ok((known(v.feature, names)?, kernel_parameter(v.parameter), v.value)))
+                        .map(|v| Ok((known(v.feature, names)?, kernel_number(&v.number, names)?, v.value)))
                         .collect::<Result<_, Refusal>>()?,
                 })
             })

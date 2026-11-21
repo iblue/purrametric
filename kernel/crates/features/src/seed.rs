@@ -15,6 +15,7 @@
 
 use pm_naming::{EntityKind, Name, Reference};
 use pm_numerics::{Box3, Transform};
+use pm_sketch::{SketchEdit, SketchRef};
 use pm_topology::BodyId;
 
 use crate::copies::{CopyOf, image};
@@ -154,7 +155,7 @@ fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
 }
 
 /// The sketches the references of `features` name objects of, sorted, without duplicates: those a copy moves.
-fn used_sketches(input: &State, features: &[&Feature]) -> Vec<Name> {
+pub(crate) fn used_sketches(input: &State, features: &[&Feature]) -> Vec<Name> {
     let mut sketches: Vec<Name> = features
         .iter()
         .flat_map(|f| f.references())
@@ -164,6 +165,104 @@ fn used_sketches(input: &State, features: &[&Feature]) -> Vec<Name> {
     sketches.sort();
     sketches.dedup();
     sketches
+}
+
+/// A number of a seed that can change from instance to instance: a parameter of a seed feature, as the marks of its
+/// parameters name it, or a dimension of a sketch a seed feature uses, by the name of its constraint (e.g. Sketch 3 /
+/// Constraint 12), which the instance solves its sketch with before it moves it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VariedNumber {
+    /// A parameter of the seed feature.
+    Parameter(FeatureParameter),
+    /// A dimension of the sketch.
+    Dimension(Name),
+}
+
+/// A number of the seed with its value in the seed, for an application that lets the user pick numbers to vary.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SeedNumber {
+    /// The seed feature, or for a dimension its sketch.
+    pub feature: Name,
+    /// The number.
+    pub number: VariedNumber,
+    /// Its value in the seed, in mm or rad.
+    pub value: f64,
+    /// Whether it is an angle; else a length.
+    pub angle: bool,
+}
+
+/// The numbers of the seed features `features` in `state`, the state before the pattern: per feature in their order
+/// its parameters ([`Feature::parameters`]), then per sketch they use ([`used_sketches`]) its dimensions in the order of
+/// the sketch.
+///
+/// # Cost
+/// O(parameters + constraints of the sketches used).
+pub fn seed_numbers(features: &[&Feature], state: &State) -> Vec<SeedNumber> {
+    let parameters = features.iter().flat_map(|f| {
+        f.parameters().into_iter().map(|(parameter, value, angle)| SeedNumber {
+            feature: f.name().clone(),
+            number: VariedNumber::Parameter(parameter),
+            value,
+            angle,
+        })
+    });
+    let dimensions = used_sketches(state, features).into_iter().flat_map(|sketch| {
+        let entry = state.sketch(&sketch).expect("a used sketch is solved in the state");
+        entry
+            .sketch
+            .constraints()
+            .filter_map(|(_, c)| {
+                let value = c.constraint.value()?;
+                Some(SeedNumber {
+                    feature: sketch.clone(),
+                    number: VariedNumber::Dimension(c.name.clone()),
+                    value,
+                    angle: c.constraint.is_angle(),
+                })
+            })
+            .collect::<Vec<_>>()
+    });
+    parameters.chain(dimensions).collect()
+}
+
+/// The value in the seed of the number `number` of `feature`, one of the seed features `features` or a sketch they use,
+/// in `state`.
+///
+/// # Errors
+/// [`ParameterError::VariedNotSeed`] for a feature that is neither; [`ParameterError::NoSuchParameter`] for a number
+/// it does not have.
+pub(crate) fn seed_value(
+    features: &[&Feature],
+    state: &State,
+    feature: &Name,
+    number: &VariedNumber,
+) -> Result<f64, ParameterError> {
+    let not_seed = || ParameterError::VariedNotSeed {
+        feature: feature.clone(),
+    };
+    let missing = || ParameterError::NoSuchParameter {
+        feature: feature.clone(),
+    };
+    match number {
+        VariedNumber::Parameter(parameter) => features
+            .iter()
+            .find(|f| f.name() == feature)
+            .ok_or_else(not_seed)?
+            .parameter(*parameter)
+            .ok_or_else(missing),
+        VariedNumber::Dimension(dimension) => {
+            if !used_sketches(state, features).contains(feature) {
+                return Err(not_seed());
+            }
+            let entry = state.sketch(feature).ok_or_else(not_seed)?;
+            entry
+                .sketch
+                .constraints()
+                .find(|(_, c)| c.name == *dimension)
+                .and_then(|(_, c)| c.constraint.value())
+                .ok_or_else(missing)
+        }
+    }
 }
 
 /// A seed resolved in the state before the pattern or the mirror ([`Seed::resolve`]).
@@ -241,7 +340,7 @@ impl Seeds<'_> {
         motion: &Transform,
         copy: &CopyOf,
         propagate: bool,
-        values: &[(Name, FeatureParameter, f64)],
+        values: &[(Name, VariedNumber, f64)],
     ) -> Result<Copied, (Name, FeatureError)> {
         match self {
             Seeds::Bodies(bodies) => {
@@ -284,7 +383,7 @@ fn copy_features(
     motion: &Transform,
     copy: &CopyOf,
     propagate: bool,
-    values: &[(Name, FeatureParameter, f64)],
+    values: &[(Name, VariedNumber, f64)],
 ) -> Result<Copied, (Name, FeatureError)> {
     let names: Vec<Name> = features.iter().map(|f| f.name().clone()).collect();
     let sketches = used_sketches(ctx.state(), features);
@@ -292,6 +391,22 @@ fn copy_features(
     let warnings = ctx.state().warnings().to_vec();
     let mut state = ctx.state().clone();
     for sketch in &sketches {
+        let dimensions: Vec<SketchEdit> = values
+            .iter()
+            .filter(|(feature, _, _)| feature == sketch)
+            .filter_map(|(_, number, value)| match number {
+                VariedNumber::Dimension(dimension) => Some(SketchEdit::SetValue {
+                    constraint: SketchRef::Name(dimension.clone()),
+                    value: *value,
+                }),
+                VariedNumber::Parameter(_) => None,
+            })
+            .collect();
+        if !dimensions.is_empty() {
+            state
+                .solve_sketch_with(sketch, &dimensions)
+                .map_err(|error| (sketch.clone(), FeatureError::Sketch(error)))?;
+        }
         state.move_sketch(sketch, motion);
     }
     for (k, seed) in features.iter().enumerate() {
@@ -305,10 +420,12 @@ fn copy_features(
         if motion.is_mirror() {
             feature.reflect();
         }
-        for (_, parameter, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
-            *feature
-                .parameter_mut(*parameter)
-                .expect("the values of an instance are of parameters its seed features have") = *value;
+        for (_, number, value) in values.iter().filter(|(name, _, _)| name == seed.name()) {
+            if let VariedNumber::Parameter(parameter) = number {
+                *feature
+                    .parameter_mut(*parameter)
+                    .expect("the values of an instance are of parameters its seed features have") = *value;
+            }
         }
         let next = {
             let mut nested = ctx.copying(&feature, &state, copy.clone());

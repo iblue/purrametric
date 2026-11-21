@@ -445,7 +445,7 @@ fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_i
     };
     let grow = crate::Variation {
         feature: seed.clone(),
-        parameter: crate::FeatureParameter::Extent,
+        number: crate::VariedNumber::Parameter(crate::FeatureParameter::Extent),
         increments: (2.0, 0.0),
     };
     let (block, at, _) = run(crate::Vary {
@@ -464,7 +464,11 @@ fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_i
     );
     let modified = crate::ModifiedInstance {
         index: (3, 1),
-        values: vec![(seed.clone(), crate::FeatureParameter::Extent, 5.0)],
+        values: vec![(
+            seed.clone(),
+            crate::VariedNumber::Parameter(crate::FeatureParameter::Extent),
+            5.0,
+        )],
     };
     let (block, at, _) = run(crate::Vary {
         variations: vec![grow.clone()],
@@ -475,7 +479,7 @@ fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_i
     assert!((last - 80.0).abs() < 1e-6, "{last}");
     // A parameter the extrusion has not, and a feature that is no seed.
     let second = crate::Variation {
-        parameter: crate::FeatureParameter::Second,
+        number: crate::VariedNumber::Parameter(crate::FeatureParameter::Second),
         ..grow.clone()
     };
     let error = run(crate::Vary {
@@ -506,4 +510,57 @@ fn a_varied_length_grows_from_instance_to_instance_and_a_modified_instance_has_i
         ),
         "{error:?}"
     );
+}
+
+#[test]
+fn a_varied_dimension_solves_the_sketch_of_each_instance_again_before_it_moves() {
+    // The cube 4 × 4 × 4 copied twice 10 along X, a side of its rectangle 1 longer per instance.
+    let mut block = block();
+    let boss = cube(&mut block.part);
+    let seed = name_at(&block.part, boss);
+    let state = block.part.state_after(boss).expect("computed");
+    let feature = &block.part.features()[boss];
+    let numbers = crate::seed_numbers(&[feature], state);
+    assert_eq!(
+        numbers[0].number,
+        crate::VariedNumber::Parameter(crate::FeatureParameter::Extent)
+    );
+    let side = numbers
+        .iter()
+        .find(|n| matches!(n.number, crate::VariedNumber::Dimension(_)))
+        .expect("a dimension of the rectangle")
+        .clone();
+    assert_eq!((side.value, side.angle), (4.0, false));
+    let name = block.part.new_feature_name(Token::LinearPattern);
+    let vary = crate::Vary {
+        variations: vec![crate::Variation {
+            feature: side.feature.clone(),
+            number: side.number.clone(),
+            increments: (1.0, 0.0),
+        }],
+        modified: Vec::new(),
+    };
+    let feature =
+        PatternFeature::new(name, along_x(10.0, 3), Seed::Features(vec![seed]), Vec::new(), false).with_vary(vary);
+    let at = block.part.insert(Feature::Pattern(feature));
+    block.part.regenerate(at).expect("patterns");
+    let state = block.part.state_after(at).expect("computed");
+    let volumes: Vec<f64> = solids(state)[1..].iter().map(|(v, _)| *v).collect();
+    assert!(
+        volumes
+            .iter()
+            .zip([64.0, 80.0, 96.0])
+            .all(|(v, e)| (v - e).abs() < 1e-6),
+        "{volumes:?}"
+    );
+    // The sketch of the seed stays as it was.
+    let sketch = state.sketch(&side.feature).expect("the sketch");
+    let width = sketch
+        .sketch
+        .constraints()
+        .find_map(|(_, c)| {
+            (crate::VariedNumber::Dimension(c.name.clone()) == side.number).then(|| c.constraint.value())
+        })
+        .flatten();
+    assert_eq!(width, Some(4.0));
 }

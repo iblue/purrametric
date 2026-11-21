@@ -171,6 +171,7 @@ export * from './U32Tag';
 export * from './UpTo';
 export * from './UpToGiven';
 export * from './Variation';
+export * from './VariedNumber';
 export * from './Vary';
 export * from './Verdict';
 export * from './ViewKind';
