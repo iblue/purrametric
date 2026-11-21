@@ -10,16 +10,17 @@
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_naming::{Name, Reference, Token};
+use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{
-    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, compare_exact, compare_with_tolerance,
-    total_order_key,
+    ANGULAR_RESOLUTION, Box3, Comparison, LINEAR_RESOLUTION, Transform, Vec3, classify, compare_exact,
+    compare_with_tolerance, total_order_key,
 };
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::CopyOf;
 use crate::error::{FeatureError, FeatureWarning, ParameterError};
 use crate::feature::FeatureHeader;
+use crate::plane_choice::{PLANE_EXTENT, PlaneChoice, PointChoice};
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::seed::{Copied, Seed, Seeds};
@@ -59,10 +60,95 @@ pub struct LinearDirection {
     pub direction: AxisChoice,
     /// Reverses the direction.
     pub flip: bool,
-    /// The distance between neighbouring instances, in mm.
+    /// The distance between neighbouring instances, in mm; up to a reference only if it is the number given.
     pub spacing: f64,
-    /// The number of instances along the direction, the seed included.
+    /// The number of instances along the direction, the seed included; up to a reference only if it is the number
+    /// given.
     pub count: u32,
+    /// Up to a reference: the last instance lies at the reference, less an offset, and the number not given follows
+    /// from it; none for spacing and instances as given.
+    pub up_to: Option<UpTo>,
+}
+
+impl LinearDirection {
+    /// The references of the direction, in their order: the object of the direction if it is no base axis, then
+    /// the reference it reaches up to and the point of the seed it is measured from, where given.
+    fn references(&self) -> Vec<&Reference> {
+        let up_to = self
+            .up_to
+            .iter()
+            .flat_map(|u| std::iter::once(&u.reference).chain(&u.from));
+        self.direction.reference().into_iter().chain(up_to).collect()
+    }
+
+    /// The references of the direction to write, in the order of [`LinearDirection::references`].
+    fn references_mut(&mut self) -> Vec<&mut Reference> {
+        let up_to = self
+            .up_to
+            .iter_mut()
+            .flat_map(|u| std::iter::once(&mut u.reference).chain(u.from.as_mut()));
+        self.direction.reference_mut().into_iter().chain(up_to).collect()
+    }
+}
+
+/// Which number of a direction up to a reference the user gives; the other follows from the reference.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UpToGiven {
+    /// The spacing: as many instances as fit up to the reference.
+    Spacing,
+    /// The count: the instances spread from the seed to the reference.
+    Count,
+}
+
+/// Where the last instance of a linear direction lies: at a reference, less an offset.
+///
+/// The length L is the distance from the point of the seed p along the direction d up to the reference: to a point q,
+/// L = (q − p) · d; to a plane through q with the normal m, L = ((q − p) · m) / (d · m). The last instance lies at
+/// L − offset (L + offset with `reverse_offset`). With the spacing s given, the count is ⌊(L − offset) / s⌋ + 1, an
+/// instance exactly at the end (within the linear resolution) included; with the count n given, the spacing is
+/// (L − offset) / (n − 1).
+///
+/// Invariant: none beyond its fields; checked when the pattern regenerates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UpTo {
+    /// The reference: a vertex or a point of a sketch, a planar face or a construction plane, resolved with
+    /// [`Need::One`].
+    pub reference: Reference,
+    /// The distance of the last instance from the reference, in mm, 0 or above.
+    pub offset: f64,
+    /// Takes the offset beyond the reference instead of before it.
+    pub reverse_offset: bool,
+    /// Which number is given.
+    pub given: UpToGiven,
+    /// The point of the seed the length is measured from: a vertex or a point of a sketch ([`PointChoice::KINDS`]);
+    /// none for the centre of the box of the seed.
+    pub from: Option<Reference>,
+}
+
+impl UpTo {
+    /// The kinds of objects a reference takes: a point (vertex, point of a sketch) or a plane (face, construction
+    /// plane).
+    pub const KINDS: [EntityKind; 4] = [
+        EntityKind::Vertex,
+        EntityKind::SketchPoint,
+        EntityKind::Face,
+        EntityKind::Plane,
+    ];
+}
+
+/// The reference of an [`UpTo`] resolved: a point, or a plane by a point on it and its unit normal; and the point of
+/// the seed, if one is chosen.
+#[derive(Clone, Copy, Debug)]
+struct Reach {
+    target: Target,
+    from: Option<Vec3>,
+}
+
+/// What a direction reaches up to.
+#[derive(Clone, Copy, Debug)]
+enum Target {
+    Point(Vec3),
+    Plane { point: Vec3, normal: Vec3 },
 }
 
 /// How the instances of an arm of a circular pattern are spaced.
@@ -137,23 +223,26 @@ impl PatternLayout {
         }
     }
 
-    /// The choices of directions and axes, in the order of their references.
-    fn axis_choices(&self) -> Vec<&AxisChoice> {
+    /// The references of the layout, in their order: per linear direction those of [`LinearDirection::references`],
+    /// or the object of the axis if it is no base axis.
+    fn references(&self) -> Vec<&Reference> {
         match self {
-            PatternLayout::Linear { first, second, .. } => std::iter::once(&first.direction)
-                .chain(second.iter().map(|d| &d.direction))
+            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
+                .chain(second)
+                .flat_map(LinearDirection::references)
                 .collect(),
-            PatternLayout::Circular { axis, .. } => vec![axis],
+            PatternLayout::Circular { axis, .. } => axis.reference().into_iter().collect(),
         }
     }
 
-    /// The choices of directions and axes to write, in the order of their references.
-    fn axis_choices_mut(&mut self) -> Vec<&mut AxisChoice> {
+    /// The references of the layout to write, in the order of [`PatternLayout::references`].
+    fn references_mut(&mut self) -> Vec<&mut Reference> {
         match self {
-            PatternLayout::Linear { first, second, .. } => std::iter::once(&mut first.direction)
-                .chain(second.iter_mut().map(|d| &mut d.direction))
+            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
+                .chain(second.as_mut())
+                .flat_map(LinearDirection::references_mut)
                 .collect(),
-            PatternLayout::Circular { axis, .. } => vec![axis],
+            PatternLayout::Circular { axis, .. } => axis.reference_mut().into_iter().collect(),
         }
     }
 
@@ -167,13 +256,22 @@ impl PatternLayout {
         match self {
             PatternLayout::Linear { first, second, .. } => {
                 for direction in std::iter::once(first).chain(second) {
-                    if direction.count == 0 {
+                    let given = direction.up_to.as_ref().map(|u| u.given);
+                    if direction.count == 0 && given != Some(UpToGiven::Spacing) {
                         return Err(ParameterError::InstanceCountZero);
                     }
-                    if !given_positive(direction.spacing) {
+                    if !given_positive(direction.spacing) && given != Some(UpToGiven::Count) {
                         return Err(ParameterError::LengthNotPositive {
                             length: direction.spacing,
                         });
+                    }
+                    if let Some(up_to) = &direction.up_to {
+                        let below = !up_to.offset.is_finite()
+                            || compare_exact(up_to.offset, 0.0, "an offset as the user gave it, 0 or above")
+                                == Ordering::Less;
+                        if below {
+                            return Err(ParameterError::DistanceNegative { distance: up_to.offset });
+                        }
                     }
                 }
                 Ok(())
@@ -192,6 +290,62 @@ impl PatternLayout {
                 Ok(())
             }
         }
+    }
+}
+
+/// The spacing and the count of `direction`, running along the unit vector `d` from the seed with the box `seed`: as
+/// given, or up to the reference `reach` ([`UpTo`]), measured from its point of the seed or the centre of the box.
+///
+/// # Errors
+/// [`ParameterError::ReferenceParallel`] for a plane the direction runs along (|d · m| times [`PLANE_EXTENT`] at most
+/// the linear resolution); [`ParameterError::ReferenceBehind`] if the reference less the offset lies at most the linear
+/// resolution ahead of the seed; [`ParameterError::TooManyInstances`] if the spacing gives more than a count holds.
+fn numbers(
+    direction: &LinearDirection,
+    d: Vec3,
+    seed: &Box3,
+    reach: Option<&Reach>,
+) -> Result<(f64, u32), ParameterError> {
+    let (Some(up_to), Some(reach)) = (&direction.up_to, reach) else {
+        return Ok((direction.spacing, direction.count));
+    };
+    let from = reach.from.unwrap_or_else(|| seed.center());
+    let length = match reach.target {
+        Target::Point(q) => (q - from).dot(d),
+        Target::Plane { point, normal } => {
+            if d.is_perpendicular_within(normal, PLANE_EXTENT, LINEAR_RESOLUTION) {
+                return Err(ParameterError::ReferenceParallel);
+            }
+            (point - from).dot(normal) / d.dot(normal)
+        }
+    };
+    let end = if up_to.reverse_offset {
+        length + up_to.offset
+    } else {
+        length - up_to.offset
+    };
+    match classify(end, LINEAR_RESOLUTION) {
+        Comparison::Less | Comparison::Within => return Err(ParameterError::ReferenceBehind { distance: end }),
+        Comparison::Greater => {}
+    }
+    match up_to.given {
+        UpToGiven::Spacing => {
+            // An instance exactly at the end counts: the end is measured, the spacing given.
+            let steps = ((end + LINEAR_RESOLUTION) / direction.spacing).floor();
+            let fits = compare_exact(
+                steps,
+                f64::from(u32::MAX - 1),
+                "a whole number of steps against the largest a count holds with the seed",
+            ) != Ordering::Greater;
+            if !fits {
+                return Err(ParameterError::TooManyInstances);
+            }
+            // `steps` is a whole number from 0 up to u32::MAX − 1, checked above.
+            let count = steps as u32 + 1;
+            Ok((direction.spacing, count))
+        }
+        UpToGiven::Count if direction.count > 1 => Ok((end / f64::from(direction.count - 1), direction.count)),
+        UpToGiven::Count => Ok((0.0, 1)),
     }
 }
 
@@ -270,7 +424,8 @@ impl PatternFeature {
     /// use pm_features::{AxisChoice, BaseAxis, LinearDirection, PatternFeature, PatternLayout, Seed};
     /// use pm_naming::{Name, Token};
     ///
-    /// let first = LinearDirection { direction: AxisChoice::Base(BaseAxis::X), flip: false, spacing: 20.0, count: 4 };
+    /// let direction = AxisChoice::Base(BaseAxis::X);
+    /// let first = LinearDirection { direction, flip: false, spacing: 20.0, count: 4, up_to: None };
     /// let layout = PatternLayout::Linear { first, second: None, seed_only: false };
     /// let name = Name::numbered(None, layout.kind(), 1);
     /// let pattern = PatternFeature::new(name.clone(), layout, Seed::Bodies(Vec::new()), vec![(3, 1)], false);
@@ -329,9 +484,8 @@ impl PatternFeature {
     /// then the bodies of the seed.
     pub fn references(&self) -> Vec<&Reference> {
         self.layout
-            .axis_choices()
+            .references()
             .into_iter()
-            .filter_map(AxisChoice::reference)
             .chain(self.seed.references())
             .collect()
     }
@@ -343,9 +497,8 @@ impl PatternFeature {
     pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
         let slot = self
             .layout
-            .axis_choices_mut()
+            .references_mut()
             .into_iter()
-            .filter_map(AxisChoice::reference_mut)
             .chain(self.seed.references_mut())
             .nth(index)
             .unwrap_or_else(|| panic!("the pattern has no reference at {index}"));
@@ -482,22 +635,96 @@ impl PatternFeature {
     /// [`FeatureError::Reference`] for a direction, the axis or a body; [`ParameterError::NoDirection`],
     /// [`ParameterError::NoAxisLine`], [`ParameterError::DirectionsParallel`]; those of [`Seed::resolve`].
     fn placed<'r>(&self, ctx: &mut Regeneration<'r>) -> Result<Placed<'r>, FeatureError> {
+        // The directions or the axis, each up to its reference where it has one, in the order of the references.
         let mut axes = Vec::new();
+        let mut reaches = Vec::new();
         let mut index = 0;
-        for choice in self.layout.axis_choices() {
+        let mut next = |present: bool| {
             let at = index;
-            index += usize::from(choice.reference().is_some());
+            index += usize::from(present);
+            at
+        };
+        let directions: Vec<(&AxisChoice, Option<&UpTo>)> = match &self.layout {
+            PatternLayout::Linear { first, second, .. } => std::iter::once(first)
+                .chain(second)
+                .map(|d| (&d.direction, d.up_to.as_ref()))
+                .collect(),
+            PatternLayout::Circular { axis, .. } => vec![(axis, None)],
+        };
+        for (choice, up_to) in directions {
+            let at = next(choice.reference().is_some());
             let input = ctx.input();
             axes.push(choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?);
+            reaches.push(up_to.map(|u| (next(true), u.from.as_ref().map(|_| next(true)))));
         }
         let seeds = self.seed.resolve(ctx, index)?;
         let bounds = seeds.bounds(ctx.input());
-        let instances = self.instances(ctx, &axes, &bounds)?;
+        let mut resolved = Vec::new();
+        for (reach, up_to) in reaches.into_iter().zip(self.up_tos()) {
+            resolved.push(match (reach, up_to) {
+                (Some((target, from)), Some(up_to)) => Some(self.reach(ctx, up_to, target, from)?),
+                _ => None,
+            });
+        }
+        let instances = self.instances(ctx, &axes, &bounds, &resolved)?;
         Ok(Placed {
             seeds,
             bounds,
             instances,
         })
+    }
+
+    /// The reference of each direction up to which it reaches, in the order of the directions; none for a direction
+    /// with spacing and instances and for the axis of a circular pattern.
+    fn up_tos(&self) -> Vec<Option<&UpTo>> {
+        match &self.layout {
+            PatternLayout::Linear { first, second, .. } => {
+                std::iter::once(first).chain(second).map(|d| d.up_to.as_ref()).collect()
+            }
+            PatternLayout::Circular { .. } => vec![None],
+        }
+    }
+
+    /// The reference of `up_to`, reference number `target` of the feature, and the point of the seed, number `from`,
+    /// resolved in the input of `ctx`: a vertex or a point of a sketch gives a point, a face or a construction plane a
+    /// plane ([`PlaneChoice::chosen`]).
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`]; [`ParameterError::NotPlanarFace`] for a face on a curved surface.
+    fn reach(
+        &self,
+        ctx: &mut Regeneration<'_>,
+        up_to: &UpTo,
+        target: usize,
+        from: Option<usize>,
+    ) -> Result<Reach, FeatureError> {
+        let resolution = ctx.resolve_among(target, &UpTo::KINDS, Need::One)?;
+        let target = match resolution.hits[0] {
+            hit @ (Located::Vertex(_) | Located::SketchPoint(..)) => Target::Point(
+                ctx.input()
+                    .point_of(hit)
+                    .expect("a vertex or a point of a sketch has a point"),
+            ),
+            _ => {
+                let plane = PlaneChoice::On(up_to.reference.clone()).chosen(ctx.input(), |_| Ok(resolution))?;
+                Target::Plane {
+                    point: plane.origin,
+                    normal: plane.normal,
+                }
+            }
+        };
+        let from = match from {
+            Some(at) => {
+                let hit = ctx.resolve_among(at, &PointChoice::KINDS, Need::One)?.hits[0];
+                Some(
+                    ctx.input()
+                        .point_of(hit)
+                        .expect("a vertex or a point of a sketch has a point"),
+                )
+            }
+            None => None,
+        };
+        Ok(Reach { target, from })
     }
 
     /// Every instance of the layout with its motion, in the order of their indices (the seed first), skipped ones
@@ -510,6 +737,7 @@ impl PatternFeature {
         ctx: &Regeneration<'_>,
         axes: &[(Option<ChosenAxis>, Option<Located>)],
         seed: &Box3,
+        reaches: &[Option<Reach>],
     ) -> Result<Vec<Instance>, FeatureError> {
         let named = |object: Option<Located>| {
             ctx.input()
@@ -522,35 +750,43 @@ impl PatternFeature {
                 second,
                 seed_only,
             } => {
-                let directions: Vec<(Vec3, &LinearDirection)> = std::iter::once(first)
+                // Per direction its unit vector, spacing and count.
+                let directions: Vec<(Vec3, f64, u32)> = std::iter::once(first)
                     .chain(second)
                     .zip(axes)
-                    .map(|(direction, (chosen, object))| match chosen {
-                        Some(axis) if direction.flip => Ok((-axis.direction(), direction)),
-                        Some(axis) => Ok((axis.direction(), direction)),
-                        None => Err(FeatureError::Parameter(ParameterError::NoDirection {
-                            object: named(*object),
-                        })),
+                    .zip(reaches)
+                    .map(|((direction, (chosen, object)), reach)| {
+                        let d = match chosen {
+                            Some(axis) if direction.flip => -axis.direction(),
+                            Some(axis) => axis.direction(),
+                            None => {
+                                return Err(FeatureError::Parameter(ParameterError::NoDirection {
+                                    object: named(*object),
+                                }));
+                            }
+                        };
+                        let (spacing, count) =
+                            numbers(direction, d, seed, reach.as_ref()).map_err(FeatureError::Parameter)?;
+                        Ok((d, spacing, count))
                     })
                     .collect::<Result<_, _>>()?;
-                let (d1, first) = directions[0];
+                let (d1, s1, n1) = directions[0];
                 // Without a second direction, the instances along it are the one at its start.
-                let (d2, second) = match directions.get(1) {
-                    Some(&(d2, second)) => {
+                let (d2, s2, n2) = match directions.get(1) {
+                    Some(&(d2, s2, n2)) => {
                         if d1.is_parallel_within(d2, seed.diagonal(), LINEAR_RESOLUTION) {
                             return Err(FeatureError::Parameter(ParameterError::DirectionsParallel));
                         }
-                        (d2, second)
+                        (d2, s2, n2)
                     }
-                    None => (Vec3::ZERO, first),
+                    None => (Vec3::ZERO, 0.0, 1),
                 };
-                let count2 = if directions.len() > 1 { second.count } else { 1 };
-                for i in 1..=first.count {
-                    for j in 1..=count2 {
+                for i in 1..=n1 {
+                    for j in 1..=n2 {
                         if *seed_only && i > 1 && j > 1 {
                             continue;
                         }
-                        let offset = d1 * (f64::from(i - 1) * first.spacing) + d2 * (f64::from(j - 1) * second.spacing);
+                        let offset = d1 * (f64::from(i - 1) * s1) + d2 * (f64::from(j - 1) * s2);
                         instances.push(((i, j), Transform::from_translation(offset)));
                     }
                 }

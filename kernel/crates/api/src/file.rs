@@ -35,7 +35,7 @@ use pm_features::{
     PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
     ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature,
     ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature,
-    TrimTool,
+    TrimTool, UpTo, UpToGiven,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -820,6 +820,21 @@ struct LinearDirectionFile {
     flip: bool,
     spacing: f64,
     count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    up_to: Option<UpToFile>,
+}
+
+/// Where the last instance of a linear direction lies: at a reference, less an offset.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct UpToFile {
+    reference: ReferenceFile,
+    offset: f64,
+    reverse_offset: bool,
+    /// The count is given; otherwise the spacing.
+    count_given: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<ReferenceFile>,
 }
 
 /// One arm of a circular pattern.
@@ -1871,6 +1886,13 @@ fn layout_file(layout: &PatternLayout, table: &mut NameWriter) -> PatternLayoutF
         flip: d.flip,
         spacing: d.spacing,
         count: d.count,
+        up_to: d.up_to.as_ref().map(|u| UpToFile {
+            reference: reference_file(&u.reference, table),
+            offset: u.offset,
+            reverse_offset: u.reverse_offset,
+            count_given: u.given == UpToGiven::Count,
+            from: u.from.as_ref().map(|r| reference_file(r, table)),
+        }),
     };
     let circular = |d: &CircularDirection| CircularDirectionFile {
         spacing: match d.spacing {
@@ -2548,11 +2570,26 @@ impl NameReader<'_> {
     /// Those of the references.
     fn layout(&self, layout: &PatternLayoutFile) -> Result<PatternLayout, Refusal> {
         let linear = |d: &LinearDirectionFile| -> Result<LinearDirection, Refusal> {
+            let up_to = match &d.up_to {
+                Some(u) => Some(UpTo {
+                    reference: self.reference(&u.reference)?,
+                    offset: u.offset,
+                    reverse_offset: u.reverse_offset,
+                    given: if u.count_given {
+                        UpToGiven::Count
+                    } else {
+                        UpToGiven::Spacing
+                    },
+                    from: u.from.as_ref().map(|r| self.reference(r)).transpose()?,
+                }),
+                None => None,
+            };
             Ok(LinearDirection {
                 direction: self.axis(&d.direction)?,
                 flip: d.flip,
                 spacing: d.spacing,
                 count: d.count,
+                up_to,
             })
         };
         let circular = |d: &CircularDirectionFile| CircularDirection {

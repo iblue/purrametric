@@ -514,10 +514,43 @@ pub struct LinearDirection {
     pub direction: AxisChoice,
     /// Reverses the direction.
     pub flip: bool,
-    /// The distance between neighbouring instances, in mm; above 0.
+    /// The distance between neighbouring instances, in mm; above 0. Up to a reference only if it is the number given.
     pub spacing: f64,
-    /// The number of instances along the direction, the bodies themselves included; at least 1.
+    /// The number of instances along the direction, the bodies themselves included; at least 1. Up to a reference
+    /// only if it is the number given.
     pub count: u32,
+    /// Up to a reference: the last instance lies at the reference less an offset, and the number not given follows;
+    /// none for spacing and instances as given.
+    pub up_to: Option<UpTo>,
+}
+
+/// Where the last instance of a linear direction lies: at a reference, less an offset.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct UpTo {
+    /// A vertex or a point of a sketch, a planar face or a construction plane.
+    pub reference: NameId,
+    /// The distance of the last instance from the reference, in mm, 0 or above.
+    pub offset: f64,
+    /// Takes the offset beyond the reference.
+    pub reverse_offset: bool,
+    /// Which number of the direction is given.
+    pub given: UpToGiven,
+    /// The point of the seed the length is measured from, a vertex or a point of a sketch; none for the centre of the
+    /// box of the seed.
+    pub from: Option<NameId>,
+}
+
+/// Which number of a direction up to a reference is given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum UpToGiven {
+    /// The spacing; the count follows.
+    Spacing,
+    /// The count; the spacing follows.
+    Count,
 }
 
 /// How the instances of an arm of a circular pattern are spaced.

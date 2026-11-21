@@ -165,5 +165,7 @@ export * from './TrimKeep';
 export * from './TrimTool';
 export * from './U32Buffer';
 export * from './U32Tag';
+export * from './UpTo';
+export * from './UpToGiven';
 export * from './Verdict';
 export * from './ViewKind';

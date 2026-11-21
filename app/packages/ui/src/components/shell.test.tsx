@@ -1404,7 +1404,7 @@ describe('Viewport', () => {
         {
           type: 'linearPattern',
           seed: { type: 'bodies', bodies: [12] },
-          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3 },
+          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3, upTo: null },
           second: null,
           seedOnly: false,
           skip: [],
@@ -1612,7 +1612,7 @@ describe('Viewport', () => {
         {
           type: 'linearPattern',
           seed: { type: 'features', features: [] },
-          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3 },
+          first: { direction: { type: 'base', axis: 'X' }, flip: false, spacing: 50, count: 3, upTo: null },
           second: null,
           seedOnly: false,
           skip: [],

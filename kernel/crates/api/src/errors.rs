@@ -304,6 +304,15 @@ impl Coded for ParameterError {
             ParameterError::TooFewPlanes { count } => {
                 data.segment("TooFewPlanes").index(*count);
             }
+            ParameterError::ReferenceParallel => {
+                data.segment("ReferenceParallel");
+            }
+            ParameterError::ReferenceBehind { distance } => {
+                data.segment("ReferenceBehind").number(*distance);
+            }
+            ParameterError::TooManyInstances => {
+                data.segment("TooManyInstances");
+            }
             ParameterError::SeedNotBefore { feature } => {
                 data.segment("SeedNotBefore").objects([feature]);
             }

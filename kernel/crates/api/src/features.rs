@@ -18,7 +18,7 @@ use pm_features::{
     Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
     Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
-    TrimSurfaceFeature, TrimTool as KernelTrimTool,
+    TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven,
 };
 use pm_naming::{Name, Reference, Token};
 use pm_protocol::NameId;
@@ -30,7 +30,7 @@ use pm_protocol::feature::{
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
     OutlinePointView, Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle,
     PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool,
+    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -587,6 +587,16 @@ fn pattern_view(f: &PatternFeature, names: &mut NameTable) -> FeatureSpec {
         flip: d.flip,
         spacing: d.spacing,
         count: d.count,
+        up_to: d.up_to.as_ref().map(|u| UpTo {
+            reference: names.id(u.reference.name()),
+            offset: u.offset,
+            reverse_offset: u.reverse_offset,
+            given: match u.given {
+                KernelUpToGiven::Spacing => UpToGiven::Spacing,
+                KernelUpToGiven::Count => UpToGiven::Count,
+            },
+            from: u.from.as_ref().map(|r| names.id(r.name())),
+        }),
     };
     match f.layout() {
         PatternLayout::Linear {
@@ -942,11 +952,25 @@ pub fn build_feature(
             propagate,
         } => {
             let mut linear = |d: &LinearDirection| -> Result<KernelLinear, Refusal> {
+                let up_to = match &d.up_to {
+                    Some(u) => Some(KernelUpTo {
+                        reference: reference(u.reference, input, names)?,
+                        offset: u.offset,
+                        reverse_offset: u.reverse_offset,
+                        given: match u.given {
+                            UpToGiven::Spacing => KernelUpToGiven::Spacing,
+                            UpToGiven::Count => KernelUpToGiven::Count,
+                        },
+                        from: u.from.map(|id| reference(id, input, names)).transpose()?,
+                    }),
+                    None => None,
+                };
                 Ok(KernelLinear {
                     direction: kernel_axis(&d.direction, input, names)?,
                     flip: d.flip,
                     spacing: d.spacing,
                     count: d.count,
+                    up_to,
                 })
             };
             let layout = PatternLayout::Linear {

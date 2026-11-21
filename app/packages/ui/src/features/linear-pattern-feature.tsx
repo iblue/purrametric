@@ -1,17 +1,28 @@
 // The linear pattern: copies of features or bodies along one or two directions; a copy of a body is a body of its own,
 // a copy of features the features regenerated again there. A direction is an axis of the world or a picked object; the
 // kernel takes the direction of a line or the normal of a plane from it.
-import type { LinearDirection, Revived } from '@purrametric/protocol';
+import type { LinearDirection, Revived, UpTo, UpToGiven } from '@purrametric/protocol';
 import type { AppState } from '@purrametric/store';
 
 import { command, hasBody, inModel } from '../commands/command';
-import { CheckField, MeasureField, Section, WholeNumberField } from './fields';
+import { useUiContext } from '../context';
+import {
+  CheckField,
+  ChoiceField,
+  type ChoiceOption,
+  DirectionToggle,
+  MeasureField,
+  Section,
+  SelectionBox,
+  WholeNumberField,
+} from './fields';
 import {
   type FeatureModule,
   type FeaturePageProps,
   ghostPreview,
   ON_BOTH_TABS,
   openPage,
+  optionalNameField,
   type SpecField,
   type SpecOf,
 } from './feature-module';
@@ -50,6 +61,114 @@ const SECOND = axisChoiceField<LinearSpec>(
   DEFAULT_DIRECTION,
 );
 
+/** A direction of the pattern: the first, or the second while there is one. */
+type Slot = 'first' | 'second';
+
+/** The direction in `slot`; none for the second while there is none. */
+function directionAt(spec: LinearSpec, slot: Slot): Direction | null {
+  return slot === 'first' ? spec.first : spec.second;
+}
+
+/** The parameters with the direction in `slot` replaced; unchanged for the second while there is none. */
+function withDirection(spec: LinearSpec, slot: Slot, direction: Direction): LinearSpec {
+  if (slot === 'first') {
+    return { ...spec, first: direction };
+  }
+  return spec.second === null ? spec : { ...spec, second: direction };
+}
+
+/** How far a direction reaches: spacing and instances as given, or up to a reference. */
+type Extent = 'spacing' | 'upTo';
+
+/** The options of how far a direction reaches. */
+const EXTENTS: readonly ChoiceOption<Extent>[] = [
+  { value: 'spacing', label: 'pattern.extent.spacing' },
+  { value: 'upTo', label: 'pattern.extent.upTo' },
+];
+
+/** The options of which number of a direction up to a reference is given. */
+const GIVEN: readonly ChoiceOption<UpToGiven>[] = [
+  { value: 'spacing', label: 'pattern.given.spacing' },
+  { value: 'count', label: 'pattern.given.count' },
+];
+
+/** The id of the field of the reference a direction reaches up to. */
+function upToFieldId(slot: Slot): string {
+  return `${slot}UpTo`;
+}
+
+/**
+ * The direction with the reference `reference` to reach up to: that of its reach replaced, or a new reach with no
+ * offset, the spacing given and measured from the centre of the seed.
+ *
+ * # Preconditions
+ * None.
+ */
+export function upToReference(direction: Direction, reference: number): Direction {
+  const reach: Revived<UpTo> = direction.upTo ?? {
+    reference,
+    offset: 0,
+    reverseOffset: false,
+    given: 'spacing',
+    from: null,
+  };
+  return { ...direction, upTo: { ...reach, reference } };
+}
+
+/**
+ * The field of the reference the direction in `slot` reaches up to: a vertex or a point of a sketch, a planar face or
+ * a construction plane. Picking one makes the direction reach up to it; removing it gives the direction spacing and
+ * instances again.
+ */
+function upToField(slot: Slot): SpecField<LinearSpec> {
+  return optionalNameField<LinearSpec>(
+    {
+      id: upToFieldId(slot),
+      label: 'pattern.reference',
+      hint: 'pattern.referenceHint',
+      kinds: ['vertex', 'sketchPoint', 'face', 'plane'],
+    },
+    (spec) => directionAt(spec, slot)?.upTo?.reference ?? null,
+    (spec, reference) => {
+      const direction = directionAt(spec, slot);
+      if (direction === null) {
+        return spec;
+      }
+      return withDirection(
+        spec,
+        slot,
+        reference === null ? { ...direction, upTo: null } : upToReference(direction, reference),
+      );
+    },
+  );
+}
+
+/** The field of the point of the seed the direction in `slot` measures from; empty for the centre of the seed. */
+function fromField(slot: Slot): SpecField<LinearSpec> {
+  return optionalNameField<LinearSpec>(
+    { id: `${slot}From`, label: 'pattern.from', hint: 'pattern.fromHint', kinds: ['vertex', 'sketchPoint'] },
+    (spec) => directionAt(spec, slot)?.upTo?.from ?? null,
+    (spec, from) => {
+      const direction = directionAt(spec, slot);
+      return direction?.upTo ? withDirection(spec, slot, { ...direction, upTo: { ...direction.upTo, from } }) : spec;
+    },
+  );
+}
+
+/** The fields of the reaches of the directions, by direction. */
+const UP_TO: Readonly<
+  Record<Slot, { readonly reference: SpecField<LinearSpec>; readonly from: SpecField<LinearSpec> }>
+> = {
+  first: { reference: upToField('first'), from: fromField('first') },
+  second: { reference: upToField('second'), from: fromField('second') },
+};
+
+/** The fields of the reaches of the directions the parameters have. */
+function upToFields(spec: LinearSpec): readonly SpecField<LinearSpec>[] {
+  const slots: readonly Slot[] = spec.second === null ? ['first'] : ['first', 'second'];
+  return slots.flatMap((slot) => [UP_TO[slot].reference, UP_TO[slot].from]);
+}
+
 /** The fields of what to copy: features or bodies. */
 const SEED = seedFields<LinearSpec>(
   (spec) => spec.seed,
@@ -75,6 +194,7 @@ export function secondAcross(first: Direction): Direction {
     flip: false,
     spacing: first.spacing,
     count: DEFAULT_LINEAR_COUNT,
+    upTo: null,
   };
 }
 
@@ -89,7 +209,13 @@ export function newLinearPattern(state: AppState): LinearSpec {
   return {
     type: 'linearPattern',
     seed: startingSeed(state),
-    first: { direction: DEFAULT_DIRECTION, flip: false, spacing: DEFAULT_LINEAR_SPACING, count: DEFAULT_LINEAR_COUNT },
+    first: {
+      direction: DEFAULT_DIRECTION,
+      flip: false,
+      spacing: DEFAULT_LINEAR_SPACING,
+      count: DEFAULT_LINEAR_COUNT,
+      upTo: null,
+    },
     second: null,
     seedOnly: false,
     skip: [],
@@ -100,15 +226,44 @@ export function newLinearPattern(state: AppState): LinearSpec {
 /** Properties of the rows of one direction. */
 interface DirectionRowsProps {
   readonly field: SpecField<LinearSpec>;
+  readonly slot: Slot;
   readonly spec: LinearSpec;
-  readonly change: (spec: LinearSpec) => void;
+  readonly awaiting: readonly string[];
+  readonly change: (spec: LinearSpec, awaiting?: readonly string[]) => void;
   readonly failure: string | null;
   readonly direction: Direction;
-  readonly set: (direction: Direction) => LinearSpec;
 }
 
-/** The rows of one direction: where it runs, the spacing and the number of instances. */
-function DirectionRows({ field, spec, change, failure, direction, set }: DirectionRowsProps) {
+/**
+ * The rows of one direction: where it runs, and how far: the spacing and the number of instances, or up to a
+ * reference with its offset, the number given and the point of the seed it is measured from. Choosing up to a
+ * reference awaits the pick of the reference; until then the direction keeps its spacing and instances.
+ */
+function DirectionRows({ field, slot, spec, awaiting, change, failure, direction }: DirectionRowsProps) {
+  const { ui } = useUiContext();
+  const set = (next: Direction) => change(withDirection(spec, slot, next));
+  const id = upToFieldId(slot);
+  const extent: Extent = direction.upTo !== null || awaiting.includes(id) ? 'upTo' : 'spacing';
+  const { upTo } = direction;
+  const given = upTo?.given ?? 'spacing';
+  const spacing = (
+    <MeasureField
+      label="pattern.spacing"
+      unit="length"
+      value={direction.spacing}
+      change={(next) => set({ ...direction, spacing: next })}
+      invalid={failure === SPACING_FAILURE}
+    />
+  );
+  const count = (
+    <WholeNumberField
+      label="pattern.count"
+      value={direction.count}
+      min={MIN_INSTANCES}
+      change={(next) => set({ ...direction, count: next })}
+      invalid={failure === COUNT_FAILURE}
+    />
+  );
   return (
     <>
       <AxisRow
@@ -116,57 +271,102 @@ function DirectionRows({ field, spec, change, failure, direction, set }: Directi
         spec={spec}
         change={change}
         axis={direction.direction}
-        setAxis={(axis) => change(set({ ...direction, direction: axis }))}
+        setAxis={(axis) => set({ ...direction, direction: axis })}
         flip={direction.flip}
-        setFlip={(flip) => change(set({ ...direction, flip }))}
+        setFlip={(flip) => set({ ...direction, flip })}
       />
-      <MeasureField
-        label="pattern.spacing"
-        unit="length"
-        value={direction.spacing}
-        change={(spacing) => change(set({ ...direction, spacing }))}
-        invalid={failure === SPACING_FAILURE}
+      <ChoiceField
+        label="pattern.extent"
+        value={extent}
+        options={EXTENTS}
+        change={(next) => {
+          if (next === 'upTo') {
+            ui.setState({ activeField: id });
+            change(spec, [...awaiting.filter((a) => a !== id), id]);
+          } else {
+            change(
+              withDirection(spec, slot, { ...direction, upTo: null }),
+              awaiting.filter((a) => a !== id),
+            );
+          }
+        }}
       />
-      <WholeNumberField
-        label="pattern.count"
-        value={direction.count}
-        min={MIN_INSTANCES}
-        change={(count) => change(set({ ...direction, count }))}
-        invalid={failure === COUNT_FAILURE}
-      />
+      {extent === 'spacing' && (
+        <>
+          {spacing}
+          {count}
+        </>
+      )}
+      {extent === 'upTo' && (
+        <>
+          <SelectionBox field={UP_TO[slot].reference} spec={spec} change={change} />
+          {upTo !== null && (
+            <>
+              <MeasureField
+                label="pattern.offset"
+                unit="length"
+                range="nonNegative"
+                value={upTo.offset}
+                change={(offset) => set({ ...direction, upTo: { ...upTo, offset } })}
+                leading={
+                  <DirectionToggle
+                    pressed={upTo.reverseOffset}
+                    change={(reverseOffset) => set({ ...direction, upTo: { ...upTo, reverseOffset } })}
+                  />
+                }
+              />
+              <ChoiceField
+                label="pattern.given"
+                value={given}
+                options={GIVEN}
+                change={(next) => set({ ...direction, upTo: { ...upTo, given: next } })}
+              />
+              {given === 'spacing' ? spacing : count}
+              <SelectionBox field={UP_TO[slot].from} spec={spec} change={change} />
+            </>
+          )}
+        </>
+      )}
     </>
   );
 }
 
-function LinearPatternPage({ spec, failure, change }: FeaturePageProps<'linearPattern'>) {
+function LinearPatternPage({ spec, awaiting, failure, change }: FeaturePageProps<'linearPattern'>) {
   const { second } = spec;
   return (
     <>
       <Section title="pattern.first" icon="linearPattern">
         <DirectionRows
           field={FIRST}
+          slot="first"
           spec={spec}
+          awaiting={awaiting}
           change={change}
           failure={failure}
           direction={spec.first}
-          set={(first) => ({ ...spec, first })}
         />
       </Section>
       <Section title="pattern.second" icon="linearPattern">
         <CheckField
           label="pattern.useSecond"
           checked={second !== null}
-          change={(on) => change({ ...spec, second: on ? secondAcross(spec.first) : null })}
+          change={(on) =>
+            change(
+              { ...spec, second: on ? secondAcross(spec.first) : null },
+              awaiting.filter((a) => a !== upToFieldId('second')),
+            )
+          }
         />
         {second !== null && (
           <>
             <DirectionRows
               field={SECOND}
+              slot="second"
               spec={spec}
+              awaiting={awaiting}
               change={change}
               failure={failure}
               direction={second}
-              set={(next) => ({ ...spec, second: next })}
             />
             <CheckField
               label="pattern.seedOnly"
@@ -199,7 +399,11 @@ export const LINEAR_PATTERN_FEATURE: FeatureModule<'linearPattern'> = {
   kind: 'linearPattern',
   icon: 'linearPattern',
   label: 'token.LinearPattern',
-  fields: (spec) => (spec.second === null ? [FIRST, ...allSeedFields(SEED)] : [FIRST, SECOND, ...allSeedFields(SEED)]),
+  fields: (spec) => [
+    ...(spec.second === null ? [FIRST] : [FIRST, SECOND]),
+    ...upToFields(spec),
+    ...allSeedFields(SEED),
+  ],
   previewable: complete,
   previewModes: true,
   complete,

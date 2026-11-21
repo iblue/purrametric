@@ -133,12 +133,15 @@ Der Kernel liefert zu einem Pattern für jede Instanz außer dem Seed ihren Inde
 
 ### 11. Up to reference (Linear Pattern)
 
-Anstelle von Spacing and instances legt eine Referenz fest, wo die letzte Instanz liegt.
+Anstelle von Spacing and instances legt eine Referenz fest, wo die letzte Instanz liegt, für jede der beiden Richtungen.
 
-- **Länge:** L = Abstand vom Seed-Punkt p zur Referenz entlang d. Vertex oder Punkt q: L = (q − p) · d. Ebene oder planare Face mit Punkt q und Normale m: L = ((q − p) · m) / (d · m); d parallel zur Ebene ist `ReferenceParallel`. Die Offset distance o verkürzt L (Reverse offset: verlängert); die letzte Instanz liegt bei L − o.
-- **Seed-Punkt:** Centroid (Schwerpunkt der Seed-Bodies bzw. der Objekte der Seed-Features) oder ein gewählter Vertex des Seeds (Selected reference).
-- **Spacing gegeben:** n = ⌊(L − o) / s⌋ + 1, eine Instanz genau auf L − o (innerhalb der linearen Auflösung) zählt mit. **Anzahl gegeben:** s = (L − o) / (n − 1).
-- L − o ≤ 0 (Referenz hinter oder am Seed) ist `ReferenceBehind`.
+- **Referenz:** ein Vertex oder Punkt eines Sketches (Punkt q), eine planare Face oder Konstruktionsebene (Ebene durch q mit Normale m).
+- **Länge:** L = Abstand vom Seed-Punkt p zur Referenz entlang d. Punkt: L = (q − p) · d. Ebene: L = ((q − p) · m) / (d · m); d parallel zur Ebene (|d · m| · Ausdehnung einer Ebene ≤ lineare Auflösung) ist `ReferenceParallel`. Die letzte Instanz liegt bei L − o (Reverse offset: L + o); o ≥ 0, sonst `DistanceNegative`.
+- **Seed-Punkt:** der Mittelpunkt der Box des Seeds (derselbe Punkt wie für Marker und zusammenfallende Instanzen) oder ein gewählter Vertex bzw. Punkt eines Sketches (Selected reference). Eine Regel für alle Arten von Seeds (Bodies, Features, Ebenen) statt dreier Schwerpunkte.
+- **Spacing gegeben:** n = ⌊(L − o) / s⌋ + 1, eine Instanz genau auf L − o (innerhalb der linearen Auflösung) zählt mit; mehr Instanzen als ein Zähler fasst: `TooManyInstances`. **Anzahl gegeben:** s = (L − o) / (n − 1).
+- L − o ≤ lineare Auflösung (Referenz hinter oder am Seed) ist `ReferenceBehind`.
+
+UI: je Richtung die Wahl „Abstand und Anzahl“ / „Bis Referenz“; die Referenz wird erwartet, bis sie gewählt ist (wie ein Ende Up to vertex beim Extrude).
 
 ### 12. Instances to Vary
 
@@ -198,6 +201,7 @@ Das ist eine Methode je Feature (`reflected`), die die Tabelle umsetzt; die Rege
    **Geometry pattern** (Abschnitt 9) ist noch offen.
 4. **Propagate visual properties** (gebaut, Abschnitt 15), für Pattern und Mirror; Kernel, Protokoll, Datei, UI (Checkbox bei den Seeds).
 5. **Reference Geometry** (gebaut, Abschnitt 14): `Seed::Planes`, Protokoll, Datei, UI (Art „Ebenen“, Wahl in der Ansicht oder im Baum).
+6. **Up to reference** (gebaut, Abschnitt 11): `UpTo` je lineare Richtung, Protokoll, Datei, UI.
 7. **Instances to Vary** (Abschnitt 12).
 8. **Dimension als Richtung, Vary sketch** (Abschnitt 13).
 9. **Faces to Pattern** (Abschnitt 16), nach eigenem Dokument.

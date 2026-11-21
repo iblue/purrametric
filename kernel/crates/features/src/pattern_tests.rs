@@ -56,6 +56,7 @@ fn along(direction: AxisChoice, spacing: f64, count: u32) -> LinearDirection {
         flip: false,
         spacing,
         count,
+        up_to: None,
     }
 }
 
@@ -619,4 +620,141 @@ fn the_markers_lie_at_the_centre_of_every_instance_but_the_seed_skipped_or_unite
             .expect("no failure")
             .is_none()
     );
+}
+
+/// Inserts a construction plane `distance` behind Right, at x = `distance`; returns the reference to it.
+fn plane_at_x(part: &mut Part, distance: f64) -> Reference {
+    let name = part.new_feature_name(Token::Plane);
+    let definition = crate::PlaneDefinition::Offset {
+        base: PlaneChoice::Base(BasePlane::Right),
+        distance,
+        reverse: false,
+    };
+    let at = part.insert(Feature::Plane(crate::PlaneFeature::new(
+        name.clone(),
+        definition,
+        false,
+    )));
+    part.regenerate(at).expect("the plane");
+    Reference::new(part.state_after(at).expect("computed"), name).expect("the plane exists")
+}
+
+/// A linear pattern along X up to `reference` with `offset`, giving `given` with `spacing` and `count`.
+fn up_to_x(
+    reference: Reference,
+    offset: f64,
+    given: crate::UpToGiven,
+    spacing: f64,
+    count: u32,
+    from: Option<Reference>,
+) -> PatternLayout {
+    linear(LinearDirection {
+        up_to: Some(crate::UpTo {
+            reference,
+            offset,
+            reverse_offset: false,
+            given,
+            from,
+        }),
+        ..along(AxisChoice::Base(BaseAxis::X), spacing, count)
+    })
+}
+
+#[test]
+fn up_to_a_reference_the_spacing_gives_the_count_and_the_count_gives_the_spacing() {
+    // The block from x 0 to 20, its centre at 10; a plane at x = 100, offset 5: the last instance at most 85 further.
+    let pattern_up_to = |given, spacing, count| {
+        let mut block = block();
+        let body = body_reference(&block.part, 1);
+        let plane = plane_at_x(&mut block.part, 100.0);
+        let layout = up_to_x(plane, 5.0, given, spacing, count, None);
+        let at = pattern(&mut block.part, layout, vec![body], Vec::new()).expect("patterns");
+        let state = block.part.state_after(at).expect("computed");
+        solids(state).iter().map(|(_, c)| c.x).collect::<Vec<f64>>()
+    };
+    let by_spacing = pattern_up_to(crate::UpToGiven::Spacing, 20.0, 0);
+    let expected = [10.0, 30.0, 50.0, 70.0, 90.0];
+    assert_eq!(by_spacing.len(), expected.len(), "{by_spacing:?}");
+    assert!(by_spacing.iter().zip(expected).all(|(x, e)| (x - e).abs() < 1e-6));
+    let by_count = pattern_up_to(crate::UpToGiven::Count, 0.0, 4);
+    assert_eq!(by_count.len(), 4);
+    assert!(
+        (by_count[3] - 95.0).abs() < 1e-6,
+        "the last centre exactly at the reference less the offset"
+    );
+    // An instance that ends exactly at the end counts.
+    let exact = pattern_up_to(crate::UpToGiven::Spacing, 85.0 / 2.0, 0);
+    assert_eq!(exact.len(), 3, "{exact:?}");
+}
+
+#[test]
+fn up_to_a_reference_from_a_chosen_point_of_the_seed() {
+    // From the corner of the block at x = 20 up to the vertex of a sketch point at x = 80: 60, by 20 three steps.
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let state = block.part.state_after(1).expect("computed");
+    let corner = state
+        .world()
+        .vertices()
+        .iter()
+        .find(|(_, v)| (v.point() - Vec3::new(20.0, 10.0, 5.0)).length() < 1e-9)
+        .map(|(_, v)| v.name().expect("named").clone())
+        .expect("the corner");
+    let corner = Reference::new(state, corner).expect("the corner exists");
+    let target = state
+        .world()
+        .vertices()
+        .iter()
+        .find(|(_, v)| (v.point() - Vec3::new(0.0, 0.0, 0.0)).length() < 1e-9)
+        .map(|(_, v)| v.name().expect("named").clone())
+        .expect("the origin corner");
+    let target = Reference::new(state, target).expect("the vertex exists");
+    // Reversed: from the corner at x 20 back to x 0 is −20 along X, so the direction is flipped.
+    let layout = linear(LinearDirection {
+        flip: true,
+        up_to: Some(crate::UpTo {
+            reference: target,
+            offset: 0.0,
+            reverse_offset: false,
+            given: crate::UpToGiven::Spacing,
+            from: Some(corner),
+        }),
+        ..along(AxisChoice::Base(BaseAxis::X), 10.0, 0)
+    });
+    let at = pattern(&mut block.part, layout, vec![body], Vec::new()).expect("patterns");
+    let xs: Vec<f64> = solids(block.part.state_after(at).expect("computed"))
+        .iter()
+        .map(|(_, c)| c.x)
+        .collect();
+    assert_eq!(
+        xs.len(),
+        3,
+        "20 from the corner to the vertex, by 10: two steps: {xs:?}"
+    );
+    assert!((xs[0] - -10.0).abs() < 1e-6);
+}
+
+#[test]
+fn a_reference_behind_the_seed_or_along_the_direction_fails() {
+    let failure = |plane_x: f64, direction: BaseAxis| {
+        let mut block = block();
+        let body = body_reference(&block.part, 1);
+        let plane = plane_at_x(&mut block.part, plane_x);
+        let layout = linear(LinearDirection {
+            up_to: Some(crate::UpTo {
+                reference: plane,
+                offset: 0.0,
+                reverse_offset: false,
+                given: crate::UpToGiven::Spacing,
+                from: None,
+            }),
+            ..along(AxisChoice::Base(direction), 10.0, 0)
+        });
+        parameter_error(pattern(&mut block.part, layout, vec![body], Vec::new()))
+    };
+    assert!(matches!(
+        failure(5.0, BaseAxis::X),
+        ParameterError::ReferenceBehind { .. }
+    ));
+    assert_eq!(failure(100.0, BaseAxis::Y), ParameterError::ReferenceParallel);
 }

@@ -39,7 +39,13 @@ import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
-import { DEFAULT_LINEAR_COUNT, DEFAULT_LINEAR_SPACING, newLinearPattern, secondAcross } from './linear-pattern-feature';
+import {
+  DEFAULT_LINEAR_COUNT,
+  DEFAULT_LINEAR_SPACING,
+  newLinearPattern,
+  secondAcross,
+  upToReference,
+} from './linear-pattern-feature';
 import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
 import { pickedAxis, sameInstance, toggledSkip } from './pattern';
 import { type SeedSpec, seedComplete, startingSeed, withSeedKind } from './seed';
@@ -1540,7 +1546,13 @@ describe('the trim surface feature', () => {
 });
 
 describe('the linear pattern', () => {
-  const first = { direction: { type: 'base' as const, axis: 'X' as const }, flip: false, spacing: 10, count: 2 };
+  const first = {
+    direction: { type: 'base' as const, axis: 'X' as const },
+    flip: false,
+    spacing: 10,
+    count: 2,
+    upTo: null,
+  };
   const linear = {
     type: 'linearPattern' as const,
     seed: { type: 'bodies' as const, bodies: [9] },
@@ -1570,8 +1582,8 @@ describe('the linear pattern', () => {
 
   it('takes a direction from an edge, a sketch curve, a face or a plane, and falls back to X', () => {
     const state = stateWithFaces([]);
-    const [direction, features, bodies] = FEATURES.linearPattern.fields(linear);
-    expect([direction?.id, features?.id, bodies?.id]).toEqual(['first', 'features', 'bodies']);
+    const [direction] = FEATURES.linearPattern.fields(linear);
+    expect(direction?.id).toBe('first');
     const onEdge = direction?.pick(linear, { kind: 'edge', name: 5 }, state);
     expect(onEdge).toEqual({ ...linear, first: { ...first, direction: { type: 'on', reference: 5 } } });
     expect(direction?.items(onEdge ?? linear)).toEqual([{ kind: 'name', name: 5 }]);
@@ -1589,6 +1601,8 @@ describe('the linear pattern', () => {
     const two = { ...linear, second: secondAcross(first) };
     expect(FEATURES.linearPattern.fields(linear).map((field) => field.id)).toEqual([
       'first',
+      'firstUpTo',
+      'firstFrom',
       'features',
       'bodies',
       'planes',
@@ -1596,10 +1610,35 @@ describe('the linear pattern', () => {
     expect(FEATURES.linearPattern.fields(two).map((field) => field.id)).toEqual([
       'first',
       'second',
+      'firstUpTo',
+      'firstFrom',
+      'secondUpTo',
+      'secondFrom',
       'features',
       'bodies',
       'planes',
     ]);
+  });
+
+  it('reaches up to a picked reference, measured from a picked point of the seed, until the reference is removed', () => {
+    const state = stateWithFaces([]);
+    const fields = FEATURES.linearPattern.fields(linear);
+    const reference = fields.find((field) => field.id === 'firstUpTo');
+    const from = fields.find((field) => field.id === 'firstFrom');
+    const reaching = reference?.pick(linear, { kind: 'plane', name: PLANE }, state);
+    expect(reaching?.first.upTo).toEqual({
+      reference: PLANE,
+      offset: 0,
+      reverseOffset: false,
+      given: 'spacing',
+      from: null,
+    });
+    expect(reference?.pick(linear, { kind: 'edge', name: 5 }, state)).toBeNull();
+    const measured = from?.pick(reaching ?? linear, { kind: 'vertex', name: 4 }, state);
+    expect(measured?.first.upTo?.from).toBe(4);
+    expect(from?.pick(linear, { kind: 'vertex', name: 4 }, state)).toEqual(linear);
+    expect(reference?.remove(measured ?? linear, { kind: 'name', name: PLANE }).first.upTo).toBeNull();
+    expect(upToReference({ ...first, upTo: null }, 3).upTo?.reference).toBe(3);
   });
 
   it('is complete with a body or a feature', () => {
@@ -1614,7 +1653,7 @@ function linearOf(seed: SeedSpec) {
   return {
     type: 'linearPattern' as const,
     seed,
-    first: { direction: { type: 'base' as const, axis: 'X' as const }, flip: false, spacing: 10, count: 2 },
+    first: { direction: { type: 'base' as const, axis: 'X' as const }, flip: false, spacing: 10, count: 2, upTo: null },
     second: null,
     seedOnly: false,
     skip: [],
@@ -1638,7 +1677,9 @@ function featureRow(name: number, spec: Revived<FeatureSpec>) {
 describe('the seed of a pattern or a mirror', () => {
   it('takes features by their rows in the tree, and a pick of the other kind switches the seed', () => {
     const state = stateWithFaces([]);
-    const [, features, bodyField] = FEATURES.linearPattern.fields(linearOf({ type: 'bodies', bodies: [9] }));
+    const fields = FEATURES.linearPattern.fields(linearOf({ type: 'bodies', bodies: [9] }));
+    const features = fields.find((field) => field.id === 'features');
+    const bodyField = fields.find((field) => field.id === 'bodies');
     const picked = features?.pick(linearOf({ type: 'bodies', bodies: [9] }), { kind: 'feature', name: 4 }, state);
     expect(picked?.seed).toEqual({ type: 'features', features: [4] });
     expect(features?.pick(linearOf({ type: 'features', features: [4] }), { kind: 'face', name: 1 }, state)).toBeNull();

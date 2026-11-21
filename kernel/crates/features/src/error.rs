@@ -272,6 +272,16 @@ pub enum ParameterError {
         /// The features the list resolved to.
         count: usize,
     },
+    /// Linear pattern up to a reference: the direction runs along the plane of the reference, which it never reaches.
+    ReferenceParallel,
+    /// Linear pattern up to a reference: the reference, less the offset, lies at or behind the seed along the
+    /// direction, at this distance in mm (0 or below).
+    ReferenceBehind {
+        /// The distance from the seed to the reference less the offset, along the direction.
+        distance: f64,
+    },
+    /// Linear pattern up to a reference: the spacing gives more instances than a count holds.
+    TooManyInstances,
     /// Pattern, mirror: no construction plane to copy; the planes the list resolved to.
     TooFewPlanes {
         /// The planes the list resolved to.

@@ -13,7 +13,7 @@ use pm_protocol::feature::{
     HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, OutlinePointView,
     Overflow, ParameterGeometryView, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
     ProfilePointSpec, ProfileResult, RevolveExtent, Seed, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool,
+    TrimTool, UpTo, UpToGiven,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -3179,6 +3179,7 @@ fn linear_and_circular_patterns_copy_a_body_skip_instances_and_survive_the_file(
         flip: false,
         spacing,
         count,
+        up_to: None,
     };
     let linear = FeatureSpec::LinearPattern {
         seed: Seed::Bodies { bodies: vec![body] },
@@ -3301,6 +3302,7 @@ fn a_mirror_and_a_pattern_of_features_regenerate_the_extrusion_again_and_survive
             flip: false,
             spacing: 30.0,
             count: 2,
+            up_to: None,
         },
         second: None,
         seed_only: false,
@@ -3354,6 +3356,7 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
             flip: false,
             spacing: 10.0,
             count: 3,
+            up_to: None,
         },
         second: None,
         seed_only: false,
@@ -3377,6 +3380,68 @@ fn a_pattern_of_a_construction_plane_makes_planes_that_survive_the_file() {
         matches!(&opened.features[3].spec, FeatureSpec::LinearPattern { seed: Seed::Planes { planes }, .. } if planes.len() == 1)
     );
     assert_eq!(views[0].planes.len(), 3);
+}
+
+#[test]
+fn a_linear_pattern_up_to_a_plane_spreads_its_count_and_survives_the_file() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let body = views[0].bodies[0].name;
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Plane {
+                definition: PlaneDefinition::Offset {
+                    base: PlaneChoice::Base {
+                        plane: BasePlane::Right,
+                    },
+                    distance: 100.0,
+                    reverse: false,
+                },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    let plane = with_plane.features[2].name;
+    let linear = FeatureSpec::LinearPattern {
+        seed: Seed::Bodies { bodies: vec![body] },
+        first: LinearDirection {
+            direction: AxisChoice::Base { axis: BaseAxis::X },
+            flip: false,
+            spacing: 1.0,
+            count: 4,
+            up_to: Some(UpTo {
+                reference: plane,
+                offset: 5.0,
+                reverse_offset: false,
+                given: UpToGiven::Count,
+                from: None,
+            }),
+        },
+        second: None,
+        seed_only: false,
+        skip: Vec::new(),
+        propagate: false,
+    };
+    let (patterned, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: linear.clone() },
+        quality: None,
+    }));
+    assert_eq!(patterned.features[3].status, FeatureStatus::Ok);
+    assert_eq!(patterned.features[3].spec, linear);
+    assert_eq!(views[0].bodies.len(), 4);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut opened_ui = Ui::new();
+    let (opened, views) = part(opened_ui.send(RequestBody::OpenPart { content, quality: None }));
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert!(matches!(
+        &opened.features[3].spec,
+        FeatureSpec::LinearPattern { first: LinearDirection { up_to: Some(UpTo { given: UpToGiven::Count, offset, .. }), .. }, .. }
+            if *offset == 5.0
+    ));
+    assert_eq!(views[0].bodies.len(), 4);
 }
 
 #[test]
@@ -4539,12 +4604,14 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
                 flip: false,
                 spacing: 1.0,
                 count: 2,
+                up_to: None,
             },
             second: Some(LinearDirection {
                 direction: AxisChoice::Base { axis: BaseAxis::X },
                 flip: false,
                 spacing: 1.0,
                 count: 2,
+                up_to: None,
             }),
             seed_only: false,
             skip: Vec::new(),
