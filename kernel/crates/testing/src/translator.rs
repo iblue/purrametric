@@ -50,8 +50,9 @@
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face CADFS names by the order of
-//! intersections where that order decides, a face several regions match that are not the pieces of one region the
-//! edges of the face of the sketch divide. Every coincident source of a boundary can name its shared pieces;
+//! intersections where that order decides. A face query is a filter of the imprint faces: where several regions lie
+//! beside all its edges on their sides, it names all of them. Every coincident source of a boundary can name its shared
+//! pieces;
 //! the representative entity of the arrangement does not decide a query's identity, side or endpoints. A query
 //! that does not resolve otherwise makes the translation fail.
 //!
@@ -3218,18 +3219,16 @@ impl Builder<'_> {
     /// query names no face.
     ///
     /// CADFS's imprint faces are the regions of the sketch, also where the sketch lies on a face of the
-    /// part, where the edges of the face divide and close them too ([`Builder::imprint`]). A query names one face, or
-    /// the pieces of one region of the entities that only the edges of the face divide: its edge is then all pieces of
-    /// its entity, and its face all faces beside them. Where no region matches, or several others, the regions of the
-    /// kernel's sketch are not the faces of CADFS's imprint, for one of these reasons, which make the
-    /// program unsupported:
+    /// part, where the edges of the face divide and close them too ([`Builder::imprint`]). A query is a filter: it names
+    /// every region beside all its edges on their sides, one or several (e.g. the pieces of one region of the entities
+    /// that the edges of the face divide, or the regions on one side of an entity that others divide). Where no region
+    /// matches, the regions of the kernel's sketch are not the faces of CADFS's imprint, for one of these
+    /// reasons, which make the program unsupported:
     ///
     /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
     ///   on the side of the query.
     /// - An entity bounds no region on a base plane: it lies inside a region, which CADFS's face has as
     ///   an edge on both its sides; the kernel's regions leave such bridges out.
-    /// - Several regions match: CADFS's faces differ from the regions, e.g. where an entity added after
-    ///   the face was selected divides it.
     ///
     /// Otherwise, if the entities bound regions on the side of the query but none at its vertices, the query names no
     /// face, as CADFS evaluates a query that was made for a face the sketch no longer has (e.g. both
@@ -3272,17 +3271,9 @@ impl Builder<'_> {
             [one] => return Ok(vec![one.name.clone()]),
             // The vertex that should have told them apart does not exist: the query names no face of this sketch.
             [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
-            [first, rest @ ..] => {
-                // Pieces of one region of the entities that only the edges of the face divide: the edge of the query
-                // is all pieces of its entity there, and its face all pieces beside them.
-                let own = self.own_region_of(id, first)?;
-                for piece in rest {
-                    if own.is_none() || self.own_region_of(id, piece)?.map(|r| &r.name) != own.map(|r| &r.name) {
-                        return Err(unsupported("an imprint face that names several regions"));
-                    }
-                }
-                return Ok(matching.iter().map(|r| r.name.clone()).collect());
-            }
+            // The query is a filter of the imprint faces: it names every face that lies beside all its edges on
+            // their sides, also where several do, as CADFS evaluates it.
+            [_, ..] => return Ok(matching.iter().map(|r| r.name.clone()).collect()),
             [] => {}
         }
         let sided = |e: &ImprintEdge, r: &Region| r.bounds.iter().any(|b| b.entity == e.entity && b.side == e.side);
@@ -6303,14 +6294,9 @@ mod tests {
         let at_start = imprint_face("E0", 1.0, &vertex("E0", "E4", None, -1.0));
         let right = translate(&format!("{}\n{}", divided(), extrude("F1", &union(&[at_start]), 2.0))).expect("ok");
         assert_volumes(&right, &[300.0]);
-        // Without a vertex, E0 bounds both parts: CADFS's faces are not the regions.
-        let both = translate(&format!("{}\n{}", divided(), extrude("F1", &imprint("E0", 1.0), 2.0)));
-        assert_eq!(
-            both.err(),
-            Some(TranslationError::Unsupported(
-                "an imprint face that names several regions".to_string()
-            ))
-        );
+        // Without a vertex, E0 bounds both parts, and the query names both.
+        let both = translate(&format!("{}\n{}", divided(), extrude("F1", &imprint("E0", 1.0), 2.0))).expect("ok");
+        assert_volumes(&both, &[400.0]);
     }
 
     #[test]
@@ -6466,13 +6452,16 @@ mod tests {
     }
 
     #[test]
-    fn coincident_boundaries_do_not_choose_between_regions_without_a_distinguishing_endpoint() {
+    fn a_face_query_without_a_distinguishing_endpoint_names_every_region_beside_its_edges() {
+        // E5 divides the rectangle into two regions beside E4: the query of E4 alone names both, as the two pieces
+        // told by their ends at E5 name them together.
         let sketch = rectangle(
             "skLineSegment(sketch, \"E4\", {\"start\":v(20,0)*mm,\"end\":v(0,0)*mm});\n\
              skLineSegment(sketch, \"E5\", {\"start\":v(7,0)*mm,\"end\":v(7,10)*mm});",
         );
-        let ambiguous = translate(&format!("{sketch}\n{}", extrude("F1", &imprint("E4", -1.0), 2.0)));
-        assert!(matches!(ambiguous, Err(TranslationError::Unsupported(_))));
+        let both = translate(&format!("{sketch}\n{}", extrude("F1", &imprint("E4", -1.0), 2.0)))
+            .expect("the query names both regions");
+        assert_volumes(&both, &[400.0]);
         let pieces = union(&[
             imprint_face("E4", -1.0, &vertex("E4", "E5", None, -1.0)),
             imprint_face("E4", -1.0, &vertex("E4", "E5", None, 1.0)),
