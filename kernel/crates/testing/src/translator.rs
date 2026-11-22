@@ -1769,10 +1769,12 @@ impl Builder<'_> {
             if queries.iter().any(|q| is_point_query(q)) {
                 return Err(unsupported("loft point section"));
             }
-            if queries.iter().any(|q| is_body_face_query(q)) {
-                return Err(unsupported("loft face section"));
-            }
-            let section = match <[Vec<Reference>; 1]>::try_from(self.regions(entities)?) {
+            // A face of the model as a section is the region of a sketch on it, as a face as the profile of an extrude.
+            let groups = match self.profile_groups(entities)? {
+                Ok(groups) => groups,
+                Err(failure) => return Ok(Err(failure)),
+            };
+            let section = match <[Vec<Reference>; 1]>::try_from(groups) {
                 Ok([section]) => section,
                 Err(groups) if groups.is_empty() => return Err(query_error("a region", entities)),
                 Err(_) => return Err(unsupported("loft profile of regions of several sketches")),
@@ -4408,7 +4410,7 @@ fn is_point_query(query: &Expr) -> bool {
 
 /// True if the query `query` names faces of bodies: a `makeQuery` of the entity type `FACE` that is no imprint of a
 /// sketch, whose faces are its regions.
-fn is_body_face_query(query: &Expr) -> bool {
+pub(super) fn is_body_face_query(query: &Expr) -> bool {
     let Expr::Call(f, args) = query else {
         return false;
     };
@@ -9516,7 +9518,7 @@ mod tests {
     }
 
     #[test]
-    fn a_loft_to_a_face_of_a_body_is_unsupported() {
+    fn a_loft_to_a_face_of_a_body_lofts_to_the_region_of_a_sketch_on_the_face() {
         let cap = "makeQuery(id + \"F5.opExtrude\", \"CAP_FACE\", FACE, {\"disambiguationData\" : \
                    [OSD([sQuery(id + \"F2.wireOp\", EDGE, \"E4\")])], \"isStart\" : false})";
         let after = format!(
@@ -9527,10 +9529,15 @@ mod tests {
             extrude("F5", "qUnion([qSketchRegion(id + \"F2\", false)])", 5.0)
         );
         let program = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", &after);
-        match translate(&program) {
-            Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft face section"),
-            other => panic!("{:?}", other.map(|t| t.result.is_ok())),
-        }
+        let translation = translate(&program).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        // The section of the face is the region of a sketch on it, before the loft.
+        let loft = translation.part.features().last().expect("the loft");
+        assert!(matches!(loft, Feature::Loft(_)), "{:?}", loft.kind());
     }
 
     #[test]

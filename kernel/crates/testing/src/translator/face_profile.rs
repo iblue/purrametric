@@ -14,13 +14,13 @@ use pm_naming::{Name, Reference, Token};
 use pm_numerics::Vec2;
 use pm_sketch::{DerivationKind, Sketch, SketchEdit};
 
-use super::{Builder, TranslationError, flattened_union, kind_of, query_error, reference, syntax};
+use super::{Builder, TranslationError, flattened_union, is_body_face_query, query_error, reference, syntax};
 use crate::featurescript::Expr;
 
 impl Builder<'_> {
     /// The profiles of the union `entities` of a tool feature of the program, grouped as the kernel's features take
     /// them: the regions its sketch queries name, grouped by sketch ([`Builder::regions`]), then per face of the model
-    /// it names ([`is_model_face`]) the regions of a sketch on the face that lie in it ([`Builder::face_regions`]). The
+    /// it names ([`is_body_face_query`]) the regions of a sketch on the face that lie in it ([`Builder::face_regions`]). The
     /// sketches on the faces are inserted into the part before the feature.
     ///
     /// # Errors
@@ -42,7 +42,8 @@ impl Builder<'_> {
         if f != "qUnion" {
             return Err(syntax("a union of regions"));
         }
-        let (faces, regions): (Vec<Expr>, Vec<Expr>) = flattened_union(queries).into_iter().partition(is_model_face);
+        let (faces, regions): (Vec<Expr>, Vec<Expr>) =
+            flattened_union(queries).into_iter().partition(is_body_face_query);
         let mut groups = if regions.is_empty() {
             Vec::new()
         } else {
@@ -143,21 +144,6 @@ impl Builder<'_> {
     }
 }
 
-/// True if `query` names faces of the model, not regions of a sketch: a `makeQuery` of `FACE` of an operation that is
-/// no imprint of a sketch.
-pub(super) fn is_model_face(query: &Expr) -> bool {
-    let Expr::Call(f, args) = query else {
-        return false;
-    };
-    f == "makeQuery"
-        && matches!(args.get(2), Some(Expr::Name(n)) if n == "FACE")
-        && kind_of(args) != Some("IMPRINT")
-        && !args
-            .first()
-            .and_then(Expr::feature_id)
-            .is_some_and(|(_, op)| op == "imprint")
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::tests::{ALL_REGIONS, assert_volumes, extrude, extrude_query, rectangle, translate};
@@ -198,7 +184,7 @@ mod tests {
                 ],
             )
         };
-        assert!(is_model_face(&query("F1.opExtrude", "CAP_FACE")));
-        assert!(!is_model_face(&query("F0.imprint", "IMPRINT")));
+        assert!(is_body_face_query(&query("F1.opExtrude", "CAP_FACE")));
+        assert!(!is_body_face_query(&query("F0.imprint", "IMPRINT")));
     }
 }
