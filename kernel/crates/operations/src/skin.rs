@@ -21,9 +21,12 @@
 //! | otherwise | the common point of its new edges: the two that meet most steeply give it, every other one runs through it |
 //!
 //! An edge that has to run on beyond its old end to its new vertex runs on along its curve. What does not work out
-//! fails ([`SkinError`]); the topology never changes: no face vanishes and none appears.
+//! fails ([`SkinError`]); the topology never changes: no face vanishes and none appears. Where it would have to,
+//! the plan finds it: an edge that turns around, two loops of a face that pass each other ([`loops_keep_sides`]),
+//! and for the offset of a solid two faces apart whose offsets cut each other.
 //!
-//! The plan of all new geometry is made before the world changes ([`planned`]), then the body is built from it: a sheet of the faces given, or a solid of all faces of a solid.
+//! The plan of all new geometry is made before the world changes ([`planned`]), then the body is built from it: a
+//! sheet of the faces given, or a solid of all faces of a solid.
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
@@ -806,8 +809,8 @@ impl SideLane<'_> {
 /// | at the corner of two lanes that turns right | left of either |
 /// | at a corner without a turn (the lanes run on into each other) | left of the lane before it |
 ///
-/// Greater on the side of the face, Less on the other; Equal for a point on the loop within the linear resolution, which
-/// lies on neither side, and for a loop without lanes.
+/// Greater on the side of the face, Less on the other; Equal for a point on the loop within the linear resolution,
+/// which lies on neither side, and for a loop without lanes.
 ///
 /// # Cost
 /// A projection onto the curve of every lane of the loop.
