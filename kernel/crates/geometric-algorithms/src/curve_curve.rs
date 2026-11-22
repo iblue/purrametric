@@ -878,8 +878,13 @@ impl Pair<'_> {
         })
     }
 
-    /// Sorts and merges the overlaps, drops the points in them (their ends included), sorts the points by t and keeps
-    /// of points within the tolerance of each other the first.
+    /// Sorts and merges the overlaps, drops the points in them (their ends included) and keeps of points within the
+    /// tolerance of each other the one where the curves come closest ([`closer`]; on a tie the first by t), sorted by
+    /// t.
+    ///
+    /// # Cost
+    /// The overlaps sorted and each point tested against them; O(n log n) evaluations of `b` for the n points and
+    /// O(n²) tests of coincidence.
     fn finish(&self, mut points: Vec<CurvePoint>, mut overlaps: Vec<CurveOverlap>) -> CurveIntersection {
         overlaps.sort_by(|x, y| {
             compare_exact(
@@ -921,19 +926,24 @@ impl Pair<'_> {
                 .iter()
                 .any(|o| Range::new(o.t0, o.t1).holds(p.t) == Placement::Within)
         });
-        points.sort_by(|x, y| {
+        let by_t = |x: &CurvePoint, y: &CurvePoint| {
             compare_exact(
                 x.t,
                 y.t,
                 "parameters of points, sorted exactly (a tolerance would not be transitive); a tie keeps their order",
             )
-        });
+        };
+        points.sort_by(by_t);
+        // The sort is stable: points at the same distance keep their order by t.
+        let distance = |p: &CurvePoint| p.position.dist(self.b.eval(p.s));
+        points.sort_by(|x, y| closer(distance(x), distance(y)));
         let mut kept: Vec<CurvePoint> = Vec::with_capacity(points.len());
         for p in points {
             if kept.iter().all(|k| !k.position.coincides(p.position, self.tol)) {
                 kept.push(p);
             }
         }
+        kept.sort_by(by_t);
         CurveIntersection {
             points: kept,
             overlaps: merged,
@@ -1379,14 +1389,16 @@ impl Pair<'_> {
             compare_exact(
                 x.0,
                 y.0,
-                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that the first of \
-                 candidates within the tolerance of each other does not depend on the scans",
+                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that repeated \
+                 candidates lie next to each other and candidates at the same distance keep an order that does not \
+                 depend on the scans",
             )
             .then(compare_exact(
                 x.1,
                 y.1,
-                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that the first of \
-                 candidates within the tolerance of each other does not depend on the scans",
+                "parameters of candidates, sorted exactly (a tolerance would not be transitive) so that repeated \
+                 candidates lie next to each other and candidates at the same distance keep an order that does not \
+                 depend on the scans",
             ))
         });
         let points = self.candidate_points(&candidates, &overlaps);
@@ -1395,29 +1407,41 @@ impl Pair<'_> {
 
     /// The points of the candidates `candidates` (sorted by t, then s) outside the overlaps `overlaps`: each where the
     /// curves meet there within the tolerance, apart from a point already found, classified by the probe and moved to
-    /// the place of its touch ([`Pair::probe`], [`Pair::touch`]). A candidate that repeats an earlier one
-    /// ([`repeats_earlier`]) is skipped: the same candidate gives the same point.
+    /// the place of its touch ([`Pair::probe`], [`Pair::touch`]). The candidates are taken the closest first
+    /// ([`closer`]; on a tie in their order), so that of candidates within the tolerance of each other the point is
+    /// where the curves come closest, not an end of a range beside it that still lies within the tolerance. A
+    /// candidate that repeats an earlier one ([`repeats_earlier`]) is skipped: the same candidate gives the same point.
     ///
     /// # Cost
-    /// Per candidate a test against the overlaps and the points so far, and against the earlier candidates with the
-    /// same t (O(1) where they are few); per point a probe and, at a touch, its golden section. No allocation beyond
-    /// the points.
+    /// Per candidate two evaluations, a test against the overlaps and against the earlier candidates with the same t
+    /// (O(1) where they are few); the candidates within the tolerance sorted by distance and each tested against the
+    /// points so far; per point a probe and, at a touch, its golden section. One allocation for the candidates within
+    /// the tolerance beyond the points.
     fn candidate_points(&self, candidates: &[(f64, f64)], overlaps: &[CurveOverlap]) -> Vec<CurvePoint> {
-        let mut points: Vec<CurvePoint> = Vec::new();
+        // The candidates where the curves meet within the tolerance: the distance there, the index, the point on `a`.
+        let mut meeting: Vec<(f64, usize, Vec3)> = Vec::new();
         for (i, &(t, s)) in candidates.iter().enumerate() {
             if repeats_earlier(candidates, i) {
                 continue;
             }
-            let position = self.a.eval(t);
+            let (position, other) = (self.a.eval(t), self.b.eval(s));
             // A point in a section, its ends included within the parameter resolution, is part of it.
-            if !position.coincides(self.b.eval(s), self.tol)
+            if !position.coincides(other, self.tol)
                 || overlaps
                     .iter()
                     .any(|o| Range::new(o.t0, o.t1).holds(t) == Placement::Within)
-                || points.iter().any(|p| p.position.coincides(position, self.tol))
             {
                 continue;
             }
+            meeting.push((position.dist(other), i, position));
+        }
+        meeting.sort_by(|x, y| closer(x.0, y.0));
+        let mut points: Vec<CurvePoint> = Vec::with_capacity(meeting.len());
+        for (_, i, position) in meeting {
+            if points.iter().any(|p| p.position.coincides(position, self.tol)) {
+                continue;
+            }
+            let (t, s) = candidates[i];
             let probe = self.probe(t, s);
             let at = match probe.side {
                 Some(side) => self.touch((t, s), side, probe.beyond),
@@ -2148,6 +2172,19 @@ fn window_values((lo, hi): (f64, f64), samples: &[f64]) -> Vec<(f64, bool)> {
         values.push((hi, false));
     }
     values
+}
+
+/// The order of two candidates of one point of an intersection by the distances `x` and `y` of the curves at them,
+/// the closest first: a point lies where the curves come closest, at the minimum of their distance, as the closed forms
+/// place it, not where another candidate within the tolerance of it (an end of a range, a start value) still meets the
+/// other curve.
+fn closer(x: f64, y: f64) -> Ordering {
+    compare_exact(
+        x,
+        y,
+        "distances of the curves at candidates of one point, sorted exactly (a tolerance would not be transitive): \
+         the closest is the point",
+    )
 }
 
 /// True if the candidate `i` of `candidates` (sorted by t, then s) is the same as an earlier one: both parameters
@@ -4004,6 +4041,69 @@ mod tests {
             "both within the resolution of the first"
         );
         assert!(!repeats_earlier(&candidates, 3), "t beyond the resolution");
+    }
+
+    #[test]
+    fn a_crossing_beside_the_start_of_the_range_is_where_the_curves_meet_not_the_start() {
+        // An ellipse in the plane of `frame()` and a line through the point of the ellipse at CROSSING, along the
+        // normal of the plane tilted by TILT towards the tangent there; the range of the ellipse begins LEAD
+        // tolerances before that point along the ellipse, where the ellipse still lies within the tolerance of the
+        // line. The start with its foot on the line and the crossing are candidates of one point, the start the
+        // first by both parameters (the tilt puts its foot before the crossing on the line). The point is the
+        // crossing, where the distance has its minimum, not the start at the rim of the zone within the tolerance.
+        const CROSSING: f64 = 1.0;
+        const LEAD: f64 = 0.8;
+        const TILT: f64 = 0.1;
+        let a = ellipse(0.0, 0.0, 3.0, 2.0);
+        let tangent = a.derivative(CROSSING).normalized().expect("an ellipse has a tangent");
+        let direction = (frame().z() + tangent * TILT).normalized().expect("not zero");
+        let b = line(a.eval(CROSSING) - direction, direction);
+        let start = CROSSING - LEAD * TOL / a.derivative(CROSSING).length();
+        for x in [
+            intersect(&a, &b, (start, CROSSING + 1.0), (0.0, 2.0)),
+            intersect(&b, &a, (0.0, 2.0), (start, CROSSING + 1.0)).swapped(),
+        ] {
+            assert!(x.overlaps.is_empty(), "{x:?}");
+            let [p] = x.points[..] else {
+                panic!("one point, got {x:?}");
+            };
+            assert!(a.eval(p.t).dist(b.eval(p.s)) < PROJECTION_TARGET, "{p:?}");
+            assert!(
+                p.position.dist(a.eval(CROSSING)) < PROJECTION_TARGET,
+                "the crossing, not the start: {p:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn of_points_within_the_tolerance_of_each_other_the_closest_stays() {
+        // A line in the plane of `frame()` and a line along its normal crossing it at the origin, and points of them:
+        // the first by t LEAD tolerances before the crossing on the first line, with the foot of the crossing on the
+        // second, where the lines lie LEAD tolerances apart; the crossing; and a point APART along both. The first two
+        // lie within the tolerance of each other: the crossing stays, the other goes; the point apart stays as well.
+        const LEAD: f64 = 0.8;
+        const APART: f64 = 1.0;
+        let a = line(at(0.0, 0.0), dir(1.0, 0.0));
+        let b = line(at(0.0, 0.0), frame().z());
+        let pair = Pair {
+            a: &a,
+            b: &b,
+            t0: -2.0,
+            t1: 2.0,
+            s0: -2.0,
+            s1: 2.0,
+            tol: TOL,
+            plane: None,
+            beyond: [&nothing_beyond; 2],
+        };
+        let points = vec![
+            pair.point((APART, APART), Contact::Transversal),
+            pair.point((-LEAD * TOL, 0.0), Contact::Transversal),
+            pair.point((0.0, 0.0), Contact::Transversal),
+        ];
+        let x = pair.finish(points, Vec::new());
+        let kept: Vec<f64> = x.points.iter().map(|p| p.t).collect();
+        assert_eq!(kept, vec![0.0, APART], "the crossing and the point apart, sorted by t");
     }
 
     #[test]
