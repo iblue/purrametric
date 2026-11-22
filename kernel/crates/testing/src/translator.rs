@@ -59,8 +59,9 @@
 //!
 //! Where CADFS's extrude or revolve does more than the kernel's, the translation builds what CADFS
 //! builds from features of the kernel, instead of the kernel taking over CADFS's rules:
-//! the regions of several sketches are extruded or revolved one sketch after the other, a tool that adds to no part
-//! becomes a body of its own, and a feature that removes nothing is suppressed.
+//! the regions of several sketches are extruded or revolved one sketch after the other (an extrude in the one
+//! direction of its first entity), a tool that adds to no part becomes a body of its own, and a feature that removes
+//! nothing is suppressed.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,6 +106,7 @@ mod sweep;
 mod text;
 mod transform;
 
+use face_profile::ProfileGroups;
 use hole::hole_instance;
 
 /// The most orders of the intersections named by their order in the queries of one extrude that the translation
@@ -1675,11 +1677,13 @@ impl Builder<'_> {
     /// Inserts the tool features of the extrude, revolve or sweep `id` of the program with the parameters `map`, which
     /// sweep its regions by `sweep`: the regions of its `entities` (of a sweep its `profiles`), also of the faces of the
     /// model among them ([`Builder::profile_groups`]), grouped by sketch ([`Builder::regions`]), one feature per
-    /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part.
+    /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part;
+    /// the features of an extrude all go in the direction of its first entity ([`Builder::group_sweeps`]).
     ///
     /// # Errors
     /// [`TranslationError::Query`] if the entities name no region; [`TranslationError::Unsupported`] for another
-    /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`].
+    /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`] and
+    /// [`Builder::group_sweeps`].
     fn sweep(&mut self, id: &str, map: &Expr, sweep: &Sweep) -> Step {
         if matches!(map.get("bodyType"), Some(Expr::Name(n)) if n.ends_with(".SURFACE")) {
             return self.surface(id, map, sweep);
@@ -1688,20 +1692,21 @@ impl Builder<'_> {
         let entities = map
             .get(sweep.regions_key())
             .ok_or_else(|| syntax(&format!("the regions of the {what}")))?;
-        let groups = match self.profile_groups(entities)? {
+        let ProfileGroups { groups, leading } = match self.profile_groups(entities)? {
             Ok(groups) => groups,
             Err(failure) => return Ok(Err(failure)),
         };
         if groups.is_empty() {
             return Err(query_error("a region", entities));
         }
+        let sweeps = self.group_sweeps(sweep, &groups, leading)?;
         let kind = result_kind(map, what, groups.len() == 1)?;
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
         if kind == ResultKind::Add {
             self.added.insert(id.to_string());
         }
-        for (k, regions) in groups.into_iter().enumerate() {
+        for (k, (regions, sweep)) in groups.into_iter().zip(&sweeps).enumerate() {
             let name = if k == 0 {
                 name.clone()
             } else {
@@ -1713,6 +1718,66 @@ impl Builder<'_> {
             }
         }
         Ok(Ok(()))
+    }
+
+    /// The sweep of each of `groups` of one tool feature of the program swept by `sweep`, the profiles of one sketch
+    /// each (regions, or the curves of a surface): an extrude has one direction for all of them, the normal of the plane
+    /// of the group `leading` (that of the first entity of the program, [`ProfileGroups::leading`]) as `sweep` turns it,
+    /// so a group whose plane faces the other way is extruded against its normal. A revolve, a sweep along a path and
+    /// a loft take each group as it is.
+    ///
+    /// # Preconditions
+    /// `leading` indexes `groups`; every group has a profile.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a group that lies in no sketch; [`TranslationError::Unsupported`] for an
+    /// extrude of a group whose plane is not parallel to that of the leading group, which CADFS extrudes
+    /// along the oblique direction, as the kernel's extrude does not.
+    ///
+    /// # Cost
+    /// The location of the first profile of each group.
+    pub(super) fn group_sweeps(
+        &self,
+        sweep: &Sweep,
+        groups: &[Vec<Reference>],
+        leading: usize,
+    ) -> Result<Vec<Sweep>, TranslationError> {
+        let Sweep::Extrude { flip, .. } = sweep else {
+            return Ok(vec![sweep.clone(); groups.len()]);
+        };
+        let state = self.state();
+        let normal = |profile: &[Reference]| -> Result<Vec3, TranslationError> {
+            match profile.first().and_then(|r| state.locate(r.name())) {
+                Some(Located::Region(sketch, _) | Located::SketchEntity(sketch, _)) => {
+                    Ok(state.sketch_at(sketch).sketch.frame().z())
+                }
+                _ => Err(TranslationError::Query(
+                    "a profile of a sketch of an extrude".to_string(),
+                )),
+            }
+        };
+        let direction = normal(&groups[leading])?;
+        groups
+            .iter()
+            .map(|profile| {
+                let own = normal(profile)?;
+                // The normals as the tips of unit vectors, within the angular resolution.
+                let turned = if own.coincides(direction, ANGULAR_RESOLUTION) {
+                    false
+                } else if own.coincides(-direction, ANGULAR_RESOLUTION) {
+                    true
+                } else {
+                    return Err(unsupported(
+                        "extrude of profiles in planes oblique to that of the first",
+                    ));
+                };
+                let mut sweep = sweep.clone();
+                if let Sweep::Extrude { flip: own_flip, .. } = &mut sweep {
+                    *own_flip = *flip != turned;
+                }
+                Ok(sweep)
+            })
+            .collect()
     }
 
     /// The operation of the tool feature named `name` of `regions` swept by `sweep` with the result kind `kind`, on the
@@ -1848,7 +1913,7 @@ impl Builder<'_> {
             }
             // A face of the model as a section is the region of a sketch on it, as a face as the profile of an extrude.
             let groups = match self.profile_groups(entities)? {
-                Ok(groups) => groups,
+                Ok(groups) => groups.groups,
                 Err(failure) => return Ok(Err(failure)),
             };
             let section = match <[Vec<Reference>; 1]>::try_from(groups) {
@@ -2700,6 +2765,47 @@ impl Builder<'_> {
         Ok(names)
     }
 
+    /// The criteria of a tweak edge of the sweep `id`: where a face of the feature meets a face the program names with
+    /// it (e.g. the wall of an extrude up to the next body on the face it ends at). `TWEAK_EDGE` derives from two
+    /// objects, each a face by its query or an imprint edge of an entity of a sketch, which stands for the wall the
+    /// feature sweeps from that entity (`Side`); the edges lie between the faces of both. An entity the program does not
+    /// have names nothing, as any object it lacks.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a query without what it derives from; [`TranslationError::Unsupported`] for
+    /// another number of objects than two or an imprint edge of geometry of the model; those of
+    /// [`Builder::face_criteria`] and [`Builder::creators`].
+    fn tweak_edge(&self, id: &str, data: Option<&Expr>, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
+        let Some(Expr::List(derived)) = data.and_then(|d| d.get("derivedFrom")) else {
+            return Err(query_error("what a tweak edge derives from", query));
+        };
+        let [a, b] = derived.as_slice() else {
+            return Err(unsupported("a tweak edge of other than two objects"));
+        };
+        let creators = self.creators(id)?;
+        let faces = |item: &Expr| -> Result<Option<Vec<FaceCriterion>>, TranslationError> {
+            let Some(source) = imprint_source(item) else {
+                return self.face_criteria(item).map(Some);
+            };
+            let (sketch, entity) =
+                sketch_entity(source).ok_or_else(|| unsupported("a tweak edge of geometry of the model"))?;
+            Ok(self.sketches.get(sketch).and_then(|e| e.get(entity)).map(|name| {
+                vec![FaceCriterion {
+                    creators: creators.clone(),
+                    roles: &[Token::Side],
+                    entities: vec![name.clone()],
+                    rule: FaceRule::Each,
+                    scope: Vec::new(),
+                    through: Vec::new(),
+                }]
+            }))
+        };
+        Ok(match (faces(a)?, faces(b)?) {
+            (Some(a), Some(b)) => vec![EdgeCriterion::Between(a, b)],
+            _ => Vec::new(),
+        })
+    }
+
     /// The criteria of the faces on both sides of the edges an edge query names.
     fn edge_criteria(&self, query: &Expr) -> Result<Vec<EdgeCriterion>, TranslationError> {
         let Expr::Call(f, args) = query else {
@@ -2774,6 +2880,9 @@ impl Builder<'_> {
         }
         if op == "opSweep" && kind == Some("MID_CAP_EDGE") {
             return self.mid_cap_edge(id, data, query);
+        }
+        if is_sweep(op) && kind == Some("TWEAK_EDGE") {
+            return self.tweak_edge(id, data, query);
         }
         if !is_sweep(op) || !matches!(kind, Some("CAP_EDGE" | "SWEPT_EDGE")) {
             return Err(TranslationError::Unsupported(format!("edge query {}", describe(query))));
@@ -4164,8 +4273,10 @@ impl Builder<'_> {
     }
 
     /// The criteria of the faces of the bodies a body query names: per entity of a `SWEPT_BODY` of an extrude or a
-    /// revolve the faces the feature created from it; of a `COPY` of a mirror or a pattern those of the query it
-    /// derives from, seen through the copy ([`Builder::copy_query`]).
+    /// revolve the faces the feature created from it; of a `SWEPT_BODY` of a loft, whose one body the regions of its
+    /// sections name, every face the loft made ([`FaceRule::Among`] over the entities of all its sections); of a
+    /// `COPY` of a mirror or a pattern those of the query it derives from, seen through the copy
+    /// ([`Builder::copy_query`]).
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a query of another kind or feature; [`TranslationError::Query`] for
@@ -4189,6 +4300,23 @@ impl Builder<'_> {
             .first()
             .and_then(Expr::feature_id)
             .ok_or_else(|| query_error("the feature of a body query", query))?;
+        // A loft builds one body, which the regions of its sections name: every face it made, a cap or a side from
+        // the entities of the sections.
+        if op == "opLoft" {
+            let naming = self
+                .lofts
+                .get(id)
+                .ok_or_else(|| query_error("a loft the program has made", query))?;
+            let entities: Vec<Name> = naming.loops.iter().flatten().cloned().collect();
+            return Ok(vec![FaceCriterion {
+                creators: self.creators(id)?,
+                roles: &[Token::Side, Token::Start, Token::End],
+                entities: entities.clone(),
+                rule: FaceRule::Among,
+                scope: entities,
+                through: Vec::new(),
+            }]);
+        }
         if !is_sweep(op) {
             return Err(refused());
         }
@@ -7888,6 +8016,50 @@ mod tests {
         )
     }
 
+    #[test]
+    fn a_tweak_edge_lies_between_a_wall_of_the_feature_and_the_face_it_ends_at() {
+        use std::f64::consts::PI;
+        // The block 20 × 10 × 5 and a column 10 × 6 from a plane at z = 20 down to the next body, the block's top. The
+        // tweak edge of the column's wall from E4 and the top is its foot along y = 2, from x = 5 to 15; a round of
+        // r = 1 there fills (1 − π/4) · 1 over its length 10.
+        let top = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false");
+        let wall = "makeQuery(id + \"F3.imprint\", \"IMPRINT\", EDGE, \
+                    {\"derivedFrom\" : sQuery(id + \"F3.wireOp\", EDGE, \"E4\")})";
+        let program = |fillet: &str| {
+            format!(
+                "{}\n{}\n\
+                 cPlane(context, id + \"F2\", {{\"entities\" : qUnion([{TOP}]), \"cplaneType\" : CPlaneType.OFFSET, \
+                 \"offset\" : 20 * mm, \"width\" : 150 * mm, \"height\" : 150 * mm}});\n\
+                 var sketch = newSketch(context, id + \"F3\", \
+                 {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F2.planeOp\", FACE)])}});\n\
+                 skLineSegment(sketch, \"E4\", {{\"start\": v(5, 2) * mm, \"end\": v(15, 2) * mm}});\n\
+                 skLineSegment(sketch, \"E5\", {{\"start\": v(15, 2) * mm, \"end\": v(15, 8) * mm}});\n\
+                 skLineSegment(sketch, \"E6\", {{\"start\": v(15, 8) * mm, \"end\": v(5, 8) * mm}});\n\
+                 skLineSegment(sketch, \"E7\", {{\"start\": v(5, 8) * mm, \"end\": v(5, 2) * mm}});\n\
+                 skSolve(sketch);\n\
+                 extrude(context, id + \"F4\", {{\"entities\" : qUnion([qSketchRegion(id + \"F3\", false)]), \
+                 \"operationType\" : NewBodyOperationType.ADD, \"endBound\" : BoundingType.UP_TO_NEXT, \
+                 \"oppositeDirection\" : true, \"depth\" : 25 * mm}});\n{fillet}",
+                rectangle(""),
+                extrude("F1", ALL_REGIONS, 5.0)
+            )
+        };
+        let tweak =
+            format!("makeQuery(id + \"F4.opExtrude\", \"TWEAK_EDGE\", EDGE, {{\"derivedFrom\" : [{top}, {wall}]}})");
+        let rounded = program(&format!(
+            "fillet(context, id + \"F5\", {{\"entities\" : qUnion([{tweak}]), \"radius\" : 1 * mm}});"
+        ));
+        let translation = translate(&rounded).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        let plain = 20.0 * 10.0 * 5.0 + 10.0 * 6.0 * 15.0;
+        assert_volumes(&translate(&program("")).expect("translated"), &[plain]);
+        assert_volumes(&translation, &[plain + (1.0 - PI / 4.0) * 10.0]);
+    }
+
     /// The query of an edge or face `kind` of the extrude `F1` from the entities `entities` of the sketch `F0`.
     pub(super) fn extrude_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
         let set: Vec<String> = entities
@@ -9070,7 +9242,8 @@ mod tests {
     #[test]
     fn an_edge_query_of_a_kind_the_kernel_lacks_is_unsupported() {
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
-        let tweak = "makeQuery(id + \"F1.opExtrude\", \"TWEAK_EDGE\", EDGE, {\"derivedFrom\" : []})".to_string();
+        // A tweak edge of a hollow, which the kernel names by no rule of the translation.
+        let tweak = "makeQuery(id + \"F1.opShell\", \"TWEAK_EDGE\", EDGE, {\"derivedFrom\" : []})".to_string();
         assert!(matches!(
             translate(&format!("{base}\n{}", fillet(&[tweak], 1.0, ""))).err(),
             Some(TranslationError::Unsupported(reason)) if reason.contains("TWEAK_EDGE")
@@ -9615,6 +9788,37 @@ mod tests {
 
     /// The statements of a loft `F3` from the sketch `F0` on Top with the entities `bottom` to the sketch `F2` with the
     /// entities `top` on the plane `F1` 10 mm above Top, with the parameters `more` and the faces of the loft queried
+    #[test]
+    fn the_body_query_of_a_loft_names_the_body_it_built() {
+        // The frustum lofted from the square of side 6 to the square of side 2 ten above it, and a block 10 × 10 × 5
+        // apart: deleting the swept body of the loft leaves the block alone.
+        let block = "var sketch = newSketch(context, id + \"F4\", {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])});\n\
+             skLineSegment(sketch, \"E8\", {\"start\": v(20, 0) * mm, \"end\": v(30, 0) * mm});\n\
+             skLineSegment(sketch, \"E9\", {\"start\": v(30, 0) * mm, \"end\": v(30, 10) * mm});\n\
+             skLineSegment(sketch, \"E10\", {\"start\": v(30, 10) * mm, \"end\": v(20, 10) * mm});\n\
+             skLineSegment(sketch, \"E11\", {\"start\": v(20, 10) * mm, \"end\": v(20, 0) * mm});\n\
+             skSolve(sketch);\n\
+             extrude(context, id + \"F5\", {\"entities\" : qUnion([qSketchRegion(id + \"F4\", false)]), \
+             \"operationType\" : NewBodyOperationType.NEW, \"depth\" : 5 * mm});";
+        let swept = "makeQuery(id + \"F3.opLoft\", \"SWEPT_BODY\", BODY, {\"disambiguationData\" : [OSD([])]})";
+        let both = loft_program(&loft_square(3.0, 0), &loft_square(1.0, 4), "", block);
+        let frustum = 10.0 / 3.0 * (36.0 + 4.0 + 12.0);
+        assert_volumes(&translate(&both).expect("translated"), &[frustum, 500.0]);
+        let deleted = loft_program(
+            &loft_square(3.0, 0),
+            &loft_square(1.0, 4),
+            "",
+            &format!("{block}\ndeleteBodies(context, id + \"F6\", {{\"entities\" : qUnion([{swept}])}});"),
+        );
+        let translation = translate(&deleted).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        assert_volumes(&translation, &[500.0]);
+    }
+
     /// by `after`.
     fn loft_program(bottom: &str, top: &str, more: &str, after: &str) -> String {
         format!(

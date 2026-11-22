@@ -15,7 +15,8 @@ impl Builder<'_> {
     /// The sheets the surface `id` of the program with the parameters `map` sweeps by `sweep`: the curves its
     /// surface entities name (`surfaceEntities`, of a sweep `surfaceProfiles`; entities of sketches one by one or all
     /// curves of a sketch, [`Builder::curves`]), one feature per sketch in the order the queries name the sketches
-    /// first. A query of what the program does not have names nothing ([`Builder::names_what_is_absent`]).
+    /// first, an extrude in the direction of the first sketch ([`Builder::group_sweeps`]). A query of what the program
+    /// does not have names nothing ([`Builder::names_what_is_absent`]).
     /// `surfaceOperationType` only `NEW`, the default: every sheet a body of its own.
     ///
     /// # Errors
@@ -66,9 +67,12 @@ impl Builder<'_> {
         if groups.is_empty() {
             return Err(query_error("a curve of a surface", union));
         }
+        let profiles: Vec<Vec<Reference>> = groups.into_iter().map(|(_, profile)| profile).collect();
+        // The groups come in the order of the queries: the first is that of the first entity.
+        let sweeps = self.group_sweeps(sweep, &profiles, 0)?;
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
-        for (k, (_, profile)) in groups.into_iter().enumerate() {
+        for (k, (profile, sweep)) in profiles.into_iter().zip(&sweeps).enumerate() {
             let name = if k == 0 {
                 name.clone()
             } else {
