@@ -1079,7 +1079,7 @@ pub(crate) mod tests {
             }
         );
         assert!(matches!(
-            outcome(&block(5.0, ", \"hasOffset\" : true"), BOX),
+            outcome(&block(5.0, ", \"endBound\" : BoundingType.UP_TO_NEXT, \"hasOffset\" : true"), BOX),
             LibraryOutcome::Unsupported { reason } if reason == "extrude hasOffset true"
         ));
         let unknown = block(5.0, "").replace("qSketchRegion(id + \"F0\"", "qSketchRegion(id + \"F7\"");
