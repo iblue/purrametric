@@ -11,7 +11,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 
-use crate::axis_choice::BaseAxis;
+use crate::axis_choice::{AxisChoice, BaseAxis};
 use crate::error::{FeatureError, ParameterError};
 use crate::reference::{Located, Resolution};
 use crate::state::State;
@@ -352,6 +352,27 @@ impl PlaneChoice {
         match self {
             PlaneChoice::Base(_) => None,
             PlaneChoice::On(reference) => Some(reference),
+        }
+    }
+
+    /// The normal of the plane as the choice of a direction ([`AxisChoice`]), and whether that direction runs against
+    /// the normal: a base plane as its base axis, against the normal for Front ([`BasePlane::normal_axis`]); a face or
+    /// a construction plane as itself, which gives its normal.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{AxisChoice, BaseAxis, BasePlane, PlaneChoice};
+    ///
+    /// assert_eq!(PlaneChoice::Base(BasePlane::Front).normal_choice(), (AxisChoice::Base(BaseAxis::Y), true));
+    /// assert_eq!(PlaneChoice::Base(BasePlane::Top).normal_choice(), (AxisChoice::Base(BaseAxis::Z), false));
+    /// ```
+    pub fn normal_choice(&self) -> (AxisChoice, bool) {
+        match self {
+            PlaneChoice::Base(plane) => {
+                let (axis, against) = plane.normal_axis();
+                (AxisChoice::Base(axis), against)
+            }
+            PlaneChoice::On(reference) => (AxisChoice::On(reference.clone()), false),
         }
     }
 

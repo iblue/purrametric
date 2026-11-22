@@ -170,6 +170,7 @@ mod tests {
     use super::*;
     use crate::runner::figures;
     use crate::translator::Translation;
+    use pm_features::{FeatureError, ParameterError};
 
     /// The box 20 × 10 × 5 of [`rectangle`] extruded by `F1`, and the extrude `F2` of its top face by 3 with `more`.
     fn on_top(more: &str) -> String {
@@ -248,17 +249,66 @@ mod tests {
         assert_eq!(volumes(&alone), volumes(&beside));
     }
 
+    /// [`rectangle`] on Top, a circle of radius 1 on a sketch `F3` in the plane `F2` through its line along x, tilted by
+    /// `angle` degrees against Top, and the extrude `F4` of the regions of both sketches by 5, those of Top first.
+    fn tilted_circle_beside(angle: f64) -> String {
+        format!(
+            "{}\ncPlane(context, id + \"F2\", {{\"entities\" : qUnion([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")]), \
+             \"cplaneType\" : CPlaneType.LINE_ANGLE, \"angle\" : {angle} * degree, \"width\" : 150 * mm, \
+             \"height\" : 150 * mm}});\n\
+             var sketch = newSketch(context, id + \"F3\", {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F2.planeOp\", \
+             FACE)])}});\nskCircle(sketch, \"E4\", {{\"center\": v(30, 30) * mm, \"radius\": 1 * mm}});\
+             \nskSolve(sketch);\n{}",
+            rectangle(""),
+            extrude(
+                "F4",
+                "qUnion([qSketchRegion(id + \"F0\", false), qSketchRegion(id + \"F3\", false)])",
+                5.0
+            )
+        )
+    }
+
     #[test]
-    fn regions_in_planes_oblique_to_the_first_are_unsupported() {
-        let front = "var sketch = newSketch(context, id + \"F2\", \
-             {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])});\n\
-             skCircle(sketch, \"E4\", {\"center\": v(40, 0) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
-        let both = "qUnion([qSketchRegion(id + \"F0\", false), qSketchRegion(id + \"F2\", false)])";
-        let result = translate(&format!("{}\n{front}\n{}", rectangle(""), extrude("F3", both, 5.0)));
+    fn regions_in_planes_oblique_to_the_first_go_in_its_direction() {
+        let translation = translate(&tilted_circle_beside(45.0)).expect("translated");
         assert!(
-            matches!(&result, Err(TranslationError::Unsupported(reason)) if reason.contains("oblique")),
+            translation.result.is_ok(),
             "{:?}",
-            result.err()
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        // The circle goes up along the normal of Top by 5, oblique to its plane: its area times the height it gains,
+        // 5 · cos 45°, and its box only rises, it does not move across.
+        let height = 5.0 * std::f64::consts::FRAC_1_SQRT_2;
+        assert_volumes(&translation, &[std::f64::consts::PI * height, 1000.0]);
+        let state = translation.part.current();
+        let circle = state
+            .bodies()
+            .iter()
+            .map(|&b| figures(state.world().body(b)).expect("measurable"))
+            .find(|f| f.volume < 100.0)
+            .expect("the body of the circle");
+        let across = std::f64::consts::SQRT_2;
+        assert!((circle.max[0] - circle.min[0] - 2.0).abs() < 1e-6, "{circle:?}");
+        assert!((circle.max[1] - circle.min[1] - across).abs() < 1e-6, "{circle:?}");
+        assert!(
+            (circle.max[2] - circle.min[2] - (across + 5.0)).abs() < 1e-6,
+            "{circle:?}"
+        );
+    }
+
+    #[test]
+    fn regions_in_a_plane_along_the_direction_of_the_first_fail_in_the_kernel() {
+        let translation = translate(&tilted_circle_beside(0.0)).expect("translated");
+        let failure = translation
+            .result
+            .expect_err("the direction lies in the plane of the circle");
+        assert!(
+            matches!(
+                failure.error,
+                FeatureError::Parameter(ParameterError::DirectionInSketchPlane)
+            ),
+            "{:?}",
+            failure.error
         );
     }
 

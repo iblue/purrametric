@@ -16,7 +16,7 @@ Der Kernel extrudiert die Regionen eines Sketches entlang dessen Normale (`flip`
 |---|---|
 | parallel, gleiche Normale | wie die erste |
 | parallel, entgegengesetzte Normale | gegen die eigene Normale, also in die Richtung der ersten |
-| schräg | Unsupported (`extrude of profiles in planes oblique to that of the first`): CADFS extrudiert schräg zur Ebene, der Kernel nur entlang der Normale |
+| schräg | entlang der Normale der ersten, schräg zur eigenen Ebene: die Richtung des Extrudes als Parameter des Kernels ([extrude-start-draft.md](extrude-start-draft.md), Abschnitt 7), jede Länge entlang der Richtung |
 
 Dasselbe gilt für die Kurven eines Surface-Extrudes mehrerer Sketches (`Builder::surface`). Revolve, Sweep und Loft betrifft die Regel nicht: Ihre Richtung kommt aus der Achse, dem Pfad oder den Abschnitten.
 
@@ -48,6 +48,6 @@ Stand `ed7844fd1`: 145 Teile mit falschem Volumen, 12 mit falscher Fläche. Grup
 
 ## Offen
 
-- Ein Extrude schräg zur Ebene seines Profils (6 Teile): Der Kernel bräuchte die Richtung als Parameter des Extrudes (eine Gerade oder Normale als Referenz), mit Protokoll, Datei und UI.
+- Ein Extrude schräg zur Ebene seines Profils (6 Teile): gebaut, die Richtung ist ein Parameter des Extrudes ([extrude-start-draft.md](extrude-start-draft.md), Abschnitt 7).
 - 00733239: Mit der einen Richtung geht die Oberseite durch das Material und erzeugt die Fläche bei z = −0,5 mm wie die Referenz; danach nennt die `CAP_EDGE`-Query des letzten Fillets (Startkante von `E4.top` des ersten Extrudes) keine Kante mehr, und die Übersetzung scheitert. Die Referenz baut den Fillet; welche Kante sie nennt, ist offen.
 - 00707798 und 00964630 (in der Gruppe der Linien auf Linien): Eine `CAP_FACE`- bzw. `CAP_EDGE`-Query nennt eine spätere Linie, die auf einer früheren liegt; der Translator findet keine bzw. eine Kante zu viel. Das ist dieselbe offene Regel wie bei den Regionen.

@@ -3,7 +3,8 @@ import type { BaseAxis } from "./BaseAxis";
 import type { NameId } from "./NameId";
 
 /**
- * The choice of a direction or an axis of a pattern: a base axis or an object of the model.
+ * The choice of a direction or an axis of a pattern, a transform or an extrusion: a base axis or an object of the
+ * model.
  */
 export type AxisChoice = { "type": "base", 
 /**

@@ -7,7 +7,7 @@ use pm_features::{
     BaseAxis as KernelBaseAxis, BasePlane as KernelPlane, BooleanFeature, BooleanSpec, ChamferFeature,
     ChamferMeasure as KernelChamferMeasure, ChamferSet as KernelChamferSet, CircularDirection as KernelCircular,
     CircularSecond as KernelSecond, DeleteBodyFeature, DeleteFaceFeature, Draft as KernelDraft,
-    EndCondition as KernelEnd, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
+    EndCondition as KernelEnd, EndObject, ExtendSurfaceFeature, ExtrudeExtent as KernelExtent, ExtrudeFeature,
     ExtrudeStart as KernelStart, Feature, FeatureFailure, FeatureParameter as KernelParameter, FilletCrossSection,
     FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature, HoleHead as KernelHoleHead,
     HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, HollowFeature, HollowSide as KernelHollowSide,
@@ -235,6 +235,7 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
             },
             draft: f.draft().map(draft_view),
             second_draft: f.second_draft().map(draft_view),
+            direction: f.direction().map(|d| axis_view(d, names)),
         },
         Feature::Revolve(f) => FeatureSpec::Revolve {
             profile: f.profile().iter().map(|r| names.id(r.name())).collect(),
@@ -785,20 +786,28 @@ fn operation_view(operation: &KernelOperation, names: &mut NameTable) -> ToolOpe
     }
 }
 
-/// The wire form of an end condition.
+/// The wire form of an end condition: an end up to an object as the kind of its object, with its offset.
 fn end_view(end: &KernelEnd, names: &mut NameTable) -> EndCondition {
     match end {
         KernelEnd::Blind(length) => EndCondition::Blind { length: *length },
-        KernelEnd::UpToVertex(vertex) => EndCondition::UpToVertex {
-            vertex: names.id(vertex.name()),
-        },
-        KernelEnd::UpToFace(face) => EndCondition::UpToFace {
-            face: choice_view(face, names),
-        },
-        KernelEnd::UpToNext => EndCondition::UpToNext,
-        KernelEnd::UpToBody(body) => EndCondition::UpToBody {
-            body: names.id(body.name()),
-        },
+        KernelEnd::UpTo { object, offset } => {
+            let offset = *offset;
+            match object {
+                EndObject::Vertex(vertex) => EndCondition::UpToVertex {
+                    vertex: names.id(vertex.name()),
+                    offset,
+                },
+                EndObject::Face(face) => EndCondition::UpToFace {
+                    face: choice_view(face, names),
+                    offset,
+                },
+                EndObject::Next => EndCondition::UpToNext { offset },
+                EndObject::Body(body) => EndCondition::UpToBody {
+                    body: names.id(body.name()),
+                    offset,
+                },
+            }
+        }
         KernelEnd::ThroughAll => EndCondition::ThroughAll,
     }
 }
@@ -869,6 +878,7 @@ pub fn build_feature(
             start,
             draft,
             second_draft,
+            direction,
         } => {
             let profile = references(
                 profile,
@@ -878,14 +888,26 @@ pub fn build_feature(
             )?;
             let result = kernel_result(result, input, names)?;
             let mut end = |end: &EndCondition| -> Result<KernelEnd, Refusal> {
-                Ok(match end {
-                    EndCondition::Blind { length } => KernelEnd::Blind(*length),
-                    EndCondition::UpToVertex { vertex } => KernelEnd::UpToVertex(reference(*vertex, input, names)?),
-                    EndCondition::UpToFace { face } => KernelEnd::UpToFace(kernel_choice(face, input, names)?),
-                    EndCondition::UpToNext => KernelEnd::UpToNext,
-                    EndCondition::UpToBody { body } => KernelEnd::UpToBody(reference(*body, input, names)?),
-                    EndCondition::ThroughAll => KernelEnd::ThroughAll,
-                })
+                let (object, offset) = match end {
+                    EndCondition::Blind { length } => return Ok(KernelEnd::Blind(*length)),
+                    EndCondition::ThroughAll => return Ok(KernelEnd::ThroughAll),
+                    EndCondition::UpToVertex { vertex, offset } => {
+                        (EndObject::Vertex(reference(*vertex, input, names)?), *offset)
+                    }
+                    EndCondition::UpToFace { face, offset } => {
+                        (EndObject::Face(kernel_choice(face, input, names)?), *offset)
+                    }
+                    EndCondition::UpToNext { offset } => (EndObject::Next, *offset),
+                    EndCondition::UpToBody { body, offset } => {
+                        (EndObject::Body(reference(*body, input, names)?), *offset)
+                    }
+                };
+                if !offset.is_finite() {
+                    return Err(Refusal::BadRequest(
+                        "the offset of an end of an extrusion is not finite".to_string(),
+                    ));
+                }
+                Ok(KernelEnd::UpTo { object, offset })
             };
             let extent = match extent {
                 ExtrudeExtent::OneSide { end: e } => KernelExtent::OneSide(end(e)?),
@@ -904,9 +926,11 @@ pub fn build_feature(
                     "only an extrusion of two sides has a second draft".to_string(),
                 ));
             }
+            let direction = direction.map(|d| kernel_axis(&d, input, names)).transpose()?;
             let feature = ExtrudeFeature::new(name, profile, extent, *flip, result)
                 .with_start(start)
-                .with_drafts(draft.map(kernel_draft), second_draft.map(kernel_draft));
+                .with_drafts(draft.map(kernel_draft), second_draft.map(kernel_draft))
+                .with_direction(direction);
             Ok(Feature::Extrude(feature))
         }
         FeatureSpec::Revolve {
@@ -1526,6 +1550,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
             profile,
             extent,
             result,
+            direction,
             ..
         }) => {
             found.extend(profile);
@@ -1535,6 +1560,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
                 ExtrudeExtent::Symmetric { .. } => vec![],
             };
             found.extend(ends.into_iter().filter_map(EndCondition::reference));
+            found.extend(direction.and_then(|d| d.name()));
             found.extend(result.scope());
         }
         Some(FeatureSpec::Revolve {

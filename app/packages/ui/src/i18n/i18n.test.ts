@@ -100,6 +100,8 @@ describe('the codes of a draft', () => {
     const codes = [
       'Parameter.DraftAngleOutOfRange',
       'Parameter.DraftOnSurface',
+      'Parameter.DraftOblique',
+      'Parameter.DirectionInSketchPlane',
       'Operation.Sweep.DraftCollapses',
       'Operation.Sweep.DraftCrosses',
       'Operation.Sweep.Unsupported',

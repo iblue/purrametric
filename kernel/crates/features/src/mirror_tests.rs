@@ -21,9 +21,9 @@ use crate::tests::{
     block, body_reference, circle, convert, extrude_into, face_reference, rectangle, sketch_on, solved_sketch,
 };
 use crate::{
-    BasePlane, CopyOf, EndCondition, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet, Located,
-    MirrorFeature, Need, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError, State,
-    ToolOperation,
+    BasePlane, CopyOf, EndCondition, EndObject, ExtrudeExtent, Feature, FeatureError, FilletFeature, FilletSet,
+    Located, MirrorFeature, Need, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ReferenceError,
+    State, ToolOperation,
 };
 
 /// Inserts a mirror of `bodies` in `plane` at the marker and regenerates it; returns its index.
@@ -467,7 +467,7 @@ fn an_image_offers_its_faces_to_sketches_and_to_the_ends_of_extrusions() {
         PlaneChoice::Base(BasePlane::Top),
         &rectangle(-30.0, 0.0, 5.0, 10.0),
     );
-    let up_to = ExtrudeExtent::OneSide(EndCondition::UpToFace(PlaneChoice::On(top)));
+    let up_to = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Face(PlaneChoice::On(top))));
     let post = extrude_into(&mut block.part, beside, &[0], up_to, false, ToolOperation::NewBody)
         .expect("the extrusion ends at the plane of the top of the image");
     let solids = self::solids(block.part.state_after(post).expect("computed"));

@@ -23,6 +23,7 @@ function extrusion(extent: SpecOf<'extrude'>['extent']): SpecOf<'extrude'> {
     start: { type: 'sketch' },
     draft: null,
     secondDraft: null,
+    direction: null,
     result: { type: 'solid', operation: { type: 'newBody' } },
   };
 }
@@ -56,7 +57,7 @@ describe('the lengths of an extrusion', () => {
     const two = extrusion({
       type: 'twoSides',
       first: { type: 'blind', length: 3 },
-      second: { type: 'upToVertex', vertex: 9 },
+      second: { type: 'upToVertex', vertex: 9, offset: 0 },
     });
     expect(EXTRUDE_MEASURES.value(two, FIRST)).toBe(3);
     expect(EXTRUDE_MEASURES.value(two, SECOND)).toBeNull();
@@ -64,9 +65,9 @@ describe('the lengths of an extrusion', () => {
     expect(EXTRUDE_MEASURES.withValue(two, FIRST, 4).extent).toEqual({
       type: 'twoSides',
       first: { type: 'blind', length: 4 },
-      second: { type: 'upToVertex', vertex: 9 },
+      second: { type: 'upToVertex', vertex: 9, offset: 0 },
     });
-    const upTo = extrusion({ type: 'oneSide', end: { type: 'upToVertex', vertex: 9 } });
+    const upTo = extrusion({ type: 'oneSide', end: { type: 'upToVertex', vertex: 9, offset: 0 } });
     expect(EXTRUDE_MEASURES.value(upTo, EXTENT)).toBeNull();
   });
 

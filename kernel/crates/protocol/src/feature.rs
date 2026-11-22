@@ -22,7 +22,7 @@ pub enum FeatureSpec {
         /// Turn the normal: the sketch looks at its plane from the other side.
         flip: bool,
     },
-    /// The profile of a planar sketch extruded perpendicular to its plane.
+    /// The profile of a planar sketch extruded along the normal of its plane or along the direction an object gives.
     Extrude {
         /// The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
         profile: Vec<NameId>,
@@ -39,6 +39,10 @@ pub enum FeatureSpec {
         draft: Option<Draft>,
         /// The draft of the second of two sides; none without one, and for every other extent.
         second_draft: Option<Draft>,
+        /// The object whose direction the extrusion goes along, turned to the side of the normal of the sketch and
+        /// reversed with `flip`: a line its direction, a circle or a face of revolution its axis, a planar face or a
+        /// construction plane its normal; none for the normal of the sketch. Every length is measured along it.
+        direction: Option<AxisChoice>,
     },
     /// The profile of a planar sketch turned about an axis in its plane.
     Revolve {
@@ -581,7 +585,8 @@ pub enum AngleFrom {
     },
 }
 
-/// The choice of a direction or an axis of a pattern: a base axis or an object of the model.
+/// The choice of a direction or an axis of a pattern, a transform or an extrusion: a base axis or an object of the
+/// model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
@@ -591,8 +596,8 @@ pub enum AxisChoice {
         /// Which axis.
         axis: BaseAxis,
     },
-    /// An edge, a line, circle or arc of a sketch, a face or a construction plane: a line gives its direction, a
-    /// circle and a face of revolution their axis, a planar face and a plane their normal.
+    /// An edge, a line, circle or arc of a sketch, a face, a construction plane or a sketch: a line gives its
+    /// direction, a circle and a face of revolution their axis, a planar face, a plane and a sketch their normal.
     On {
         /// The object.
         reference: NameId,
@@ -908,12 +913,13 @@ pub enum RevolveExtent {
     },
 }
 
-/// Where one side of an extrusion ends.
+/// Where one side of an extrusion ends. An end up to an object has an offset: the side ends at the object moved by
+/// the offset along the side towards the start, beyond the object where it is negative.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 #[ts(export)]
 pub enum EndCondition {
-    /// At a distance from the sketch.
+    /// At a distance from the start along the side.
     Blind {
         /// The distance in millimetres, greater than 0.
         length: f64,
@@ -922,19 +928,28 @@ pub enum EndCondition {
     UpToVertex {
         /// The vertex or the point of a sketch.
         vertex: NameId,
+        /// How far the end lies before the object, in millimetres along the side; finite, 0 at the object.
+        offset: f64,
     },
     /// At the surface of a face, a base plane or a construction plane, extended as far as the profile needs: parallel
     /// to the sketch at its distance, otherwise in a cap on the surface.
     UpToFace {
         /// The face (planar or curved), base plane or construction plane.
         face: PlaneChoice,
+        /// How far the end lies before the object, as for a vertex.
+        offset: f64,
     },
     /// At the faces of the solids of the part the profile meets next, beyond the sketch.
-    UpToNext,
+    UpToNext {
+        /// How far the end lies before the faces, as for a vertex.
+        offset: f64,
+    },
     /// At the faces of one solid the profile meets next.
     UpToBody {
         /// The body.
         body: NameId,
+        /// How far the end lies before the faces, as for a vertex.
+        offset: f64,
     },
     /// Through every body the extrusion acts on (those of the scope, for a new body every body of the part), a
     /// little beyond the far side of their box; the kernel derives the length at every regeneration.
@@ -1014,15 +1029,15 @@ impl EndCondition {
     /// use pm_protocol::NameId;
     /// use pm_protocol::feature::EndCondition;
     ///
-    /// assert_eq!(EndCondition::UpToBody { body: NameId(7) }.reference(), Some(NameId(7)));
-    /// assert_eq!(EndCondition::UpToNext.reference(), None);
+    /// assert_eq!(EndCondition::UpToBody { body: NameId(7), offset: 0.0 }.reference(), Some(NameId(7)));
+    /// assert_eq!(EndCondition::UpToNext { offset: 2.0 }.reference(), None);
     /// ```
     pub fn reference(&self) -> Option<NameId> {
         match self {
-            EndCondition::UpToVertex { vertex } => Some(*vertex),
-            EndCondition::UpToFace { face } => face.reference(),
-            EndCondition::UpToBody { body } => Some(*body),
-            EndCondition::Blind { .. } | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+            EndCondition::UpToVertex { vertex, .. } => Some(*vertex),
+            EndCondition::UpToFace { face, .. } => face.reference(),
+            EndCondition::UpToBody { body, .. } => Some(*body),
+            EndCondition::Blind { .. } | EndCondition::UpToNext { .. } | EndCondition::ThroughAll => None,
         }
     }
 }
@@ -1288,10 +1303,11 @@ mod tests {
         assert_eq!(PlaneChoice::Base { plane: BasePlane::Top }.reference(), None);
         let cases = [
             (EndCondition::Blind { length: 2.0 }, None),
-            (EndCondition::UpToVertex { vertex: a }, Some(a)),
+            (EndCondition::UpToVertex { vertex: a, offset: 0.0 }, Some(a)),
             (
                 EndCondition::UpToFace {
                     face: PlaneChoice::On { reference: b },
+                    offset: 1.0,
                 },
                 Some(b),
             ),
@@ -1300,11 +1316,12 @@ mod tests {
                     face: PlaneChoice::Base {
                         plane: BasePlane::Front,
                     },
+                    offset: 0.0,
                 },
                 None,
             ),
-            (EndCondition::UpToNext, None),
-            (EndCondition::UpToBody { body: b }, Some(b)),
+            (EndCondition::UpToNext { offset: -1.0 }, None),
+            (EndCondition::UpToBody { body: b, offset: 0.0 }, Some(b)),
             (EndCondition::ThroughAll, None),
         ];
         for (end, reference) in cases {

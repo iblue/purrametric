@@ -222,6 +222,7 @@ fn blind(regions: Vec<NameId>, length: f64) -> FeatureSpec {
         },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -1053,6 +1054,7 @@ fn surface(profile: Vec<NameId>, length: f64) -> FeatureSpec {
         },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Surface,
@@ -1128,6 +1130,7 @@ fn an_extrusion_as_a_surface_builds_sheets_of_regions_and_curves_and_survives_th
                 },
                 flip: false,
                 second_draft: None,
+                direction: None,
                 draft: None,
                 start: ExtrudeStart::Sketch,
                 result: ProfileResult::Solid {
@@ -2163,10 +2166,11 @@ fn two_sides(region: NameId, vertex: NameId) -> FeatureSpec {
         profile: vec![region],
         extent: ExtrudeExtent::TwoSides {
             first: EndCondition::Blind { length: 10.0 },
-            second: EndCondition::UpToVertex { vertex },
+            second: EndCondition::UpToVertex { vertex, offset: 0.0 },
         },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -2920,6 +2924,7 @@ fn an_extrusion_removes_material_from_the_bodies_of_its_scope() {
         extent: ExtrudeExtent::Symmetric { length: 4.0 },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -2960,6 +2965,7 @@ fn an_extrusion_through_all_fails_with_its_codes_builds_through_the_block_and_su
         },
         flip,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -3029,6 +3035,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
         extent: ExtrudeExtent::OneSide { end },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -3046,7 +3053,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
             other => panic!("the extrusion fails: {other:?}"),
         }
     };
-    let lone = failed(&mut ui, up_to(EndCondition::UpToNext), 1);
+    let lone = failed(&mut ui, up_to(EndCondition::UpToNext { offset: 0.0 }), 1);
     assert_eq!(lone.code, "Parameter.EndNotReached");
     assert_eq!(lone.objects, vec![region], "the regions of the profile");
 
@@ -3062,6 +3069,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     let block = views[0].bodies[0].name;
     let base = |plane| EndCondition::UpToFace {
         face: PlaneChoice::Base { plane },
+        offset: 0.0,
     };
     let not_ahead = failed(&mut ui, up_to(base(BasePlane::Top)), 2);
     assert_eq!(not_ahead.code, "Parameter.EndPlaneNotAhead");
@@ -3069,7 +3077,13 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
     let along = failed(&mut ui, up_to(base(BasePlane::Front)), 2);
     assert_eq!(along.code, "Parameter.EndPlaneAlongDirection");
 
-    let ends = [EndCondition::UpToNext, EndCondition::UpToBody { body: block }];
+    let ends = [
+        EndCondition::UpToNext { offset: 0.0 },
+        EndCondition::UpToBody {
+            body: block,
+            offset: 0.0,
+        },
+    ];
     for end in ends {
         let (built, views) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert { spec: up_to(end) },
@@ -3090,7 +3104,7 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
         opened.features[2].spec,
         FeatureSpec::Extrude {
             extent: ExtrudeExtent::OneSide {
-                end: EndCondition::UpToNext
+                end: EndCondition::UpToNext { .. }
             },
             ..
         }
@@ -3105,6 +3119,76 @@ fn extrusions_up_to_next_a_face_and_a_body_fail_with_their_codes_build_and_survi
         }
     ));
     assert_eq!(views[0].bodies.len(), 3);
+}
+
+#[test]
+fn the_offset_of_an_end_and_the_direction_of_an_extrusion_survive_the_file() {
+    // The block 10 high; the rectangle extruded up to its top 3 before it, along the z axis: a body 7 high. The file
+    // holds the offset and the direction, and a file without them (an end at its object, along the normal) reads as
+    // one with an offset of 0 and no direction.
+    let mut ui = Ui::new();
+    let (region, _, views) = block(&mut ui, 10.0);
+    let top = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).starts_with("Extrude 1 · End("))
+        .expect("the top of the block");
+    let spec = |offset: f64, direction: Option<AxisChoice>| FeatureSpec::Extrude {
+        profile: vec![region],
+        extent: ExtrudeExtent::OneSide {
+            end: EndCondition::UpToFace {
+                face: PlaneChoice::On { reference: top },
+                offset,
+            },
+        },
+        flip: false,
+        second_draft: None,
+        direction,
+        draft: None,
+        start: ExtrudeStart::Sketch,
+        result: ProfileResult::Solid {
+            operation: ToolOperation::NewBody,
+        },
+    };
+    let moved = spec(3.0, Some(AxisChoice::Base { axis: BaseAxis::Z }));
+    let (built, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: moved.clone() },
+        quality: None,
+    }));
+    assert_eq!(built.features[2].status, FeatureStatus::Ok);
+    assert_eq!(built.features[2].spec, moved);
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut file: serde_json::Value = serde_json::from_str(&content).expect("JSON");
+    let feature = &mut file["features"][2];
+    assert_eq!(feature["extent"]["end"]["offset"], serde_json::json!(3.0));
+    assert_eq!(feature["direction"], serde_json::json!({ "type": "base", "axis": "Z" }));
+    // A new session numbers the names anew: the offset and the direction are compared.
+    let read = |spec: &FeatureSpec| match spec {
+        FeatureSpec::Extrude {
+            extent: ExtrudeExtent::OneSide {
+                end: EndCondition::UpToFace { offset, .. },
+            },
+            direction,
+            ..
+        } => (*offset, *direction),
+        other => panic!("an extrusion up to a face, not {other:?}"),
+    };
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    assert_eq!(opened.features[2].status, FeatureStatus::Ok);
+    assert_eq!(read(&opened.features[2].spec), read(&moved));
+    feature["extent"]["end"]
+        .as_object_mut()
+        .expect("an end")
+        .remove("offset");
+    feature.as_object_mut().expect("a feature").remove("direction");
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart {
+        content: file.to_string(),
+        quality: None,
+    }));
+    assert_eq!(read(&opened.features[2].spec), (0.0, None));
 }
 
 #[test]
@@ -3123,10 +3207,12 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
         extent: ExtrudeExtent::OneSide {
             end: EndCondition::UpToFace {
                 face: PlaneChoice::On { reference: top },
+                offset: 0.0,
             },
         },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start: ExtrudeStart::Sketch,
         result: ProfileResult::Solid {
@@ -3157,7 +3243,8 @@ fn an_extrusion_up_to_a_face_survives_the_file() {
             FeatureSpec::Extrude {
                 extent: ExtrudeExtent::OneSide {
                     end: EndCondition::UpToFace {
-                        face: PlaneChoice::On { .. }
+                        face: PlaneChoice::On { .. },
+                        ..
                     }
                 },
                 ..
@@ -3186,6 +3273,7 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
         start: ExtrudeStart::Sketch,
         draft: Some(draft),
         second_draft,
+        direction: None,
         result: ProfileResult::Solid {
             operation: ToolOperation::NewBody,
         },
@@ -3220,6 +3308,7 @@ fn drafts_of_two_sides_survive_the_file_and_a_second_draft_without_two_sides_is_
         FeatureSpec::Extrude {
             draft: Some(d),
             second_draft: Some(s),
+            direction: None,
             ..
         } if d == draft && s == inward
     ));
@@ -3247,6 +3336,7 @@ fn an_extrusion_from_a_start_offset_survives_the_file_which_writes_no_start_at_t
         },
         flip: false,
         second_draft: None,
+        direction: None,
         draft: None,
         start,
         result: ProfileResult::Solid {
@@ -4981,11 +5071,15 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
         spec: FeatureSpec::Extrude {
             profile: vec![n(2), n(3)],
             extent: ExtrudeExtent::TwoSides {
-                first: EndCondition::UpToVertex { vertex: n(4) },
+                first: EndCondition::UpToVertex {
+                    vertex: n(4),
+                    offset: 0.0,
+                },
                 second: EndCondition::Blind { length: 5.0 },
             },
             flip: false,
             second_draft: None,
+            direction: None,
             draft: None,
             start: ExtrudeStart::Sketch,
             result: ProfileResult::Solid {
@@ -5006,11 +5100,16 @@ fn the_names_of_an_edit_include_every_field_that_refers_to_an_object() {
             extent: ExtrudeExtent::TwoSides {
                 first: EndCondition::UpToFace {
                     face: PlaneChoice::On { reference: n(10) },
+                    offset: 0.0,
                 },
-                second: EndCondition::UpToBody { body: n(11) },
+                second: EndCondition::UpToBody {
+                    body: n(11),
+                    offset: 0.0,
+                },
             },
             flip: false,
             second_draft: None,
+            direction: None,
             draft: None,
             start: ExtrudeStart::Sketch,
             result: ProfileResult::Solid {
@@ -5198,6 +5297,7 @@ fn sketch_on_a_stack(ui: &mut Ui, on: usize) -> (NameId, NameId, [NameId; 2]) {
                 },
                 flip: true,
                 second_draft: None,
+                direction: None,
                 draft: None,
                 start: ExtrudeStart::Sketch,
                 result: ProfileResult::Solid {

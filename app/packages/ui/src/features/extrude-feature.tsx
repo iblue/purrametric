@@ -1,9 +1,11 @@
-// The extrude feature: the profile of a sketch extruded perpendicular to its plane, from the plane of the sketch or one
-// offset from it, with how far (blind, up to the next body, a face, a body or a vertex, through all on one or both
-// sides, symmetric, or two sides), the direction, a draft of each side of a solid, and what it builds: solids from regions, with what happens to them (a new body, added to, removed from or intersected with
-// bodies of a scope), or sheets from the contours of regions and curves. Cutting is an extrusion that removes, chosen
-// as its operation, and a surface is an extrusion that builds sheets: there is neither a feature nor a command of
-// their own, so that references to the extrusion's faces survive switching between them.
+// The extrude feature: the profile of a sketch extruded along the normal of its plane or along the direction a picked
+// object gives, from the plane of the sketch or one offset from it, with how far (blind, up to the next body, a face, a
+// body or a vertex with an offset from it, through all on one or both sides, symmetric, or two sides), the sense of
+// the direction, a draft of each side of a solid, and what it builds: solids from regions, with what happens to them
+// (a new body, added to, removed from or intersected with bodies of a scope), or sheets from the contours of regions
+// and curves. Cutting is an extrusion that removes, chosen as its operation, and a surface is an extrusion that builds
+// sheets: there is neither a feature nor a command of their own, so that references to the extrusion's faces survive
+// switching between them.
 import type {
   Draft,
   EndCondition,
@@ -38,6 +40,7 @@ import {
   type SpecOf,
   ON_BOTH_TABS,
 } from './feature-module';
+import { axisChoiceField } from './pattern';
 import { pickedChoice, pickedPoint } from './plane-choice';
 import {
   newResult,
@@ -180,8 +183,26 @@ function isThroughAllBoth(extent: Extent): boolean {
   return extent.type === 'twoSides' && extent.first.type === 'throughAll' && extent.second.type === 'throughAll';
 }
 
-/** An end up to the next body: the kernel finds the faces the profile meets. */
-const UP_TO_NEXT: End = { type: 'upToNext' };
+/** An end up to the next body at its faces: the kernel finds the faces the profile meets. */
+const UP_TO_NEXT: End = { type: 'upToNext', offset: 0 };
+
+/** An end up to an object: of the next body, a face, a body or a vertex, each with its offset. */
+type ObjectEnd = Extract<End, { readonly offset: number }>;
+
+/** Whether `end` goes up to an object, which it may end before or beyond by an offset. */
+function isObjectEnd(end: End | null): end is ObjectEnd {
+  return end !== null && end.type !== 'blind' && end.type !== 'throughAll';
+}
+
+/**
+ * The offset of an end up to an object; 0, the object itself, for any other end and for none.
+ *
+ * # Preconditions
+ * None.
+ */
+export function offsetOf(end: End | null): number {
+  return isObjectEnd(end) ? end.offset : 0;
+}
 
 /** A length the extent has, to keep when its kind changes. */
 function lengthOf(extent: Extent): number {
@@ -424,18 +445,20 @@ function endField(slot: EndSlot, kind: PickedEndKind): SelectionField<'extrude'>
     kinds: END_FIELD_KINDS[kind],
     items: (spec) => endItems(at(spec)),
     pick(spec, hit, state) {
+      // A new object of the same kind keeps the offset from the one it replaces.
+      const offset = offsetOf(at(spec));
       switch (kind) {
         case 'upToFace': {
           const face = pickedChoice(hit);
-          return withEndOf(spec, face === null ? null : { type: 'upToFace', face });
+          return withEndOf(spec, face === null ? null : { type: 'upToFace', face, offset });
         }
         case 'upToBody': {
           const body = pickedBody(hit, state);
-          return withEndOf(spec, body === null ? null : { type: 'upToBody', body });
+          return withEndOf(spec, body === null ? null : { type: 'upToBody', body, offset });
         }
         case 'upToVertex': {
           const point = pickedPoint(hit);
-          return withEndOf(spec, point?.type === 'on' ? { type: 'upToVertex', vertex: point.reference } : null);
+          return withEndOf(spec, point?.type === 'on' ? { type: 'upToVertex', vertex: point.reference, offset } : null);
         }
       }
     },
@@ -449,6 +472,17 @@ function endField(slot: EndSlot, kind: PickedEndKind): SelectionField<'extrude'>
     },
   };
 }
+
+/**
+ * The field of the direction of the extrusion: a picked edge, line or circle of a sketch, face or construction plane;
+ * empty for the normal of the sketch.
+ */
+const DIRECTION: SelectionField<'extrude'> = axisChoiceField<ExtrudeSpec, null>(
+  { id: 'direction', label: 'extrude.direction', hint: 'extrude.directionHint' },
+  (spec) => spec.direction,
+  (spec, direction) => ({ ...spec, direction }),
+  null,
+);
 
 /** The fields of the objects of the ends, by end and kind. */
 const END_FIELDS: Readonly<Record<EndSlot, { readonly [K in PickedEndKind]: SelectionField<'extrude'> }>> = {
@@ -512,6 +546,7 @@ export function newExtrude(state: AppState, kind: ResultKind): ExtrudeSpec {
     start: FROM_SKETCH,
     draft: null,
     secondDraft: null,
+    direction: null,
   };
 }
 
@@ -600,7 +635,25 @@ function EndEditor({ spec, awaiting, change, slot, choosable, leading }: EndEdit
           change={(next) => change(next, [...others, endFieldId(slot, kind)])}
         />
       )}
+      {isObjectEnd(end) && end.type === kind && (
+        <MeasureField
+          label="extrude.endOffset"
+          unit="length"
+          range="any"
+          value={end.offset}
+          change={(offset) => change({ ...spec, extent: withEnd(spec.extent, slot, { ...end, offset }) })}
+        />
+      )}
     </>
+  );
+}
+
+/** The direction of the extrusion: the picked object whose direction it goes along, none for the sketch's normal. */
+function DirectionSection({ spec, change }: Omit<FeaturePageProps<'extrude'>, 'failure'>) {
+  return (
+    <Section title="extrude.directionSection" icon="extrude">
+      <SelectionBox field={DIRECTION} spec={spec} change={(next) => change(next)} />
+    </Section>
   );
 }
 
@@ -718,7 +771,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
             change(withExtent(spec, nextExtent), withAwaitedEnds(awaiting, awaitedEnds(nextExtent, next)));
           }}
         />
-        {(kind === 'blind' || isPicked(kind)) && (
+        {(kind === 'blind' || kind === 'upToNext' || isPicked(kind)) && (
           <EndEditor {...props} slot="end" choosable={false} leading={atLength ? direction : undefined} />
         )}
         {kind === 'symmetric' && extent.type === 'symmetric' && (
@@ -749,6 +802,7 @@ function ExtrudePage({ spec, awaiting, change }: FeaturePageProps<'extrude'>) {
           <DraftEditor label="extrude.draft" draft={spec.draft} change={(draft) => change({ ...spec, draft })} />
         )}
       </Section>
+      <DirectionSection {...props} />
       <OperationSection {...props} scope={SCOPE} />
     </>
   );
@@ -762,6 +816,7 @@ export const EXTRUDE_FEATURE: FeatureModule<'extrude'> = {
   fields: (spec) => [
     PROFILE[spec.result.type],
     ...END_SLOTS.flatMap((slot) => PICKED_ENDS.map((kind) => END_FIELDS[slot][kind])),
+    DIRECTION,
     SCOPE,
   ],
   previewable: complete,

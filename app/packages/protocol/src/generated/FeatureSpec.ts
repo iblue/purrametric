@@ -71,7 +71,13 @@ draft: Draft | null,
 /**
  * The draft of the second of two sides; none without one, and for every other extent.
  */
-secondDraft: Draft | null, } | { "type": "revolve", 
+secondDraft: Draft | null, 
+/**
+ * The object whose direction the extrusion goes along, turned to the side of the normal of the sketch and
+ * reversed with `flip`: a line its direction, a circle or a face of revolution its axis, a planar face or a
+ * construction plane its normal; none for the normal of the sketch. Every length is measured along it.
+ */
+direction: AxisChoice | null, } | { "type": "revolve", 
 /**
  * The profile, all of one sketch, in the order chosen: regions, and for a surface also curves of the sketch.
  */

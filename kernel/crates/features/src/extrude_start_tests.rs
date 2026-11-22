@@ -15,8 +15,9 @@ use crate::tests::{
     Collect, distance_to_role, heights_of_last, locations_at, near, rectangle, region_reference, sketch_on,
 };
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureParameter,
-    ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult, State, ToolOperation,
+    BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError,
+    FeatureParameter, ParameterError, Part, PlaneChoice, PlaneDefinition, PlaneFeature, ProfileResult, State,
+    ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -221,7 +222,7 @@ fn an_end_up_to_a_vertex_is_measured_from_the_start_plane() {
         PlaneChoice::Base(BasePlane::Top),
         &rectangle(0.0, 0.0, 2.0, 2.0),
     );
-    let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(point.clone()));
+    let up = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Vertex(point.clone())));
     let at = solid_from(&mut part, square, up.clone(), false, ExtrudeStart::Offset(2.0)).expect("extrudes");
     let (low, high) = heights_of_last(part.state_after(at).expect("computed"));
     assert!(near(low, 2.0) && near(high, 7.0), "{low} {high}");

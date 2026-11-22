@@ -19,8 +19,8 @@ use pm_oriented_geometry::prelude::*;
 
 use crate::prelude::*;
 use crate::{
-    BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature,
-    FeatureError, FeatureParameter, Located, Need, ParameterError, ParameterGeometry, ParameterLocation, Part,
+    BasePlane, BooleanFeature, BooleanSpec, BugFile, BugSink, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature,
+    Feature, FeatureError, FeatureParameter, Located, Need, ParameterError, ParameterGeometry, ParameterLocation, Part,
     PlaneChoice, ProfileResult, ReferenceError, ReorderError, RevolveExtent, RevolveFeature, SketchFeature, State,
     ToolOperation,
 };
@@ -923,7 +923,7 @@ fn an_extrusion_ends_up_to_a_vertex() {
         PlaneChoice::Base(BasePlane::Top),
         &rectangle(40.0, 0.0, 5.0, 5.0),
     );
-    let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(vertex.clone()));
+    let up = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Vertex(vertex.clone())));
     let extruded = extrude_with(&mut block.part, at, up.clone(), false).expect("extrudes");
     let (low, high) = heights_of_last(block.part.state_after(extruded).expect("computed"));
     assert!(near(low, 0.0) && near(high, 5.0));
@@ -957,7 +957,7 @@ fn an_extrusion_up_to_a_vertex_in_the_plane_of_its_sketch_has_no_length() {
         PlaneChoice::Base(BasePlane::Top),
         &rectangle(40.0, 0.0, 5.0, 5.0),
     );
-    let up = ExtrudeExtent::OneSide(EndCondition::UpToVertex(in_plane.clone()));
+    let up = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Vertex(in_plane.clone())));
     let flat = extrude_with(&mut block.part, at, up, false).expect_err("no length to extrude");
     assert!(matches!(
         flat,

@@ -15,8 +15,8 @@ use crate::tests::{
     Collect, body_reference, circle, heights_of_last, near, rectangle, region_reference, roles_of, sketch_on,
 };
 use crate::{
-    BasePlane, Draft, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, OperationError,
-    ParameterError, Part, PlaneChoice, ProfileResult, State, ToolOperation,
+    BasePlane, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError,
+    OperationError, ParameterError, Part, PlaneChoice, ProfileResult, State, ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -153,7 +153,10 @@ fn a_drafted_cut_through_all_or_up_to_next_tapers_through_the_block() {
     // cone from radius 2 at the bottom to 2 ± 5·tan 10° at the top. The draft goes on to the reach of the side, beyond
     // the block: through all far enough to shrink an inward one to nothing, up to next just beyond the top.
     let k = tan(10.0_f64.to_radians());
-    for (end, outward) in [(EndCondition::ThroughAll, true), (EndCondition::UpToNext, false)] {
+    for (end, outward) in [
+        (EndCondition::ThroughAll, true),
+        (EndCondition::up_to(EndObject::Next), false),
+    ] {
         let r = if outward { 2.0 + 5.0 * k } else { 2.0 - 5.0 * k };
         let hole = PI * 5.0 / 3.0 * (4.0 + 2.0 * r + r * r);
         let mut part = new_part();

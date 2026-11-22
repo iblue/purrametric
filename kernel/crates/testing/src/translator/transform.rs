@@ -7,7 +7,7 @@
 
 use std::cmp::Ordering;
 
-use pm_features::{AxisChoice, Feature, Motion, PlaneChoice, PointChoice, TransformFeature};
+use pm_features::{AxisChoice, Feature, Motion, PointChoice, TransformFeature};
 use pm_naming::Token;
 use pm_numerics::{Vec3, compare_exact};
 
@@ -128,11 +128,7 @@ impl Builder<'_> {
             return self.axis_object(query, "a transform axis");
         }
         match self.plane_object(query)? {
-            PlaneObject::Plane(PlaneChoice::Base(plane)) => {
-                let (base, against) = plane.normal_axis();
-                Ok((AxisChoice::Base(base), against))
-            }
-            PlaneObject::Plane(PlaneChoice::On(plane)) => Ok((AxisChoice::On(plane), false)),
+            PlaneObject::Plane(plane) => Ok(plane.normal_choice()),
             PlaneObject::Line(_) => self.axis_object(query, "a transform direction"),
             PlaneObject::Point(_) => Err(unsupported("a transform direction that is a point")),
         }

@@ -391,6 +391,7 @@ function extrusion(length: number) {
     start: { type: 'sketch' as const },
     draft: null,
     secondDraft: null,
+    direction: null,
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 }
@@ -645,6 +646,7 @@ describe('createApp', () => {
       start: { type: 'sketch' as const },
       draft: null,
       secondDraft: null,
+      direction: null,
       result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
     };
     app.actions.beginFeature(spec, null, true);
@@ -970,6 +972,7 @@ describe('restore', () => {
         start: { type: 'sketch' },
         draft: null,
         secondDraft: null,
+        direction: null,
         result: { type: 'solid', operation: { type: 'newBody' } },
       },
       target: null,

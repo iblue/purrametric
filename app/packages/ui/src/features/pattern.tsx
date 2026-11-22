@@ -54,24 +54,26 @@ export function pickedAxis(on: PickedObject): Axis | null {
 
 /**
  * The selection field of a choice of a direction or an axis, on parameters of type `S` that hold it where `get` and
- * `set` say. It shows the picked object, none for an axis of the world, which the page chooses beside it (see
- * `AxisRow`). Picking an object chooses it, picking it again or removing it falls back to `fallback`.
+ * `set` say: always one (`A` an axis), or one or none (`A` null, e.g. the direction of an extrusion, which without one
+ * goes along the normal of its sketch). It shows the picked object, none for an axis of the world, which the page
+ * chooses beside it (see `AxisRow`), and none for no choice. Picking an object chooses it, picking it again or
+ * removing it falls back to `fallback`.
  *
  * # Preconditions
  * None.
  */
-export function axisChoiceField<S>(
+export function axisChoiceField<S, A extends Axis | null = Axis>(
   texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
-  get: (spec: S) => Axis,
-  set: (spec: S, axis: Axis) => S,
-  fallback: Axis,
+  get: (spec: S) => Axis | A,
+  set: (spec: S, axis: Axis | A) => S,
+  fallback: A,
 ): SpecField<S> {
   return {
     ...texts,
     kinds: AXIS_KINDS,
     items(spec) {
       const axis = get(spec);
-      return axis.type === 'on' ? [{ kind: 'name', name: axis.reference }] : [];
+      return axis?.type === 'on' ? [{ kind: 'name', name: axis.reference }] : [];
     },
     pick(spec, hit) {
       const picked = pickedAxis(hit);
@@ -79,13 +81,13 @@ export function axisChoiceField<S>(
         return null;
       }
       const axis = get(spec);
-      const again = axis.type === 'on' && picked.type === 'on' && axis.reference === picked.reference;
+      const again = axis?.type === 'on' && picked.type === 'on' && axis.reference === picked.reference;
       return set(spec, again ? fallback : picked);
     },
     remove: (spec) => set(spec, fallback),
     renamed(spec, rename) {
       const axis = get(spec);
-      return axis.type === 'on' ? set(spec, { type: 'on', reference: rename(axis.reference) }) : spec;
+      return axis?.type === 'on' ? set(spec, { type: 'on', reference: rename(axis.reference) }) : spec;
     },
   };
 }

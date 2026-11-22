@@ -3,7 +3,8 @@ import type { NameId } from "./NameId";
 import type { PlaneChoice } from "./PlaneChoice";
 
 /**
- * Where one side of an extrusion ends.
+ * Where one side of an extrusion ends. An end up to an object has an offset: the side ends at the object moved by
+ * the offset along the side towards the start, beyond the object where it is negative.
  */
 export type EndCondition = { "type": "blind", 
 /**
@@ -13,12 +14,28 @@ length: number, } | { "type": "upToVertex",
 /**
  * The vertex or the point of a sketch.
  */
-vertex: NameId, } | { "type": "upToFace", 
+vertex: NameId, 
+/**
+ * How far the end lies before the object, in millimetres along the side; finite, 0 at the object.
+ */
+offset: number, } | { "type": "upToFace", 
 /**
  * The face (planar or curved), base plane or construction plane.
  */
-face: PlaneChoice, } | { "type": "upToNext" } | { "type": "upToBody", 
+face: PlaneChoice, 
+/**
+ * How far the end lies before the object, as for a vertex.
+ */
+offset: number, } | { "type": "upToNext", 
+/**
+ * How far the end lies before the faces, as for a vertex.
+ */
+offset: number, } | { "type": "upToBody", 
 /**
  * The body.
  */
-body: NameId, } | { "type": "throughAll" };
+body: NameId, 
+/**
+ * How far the end lies before the faces, as for a vertex.
+ */
+offset: number, } | { "type": "throughAll" };

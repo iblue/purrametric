@@ -425,6 +425,12 @@ export const en = {
   'extrude.firstBody': 'Body of direction 1',
   'extrude.secondBody': 'Body of direction 2',
   'extrude.bodyHint': 'Pick a face of the body.',
+  'extrude.endOffset': 'Offset from the object',
+  'extrude.directionSection': 'Direction of extrusion',
+  'extrude.direction': 'Direction',
+  'extrude.directionHint':
+    'Pick an edge, a line or circle of a sketch, a face or a plane; without one the extrusion goes along the normal ' +
+    'of the sketch.',
   'revolve.axis': 'Axis',
   'revolve.axisHint': 'Pick a line or circle of a sketch, a straight or circular edge, or a face of revolution.',
   'revolve.extentSection': 'Angle',
@@ -1053,6 +1059,10 @@ export const en = {
     'vertex or a plane parallel to the sketch.',
   'error.Parameter.DraftAngleOutOfRange': 'The draft angle must lie between 0° and 90°.',
   'error.Parameter.DraftOnSurface': 'A surface has no draft: its contours have no outside. Turn the draft off.',
+  'error.Parameter.DraftOblique':
+    'A draft needs the extrusion along the normal of the sketch. Remove the direction or turn the draft off.',
+  'error.Parameter.DirectionInSketchPlane':
+    'The direction lies in the plane of the sketch, so the profile would sweep no volume. Pick another direction.',
   'error.Parameter.ConicShapeOutOfRange': 'Rho of a conic cross section must lie between 0 and 1.',
   'error.Parameter.SurfaceCrossesItself':
     'The surface runs through itself along the path. Shorten the profile or widen the bends of the path.',

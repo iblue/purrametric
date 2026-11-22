@@ -19,9 +19,9 @@ use crate::tool_tests::{
     circle_through_square, path, path_into_itself, rectangle_and_axis, reference, region, sketch_on,
 };
 use crate::{
-    BasePlane, EndCondition, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureParameter, OperationError,
-    ParameterError, Part, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, State, SweepFeature,
-    ToolOperation,
+    BasePlane, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, Feature, FeatureError, FeatureParameter,
+    OperationError, ParameterError, Part, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature, State,
+    SweepFeature, ToolOperation,
 };
 
 fn new_part() -> Part {
@@ -293,11 +293,13 @@ fn a_surface_ends_at_every_length_an_extent_gives() {
             (-1.0, 2.0),
         ),
         (
-            Box::new(|part| ExtrudeExtent::OneSide(EndCondition::UpToVertex(top_vertex(part)))),
+            Box::new(|part| ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Vertex(top_vertex(part))))),
             (0.0, 5.0),
         ),
         (
-            Box::new(|part| ExtrudeExtent::OneSide(EndCondition::UpToFace(PlaneChoice::On(top_face(part))))),
+            Box::new(|part| {
+                ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Face(PlaneChoice::On(top_face(part)))))
+            }),
             (0.0, 5.0),
         ),
     ];
@@ -326,13 +328,13 @@ fn an_end_that_would_cut_the_sheet_fails() {
         matches!(result, Err(FeatureError::Parameter(ParameterError::EndTrimsSurface)))
     };
     let (mut part, line) = block_and_line();
-    let next = ExtrudeExtent::OneSide(EndCondition::UpToNext);
+    let next = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Next));
     assert!(trims(extruded(&mut part, vec![line], next, ProfileResult::Surface)));
 
     let (mut part, line) = block_and_line();
     let state = part.current();
     let block = Reference::new(state, state.world().body(state.bodies()[0]).name().clone()).expect("the block");
-    let body = ExtrudeExtent::OneSide(EndCondition::UpToBody(block));
+    let body = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Body(block)));
     assert!(trims(extruded(&mut part, vec![line], body, ProfileResult::Surface)));
 
     // A plane tilted against the sketch: the slanted side of a prism, seen from a line on Right below it.
@@ -340,7 +342,7 @@ fn an_end_that_would_cut_the_sheet_fails() {
     let slanted = slanted_prism(&mut part);
     let names = sketch_on(&mut part, BasePlane::Front, &polyline(&[(1.0, 1.0), (3.0, 1.0)]));
     let line = reference(&part, &names[2][0]);
-    let tilted = ExtrudeExtent::OneSide(EndCondition::UpToFace(PlaneChoice::On(slanted)));
+    let tilted = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Face(PlaneChoice::On(slanted))));
     let feature = ExtrudeFeature::new(
         part.new_feature_name(Token::Extrude),
         vec![line],
@@ -367,7 +369,7 @@ fn an_end_that_would_cut_the_sheet_fails() {
     let wall = face_reference(&part, cylinder, Token::Side);
     let names = sketch_on(&mut part, BasePlane::Front, &polyline(&[(-1.0, 2.0), (1.0, 2.0)]));
     let line = reference(&part, &names[2][0]);
-    let curved = ExtrudeExtent::OneSide(EndCondition::UpToFace(PlaneChoice::On(wall)));
+    let curved = ExtrudeExtent::OneSide(EndCondition::up_to(EndObject::Face(PlaneChoice::On(wall))));
     assert!(trims(extruded(&mut part, vec![line], curved, ProfileResult::Surface)));
 }
 

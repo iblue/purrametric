@@ -160,6 +160,7 @@ describe('the marks of the open page', () => {
     start: { type: 'sketch' as const },
     draft: null,
     secondDraft: null,
+    direction: null,
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
   const editing = (parameters: readonly Revived<ParameterView>[]): Mode => ({

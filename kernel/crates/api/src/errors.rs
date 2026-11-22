@@ -158,6 +158,12 @@ impl Coded for ParameterError {
             ParameterError::DraftOnSurface => {
                 data.segment("DraftOnSurface");
             }
+            ParameterError::DraftOblique => {
+                data.segment("DraftOblique");
+            }
+            ParameterError::DirectionInSketchPlane => {
+                data.segment("DirectionInSketchPlane");
+            }
             ParameterError::ConicShapeOutOfRange { rho } => {
                 data.segment("ConicShapeOutOfRange").number(*rho);
             }

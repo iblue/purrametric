@@ -439,6 +439,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'extrude.firstBody': 'Körper der Richtung 1',
   'extrude.secondBody': 'Körper der Richtung 2',
   'extrude.bodyHint': 'Eine Fläche des Körpers wählen.',
+  'extrude.endOffset': 'Versatz zum Objekt',
+  'extrude.directionSection': 'Richtung der Extrusion',
+  'extrude.direction': 'Richtung',
+  'extrude.directionHint':
+    'Eine Kante, eine Linie oder einen Kreis eines Sketches, eine Fläche oder eine Ebene wählen; ohne sie geht die ' +
+    'Extrusion entlang der Normale des Sketches.',
   'revolve.axis': 'Achse',
   'revolve.axisHint':
     'Eine Linie oder einen Kreis eines Sketches, eine gerade oder kreisförmige Kante oder eine Rotationsfläche wählen.',
@@ -1091,6 +1097,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.DraftAngleOutOfRange': 'Der Winkel der Formschräge muss zwischen 0° und 90° liegen.',
   'error.Parameter.DraftOnSurface':
     'Eine Fläche hat keine Formschräge: Ihre Konturen haben kein Außen. Die Formschräge ausschalten.',
+  'error.Parameter.DraftOblique':
+    'Eine Formschräge braucht die Extrusion entlang der Normale des Sketches. Die Richtung entfernen oder die ' +
+    'Formschräge ausschalten.',
+  'error.Parameter.DirectionInSketchPlane':
+    'Die Richtung liegt in der Ebene des Sketches, das Profil überstriche kein Volumen. Eine andere Richtung wählen.',
   'error.Parameter.ConicShapeOutOfRange': 'Rho eines Kegelschnitts als Querschnitt muss zwischen 0 und 1 liegen.',
   'error.Parameter.SurfaceCrossesItself':
     'Die Fläche läuft entlang des Pfads durch sich selbst. Das Profil kürzen oder die Bögen des Pfads weiten.',

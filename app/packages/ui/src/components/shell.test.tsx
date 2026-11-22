@@ -2278,6 +2278,7 @@ describe('Shell after a reload', () => {
             start: { type: 'sketch' },
             draft: null,
             secondDraft: null,
+            direction: null,
             result: { type: 'solid', operation: { type: 'newBody' } },
           },
           target: null,

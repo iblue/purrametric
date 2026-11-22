@@ -29,14 +29,14 @@ use pm_arena::PersistentMap;
 use pm_features::{
     AngleFrom, AngularSpacing, Appearance, AxisChoice, BaseAxis, BasePlane, BooleanFeature, BooleanSpec, BugFile,
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
-    DeleteFaceFeature, Draft, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature,
-    FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape,
-    HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection, LoftConnection, LoftFeature, Look,
-    LookAxis, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature, Overflow, Part, PatternFeature,
-    PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
-    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    DeleteFaceFeature, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature,
+    ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd, HoleFeature,
+    HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
+    LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature,
+    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
+    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
+    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
+    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::CubicEnds;
@@ -362,6 +362,11 @@ enum FeatureFile {
         /// The draft of the second of two sides, absent as `draft`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         second_draft: Option<DraftFile>,
+        /// The object whose direction the extrusion goes along. Absent in files written before an extrusion could go
+        /// along another direction than the normal of its sketch, and not written where it goes along the normal, as
+        /// the start.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        direction: Option<AxisChoiceFile>,
     },
     Revolve {
         name: NameIndex,
@@ -1306,20 +1311,32 @@ enum EndFile {
     Blind {
         length: f64,
     },
+    /// Up to a vertex. The offset of every end up to an object is absent in files written before an end could lie
+    /// before or beyond its object, and not written where it is 0, so that such files stay as they were; an older
+    /// kernel refuses a file with it as an unknown field instead of misreading it.
     UpToVertex {
         vertex: ReferenceFile,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: f64,
     },
     /// Up to a face, a base plane or a construction plane. Added without a new version of the format, as
     /// `ThroughAll`. Read also as `plane`, its name while the end took only planes.
     UpToFace {
         #[serde(alias = "plane")]
         face: PlaneChoiceFile,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: f64,
     },
     /// Up to the next solid. Added as `UpToFace`.
-    UpToNext,
+    UpToNext {
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: f64,
+    },
     /// Up to one solid. Added as `UpToFace`.
     UpToBody {
         body: ReferenceFile,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        offset: f64,
     },
     /// Without a length: the feature derives it at every regeneration. Added without a new version of the format:
     /// the files written before read as they did, and an older kernel refuses a file with it as an unknown variant
@@ -1873,16 +1890,24 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
         Feature::Extrude(f) => {
             let end = |end: &EndCondition, table: &mut NameWriter| match end {
                 EndCondition::Blind(length) => EndFile::Blind { length: *length },
-                EndCondition::UpToVertex(vertex) => EndFile::UpToVertex {
-                    vertex: reference(vertex, table),
-                },
-                EndCondition::UpToFace(face) => EndFile::UpToFace {
-                    face: choice_file(face, table),
-                },
-                EndCondition::UpToNext => EndFile::UpToNext,
-                EndCondition::UpToBody(body) => EndFile::UpToBody {
-                    body: reference(body, table),
-                },
+                EndCondition::UpTo { object, offset } => {
+                    let offset = *offset;
+                    match object {
+                        EndObject::Vertex(vertex) => EndFile::UpToVertex {
+                            vertex: reference(vertex, table),
+                            offset,
+                        },
+                        EndObject::Face(face) => EndFile::UpToFace {
+                            face: choice_file(face, table),
+                            offset,
+                        },
+                        EndObject::Next => EndFile::UpToNext { offset },
+                        EndObject::Body(body) => EndFile::UpToBody {
+                            body: reference(body, table),
+                            offset,
+                        },
+                    }
+                }
                 EndCondition::ThroughAll => EndFile::ThroughAll,
             };
             FeatureFile::Extrude {
@@ -1905,6 +1930,7 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 },
                 draft: f.draft().map(DraftFile::of),
                 second_draft: f.second_draft().map(DraftFile::of),
+                direction: f.direction().map(|d| axis_file(d, table)),
             }
         }
         Feature::Revolve(f) => FeatureFile::Revolve {
@@ -3159,15 +3185,24 @@ impl NameReader<'_> {
     }
 
     /// An end condition.
+    ///
+    /// # Errors
+    /// [`Refusal::BadRequest`] for an offset that is not finite; those of the references.
     fn end(&self, end: &EndFile) -> Result<EndCondition, Refusal> {
-        Ok(match end {
-            EndFile::Blind { length } => EndCondition::Blind(*length),
-            EndFile::UpToVertex { vertex } => EndCondition::UpToVertex(self.reference(vertex)?),
-            EndFile::UpToFace { face } => EndCondition::UpToFace(self.choice(face)?),
-            EndFile::UpToNext => EndCondition::UpToNext,
-            EndFile::UpToBody { body } => EndCondition::UpToBody(self.reference(body)?),
-            EndFile::ThroughAll => EndCondition::ThroughAll,
-        })
+        let (object, offset) = match end {
+            EndFile::Blind { length } => return Ok(EndCondition::Blind(*length)),
+            EndFile::ThroughAll => return Ok(EndCondition::ThroughAll),
+            EndFile::UpToVertex { vertex, offset } => (EndObject::Vertex(self.reference(vertex)?), *offset),
+            EndFile::UpToFace { face, offset } => (EndObject::Face(self.choice(face)?), *offset),
+            EndFile::UpToNext { offset } => (EndObject::Next, *offset),
+            EndFile::UpToBody { body, offset } => (EndObject::Body(self.reference(body)?), *offset),
+        };
+        if !offset.is_finite() {
+            return Err(Refusal::BadRequest(
+                "the offset of an end of an extrusion is not finite".to_string(),
+            ));
+        }
+        Ok(EndCondition::UpTo { object, offset })
     }
 
     /// A feature.
@@ -3197,6 +3232,7 @@ impl NameReader<'_> {
                 start,
                 draft,
                 second_draft,
+                direction,
                 ..
             } => {
                 let (regions, result) = self.profile(regions, operation, "an extrusion")?;
@@ -3217,9 +3253,11 @@ impl NameReader<'_> {
                         "a second draft of an extrusion without two sides".to_string(),
                     ));
                 }
+                let direction = direction.as_ref().map(|d| self.axis(d)).transpose()?;
                 let feature = ExtrudeFeature::new(self.at(*name)?, regions, extent, *flip, result)
                     .with_start(start)
-                    .with_drafts(draft.map(DraftFile::draft), second_draft.map(DraftFile::draft));
+                    .with_drafts(draft.map(DraftFile::draft), second_draft.map(DraftFile::draft))
+                    .with_direction(direction);
                 Feature::Extrude(feature)
             }
             FeatureFile::Revolve {

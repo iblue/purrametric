@@ -1,6 +1,6 @@
-# Extrude: Start-Offset und Draft
+# Extrude: Start-Offset, Draft, Richtung und Offset am Ende
 
-Dieses Dokument legt fest, wie ein Extrude in einer Ebene parallel zum Sketch beginnt (Start-Offset) und wie seine Seiten sich verjüngen oder weiten (Draft). Es nennt Ziel, Prinzip, die Tabellen der Fälle, die Fehler, die Namen und die Übersetzung aus den Programmen der Library. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md); das übergeordnete Ziel der Library steht in [library-goal.md](library-goal.md).
+Dieses Dokument legt fest, wie ein Extrude in einer Ebene parallel zum Sketch beginnt (Start-Offset), wie seine Seiten sich verjüngen oder weiten (Draft), in welche Richtung es geht (Richtung) und wie ein Ende an einem Objekt davor oder dahinter liegen kann (Offset am Ende). Es nennt Ziel, Prinzip, die Tabellen der Fälle, die Fehler, die Namen und die Übersetzung aus den Programmen der Library. Wie der Code dokumentiert wird, steht in [doku-schreiben.md](doku-schreiben.md); das übergeordnete Ziel der Library steht in [library-goal.md](library-goal.md).
 
 ## Ziel
 
@@ -9,7 +9,10 @@ Ein Extrude kann
 1. **an einer Startebene beginnen**, die um einen Abstand s parallel zum Sketch liegt. in CADFS ist das ein Extrude mit zweiter Richtung auf derselben Seite wie die erste: Der Körper liegt zwischen den beiden Tiefen. Belegt durch die Referenzen: 00231205 extrudiert `foot_servo_width + 1.5` und als zweite Richtung `1.5` auf derselben Seite, der Körper ist `foot_servo_width` dick; 00435445 baut eine Platte zwischen 700 und 725 mm, unter der weitere Features die Beine von 0 bis 700 bauen.
 2. **jede Seite mit einem Draft bauen**: Winkel α und Richtung (nach außen oder nach innen), je Seite. in CADFS `hasDraft`, `draftAngle`, `draftPullDirection` und für die zweite Richtung `hasSecondDirectionDraft`, `secondDirectionDraftAngle`, `secondDirectionDraftPullDirection`.
 
-Beides ist ein Parameter des einen Extrude-Features mit Protokoll, Datei und UI, keine Nachbildung im Translator.
+3. **in eine Richtung schräg zum Sketch gehen**, die eine Kante, eine Linie eines Sketches, eine planare Face, eine Konstruktionsebene oder eine Basisachse gibt. in CADFS ist das ein Extrude mehrerer Gruppen in Ebenen schräg zu der der ersten Entity: Es extrudiert alle in die Richtung der ersten ([library-volumes.md](library-volumes.md), Prinzip). Ein Parameter für die Richtung eines einzelnen Sketches kommt in den Programmen nicht vor; es ist derselbe Parameter.
+4. **an einem Objekt mit einem Offset enden**: ein Ende bis zu einem Vertex, einer Face, dem nächsten Body oder einem Body, das um einen Abstand vor dem Objekt (zum Start hin) oder hinter ihm liegt. in CADFS `hasOffset`, `offsetDistance`, `offsetOppositeDirection` und für die zweite Richtung `hasSecondDirectionOffset`, `secondDirectionOffsetDistance`, `secondDirectionOffsetOppositeDirection`.
+
+Alles ist ein Parameter des einen Extrude-Features mit Protokoll, Datei und UI, keine Nachbildung im Translator.
 
 ## Prinzip
 
@@ -107,7 +110,65 @@ CADFS misst beide Tiefen vom Sketch. Die zweite Richtung liegt auf der Seite der
 
 Draft: `hasDraft` mit `draftAngle` (Vorgabe 3°) und `draftPullDirection` (false: nach außen, true: nach innen; belegt durch 00052995, ein Kreis mit 5°, der mit der Vorgabe wächst, und 00137536, ein Kreis mit 10° und `true`, der schrumpft) ist der Draft der ersten Seite bzw. bei Symmetric beider Hälften; `hasSecondDirectionDraft` mit den Feldern der zweiten Richtung der Draft der zweiten Seite. Ein Winkel von 0 ist kein Draft; ein negativer Winkel ist der Draft der anderen Richtung.
 
+### 7. Richtung: jede Länge entlang d, die Kappen parallel zum Sketch
+
+Das Extrude hat eine Richtung d, einen Einheitsvektor. Ohne Wahl ist d die Normale z des Sketches. Mit Wahl (`direction`, eine `AxisChoice` wie die Richtung eines linearen Musters) ist d die Richtung, die das Objekt gibt (`AxisChoice::chosen`: eine gerade Kante oder Linie ihre Richtung, ein Kreis, Bogen oder eine Face auf einer Rotationsfläche ihre Achse, eine planare Face oder Konstruktionsebene ihre Normale, eine Basisachse ihre Richtung), umgedreht auf die Seite der Normale des Sketches (d · z > 0). `flip` kehrt d um, wie es ohne Wahl die Normale umkehrt. Das n der Abschnitte 1 bis 6 ist dieses d: Jede Seite geht entlang d (die erste) oder gegen d (die zweite).
+
+Daraus folgt alles, ohne weitere Regel:
+
+- **Jede Länge wird entlang d gemessen**: die Tiefe ist die Länge der Side Edges, nicht die Höhe über dem Sketch. Ein Profil der Fläche A, um L extrudiert, hat das Volumen A · L · (d · z). Belegt durch 00098000: 20 Bodies aus Regionen gleicher Fläche und gleicher Tiefe haben in der Referenz die Volumina 88 bis 266 statt 343, der Faktor des Kosinus.
+- **Die Kappen bleiben parallel zum Sketch**: Die Kappe am Start ist das Profil in der Startebene, die am Ende das um L · d verschobene Profil. Die Ebene am Ende einer Seite der Länge L liegt in der Höhe L · (d · z) über der Startebene.
+- **Der Start-Offset** s verschiebt das Profil um s · d.
+- **Ein Ende bis zu einem Vertex oder einer Ebene parallel zum Sketch** endet in der Ebene durch den Punkt parallel zum Sketch: L = h / (d · z), h die Höhe des Punkts über der Startebene, gemessen entlang der Normale auf der Seite. Ob der Punkt vor der Startebene liegt (`EndOnWrongSide`, `EndInSketchPlane`), entscheidet h.
+- **Ein Ende an einer geneigten Ebene, einer gekrümmten Fläche, an Bodies** schneidet die Linien vom Profil entlang d mit dem Objekt, wie bisher; die Reichweite des Tools ist die Länge entlang d, mit der jeder Punkt des Profils über das Objekt hinauskommt.
+- **Through All und das Ende an Bodies** messen die Lage der Bodies gegen die Startebene als Höhe entlang der Normale auf der Seite: Liegen sie dahinter, findet die Seite nichts (`BodiesBehindSketch`, `EndNotReached`). Die Länge durch alles ist die Diagonale der Box plus Rand, entlang d: Jeder Punkt des Profils verlässt damit die Box.
+- **Surface**: die Sheets aus den Konturen entlang d.
+
+| Wahl | d |
+|---|---|
+| keine | z, mit `flip` −z: der Spezialfall, er liefert dasselbe wie eine Wahl entlang z |
+| Objekt, dessen Richtung nicht in der Ebene des Sketches liegt | die Richtung des Objekts auf der Seite von z, mit `flip` umgekehrt |
+| Objekt, dessen Richtung in der Ebene des Sketches liegt (\|d · z\| · Größe des Profils ≤ lineare Auflösung) | nicht gebaut: `DirectionInSketchPlane` |
+| Objekt, das keine Richtung gibt (Kugel, Ellipse, Freiform) | nicht gebaut: `NoDirection`, wie beim linearen Muster |
+
+Die Objekte sind die der Richtung eines linearen Musters (`AxisChoice`), dazu ein Sketch, der wie eine Konstruktionsebene die Normale seiner Ebene gibt.
+
+Ein **Draft** ist über die Normale definiert (die Side Faces sind um α gegen sie geneigt, die neutrale Ebene ist die Startebene), die Operation baut ihn nur senkrecht zum Sketch. Eine Seite mit Draft und einer Richtung schräg zum Sketch scheitert mit `DraftOblique`; eine Richtung, die parallel zu z ist, ist der Spezialfall und baut den Draft.
+
+**Spiegeln:** Ein gespiegeltes Feature dreht `flip` um, weil der gespiegelte Sketch die umgekehrte Normale hat. Weil d auf die Seite der Normale gedreht wird, bevor `flip` wirkt, bleibt die Seite richtig. Das Objekt der Richtung folgt den Regeln des Seeds ([`seed`](../kernel/crates/features/src/seed.rs) Regel 1 und 3): Eine Linie des Sketches wandert mit ihm, ein Objekt des Modells wird für die Kopie neu aufgelöst, wie eine Achse aus einer Kante des Modells.
+
+**Namen** hängen nicht von der Richtung ab.
+
+**Referenzen** in der Reihenfolge des Features: das Profil, die Objekte der Enden, das Objekt der Richtung, der Scope.
+
+**Übersetzung:** Der Translator gibt einer Gruppe, deren Ebene schräg zu der der ersten Entity liegt, die Richtung der Normale der ersten Gruppe: deren Sketch als Wahl (`AxisChoice::On` mit dem Sketch; ein Sketch gibt die Normale seiner Ebene, wie eine Konstruktionsebene), und `flip` so, dass sie in die eine Richtung des Programms geht, wie für eine Gruppe in einer antiparallelen Ebene. Parallele und antiparallele Gruppen brauchen keine Wahl: Ihre Normale ist die Richtung. Der Sketch und nicht die Face, auf der er liegt, gibt die Richtung, weil der Translator ein Extrude des Programms als ein Feature je Gruppe baut: Die erste Gruppe kann die Face schon verändert haben, wenn die schräge folgt (00908503: `Reference.Lost`, solange die Face die Richtung gab).
+
+### 8. Offset am Ende: Das Objekt wird entlang der Seite verschoben
+
+Ein Ende an einem Objekt (bis zu einem Vertex, einer Face oder Ebene, dem nächsten Body, einem Body) hat einen Offset o in mm, mit Vorzeichen. Die Seite endet an dem Objekt, verschoben um −o · d_s, d_s die Richtung der Seite (d für die erste Seite, −d für die zweite): Ein positiver Offset rückt das Ende zum Start hin, ein negativer über das Objekt hinaus. Am verschobenen Objekt endet die Seite nach derselben Regel wie ohne Offset; o = 0 ist das Objekt selbst. Blind, Symmetric und Through All enden an keinem Objekt und haben keinen Offset: Eine Länge ist schon die Lage des Endes.
+
+| Ende | mit Offset o |
+|---|---|
+| Up To Vertex | der Punkt um −o · d_s verschoben: L − o |
+| Up To Face, Ebene parallel zum Sketch | die Ebene verschoben: L − o |
+| Up To Face, geneigte Ebene | die Ebene um −o · d_s verschoben, nicht entlang ihrer Normale: Jede Linie vom Profil endet um o früher |
+| Up To Face, gekrümmte Fläche | die Fläche um −o · d_s verschoben (eine Translation, keine Offsetfläche): Jede Linie endet um o früher |
+| Up To Next, Up To Body | die Bodies um −o · d_s verschoben: Jede Linie endet an der ersten Face der verschobenen Bodies jenseits des Starts; ein Sketch auf einer Face beginnt im verschobenen Material, wenn der Offset es über den Start schiebt |
+
+Die Fehler sind die des Endes ohne Offset, bezogen auf das verschobene Objekt: Ein Offset, der das Ende hinter den Start rückt, scheitert wie ein Objekt hinter dem Sketch (`EndOnWrongSide`, `EndPlaneNotAhead`, `EndNotReached`). Ein Offset, der nicht endlich ist, ist eine verletzte Vorbedingung.
+
+**Translation, nicht Offsetfläche.** CADFS verschiebt das Objekt entlang der Richtung: Sein `opExtrude` nennt den Parameter `endTranslationalOffset`, und das Ende eines Extrudes bis zur Endkappe eines Blocks der Höhe 100 mit o = 10 liegt bei 90 (00629112). Die Teile der Library entscheiden es nicht: Alle, die korrekt werden, enden an Ebenen parallel zum Sketch, wo Translation und Offsetfläche dasselbe sind; das einzige mit einer geneigten Ebene (00603367, o = −5,5) scheitert vorher an einem anderen Feature. Eine Offsetfläche entlang der Normale der Face wäre eine andere Art des Endes mit eigener Geometrie und kein Spezialfall hiervon.
+
+**Datenlayout.** Der Offset ist Teil des Endes an einem Objekt: `EndCondition::UpTo { object, offset }` mit `EndObject` (Vertex, Face, Next, Body). So hat ein Ende ohne Objekt keinen Offset, schon im Typ, und die eine Regel steht an einer Stelle (`side_end`): das Objekt verschieben, dann enden wie ohne Offset. Das Protokoll und die Datei behalten die flachen Arten des Endes, wie die UI sie anbietet (`upToFace`, `upToNext`, …), jede mit dem Feld `offset`; die Datei schreibt es nur, wo es nicht 0 ist, so bleiben alte Dateien gleich.
+
+**Übersetzung:** `hasOffset` mit `offsetDistance` d: o = d, mit `offsetOppositeDirection` o = −d; `hasSecondDirectionOffset` mit den Feldern der zweiten Richtung ist der Offset der zweiten Seite und wirkt nur mit `hasSecondDirection`. An einem Ende ohne Objekt (blind, symmetric, through all) wirkt der Schalter nicht.
+
 ## Offene Punkte
+
+- **Offsetfläche als Ende**: nicht gebaut; CADFS verschiebt.
+- **Draft entlang einer schrägen Richtung**: nicht gebaut (`DraftOblique`); die Operation baut den Draft nur entlang der Normale.
+- **Richtung in der UI**: Die Seite wählt eine Kante, eine Linie oder einen Kreis eines Sketches, eine Face oder eine Ebene; einen Sketch als Richtung setzt nur der Translator (die 3D-Ansicht bietet Sketches nicht zum Wählen an).
+- **Schräge Gruppen, die noch scheitern**: 00324564 (Schnitt durch alles auf zwei Seiten entlang der schrägen Richtung: `Check.EdgeTooShort`), 00056282 (scheitert jetzt früher an einem Extrude bis zu einer Ebene in der Ebene des Sketches, `EndPlaneNotAhead` mit −1,5 · 10⁻¹⁴), 00908503 (`Timeout` nach dem schrägen Extrude).
 
 - **Ein Loop, der sich in einem First schließt, und Edges, die einzeln verschwinden.** Die Regel (Abschnitt 2, „Ein Loop, der sich schließt“) ist gebaut, wo ein Punkt bleibt. Ein Rechteck endet in CADFS als Walm mit First; Edges, die vor dem Schließen einzeln verschwinden, sind die früheren Ereignisse des Straight Skeletons des Profils. Beides scheitert sauber mit `DraftCollapses`.
 - **Through All mit Draft nach innen** reicht bis zur Diagonale der Box der Bodies; ein Draft nach innen schließt das Profil dort früher als nötig. Die Reichweite einer Seite durch alles auf die ferne Seite der Box entlang der Seite zu verkürzen, wäre eine Regel für alle Extrudes durch alles.
@@ -120,3 +181,4 @@ Draft: `hasDraft` mit `draftAngle` (Vorgabe 3°) und `draftPullDirection` (false
 - 22.11.: Start-Offset gebaut. Die 75 Teile, die mit „extrude second direction on the side of the first“ abgelehnt waren: 51 korrekt, 5 gebaut mit Abweichung, 5 scheitern an späteren Features, 1 Referenz, 1 Übersetzung, 12 aus anderen Gründen nicht übersetzt (4 davon die zweite Richtung bis zu einem Objekt).
 - 22.11.: Draft gebaut. Die 105 Teile mit `hasDraft` oder `hasSecondDirectionDraft` als erstem Grund: 46 korrekt, 2 gebaut mit Abweichung, 30 gescheitert (15 `DraftCollapses`, siehe oben; 2 Ellipsen; der Rest spätere Features), 1 Bug, 1 Übersetzung (ein Winkel aus `atan`, den der Leser nicht rechnet), 25 aus anderen Gründen nicht übersetzt (13 `shell`). Die Richtung ist belegt: Vorgabe nach außen, `draftPullDirection` nach innen, ebenso für die zweite Richtung (00132029); Schnitte (`REMOVE`) wie neue Bodies (00812539, 00878171); Symmetric zieht beide Hälften von der Ebene des Sketches weg (00568407).
 - 22.11.: Loops, die sich in einem Punkt schließen, gebaut (Kegel- und Pyramidenspitze, Loch, das zuwächst); auf main mit Shell und Splines. Die 180 Teile beider Blöcke: 113 korrekt (Start-Offset 54 von 75, Draft 59 von 105), 7 gebaut mit Abweichung, 33 gescheitert, 1 Bug, 2 Referenz, 3 Übersetzung, 21 aus anderen Gründen nicht übersetzt. Unter dem Draft scheitern noch 3 an `DraftCollapses` (First, einzelne Edges), 1 an `DraftCrosses`, 2 an Ellipsen; der Bug ist eine Prüfung nach einem späteren Schnitt (00365458, Edges 2·10⁻⁵ neben ihrer Fläche).
+- 22.11.: Richtung des Extrudes und Offset am Ende gebaut (Abschnitte 7 und 8). Die 12 Teile mit `hasOffset` oder `hasSecondDirectionOffset` als erstem Grund: 8 korrekt (00323958, 00627673, 00629112, 00690527, 00701250, 00947906, 00958368, 00959511), 4 mit einem anderen ersten Grund (00603367 Profil einer Face, die keine Ebene ist; 00680452 `booleanBodies offset`; 00967736 `SWEPT_EDGE`; 00872774 `a region: qUnion`). Die 6 Teile mit schrägen Gruppen: 3 korrekt (00026188, 00098000, 00219753), 3 scheitern später (siehe Offene Punkte). Über die 198 Teile mit Extrudes mehrerer Gruppen oder einem Offset: 11 neu korrekt, 0 Regressionen; Stichprobe von 300 korrekten Teilen: 0 Regressionen. Originalmodelle (200 korrekte und die 17 Teile oben): 6 neu korrekt, 0 Regressionen; 00098000 ist dort mit 21 statt 2 Bodies gebaut (die Referenz des Originalmodells vereinigt sie).

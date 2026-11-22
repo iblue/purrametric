@@ -25,6 +25,7 @@ import {
   endKind,
   extentKind,
   newExtrude,
+  offsetOf,
   optionsFor,
   withExtentKind,
   withExtent,
@@ -111,7 +112,7 @@ describe('withExtentKind', () => {
   });
 
   it('goes up to the next body on one side without a length', () => {
-    expect(withExtentKind(blind, 'upToNext')).toEqual({ type: 'oneSide', end: { type: 'upToNext' } });
+    expect(withExtentKind(blind, 'upToNext')).toEqual({ type: 'oneSide', end: { type: 'upToNext', offset: 0 } });
   });
 
   it('goes through all on one side without a length, and a blind end after it takes the default length', () => {
@@ -166,6 +167,7 @@ describe('the drafts of the extrude page', () => {
     start: { type: 'sketch' as const },
     draft,
     secondDraft: draft,
+    direction: null,
   };
 
   it('keep the second draft only with two sides', () => {
@@ -183,7 +185,7 @@ describe('the drafts of the extrude page', () => {
 
 describe('the extent kind of the extrude page', () => {
   const blind = { type: 'oneSide' as const, end: { type: 'blind' as const, length: 7 } };
-  const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3 } };
+  const upToVertex = { type: 'oneSide' as const, end: { type: 'upToVertex' as const, vertex: 3, offset: 0 } };
   const twoSides = { type: 'twoSides' as const, first: blind.end, second: upToVertex.end };
 
   it('is the kind of the parameters while no vertex is awaited', () => {
@@ -227,7 +229,7 @@ describe('the extent kind of the extrude page', () => {
   });
 
   it('is up to the next body as the parameters have it, awaits nothing, and puts the button at the choice', () => {
-    const next = { type: 'oneSide' as const, end: { type: 'upToNext' as const } };
+    const next = { type: 'oneSide' as const, end: { type: 'upToNext' as const, offset: 0 } };
     expect(extentKind(next, [])).toBe('upToNext');
     expect(directionShownAtLength(next, [])).toBe(false);
   });
@@ -266,6 +268,7 @@ describe('the feature modules', () => {
     start: { type: 'sketch' as const },
     draft: null,
     secondDraft: null,
+    direction: null,
     result: { type: 'solid' as const, operation: { type: 'newBody' as const } },
   };
 
@@ -325,23 +328,58 @@ describe('the feature modules', () => {
     };
     const faceField = field(endFieldId('end', 'upToFace'));
     const onFace = faceField.pick(extrusion, { kind: 'face', name: 1 }, state);
-    expect(onFace?.extent).toEqual({ type: 'oneSide', end: { type: 'upToFace', face: { type: 'on', reference: 1 } } });
+    expect(onFace?.extent).toEqual({
+      type: 'oneSide',
+      end: { type: 'upToFace', face: { type: 'on', reference: 1 }, offset: 0 },
+    });
     const onTop = faceField.pick(extrusion, { kind: 'basePlane', plane: 'Top' }, state);
     expect(onTop && faceField.items(onTop)).toEqual([{ kind: 'basePlane', plane: 'Top' }]);
     expect(faceField.pick(extrusion, { kind: 'vertex', name: 4 }, state)).toBeNull();
     const body = field(endFieldId('end', 'upToBody'));
     const toBody = body.pick(extrusion, { kind: 'face', name: 2 }, state);
-    expect(toBody?.extent).toEqual({ type: 'oneSide', end: { type: 'upToBody', body: 9 } });
+    expect(toBody?.extent).toEqual({ type: 'oneSide', end: { type: 'upToBody', body: 9, offset: 0 } });
     expect(toBody && body.items(toBody)).toEqual([{ kind: 'name', name: 9 }]);
     expect(toBody && faceField.items(toBody)).toEqual([]);
     const vertex = field(endFieldId('end', 'upToVertex'));
     const toPoint = vertex.pick(extrusion, { kind: 'sketchPoint', name: 11 }, state);
-    expect(toPoint?.extent).toEqual({ type: 'oneSide', end: { type: 'upToVertex', vertex: 11 } });
+    expect(toPoint?.extent).toEqual({ type: 'oneSide', end: { type: 'upToVertex', vertex: 11, offset: 0 } });
     expect(vertex.pick(extrusion, { kind: 'origin' }, state)).toBeNull();
     expect(toBody && body.remove(toBody, { kind: 'name', name: 9 }).extent).toEqual({
       type: 'oneSide',
       end: { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH },
     });
+  });
+
+  it('keep the offset of an end when another object of its kind is picked, and pick the direction', () => {
+    const state = stateWithFaces([]);
+    const field = (id: string) => {
+      const found = FEATURES.extrude.fields(extrusion).find((candidate) => candidate.id === id);
+      if (found === undefined) {
+        throw new Error(`the extrusion has no field ${id}`);
+      }
+      return found;
+    };
+    const faceField = field(endFieldId('end', 'upToFace'));
+    const before = {
+      ...extrusion,
+      extent: {
+        type: 'oneSide' as const,
+        end: { type: 'upToFace' as const, face: { type: 'on' as const, reference: 1 }, offset: 2.5 },
+      },
+    };
+    const again = faceField.pick(before, { kind: 'face', name: 3 }, state);
+    expect(again?.extent).toEqual({
+      type: 'oneSide',
+      end: { type: 'upToFace', face: { type: 'on', reference: 3 }, offset: 2.5 },
+    });
+    expect(offsetOf(before.extent.end)).toBe(2.5);
+    expect(offsetOf({ type: 'blind', length: 3 })).toBe(0);
+    const direction = field('direction');
+    const along = direction.pick(extrusion, { kind: 'edge', name: 7 }, state);
+    expect(along?.direction).toEqual({ type: 'on', reference: 7 });
+    expect(along && direction.items(along)).toEqual([{ kind: 'name', name: 7 }]);
+    expect(along && direction.pick(along, { kind: 'edge', name: 7 }, state)?.direction).toBeNull();
+    expect(direction.pick(extrusion, { kind: 'vertex', name: 4 }, state)).toBeNull();
   });
 
   it('offer the overflow of a translated fillet only on a part that holds it', () => {
@@ -585,6 +623,7 @@ describe('newExtrude', () => {
       start: { type: 'sketch' },
       draft: null,
       secondDraft: null,
+      direction: null,
       result: { type: 'solid', operation: { type: 'add', scope: [9] } },
     });
   });
@@ -623,6 +662,7 @@ describe('a feature that builds sheets', () => {
     start: { type: 'sketch' as const },
     draft: null,
     secondDraft: null,
+    direction: null,
     result: { type: 'surface' as const },
   };
   const solid = { ...surface, result: { type: 'solid' as const, operation: { type: 'newBody' as const } } };
@@ -683,8 +723,8 @@ describe('a feature that builds sheets', () => {
       profile: [6],
       extent: {
         type: 'twoSides' as const,
-        first: { type: 'upToNext' as const },
-        second: { type: 'upToBody' as const, body: 9 },
+        first: { type: 'upToNext' as const, offset: 0 },
+        second: { type: 'upToBody' as const, body: 9, offset: 0 },
       },
     };
     const blind = { type: 'blind', length: DEFAULT_EXTRUDE_LENGTH };
@@ -697,7 +737,7 @@ describe('a feature that builds sheets', () => {
       ...cutting,
       extent: {
         type: 'twoSides' as const,
-        first: { type: 'upToVertex' as const, vertex: 4 },
+        first: { type: 'upToVertex' as const, vertex: 4, offset: 0 },
         second: { type: 'throughAll' as const },
       },
     };
@@ -727,6 +767,7 @@ describe('a feature that builds sheets', () => {
       start: { type: 'sketch' },
       draft: null,
       secondDraft: null,
+      direction: null,
       result: { type: 'surface' },
     });
     // Curves alone are no profile of a solid: the page opens without one.
@@ -1285,11 +1326,16 @@ describe('SPEC_NAMES', () => {
     const spec = {
       type: 'extrude',
       profile: [1, 2],
-      extent: { type: 'twoSides', first: { type: 'upToVertex', vertex: 3 }, second: { type: 'upToVertex', vertex: 4 } },
+      extent: {
+        type: 'twoSides',
+        first: { type: 'upToVertex', vertex: 3, offset: 0 },
+        second: { type: 'upToVertex', vertex: 4, offset: 0 },
+      },
       flip: true,
       start: { type: 'sketch' },
       draft: null,
       secondDraft: null,
+      direction: null,
       result: { type: 'solid', operation: { type: 'add', scope: [5] } },
     } as const;
     expect(SPEC_NAMES.names(spec).toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4, 5]);
@@ -1298,8 +1344,8 @@ describe('SPEC_NAMES', () => {
       profile: [101, 102],
       extent: {
         type: 'twoSides',
-        first: { type: 'upToVertex', vertex: 103 },
-        second: { type: 'upToVertex', vertex: 104 },
+        first: { type: 'upToVertex', vertex: 103, offset: 0 },
+        second: { type: 'upToVertex', vertex: 104, offset: 0 },
       },
       result: { type: 'solid', operation: { type: 'add', scope: [105] } },
     });
@@ -1313,8 +1359,8 @@ describe('SPEC_NAMES', () => {
       ...blind,
       extent: {
         type: 'twoSides',
-        first: { type: 'upToFace', face: { type: 'on', reference: 6 } },
-        second: { type: 'upToBody', body: 7 },
+        first: { type: 'upToFace', face: { type: 'on', reference: 6 }, offset: 0 },
+        second: { type: 'upToBody', body: 7, offset: 0 },
       },
     } as const;
     expect(SPEC_NAMES.names(upTo).toSorted((a, b) => a - b)).toEqual([1, 2, 6, 7]);
@@ -1323,13 +1369,13 @@ describe('SPEC_NAMES', () => {
       profile: [101, 102],
       extent: {
         type: 'twoSides',
-        first: { type: 'upToFace', face: { type: 'on', reference: 106 } },
-        second: { type: 'upToBody', body: 107 },
+        first: { type: 'upToFace', face: { type: 'on', reference: 106 }, offset: 0 },
+        second: { type: 'upToBody', body: 107, offset: 0 },
       },
     });
     const onBase = {
       ...blind,
-      extent: { type: 'oneSide', end: { type: 'upToFace', face: { type: 'base', plane: 'Top' } } },
+      extent: { type: 'oneSide', end: { type: 'upToFace', face: { type: 'base', plane: 'Top' }, offset: 0 } },
     } as const;
     expect(SPEC_NAMES.names(onBase).toSorted((a, b) => a - b)).toEqual([1, 2]);
   });

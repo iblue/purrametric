@@ -1079,8 +1079,8 @@ pub(crate) mod tests {
             }
         );
         assert!(matches!(
-            outcome(&block(5.0, ", \"endBound\" : BoundingType.UP_TO_NEXT, \"hasOffset\" : true"), BOX),
-            LibraryOutcome::Unsupported { reason } if reason == "extrude hasOffset true"
+            outcome(&block(5.0, ", \"symmetric\" : true, \"endBound\" : BoundingType.UP_TO_NEXT"), BOX),
+            LibraryOutcome::Unsupported { reason } if reason == "extrude symmetric up to an object"
         ));
         let unknown = block(5.0, "").replace("qSketchRegion(id + \"F0\"", "qSketchRegion(id + \"F7\"");
         assert_eq!(

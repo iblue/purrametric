@@ -57,7 +57,8 @@ impl BaseAxis {
 pub enum ChosenAxis {
     /// A line: a base axis, a straight edge or line of a sketch, the axis of a circle or of a face of revolution.
     Line(Line),
-    /// Only a direction: the normal of a planar face or a construction plane, which gives no place for an axis.
+    /// Only a direction: the normal of a planar face, a construction plane or a sketch, which gives no place for an
+    /// axis.
     Normal(Vec3),
 }
 
@@ -87,7 +88,7 @@ impl ChosenAxis {
 pub enum AxisChoice {
     /// One of the axes of the world.
     Base(BaseAxis),
-    /// An edge, an entity of a sketch, a face or a construction plane, resolved with [`crate::Need::One`].
+    /// An edge, an entity of a sketch, a face, a construction plane or a sketch, resolved with [`crate::Need::One`].
     On(Reference),
     /// A dimension of a sketch, by the name of its constraint (e.g. Sketch 3 / Constraint 12), found in the sketch of
     /// that name in the state.
@@ -96,11 +97,12 @@ pub enum AxisChoice {
 
 impl AxisChoice {
     /// The kinds of objects [`AxisChoice::On`] takes.
-    pub const KINDS: [EntityKind; 4] = [
+    pub const KINDS: [EntityKind; 5] = [
         EntityKind::Edge,
         EntityKind::SketchEntity,
         EntityKind::Face,
         EntityKind::Plane,
+        EntityKind::Sketch,
     ];
 
     /// The reference of [`AxisChoice::On`]; none for a base axis.
@@ -138,6 +140,7 @@ impl AxisChoice {
     /// | face on a cylinder, a cone or a torus | the axis of the surface ([`Shape::axis`]) |
     /// | planar face | its normal out of the material |
     /// | construction plane | the z axis of its frame |
+    /// | sketch | the normal of its plane, the z axis of its frame |
     /// | linear dimension of a sketch | the line from its first point to its second, along its axis for a horizontal or vertical distance ([`pm_sketch::DimensionGeometry`]) |
     /// | angle, radius or diameter of a sketch | the line through the vertex or the centre along the normal of the sketch |
     /// | anything else (a free form, an ellipse, a sphere, a distance of no extent) | nothing |
@@ -189,6 +192,7 @@ impl AxisChoice {
                 }
             },
             Located::Plane(p) => Some(ChosenAxis::Normal(input.plane_at(p).frame.z())),
+            Located::Sketch(s) => Some(ChosenAxis::Normal(input.sketch_at(s).sketch.frame().z())),
             other => panic!("a reference of the kinds of an axis choice resolves to them, not to {other:?}"),
         };
         Ok((chosen, Some(input.name_of(hit))))

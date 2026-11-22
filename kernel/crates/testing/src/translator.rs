@@ -71,11 +71,12 @@ use std::sync::Arc;
 use pm_analysis::prelude::*;
 use pm_features::prelude::*;
 use pm_features::{
-    AngleFrom, BasePlane, BooleanFeature, BooleanSpec, BugSink, ChamferFeature, ChamferMeasure, ChamferSet, CopyOf,
-    Draft, EndCondition, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError, FeatureFailure,
-    FilletCrossSection, FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow, ParameterError,
-    Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint,
-    ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature, ToolOperation,
+    AngleFrom, AxisChoice, BasePlane, BooleanFeature, BooleanSpec, BugSink, ChamferFeature, ChamferMeasure, ChamferSet,
+    CopyOf, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError,
+    FeatureFailure, FilletCrossSection, FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow,
+    ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
+    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature,
+    ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -959,6 +960,10 @@ impl Builder<'_> {
     ///   second direction the draft of the second side, acting only with `hasSecondDirection`. Both are measured from
     ///   the sketch, the kernel's from its start plane: beside a second direction on the side of the first they are not
     ///   translated.
+    /// - `hasOffset` with `offsetDistance` and `offsetOppositeDirection`: the offset of the end of the first side up
+    ///   to an object ([`end_offset`]); `hasSecondDirectionOffset` with the fields of the second direction that of the
+    ///   second side. A bound that ends at no object (blind, symmetric, through all) has no offset, and its switch
+    ///   changes nothing.
     /// - `operationType` and the scope of the operation ([`Builder::sweep`]).
     /// - `bodyType` `SOLID`, the default, or `SURFACE` ([`Builder::surface`]). The parameters of a surface
     ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid, as for a revolve; a surface has no
@@ -990,13 +995,16 @@ impl Builder<'_> {
                 | "operationType"
                 | "oppositeDirection"
                 | "symmetric"
-                // The offset of an end bound up to a face, which acts only with `hasOffset`; without it, it is the
-                // default (25 mm or 1 in) that the later programs of the library write. Its direction and the offset
-                // of the second direction likewise act only with their switches.
+                // The offset of an end bound up to an object, which acts only with `hasOffset` and on a bound that
+                // ends at an object; without it, it is the default (25 mm or 1 in) that the later programs of the
+                // library write. Its direction and the offset of the second direction likewise act only with their
+                // switches ([`end_offset`]).
                 | "offsetDistance"
                 | "offsetOppositeDirection"
                 | "secondDirectionOffsetDistance"
                 | "secondDirectionOffsetOppositeDirection"
+                | "hasOffset"
+                | "hasSecondDirectionOffset"
                 | "hasSecondDirection"
                 | "secondDirectionDepth"
                 | "secondDirectionOppositeDirection"
@@ -1018,12 +1026,6 @@ impl Builder<'_> {
                 | "secondDirectionBoundEntityVertex" => true,
                 "endBound" | "secondDirectionBound" => {
                     matches!(value, Expr::Name(n) if BOUNDS.iter().any(|(bound, _)| n.ends_with(bound)))
-                }
-                // An offset moves the object a bound ends at; a blind, symmetric or through-all bound has none, and
-                // its switch changes nothing.
-                "hasOffset" => *value == Expr::Bool(false) || !bound_takes_offset(map, "endBound"),
-                "hasSecondDirectionOffset" => {
-                    *value == Expr::Bool(false) || !bound_takes_offset(map, "secondDirectionBound")
                 }
                 "surfaceEntities" | "surfaceOperationType" => true,
                 "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
@@ -1158,6 +1160,7 @@ impl Builder<'_> {
                 flip,
                 start,
                 drafts,
+                direction: None,
             },
         )
     }
@@ -1195,11 +1198,12 @@ impl Builder<'_> {
     /// The end condition of the bound `bound` of the extrude `map` under the key `key` (`endBound` or
     /// `secondDirectionBound`) with the depth `depth`: blind by the magnitude of the depth, through all, up to next,
     /// or up to the object the entity of the bound names, `<key>EntityFace`, `<key>EntityBody` or `<key>EntityVertex`
-    /// ([`Builder::end_plane`], [`Builder::end_body`], [`Builder::end_point`]).
+    /// ([`Builder::end_plane`], [`Builder::end_body`], [`Builder::end_point`]); an end up to an object with the offset
+    /// of the bound ([`end_offset`]).
     ///
     /// # Errors
-    /// [`TranslationError::Syntax`] for a missing entity; [`TranslationError::Unsupported`] for an entity of several
-    /// objects; those of the three.
+    /// [`TranslationError::Syntax`] for a missing entity or offset; [`TranslationError::Unsupported`] for an entity of
+    /// several objects; those of the three.
     fn end_condition(&self, map: &Expr, key: &str, bound: Bound, depth: f64) -> Result<EndCondition, TranslationError> {
         let entity = |suffix: &str| -> Result<&Expr, TranslationError> {
             let union = map
@@ -1207,13 +1211,17 @@ impl Builder<'_> {
                 .ok_or_else(|| syntax(&format!("the entity of the bound {key}")))?;
             single(union).ok_or_else(|| unsupported(&format!("an end {key} of several objects")))
         };
-        Ok(match bound {
-            Bound::Blind | Bound::Symmetric => EndCondition::Blind(depth.abs()),
-            Bound::ThroughAll => EndCondition::ThroughAll,
-            Bound::UpToNext => EndCondition::UpToNext,
-            Bound::UpToFace => EndCondition::UpToFace(self.end_plane(entity("EntityFace")?)?),
-            Bound::UpToBody => EndCondition::UpToBody(self.end_body(entity("EntityBody")?)?),
-            Bound::UpToVertex => EndCondition::UpToVertex(self.end_point(entity("EntityVertex")?)?),
+        let object = match bound {
+            Bound::Blind | Bound::Symmetric => return Ok(EndCondition::Blind(depth.abs())),
+            Bound::ThroughAll => return Ok(EndCondition::ThroughAll),
+            Bound::UpToNext => EndObject::Next,
+            Bound::UpToFace => EndObject::Face(self.end_plane(entity("EntityFace")?)?),
+            Bound::UpToBody => EndObject::Body(self.end_body(entity("EntityBody")?)?),
+            Bound::UpToVertex => EndObject::Vertex(self.end_point(entity("EntityVertex")?)?),
+        };
+        Ok(EndCondition::UpTo {
+            object,
+            offset: end_offset(map, key)?,
         })
     }
 
@@ -1729,17 +1737,19 @@ impl Builder<'_> {
 
     /// The sweep of each of `groups` of one tool feature of the program swept by `sweep`, the profiles of one sketch
     /// each (regions, or the curves of a surface): an extrude has one direction for all of them, the normal of the plane
-    /// of the group `leading` (that of the first entity of the program, [`ProfileGroups::leading`]) as `sweep` turns it,
-    /// so a group whose plane faces the other way is extruded against its normal. A revolve, a sweep along a path and
-    /// a loft take each group as it is.
+    /// of the group `leading` (that of the first entity of the program, [`ProfileGroups::leading`]) as `sweep` turns it.
+    /// A group in a plane parallel to that of the leading group goes along its own normal, against it where its plane
+    /// faces the other way; a group in an oblique plane goes along the normal of the leading sketch, the direction the
+    /// sketch gives ([`AxisChoice::On`]), which the kernel turns to the side of the normal of the group: it gets the
+    /// `flip` that takes it the one way, against that side where the normal of the group points away from the
+    /// direction. The sketch, not the face it lies on, gives the direction: a group extruded before may have changed
+    /// the face. A revolve, a sweep along a path and a loft take each group as it is.
     ///
     /// # Preconditions
     /// `leading` indexes `groups`; every group has a profile.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for a group that lies in no sketch; [`TranslationError::Unsupported`] for an
-    /// extrude of a group whose plane is not parallel to that of the leading group, which CADFS extrudes
-    /// along the oblique direction, as the kernel's extrude does not.
+    /// [`TranslationError::Query`] for a group that lies in no sketch.
     ///
     /// # Cost
     /// The location of the first profile of each group.
@@ -1753,34 +1763,48 @@ impl Builder<'_> {
             return Ok(vec![sweep.clone(); groups.len()]);
         };
         let state = self.state();
-        let normal = |profile: &[Reference]| -> Result<Vec3, TranslationError> {
+        let sketch = |profile: &[Reference]| -> Result<u32, TranslationError> {
             match profile.first().and_then(|r| state.locate(r.name())) {
-                Some(Located::Region(sketch, _) | Located::SketchEntity(sketch, _)) => {
-                    Ok(state.sketch_at(sketch).sketch.frame().z())
-                }
+                Some(Located::Region(sketch, _) | Located::SketchEntity(sketch, _)) => Ok(sketch),
                 _ => Err(TranslationError::Query(
                     "a profile of a sketch of an extrude".to_string(),
                 )),
             }
         };
-        let direction = normal(&groups[leading])?;
+        let normal = |profile: &[Reference]| -> Result<Vec3, TranslationError> {
+            Ok(state.sketch_at(sketch(profile)?).sketch.frame().z())
+        };
+        let leading_sketch = sketch(&groups[leading])?;
+        let direction = state.sketch_at(leading_sketch).sketch.frame().z();
+        // The leading sketch, whose normal is the direction of a group oblique to it.
+        let plane = || reference(state, state.sketch_at(leading_sketch).name.clone()).map(AxisChoice::On);
         groups
             .iter()
             .map(|profile| {
                 let own = normal(profile)?;
                 // The normals as the tips of unit vectors, within the angular resolution.
-                let turned = if own.coincides(direction, ANGULAR_RESOLUTION) {
-                    false
+                let (turned, along) = if own.coincides(direction, ANGULAR_RESOLUTION) {
+                    (false, None)
                 } else if own.coincides(-direction, ANGULAR_RESOLUTION) {
-                    true
+                    (true, None)
                 } else {
-                    return Err(unsupported(
-                        "extrude of profiles in planes oblique to that of the first",
-                    ));
+                    // The kernel turns the direction to the side of the normal of the group. Where the direction lies
+                    // in the plane of the group, the kernel fails the feature on either side.
+                    let turned = match classify(own.dot(direction), ANGULAR_RESOLUTION) {
+                        Comparison::Less => true,
+                        Comparison::Within | Comparison::Greater => false,
+                    };
+                    (turned, Some(plane()?))
                 };
                 let mut sweep = sweep.clone();
-                if let Sweep::Extrude { flip: own_flip, .. } = &mut sweep {
+                if let Sweep::Extrude {
+                    flip: own_flip,
+                    direction: own_direction,
+                    ..
+                } = &mut sweep
+                {
                     *own_flip = *flip != turned;
+                    *own_direction = along;
                 }
                 Ok(sweep)
             })
@@ -4512,7 +4536,7 @@ impl Builder<'_> {
 /// [`Builder::loft`]).
 #[derive(Clone, Debug)]
 enum Sweep {
-    /// An extrude along the normal of the sketch.
+    /// An extrude along the normal of the sketch or along a direction.
     Extrude {
         /// How far.
         extent: ExtrudeExtent,
@@ -4522,6 +4546,8 @@ enum Sweep {
         start: ExtrudeStart,
         /// The drafts of the side along the direction and of the second of two sides.
         drafts: (Option<Draft>, Option<Draft>),
+        /// The object whose direction it goes along; none for the normal of the sketch.
+        direction: Option<AxisChoice>,
     },
     /// A revolve about an axis.
     Revolve {
@@ -4563,9 +4589,15 @@ impl Sweep {
                 flip,
                 start,
                 drafts,
+                direction,
             } => {
                 let feature = ExtrudeFeature::new(name, profile, extent.clone(), *flip, result);
-                Feature::Extrude(feature.with_start(*start).with_drafts(drafts.0, drafts.1))
+                Feature::Extrude(
+                    feature
+                        .with_start(*start)
+                        .with_drafts(drafts.0, drafts.1)
+                        .with_direction(direction.clone()),
+                )
             }
             Sweep::Revolve { axis, extent, flip } => Feature::Revolve(RevolveFeature::new(
                 name,
@@ -5687,13 +5719,39 @@ const BOUNDS: [(&str, Bound); 7] = [
     (".UP_TO_VERTEX", Bound::UpToVertex),
 ];
 
-/// True if the bound of the extrude `map` under `key` ends at an object, which an offset of the bound moves: the next
-/// body, a face, a body or a vertex. A blind, symmetric or through-all bound (also one the program does not give) ends
-/// at none.
-fn bound_takes_offset(map: &Expr, key: &str) -> bool {
-    matches!(map.get(key), Some(Expr::Name(n)) if BOUNDS.iter().any(|(end, bound)| {
-        n.ends_with(end) && matches!(bound, Bound::UpToNext | Bound::UpToFace | Bound::UpToBody | Bound::UpToVertex)
-    }))
+/// The offset of the end of the bound under `key` (`endBound` or `secondDirectionBound`) of the extrude `map`, a bound
+/// that ends at an object, as the kernel's end up to an object takes it: with the switch of the bound (`hasOffset`,
+/// `hasSecondDirectionOffset`) its distance (`offsetDistance`, `secondDirectionOffsetDistance`) towards the sketch,
+/// turned beyond the object by its opposite direction (`offsetOppositeDirection`,
+/// `secondDirectionOffsetOppositeDirection`); 0 without the switch, whatever distance the program writes.
+///
+/// # Preconditions
+/// `key` is `endBound` or `secondDirectionBound`.
+///
+/// # Errors
+/// [`TranslationError::Syntax`] for a switch without its distance.
+fn end_offset(map: &Expr, key: &str) -> Result<f64, TranslationError> {
+    let (has, distance, opposite) = match key {
+        "endBound" => ("hasOffset", "offsetDistance", "offsetOppositeDirection"),
+        "secondDirectionBound" => (
+            "hasSecondDirectionOffset",
+            "secondDirectionOffsetDistance",
+            "secondDirectionOffsetOppositeDirection",
+        ),
+        other => panic!("the bounds of an extrude are endBound and secondDirectionBound, not {other}"),
+    };
+    if map.get(has) != Some(&Expr::Bool(true)) {
+        return Ok(0.0);
+    }
+    let distance = map
+        .get(distance)
+        .and_then(Expr::number)
+        .ok_or_else(|| syntax("the offset distance of a bound of an extrude"))?;
+    Ok(if map.get(opposite) == Some(&Expr::Bool(true)) {
+        -distance
+    } else {
+        distance
+    })
 }
 
 /// The bound of the extrude `map` under `key`, blind if the program gives none.
@@ -9323,15 +9381,6 @@ mod tests {
                 Some(TranslationError::Unsupported(reason.to_string()))
             );
         }
-        let offset = format!(
-            "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm, \
-             \"endBound\" : BoundingType.UP_TO_NEXT, \"hasOffset\" : true, \"offsetDistance\" : 1 * mm}});",
-            rectangle("")
-        );
-        assert_eq!(
-            translate(&offset).err(),
-            Some(TranslationError::Unsupported("extrude hasOffset true".to_string()))
-        );
         // A blind bound ends at no object an offset could move: the switch changes nothing, as the general case
         // without it.
         let blind = |switch: &str| {

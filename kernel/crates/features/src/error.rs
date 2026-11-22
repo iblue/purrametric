@@ -131,6 +131,12 @@ pub enum ParameterError {
     },
     /// Extrude as a surface with a draft: a contour of curves has no outside for its boundary to move to.
     DraftOnSurface,
+    /// Extrude with a draft along a direction oblique to the sketch: a draft tilts the side faces against the normal of
+    /// the sketch, and is built only along it.
+    DraftOblique,
+    /// Extrude along the direction of an object: the direction lies in the plane of the sketch, so the profile would
+    /// sweep no volume.
+    DirectionInSketchPlane,
     /// Fillet with a conic cross section: the place of its shoulder outside (0, 1), both ends excluded: at 0 the arc
     /// is the straight chord, at 1 the sharp corner of the tangents.
     ConicShapeOutOfRange {
@@ -247,8 +253,9 @@ pub enum ParameterError {
     },
     /// Boolean with `Unite`: no two bodies touch or overlap, nothing merged; the bodies.
     NothingMerged(Vec<Name>),
-    /// Linear pattern, transform along a direction: the object chosen as a direction gives none: it is no straight edge
-    /// or line of a sketch, no circle or arc, no planar face or face of revolution, and no construction plane.
+    /// Linear pattern, transform, extrude along a direction: the object chosen as a direction gives none: it is no
+    /// straight edge or line of a sketch, no circle or arc, no planar face or face of revolution, and no construction
+    /// plane.
     NoDirection {
         /// The object.
         object: Name,

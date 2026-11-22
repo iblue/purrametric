@@ -1,9 +1,10 @@
-//! The extrude feature: the profile of a planar sketch extruded perpendicular to its plane. As a solid, the chosen
-//! regions give one tool body per profile, which becomes a body of its own or is united with, subtracted from or
-//! intersected with the bodies of a scope ([`ToolOperation`]); as a surface, the contours of the chosen regions and
-//! curves give sheets ([`ProfileResult`]). The extrusion starts in the plane of the sketch or in a plane parallel to it
-//! ([`ExtrudeStart`]). A side ends at a length, or for a solid where the profile meets a plane or the faces of bodies;
-//! a side of a solid may taper ([`Draft`]).
+//! The extrude feature: the profile of a planar sketch extruded along the normal of its plane or along a direction an
+//! object gives, oblique to the plane. As a solid, the chosen regions give one tool body per profile, which becomes a
+//! body of its own or is united with, subtracted from or intersected with the bodies of a scope ([`ToolOperation`]); as
+//! a surface, the contours of the chosen regions and curves give sheets ([`ProfileResult`]). The extrusion starts in
+//! the plane of the sketch or in a plane parallel to it ([`ExtrudeStart`]). A side ends at a length, or for a solid
+//! where the profile meets an object, moved by an offset ([`EndCondition`]); a side of a solid along the normal may
+//! taper ([`Draft`]).
 
 use std::cmp::Ordering;
 use std::f64::consts::FRAC_PI_2;
@@ -24,6 +25,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_sketch::SketchProfile;
 use pm_topology::{BodyId, BodyKind, FaceId, Facing};
 
+use crate::axis_choice::AxisChoice;
 use crate::error::{FeatureError, OperationError, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
@@ -36,38 +38,23 @@ use crate::tool::{
     profile_center, resolve_profile, swept_sheets, swept_tool,
 };
 
-/// Where one side of an extrusion ends.
+/// Where one side of an extrusion ends: at a length, at an object, or through every body.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EndCondition {
-    /// At this distance from the sketch, in mm, above 0.
+    /// At this distance from the start plane along the direction of the side, in mm, above 0.
     Blind(f64),
-    /// At the plane through the vertex or the point of a sketch ([`PointChoice::KINDS`], resolved with [`Need::One`])
-    /// parallel to the sketch.
-    UpToVertex(Reference),
-    /// At the surface of a face, a base plane or a construction plane ([`PlaneChoice`], resolved with [`Need::One`]),
-    /// extended as far as the profile needs: along every line from the profile in the direction of the side, the
-    /// first point beyond the sketch where it crosses the surface, entering or leaving, so that a cut from the plane
-    /// through the axis of a cylinder ends where it leaves the cylinder. A plane parallel to the sketch ends the side at
-    /// its distance, as a vertex does; a tilted plane or a curved surface ends it in a cap on the surface. A plane must
-    /// lie ahead of the whole profile on the side. The face need not be planar here; [`PlaneChoice`] asks for a planar
-    /// face only where a plane is needed ([`PlaneChoice::chosen`]).
-    UpToFace(PlaneChoice),
-    /// At the faces of the bodies of the part the profile meets next, solids and sheets: along each line from the
-    /// profile in the direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a
-    /// solid starts inside the material on the side into it, and the side ends where it leaves the material; a sketch
-    /// outside ends where it enters a solid or meets a sheet. Every body of the state before the feature counts,
-    /// whichever the operation changes, as CADFS counts the next body of the whole part. Where part of
-    /// the profile meets no face, a new body or a union has no end there and fails; a cut or an intersection goes on
-    /// where the profile meets one, since beside the part there is no material to change. A sheet ends the side only
-    /// where it reaches across the whole piece of the tool it meets: beside its rim the tool has no end.
-    UpToNext,
-    /// At the faces of one body the profile meets next, a solid or a sheet, as [`EndCondition::UpToNext`] with only
-    /// this body, resolved with [`Need::Many`] (the pieces of a body split later count together).
-    UpToBody(Reference),
+    /// At `object`, moved by `offset` along the side towards the start (beyond the object where it is negative): the
+    /// side ends at the moved object by the same rule as at the object itself, which it is for an offset of 0.
+    UpTo {
+        /// The object the side goes up to.
+        object: EndObject,
+        /// How far the end lies before the object, in mm along the direction of the side; finite.
+        offset: f64,
+    },
     /// Through every body the extrusion can reach: at the plane parallel to the sketch at the distance of the diagonal
     /// of the box of every body of the state before the feature and the regions of the feature, plus
-    /// [`THROUGH_ALL_MARGIN`]. The length is derived at every regeneration and never stored, so that it follows the
-    /// part.
+    /// [`THROUGH_ALL_MARGIN`], along the direction of the side. The length is derived at every regeneration and never
+    /// stored, so that it follows the part.
     ///
     /// A side that finds nothing to go through (the bodies lie behind the sketch or in its plane) has no length: alone
     /// the extrusion fails, beside another side the side ends at the sketch.
@@ -78,35 +65,103 @@ pub enum EndCondition {
     ThroughAll,
 }
 
+/// The object an end of a side goes up to ([`EndCondition::UpTo`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum EndObject {
+    /// The plane through the vertex or the point of a sketch ([`PointChoice::KINDS`], resolved with [`Need::One`])
+    /// parallel to the sketch.
+    Vertex(Reference),
+    /// The surface of a face, a base plane or a construction plane ([`PlaneChoice`], resolved with [`Need::One`]),
+    /// extended as far as the profile needs: along every line from the profile in the direction of the side, the
+    /// first point beyond the sketch where it crosses the surface, entering or leaving, so that a cut from the plane
+    /// through the axis of a cylinder ends where it leaves the cylinder. A plane parallel to the sketch ends the side at
+    /// its distance, as a vertex does; a tilted plane or a curved surface ends it in a cap on the surface. A plane must
+    /// lie ahead of the whole profile on the side. The face need not be planar here; [`PlaneChoice`] asks for a planar
+    /// face only where a plane is needed ([`PlaneChoice::chosen`]).
+    Face(PlaneChoice),
+    /// The faces of the bodies of the part the profile meets next, solids and sheets: along each line from the
+    /// profile in the direction of the side, the first face it crosses beyond the sketch. A sketch on a face of a
+    /// solid starts inside the material on the side into it, and the side ends where it leaves the material; a sketch
+    /// outside ends where it enters a solid or meets a sheet. Every body of the state before the feature counts,
+    /// whichever the operation changes, as CADFS counts the next body of the whole part. Where part of
+    /// the profile meets no face, a new body or a union has no end there and fails; a cut or an intersection goes on
+    /// where the profile meets one, since beside the part there is no material to change. A sheet ends the side only
+    /// where it reaches across the whole piece of the tool it meets: beside its rim the tool has no end.
+    Next,
+    /// The faces of one body the profile meets next, a solid or a sheet, as [`EndObject::Next`] with only this body,
+    /// resolved with [`Need::Many`] (the pieces of a body split later count together).
+    Body(Reference),
+}
+
+impl EndObject {
+    /// The reference of the object: the vertex, the face or construction plane, the body; none for the next body
+    /// and a base plane.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{BasePlane, EndObject, PlaneChoice};
+    ///
+    /// // Neither the next body nor a base plane is an object of the part to refer to.
+    /// assert!(EndObject::Next.reference().is_none());
+    /// assert!(EndObject::Face(PlaneChoice::Base(BasePlane::Top)).reference().is_none());
+    /// ```
+    pub fn reference(&self) -> Option<&Reference> {
+        match self {
+            EndObject::Vertex(reference) | EndObject::Body(reference) => Some(reference),
+            EndObject::Face(choice) => choice.reference(),
+            EndObject::Next => None,
+        }
+    }
+
+    /// The reference of the object to write, when it is refreshed; none where [`EndObject::reference`] has none.
+    fn reference_mut(&mut self) -> Option<&mut Reference> {
+        match self {
+            EndObject::Vertex(reference) | EndObject::Body(reference) => Some(reference),
+            EndObject::Face(choice) => choice.reference_mut(),
+            EndObject::Next => None,
+        }
+    }
+}
+
 impl EndCondition {
-    /// The reference of the end: the vertex, the face or construction plane, the body; none for a blind end, one up to
-    /// the next body, through all, or up to a base plane.
+    /// The end at `object` itself, without an offset.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{EndCondition, EndObject};
+    ///
+    /// assert_eq!(EndCondition::up_to(EndObject::Next), EndCondition::UpTo { object: EndObject::Next, offset: 0.0 });
+    /// ```
+    pub fn up_to(object: EndObject) -> EndCondition {
+        EndCondition::UpTo { object, offset: 0.0 }
+    }
+
+    /// The reference of the end: that of its object ([`EndObject::reference`]); none for a blind end and one through
+    /// all.
     ///
     /// # Returns
     /// The reference the feature resolves for the end, in the order of [`ExtrudeFeature::references`].
     ///
     /// # Examples
     /// ```
-    /// use pm_features::{BasePlane, EndCondition, PlaneChoice};
+    /// use pm_features::{BasePlane, EndCondition, EndObject, PlaneChoice};
     ///
-    /// // Neither the next body nor a base plane is an object of the part to refer to.
-    /// assert!(EndCondition::UpToNext.reference().is_none());
-    /// assert!(EndCondition::UpToFace(PlaneChoice::Base(BasePlane::Top)).reference().is_none());
+    /// assert!(EndCondition::up_to(EndObject::Next).reference().is_none());
+    /// assert!(EndCondition::up_to(EndObject::Face(PlaneChoice::Base(BasePlane::Top))).reference().is_none());
+    /// assert!(EndCondition::ThroughAll.reference().is_none());
     /// ```
     pub fn reference(&self) -> Option<&Reference> {
         match self {
-            EndCondition::UpToVertex(reference) | EndCondition::UpToBody(reference) => Some(reference),
-            EndCondition::UpToFace(choice) => choice.reference(),
-            EndCondition::Blind(_) | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+            EndCondition::UpTo { object, .. } => object.reference(),
+            EndCondition::Blind(_) | EndCondition::ThroughAll => None,
         }
     }
 
     /// The reference of the end to write, when it is refreshed; none where [`EndCondition::reference`] has none.
     fn reference_mut(&mut self) -> Option<&mut Reference> {
         match self {
-            EndCondition::UpToVertex(reference) | EndCondition::UpToBody(reference) => Some(reference),
-            EndCondition::UpToFace(choice) => choice.reference_mut(),
-            EndCondition::Blind(_) | EndCondition::UpToNext | EndCondition::ThroughAll => None,
+            EndCondition::UpTo { object, .. } => object.reference_mut(),
+            EndCondition::Blind(_) | EndCondition::ThroughAll => None,
         }
     }
 
@@ -244,7 +299,8 @@ impl Tapers {
     }
 }
 
-/// The profile of a planar sketch extruded perpendicular to its plane.
+/// The profile of a planar sketch extruded along a direction out of its plane: its normal, or the direction an object
+/// gives ([`ExtrudeFeature::with_direction`]).
 ///
 /// Lengths are finished numbers: expressions with variables of the part are evaluated by the application before it
 /// regenerates the feature.
@@ -261,12 +317,14 @@ pub struct ExtrudeFeature {
     start: ExtrudeStart,
     draft: Option<Draft>,
     second_draft: Option<Draft>,
+    direction: Option<AxisChoice>,
 }
 
 impl ExtrudeFeature {
     /// An extrusion named `name` (e.g. Extrude 1, drawn with [`crate::Part::new_feature_name`]), not suppressed, from
     /// the plane of the sketch ([`ExtrudeFeature::with_start`] moves the start), without drafts
-    /// ([`ExtrudeFeature::with_drafts`]). `flip` extrudes against the normal of the sketch instead of along it.
+    /// ([`ExtrudeFeature::with_drafts`]), along the normal of the sketch ([`ExtrudeFeature::with_direction`] turns it).
+    /// `flip` extrudes against the normal of the sketch instead of along it.
     ///
     /// `profile` holds the references to the regions and, for a surface, to the curves ([`ProfileResult`]).
     ///
@@ -293,6 +351,7 @@ impl ExtrudeFeature {
             start: ExtrudeStart::Sketch,
             draft: None,
             second_draft: None,
+            direction: None,
         }
     }
 
@@ -321,6 +380,12 @@ impl ExtrudeFeature {
             second_draft,
             ..self
         }
+    }
+
+    /// The same extrusion along the direction `direction` gives (see [`ExtrudeFeature::direction`]); none for the
+    /// normal of the sketch.
+    pub fn with_direction(self, direction: Option<AxisChoice>) -> ExtrudeFeature {
+        ExtrudeFeature { direction, ..self }
     }
 
     /// The name and whether the feature is suppressed.
@@ -400,6 +465,14 @@ impl ExtrudeFeature {
         self.second_draft
     }
 
+    /// The object whose direction the extrusion goes along (step 4 of [`ExtrudeFeature::regenerate`]), resolved with
+    /// [`Need::One`] among [`AxisChoice::KINDS`]: the direction it gives ([`AxisChoice::chosen`]) turned to the side of
+    /// the normal of the sketch, reversed with `flip`. None for the normal of the sketch itself, the special case of a
+    /// direction along it.
+    pub fn direction(&self) -> Option<&AxisChoice> {
+        self.direction.as_ref()
+    }
+
     /// The tapers of both sides ([`Draft::taper`]): `draft` on the side along n, and against it `second_draft` of two
     /// sides or `draft` of a symmetric extent.
     ///
@@ -428,10 +501,17 @@ impl ExtrudeFeature {
     }
 
     /// The references in this order: the profile, then the references of the end conditions (the vertex, the face
-    /// or construction plane, the body; first `end` or `first`, then `second`), then the scope of a solid.
+    /// or construction plane, the body; first `end` or `first`, then `second`), then the object of the direction, then
+    /// the scope of a solid.
     pub fn references(&self) -> Vec<&Reference> {
         let ends = self.ends().into_iter().filter_map(EndCondition::reference);
-        self.profile.iter().chain(ends).chain(self.result.scope()).collect()
+        let direction = self.direction.as_ref().and_then(AxisChoice::reference);
+        self.profile
+            .iter()
+            .chain(ends)
+            .chain(direction)
+            .chain(self.result.scope())
+            .collect()
     }
 
     /// Replaces reference number `index` in the order of [`ExtrudeFeature::references`], when it is refreshed.
@@ -450,9 +530,11 @@ impl ExtrudeFeature {
             ExtrudeExtent::Symmetric(_) => Vec::new(),
         };
         let ends = ends.into_iter().filter_map(EndCondition::reference_mut);
+        let direction = self.direction.as_mut().and_then(AxisChoice::reference_mut);
         self.profile
             .iter_mut()
             .chain(ends)
+            .chain(direction)
             .chain(self.result.scope_mut())
             .collect()
     }
@@ -468,15 +550,20 @@ impl ExtrudeFeature {
     /// 3. **Profiles** of a solid: neighbouring regions joined into one profile, their common boundary gone.
     ///    **Contours** of a surface ([`pm_sketch::Sketch::contours`]): the loops of those profiles, and the chosen
     ///    curves chained where they share a point.
-    /// 4. **Direction and start:** n is the z axis of the sketch, reversed with `flip`. The start plane is the plane of
-    ///    the sketch moved by the distance of the start along n ([`ExtrudeStart::distance`]), and the profile is moved
-    ///    with it: from here on "the sketch" is the profile in the start plane, its frame that of the start plane.
+    /// 4. **Direction and start** ([`ExtrudeFeature::course`]): n is the z axis of the sketch, or the direction the
+    ///    object of [`ExtrudeFeature::direction`] gives turned to the side of that axis; reversed with `flip`. Every
+    ///    length is measured along n, and the caps stay parallel to the sketch: a side of length L ends in the plane
+    ///    L · (n · z) above the start plane, z the normal of the sketch on the side of n. The start plane is the plane
+    ///    of the sketch moved by the distance of the start along n ([`ExtrudeStart::distance`]), and the profile is
+    ///    moved with it: from here on "the sketch" is the profile in the start plane, its frame that of the start plane.
     /// 5. **Ends** of the sides, along n (`OneSide(end)`, the `first` of `TwoSides`) and against it (the `second`),
-    ///    each at a length, a plane or bodies ([`side_end`]):
-    ///    - **Lengths:** a blind end its length; an end up to a vertex the distance of the point of the vertex from
-    ///      the start plane, measured in the direction its side points to; an end up to a plane parallel to the
-    ///      sketch the distance of the plane; an end through all the diagonal of the box of every body of the state
-    ///      before the feature and the moved regions, plus [`THROUGH_ALL_MARGIN`] (see [`EndCondition::ThroughAll`]).
+    ///    each at a length, a plane or bodies ([`side_end`]). The object of an end up to an object is first moved by its
+    ///    offset along the side towards the start ([`EndCondition::UpTo`]), then the side ends at it as at the object:
+    ///    - **Lengths:** a blind end its length; an end up to a vertex the length along the side to the plane through
+    ///      the point of the vertex parallel to the sketch, whose height above the start plane is measured along the
+    ///      normal on the side; an end up to a plane parallel to the sketch the length to the plane; an end through
+    ///      all the diagonal of the box of every body of the state before the feature and the moved regions, plus
+    ///      [`THROUGH_ALL_MARGIN`] (see [`EndCondition::ThroughAll`]).
     ///      Where the far side of the bodies it goes through (those of the scope, for a new body every body) lies
     ///      behind the start plane or in it, the side through all finds nothing to go through: alone it has no
     ///      length, beside another side its length is 0, so that two sides through all go through the part on
@@ -497,7 +584,8 @@ impl ExtrudeFeature {
     ///    both sides are united. A side with a draft is the drafted extrusion of the profile from the sketch along the
     ///    side ([`Draft`], [`drafted_prism`]), its caps named as those of the straight tool. The faces where a side ends
     ///    are named as its cap, `End(regions)` along n and `Start(regions)` against it. The special case gives the same
-    ///    as the general one, with one prism instead of a union of two.
+    ///    as the general one, with one prism instead of a union of two. A draft is built only along the normal of the
+    ///    sketch: n parallel to z within the linear resolution over the size of the profile.
     ///    **Sheets** of a surface: both sides must end at lengths, since an end at a plane tilted against the sketch,
     ///    at a curved face or at bodies would have to cut the sheet, and have no draft, since a contour of curves has
     ///    no outside. The contours carried from the sketch into space
@@ -525,6 +613,9 @@ impl ExtrudeFeature {
     /// for a sheet in the scope; [`FeatureError::Sketch`] if no profile or contour can be
     /// formed; [`ParameterError::EndTrimsSurface`] for a surface with an end that is no length;
     /// [`ParameterError::DraftOnSurface`] for a surface with a draft; [`ParameterError::DraftAngleOutOfRange`];
+    /// [`FeatureError::Reference`] for the object of the direction, [`ParameterError::NoDirection`] for one that
+    /// gives no direction, [`ParameterError::DirectionInSketchPlane`] for a direction in the plane of the sketch,
+    /// [`ParameterError::DraftOblique`] for a draft along a direction oblique to the sketch;
     /// [`ParameterError::LengthNotPositive`] for a blind or symmetric length not above 0;
     /// [`ParameterError::EndOnWrongSide`] for a vertex behind the sketch and [`ParameterError::EndInSketchPlane`] for
     /// one in its plane; [`ParameterError::EndFaceUnsupported`] for an end up to a curved face whose region cannot be
@@ -556,19 +647,25 @@ impl ExtrudeFeature {
             .resolve_scope(ctx, self.references().len() - self.result.scope().len())?;
         let entry = ctx.input().sketch_at(profile.sketch);
         let sketch = *entry.sketch.frame();
-        let normal = self.direction(&sketch);
-        let shift = self.shift(normal);
+        let course = self.course(ctx, &sketch, &profile.all())?;
+        let shift = self.shift(course.direction);
         let frame = sketch.transformed(&shift);
         match &self.result {
             ProfileResult::Solid(operation) => {
                 let tapers = self.tapers()?;
+                if !tapers.straight() && !course.along_normal {
+                    return Err(FeatureError::Parameter(ParameterError::DraftOblique));
+                }
                 let profiles = entry.sketch.profiles(&profile.regions).map_err(FeatureError::Sketch)?;
-                let sides = self.sides(ctx, &frame, &shift, normal, &profile.regions, &targets)?;
+                let sides = self.sides(ctx, &frame, &shift, course, &profile.regions, &targets)?;
                 let mut tools = Vec::with_capacity(profiles.len());
+                let direction = course.direction;
                 for profile in &profiles {
                     match sides.lengths() {
-                        Some((a, b)) if tapers.straight() => tools.push(prism(ctx, profile, &frame, normal, a, b)?),
-                        _ => tools.extend(bounded_tools(ctx, profile, &frame, normal, &sides, &tapers)?),
+                        Some((a, b)) if tapers.straight() => {
+                            tools.push(prism(ctx, profile, &frame, direction, a, b)?);
+                        }
+                        _ => tools.extend(bounded_tools(ctx, profile, &frame, course, &sides, &tapers)?),
                     }
                 }
                 operation.apply(ctx, &targets, &tools)
@@ -581,12 +678,13 @@ impl ExtrudeFeature {
                     .sketch
                     .contours(&profile.regions, &profile.entities)
                     .map_err(FeatureError::Sketch)?;
-                let sides = self.sides(ctx, &frame, &shift, normal, &profile.all(), &targets)?;
+                let sides = self.sides(ctx, &frame, &shift, course, &profile.all(), &targets)?;
                 let (a, b) = sides
                     .lengths()
                     .ok_or(FeatureError::Parameter(ParameterError::EndTrimsSurface))?;
-                let (place, plane) = moved_along(&frame, normal, a);
-                swept_sheets(ctx, &contours, &place, plane, ToolMotion::Extrude(normal * (b - a)))?;
+                let direction = course.direction;
+                let (place, plane) = moved_along(&frame, direction, a);
+                swept_sheets(ctx, &contours, &place, plane, ToolMotion::Extrude(direction * (b - a)))?;
                 Ok(())
             }
         }
@@ -605,14 +703,16 @@ impl ExtrudeFeature {
     /// end up to a vertex, a face or a body, up to the next body or through all has no length and no location.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`] for a region or a curve; [`ParameterError::ProfileFromDifferentSketches`].
+    /// [`FeatureError::Reference`] for a region, a curve or the object of the direction;
+    /// [`ParameterError::ProfileFromDifferentSketches`]; those of the direction ([`ExtrudeFeature::course`]).
     ///
     /// # Cost
-    /// The resolution of the profile, a box per segment of the outer loops of its regions and one per curve.
+    /// The resolution of the profile, a box per segment of the outer loops of its regions and one per curve, the
+    /// resolution of the direction.
     pub fn parameter_locations(&self, ctx: &mut Regeneration<'_>) -> Result<Vec<ParameterLocation>, FeatureError> {
         let profile = self.resolve_profile(ctx)?;
         let frame = *ctx.input().sketch_at(profile.sketch).sketch.frame();
-        let normal = self.direction(&frame);
+        let normal = self.course(ctx, &frame, &profile.all())?.direction;
         let origin = self
             .shift(normal)
             .apply_point(profile_center(ctx.input(), &frame, &profile.all()));
@@ -637,28 +737,74 @@ impl ExtrudeFeature {
         })
     }
 
-    /// The direction n of the extrusion: the z axis of the sketch in `frame`, reversed with `flip`.
-    fn direction(&self, frame: &Frame) -> Vec3 {
-        if self.flip { -frame.z() } else { frame.z() }
+    /// The course of the extrusion (step 4 of [`ExtrudeFeature::regenerate`]) from the sketch in `frame` with the
+    /// resolved regions and curves `profile`: the direction n and the normal z of the sketch on its side. Without an
+    /// object of the direction n is the z axis of `frame`; with one, the direction the object gives
+    /// ([`AxisChoice::chosen`]) turned to the side of that axis; either reversed with `flip`. n lies in the plane of
+    /// the sketch where n · z, over the diagonal of the box of the profile, stays within the linear resolution: the
+    /// rule for directions of the tolerance model ([`Vec3::side_within`]). By the same rule n is along the normal
+    /// ([`Course::along_normal`]) where it is parallel to z.
+    ///
+    /// # Errors
+    /// [`FeatureError::Reference`] for the object; [`ParameterError::NoDirection`] for an object that gives no
+    /// direction; [`ParameterError::DirectionInSketchPlane`] for a direction in the plane of the sketch.
+    ///
+    /// # Cost
+    /// O(1) without an object; with one its resolution and a box per segment of the outer loops of the regions and
+    /// one per curve.
+    fn course(&self, ctx: &mut Regeneration<'_>, frame: &Frame, profile: &[Name]) -> Result<Course, FeatureError> {
+        let flipped = |v: Vec3| if self.flip { -v } else { v };
+        let normal = flipped(frame.z());
+        let Some(choice) = &self.direction else {
+            // The normal itself: a unit vector rises by 1 per unit along itself.
+            return Ok(Course {
+                direction: normal,
+                normal,
+                rise: 1.0,
+                along_normal: true,
+            });
+        };
+        let at = self.profile.len() + self.ends().iter().filter(|end| end.reference().is_some()).count();
+        let input = ctx.input();
+        let (chosen, object) = choice.chosen(input, |_| ctx.resolve_among(at, &AxisChoice::KINDS, Need::One))?;
+        let Some(chosen) = chosen else {
+            return Err(FeatureError::Parameter(ParameterError::NoDirection {
+                object: object.expect("a base axis gives a line, so an object that gives nothing has a name"),
+            }));
+        };
+        let size = profile_box(input, profile, &Transform::IDENTITY).diagonal();
+        let given = chosen.direction();
+        let toward = match given.side_within(frame.z(), size, LINEAR_RESOLUTION) {
+            Comparison::Within => return Err(FeatureError::Parameter(ParameterError::DirectionInSketchPlane)),
+            Comparison::Greater => given,
+            Comparison::Less => -given,
+        };
+        let direction = flipped(toward);
+        Ok(Course {
+            direction,
+            normal,
+            rise: direction.dot(normal),
+            along_normal: direction.is_parallel_within(normal, size, LINEAR_RESOLUTION),
+        })
     }
 
     /// The translation that moves the profile from the sketch into the start plane: by the distance of the start along
-    /// `normal`, the direction n of the extrusion.
+    /// `direction`, the direction n of the extrusion.
     ///
     /// # Preconditions
     /// The distance is finite.
-    fn shift(&self, normal: Vec3) -> Transform {
+    fn shift(&self, direction: Vec3) -> Transform {
         let distance = self.start.distance();
         assert!(
             distance.is_finite(),
             "the start offset of an extrusion is finite, got {distance}"
         );
-        Transform::from_translation(normal * distance)
+        Transform::from_translation(direction * distance)
     }
 
-    /// The ends of both sides along `normal` (step 5 of [`ExtrudeFeature::regenerate`]) from the start plane in `frame`,
-    /// into which `shift` moves the profile. `profile` are the resolved regions and curves of the feature, `targets`
-    /// the bodies of the scope.
+    /// The ends of both sides along `course` (step 5 of [`ExtrudeFeature::regenerate`]) from the start plane in
+    /// `frame`, into which `shift` moves the profile. `profile` are the resolved regions and curves of the feature,
+    /// `targets` the bodies of the scope.
     ///
     /// # Errors
     /// Those of [`side_end`]; [`ParameterError::BodiesBehindSketch`] where the only side, or both, find nothing to go
@@ -668,7 +814,7 @@ impl ExtrudeFeature {
         ctx: &mut Regeneration<'_>,
         frame: &Frame,
         shift: &Transform,
-        normal: Vec3,
+        course: Course,
         profile: &[Name],
         targets: &[BodyId],
     ) -> Result<Sides, FeatureError> {
@@ -692,14 +838,14 @@ impl ExtrudeFeature {
             sheet: matches!(self.result, ProfileResult::Surface),
         };
         match &self.extent {
-            ExtrudeExtent::OneSide(end) => match side_end(ctx, end, first_reference, &ahead, normal)? {
+            ExtrudeExtent::OneSide(end) => match side_end(ctx, end, first_reference, &ahead, course)? {
                 SideEnd::Nothing { distance } => Err(behind(distance)),
                 along => Ok(Sides { along, against: None }),
             },
             ExtrudeExtent::TwoSides { first, second } => {
                 let after_first = first_reference + usize::from(first.reference().is_some());
-                let along = side_end(ctx, first, first_reference, &ahead, normal)?;
-                let against = side_end(ctx, second, after_first, &ahead, -normal)?;
+                let along = side_end(ctx, first, first_reference, &ahead, course)?;
+                let against = side_end(ctx, second, after_first, &ahead, course.reversed())?;
                 match (&along, &against) {
                     (SideEnd::Nothing { distance }, SideEnd::Nothing { .. }) => Err(behind(*distance)),
                     _ => Ok(Sides {
@@ -769,6 +915,9 @@ enum SideEnd {
     Bodies {
         /// The bodies, solids and sheets, at least one.
         bodies: Vec<BodyId>,
+        /// How the bodies are moved before they cut the tool, by the offset of the end ([`end_motion`]); none for the
+        /// bodies where they are.
+        motion: Option<Transform>,
         /// How far the tool of the side reaches.
         reach: f64,
         /// What becomes of a piece of the tool where the profile meets none of their faces.
@@ -844,10 +993,68 @@ impl Ahead<'_> {
     fn profile_box(&self, state: &State, into: &Transform) -> Box3 {
         profile_box(state, self.profile, &self.shift.then(into))
     }
+
+    /// The least value of p · `direction` over the points p of the profile moved into the start plane: where the
+    /// lines from the profile along `direction` start at the earliest.
+    ///
+    /// # Preconditions
+    /// `direction` has length 1.
+    ///
+    /// # Cost
+    /// As [`profile_box`].
+    fn nearest_along(&self, state: &State, direction: Vec3) -> f64 {
+        let origin = self.frame.origin();
+        let along = Frame::new(origin, direction, direction.any_perpendicular())
+            .expect("a perpendicular of a direction is no axis along it");
+        self.profile_box(state, &along.to_world().inverse()).min.z + origin.dot(direction)
+    }
+}
+
+/// The course of an extrusion or of one of its sides: the direction it goes to and the normal of the plane of the
+/// sketch on that side. Every length of the side is measured along the direction, every height above the start plane
+/// along the normal; the caps of the side lie in planes parallel to the sketch.
+///
+/// Invariants: `direction` and `normal` have length 1; `rise` is direction · normal, above 0 by more than the linear
+/// resolution over the size of the profile, and 1 without an object of the direction; `along_normal` tells
+/// whether the direction is parallel to the normal by the rule for directions over the size of the profile.
+/// Established by [`ExtrudeFeature::course`], kept by [`Course::reversed`].
+///
+/// # Cost
+/// 64 bytes with padding, `Copy`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Course {
+    /// The direction the extrusion or the side goes to.
+    direction: Vec3,
+    /// The normal of the plane of the sketch on the side the direction points to.
+    normal: Vec3,
+    /// direction · normal: the height gained per unit of length.
+    rise: f64,
+    /// True if the direction is that of the normal, as a draft needs it.
+    along_normal: bool,
+}
+
+impl Course {
+    /// The course of the other side: against the direction, with the normal on that side.
+    fn reversed(self) -> Course {
+        Course {
+            direction: -self.direction,
+            normal: -self.normal,
+            ..self
+        }
+    }
+
+    /// The length along the direction that rises by `height` above the plane of the sketch: height / rise.
+    fn length_for(self, height: f64) -> f64 {
+        height / self.rise
+    }
 }
 
 /// The end of one side of the extrusion (step 5 of [`ExtrudeFeature::regenerate`]): `end` on the side along `side`,
-/// with its reference at `reference`.
+/// with its reference at `reference`. The object of an end up to an object is moved by its offset first
+/// ([`end_motion`]), and the side ends at the moved object.
+///
+/// # Preconditions
+/// The offset of an end up to an object is finite.
 ///
 /// # Errors
 /// [`ParameterError::LengthNotPositive`]; those of [`vertex_length`], [`face_end`], [`bodies_end`] and
@@ -857,14 +1064,18 @@ fn side_end(
     end: &EndCondition,
     reference: usize,
     ahead: &Ahead<'_>,
-    side: Vec3,
+    side: Course,
 ) -> Result<SideEnd, FeatureError> {
-    match end {
-        EndCondition::Blind(length) => positive(*length).map(SideEnd::Length),
-        EndCondition::ThroughAll => through_all_length(ctx, ahead, side),
-        EndCondition::UpToVertex(_) => vertex_length(ctx, reference, ahead.frame, side).map(SideEnd::Length),
-        EndCondition::UpToFace(choice) => face_end(ctx, choice, reference, ahead, side),
-        EndCondition::UpToNext => {
+    let (object, offset) = match end {
+        EndCondition::Blind(length) => return positive(*length).map(SideEnd::Length),
+        EndCondition::ThroughAll => return through_all_length(ctx, ahead, side),
+        EndCondition::UpTo { object, offset } => (object, *offset),
+    };
+    let motion = end_motion(offset, side);
+    match object {
+        EndObject::Vertex(_) => vertex_length(ctx, reference, ahead.frame, side, motion.as_ref()).map(SideEnd::Length),
+        EndObject::Face(choice) => face_end(ctx, choice, reference, ahead, side, motion.as_ref()),
+        EndObject::Next => {
             let bodies = ctx.input().bodies().to_vec();
             // Every body ends the side, so a piece that meets none lies outside all of them.
             let unreached = if ahead.inside {
@@ -872,21 +1083,46 @@ fn side_end(
             } else {
                 Unreached::Fails
             };
-            bodies_end(ctx, bodies, unreached, ahead, side)
+            bodies_end(ctx, bodies, unreached, ahead, side, motion)
         }
-        EndCondition::UpToBody(_) => {
+        EndObject::Body(_) => {
             let bodies = ctx.resolve_bodies(reference..reference + 1)?;
             // A piece that meets this body may still lie in another one, where the user did not say to stop.
             let bodies = bodies.into_iter().map(|(_, b)| b).collect();
-            bodies_end(ctx, bodies, Unreached::Fails, ahead, side)
+            bodies_end(ctx, bodies, Unreached::Fails, ahead, side, motion)
         }
     }
 }
 
+/// How the object of an end up to an object with `offset` is moved on the side along `side`: by −offset along its
+/// direction, towards the start for a positive offset ([`EndCondition::UpTo`]). None for an offset of 0, the object
+/// itself, which is not moved.
+///
+/// # Preconditions
+/// `offset` is finite.
+fn end_motion(offset: f64, side: Course) -> Option<Transform> {
+    assert!(
+        offset.is_finite(),
+        "the offset of an end of an extrusion is finite, got {offset}"
+    );
+    let at_object = compare_exact(
+        offset,
+        0.0,
+        "an offset as the user gave it: 0 is the end at the object itself, which needs no motion",
+    ) == Ordering::Equal;
+    (!at_object).then(|| Transform::from_translation(side.direction * -offset))
+}
+
+/// `point` moved by `motion`, if any.
+fn moved_point(point: Vec3, motion: Option<&Transform>) -> Vec3 {
+    motion.map_or(point, |m| m.apply_point(point))
+}
+
 /// L of an end through all (see [`EndCondition::ThroughAll`]): the diagonal of the box of every body of the state
-/// before the feature and the regions of `ahead` in the start plane, plus [`THROUGH_ALL_MARGIN`]; [`SideEnd::Nothing`]
-/// if the far side of the box of the bodies it goes through in the direction `side` lies behind the start plane or
-/// within [`MAX_LOCAL_TOL`] of it.
+/// before the feature and the regions of `ahead` in the start plane, plus [`THROUGH_ALL_MARGIN`], along the direction
+/// of `side`, so that every point of the profile leaves the box; [`SideEnd::Nothing`] if the far side of the box of
+/// the bodies it goes through, along the normal of `side`, lies behind the start plane or within [`MAX_LOCAL_TOL`] of
+/// it.
 ///
 /// # Errors
 /// [`ParameterError::NoBodyToGoThrough`] without bodies to go through.
@@ -894,13 +1130,13 @@ fn side_end(
 /// # Cost
 /// A box per face of every body, plus O(faces of the world) per body to find them, and a box per segment of the outer
 /// loops of the regions.
-fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Vec3) -> Result<SideEnd, FeatureError> {
+fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Course) -> Result<SideEnd, FeatureError> {
     if ahead.through.is_empty() {
         return Err(FeatureError::Parameter(ParameterError::NoBodyToGoThrough));
     }
     let state = ctx.input();
-    let (_, far) = bodies_box(state, ahead.through).extent_along(side);
-    let distance = far - ahead.frame.origin().dot(side);
+    let (_, far) = bodies_box(state, ahead.through).extent_along(side.normal);
+    let distance = far - ahead.frame.origin().dot(side.normal);
     let whole = bodies_box(state, state.bodies()).union(&ahead.profile_box(state, &Transform::IDENTITY));
     // The box of a body flush with the plane of the sketch sticks out of it by at most the tolerances of its vertices
     // and edges, which `MAX_LOCAL_TOL` bounds: within it the bodies lie in the plane and leave this side nothing to go
@@ -911,30 +1147,40 @@ fn through_all_length(ctx: &Regeneration<'_>, ahead: &Ahead<'_>, side: Vec3) -> 
     })
 }
 
-/// L of an end up to a vertex: the distance of the point of the vertex or the point of a sketch (the reference at
-/// `reference`) from the start plane in `frame`, in the direction `side` of its side. A vertex lies on the
-/// plane within its tolerance, a point of a sketch, whose position is exact, within the linear resolution.
+/// L of an end up to a vertex: the length along the direction of `side` to the plane parallel to the start plane in
+/// `frame` through the point of the vertex or the point of a sketch (the reference at `reference`), moved by `motion`.
+/// Its height above the start plane is measured along the normal of `side`. A vertex lies on the plane within its
+/// tolerance, a point of a sketch, whose position is exact, within the linear resolution.
 ///
 /// # Errors
 /// [`FeatureError::Reference`]; [`ParameterError::EndInSketchPlane`] for a point on the plane,
 /// [`ParameterError::EndOnWrongSide`] for one behind it.
-fn vertex_length(ctx: &mut Regeneration<'_>, reference: usize, frame: &Frame, side: Vec3) -> Result<f64, FeatureError> {
+fn vertex_length(
+    ctx: &mut Regeneration<'_>,
+    reference: usize,
+    frame: &Frame,
+    side: Course,
+    motion: Option<&Transform>,
+) -> Result<f64, FeatureError> {
     let resolution = ctx.resolve_among(reference, &PointChoice::KINDS, Need::One)?;
     let hit = resolution.hits[0];
     let input = ctx.input();
-    let point = input
-        .point_of(hit)
-        .expect("a vertex or a point of a sketch has a point");
+    let point = moved_point(
+        input
+            .point_of(hit)
+            .expect("a vertex or a point of a sketch has a point"),
+        motion,
+    );
     let tolerance = match hit {
         Located::Vertex(v) => input.world().vertex(v).tolerance(),
         Located::SketchPoint(..) => LINEAR_RESOLUTION,
         other => panic!("a reference of the kinds of a point resolves to them, not to {other:?}"),
     };
-    let distance = (point - frame.origin()).dot(side);
+    let distance = (point - frame.origin()).dot(side.normal);
     let vertex_name = || input.name_of(hit);
     // A point within its tolerance of the plane of the sketch lies on neither side: no length to extrude.
     match classify(distance, tolerance) {
-        Comparison::Greater => Ok(distance),
+        Comparison::Greater => Ok(side.length_for(distance)),
         Comparison::Within => Err(FeatureError::Parameter(ParameterError::EndInSketchPlane {
             vertex: vertex_name(),
         })),
@@ -945,25 +1191,25 @@ fn vertex_length(ctx: &mut Regeneration<'_>, reference: usize, frame: &Frame, si
     }
 }
 
-/// The end of a side up to the plane `chosen`, on the side along `side` of the regions of `ahead` in the start plane:
+/// The end of a side up to the plane `chosen` moved by `motion`, on the side along `side` of the regions of `ahead` in
+/// the start plane:
 ///
 /// - **Along the direction** (the plane contains it, by the rule for directions over the extent of the profile):
 ///   never reached.
-/// - **Parallel to the sketch**, by the same rule: the distance of the plane, as for a vertex, if it lies ahead of the
-///   start plane by more than the linear resolution. The special case of a tilted plane that lies at one distance over the
-///   whole profile, and the same result.
+/// - **Parallel to the sketch**, by the same rule: the length along the side to the plane, as for a vertex, if the
+///   plane lies ahead of the start plane by more than the linear resolution. The special case of a tilted plane that
+///   lies at one distance over the whole profile, and the same result.
 /// - **Tilted:** along every line from a point p of the profile the plane lies at t(p) = (o − p) · m / (d · m), with m
-///   its normal turned away from the sketch, o a point of it and d the direction of the side. t falls linearly along
-///   the direction in which the plane rises over the sketch, so its nearest and farthest values over the profile lie
-///   at the ends of the extent of the profile along that direction, the x extent of its box in a frame with that x
-///   axis ([`profile_box`]). The nearest must lie ahead of the sketch by more than the linear resolution; the tool of
-///   the side reaches [`THROUGH_ALL_MARGIN`] beyond the farthest, and the sheet on the plane covers the box of the
-///   tool, [`THROUGH_ALL_MARGIN`] wider on every side.
+///   its normal turned to the side, o a point of it and d the direction of the side. t falls linearly with p · m, so
+///   its nearest and farthest values over the profile lie at the ends of the extent of the profile along m, the z
+///   extent of its box in a frame with that z axis ([`profile_box`]). The nearest must lie ahead of the sketch by more
+///   than the linear resolution; the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the farthest, and the
+///   sheet on the plane covers the box of the tool, [`THROUGH_ALL_MARGIN`] wider on every side.
 ///
 /// The linear resolution is the tolerance, because the plane is exact: a construction plane or the surface of a face.
 ///
 /// # Errors
-/// [`ParameterError::EndPlaneAlongDirection`]; [`ParameterError::EndPlaneNotAhead`] with the nearest distance.
+/// [`ParameterError::EndPlaneAlongDirection`]; [`ParameterError::EndPlaneNotAhead`] with the nearest length.
 ///
 /// # Cost
 /// A box per segment of the outer loops of the regions, twice for a tilted plane.
@@ -971,44 +1217,44 @@ fn plane_end(
     ctx: &Regeneration<'_>,
     chosen: &ChosenPlane,
     ahead: &Ahead<'_>,
-    side: Vec3,
+    side: Course,
+    motion: Option<&Transform>,
 ) -> Result<SideEnd, FeatureError> {
     let state = ctx.input();
     let size = ahead.profile_box(state, &Transform::IDENTITY).diagonal();
-    let normal = match chosen.normal.side_within(side, size, LINEAR_RESOLUTION) {
+    let direction = side.direction;
+    let normal = match chosen.normal.side_within(direction, size, LINEAR_RESOLUTION) {
         Comparison::Within => return Err(FeatureError::Parameter(ParameterError::EndPlaneAlongDirection)),
         Comparison::Greater => chosen.normal,
         Comparison::Less => -chosen.normal,
     };
+    let origin = moved_point(chosen.origin, motion);
     let not_ahead = |distance| FeatureError::Parameter(ParameterError::EndPlaneNotAhead { distance });
     let sketch = ahead.frame.origin();
-    if normal.is_parallel_within(side, size, LINEAR_RESOLUTION) {
-        let distance = (chosen.origin - sketch).dot(side);
+    if normal.is_parallel_within(side.normal, size, LINEAR_RESOLUTION) {
+        let distance = side.length_for((origin - sketch).dot(side.normal));
         return match classify(distance, LINEAR_RESOLUTION) {
             Comparison::Greater => Ok(SideEnd::Length(distance)),
             Comparison::Within | Comparison::Less => Err(not_ahead(distance)),
         };
     }
-    let rise = normal - side * normal.dot(side);
-    let rising = rise
-        .normalized()
-        .expect("the normal of a plane not parallel to the sketch has a part in the plane of the sketch");
-    let along = Frame::new(sketch, side, rising).expect("the rise lies in the plane of the sketch, across its normal");
-    let extent = ahead.profile_box(state, &along.to_world().inverse());
-    let slope = normal.dot(side);
-    let at = |x: f64| ((chosen.origin - sketch).dot(normal) - x * rise.length()) / slope;
-    let (nearest, farthest) = (at(extent.max.x), at(extent.min.x));
+    let across = Frame::new(sketch, normal, normal.any_perpendicular())
+        .expect("a perpendicular of the normal is no axis along it");
+    let extent = ahead.profile_box(state, &across.to_world().inverse());
+    let slope = normal.dot(direction);
+    let at = |z: f64| ((origin - sketch).dot(normal) - z) / slope;
+    let (nearest, farthest) = (at(extent.max.z), at(extent.min.z));
     match classify(nearest, LINEAR_RESOLUTION) {
         Comparison::Greater => {}
         Comparison::Within | Comparison::Less => return Err(not_ahead(nearest)),
     }
-    let frame = Frame::new(chosen.origin, normal, normal.any_perpendicular())
+    let frame = Frame::new(origin, normal, normal.any_perpendicular())
         .expect("a perpendicular of the normal is no axis along it");
     let reach = farthest + THROUGH_ALL_MARGIN;
     // The sheet covers the box of the tool: the box of the profile and the same moved to the far end. Every point of
     // the tool lies in it, so its projection onto the plane lies in the projection of the box.
     let near = ahead.profile_box(state, &Transform::IDENTITY);
-    let far = near.transformed(&Transform::from_translation(side * reach));
+    let far = near.transformed(&Transform::from_translation(direction * reach));
     let corners = near.corners().into_iter().chain(far.corners());
     let region = Box2::from_points(corners.map(|p| frame.local(p).xy())).expanded(THROUGH_ALL_MARGIN);
     Ok(SideEnd::Surface {
@@ -1018,10 +1264,10 @@ fn plane_end(
     })
 }
 
-/// The end of a side up to the face, base plane or construction plane `choice`, its reference at `reference`: up to
-/// a base plane, a construction plane or a planar face its plane ([`plane_end`]), up to a face on another surface that
-/// surface ([`surface_end`]). A sheet has no end on a curved face: such an end is a cap on the surface over the region
-/// its regions meet, and a sheet has neither caps nor a profile of regions alone.
+/// The end of a side up to the face, base plane or construction plane `choice` moved by `motion`, its reference at
+/// `reference`: up to a base plane, a construction plane or a planar face its plane ([`plane_end`]), up to a face on
+/// another surface that surface ([`surface_end`]). A sheet has no end on a curved face: such an end is a cap on the
+/// surface over the region its regions meet, and a sheet has neither caps nor a profile of regions alone.
 ///
 /// # Errors
 /// [`FeatureError::Reference`]; those of [`plane_end`] and [`surface_end`]; [`ParameterError::EndTrimsSurface`] for a
@@ -1031,7 +1277,8 @@ fn face_end(
     choice: &PlaneChoice,
     reference: usize,
     ahead: &Ahead<'_>,
-    side: Vec3,
+    side: Course,
+    motion: Option<&Transform>,
 ) -> Result<SideEnd, FeatureError> {
     let input = ctx.input();
     let resolution = match choice {
@@ -1044,12 +1291,12 @@ fn face_end(
         if ahead.sheet {
             return Err(FeatureError::Parameter(ParameterError::EndTrimsSurface));
         }
-        return surface_end(ctx, f, ahead, side);
+        return surface_end(ctx, f, ahead, side, motion);
     }
     let chosen = choice.chosen(input, |_| {
         Ok(resolution.expect("a choice with a reference is resolved before"))
     })?;
-    plane_end(ctx, &chosen, ahead, side)
+    plane_end(ctx, &chosen, ahead, side, motion)
 }
 
 /// How densely the lines from the profile sample where they cross the surface of an end up to a face: the polygons of
@@ -1069,13 +1316,15 @@ const END_SAMPLE_ANGLE: f64 = 0.5;
 /// stays near the crossings. Depends on [`END_SAMPLE_CHORD`].
 const END_REGION_MARGIN: f64 = 0.25;
 
-/// The end of a side up to the curved surface of the face `face`, on the side along `side` from the profile of
-/// `ahead` in the start plane, as a sheet on the surface that the tool is cut with ([`SideEnd::Surface`]):
+/// The end of a side up to the curved surface of the face `face` moved by `motion` (a translation, which keeps the
+/// parameters of the surface), on the side along `side` from the profile of `ahead` in the start plane, as a sheet on
+/// the surface that the tool is cut with ([`SideEnd::Surface`]):
 ///
 /// 1. **Lines:** from the points of the polygons of every loop of the regions moved into the start plane ([`pm_sketch::SketchLoop::polygon`],
-///    within [`END_SAMPLE_CHORD`] of the diagonal of the profile and [`END_SAMPLE_ANGLE`]), the lines along `side`
-///    intersected with the surface ([`GeometricAlgorithmsCurve::intersect_surface`]) up to the far side of the box of
-///    the face and the profile along the side, plus the diagonal of that box, over the parameters of the face grown
+///    within [`END_SAMPLE_CHORD`] of the diagonal of the profile and [`END_SAMPLE_ANGLE`]), the lines along the
+///    direction of the side intersected with the surface ([`GeometricAlgorithmsCurve::intersect_surface`]) from the
+///    nearest point of the profile along the direction up to the far side of the box of the face and the profile,
+///    plus the diagonal of that box, over the parameters of the face grown
 ///    by that length as a step of the parameters at its middle; per line the first crossing that does
 ///    not lie behind the sketch by more than the linear resolution: one at the sketch, where the surface meets its
 ///    plane (where a cylinder touches a plane tangent to it, the rim of a cone flush with the sketch), ends the line
@@ -1086,7 +1335,7 @@ const END_REGION_MARGIN: f64 = 0.25;
 ///    [`THROUGH_ALL_MARGIN`], as a step of the parameters at its middle. It stays less than a period wide and within
 ///    the regular part of the surface ([`SurfaceEval::domain`]).
 /// 3. **Reach:** the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond the far side of the surface over the
-///    region along the side.
+///    region along the direction of the side, from the nearest point of the profile along it.
 ///
 /// The surface is that of the face, a sphere with its poles turned across the side ([`without_poles_along`]).
 ///
@@ -1101,18 +1350,29 @@ const END_REGION_MARGIN: f64 = 0.25;
 /// # Cost
 /// The polygons of the loops of the regions, an intersection of a line with the surface per point, two evaluations of
 /// the surface and its box over the region.
-fn surface_end(ctx: &Regeneration<'_>, face: FaceId, ahead: &Ahead<'_>, side: Vec3) -> Result<SideEnd, FeatureError> {
+fn surface_end(
+    ctx: &Regeneration<'_>,
+    face: FaceId,
+    ahead: &Ahead<'_>,
+    side: Course,
+    motion: Option<&Transform>,
+) -> Result<SideEnd, FeatureError> {
     let state = ctx.input();
     let target = state.world().face(face);
-    let surface = without_poles_along(target.surface(), side);
+    let side = side.direction;
+    let surface = match motion {
+        None => without_poles_along(target.surface(), side),
+        Some(motion) => without_poles_along(&target.surface().transformed(motion), side),
+    };
     let unsupported = || {
         FeatureError::Parameter(ParameterError::EndFaceUnsupported {
             face: target.name().clone(),
         })
     };
     let profile = ahead.profile_box(state, &Transform::IDENTITY);
-    let both = profile.union(&target.bounding_box(&Transform::IDENTITY));
-    let sketch = ahead.frame.origin().dot(side);
+    let target_box = target.bounding_box(&Transform::IDENTITY);
+    let both = profile.union(&motion.map_or(target_box, |m| target_box.transformed(m)));
+    let sketch = ahead.nearest_along(state, side);
     let length = both.extent_along(side).1 - sketch + both.diagonal();
     // A step of a parameter that moves the surface by less than the linear resolution per unit marks a pole, where no
     // step of the parameter covers a length.
@@ -1229,9 +1489,10 @@ fn without_poles_along(surface: &Surface, side: Vec3) -> Surface {
     }
 }
 
-/// The end of a side up to the faces of `bodies` (solids and sheets), on the side along `side` from the sketch of
-/// `ahead`, with `unreached` for the pieces that meet none: the tool of the side reaches [`THROUGH_ALL_MARGIN`] beyond
-/// the far side of their box, so that its far cap lies apart from every face of them by more than any two tolerances.
+/// The end of a side up to the faces of `bodies` (solids and sheets) moved by `motion`, on the side along `side` from
+/// the sketch of `ahead`, with `unreached` for the pieces that meet none: the tool of the side reaches so far along
+/// its direction that its far cap lies [`THROUGH_ALL_MARGIN`] beyond the far side of their box along the normal, apart
+/// from every face of them by more than any two tolerances.
 ///
 /// # Errors
 /// [`ParameterError::EndNotReached`] with the regions of `ahead` if there is no body, or the far side of their box
@@ -1245,18 +1506,24 @@ fn bodies_end(
     bodies: Vec<BodyId>,
     unreached: Unreached,
     ahead: &Ahead<'_>,
-    side: Vec3,
+    side: Course,
+    motion: Option<Transform>,
 ) -> Result<SideEnd, FeatureError> {
     let not_reached = || FeatureError::Parameter(ParameterError::EndNotReached(ahead.profile.to_vec()));
     if bodies.is_empty() {
         return Err(not_reached());
     }
-    let (_, far) = bodies_box(ctx.input(), &bodies).extent_along(side);
-    let distance = far - ahead.frame.origin().dot(side);
+    let reached = bodies_box(ctx.input(), &bodies);
+    let (_, far) = motion
+        .as_ref()
+        .map_or(reached, |m| reached.transformed(m))
+        .extent_along(side.normal);
+    let distance = far - ahead.frame.origin().dot(side.normal);
     match classify(distance, MAX_LOCAL_TOL) {
         Comparison::Greater => Ok(SideEnd::Bodies {
             bodies,
-            reach: distance + THROUGH_ALL_MARGIN,
+            motion,
+            reach: side.length_for(distance + THROUGH_ALL_MARGIN),
             unreached,
         }),
         Comparison::Within | Comparison::Less => Err(not_reached()),
@@ -1281,10 +1548,13 @@ fn prism(
     swept_tool(ctx, profile, &place, plane, ToolMotion::Extrude(normal * (b - a)))
 }
 
-/// The drafted tool of `profile` of the sketch in `frame` on `side`: from the sketch to `reach` along the side, its
-/// boundary moving outward by `taper` per unit of distance ([`ToolMotion::Drafted`]). Its caps are named as those of
-/// one prism from the second side to the first: `End(regions)` at the far end along n and `Start(regions)` at the
-/// sketch, the other way round against n.
+/// The drafted tool of `profile` of the sketch in `frame` on `side` of the extrusion along `course`: from the sketch to
+/// `reach` along the side, its boundary moving outward by `taper` per unit of distance ([`ToolMotion::Drafted`]). Its
+/// caps are named as those of one prism from the second side to the first: `End(regions)` at the far end along n and
+/// `Start(regions)` at the sketch, the other way round against n.
+///
+/// # Preconditions
+/// The course is along the normal of the sketch ([`Course::along_normal`]).
 ///
 /// # Errors
 /// Those of [`swept_tool`], among them the failures of the draft.
@@ -1292,13 +1562,17 @@ fn drafted_prism(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
     frame: &Frame,
-    normal: Vec3,
+    course: Course,
     side: Side,
     reach: f64,
     taper: f64,
 ) -> Result<Tool, FeatureError> {
+    assert!(
+        course.along_normal,
+        "a drafted extrusion goes along the normal of its sketch"
+    );
     let motion = ToolMotion::Drafted {
-        vector: side.direction(normal) * reach,
+        vector: side.course(course).direction * reach,
         taper,
         reversed: side == Side::Against,
     };
@@ -1322,11 +1596,11 @@ enum Side {
 }
 
 impl Side {
-    /// The direction the side goes to.
-    fn direction(self, normal: Vec3) -> Vec3 {
+    /// The course of the side of the extrusion along `course`: that course, or the reversed one against it.
+    fn course(self, course: Course) -> Course {
         match self {
-            Side::Along => normal,
-            Side::Against => -normal,
+            Side::Along => course,
+            Side::Against => course.reversed(),
         }
     }
 
@@ -1370,7 +1644,7 @@ fn bounded_tools(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
     frame: &Frame,
-    normal: Vec3,
+    course: Course,
     sides: &Sides,
     tapers: &Tapers,
 ) -> Result<Vec<Tool>, FeatureError> {
@@ -1390,7 +1664,7 @@ fn bounded_tools(
                 ctx,
                 profile,
                 frame,
-                normal,
+                course,
                 Side::Along,
                 end,
                 behind,
@@ -1402,7 +1676,7 @@ fn bounded_tools(
                 ctx,
                 profile,
                 frame,
-                normal,
+                course,
                 Side::Against,
                 end,
                 behind,
@@ -1416,7 +1690,7 @@ fn bounded_tools(
                         ctx,
                         profile,
                         frame,
-                        normal,
+                        course,
                         side,
                         end,
                         0.0,
@@ -1441,11 +1715,11 @@ fn bounded_tools(
         .collect())
 }
 
-/// The pieces of the tool of `profile` on the side `side` that ends as `end`, starting `behind` behind the sketch
-/// (0, or the length of the other side that the tool takes along), drafted by `taper` where it has one: none for a side
-/// that finds nothing to go through; the prism up to a length; the prism up to the reach of a surface or of bodies, cut
-/// where the side ends by a sheet on the surface or by the bodies ([`cut_at_bodies`]), its faces there named as the
-/// cap of the side. A drafted prism is [`drafted_prism`].
+/// The pieces of the tool of `profile` on the side `side` of the extrusion along `course` that ends as `end`, starting
+/// `behind` behind the sketch (0, or the length of the other side that the tool takes along), drafted by `taper` where
+/// it has one: none for a side that finds nothing to go through; the prism up to a length; the prism up to the reach of
+/// a surface or of bodies, cut where the side ends by a sheet on the surface or by the bodies moved by the offset of
+/// the end ([`cut_at_bodies`]), its faces there named as the cap of the side. A drafted prism is [`drafted_prism`].
 ///
 /// # Preconditions
 /// A side with a draft starts at the sketch: `behind` is 0.
@@ -1460,7 +1734,7 @@ fn side_pieces(
     ctx: &mut Regeneration<'_>,
     profile: &SketchProfile,
     frame: &Frame,
-    normal: Vec3,
+    course: Course,
     side: Side,
     end: &SideEnd,
     behind: f64,
@@ -1473,14 +1747,14 @@ fn side_pieces(
     let reaching = |ctx: &mut Regeneration<'_>, reach: f64| {
         let (a, b) = side.range(reach, behind);
         let tool = match taper {
-            Some(taper) => drafted_prism(ctx, profile, frame, normal, side, reach, taper)?.body,
-            None => prism(ctx, profile, frame, normal, a, b)?.body,
+            Some(taper) => drafted_prism(ctx, profile, frame, course, side, reach, taper)?.body,
+            None => prism(ctx, profile, frame, course.direction, a, b)?.body,
         };
-        let direction = side.direction(normal);
+        let own = side.course(course);
         let at = Cut {
-            start: frame.origin() - direction * behind,
-            far: frame.origin() + direction * reach,
-            direction,
+            start: frame.origin() - own.direction * behind,
+            far: frame.origin() + own.direction * reach,
+            normal: own.normal,
             name: ctx.created(side.end_role(), profile.regions.clone()),
             regions: &profile.regions,
         };
@@ -1503,24 +1777,25 @@ fn side_pieces(
                     world.surface_sheet(surface.clone(), &[corners], Facing::Outward, face, body)
                 })
                 .expect("the corners of a region grown by a margin on every side lie apart");
-            let pieces = cut_at_bodies(ctx, tool, &[sheet], Unreached::Fails, &at);
+            let pieces = cut_at_bodies(ctx, tool, &[sheet], None, Unreached::Fails, &at);
             ctx.state_mut().world_mut().remove_body(sheet);
             pieces
         }
         SideEnd::Bodies {
             bodies,
+            motion,
             reach,
             unreached,
         } => {
             let (tool, at) = reaching(ctx, *reach)?;
-            cut_at_bodies(ctx, tool, bodies, *unreached, &at)
+            cut_at_bodies(ctx, tool, bodies, motion.as_ref(), *unreached, &at)
         }
     }
 }
 
 /// Where the tool of one side is cut.
 ///
-/// Invariants: `direction` has length 1; `start` and `far` lie in the planes of the caps of the tool of the side.
+/// Invariants: `normal` has length 1; `start` and `far` lie in the planes of the caps of the tool of the side.
 /// Established by [`side_pieces`].
 struct Cut<'a> {
     /// A point of the plane where the tool of the side starts: the plane of the sketch, or the far end of the other
@@ -1528,8 +1803,8 @@ struct Cut<'a> {
     start: Vec3,
     /// A point of the plane of the far cap of the tool.
     far: Vec3,
-    /// The direction the side goes to, a unit vector.
-    direction: Vec3,
+    /// The normal of the caps on the side the side goes to, a unit vector: the caps are parallel to the sketch.
+    normal: Vec3,
     /// The name of the faces where the side ends ([`Side::end_role`] with the regions).
     name: Name,
     /// The regions of the profile.
@@ -1540,14 +1815,14 @@ impl Cut<'_> {
     /// The plane where the tool starts, facing back against the side: the plane in which the cap of a piece of the
     /// tool lies that starts there.
     fn start(&self) -> Plane {
-        let across = self.direction.any_perpendicular();
-        Plane::new(Frame::new(self.start, -self.direction, across).expect("a perpendicular is no axis along it"))
+        let across = self.normal.any_perpendicular();
+        Plane::new(Frame::new(self.start, -self.normal, across).expect("a perpendicular is no axis along it"))
     }
 
     /// The plane of the far cap of the tool facing ahead, along the side.
     fn far(&self) -> Plane {
-        let across = self.direction.any_perpendicular();
-        Plane::new(Frame::new(self.far, self.direction, across).expect("a perpendicular is no axis along it"))
+        let across = self.normal.any_perpendicular();
+        Plane::new(Frame::new(self.far, self.normal, across).expect("a perpendicular is no axis along it"))
     }
 }
 
@@ -1577,7 +1852,8 @@ fn touches(ctx: &Regeneration<'_>, body: BodyId, plane: &Plane) -> bool {
 ///    the other sheets have cut, since the part with its rim may lie beyond one of them. A sheet that divides nothing
 ///    when no other sheet cuts any more leaves the tool without an end beside its rim.
 ///
-/// The faces of the copies are named as the end of the side first, so that the pieces carry that name where they end.
+/// The copies of the bodies are moved by `motion` (the offset of the end), if any, and their faces are named as the
+/// end of the side first, so that the pieces carry that name where they end.
 /// A remaining piece with a face in the plane of the far cap ([`Cut::far`]) met no face along part of the profile: the
 /// side fails, or the piece is left out as `unreached` says, if other pieces meet faces. `bodies` stay as they are.
 ///
@@ -1593,6 +1869,7 @@ fn cut_at_bodies(
     ctx: &mut Regeneration<'_>,
     tool: BodyId,
     bodies: &[BodyId],
+    motion: Option<&Transform>,
     unreached: Unreached,
     at: &Cut<'_>,
 ) -> Result<Vec<BodyId>, FeatureError> {
@@ -1604,7 +1881,7 @@ fn cut_at_bodies(
             ctx.state()
                 .world()
                 .body(b)
-                .bounding_box(&Transform::IDENTITY)
+                .bounding_box(motion.unwrap_or(&Transform::IDENTITY))
                 .intersects(&reach)
         })
         .collect();
@@ -1615,7 +1892,7 @@ fn cut_at_bodies(
         pieces.push(tool);
     } else {
         let outside = ctx.state_mut().world_mut().copy_body(tool);
-        let copies: Vec<BodyId> = solids.iter().map(|&b| named_copy(ctx, b, &at.name)).collect();
+        let copies: Vec<BodyId> = solids.iter().map(|&b| named_copy(ctx, b, motion, &at.name)).collect();
         pieces.extend(ctx.boolean(outside, &copies, BoolOp::Subtract)?.bodies);
         for (i, &b) in solids.iter().enumerate() {
             let inside = if i + 1 == solids.len() {
@@ -1623,7 +1900,7 @@ fn cut_at_bodies(
             } else {
                 ctx.state_mut().world_mut().copy_body(tool)
             };
-            let copy = named_copy(ctx, b, &at.name);
+            let copy = named_copy(ctx, b, motion, &at.name);
             pieces.extend(ctx.boolean(inside, &[copy], BoolOp::Intersect)?.bodies);
         }
     }
@@ -1637,7 +1914,7 @@ fn cut_at_bodies(
             let mut cut = Vec::new();
             let mut divided = true;
             for piece in kept {
-                match cut_by_sheet(ctx, piece, sheet, &at.name)? {
+                match cut_by_sheet(ctx, piece, sheet, motion, &at.name)? {
                     Some(parts) => cut.extend(parts),
                     None => {
                         divided = false;
@@ -1689,8 +1966,9 @@ fn starting(ctx: &mut Regeneration<'_>, pieces: Vec<BodyId>, start: &Plane) -> V
 }
 
 /// The piece `piece` of a tool cut by the sheet `sheet` into the part in front of it (a subtraction of a copy of the
-/// sheet from a copy of the piece) and the part behind it (an intersection of the piece with another copy), the faces
-/// of the copies named `name`. A sheet that does not meet the piece leaves it whole, on the side it lies on.
+/// sheet from a copy of the piece) and the part behind it (an intersection of the piece with another copy), the copies
+/// moved by `motion`, if any, and their faces named `name`. A sheet that does not meet the piece leaves it whole, on
+/// the side it lies on.
 ///
 /// # Returns
 /// The parts, which replace the piece; none if the rim of the sheet lies in the piece, which the sheet does not
@@ -1705,10 +1983,11 @@ fn cut_by_sheet(
     ctx: &mut Regeneration<'_>,
     piece: BodyId,
     sheet: BodyId,
+    motion: Option<&Transform>,
     name: &Name,
 ) -> Result<Option<Vec<BodyId>>, FeatureError> {
     let in_front = ctx.state_mut().world_mut().copy_body(piece);
-    let copy = named_copy(ctx, sheet, name);
+    let copy = named_copy(ctx, sheet, motion, name);
     let mut parts = match ctx.boolean(in_front, &[copy], BoolOp::Subtract) {
         Ok(done) => done.bodies,
         Err(FeatureError::Operation(failure)) if not_dividing(&failure.error) => {
@@ -1720,7 +1999,7 @@ fn cut_by_sheet(
         }
         Err(error) => return Err(error),
     };
-    let copy = named_copy(ctx, sheet, name);
+    let copy = named_copy(ctx, sheet, motion, name);
     parts.extend(ctx.boolean(piece, &[copy], BoolOp::Intersect)?.bodies);
     Ok(Some(parts))
 }
@@ -1733,14 +2012,20 @@ fn not_dividing(error: &OperationError) -> bool {
     }
 }
 
-/// A copy of `body` in the world of the state, every face of it named `name`: a body that ends a side, whose faces
-/// become the end of the side where a piece of the tool ends at them.
+/// A copy of `body` in the world of the state, moved by `motion` if any, every face of it named `name`: a body that
+/// ends a side, whose faces become the end of the side where a piece of the tool ends at them.
+///
+/// # Preconditions
+/// `motion` is a rigid motion.
 ///
 /// # Cost
-/// The copy, and a write per face.
-fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, name: &Name) -> BodyId {
+/// The copy, its image under `motion`, and a write per face.
+fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transform>, name: &Name) -> BodyId {
     let world = ctx.state_mut().world_mut();
     let copy = world.copy_body(body);
+    if let Some(motion) = motion {
+        world.transform_body(copy, motion);
+    }
     let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
     for face in faces {
         world.face_mut(face).set_name(name.clone());
