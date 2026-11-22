@@ -12,7 +12,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 
 ## Blöcke (erster Grund, Teile)
 
-Stand 8089 korrekt (`d6c14cfdc`), danach auf main: Achse des Revolve aus Kreis, Bogen oder Rotationsfläche (+34 gemessen), elliptische Bögen aus der Startschätzung (+16), Naht der Kurvenschnitte über mehr als eine Periode (6 Bugs weg, +2).
+Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRINT-Zweig). Danach auf main: Knicke in Splines aus STEP (Zweig, ~+46), Domain des Extrude, Schalter des Circular Patterns, Sketch auf Regionen (+24). Vorher seit 8089 (`d6c14cfdc`): Achse des Revolve aus Kreis, Bogen oder Rotationsfläche (+34 gemessen), elliptische Bögen aus der Startschätzung (+16), Naht der Kurvenschnitte über mehr als eine Periode (6 Bugs weg, +2).
 
 | Block | Teile | Art | Wer |
 |---|---|---|---|
@@ -28,6 +28,10 @@ Stand 8089 korrekt (`d6c14cfdc`), danach auf main: Achse des Revolve aus Kreis, 
 | Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves | offen |
 | `cPoint`, Loft zu einem Punkt, `hasOffset`, Muster von Faces, `loft startCondition` | ~85 | Kernel-Features | offen |
 | Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
+| Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint | nach dem IMPRINT-Zweig |
+| Sweep entlang Kanten von Bodies (`sweep path makeQuery CAP_EDGE` 11) | 11 | Kernel: Rahmen eines Pfads ohne Sketch-Normale | offen ([sweep.md](sweep.md)) |
+| Mittelkanten eines Lofts mit mehr als zwei Abschnitten (`MID_CAP_EDGE` von `opLoft`) | 11 | Kernel: Naming des Lofts | offen |
+| True Dependency auf einen Schnittpunkt (`INTERSECT` mit `OD`) | ~12 | Reihenfolge der Schnitte, nicht herleitbar | – |
 
 ## Arbeitsweise
 
