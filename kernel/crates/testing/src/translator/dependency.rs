@@ -12,7 +12,6 @@ use pm_geometric_algorithms::prelude::*;
 use pm_geometry::CurveEval;
 use pm_naming::Name;
 use pm_numerics::{Comparison, MAX_LOCAL_TOL, Vec3, compare_exact, compare_with_tolerance};
-use pm_sketch::SketchObject;
 use pm_topology::EdgeRef;
 
 use super::{Builder, ImprintEdge, TranslationError, describe, kind_of, unsupported};
@@ -129,11 +128,8 @@ impl Builder<'_> {
             .ok_or_else(refused)?;
         let [edge] = <[ImprintEdge; 1]>::try_from(edges).map_err(|_| refused())?;
         let solved = &self.sketch_entry(sketch)?.sketch;
-        let Ok(SketchObject::Entity(id)) = solved.object(&edge.entity) else {
-            return Err(refused());
-        };
         let curve = solved
-            .entity_curve(id)
+            .named_curve(&edge.entity)
             .map_err(|e| TranslationError::Query(format!("{e:?}")))?
             .ok_or_else(refused)?;
         Ok(Piece {

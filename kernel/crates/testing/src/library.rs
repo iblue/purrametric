@@ -43,6 +43,7 @@ use crate::runner::{
 };
 use crate::test::Expectation;
 use crate::translator::{FeatureScriptTranslator, Translation, TranslationError};
+use pm_font::FontSource;
 
 /// The time after which a feature counts as hanging (`Timeout`).
 pub const FEATURE_TIMEOUT_SECONDS: u64 = 120;
@@ -428,11 +429,12 @@ pub fn build(
     sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
+    fonts: &dyn FontSource,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryResult {
     let start = Instant::now();
     let outcome = match catch_unwind(AssertUnwindSafe(|| {
-        outcome(id, program, sketches, reference, bugs, started)
+        outcome(id, program, sketches, reference, bugs, fonts, started)
     })) {
         Ok(outcome) => outcome,
         Err(panic) => LibraryOutcome::Crash {
@@ -484,9 +486,10 @@ fn outcome(
     sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
+    fonts: &dyn FontSource,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryOutcome {
-    match compared(id, program, sketches, reference, bugs, started) {
+    match compared(id, program, sketches, reference, bugs, fonts, started) {
         Ok(compared) => compared.outcome(),
         Err(outcome) => outcome,
     }
@@ -512,18 +515,19 @@ pub(crate) fn compared(
     sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
+    fonts: &dyn FontSource,
     started: &mut dyn FnMut(BuildStage),
 ) -> Result<Compared, LibraryOutcome> {
     let sink = Arc::new(BugFiles::new(bugs.to_path_buf(), id.to_string()));
-    let translation = match FeatureScriptTranslator
-        .translate_with_sketches(program, sketches, sink, &mut |f| started(BuildStage::Feature(f)))
-    {
-        Ok(translation) => translation,
-        Err(TranslationError::Unsupported(reason)) => return Err(LibraryOutcome::Unsupported { reason }),
-        Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
-            return Err(LibraryOutcome::TranslationFailed { reason });
-        }
-    };
+    let translator = FeatureScriptTranslator { fonts };
+    let translation =
+        match translator.translate_with_sketches(program, sketches, sink, &mut |f| started(BuildStage::Feature(f))) {
+            Ok(translation) => translation,
+            Err(TranslationError::Unsupported(reason)) => return Err(LibraryOutcome::Unsupported { reason }),
+            Err(TranslationError::Query(reason) | TranslationError::Syntax(reason)) => {
+                return Err(LibraryOutcome::TranslationFailed { reason });
+            }
+        };
     if let Err(failure) = &translation.result {
         return Err(failed(failure));
     }
@@ -1038,8 +1042,18 @@ pub(crate) mod tests {
     #[test]
     fn a_part_is_correct_built_or_failed_by_how_it_compares_with_its_reference() {
         let bugs = directory("build");
-        let outcome =
-            |program: &str, reference: &[u8]| build("00010001", program, None, reference, &bugs, &mut |_| {}).outcome;
+        let outcome = |program: &str, reference: &[u8]| {
+            build(
+                "00010001",
+                program,
+                None,
+                reference,
+                &bugs,
+                &pm_font::NoFonts,
+                &mut |_| {},
+            )
+            .outcome
+        };
         assert_eq!(outcome(&block(5.0, ""), BOX), LibraryOutcome::Correct);
         assert!(
             matches!(outcome(&block(6.0, ""), BOX), LibraryOutcome::Built { reason } if reason.starts_with("volume")),
@@ -1076,9 +1090,15 @@ pub(crate) mod tests {
             }
         );
         let mut stages = Vec::new();
-        let result = build("00010001", &block(5.0, ""), None, BOX, &bugs, &mut |stage| {
-            stages.push(stage)
-        });
+        let result = build(
+            "00010001",
+            &block(5.0, ""),
+            None,
+            BOX,
+            &bugs,
+            &pm_font::NoFonts,
+            &mut |stage| stages.push(stage),
+        );
         assert_eq!(result.id, "00010001");
         assert!(result.time >= 0.0);
         assert_eq!(
@@ -1087,9 +1107,15 @@ pub(crate) mod tests {
             "the sketch, the extrude, the comparison"
         );
         let mut stages = Vec::new();
-        build("00010001", &block(0.0, ""), None, BOX, &bugs, &mut |stage| {
-            stages.push(stage)
-        });
+        build(
+            "00010001",
+            &block(0.0, ""),
+            None,
+            BOX,
+            &bugs,
+            &pm_font::NoFonts,
+            &mut |stage| stages.push(stage),
+        );
         assert_eq!(
             stages,
             [BuildStage::Feature(0), BuildStage::Feature(1)],

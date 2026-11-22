@@ -22,6 +22,7 @@ use pm_features::{
     BugReport, CheckError, CheckFailure, FeatureError, FeatureWarning, HoleMeasure, LookError, OperationError,
     OperationFailure, ParameterError, ReferenceError, ReorderError,
 };
+use pm_font::FontError;
 use pm_geometric_algorithms::IntersectionError;
 use pm_naming::{Name, NameError};
 use pm_numerics::Vec3;
@@ -962,6 +963,9 @@ pub enum Refusal {
     /// writer (`Export.NoSolid`, `Export.NotSolid`, `Export.Surface`, `Export.Curve`, `Export.Region`, `Export.Gap`,
     /// `Export.Seam`), with the name of the body, the face or the edge it names, if it names one that has a name.
     Export(StepWriteError, Option<Name>),
+    /// The font of a text could not be taken or the text not be set in it. Its code is `Font.<variant>`
+    /// (`Font.Missing`, `Font.Unsupported`, `Font.Malformed`, `Font.RightToLeft` with the code point of the character).
+    Font(FontError),
 }
 
 /// Names from a message or a file that do not form a name are a request that does not decode.
@@ -1033,6 +1037,29 @@ pub fn request_error(refusal: &Refusal, names: &mut NameTable) -> RequestError {
         Refusal::Export(error, object) => RequestError::Refused {
             error: error_view(&Unexported(error, object.as_ref()), names),
         },
+        Refusal::Font(error) => RequestError::Refused {
+            error: error_view(error, names),
+        },
+    }
+}
+
+impl Coded for FontError {
+    fn describe(&self, data: &mut ErrorData) {
+        data.segment("Font");
+        match self {
+            FontError::Missing(_) => {
+                data.segment("Missing");
+            }
+            FontError::Unsupported(_) => {
+                data.segment("Unsupported");
+            }
+            FontError::Malformed(_) => {
+                data.segment("Malformed");
+            }
+            FontError::RightToLeft(c) => {
+                data.segment("RightToLeft").number(f64::from(u32::from(*c)));
+            }
+        }
     }
 }
 

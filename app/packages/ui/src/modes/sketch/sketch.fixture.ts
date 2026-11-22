@@ -34,7 +34,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       geometry: { type: 'line', start: 1, end: 2 },
       construction: false,
       defined: false,
-      polyline: new Float32Array([0, 0, 0, 10, 0, 0]),
+      polylines: [new Float32Array([0, 0, 0, 10, 0, 0])],
       derivation: null,
     },
     {
@@ -42,7 +42,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       geometry: { type: 'line', start: 3, end: 5 },
       construction: false,
       defined: false,
-      polyline: new Float32Array([0, 5, 0, 10, 5, 0]),
+      polylines: [new Float32Array([0, 5, 0, 10, 5, 0])],
       derivation: null,
     },
     {
@@ -50,7 +50,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       geometry: { type: 'circle', center: 7, radius: 3 },
       construction: false,
       defined: false,
-      polyline: NO_POLYLINE,
+      polylines: [NO_POLYLINE],
       derivation: null,
     },
     {
@@ -58,7 +58,7 @@ export const TEST_SKETCH: Revived<SketchView> = {
       geometry: { type: 'arc', center: 9, start: 10, mid: 11, end: 12 },
       construction: false,
       defined: false,
-      polyline: NO_POLYLINE,
+      polylines: [NO_POLYLINE],
       derivation: null,
     },
   ],

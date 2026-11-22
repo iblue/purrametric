@@ -13,10 +13,10 @@ use pm_naming::Name;
 use pm_numerics::{Comparison, LINEAR_RESOLUTION, Placement, Range, Vec3, classify, compare_with_tolerance, sqrt};
 use std::f64::consts::TAU;
 
-use crate::curve::{EntityCurve, PlacedCurve, placed_curve};
+use crate::curve::{EntityCurve, NamedCurve, PlacedCurve, placed_curve};
 use crate::entity::EntityGeometry;
 use crate::error::SketchError;
-use crate::graph::{ArrangedCurve, intersections};
+use crate::graph::intersections;
 use crate::sketch::Sketch;
 
 /// A curve to offer points of, placed in the plane of the sketch.
@@ -234,10 +234,10 @@ fn crossings(
     inner: &[(Name, PlacedCurve, &SnapCurve)],
     outer: &[(Name, PlacedCurve, &SnapCurve)],
 ) -> Result<Vec<SnapPoint>, SketchError> {
-    let arranged: Vec<ArrangedCurve> = inner
+    let arranged: Vec<NamedCurve> = inner
         .iter()
         .chain(outer)
-        .map(|(name, curve, _)| ArrangedCurve {
+        .map(|(name, curve, _)| NamedCurve {
             name: name.clone(),
             curve: EntityCurve {
                 curve: curve.curve.clone(),
@@ -387,7 +387,8 @@ fn middle_and_centre(name: &Name, curve: &SnapCurve, points: &mut Vec<SnapPoint>
         EntityGeometry::Point(_)
         | EntityGeometry::Ellipse(_)
         | EntityGeometry::EllipticalArc(_)
-        | EntityGeometry::InterpolatingSpline(_) => {}
+        | EntityGeometry::InterpolatingSpline(_)
+        | EntityGeometry::Text(_) => {}
     }
 }
 

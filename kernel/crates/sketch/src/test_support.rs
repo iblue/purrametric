@@ -1,5 +1,8 @@
 //! Helpers for the tests: sketches built directly (without solving) and through batches of edits.
 
+use std::sync::Arc;
+
+use pm_font::test_support::SampleFonts;
 use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
@@ -11,6 +14,7 @@ use crate::edit::{SketchEdit, SketchRef};
 use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::Sketch;
+use crate::text::{TextContent, TextEntity};
 
 /// The ground plane z = 0 of the world.
 pub(crate) fn ground() -> Frame {
@@ -169,6 +173,33 @@ pub(crate) fn spline_edits(first: usize, points: &[(f64, f64)], ends: CubicEnds<
         construction: false,
     });
     edits
+}
+
+/// The content of `text` in the sample font of the font crate: `A` a square of 500 × 700 units (of 1000 per em), `O` a
+/// round outline of quadratic pieces, `Ä` the square and a small square above it, a space.
+pub(crate) fn sample_text(text: &str) -> Arc<TextContent> {
+    Arc::new(TextContent::set(text, "Sample.ttf", &SampleFonts).expect("the sample font sets the text"))
+}
+
+/// The edits of a text `text` in the sample font from `origin` with the height `height` upright: its two points, then
+/// the text, offset by `first`. A height of 7.2 gives an em of 10.
+pub(crate) fn text_edits(first: usize, origin: (f64, f64), height: f64, text: &str) -> Vec<SketchEdit> {
+    vec![
+        SketchEdit::AddPoint {
+            position: Vec3::new(origin.0, origin.1, 0.0),
+        },
+        SketchEdit::AddPoint {
+            position: Vec3::new(origin.0, origin.1 + height, 0.0),
+        },
+        SketchEdit::AddEntity {
+            geometry: EntityGeometry::Text(TextEntity {
+                origin: created(first, 0),
+                top: created(first + 1, 0),
+                content: sample_text(text),
+            }),
+            construction: false,
+        },
+    ]
 }
 
 /// A dimension edit.

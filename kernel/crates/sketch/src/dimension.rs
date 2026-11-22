@@ -151,7 +151,8 @@ impl Sketch {
             EntityGeometry::Point(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => Vec::new(),
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => Vec::new(),
         }
     }
 
@@ -234,7 +235,7 @@ impl Sketch {
                 EntityGeometry::Arc(a) => Some(a.center),
                 EntityGeometry::Ellipse(e) => Some(e.center),
                 EntityGeometry::EllipticalArc(e) => Some(e.center),
-                EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) => None,
+                EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => None,
             },
             SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
         }

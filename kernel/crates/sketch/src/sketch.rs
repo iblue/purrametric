@@ -456,7 +456,8 @@ impl Sketch {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("only a circle has a radius of its own")
             }
         }

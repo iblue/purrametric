@@ -13,6 +13,7 @@ pm-arena = { path = "../arena" }
 pm-errors = { path = "../errors" }
 pm-exchange = { path = "../exchange" }
 pm-features = { path = "../features" }
+pm-font = { path = "../font" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
@@ -25,6 +26,9 @@ pm-topology = { path = "../topology" }
 pm-trace = { path = "../trace" }
 serde.workspace = true
 serde_json.workspace = true
+
+[dev-dependencies]
+pm-font = { path = "../font", features = ["test-support"] }
 
 [lints]
 workspace = true

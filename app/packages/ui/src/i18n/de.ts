@@ -103,6 +103,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'log.request.curvatureMap': 'Krümmungskarte',
   'log.request.curvatureAt': 'Krümmung an einem Punkt',
   'error.Measure.Area': 'Die Oberfläche von {o0} konvergiert nicht.',
+  'error.Font.Missing': 'Die Schrift des Textes steht dem Kernel nicht zur Verfügung.',
+  'error.Font.Unsupported': 'Die Schrift des Textes hat Umrisse oder Tabellen, die der Kernel nicht liest (z. B. CFF).',
+  'error.Font.Malformed': 'Die Schriftdatei des Textes ist beschädigt.',
+  'error.Font.RightToLeft':
+    'Der Text enthält ein Zeichen einer Schrift von rechts nach links, die der Kernel noch nicht setzt.',
   'error.Measure.MassProperties': 'Die Masseeigenschaften von {o0} konvergieren nicht.',
   'error.Export.NoSolid': 'Das Bauteil hat keinen Volumenkörper, der exportiert werden könnte.',
   'error.Export.NotSolid': '{o0} ist kein Volumenkörper: Als STEP werden nur Volumenkörper exportiert.',
@@ -248,6 +253,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.tool.arc': 'Einen Bogen aus Mittelpunkt, Anfang und Ende zeichnen.',
   'tip.tool.tangentArc': 'Eine Kurve mit einem Bogen fortsetzen, der entlang ihrer Tangente abgeht.',
   'tip.tool.spline': 'Eine glatte Kurve durch Punkte zeichnen.',
+  'tip.tool.text': 'Einen Text in einer Schrift setzen.',
   'tip.tool.threePointArc': 'Einen Bogen aus Anfang und Ende durch einen dritten Punkt zeichnen.',
   'tip.tool.point': 'Einen Punkt setzen.',
   'tip.tool.dimension': 'Einen Abstand, Radius, Durchmesser oder Winkel mit seinem Wert hinzufügen.',
@@ -276,6 +282,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tool.arc': 'Bogen',
   'tool.tangentArc': 'Tangentialbogen',
   'tool.spline': 'Spline',
+  'tool.text': 'Text',
   'tool.threePointArc': '3-Punkt-Bogen',
   'tool.point': 'Punkt',
   'tool.dimension': 'Bemaßung',
@@ -365,6 +372,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.grid': 'Im Sketch ein Raster zeigen und freie Positionen darauf fangen.',
   'tip.angleRaster': 'Linien von ihrem Start aus in Schritten von 15° fangen. Erzeugt keine Relation.',
   'sketch.grid': 'Raster zeigen',
+  'sketch.textString': 'Text',
+  'sketch.textFont': 'Schrift',
   'sketch.gridSnap': 'Am Raster fangen',
   'sketch.angleRaster': 'In Schritten von 15° fangen',
   'sketch.snapHint': 'Strg halten, um frei zu platzieren: kein Fangen, keine Relationen.',
@@ -764,6 +773,9 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'hint.tool.tangentArc':
     'Das Ende einer Linie oder eines Bogens oder eine beliebige Stelle einer Kurve klicken, dann das Ende des Bogens.',
   'hint.tool.threePointArc': 'Anfang und Ende klicken, dann einen Punkt, durch den der Bogen läuft.',
+  'hint.tool.text':
+    'Text und Schrift unten eingeben, dann den Anfang der Grundlinie und einen Punkt darüber klicken, der Höhe und ' +
+    'Richtung festlegt.',
   'hint.tool.spline':
     'Die Punkte klicken, durch die die Kurve läuft; Doppelklick oder Enter beendet sie, ein Klick auf den ersten ' +
     'Punkt schließt sie.',
@@ -1036,6 +1048,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'token.CircularPattern': 'Kreismuster',
   'token.Instance': 'Instanz',
   'token.Transform': 'Transformation',
+  'token.Text': 'Text',
+  'token.Stroke': 'Strich',
   'token.TrimSurface': 'Fläche trimmen',
   'role.Side': 'Seitenfläche',
   'role.Start': 'Anfangsfläche',

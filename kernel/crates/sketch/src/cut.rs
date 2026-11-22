@@ -30,10 +30,10 @@ use pm_numerics::{
 };
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
-use crate::curve::EntityCurve;
+use crate::curve::{EntityCurve, NamedCurve};
 use crate::entity::{ArcEntity, EntityGeometry, LineEntity};
 use crate::error::SketchError;
-use crate::graph::{ArrangedCurve, intersections};
+use crate::graph::intersections;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::{Sketch, in_plane};
 
@@ -72,7 +72,7 @@ impl Sketch {
             e.geometry.ends(),
             matches!(
                 e.geometry,
-                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_)
+                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_)
             ),
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
@@ -108,7 +108,8 @@ impl Sketch {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => unreachable!("only lines and arcs are split"),
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => unreachable!("only lines and arcs are split"),
         };
         let names = self.replace_with_pieces(entity, pieces, &mut created);
         Ok(output(names, created))
@@ -127,6 +128,7 @@ impl Sketch {
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
                 | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::Text(_)
         ) {
             return Err(SketchError::WrongEntityKind(e.name));
         }
@@ -217,7 +219,8 @@ impl Sketch {
             EntityGeometry::Point(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 unreachable!("point entities, ellipses and splines were rejected above")
             }
         };
@@ -241,12 +244,17 @@ impl Sketch {
             e.geometry.ends(),
             matches!(
                 e.geometry,
-                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_)
+                EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_)
             ),
         ) else {
             return Err(SketchError::WrongEntityKind(e.name));
         };
-        if target == entity || matches!(target_entity.geometry, EntityGeometry::Point(_)) {
+        if target == entity
+            || matches!(
+                target_entity.geometry,
+                EntityGeometry::Point(_) | EntityGeometry::Text(_)
+            )
+        {
             return Err(SketchError::WrongEntityKind(target_entity.name));
         }
         let at_end = if end == last {
@@ -285,7 +293,8 @@ impl Sketch {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => unreachable!("only lines and arcs are extended"),
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => unreachable!("only lines and arcs are extended"),
         };
         let intersection = curve
             .curve
@@ -336,7 +345,7 @@ impl Sketch {
     fn curve_of(&self, entity: EntityId) -> Result<EntityCurve, SketchError> {
         Ok(self
             .entity_curve(entity)?
-            .expect("lines, circles and arcs have curves; point entities are rejected before"))
+            .expect("lines, circles and arcs have curves; point entities and texts are rejected before"))
     }
 
     /// The points where every other curve entity cuts `entity`, ascending by parameter (for a closed curve within
@@ -345,17 +354,16 @@ impl Sketch {
     fn cuts(&self, entity: EntityId, curve: &EntityCurve) -> Result<Vec<Cut>, SketchError> {
         // The entity first, then every other curve entity, also construction geometry: it cuts as well.
         let mut ids = vec![entity];
-        let mut curves = vec![ArrangedCurve {
+        let mut curves = vec![NamedCurve {
             name: self.entity(entity).name.clone(),
             curve: curve.clone(),
         }];
-        for (other, e) in self.entities() {
-            if other != entity && !matches!(e.geometry, EntityGeometry::Point(_)) {
-                ids.push(other);
-                curves.push(ArrangedCurve {
-                    name: e.name.clone(),
-                    curve: self.curve_of(other)?,
-                });
+        for (other, _) in self.entities() {
+            if other != entity {
+                for curve in self.entity_curves(other)? {
+                    ids.push(other);
+                    curves.push(curve);
+                }
             }
         }
         let (hits, _) = intersections(&curves, 1)?;
@@ -407,7 +415,8 @@ impl Sketch {
     }
 
     /// The point a cut becomes: an end point of the cutting entity within the linear resolution, otherwise a new point
-    /// with `PointOnCurve` on the cutting entity.
+    /// with `PointOnCurve` on the cutting entity where the entity takes that constraint
+    /// ([`Sketch::check_constraint`]); on a spline or a text, which take none, the new point is free.
     fn cut_point(&mut self, cut: &Cut, created: &mut Created) -> SketchPointId {
         let existing = self
             .entity(cut.other)
@@ -421,11 +430,14 @@ impl Sketch {
         }
         let (point, name) = self.insert_point(cut.position);
         created.points.push(name);
-        let (_, name) = self.insert_constraint(Constraint::Geometric(GeometricConstraint::PointOnCurve {
+        let on = Constraint::Geometric(GeometricConstraint::PointOnCurve {
             point,
             curve: cut.other,
-        }));
-        created.constraints.push(name);
+        });
+        if self.check_constraint(&on).is_ok() {
+            let (_, name) = self.insert_constraint(on);
+            created.constraints.push(name);
+        }
         point
     }
 
@@ -467,7 +479,8 @@ impl Sketch {
                 | EntityGeometry::Circle(_)
                 | EntityGeometry::Ellipse(_)
                 | EntityGeometry::EllipticalArc(_)
-                | EntityGeometry::InterpolatingSpline(_) => None,
+                | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::Text(_) => None,
             };
             if let Some(tie) = tie {
                 let (_, name) = self.insert_constraint(Constraint::Geometric(tie));

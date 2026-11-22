@@ -13,9 +13,7 @@ use pm_naming::{EntityKind, Name, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Placement, Range, Transform, Vec3};
 use pm_operations::prelude::*;
 use pm_operations::{CurveProfile, LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide, SweepEnd};
-use pm_sketch::{
-    EntityCurve, EntityId, SketchContour, SketchError, SketchLoop, SketchObject, SketchProfile, SketchSegment,
-};
+use pm_sketch::{EntityCurve, EntityId, SketchContour, SketchError, SketchLoop, SketchProfile, SketchSegment};
 use pm_topology::{BodyId, EdgeId, VertexId, World};
 
 use crate::copies::Creator;
@@ -876,7 +874,8 @@ fn segment_at(segments: &[SketchSegment], entity: &Name, curve: &EntityCurve, t:
     })
 }
 
-/// Per segment of the contour `segments` of a section (of the sketch with index `sketch`) the curve of its entity.
+/// Per segment of the contour `segments` of a section (of the sketch with index `sketch`) the curve of its entity, or
+/// of its stroke of a text.
 ///
 /// # Errors
 /// [`FeatureError::Sketch`] if an entity gives no valid curve, which an entity of a profile always gives.
@@ -892,11 +891,8 @@ fn contour_curves(
     segments
         .iter()
         .map(|s| {
-            let Ok(SketchObject::Entity(entity)) = sketch.object(&s.entity) else {
-                panic!("a segment of a profile comes from an entity of its sketch");
-            };
-            let curve = sketch.entity_curve(entity).map_err(FeatureError::Sketch)?;
-            Ok(curve.expect("an entity of a profile is a curve"))
+            let curve = sketch.named_curve(&s.entity).map_err(FeatureError::Sketch)?;
+            Ok(curve.expect("a segment of a profile lies on a curve of its sketch: an entity or a stroke of a text"))
         })
         .collect()
 }

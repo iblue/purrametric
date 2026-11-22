@@ -10,6 +10,7 @@
 //! Every single method (`add_point`, `split`, …) is a batch of one edit, so there is one way of editing, not two.
 
 use std::cmp::Ordering;
+use std::sync::Arc;
 
 use pm_geometry::CubicEnds;
 use pm_naming::Name;
@@ -26,6 +27,7 @@ use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
 use crate::sketch::Sketch;
 use crate::solve::{Diagnosis, solve};
+use crate::text::{TextContent, TextEntity};
 
 /// A reference to an object of the sketch in an edit: an existing name, or an object an earlier edit of the same
 /// batch creates.
@@ -135,6 +137,14 @@ pub enum SketchEdit {
         constraint: SketchRef,
         /// The new value, checked against the range of the dimension (see [`Constraint::check_value`]).
         value: f64,
+    },
+    /// Change what a text shows (its string and font); the text keeps its name, its points and the constraints on
+    /// them. Fills a gap: the user edits the string of a text, and deleting and adding it would give it a new name.
+    SetText {
+        /// The text.
+        entity: SketchRef,
+        /// What it shows now.
+        content: Arc<TextContent>,
     },
     /// Place the label of a constraint (see [`crate::SketchConstraint::label`]). Fills a gap: the user moves a
     /// dimension's label; the geometry does not change.
@@ -347,6 +357,18 @@ impl Sketch {
         })
     }
 
+    /// Changes what the text `entity` shows; it keeps its name and its points.
+    ///
+    /// # Errors
+    /// [`SketchError::Unknown`] for a name of no object; [`SketchError::WrongEntityKind`] if it is no text; those of
+    /// the solve.
+    pub fn set_text(&self, entity: &Name, content: Arc<TextContent>) -> Result<Sketch, SketchError> {
+        self.single_without_names(SketchEdit::SetText {
+            entity: SketchRef::Name(entity.clone()),
+            content,
+        })
+    }
+
     /// A batch of one edit that creates one name.
     fn single(&self, edit: SketchEdit) -> Result<(Sketch, Name), SketchError> {
         let (sketch, mut created) = self.edit(&[edit])?;
@@ -439,6 +461,18 @@ impl Sketch {
                     .ok_or(SketchError::WrongEntityKind(name))?;
                 changed.check_value()?;
                 self.set_constraint(id, changed);
+                Ok(Vec::new())
+            }
+            SketchEdit::SetText { entity: e, content } => {
+                let id = entity(self, e)?;
+                let EntityGeometry::Text(text) = &self.entity(id).geometry else {
+                    return Err(SketchError::WrongEntityKind(self.entity(id).name.clone()));
+                };
+                let changed = EntityGeometry::Text(TextEntity {
+                    content: content.clone(),
+                    ..text.clone()
+                });
+                self.set_geometry(id, changed);
                 Ok(Vec::new())
             }
             SketchEdit::SetLabel { constraint, label } => {
@@ -611,7 +645,7 @@ impl Sketch {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_) => Ok(()),
-            EntityGeometry::Point(_) | EntityGeometry::InterpolatingSpline(_) => wrong(e),
+            EntityGeometry::Point(_) | EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => wrong(e),
         };
         let arc = |e: EntityId| match kind(e) {
             EntityGeometry::Arc(_) => Ok(()),

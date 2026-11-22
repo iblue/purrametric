@@ -101,6 +101,10 @@ export const en = {
   'log.request.curvatureMap': 'Curvature map',
   'log.request.curvatureAt': 'Curvature at a point',
   'error.Measure.Area': 'The surface area of {o0} did not converge.',
+  'error.Font.Missing': 'The font of the text is not available to the kernel.',
+  'error.Font.Unsupported': 'The font of the text has outlines or tables the kernel does not read (e.g. CFF).',
+  'error.Font.Malformed': 'The font file of the text is damaged.',
+  'error.Font.RightToLeft': 'The text has a character of a right-to-left script, which the kernel does not set yet.',
   'error.Measure.MassProperties': 'The mass properties of {o0} did not converge.',
   'error.Export.NoSolid': 'The part has no solid body to export.',
   'error.Export.NotSolid': '{o0} is not a solid body: only solid bodies are exported as STEP.',
@@ -239,6 +243,7 @@ export const en = {
   'tip.tool.arc': 'Draw an arc from its centre, its start and its end.',
   'tip.tool.tangentArc': 'Continue a curve with an arc that leaves along its tangent.',
   'tip.tool.spline': 'Draw a smooth curve through points.',
+  'tip.tool.text': 'Place a text set in a font.',
   'tip.tool.threePointArc': 'Draw an arc from its start and its end through a third point.',
   'tip.tool.point': 'Place a point.',
   'tip.tool.dimension': 'Add a distance, radius, diameter or angle with its value.',
@@ -266,6 +271,7 @@ export const en = {
   'tool.arc': 'Arc',
   'tool.tangentArc': 'Tangent arc',
   'tool.spline': 'Spline',
+  'tool.text': 'Text',
   'tool.threePointArc': '3-point arc',
   'tool.point': 'Point',
   'tool.dimension': 'Dimension',
@@ -354,6 +360,8 @@ export const en = {
   'tip.grid': 'Show a grid in the sketch and snap free positions to it.',
   'tip.angleRaster': 'Snap lines to steps of 15° from their start. Makes no relation.',
   'sketch.grid': 'Show the grid',
+  'sketch.textString': 'Text',
+  'sketch.textFont': 'Font',
   'sketch.gridSnap': 'Snap to the grid',
   'sketch.angleRaster': 'Snap to steps of 15°',
   'sketch.snapHint': 'Hold Ctrl to place freely: no snapping, no relations.',
@@ -744,6 +752,9 @@ export const en = {
   'hint.tool.spline':
     'Click the points the curve runs through; double-click or press Enter to end it, click the first point to ' +
     'close it.',
+  'hint.tool.text':
+    'Type the text and the font below, then click the start of its baseline and a point above it, which sets its ' +
+    'height and direction.',
   'hint.tool.threePointArc': 'Click the start and the end, then a point the arc runs through.',
   'hint.tool.point': 'Click to place a point.',
   'hint.tool.dimension':
@@ -956,6 +967,8 @@ export const en = {
   'token.Ellipse': 'Ellipse',
   'token.EllipticalArc': 'Elliptical arc',
   'token.InterpolatingSpline': 'Spline',
+  'token.Text': 'Text',
+  'token.Stroke': 'Stroke',
   'token.ControlPointSpline': 'Control point spline',
   'token.Convert': 'Converted',
   'token.Offset': 'Offset',

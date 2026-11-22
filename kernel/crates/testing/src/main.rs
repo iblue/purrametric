@@ -406,16 +406,17 @@ fn calls(runner: &TestRunner, tests: &[PartTest], filters: &[String], json: bool
 /// The commands of the library, after `library`.
 fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
     let usage = "usage: pm-testing library fetch|verify|run|audit --data <directory> [--limit <n> | --unlimited] \
-                 [--jobs <n>] [--out <directory>] [--manifest <file>] [--ids <file>] [<id>…]";
+                 [--jobs <n>] [--out <directory>] [--manifest <file>] [--fonts <directory>] [--ids <file>] [<id>…]";
     let command = args.next().ok_or(usage)?;
     let (mut data, mut limit, mut unlimited, mut jobs) = (None, None, false, None);
-    let (mut out, mut ids) = (None, Vec::new());
+    let (mut out, mut ids, mut fonts) = (None, Vec::new(), None);
     let mut manifest_path = repository_library().join(MANIFEST_FILE);
     while let Some(arg) = args.next() {
         let mut value = |what: &str| args.next().ok_or(format!("{arg} needs {what}"));
         match arg.as_str() {
             "--data" => data = Some(PathBuf::from(value("a directory")?)),
             "--out" => out = Some(PathBuf::from(value("a directory")?)),
+            "--fonts" => fonts = Some(PathBuf::from(value("a directory")?)),
             "--manifest" => manifest_path = PathBuf::from(value("a file")?),
             "--limit" => limit = Some(value("a number")?.parse().map_err(|_| "--limit needs a number")?),
             "--ids" => {
@@ -430,6 +431,8 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
         }
     }
     let data = data.ok_or(usage)?;
+    // The fonts of texts are input data like the parts: by default the directory `fonts` beside the data.
+    let fonts = fonts.unwrap_or_else(|| data.join("..").join(FONT_DIRECTORY));
     let manifest = LibraryManifest::read(&manifest_path)?;
     let out = out.unwrap_or_else(|| {
         manifest_path
@@ -455,8 +458,8 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             eprintln!("the archives in {} match the manifest", data.display());
             Ok(())
         }
-        "worker" => library_run::worker(library_run::Job::Build, &manifest, &data),
-        "audit-worker" => library_run::worker(library_run::Job::Audit, &manifest, &data),
+        "worker" => library_run::worker(library_run::Job::Build, &manifest, &data, &fonts),
+        "audit-worker" => library_run::worker(library_run::Job::Audit, &manifest, &data, &fonts),
         "run" | "audit" => {
             let all = Library::open(&manifest, &data)?.ids().to_vec();
             if unlimited && limit.is_some() {
@@ -474,12 +477,26 @@ fn library(mut args: impl Iterator<Item = String>) -> Result<(), String> {
             let jobs = jobs.unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get()));
             let exe = std::env::current_exe().map_err(|e| format!("cannot find this program: {e}"))?;
             if command == "run" {
-                let results: Vec<LibraryResult> =
-                    library_run::run(library_run::Job::Build, &exe, &data, &manifest_path, selected, jobs);
+                let results: Vec<LibraryResult> = library_run::run(
+                    library_run::Job::Build,
+                    &exe,
+                    &data,
+                    &manifest_path,
+                    &fonts,
+                    selected,
+                    jobs,
+                );
                 print!("{}", library_run::write(&out, &results)?);
             } else {
-                let audits: Vec<LibraryAudit> =
-                    library_run::run(library_run::Job::Audit, &exe, &data, &manifest_path, selected, jobs);
+                let audits: Vec<LibraryAudit> = library_run::run(
+                    library_run::Job::Audit,
+                    &exe,
+                    &data,
+                    &manifest_path,
+                    &fonts,
+                    selected,
+                    jobs,
+                );
                 let path = library_run::write_audits(&out, &audits)?;
                 print!("{}", audit_report(&audits));
                 eprintln!("the audits are in {}", path.display());
@@ -562,25 +579,38 @@ fn robust_run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
 /// The directory in the temporary directory where `translate` writes the reproduction files of bugs.
 const TRANSLATE_BUG_DIRECTORY: &str = "purrametric-translate-bugs";
 
+/// The directory of the fonts of texts beside the data of the library, unless `--fonts` names another.
+const FONT_DIRECTORY: &str = "fonts";
+
 /// The part file of the program on standard input, up to and with the feature that fails, and how that feature failed.
 ///
 /// # Errors
 /// A text for the developer if the program cannot be read or translated.
 fn translate() -> Result<(String, Option<String>), String> {
+    let usage = "usage: pm-testing translate [--sketches <file>] [--fonts <directory>]";
     let mut args = std::env::args().skip(2);
-    let sketches = match args.next().as_deref() {
-        None => None,
-        Some("--sketches") => {
-            let path = args
-                .next()
-                .ok_or("translate --sketches requires a sketch-info JSON file")?;
-            if args.next().is_some() {
-                return Err("usage: pm-testing translate [--sketches <file>]".to_string());
+    let (mut sketches, mut fonts) = (None, None);
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--sketches" => {
+                let path = args
+                    .next()
+                    .ok_or("translate --sketches requires a sketch-info JSON file")?;
+                let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
+                sketches = Some(SketchSources::read(&json)?);
             }
-            let json = std::fs::read_to_string(&path).map_err(|e| format!("cannot read {path}: {e}"))?;
-            Some(SketchSources::read(&json)?)
+            "--fonts" => {
+                fonts = Some(PathBuf::from(
+                    args.next().ok_or("translate --fonts requires a directory")?,
+                ))
+            }
+            _ => return Err(usage.to_string()),
         }
-        Some(_) => return Err("usage: pm-testing translate [--sketches <file>]".to_string()),
+    }
+    // Without a directory of fonts a text is unsupported, as its font is missing.
+    let fonts: Box<dyn pm_font::FontSource> = match fonts {
+        Some(directory) => Box::new(pm_font::FontDirectory::new(directory)),
+        None => Box::new(pm_font::NoFonts),
     };
     let mut program = String::new();
     std::io::stdin()
@@ -588,7 +618,7 @@ fn translate() -> Result<(String, Option<String>), String> {
         .map_err(|e| format!("cannot read the program from standard input: {e}"))?;
     let bugs = std::env::temp_dir().join(TRANSLATE_BUG_DIRECTORY);
     let sink = std::sync::Arc::new(BugFiles::new(bugs, "translate".to_string()));
-    let translation = FeatureScriptTranslator
+    let translation = FeatureScriptTranslator { fonts: fonts.as_ref() }
         // Translating a program by hand needs no timeout, so the start of each feature is not reported.
         .translate_with_sketches(&program, sketches.as_ref(), sink, &mut |_| {})
         .map_err(|e| format!("the program cannot be translated: {e:?}"))?;

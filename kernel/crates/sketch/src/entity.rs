@@ -12,6 +12,7 @@ use pm_numerics::Vec3;
 
 use crate::curve::beyond_resolution;
 use crate::id::{DerivationId, SketchPointId};
+use crate::text::TextEntity;
 
 /// A point of a sketch: its own object with coordinates. Entities refer to points instead of storing coordinates.
 ///
@@ -68,6 +69,8 @@ pub enum EntityGeometry<P> {
     EllipticalArc(EllipticalArcEntity<P>),
     /// A spline through fit points.
     InterpolatingSpline(InterpolatingSplineEntity<P>),
+    /// A text set in a font: its curves are the strokes of its outline.
+    Text(TextEntity<P>),
 }
 
 /// A single point that means something on its own. Points that are only ends or centres of other entities need no
@@ -215,7 +218,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("the entity is a line, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -234,7 +238,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -253,7 +258,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -269,7 +275,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
-            | EntityGeometry::InterpolatingSpline(_) => None,
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => None,
         }
     }
 }
@@ -285,10 +292,12 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::Ellipse(_) => Token::Ellipse,
             EntityGeometry::EllipticalArc(_) => Token::EllipticalArc,
             EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
+            EntityGeometry::Text(_) => Token::Text,
         }
     }
 
-    /// The points the entity refers to, in the order of its fields; the fit points of a spline in their order.
+    /// The points the entity refers to, in the order of its fields; the fit points of a spline in their order; the
+    /// origin and the top of a text.
     ///
     /// # Cost
     /// One allocation of at most six references, or of the fit points of a spline.
@@ -308,11 +317,12 @@ impl<P: Clone> EntityGeometry<P> {
                 e.end.clone(),
             ],
             EntityGeometry::InterpolatingSpline(s) => s.points.clone(),
+            EntityGeometry::Text(t) => vec![t.origin.clone(), t.top.clone()],
         }
     }
 
     /// The start and end point of a line, an arc of a circle or an ellipse, or an open spline; empty for a closed
-    /// curve and a point entity.
+    /// curve, a point entity and a text, whose strokes end at no point of the sketch.
     pub fn ends(&self) -> Option<(P, P)> {
         match self {
             EntityGeometry::Line(l) => Some((l.start.clone(), l.end.clone())),
@@ -324,14 +334,15 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::InterpolatingSpline(_)
             | EntityGeometry::Point(_)
             | EntityGeometry::Circle(_)
-            | EntityGeometry::Ellipse(_) => None,
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::Text(_) => None,
         }
     }
 
     /// The points of the entity that lie on its curve by its definition, the ends first: start and end of a line;
     /// start, end and mid of an arc of a circle or an ellipse; the ends of the semi-axes of an ellipse; the point of a
-    /// point entity; none of a circle, whose only point is its centre; the fit points of a spline, of an open one its
-    /// first and its last before the others.
+    /// point entity; none of a circle, whose only point is its centre, and of a text, whose points lie off its
+    /// strokes; the fit points of a spline, of an open one its first and its last before the others.
     ///
     /// # Cost
     /// No allocation; at most three references, or the fit points of a spline.
@@ -340,7 +351,7 @@ impl<P: Clone> EntityGeometry<P> {
         let (points, inner) = match self {
             EntityGeometry::Point(p) => ([Some(p.point.clone()), None, None], none),
             EntityGeometry::Line(l) => ([Some(l.start.clone()), Some(l.end.clone()), None], none),
-            EntityGeometry::Circle(_) => ([None, None, None], none),
+            EntityGeometry::Circle(_) | EntityGeometry::Text(_) => ([None, None, None], none),
             EntityGeometry::Arc(a) => ([Some(a.start.clone()), Some(a.end.clone()), Some(a.mid.clone())], none),
             EntityGeometry::Ellipse(e) => ([Some(e.major.clone()), Some(e.minor.clone()), None], none),
             EntityGeometry::EllipticalArc(e) => {
@@ -400,6 +411,11 @@ impl<P: Clone> EntityGeometry<P> {
                 points: s.points.iter().map(&mut f).collect::<Result<_, _>>()?,
                 ends: s.ends,
             }),
+            EntityGeometry::Text(t) => EntityGeometry::Text(TextEntity {
+                origin: f(&t.origin)?,
+                top: f(&t.top)?,
+                content: t.content.clone(),
+            }),
         })
     }
 
@@ -415,7 +431,8 @@ impl<P: Clone> EntityGeometry<P> {
 impl<P: Clone + PartialEq> EntityGeometry<P> {
     /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start,
     /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
-    /// of it, any two fit points of a spline), a spline has fewer fit points than its kind needs
+    /// of it, any two fit points of a spline, the origin and the top of a text), a spline has fewer fit points than
+    /// its kind needs
     /// ([`InterpolatingSplineEntity::fewest_points`]), or a circle has no radius above the linear resolution.
     ///
     /// # Cost
@@ -426,6 +443,7 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             EntityGeometry::Point(_) => false,
             EntityGeometry::Circle(c) => !beyond_resolution(c.radius),
             EntityGeometry::Line(l) => l.start == l.end,
+            EntityGeometry::Text(t) => t.origin == t.top,
             EntityGeometry::Arc(a) => repeats(&[&a.center, &a.start, &a.mid, &a.end]),
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => {

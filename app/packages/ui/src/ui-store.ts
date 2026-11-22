@@ -16,7 +16,7 @@ import {
 import { type Locale, LOCALES, preferredLocale } from './i18n/i18n';
 import type { PickedObject } from './features/feature-module';
 import type { DimensionDraft, ValuePlace } from './modes/sketch/dimensions';
-import type { SketchToolId } from './modes/sketch/tools';
+import { DEFAULT_TEXT_FONT, type SketchToolId, type TextDraft } from './modes/sketch/tools';
 
 /** The tabs of the command toolbar; `debug` only where a debugger of the kernel is available. */
 export type CommandTab = 'features' | 'surfaces' | 'sketch' | 'evaluate' | 'debug';
@@ -113,6 +113,8 @@ export interface UiState {
   readonly sketchTool: SketchToolId;
   /** Whether the drawing tools create construction geometry. */
   readonly construction: boolean;
+  /** The string and the font the text tool places. */
+  readonly textDraft: TextDraft;
   /** Whether the open sketch shows its grid. */
   readonly gridShown: boolean;
   /** Whether a free position in a sketch snaps to the grid. */
@@ -390,6 +392,7 @@ export function createUiStore(
     featureTab: recalled?.featureTab ?? 'features',
     sketchTool: 'select',
     construction: false,
+    textDraft: { text: '', font: DEFAULT_TEXT_FONT },
     gridShown: false,
     gridSnap: false,
     angleRaster: false,

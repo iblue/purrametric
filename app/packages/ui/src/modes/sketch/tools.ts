@@ -24,6 +24,7 @@ export type SketchToolId =
   | 'threePointArc'
   | 'tangentArc'
   | 'spline'
+  | 'text'
   | 'point'
   | 'dimension'
   | 'trim';
@@ -89,10 +90,24 @@ export type ToolEffect =
   /** Leave the tool for the selection. */
   | { readonly type: 'exitTool' };
 
+/** The text the text tool places: its string (lines separated by a line feed) and the name of its font. */
+export interface TextDraft {
+  readonly text: string;
+  readonly font: string;
+}
+
+/**
+ * The font a new text is set in until the user names another: Open Sans, an open font of the Latin, Greek and Cyrillic
+ * scripts that the kernel's fonts are expected to have.
+ */
+export const DEFAULT_TEXT_FONT = 'OpenSans-Regular.ttf';
+
 /** What a tool may read. */
 export interface ToolContext {
   /** Whether new entities are construction geometry. */
   readonly construction: boolean;
+  /** The text the text tool places. */
+  readonly text: TextDraft;
   readonly lookup: SketchLookup;
   /** What the lookup does not hold of the curves outside the sketch. */
   readonly outside: OutsideCurves;

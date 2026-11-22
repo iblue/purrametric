@@ -8,6 +8,7 @@
 //! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
 //! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
 //! | spline | `Nurbs`: the cubic B-spline through the fit points at their centripetal nodes ([`NurbsCurve::interpolating`]), its ends as given, or periodic | [0, 1], from the first fit point to the last (of a closed one back to the first) |
+//! | text | no single curve: one curve per stroke, a `Line` or a quadratic Bézier `Nurbs` (see the texts) | a line over its length, a quadratic piece over [0, 1], in the direction of the outline |
 //!
 //! A circle of a sketch always runs counterclockwise, however it was drawn, so the side of a region at a circle is
 //! unique. A spline runs in the order of its fit points.
@@ -20,6 +21,7 @@ use std::sync::Arc;
 use pm_geometry::{
     Circle, Curve, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from, representative_up_to,
 };
+use pm_naming::{Name, NameBody, Token};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
 };
@@ -27,15 +29,17 @@ use pm_numerics::{
 use crate::area_sense;
 use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
-use crate::id::{EntityId, SketchPointId};
+use crate::id::{EntityId, SketchObject, SketchPointId};
 use crate::sketch::Sketch;
+use crate::text::{placed_strokes, placed_strokes_of, stroke_index, stroke_name};
 
 /// An entity as a curve of the geometry, in the coordinates of the sketch (z = 0), running in the direction of the
 /// entity; the side of a region refers to this direction.
 ///
 /// Invariant: t0 < t1; for a closed entity t1 − t0 is the period, and `start` and `end` are empty; otherwise
 /// `start` is the point of the entity at t0 and `end` the one at t1, within the sketch resolution. Established by
-/// [`Sketch::entity_curve`]. A curve placed without points of a sketch (see the snap points) has no `start` and `end`.
+/// [`Sketch::entity_curve`]. A curve placed without points of a sketch (see the snap points) and a stroke of a text,
+/// which ends at no point of the sketch, have no `start` and `end`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct EntityCurve {
     /// The curve.
@@ -74,6 +78,15 @@ impl EntityCurve {
     }
 }
 
+/// A curve of an entity with its name: the name of the entity, or of the stroke of a text it is.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamedCurve {
+    /// The name of the entity, or of the stroke.
+    pub name: Name,
+    /// The curve.
+    pub curve: EntityCurve,
+}
+
 /// A curve of an entity placed at given positions, without the points it came from.
 ///
 /// Invariant: as [`EntityCurve`]. Established by [`placed_curve`].
@@ -94,7 +107,7 @@ pub(crate) struct PlacedCurve {
 pub(crate) struct Degenerate;
 
 /// The curve of an entity whose points lie at the given positions (z = 0), by the table of the module. Empty for a
-/// point entity.
+/// point entity and a text, which has no single curve but its strokes ([`crate::text`]).
 ///
 /// # Errors
 /// [`Degenerate`] for a line or a radius not above the linear resolution, an arc whose start, mid and end lie on a
@@ -106,7 +119,7 @@ pub(crate) struct Degenerate;
 /// interpolation ([`NurbsCurve::interpolating`]).
 pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<PlacedCurve>, Degenerate> {
     match geometry {
-        EntityGeometry::Point(_) => Ok(None),
+        EntityGeometry::Point(_) | EntityGeometry::Text(_) => Ok(None),
         EntityGeometry::InterpolatingSpline(s) => spline_curve(s).map(Some),
         EntityGeometry::Line(l) => {
             if l.start.coincides(l.end, LINEAR_RESOLUTION) {
@@ -280,7 +293,8 @@ pub(crate) fn arc_sense(start: Vec2, mid: Vec2, end: Vec2) -> Comparison {
 }
 
 impl Sketch {
-    /// The entity as a curve of the geometry, by the table of the module. Empty for a point entity.
+    /// The entity as a curve of the geometry, by the table of the module. Empty for a point entity and a text, whose
+    /// curves are its strokes ([`Sketch::entity_curves`]).
     ///
     /// # Preconditions
     /// The entity exists in this sketch.
@@ -309,6 +323,102 @@ impl Sketch {
             closed: curve.closed,
             start,
             end,
+        }))
+    }
+
+    /// Every curve of the entity with its name: the curve of the entity named after it, none of a point entity, and
+    /// of a text its strokes in their order, each named after its stroke ([`crate::stroke_name`]).
+    ///
+    /// # Preconditions
+    /// The entity exists in this sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] if the entity or a stroke of it gives no valid curve at its solved position.
+    ///
+    /// # Cost
+    /// As [`Sketch::entity_curve`]; for a text O(pieces of its outline) and a curve per stroke.
+    pub fn entity_curves(&self, entity: EntityId) -> Result<Vec<NamedCurve>, SketchError> {
+        let e = self.entity(entity);
+        let EntityGeometry::Text(text) = &e.geometry else {
+            return Ok(self
+                .entity_curve(entity)?
+                .map(|curve| NamedCurve {
+                    name: e.name.clone(),
+                    curve,
+                })
+                .into_iter()
+                .collect());
+        };
+        let strokes = placed_strokes(
+            self.point(text.origin).position,
+            self.point(text.top).position,
+            text.content.outline(),
+        )
+        .map_err(|Degenerate| SketchError::Degenerate(e.name.clone()))?;
+        Ok(strokes
+            .into_iter()
+            .enumerate()
+            .map(|(i, placed)| NamedCurve {
+                name: stroke_name(&e.name, i),
+                curve: EntityCurve {
+                    curve: placed.curve,
+                    t0: placed.t0,
+                    t1: placed.t1,
+                    closed: placed.closed,
+                    start: None,
+                    end: None,
+                },
+            })
+            .collect())
+    }
+
+    /// The curve of an entity or of a stroke of a text, by its name, as [`Sketch::entity_curves`] gives it. Empty for a
+    /// point entity, a text (whose curves are its strokes), and a name that is neither an object nor a stroke of this
+    /// sketch.
+    ///
+    /// # Errors
+    /// [`SketchError::Degenerate`] as for [`Sketch::entity_curves`].
+    ///
+    /// # Cost
+    /// A lookup of the name; for a stroke O(pieces of the outline) to find its piece, and its curve.
+    pub fn named_curve(&self, name: &Name) -> Result<Option<EntityCurve>, SketchError> {
+        if let Ok(object) = self.object(name) {
+            return match object {
+                SketchObject::Entity(id) => self.entity_curve(id),
+                SketchObject::Point(_) | SketchObject::Constraint(_) | SketchObject::Derivation(_) => Ok(None),
+            };
+        }
+        let NameBody::Numbered {
+            owner: Some(owner),
+            kind: Token::Stroke,
+            ..
+        } = name.body()
+        else {
+            return Ok(None);
+        };
+        let Ok(SketchObject::Entity(id)) = self.object(owner) else {
+            return Ok(None);
+        };
+        let e = self.entity(id);
+        let (EntityGeometry::Text(text), Some(index)) = (&e.geometry, stroke_index(name, &e.name)) else {
+            return Ok(None);
+        };
+        let Some(piece) = text.content.outline().pieces().nth(index) else {
+            return Ok(None);
+        };
+        let placed = placed_strokes_of(
+            self.point(text.origin).position,
+            self.point(text.top).position,
+            std::slice::from_ref(piece),
+        )
+        .map_err(|Degenerate| SketchError::Degenerate(e.name.clone()))?;
+        Ok(placed.into_iter().next().map(|p| EntityCurve {
+            curve: p.curve,
+            t0: p.t0,
+            t1: p.t1,
+            closed: p.closed,
+            start: None,
+            end: None,
         }))
     }
 }

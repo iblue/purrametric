@@ -83,13 +83,14 @@ use pm_numerics::{
     atan2, classify, compare_exact, compare_with_tolerance, sin_cos,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, InterpolatingSplineEntity,
-    LineEntity, PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
+    ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity,
+    PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
 };
 use pm_topology::{BodyKind, BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
+use pm_font::FontSource;
 
 mod bodies;
 mod dependency;
@@ -99,6 +100,7 @@ mod shell;
 mod spline;
 mod surface;
 mod sweep;
+mod text;
 mod transform;
 
 use hole::hole_instance;
@@ -244,13 +246,17 @@ fn sketch_entity_order(face: &Name) -> Option<(u8, u32)> {
     }
 }
 
-/// The translator of FeatureScript programs into parts. Without state.
+/// The translator of FeatureScript programs into parts, with the fonts of their texts.
 ///
 /// `translate` takes the sink of the bugs of the part and returns how the last regeneration ended: the translation
 /// regenerates every feature to resolve the queries of the next, so the caller does not regenerate again.
-pub struct FeatureScriptTranslator;
+#[derive(Clone, Copy, Debug)]
+pub struct FeatureScriptTranslator<'a> {
+    /// Where the fonts of the texts of a program come from.
+    pub fonts: &'a dyn FontSource,
+}
 
-impl FeatureScriptTranslator {
+impl FeatureScriptTranslator<'_> {
     /// Translates `program` into a part whose bugs go to `sink`. The features are inserted and regenerated one by
     /// one; the translation stops at the first feature that fails, which the result carries. Before the work of each
     /// feature (resolving its queries, solving its sketch, regenerating it) `started` gets the index the feature
@@ -329,6 +335,7 @@ impl FeatureScriptTranslator {
             hole_points: BTreeMap::new(),
             open: None,
             started,
+            fonts: self.fonts,
         };
         for call in calls {
             if let Err(failure) = builder.call(call)? {
@@ -367,6 +374,10 @@ struct OpenSketch {
     /// The edit that creates the point at the start of the first line or arc that is no construction geometry, as the
     /// program draws it.
     first_start: Option<usize>,
+    /// The texts whose place the initial guess has not given yet.
+    texts: Vec<text::PendingText>,
+    /// The ids of the texts placed so far, whose strokes queries name.
+    placed_texts: Vec<String>,
 }
 
 /// The state of a translation.
@@ -410,6 +421,8 @@ struct Builder<'a> {
     open: Option<OpenSketch>,
     /// Told the index of every feature before its work, see [`FeatureScriptTranslator::translate`].
     started: &'a mut dyn FnMut(usize),
+    /// Where the fonts of texts come from.
+    fonts: &'a dyn FontSource,
 }
 
 /// The outcome of a call: done, or the failure of the feature it inserted.
@@ -421,7 +434,8 @@ impl Builder<'_> {
         match f {
             "newSketch" => self.new_sketch(&call.args),
             "skSolve" => self.solve(),
-            "skSetInitialGuess" => Ok(Ok(())),
+            "skSetInitialGuess" => self.initial_guess(&call.args),
+            "skText" => self.text(&call.args),
             "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" | "skFitSpline" => {
                 self.entity(f, &call.args)
             }
@@ -487,6 +501,8 @@ impl Builder<'_> {
             ends: Vec::new(),
             entities: Vec::new(),
             first_start: None,
+            texts: Vec::new(),
+            placed_texts: Vec::new(),
         });
         Ok(Ok(()))
     }
@@ -561,6 +577,9 @@ impl Builder<'_> {
     /// Builds the open sketch, inserts it and regenerates it.
     fn solve(&mut self) -> Step {
         let open = self.open.take().ok_or_else(|| syntax("skSolve outside a sketch"))?;
+        if !open.texts.is_empty() {
+            return Err(unsupported("skText without an initial guess"));
+        }
         (self.started)(self.part.features().len());
         let name = self.part.new_feature_name(Token::Sketch);
         let at = self.part.features().len();
@@ -588,11 +607,24 @@ impl Builder<'_> {
                 }));
             }
         };
-        let entities: BTreeMap<String, Name> = open
+        let mut entities: BTreeMap<String, Name> = open
             .entities
             .into_iter()
             .map(|(id, edit)| (id, names[edit][0].clone()))
             .collect();
+        // The strokes of a text by the ids CADFS gives them, the pieces of its outline in their order.
+        for id in &open.placed_texts {
+            let name = entities[id].clone();
+            let Ok(SketchObject::Entity(text)) = sketch.object(&name) else {
+                panic!("a placed text is an entity of its sketch");
+            };
+            let EntityGeometry::Text(t) = &sketch.entity(text).geometry else {
+                panic!("a placed text is a text");
+            };
+            for k in 0..t.content.outline().piece_count() {
+                entities.insert(text::stroke_id(id, k), pm_sketch::stroke_name(&name, k));
+            }
+        }
         if let Some(directions) = self.circle_directions.as_ref().and_then(|d| d.get(&open.id)) {
             for (id, direction) in directions {
                 if let Some(entity) = entities.get(id) {
@@ -2921,16 +2953,10 @@ impl Builder<'_> {
     /// # Cost
     /// One measurement per segment of the loops of the regions of that sketch.
     fn carriers(&self, entity: &Name) -> Vec<Name> {
-        let NameBody::Numbered { owner: Some(owner), .. } = entity.body() else {
+        let Some(entry) = entity.owning_feature().and_then(|sketch| self.state().sketch(&sketch)) else {
             return Vec::new();
         };
-        let Some(entry) = self.state().sketch(owner) else {
-            return Vec::new();
-        };
-        let Ok(SketchObject::Entity(id)) = entry.sketch.object(entity) else {
-            return Vec::new();
-        };
-        let Ok(Some(curve)) = entry.sketch.entity_curve(id) else {
+        let Ok(Some(curve)) = entry.sketch.named_curve(entity) else {
             return Vec::new();
         };
         let mut found: Vec<Name> = entry
@@ -3488,21 +3514,28 @@ impl Builder<'_> {
     /// O(s log s) for the s segments of the loops of all regions, and per corner of a region a comparison with the
     /// ends of the edges on the outer boundary; sketches of the library have at most a few hundred segments.
     fn inner_regions(&self, id: &str, regions: &[Region]) -> Result<Vec<Name>, TranslationError> {
-        let sketch = &self.sketch_entry(id)?.sketch;
-        let entity = |name: &Name| match sketch.object(name) {
-            Ok(SketchObject::Entity(id)) => id,
-            _ => panic!(
-                "{} bounds a region of the sketch but is no entity of it",
-                name.to_text()
-            ),
+        self.sketch_entry(id)?;
+        // The curves the edges lie on (entities, strokes of texts), sorted, each once: an edge is told by its curve's
+        // index among them.
+        let mut curves: Vec<&Name> = regions
+            .iter()
+            .flat_map(|r| r.loops.iter().flat_map(|l| &l.segments))
+            .map(|s| &s.entity)
+            .collect();
+        curves.sort();
+        curves.dedup();
+        let curve = |name: &Name| {
+            curves
+                .binary_search(&name)
+                .expect("every curve of a segment is among the curves")
         };
-        // Per edge of the plane graph of the sketch, by its entity and range, which are the same on both its sides:
+        // Per edge of the plane graph of the sketch, by its curve and its range, which are the same on both its sides:
         // the regions it bounds.
-        let mut edges: BTreeMap<(EntityId, u64, u64), RegionEdge> = BTreeMap::new();
+        let mut edges: BTreeMap<(usize, u64, u64), RegionEdge> = BTreeMap::new();
         for (i, region) in regions.iter().enumerate() {
             for s in region.loops.iter().flat_map(|l| &l.segments) {
                 edges
-                    .entry((entity(&s.entity), s.t0.to_bits(), s.t1.to_bits()))
+                    .entry((curve(&s.entity), s.t0.to_bits(), s.t1.to_bits()))
                     .or_insert_with(|| RegionEdge {
                         regions: Vec::new(),
                         ends: [s.curve.eval(s.t0), s.curve.eval(s.t1)],
@@ -3579,10 +3612,6 @@ impl Builder<'_> {
             return Ok(None);
         };
         let solved = &self.sketch_entry(sketch)?.sketch;
-        let id_of = |name: &Name| match solved.object(name) {
-            Ok(SketchObject::Entity(id)) => Ok(id),
-            _ => Err(TranslationError::Query(format!("no entity {}", name.to_text()))),
-        };
         let mut edges = Vec::new();
         for (edge, sense) in topology(data).ok_or_else(|| query_error("the edges of an imprint", query))? {
             let entity = match imprinted_entity(edge) {
@@ -3647,7 +3676,7 @@ impl Builder<'_> {
                     (Some("INTERSECT"), [a, b, others @ ..]) => {
                         let intersections = |x: &Name, y: &Name| {
                             solved
-                                .entity_intersections(id_of(x)?, id_of(y)?)
+                                .curve_intersections(x, y)
                                 .map_err(|e| TranslationError::Query(format!("{e:?}")))
                         };
                         let mut hits = intersections(a, b)?;
@@ -3676,9 +3705,11 @@ impl Builder<'_> {
                             None => hits.iter().map(|h| h.position).collect(),
                         }
                     }
-                    (Some("IMPRINT"), [a]) => match solved.entity(id_of(a)?).geometry.ends() {
-                        Some((start, end)) => vec![solved.point(start).position, solved.point(end).position],
-                        None => Vec::new(),
+                    // The ends of an open curve, an entity or a stroke of a text; a closed one has none.
+                    (Some("IMPRINT"), [a]) => match solved.named_curve(a) {
+                        Ok(Some(c)) if !c.closed => vec![c.curve.eval(c.t0), c.curve.eval(c.t1)],
+                        Ok(_) => Vec::new(),
+                        Err(_) => return Err(TranslationError::Query(format!("no entity {}", a.to_text()))),
                     },
                     _ => return Err(query_error("a vertex of an imprint edge", query)),
                 };
@@ -4510,13 +4541,10 @@ impl ImprintEdge {
                     Some(reversal) => reversal,
                     None if segment.entity == self.entity => false,
                     None => {
-                        let Ok(SketchObject::Entity(id)) = sketch.object(&self.entity) else {
-                            return Err(TranslationError::Query(format!("no entity {}", self.entity.to_text())));
-                        };
                         let curve = sketch
-                            .entity_curve(id)
+                            .named_curve(&self.entity)
                             .map_err(|e| TranslationError::Query(format!("{e:?}")))?
-                            .expect("an entity of a region's boundary has a curve");
+                            .ok_or_else(|| TranslationError::Query(format!("no entity {}", self.entity.to_text())))?;
                         let t = 0.5 * (segment.t0 + segment.t1);
                         let (s, _) = curve.curve.project(segment.curve.eval(t), curve.t0, curve.t1);
                         let tangent = curve
@@ -5857,7 +5885,7 @@ mod tests {
     use pm_numerics::{acos, sqrt};
 
     /// A sink for programs that cause no bug.
-    struct NoBugs;
+    pub(super) struct NoBugs;
 
     impl BugSink for NoBugs {
         fn write(&self, _file: BugFile) -> BugId {
@@ -5925,8 +5953,12 @@ mod tests {
         format!("qUnion([{}])", queries.join(", "))
     }
 
+    /// The translation of `statements` with the sample font of the font crate under every name.
     pub(super) fn translate(statements: &str) -> Result<Translation, TranslationError> {
-        FeatureScriptTranslator.translate(&program(statements), Arc::new(NoBugs), &mut |_| {})
+        let translator = FeatureScriptTranslator {
+            fonts: &pm_font::test_support::SampleFonts,
+        };
+        translator.translate(&program(statements), Arc::new(NoBugs), &mut |_| {})
     }
 
     /// The volumes of the bodies of the last state of a translation, sorted.
@@ -6982,14 +7014,16 @@ mod tests {
                  "geometry":{"clockWise":true}}]}]}"#,
         )
         .expect("source sketches");
-        let translation = FeatureScriptTranslator
-            .translate_with_sketches(
-                &self::program(&program),
-                Some(&sources),
-                Arc::new(crate::runner::BugFiles::new(std::env::temp_dir(), "arc".to_string())),
-                &mut |_| {},
-            )
-            .expect("translated");
+        let translation = FeatureScriptTranslator {
+            fonts: &pm_font::NoFonts,
+        }
+        .translate_with_sketches(
+            &self::program(&program),
+            Some(&sources),
+            Arc::new(crate::runner::BugFiles::new(std::env::temp_dir(), "arc".to_string())),
+            &mut |_| {},
+        )
+        .expect("translated");
         assert_volumes(&translation, &[std::f64::consts::PI * 100.0 / 2.0]);
     }
 
@@ -7293,9 +7327,11 @@ mod tests {
             \"operationType\": NewBodyOperationType.REMOVE, \"oppositeDirection\": true, \"depth\": 5 * mm}});",
             on_cap(&base, false, circles)
         );
-        let got = FeatureScriptTranslator
-            .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
-            .expect("translated");
+        let got = FeatureScriptTranslator {
+            fonts: &pm_font::NoFonts,
+        }
+        .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+        .expect("translated");
         assert!(got.result.is_ok(), "{:?}", got.result);
         assert_volumes(&got, &[1000.0 - 10.0 * std::f64::consts::PI]);
         let canonical = translate(&statements.replace("-1.0", "1.0")).expect("canonical queries");
@@ -7304,7 +7340,10 @@ mod tests {
             volumes(&got),
             "canonical circles describe the same two holes"
         );
-        let failure = FeatureScriptTranslator.translate_with_sketches(
+        let failure = FeatureScriptTranslator {
+            fonts: &pm_font::NoFonts,
+        }
+        .translate_with_sketches(
             &program(&statements),
             Some(&SketchSources::default()),
             Arc::new(NoBugs),
@@ -7338,9 +7377,11 @@ mod tests {
         let expected =
             translate(&format!("{sketch}\n{}", extrude("F1", &union(&[canonical]), 1.0))).expect("canonical query");
         let statements = format!("{sketch}\n{}", extrude("F1", &union(&[original]), 1.0));
-        let got = FeatureScriptTranslator
-            .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
-            .expect("original query");
+        let got = FeatureScriptTranslator {
+            fonts: &pm_font::NoFonts,
+        }
+        .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+        .expect("original query");
         assert!(got.result.is_ok());
         assert_volumes(&got, &[100.0 - std::f64::consts::PI * 25.0 / 2.0]);
         assert!(
@@ -7378,9 +7419,11 @@ mod tests {
                         extrude("F3", &imprint_of_f2("E10", 1.0), 1.0)
                     );
                     let expected = translate(&canonical).expect("canonical translation");
-                    let got = FeatureScriptTranslator
-                        .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
-                        .expect("source translation");
+                    let got = FeatureScriptTranslator {
+                        fonts: &pm_font::NoFonts,
+                    }
+                    .translate_with_sketches(&program(&statements), Some(&source), Arc::new(NoBugs), &mut |_| {})
+                    .expect("source translation");
                     assert_volumes(&got, &volumes(&expected));
                 }
             }
@@ -9514,7 +9557,11 @@ mod tests {
              {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
              {{ \"sheetProfileEntities\" : qUnion([{ORIGIN}]) }}]}});"
         ));
-        match FeatureScriptTranslator.translate(&program, Arc::new(NoBugs), &mut |_| {}) {
+        match (FeatureScriptTranslator {
+            fonts: &pm_font::NoFonts,
+        })
+        .translate(&program, Arc::new(NoBugs), &mut |_| {})
+        {
             Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft point section"),
             other => panic!("{:?}", other.map(|t| t.result.is_ok())),
         }

@@ -245,7 +245,8 @@ impl TestRunner {
         let timed = || -> Result<Vec<(Regenerated, Vec<FeatureTime>)>, String> {
             (0..test.budget.runs(self.timing))
                 .map(|_| {
-                    let opened = read_part(&content).map_err(|r| format!("the part file is refused: {r:?}"))?;
+                    let opened = read_part(&content, &pm_font::NoFonts)
+                        .map_err(|r| format!("the part file is refused: {r:?}"))?;
                     Ok(self.regenerate_timed(test, opened))
                 })
                 .collect()
@@ -326,7 +327,7 @@ impl TestRunner {
         if part.exists() || expectations.exists() {
             return Err(format!("the test {name} exists"));
         }
-        read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        read_part(content, &pm_font::NoFonts).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
         let draft = PartTest {
             name: name.to_string(),
             description: description.to_string(),
@@ -417,7 +418,9 @@ impl TestRunner {
     pub fn sweep_fillet(&self, test: &PartTest, fillet: &str, radii: &[f64]) -> Result<Vec<SweepPoint>, String> {
         let PartSource::File(path) = &test.source;
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let read = || read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"));
+        let read = || {
+            read_part(&content, &pm_font::NoFonts).map_err(|refusal| format!("the part file is refused: {refusal:?}"))
+        };
         let at = read()?
             .features
             .iter()
@@ -448,7 +451,8 @@ impl TestRunner {
     /// # Errors
     /// A text for the developer if the file is refused.
     fn regenerate(&self, test: &PartTest, content: &str, level: TraceLevel) -> Result<Regenerated, String> {
-        let opened = read_part(content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        let opened = read_part(content, &pm_font::NoFonts)
+            .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
         Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
     }
 
@@ -546,7 +550,8 @@ impl TestRunner {
     fn regenerate_measured(&self, test: &PartTest, level: TraceLevel) -> Result<Regenerated, String> {
         let PartSource::File(path) = &test.source;
         let content = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let opened = read_part(&content).map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
+        let opened = read_part(&content, &pm_font::NoFonts)
+            .map_err(|refusal| format!("the part file is refused: {refusal:?}"))?;
         Ok(self.regenerate_opened(test, opened, level, monotonic_clock))
     }
 

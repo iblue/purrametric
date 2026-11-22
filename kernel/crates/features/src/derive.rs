@@ -285,7 +285,7 @@ impl State {
                     .sketch
                     .entities()
                     .filter(|(_, e)| !e.construction && !matches!(e.geometry, EntityGeometry::Point(_)))
-                    .filter_map(move |(e, _)| self.entity_source(s, e))
+                    .flat_map(move |(e, _)| self.entity_sources(s, e))
             });
         let mut curves = Vec::new();
         for source in edges.chain(entities) {
@@ -421,7 +421,7 @@ impl State {
                 .collect(),
             Located::Edge(e) => vec![Source::Curve(Box::new(self.edge_source(e)))],
             Located::Vertex(v) => vec![Source::Point(self.name_of(hit), self.world().vertex(v).point())],
-            Located::SketchEntity(s, e) => self.entity_source(s, e).into_iter().collect(),
+            Located::SketchEntity(s, e) => self.entity_sources(s, e),
             Located::SketchPoint(s, p) => {
                 let entry = self.sketch_at(s);
                 let point = entry.sketch.point(p);
@@ -462,9 +462,10 @@ impl State {
         }
     }
 
-    /// An entity of a sketch: its curve carried into the world with its points by their names, or the point of a point
-    /// entity; nothing for an entity that is degenerate where it was solved (a solved sketch of a state has none).
-    fn entity_source(&self, s: u32, e: EntityId) -> Option<Source> {
+    /// An entity of a sketch: its curve carried into the world with its points by their names, the point of a point
+    /// entity, or the strokes of a text, each a curve of its own named after its stroke; nothing for an entity that is
+    /// degenerate where it was solved (a solved sketch of a state has none).
+    fn entity_sources(&self, s: u32, e: EntityId) -> Vec<Source> {
         let entry = self.sketch_at(s);
         let sketch = &entry.sketch;
         let to_world = sketch.frame().to_world();
@@ -476,7 +477,25 @@ impl State {
         let (center, mid) = match &entity.geometry {
             EntityGeometry::Point(p) => {
                 let (name, at) = point(p.point);
-                return Some(Source::Point(name, at));
+                return vec![Source::Point(name, at)];
+            }
+            EntityGeometry::Text(_) => {
+                let strokes = sketch.entity_curves(e).unwrap_or_default();
+                return strokes
+                    .into_iter()
+                    .map(|stroke| {
+                        Source::Curve(Box::new(CurveSource {
+                            center: role(Token::Center, &stroke.name),
+                            mid: role(Token::Mid, &stroke.name),
+                            curve: stroke.curve.curve.transformed(&to_world),
+                            t0: stroke.curve.t0,
+                            t1: stroke.curve.t1,
+                            tol: LINEAR_RESOLUTION,
+                            ends: None,
+                            name: stroke.name,
+                        }))
+                    })
+                    .collect();
             }
             EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) => {
                 (role(Token::Center, &entity.name), role(Token::Mid, &entity.name))
@@ -486,12 +505,14 @@ impl State {
             EntityGeometry::Ellipse(el) => (projected(&point(el.center).0), role(Token::Mid, &entity.name)),
             EntityGeometry::EllipticalArc(el) => (projected(&point(el.center).0), projected(&point(el.mid).0)),
         };
-        let c = sketch.entity_curve(e).ok()??;
+        let Some(c) = sketch.entity_curve(e).ok().flatten() else {
+            return Vec::new();
+        };
         let ends = match (c.start, c.end) {
             (Some(a), Some(b)) => Some([point(a), point(b)]),
             _ => None,
         };
-        Some(Source::Curve(Box::new(CurveSource {
+        vec![Source::Curve(Box::new(CurveSource {
             name: entity.name.clone(),
             curve: c.curve.transformed(&to_world),
             t0: c.t0,
@@ -500,7 +521,7 @@ impl State {
             ends,
             center,
             mid,
-        })))
+        }))]
     }
 }
 

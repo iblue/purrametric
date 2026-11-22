@@ -523,9 +523,12 @@ impl State {
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
                 let into = entry.sketch.frame().to_world().then(frame);
-                match entry.sketch.entity_curve(e) {
-                    Ok(Some(c)) => Some(c.curve.transformed(&into).bounding_box(c.t0, c.t1)),
-                    Ok(None) => {
+                // The box of its curves: one, or the strokes of a text; of a point entity its point.
+                match entry.sketch.entity_curves(e) {
+                    Ok(curves) if !curves.is_empty() => Some(curves.iter().fold(Box3::empty(), |b, n| {
+                        b.union(&n.curve.curve.transformed(&into).bounding_box(n.curve.t0, n.curve.t1))
+                    })),
+                    Ok(_) => {
                         let points = entry.sketch.entity(e).geometry.points();
                         let at = |p| into.apply_point(entry.sketch.point(p).position);
                         Some(Box3::from_points(points.into_iter().map(at)))

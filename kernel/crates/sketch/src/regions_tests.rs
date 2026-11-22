@@ -517,22 +517,32 @@ fn the_intersections_of_two_entities_come_along_the_first() {
     let apart = line(&mut s, e, f);
     let root3 = pm_numerics::sqrt(3.0);
     let (west, east) = (Vec3::new(-root3, 1.0, 0.0), Vec3::new(root3, 1.0, 0.0));
-    let along_line = s.entity_intersections(across, k).expect("intersects");
+    let along_line = s
+        .curve_intersections(&s.entity(across).name, &s.entity(k).name)
+        .expect("intersects");
     assert_eq!(along_line.len(), 2);
     assert!(along_line[0].position.dist(west) < 1e-9 && along_line[1].position.dist(east) < 1e-9);
     assert!(along_line[0].t < along_line[1].t);
     // Along the circle, counterclockwise from +x: the other order, and the parameters swapped.
-    let along_circle = s.entity_intersections(k, across).expect("intersects");
+    let along_circle = s
+        .curve_intersections(&s.entity(k).name, &s.entity(across).name)
+        .expect("intersects");
     assert!(along_circle[0].position.dist(east) < 1e-9 && along_circle[1].position.dist(west) < 1e-9);
     assert_eq!(
         (along_circle[0].t, along_circle[0].s),
         (along_line[1].s, along_line[1].t)
     );
     // An end on the other entity is an intersection; entities apart have none.
-    let at_end = s.entity_intersections(ending, k).expect("intersects");
+    let at_end = s
+        .curve_intersections(&s.entity(ending).name, &s.entity(k).name)
+        .expect("intersects");
     assert_eq!(at_end.len(), 1);
     assert!(at_end[0].position.dist(Vec3::new(0.0, -2.0, 0.0)) < 1e-9);
-    assert!(s.entity_intersections(apart, k).expect("intersects").is_empty());
+    assert!(
+        s.curve_intersections(&s.entity(apart).name, &s.entity(k).name)
+            .expect("intersects")
+            .is_empty()
+    );
 }
 
 #[test]

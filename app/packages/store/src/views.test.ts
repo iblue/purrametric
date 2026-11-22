@@ -8,7 +8,7 @@ import { type AppState, createApp } from './app-store';
 import { memoryLibrary } from './part-library';
 import { REGION_NAMES } from './held.fixture';
 import { activeView, bodyNames, isReady, selectedFeature, shownAnswer, sketchHolds, sketchStatus } from './selectors';
-import { bodyOfFace, isTopologyOf, sketchOfRegion, sketchProfile, viewObjects, viewPolyline } from './views';
+import { bodyOfFace, isTopologyOf, sketchOfRegion, sketchProfile, viewObjects, viewPolylines } from './views';
 
 describe('the questions about a view', () => {
   it('finds the body of a face and the sketch of a region', () => {
@@ -98,7 +98,7 @@ describe('viewObjects', () => {
     const sketch = {
       feature: 5,
       frame,
-      curves: [{ entity: 50, curve: null, polyline: empty }],
+      curves: [{ entity: 50, curve: null, polylines: [empty] }],
       points: [],
       regions: [],
     };
@@ -111,7 +111,7 @@ describe('viewObjects', () => {
   });
 });
 
-describe('viewPolyline', () => {
+describe('viewPolylines', () => {
   it('gives the points of edges, vertices and sketch curves, and none for what the view does not have', () => {
     const empty = new Float32Array(0);
     const face = {
@@ -125,15 +125,15 @@ describe('viewPolyline', () => {
     const sketch = {
       feature: 20,
       frame: { origin: [0, 0, 0] as const, x: [1, 0, 0] as const, y: [0, 1, 0] as const, z: [0, 0, 1] as const },
-      curves: [{ entity: 50, curve: 'line' as const, polyline: new Float32Array([7, 8, 9]) }],
+      curves: [{ entity: 50, curve: 'line' as const, polylines: [new Float32Array([7, 8, 9])] }],
       points: [],
       regions: [],
     };
     const view = composeView(EMPTY_VIEW, change({ faces: [face], sketches: [sketch] }));
-    expect(viewPolyline(view, 30)).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(viewPolyline(view, 40)).toEqual([4, 5, 6]);
-    expect(viewPolyline(view, 50)).toEqual([7, 8, 9]);
-    expect(viewPolyline(view, 1)).toBeNull();
+    expect(viewPolylines(view, 30)).toEqual([[1, 2, 3, 4, 5, 6]]);
+    expect(viewPolylines(view, 40)).toEqual([[4, 5, 6]]);
+    expect(viewPolylines(view, 50)).toEqual([[7, 8, 9]]);
+    expect(viewPolylines(view, 1)).toBeNull();
   });
 });
 

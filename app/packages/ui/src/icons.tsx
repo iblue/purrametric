@@ -399,6 +399,10 @@ const BODIES = {
     `<circle cx="4" cy="17" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="12" cy="12" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>` +
     `<circle cx="20" cy="7" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
+  sketchText:
+    `<path d="M5 19h14" stroke="${REFERENCE}" stroke-width="1.3"/>` +
+    `<path d="M7 6h10M12 6v13" stroke="${A}" stroke-width="${ACTION}"/>` +
+    `<circle cx="5" cy="19" r="1.75" fill="${INK}" stroke="${PAPER}" stroke-width="0.9"/>`,
   point:
     `<path d="M12 4.5v3.5M12 16v3.5M4.5 12h3.5M16 12h3.5" stroke="${REFERENCE}" stroke-width="1.3"/>` +
     `<circle cx="12" cy="12" r="2.6" fill="${A}" stroke="none"/>`,

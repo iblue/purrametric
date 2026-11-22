@@ -58,6 +58,7 @@ impl Ui {
         let session = Session::new(SessionConfig {
             sink: Arc::new(Count::default()),
             build: "test".to_string(),
+            fonts: Arc::new(pm_font::test_support::SampleFonts),
         });
         Ui {
             session,
@@ -1948,7 +1949,7 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
     let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
         panic!("a file")
     };
-    let opened = crate::file::read_part(&content).expect("reads");
+    let opened = crate::file::read_part(&content, &pm_font::NoFonts).expect("reads");
     let file = BugFile {
         version: crate::KERNEL_VERSION.to_string(),
         features: opened.features,
@@ -1969,14 +1970,15 @@ fn a_bug_file_carries_a_part_file_up_to_the_feature() {
         "the identifier of the kind, as the format has always written it"
     );
     assert_eq!(json["part"]["rollback"], 1);
-    let part = crate::file::read_part(&json["part"].to_string()).expect("the part of a bug file opens");
+    let part =
+        crate::file::read_part(&json["part"].to_string(), &pm_font::NoFonts).expect("the part of a bug file opens");
     assert_eq!(part.features.len(), 2);
     assert_eq!(part.rollback, 1);
 }
 
 /// The features of a part file, by the text of their names.
 fn feature_names(content: &str) -> Vec<String> {
-    crate::file::read_part(content)
+    crate::file::read_part(content, &pm_font::NoFonts)
         .expect("reads")
         .features
         .iter()
@@ -2139,7 +2141,7 @@ fn a_vertex_the_feature_creates_itself_is_refused_with_its_own_code_and_still_ca
         panic!("a capture")
     };
     assert!(
-        crate::file::read_part(&part).is_ok(),
+        crate::file::read_part(&part, &pm_font::NoFonts).is_ok(),
         "the part is captured although the edit is refused"
     );
     assert_eq!(attempted, None);
@@ -2323,7 +2325,7 @@ fn a_part_file_keeps_the_derivations_of_its_sketches() {
         panic!("a sketch");
     };
     let content = crate::file::write_part(&kernel);
-    let opened = crate::file::read_part(&content).expect("reads");
+    let opened = crate::file::read_part(&content, &pm_font::NoFonts).expect("reads");
     let Feature::Sketch(read) = &opened.features[1] else {
         panic!("a sketch");
     };
@@ -2424,7 +2426,7 @@ fn a_sketch_on_a_merged_face_survives_the_part_file() {
     kernel.regenerate(at).expect("the sketch lies on the merged top");
     let frame = *kernel.current().sketches().last().expect("Sketch 3").sketch.frame();
     let content = crate::file::write_part(&kernel);
-    let opened = crate::file::read_part(&content).expect("reads");
+    let opened = crate::file::read_part(&content, &pm_font::NoFonts).expect("reads");
     let mut read = Part::restore(
         Arc::new(Count::default()),
         opened.features,
@@ -6745,4 +6747,94 @@ fn a_spline_arrives_over_the_wire_bounds_regions_and_survives_the_part_file() {
     }));
     assert_eq!(splines(&again), splines(&drawn));
     assert_eq!(again.regions.len(), 2);
+}
+
+#[test]
+fn a_text_arrives_over_the_wire_bounds_regions_changes_and_survives_the_part_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (part_view, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: part_view.features[0].name,
+        quality: None,
+    }));
+    // "AO" in the sample font of the session: the square of A and the round outline of O, each one contour.
+    let ops = vec![
+        SketchOp::AddPoint {
+            position: [0.0, 0.0, 0.0],
+        },
+        SketchOp::AddPoint {
+            position: [0.0, 7.2, 0.0],
+        },
+        SketchOp::AddEntity {
+            geometry: EntitySpec::Text {
+                origin: created(0),
+                top: created(1),
+                text: "AO".to_string(),
+                font: "Sample.ttf".to_string(),
+            },
+            construction: false,
+        },
+    ];
+    let (drawn, _) = sketch(ui.send(RequestBody::EditSketch { ops }));
+    let texts = |view: &SketchView| -> Vec<(String, String, usize)> {
+        view.entities
+            .iter()
+            .filter_map(|e| match &e.geometry {
+                EntitySpec::Text { text, font, .. } => Some((text.clone(), font.clone(), e.polylines.len())),
+                _ => None,
+            })
+            .collect()
+    };
+    // One polyline per contour.
+    assert_eq!(texts(&drawn), vec![("AO".to_string(), "Sample.ttf".to_string(), 2)]);
+    assert_eq!(drawn.regions.len(), 2);
+    let text = drawn
+        .entities
+        .iter()
+        .find(|e| matches!(e.geometry, EntitySpec::Text { .. }))
+        .expect("the text")
+        .name;
+    let (changed, _) = sketch(ui.send(RequestBody::EditSketch {
+        ops: vec![SketchOp::SetText {
+            entity: SketchRef::Name { name: text },
+            text: "A\nA".to_string(),
+            font: "Sample.ttf".to_string(),
+        }],
+    }));
+    assert_eq!(texts(&changed), vec![("A\nA".to_string(), "Sample.ttf".to_string(), 2)]);
+    part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    fresh.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    let (again, _) = sketch(fresh.send(RequestBody::OpenSketch {
+        feature: opened.features[0].name,
+        quality: None,
+    }));
+    assert_eq!(texts(&again), texts(&changed));
+    assert_eq!(again.regions.len(), 2);
+    // Without the font the file is refused, and so is a text in a font the session lacks.
+    assert!(matches!(
+        crate::file::read_part(&content, &pm_font::NoFonts),
+        Err(crate::errors::Refusal::Font(pm_font::FontError::Missing(_)))
+    ));
 }

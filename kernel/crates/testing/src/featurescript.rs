@@ -465,7 +465,8 @@ impl Parser<'_> {
         }
     }
 
-    /// A string in double or single quotes; a backslash takes the next byte as it is.
+    /// A string in double or single quotes; after a backslash `n`, `t` and `r` are a line feed, a tab and a carriage
+    /// return, every other byte is taken as it is (`\"`, `\'`, `\\`).
     fn string(&mut self) -> Result<String, ProgramError> {
         let quote = match self.peek() {
             Some(q @ (b'"' | b'\'')) => q,
@@ -478,7 +479,12 @@ impl Parser<'_> {
                 None => return Err(self.error("the end of a string")),
                 Some(b'\\') => {
                     if let Some(&c) = self.text.get(self.at + 1) {
-                        bytes.push(c);
+                        bytes.push(match c {
+                            b'n' => b'\n',
+                            b't' => b'\t',
+                            b'r' => b'\r',
+                            other => other,
+                        });
                     }
                     self.at += 2;
                 }
@@ -633,6 +639,14 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
             read_program(undeclared).err().map(|e| e.expected),
             Some("an assignment to a declared variable")
         );
+    }
+
+    #[test]
+    fn a_backslash_escapes_line_breaks_tabs_and_quotes() {
+        let program = "precondition{}\n{\n f(\"a\\nb\\t\\\"c\\\\\", 'd\\'e');\n}";
+        let calls = read_program(program).expect("reads");
+        assert_eq!(calls[0].args[0], Expr::String("a\nb\t\"c\\".into()));
+        assert_eq!(calls[0].args[1], Expr::String("d'e".into()));
     }
 
     #[test]

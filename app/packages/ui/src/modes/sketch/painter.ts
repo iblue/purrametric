@@ -349,12 +349,19 @@ function drawRegions(context: CanvasRenderingContext2D, sketch: Revived<SketchVi
   }
 }
 
-/** The screen points of an entity's polyline (three floats per point, in the sketch's coordinates). */
+/**
+ * The screen points of an entity's polylines (three floats per point, in the sketch's coordinates), one after the other
+ * with a break (none) between them: a text has one per contour.
+ */
 function polylineOnScreen(entity: Revived<SketchEntityView>, project: Project): (ScreenPoint | null)[] {
-  const { polyline } = entity;
   const screen: (ScreenPoint | null)[] = [];
-  for (let i = 0; i + 2 < polyline.length; i += 3) {
-    screen.push(project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+  for (const polyline of entity.polylines) {
+    if (screen.length > 0) {
+      screen.push(null);
+    }
+    for (let i = 0; i + 2 < polyline.length; i += 3) {
+      screen.push(project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+    }
   }
   return screen;
 }

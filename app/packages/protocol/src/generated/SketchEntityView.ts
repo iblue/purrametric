@@ -24,9 +24,11 @@ construction: boolean,
  */
 defined: boolean, 
 /**
- * Points along the solved curve, `x, y, z` in the sketch's coordinates, dense enough for drawing.
+ * Points along the solved curves, `x, y, z` in the sketch's coordinates, dense enough for drawing: one polyline
+ * per connected piece (the curve of most entities, each contour of a text); for a point entity and an entity
+ * without a valid curve at its solved position its points.
  */
-polyline: F32Buffer, 
+polylines: Array<F32Buffer>, 
 /**
  * The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
  */

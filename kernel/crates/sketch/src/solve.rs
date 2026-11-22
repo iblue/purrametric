@@ -255,7 +255,8 @@ impl Sketch {
             EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 let shift = in_plane(target - grab);
                 let geometry = &self.entity(e).geometry;
                 geometry.points().into_iter().map(|p| pull(p, at(p) + shift)).collect()

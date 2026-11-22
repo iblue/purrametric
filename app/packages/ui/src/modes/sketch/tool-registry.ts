@@ -9,6 +9,7 @@ import {
   SLOT_TOOL,
   SPLINE_TOOL,
   TANGENT_ARC_TOOL,
+  TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
@@ -25,6 +26,7 @@ export const DRAWING_TOOLS: ReadonlySet<SketchToolId> = new Set([
   'threePointArc',
   'tangentArc',
   'spline',
+  'text',
   'point',
 ]);
 
@@ -56,6 +58,8 @@ export function createTool(id: SketchToolId): ToolInstance {
       return instantiate(TANGENT_ARC_TOOL);
     case 'spline':
       return instantiate(SPLINE_TOOL);
+    case 'text':
+      return instantiate(TEXT_TOOL);
     case 'point':
       return instantiate(POINT_TOOL);
     case 'dimension':

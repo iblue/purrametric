@@ -104,6 +104,15 @@ pub enum SketchOp {
         /// Its new value, in millimetres or radians as the constraint measures.
         value: f64,
     },
+    /// Change the string and the font of a text; it keeps its name and its points.
+    SetText {
+        /// The text.
+        entity: SketchRef,
+        /// The string, `\n` between its lines.
+        text: String,
+        /// The name of the font.
+        font: String,
+    },
     /// Place the label of a dimension; the geometry does not change.
     SetLabel {
         /// The dimension.
@@ -340,6 +349,19 @@ pub enum EntitySpec<R> {
         points: Vec<R>,
         /// How the ends are fixed.
         ends: SplineEndsSpec,
+    },
+    /// A text set in a font: its curves are the pieces of the outlines of its glyphs. `origin` lies on the baseline of
+    /// the first line at the start of the first character, `top` above it by the height of the text, perpendicular to
+    /// the baseline; the em of the font is 1 / 0.72 of the height.
+    Text {
+        /// The start of the baseline of the first line.
+        origin: R,
+        /// The point above `origin` by the height.
+        top: R,
+        /// The string, `\n` between its lines.
+        text: String,
+        /// The name of the font, e.g. `OpenSans-Regular.ttf`, one the kernel's fonts have.
+        font: String,
     },
 }
 
@@ -711,8 +733,10 @@ pub struct SketchEntityView {
     pub construction: bool,
     /// Whether the constraints determine it completely.
     pub defined: bool,
-    /// Points along the solved curve, `x, y, z` in the sketch's coordinates, dense enough for drawing.
-    pub polyline: F32Buffer,
+    /// Points along the solved curves, `x, y, z` in the sketch's coordinates, dense enough for drawing: one polyline
+    /// per connected piece (the curve of most entities, each contour of a text); for a point entity and an entity
+    /// without a valid curve at its solved position its points.
+    pub polylines: Vec<F32Buffer>,
     /// The derivation it belongs to, if it is taken from outside the sketch: it follows what it is taken from.
     pub derivation: Option<NameId>,
 }

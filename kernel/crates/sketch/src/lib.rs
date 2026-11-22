@@ -20,8 +20,9 @@
 //!
 //! Every sketch is planar: its points lie in the plane z = 0 of its frame, and z is never an unknown. Spatial
 //! sketches and splines by control points do not exist yet; their entities, constraints and errors are absent, not
-//! half present. Ellipses and splines through fit points exist, but take fewer constraints and edits than lines and
-//! arcs: they are not split, trimmed, extended or offset, and a spline takes no constraint of its own.
+//! half present. Ellipses, splines through fit points and texts exist, but take fewer constraints and edits than lines
+//! and arcs: they are not split, trimmed, extended or offset, and a spline and a text take no constraint of their own.
+//! A text is one entity with many curves, the strokes of its outline, which the sketch names after the text.
 //!
 //! # Interface
 //!
@@ -63,6 +64,7 @@ mod sketch;
 mod snap_points;
 mod solve;
 mod system;
+mod text;
 
 #[cfg(test)]
 mod test_support;
@@ -76,11 +78,14 @@ mod regions_tests;
 #[cfg(test)]
 mod spline_tests;
 
+#[cfg(test)]
+mod text_tests;
+
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
 pub use contours::SketchContour;
-pub use curve::EntityCurve;
+pub use curve::{EntityCurve, NamedCurve};
 pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, DerivedKey, DerivedPoint};
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SketchEdit, SketchRef};
@@ -100,6 +105,7 @@ pub use shape::Shape;
 pub use sketch::Sketch;
 pub use snap_points::{SnapAxis, SnapCurve, SnapKind, SnapPoint, SourcePoints, snap_points};
 pub use solve::DragPull;
+pub use text::{TEXT_HEIGHT_EM, TextContent, TextEntity, stroke_index, stroke_name};
 
 use pm_numerics::{ANGULAR_RESOLUTION, Comparison, SKETCH_RESOLUTION, SKETCH_TARGET, classify};
 

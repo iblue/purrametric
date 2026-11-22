@@ -132,7 +132,7 @@ export function squareSketch(
     curves: curves.map((entity, i) => ({
       entity,
       curve: 'line',
-      polyline: Float32Array.from([...(square[i] ?? []), ...(square[(i + 1) % 4] ?? [])]),
+      polylines: [Float32Array.from([...(square[i] ?? []), ...(square[(i + 1) % 4] ?? [])])],
     })),
     regions: [
       {

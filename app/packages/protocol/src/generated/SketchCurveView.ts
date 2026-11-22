@@ -12,10 +12,12 @@ export type SketchCurveView = {
  */
 entity: NameId, 
 /**
- * The kind of its curve; empty for a point entity, or an entity that is degenerate where it was solved.
+ * The kind of its curve; empty for a point entity, a text (whose curves are its strokes), or an entity that is
+ * degenerate where it was solved.
  */
 curve: CurveKind | null, 
 /**
- * Points along the curve: `x, y, z` per point.
+ * Points along its curves: `x, y, z` per point, one polyline per connected piece (the curve of most entities, a
+ * contour of a text).
  */
-polyline: F32Buffer, };
+polylines: Array<F32Buffer>, };
