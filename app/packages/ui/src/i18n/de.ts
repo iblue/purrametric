@@ -479,6 +479,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Optional: Kurven von Skizzen oder Kanten wählen, die den äußeren Rand jedes Querschnitts einmal treffen. Kurven, ' +
     'die sich berühren, bilden eine Leitkurve und müssen tangential ineinander übergehen. Die Seite der Ausformung ' +
     'folgt ihnen.',
+  'loft.points': 'Punkte',
+  'loft.firstPoint': 'Erster Punkt',
+  'loft.firstPointHint':
+    'Optional: einen Vertex, einen Punkt einer Skizze oder den Ursprung vor dem ersten Querschnitt wählen: Die ' +
+    'Ausformung beginnt dort in einer Spitze.',
+  'loft.lastPoint': 'Letzter Punkt',
+  'loft.lastPointHint':
+    'Optional: einen Vertex, einen Punkt einer Skizze oder den Ursprung nach dem letzten Querschnitt wählen: Die ' +
+    'Ausformung endet dort in einer Spitze.',
   'toolBody.operationSection': 'Ergebnis',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'Neuer Körper',
@@ -1171,6 +1180,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.GuidesBranch':
     '{objects} treffen sich in einem Punkt. Kurven von Leitkurven, die sich berühren, bilden eine Leitkurve, die sich ' +
     'nicht verzweigen kann.',
+  'error.Parameter.PointWithGuides':
+    'Eine Ausformung, die in einem Punkt beginnt oder endet, folgt keinen Leitkurven. Die Leitkurven entfernen.',
+  'error.Parameter.PointBesideOpenSections':
+    'Eine Ausformung offener Ketten von Kurven kann nicht in einem Punkt beginnen oder enden. Geschlossene ' +
+    'Querschnitte wählen oder den Punkt entfernen.',
   'error.Parameter.NotPlanarFace': '{o0} ist nicht eben. Eine ebene Fläche oder eine Ebene wählen.',
   'error.Parameter.SilhouetteUnsupported':
     'Die Silhouette von {o0} lässt sich noch nicht übernehmen: Nur Zylinder werden umrissen.',
@@ -1283,6 +1297,16 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
     'Die Ausformung verlässt den ersten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
   'error.Operation.Loft.Reverses.End':
     'Die Ausformung verlässt den letzten Querschnitt zu beiden Seiten; der Körper würde sich auf sich selbst falten.',
+  'error.Operation.Loft.PointTooNear.Start':
+    'Der erste Punkt liegt zu nahe an der Ebene von {o0}. Ihn von der Ebene des Querschnitts wegbewegen.',
+  'error.Operation.Loft.PointTooNear.End':
+    'Der letzte Punkt liegt zu nahe an der Ebene von {o0}. Ihn von der Ebene des Querschnitts wegbewegen.',
+  'error.Operation.Loft.HolesToPoint.Start':
+    'Die Ausformung beginnt in einem Punkt, aber {o0} hat Löcher, die sich nicht in einem Punkt schließen können. Die ' +
+    'Löcher oder den Punkt entfernen.',
+  'error.Operation.Loft.HolesToPoint.End':
+    'Die Ausformung endet in einem Punkt, aber {o0} hat Löcher, die sich nicht in einem Punkt schließen können. Die ' +
+    'Löcher oder den Punkt entfernen.',
   'error.Operation.Loft.Folds':
     'Eine Seitenfläche der Ausformung faltet sich (Stück {n0}). Die Querschnitte oder den Start der Zuordnung ändern.',
   'error.Operation.Loft.NotConverged': 'Eine Seitenfläche der Ausformung ließ sich nicht berechnen (Stück {n0}).',

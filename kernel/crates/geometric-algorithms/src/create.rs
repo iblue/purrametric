@@ -14,8 +14,8 @@ use std::f64::consts::{PI, TAU};
 use pm_geometry::{
     AnalyticSurface, Circle, Circle2, Cone, Curve, CurveEval, Cylinder, Ellipse, Ellipse2, ExtrusionSurface, Frame,
     Frame2, GuidedLoftSurface, Line, Line2, LoftBlend, LoftGuidance, LoftGuide, LoftSection, LoftSurface, NurbsCurve,
-    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, Sinusoid2, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
+    NurbsCurve2, NurbsSurface, PCurve, PCurveEval, ParameterAxis, Plane, SectionMap, Sinusoid2, Sphere, Surface,
+    SurfaceCurve, SurfaceEval, SweepSurface, Torus, Twist, periods_between, representative_from,
 };
 use pm_numerics::{
     Box2, Comparison, FIT_ACCURACY, LINEAR_RESOLUTION, SolveError, Vec2, Vec3, atan2, classify, compare_exact,
@@ -410,10 +410,11 @@ const HERMITE_SLOPE_REACH: f64 = 4.0 / 27.0;
 /// The surface through the pieces of the sections of a loft, analytic where it is one, with everything a side face
 /// needs: the pieces of the sections and the side edges with their curves in its parameter plane.
 ///
-/// Invariant: `surface(sections[j](t))` is the curve of section j at t, over the piece of the section, and
-/// `surface(rails[k].3(s))` is `rails[k].0` at s over [`rails[k].1`, `rails[k].2`], from the point of the first section
-/// at u = k to that of the last, each within the tolerance of the loft (exactly where the surface is a loft surface and
-/// the map of the section affine; within the accuracy of a fit for a cubic map). Established by [`loft`].
+/// Invariant: `surface(sections[j](t))` is the curve of section j at t, over the piece of the section, where section j
+/// is a piece of a curve, and `surface(rails[k].3(s))` is `rails[k].0` at s over [`rails[k].1`, `rails[k].2`], from the
+/// point of the first section at u = k to that of the last (the point itself where a section is one), each within the
+/// tolerance of the loft (exactly where the surface is a loft surface and the map of the section affine; within the
+/// accuracy of a fit for a cubic map). Established by [`loft`].
 ///
 /// # Cost
 /// The surface, a curve in the plane per section and two side edges, about 200 bytes per section.
@@ -421,15 +422,16 @@ const HERMITE_SLOPE_REACH: f64 = 4.0 / 27.0;
 pub struct Lofted {
     /// The surface: a plane, a cylinder, a cone, an extrusion or a loft surface.
     pub surface: Surface,
-    /// Per section, in their order, its piece in the parameter plane of `surface`, with the parameter of its curve.
-    pub sections: Vec<PCurve>,
+    /// Per section, in their order, its piece in the parameter plane of `surface`, with the parameter of its curve;
+    /// empty for a section that is a point, which is a pole of the surface and no edge.
+    pub sections: Vec<Option<PCurve>>,
     /// The side edges at u = 0 and u = 1: per edge its curve, the parameters of the curve at the first and at the last
     /// section, and its curve in the parameter plane of `surface` with the same parameter. Between two sections a line
     /// with the arc length as its parameter; through three and more the v line of the loft surface with v.
     pub rails: [(Curve, f64, f64, PCurve); 2],
-    /// The normal of `surface` points against C₀′ × S_v at the first section, with C₀′ the derivative of the curve of
-    /// the first section and S_v that of the loft surface of the pieces: e.g. where the first piece runs against its
-    /// curve.
+    /// The normal of `surface` points against C_r′ × S_v at the reference section r, the first section that is no
+    /// point ([`reference_section`]), with C_r′ the derivative of its curve and S_v that of the loft surface of the
+    /// pieces: e.g. where that piece runs against its curve.
     pub normal_reversed: bool,
 }
 
@@ -437,7 +439,19 @@ pub struct Lofted {
 type Rail3 = (Curve, f64, f64, PCurve);
 
 /// The parts of a [`Lofted`] before its orientation is read.
-type LoftParts = (Surface, Vec<PCurve>, [Rail3; 2]);
+type LoftParts = (Surface, Vec<Option<PCurve>>, [Rail3; 2]);
+
+/// The index of the reference section of a loft: the first section that is no point, where its orientation is read
+/// ([`Lofted::normal_reversed`]).
+///
+/// # Preconditions
+/// At least one section is a piece of a curve ([`LoftSurface::new`]).
+pub fn reference_section(sections: &[LoftSection]) -> usize {
+    sections
+        .iter()
+        .position(|s| s.as_point().is_none())
+        .expect("a loft has a section that is a piece of a curve")
+}
 
 /// The surface through `sections` at the nodes `nodes` in v ([`LoftSurface`]), analytic where the loft of two sections
 /// is one within `tol`, with the curves of the sections and of the side edges in its parameter plane. Folded only for
@@ -445,11 +459,14 @@ type LoftParts = (Surface, Vec<PCurve>, [Rail3; 2]);
 ///
 /// - **two lines** whose four ends lie in a plane (the distance of the fourth from the plane of the three others at
 ///   most `tol`, the third off the line of the first two by more): the plane. The surface is the plane quadrilateral
-///   as a set of points, whatever monotone maps run along the lines.
+///   as a set of points, whatever monotone maps run along the lines. **A line and a point** off it by more than `tol`
+///   likewise: the plane triangle.
 /// - **two circles about one axis** turning the same way and at the same angle at the same u (start angles and the
 ///   shapes of the maps alike after aligning them): the revolution of the line between their starts about the axis,
 ///   a cylinder or a cone ([`revolve`]), with the deviation of the second circle from that (the offset of its centre
 ///   from the axis, its tilt times its radius and the difference of the angles times the larger radius) at most `tol`.
+///   **A circle and a point** within `tol` of its axis, off its plane: the cone of the line from the start of the
+///   circle to the point turned about the axis, whatever monotone map runs along the circle.
 /// - **a curve and its translate** by w (a circle, an ellipse or a NURBS curve that is not rational, its translate
 ///   within `tol` of the curve moved by w), with the same maps within the parameter resolution: the extrusion of the
 ///   curve along w ([`extrude`]), a plane, a cylinder or an extrusion surface.
@@ -457,7 +474,8 @@ type LoftParts = (Surface, Vec<PCurve>, [Rail3; 2]);
 ///   even where all sections lie on one, so nothing is folded.
 ///
 /// # Parameters
-/// - `sections`: the pieces of the sections, in their order, at least two.
+/// - `sections`: the pieces of the sections, in their order, at least two; the first or the last may be a point
+///   ([`LoftSection::of_point`]).
 /// - `nodes`: the parameter v of each section, ascending.
 /// - `tol`: the distance within which a fold counts as the same surface, in model units: the larger tolerance of the
 ///   pieces.
@@ -466,9 +484,9 @@ type LoftParts = (Surface, Vec<PCurve>, [Rail3; 2]);
 /// The surface with the curves of the sections and of the side edges, and its orientation.
 ///
 /// # Preconditions
-/// Those of [`LoftBlend::new`] and [`LoftSurface::new`]; `tol` > 0; the surface is regular at the first section at
-/// u = ½ (where the orientation is read); between two sections the points at u = 0 and at u = 1 of the first and of
-/// the last section lie apart.
+/// Those of [`LoftBlend::new`] and [`LoftSurface::new`]; `tol` > 0; the surface is regular at the reference section
+/// at u = ½ (where the orientation is read, [`reference_section`]); between two sections the points at u = 0 and at
+/// u = 1 of the first and of the last section lie apart.
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if the fit of the piece of a section under a cubic map does not converge.
@@ -505,11 +523,14 @@ pub fn loft(sections: &[LoftSection], nodes: &[f64], tol: f64) -> Result<Lofted,
         Some(parts) => parts,
         None => loft_parts(&general)?,
     };
-    let normal_reversed = reversed_at_first(
-        &sections[0],
-        general.derivatives(0.5, nodes[0], 1).at(0, 1),
+    let r = reference_section(sections);
+    let normal_reversed = reversed_at(
+        &sections[r],
+        general.derivatives(0.5, nodes[r], 1).at(0, 1),
         &surface,
-        &pcurves[0],
+        pcurves[r]
+            .as_ref()
+            .expect("the reference section is a piece of a curve"),
     );
     Ok(Lofted {
         surface,
@@ -616,11 +637,13 @@ pub fn guided_loft(
         Some(parts) => parts,
         None => guided_parts(&guided, &loft, ends)?,
     };
-    let normal_reversed = reversed_at_first(
+    let normal_reversed = reversed_at(
         &sections[0],
         guided.derivatives(0.5, nodes[0], 1).at(0, 1),
         &surface,
-        &pcurves[0],
+        pcurves[0]
+            .as_ref()
+            .expect("a guided loft has no section that is a point"),
     );
     Ok(Lofted {
         surface,
@@ -664,11 +687,11 @@ fn guided_plane(sections: &[LoftSection], ends: [Rail<'_>; 2], tol: f64) -> Opti
     let [a, b] = sections else {
         return None;
     };
-    let (Curve::Line(x), Curve::Line(y)) = (a.curve(), b.curve()) else {
+    let (Some(Curve::Line(_)), Some(Curve::Line(_))) = (a.curve(), b.curve()) else {
         return None;
     };
     let plane = plane_through(a, b, tol)?;
-    let (surface, pcurves, mut rails) = plane_of_lines(a, x, b, y, tol)?;
+    let (surface, pcurves, mut rails) = plane_of_lines(a, b, tol)?;
     for (rail, end) in rails.iter_mut().zip(ends) {
         match end {
             Rail::Guide(g) => {
@@ -726,23 +749,26 @@ fn guided_parts(
     Ok((surface, pcurves, rails))
 }
 
-/// Whether the normal of `surface` points against C₀′ × S_v at the first section at u = ½, C₀′ the derivative of the
-/// curve of the first section and `along_v` the derivative S_v of the general surface there ([`Lofted`]).
+/// Whether the normal of `surface` points against C_r′ × S_v at the reference section r at u = ½, C_r′ the derivative
+/// of its curve and `along_v` the derivative S_v of the general surface there ([`Lofted`]).
 ///
 /// # Parameters
-/// - `first`: the piece of the first section.
-/// - `along_v`: S_v of the surface the loft defines, at u = ½ on the first section.
+/// - `reference`: the piece of the reference section, a piece of a curve.
+/// - `along_v`: S_v of the surface the loft defines, at u = ½ on the reference section.
 /// - `surface`: the surface the loft is built on, possibly folded.
-/// - `pcurve`: the piece of the first section in the parameter plane of `surface`, with the parameter of its curve.
-fn reversed_at_first(first: &LoftSection, along_v: Vec3, surface: &Surface, pcurve: &PCurve) -> bool {
-    let t = first.map().eval(0.5);
-    let swept = first.curve().derivative(t).cross(along_v);
+/// - `pcurve`: the piece of the reference section in the parameter plane of `surface`, with the parameter of its curve.
+fn reversed_at(reference: &LoftSection, along_v: Vec3, surface: &Surface, pcurve: &PCurve) -> bool {
+    let (Some(curve), Some(map)) = (reference.curve(), reference.map()) else {
+        panic!("the reference section of a loft is a piece of a curve");
+    };
+    let t = map.eval(0.5);
+    let swept = curve.derivative(t).cross(along_v);
     let uv = pcurve.eval(t);
     is_reversed(surface.normal(uv.x, uv.y), swept)
 }
 
 /// Per section the line v = vⱼ on `surface` with the parameter of its curve: exact under an affine map and fitted
-/// under a cubic one, whose inverse has no closed form.
+/// under a cubic one, whose inverse has no closed form; empty for a point, a pole of the surface.
 ///
 /// # Parameters
 /// - `surface`: a loft surface, guided or not, through `sections`.
@@ -751,10 +777,17 @@ fn reversed_at_first(first: &LoftSection, along_v: Vec3, surface: &Surface, pcur
 ///
 /// # Errors
 /// [`SolveError::NotConverged`] if a fit does not converge.
-fn section_pcurves(surface: &Surface, sections: &[LoftSection], nodes: &[f64]) -> Result<Vec<PCurve>, SolveError> {
+fn section_pcurves(
+    surface: &Surface,
+    sections: &[LoftSection],
+    nodes: &[f64],
+) -> Result<Vec<Option<PCurve>>, SolveError> {
     let mut pcurves = Vec::with_capacity(nodes.len());
     for (section, &v) in sections.iter().zip(nodes) {
-        let map = *section.map();
+        let (Some(curve), Some(&map)) = (section.curve(), section.map()) else {
+            pcurves.push(None);
+            continue;
+        };
         let pcurve = if map.is_affine() {
             let secant = map.t_end() - map.t_start();
             PCurve::Line2(Line2::new(
@@ -763,12 +796,12 @@ fn section_pcurves(surface: &Surface, sections: &[LoftSection], nodes: &[f64]) -
             ))
         } else {
             let image = map.image(0.0, 1.0);
-            let breaks = section.curve().spans(image.lo(), image.hi());
+            let breaks = curve.spans(image.lo(), image.hi());
             surface
                 .fit_pcurve(breaks, None, |t| Ok(Vec2::new(map.inverse(t), v)))?
                 .0
         };
-        pcurves.push(pcurve);
+        pcurves.push(Some(pcurve));
     }
     Ok(pcurves)
 }
@@ -810,9 +843,11 @@ fn loft_rail(general: &LoftSurface, u: f64) -> Rail3 {
 /// The analytic surface of the loft of two sections, see [`loft`]; empty where it is none.
 fn fold(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
     match (a.curve(), b.curve()) {
-        (Curve::Line(x), Curve::Line(y)) => plane_of_lines(a, x, b, y, tol),
-        (Curve::Circle(x), Curve::Circle(y)) => coaxial(a, x, b, y, tol).or_else(|| translated(a, b, tol)),
-        _ => translated(a, b, tol),
+        (Some(Curve::Line(_)), Some(Curve::Line(_)) | None) | (None, Some(Curve::Line(_))) => plane_of_lines(a, b, tol),
+        (Some(Curve::Circle(x)), Some(Curve::Circle(y))) => coaxial(a, x, b, y, tol).or_else(|| translated(a, b, tol)),
+        (Some(Curve::Circle(_)), None) | (None, Some(Curve::Circle(_))) => cone_to_point(a, b, tol),
+        (Some(_), Some(_)) => translated(a, b, tol),
+        (Some(_), None) | (None, Some(_)) | (None, None) => None,
     }
 }
 
@@ -824,10 +859,15 @@ fn within(value: f64, tol: f64) -> bool {
     }
 }
 
-/// The plane of two lines whose four ends lie in it within `tol`, see [`loft`]: the frame at the start of the first
-/// piece with x along it ([`plane_through`]), every edge the projection of its line onto the plane with its parameter.
-fn plane_of_lines(a: &LoftSection, x: &Line, b: &LoftSection, y: &Line, tol: f64) -> Option<LoftParts> {
+/// The plane of two sections, each a line or a point and not both points, whose ends lie in it within `tol`, see
+/// [`loft`]: the frame at the start of the first line with x along it ([`plane_through`]), every edge the projection
+/// of its line onto the plane with its parameter; a point has no edge.
+fn plane_of_lines(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
     let plane = plane_through(a, b, tol)?;
+    let on_plane = |s: &LoftSection| match s.curve() {
+        Some(Curve::Line(line)) => Some(plane.line_on_plane(line)),
+        _ => None,
+    };
     let (p00, p01, p10, p11) = (a.point(0.0), a.point(1.0), b.point(0.0), b.point(1.0));
     let side = |p: Vec3, q: Vec3| {
         let line = Line::new(
@@ -840,15 +880,17 @@ fn plane_of_lines(a: &LoftSection, x: &Line, b: &LoftSection, y: &Line, tol: f64
     };
     Some((
         Surface::Plane(plane),
-        vec![plane.line_on_plane(x), plane.line_on_plane(y)],
+        vec![on_plane(a), on_plane(b)],
         [side(p00, p10), side(p01, p11)],
     ))
 }
 
-/// The plane in which the four ends of two pieces of lines lie within `tol`: the frame at the start of the first piece
-/// with x along it and z along the normal of the first three ends; empty where the third end lies on the line of the
-/// first two within `tol` (the three span no plane) or the fourth end off their plane by more.
+/// The plane in which the four ends of two sections lie within `tol`, the ends of a section that is a point both that
+/// point: the frame at the start of the first piece of a curve with x along it and z along the normal of its ends and
+/// the start of the other section; empty where that start lies on the line of the first two ends within `tol` (the
+/// three span no plane) or the end of the other section off their plane by more.
 fn plane_through(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<Plane> {
+    let (a, b) = if a.as_point().is_none() { (a, b) } else { (b, a) };
     let (p00, p01, p10, p11) = (a.point(0.0), a.point(1.0), b.point(0.0), b.point(1.0));
     let along = p01 - p00;
     let normal = along.cross(p10 - p00);
@@ -905,12 +947,15 @@ fn translation(a: &Curve, b: &Curve, tol: f64) -> Option<Vec3> {
 
 /// The extrusion of the first piece along the translation that gives the second (see [`loft`]), with the same maps.
 fn translated(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
-    if !a.map().same_as(b.map()) {
+    let (Some(curve), Some(map), Some(other), Some(other_map)) = (a.curve(), a.map(), b.curve(), b.map()) else {
+        return None;
+    };
+    if !map.same_as(other_map) {
         return None;
     }
-    let w = translation(a.curve(), b.curve(), tol)?;
+    let w = translation(curve, other, tol)?;
     // A conic moved within its own plane sweeps no surface: the sections would lie in one plane.
-    let plane_normal = match a.curve() {
+    let plane_normal = match curve {
         Curve::Circle(c) => Some(c.frame().z()),
         Curve::Ellipse(e) => Some(e.frame().z()),
         _ => None,
@@ -918,16 +963,16 @@ fn translated(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
     if plane_normal.is_some_and(|z| within(w.dot(z).abs(), tol)) {
         return None;
     }
-    let extruded = extrude(a.curve(), w, tol);
+    let extruded = extrude(curve, w, tol);
     let direction = w.normalized().expect("a translation out of the plane is not zero");
     let side = |t: f64| {
-        let line = Line::new(a.curve().eval(t), direction);
+        let line = Line::new(curve.eval(t), direction);
         (Curve::Line(line), 0.0, w.length(), extruded.side(t))
     };
-    let (t0, t1) = (a.map().t_start(), a.map().t_end());
+    let (t0, t1) = (map.t_start(), map.t_end());
     Some((
         extruded.surface.clone(),
-        vec![extruded.start.clone(), extruded.end.clone()],
+        vec![Some(extruded.start.clone()), Some(extruded.end.clone())],
         [side(t0), side(t1)],
     ))
 }
@@ -936,8 +981,11 @@ fn translated(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
 /// each circle a line of constant v on the cylinder or cone, its angle u from the start of its piece in the sense of
 /// the turn.
 fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -> Option<LoftParts> {
-    let sense = |section: &LoftSection| if section.map().is_increasing() { 1.0 } else { -1.0 };
-    let (sa, sb) = (sense(a), sense(b));
+    let (Some(map_a), Some(map_b)) = (a.map(), b.map()) else {
+        return None;
+    };
+    let sense = |map: &SectionMap| if map.is_increasing() { 1.0 } else { -1.0 };
+    let (sa, sb) = (sense(map_a), sense(map_b));
     // The axes about which the pieces turn as u grows.
     let (ea, eb) = (x.frame().z() * sa, y.frame().z() * sb);
     if compare_exact(
@@ -956,11 +1004,11 @@ fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -
     let start = atan2(qa.cross(qb).dot(ea), qa.dot(qb)).abs();
     // The shapes of the turns along u: the angle a cubic map reaches over [0, 1] and its slopes at the ends, each in
     // the sense of the turn.
-    let shape = |s: &LoftSection, sense: f64| {
-        let (m0, m1) = s.map().slopes();
-        ((s.map().t_end() - s.map().t_start()) * sense, m0 * sense, m1 * sense)
+    let shape = |map: &SectionMap, sense: f64| {
+        let (m0, m1) = map.slopes();
+        ((map.t_end() - map.t_start()) * sense, m0 * sense, m1 * sense)
     };
-    let ((da, ma0, ma1), (db, mb0, mb1)) = (shape(a, sa), shape(b, sb));
+    let ((da, ma0, ma1), (db, mb0, mb1)) = (shape(map_a, sa), shape(map_b, sb));
     let angle = start + (da - db).abs() + HERMITE_SLOPE_REACH * ((ma0 - mb0).abs() + (ma1 - mb1).abs());
     let radius = larger_exact(
         x.radius(),
@@ -984,12 +1032,12 @@ fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -
         // The sections lie in one plane: no cylinder or cone between them.
         return None;
     }
-    let circle_on = |s: &LoftSection, sense: f64, at: f64| {
+    let circle_on = |map: &SectionMap, sense: f64, at: f64| {
         let v = revolved.start.eval(at).y;
-        PCurve::Line2(Line2::new(
-            Vec2::new(-sense * s.map().t_start(), v),
+        Some(PCurve::Line2(Line2::new(
+            Vec2::new(-sense * map.t_start(), v),
             Vec2::new(sense, 0.0),
-        ))
+        )))
     };
     let (p1, q1) = (a.point(1.0), b.point(1.0));
     let far = Curve::Line(Line::new(
@@ -1000,10 +1048,74 @@ fn coaxial(a: &LoftSection, x: &Circle, b: &LoftSection, y: &Circle, tol: f64) -
     ));
     Some((
         revolved.surface.clone(),
-        vec![circle_on(a, sa, 0.0), circle_on(b, sb, length)],
+        vec![circle_on(map_a, sa, 0.0), circle_on(map_b, sb, length)],
         [
             (generator, 0.0, length, revolved.start.clone()),
             (far, 0.0, p1.dist(q1), revolved.end.clone()),
+        ],
+    ))
+}
+
+/// The cone of a circular piece and a point within `tol` of the axis of its circle (see [`loft`]): the line from the
+/// point of the first section at u = 0 to that of the last, one end the start of the piece and the other the point,
+/// turned about the axis in the sense of the piece by its angle ([`revolve`]). The circle is a line of constant v on
+/// the cone, its angle u from the start of its piece in the sense of the turn, and the point its apex. Empty where the
+/// sections are no circle and a point, the point lies off the axis by more than `tol`, or in the plane of the circle,
+/// where the turn sweeps a plane.
+fn cone_to_point(a: &LoftSection, b: &LoftSection, tol: f64) -> Option<LoftParts> {
+    let (piece, apex, first) = match (a.as_point(), b.as_point()) {
+        (None, Some(apex)) => (a, apex, true),
+        (Some(apex), None) => (b, apex, false),
+        (None, None) | (Some(_), Some(_)) => return None,
+    };
+    let (Some(Curve::Circle(circle)), Some(map)) = (piece.curve(), piece.map()) else {
+        return None;
+    };
+    let sense = if map.is_increasing() { 1.0 } else { -1.0 };
+    let axis = circle.frame().z() * sense;
+    let centre = circle.frame().origin();
+    if !within((apex - centre).perpendicular_to(axis).length(), tol) {
+        return None;
+    }
+    let line_between = |p: Vec3, q: Vec3| {
+        Curve::Line(Line::new(
+            p,
+            (q - p)
+                .normalized()
+                .expect("the points of the sections at an end of u lie apart, the precondition"),
+        ))
+    };
+    let (p0, q0) = (a.point(0.0), b.point(0.0));
+    let length = p0.dist(q0);
+    let generator = line_between(p0, q0);
+    // A whole turn a rounding beyond is a whole turn.
+    let turn = smaller_exact(
+        (map.t_end() - map.t_start()) * sense,
+        TAU,
+        "an angle of a piece and the whole turn; a tie changes nothing",
+    );
+    let revolved = revolve(&generator, 0.0, length, &Line::new(centre, axis), turn, tol)?;
+    if !matches!(revolved.surface, Surface::Cone(_)) {
+        // The point lies in the plane of the circle: no cone between them.
+        return None;
+    }
+    let v = revolved.start.eval(if first { 0.0 } else { length }).y;
+    let on_cone = Some(PCurve::Line2(Line2::new(
+        Vec2::new(-sense * map.t_start(), v),
+        Vec2::new(sense, 0.0),
+    )));
+    let sections = if first {
+        vec![on_cone, None]
+    } else {
+        vec![None, on_cone]
+    };
+    let (p1, q1) = (a.point(1.0), b.point(1.0));
+    Some((
+        revolved.surface.clone(),
+        sections,
+        [
+            (generator, 0.0, length, revolved.start.clone()),
+            (line_between(p1, q1), 0.0, p1.dist(q1), revolved.end.clone()),
         ],
     ))
 }
@@ -3394,8 +3506,8 @@ mod tests {
     }
 
     /// Checks a [`Lofted`] against the loft surface of the same pieces: the curves of the sections and of the side
-    /// edges lie on the surface where their curves are, the points of the loft surface on a folded one, and the
-    /// orientation is that of the loft surface at the first section.
+    /// edges lie on the surface where their curves are, a point has no curve, the points of the loft surface lie on a
+    /// folded one, and the orientation is that of the loft surface at the reference section.
     fn check_lofted(sections: &[LoftSection], nodes: &[f64], lofted: &Lofted, tol: f64) {
         let general = LoftSurface::new(sections.to_vec(), LoftBlend::new(nodes));
         let on = |c: &PCurve, t: f64| {
@@ -3404,10 +3516,14 @@ mod tests {
         };
         let mut uvs = Vec::new();
         for (section, pcurve) in sections.iter().zip(&lofted.sections) {
+            let (Some(map), Some(curve), Some(pcurve)) = (section.map(), section.curve(), pcurve) else {
+                assert!(section.as_point().is_some() && pcurve.is_none(), "a point has no curve");
+                continue;
+            };
             for k in 0..=10 {
-                let t = section.map().eval(f64::from(k) / 10.0);
+                let t = map.eval(f64::from(k) / 10.0);
                 assert!(
-                    on(pcurve, t).dist(section.curve().eval(t)) < tol,
+                    on(pcurve, t).dist(curve.eval(t)) < tol,
                     "{}: a section at {t}",
                     lofted.surface
                 );
@@ -3445,13 +3561,16 @@ mod tests {
                 }
             }
         }
-        let first = &sections[0];
-        let t = first.map().eval(0.5);
-        let swept = first
-            .curve()
+        let r = reference_section(sections);
+        let (map, curve) = (
+            sections[r].map().expect("a piece"),
+            sections[r].curve().expect("a piece"),
+        );
+        let t = map.eval(0.5);
+        let swept = curve
             .derivative(t)
-            .cross(general.derivatives(0.5, v0, 1).at(0, 1));
-        let uv = lofted.sections[0].eval(t);
+            .cross(general.derivatives(0.5, nodes[r], 1).at(0, 1));
+        let uv = lofted.sections[r].as_ref().expect("a piece").eval(t);
         assert_eq!(
             lofted.surface.normal(uv.x, uv.y).dot(swept) < 0.0,
             lofted.normal_reversed,
@@ -3474,9 +3593,11 @@ mod tests {
         };
         let mut uvs = Vec::new();
         for (section, pcurve) in sections.iter().zip(&lofted.sections) {
+            let (map, curve) = (section.map().expect("a piece"), section.curve().expect("a piece"));
+            let pcurve = pcurve.as_ref().expect("a piece");
             for k in 0..=10 {
-                let t = section.map().eval(f64::from(k) / 10.0);
-                assert!(on(pcurve, t).dist(section.curve().eval(t)) < 1e-12, "a section at {t}");
+                let t = map.eval(f64::from(k) / 10.0);
+                assert!(on(pcurve, t).dist(curve.eval(t)) < 1e-12, "a section at {t}");
                 uvs.push(pcurve.eval(t));
             }
         }
@@ -3512,13 +3633,13 @@ mod tests {
                 }
             }
         }
-        let first = &sections[0];
-        let t = first.map().eval(0.5);
-        let uv = lofted.sections[0].eval(t);
-        let swept = first
-            .curve()
-            .derivative(t)
-            .cross(general.derivatives(0.5, v0, 1).at(0, 1));
+        let (map, curve) = (
+            sections[0].map().expect("a piece"),
+            sections[0].curve().expect("a piece"),
+        );
+        let t = map.eval(0.5);
+        let uv = lofted.sections[0].as_ref().expect("a piece").eval(t);
+        let swept = curve.derivative(t).cross(general.derivatives(0.5, v0, 1).at(0, 1));
         assert_eq!(
             lofted.surface.normal(uv.x, uv.y).dot(swept) < 0.0,
             lofted.normal_reversed,
@@ -3753,6 +3874,61 @@ mod tests {
     }
 
     #[test]
+    fn a_line_and_a_point_off_it_loft_the_plane_triangle_either_way() {
+        let line = Curve::Line(Line::new(Vec3::new(1.0, 0.0, 0.0), Vec3::Y));
+        let apex = LoftSection::of_point(Vec3::new(0.3, 0.5, 1.4));
+        for pieces in [
+            vec![piece(line.clone(), 0.0, 2.0), apex.clone()],
+            vec![apex.clone(), piece(line.clone(), 2.0, 0.0)],
+            vec![cubic_piece(line.clone(), 0.0, 2.0, (0.7, 1.4)), apex.clone()],
+        ] {
+            let l = lofted(&pieces, &[0.0, 1.7]);
+            assert!(matches!(l.surface, Surface::Plane(_)), "{}", l.surface);
+            assert_eq!(
+                l.sections.iter().filter(|s| s.is_none()).count(),
+                1,
+                "the point has no curve"
+            );
+        }
+    }
+
+    #[test]
+    fn a_circle_and_a_point_on_its_axis_loft_the_cone_with_its_apex_there() {
+        let axis = Vec3::new(0.2, -0.1, 1.0).normalized().expect("not zero");
+        let o = Vec3::new(1.0, 2.0, -0.5);
+        let circle = circle_at(o, axis, axis.any_perpendicular(), 1.2);
+        let apex = LoftSection::of_point(o + axis * 2.0);
+        let below = LoftSection::of_point(o - axis * 1.5);
+        for pieces in [
+            vec![piece(circle.clone(), 0.0, TAU), apex.clone()],
+            vec![below.clone(), piece(circle.clone(), 0.5, 2.0)],
+            vec![piece(circle.clone(), 2.0, 0.5), apex.clone()],
+            vec![cubic_piece(circle.clone(), 0.3, 1.8, (0.6, 1.5)), apex.clone()],
+        ] {
+            let l = lofted(&pieces, &[0.0, 2.3]);
+            assert!(matches!(l.surface, Surface::Cone(_)), "{}", l.surface);
+        }
+        // Off the axis the cone is oblique: no surface of revolution, the loft surface with its pole.
+        let off = LoftSection::of_point(o + axis * 2.0 + axis.any_perpendicular() * 0.3);
+        let l = lofted(&[piece(circle, 0.0, TAU), off], &[0.0, 2.3]);
+        assert!(matches!(l.surface, Surface::Loft(_)), "{}", l.surface);
+    }
+
+    #[test]
+    fn a_point_before_two_sections_lofts_the_smooth_tip_of_the_loft_surface() {
+        let circle = |z: f64, r: f64| circle_at(Vec3::new(0.0, 0.0, z), Vec3::Z, Vec3::X, r);
+        let sections = [
+            LoftSection::of_point(Vec3::new(0.0, 0.0, -1.0)),
+            piece(circle(0.0, 1.0), 0.0, 1.5),
+            piece(circle(1.5, 0.7), 0.0, 1.5),
+        ];
+        let l = lofted(&sections, &[0.0, 1.4, 2.9]);
+        assert!(matches!(l.surface, Surface::Loft(_)), "{}", l.surface);
+        assert!(l.sections[0].is_none() && l.sections[1].is_some());
+        assert_eq!(reference_section(&sections), 1);
+    }
+
+    #[test]
     fn two_lines_in_a_plane_loft_the_plane_under_any_maps() {
         let bottom = Curve::Line(Line::new(Vec3::ZERO, Vec3::X));
         // In the plane y = z / 2 with the bottom, once along x and once against it.
@@ -3764,16 +3940,16 @@ mod tests {
             piece(against, 1.5, 0.0),
         ] {
             for first in [piece(bottom.clone(), 0.0, 2.0), piece(bottom.clone(), 2.0, 0.0)] {
-                let (first, top) = if first.map().is_increasing() {
+                let (first, top) = if first.map().expect("a piece").is_increasing() {
                     (first, top.clone())
                 } else {
                     // Both run the other way.
-                    let m = *top.map();
+                    let m = *top.map().expect("a piece");
                     let reversed = pm_geometry::SectionMap::Affine {
                         t_start: m.t_end(),
                         t_end: m.t_start(),
                     };
-                    (first, LoftSection::new(top.curve().clone(), reversed))
+                    (first, LoftSection::new(top.curve().expect("a piece").clone(), reversed))
                 };
                 let l = lofted(&[first, top], &[0.0, 1.2]);
                 assert!(matches!(l.surface, Surface::Plane(_)), "{}", l.surface);
@@ -3884,8 +4060,14 @@ mod tests {
         let l = lofted(&sections, &[0.0, 1.0, 2.6]);
         assert!(matches!(l.surface, Surface::Loft(_)), "{}", l.surface);
         assert!(matches!(l.rails[0].0, Curve::Nurbs(_)));
-        assert!(matches!(l.sections[1], PCurve::Nurbs2(_)), "the cubic map is fitted");
-        assert!(matches!(l.sections[0], PCurve::Line2(_)), "the affine map is exact");
+        assert!(
+            matches!(l.sections[1], Some(PCurve::Nurbs2(_))),
+            "the cubic map is fitted"
+        );
+        assert!(
+            matches!(l.sections[0], Some(PCurve::Line2(_))),
+            "the affine map is exact"
+        );
     }
 
     #[test]
@@ -3972,8 +4154,9 @@ mod tests {
             }
         };
         for (section, known) in sections.iter().zip(&l.sections) {
-            let image = section.map().image(0.0, 1.0);
-            agree(section.curve(), known, (image.lo(), image.hi()));
+            let image = section.map().expect("a piece").image(0.0, 1.0);
+            let curve = section.curve().expect("a piece");
+            agree(curve, known.as_ref().expect("a piece"), (image.lo(), image.hi()));
         }
         for (curve, s0, s1, known) in &l.rails {
             agree(curve, known, (*s0, *s1));

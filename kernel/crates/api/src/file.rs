@@ -32,11 +32,12 @@ use pm_features::{
     DeleteFaceFeature, Draft, EndCondition, EndObject, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature,
     ExtrudeStart, Feature, FeatureParameter, FilletCrossSection, FilletFeature, FilletSet, HoleEnd, HoleFeature,
     HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
-    LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion, OffsetSurfaceFeature,
-    Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice, PlaneDefinition, PlaneFeature,
-    PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature,
-    SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation,
-    TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
+    OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
+    RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::CubicEnds;
@@ -406,6 +407,13 @@ enum FeatureFile {
         /// the connections.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         guides: Vec<ReferenceFile>,
+        /// The point the loft begins in. Absent in files written before a loft could begin in a point, and not
+        /// written where it has none, as the connections.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        first_point: Option<PointChoiceFile>,
+        /// The point the loft ends in, as the first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        last_point: Option<PointChoiceFile>,
         operation: OperationFile,
     },
     Boolean {
@@ -1974,6 +1982,8 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                 })
                 .collect(),
             guides: f.guides().iter().map(|r| reference(r, table)).collect(),
+            first_point: f.points().first.as_ref().map(|p| point_file(p, table)),
+            last_point: f.points().last.as_ref().map(|p| point_file(p, table)),
             operation: result_file(f.result(), table),
         },
         Feature::Boolean(f) => {
@@ -3306,6 +3316,8 @@ impl NameReader<'_> {
                 start,
                 connections,
                 guides,
+                first_point,
+                last_point,
                 operation,
                 ..
             } => {
@@ -3328,12 +3340,17 @@ impl NameReader<'_> {
                     })
                     .collect::<Result<_, Refusal>>()?;
                 let guides = guides.iter().map(|r| self.reference(r)).collect::<Result<_, _>>()?;
+                let points = LoftPoints {
+                    first: first_point.as_ref().map(|p| self.point(p)).transpose()?,
+                    last: last_point.as_ref().map(|p| self.point(p)).transpose()?,
+                };
                 Feature::Loft(LoftFeature::new(
                     self.at(*name)?,
                     profile,
                     start,
                     connections,
                     guides,
+                    points,
                     result,
                 ))
             }

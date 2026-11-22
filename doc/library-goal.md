@@ -26,7 +26,7 @@ Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRI
 | `SWEPT_EDGE` mit Entities, die das Programm nicht hat | 47 | nicht übersetzbar ohne Raten | – |
 | Projektion einer Spline in einen Sketch (`ProjectionUnsupported`) | 17 | Kernel: Entity mit fester Kurve im Sketch | offen |
 | Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves | offen |
-| `cPoint`, Loft zu einem Punkt, Muster von Faces, `loft startCondition` | ~75 | Kernel-Features | offen |
+| `cPoint`, Loft zu einem Punkt, Muster von Faces, `loft startCondition` | ~75 | Kernel-Features; Prinzip und Fälle der Enden des Lofts in [loft-ends.md](loft-ends.md) | Zweig Loft: Loft zu einem Punkt (`loft point section` 20 von 23 korrekt); Bedingungen an den Enden offen |
 | Offset eines Endes an einem Objekt (`hasOffset` 11, `hasSecondDirectionOffset` 1), Extrude schräg zur Ebene (6) | 18 | Kernel-Feature: Offset am Ende, Richtung des Extrudes ([extrude-start-draft.md](extrude-start-draft.md), Abschnitte 7 und 8) | Zweig Extrude (Ergebnis siehe dort) |
 | Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
 | Sketch auf einer Region eines anderen Sketches: Imprint des Regionsrands fehlt (`a region: qUnion` 16, Rest von `a region closed by the face of the sketch`) | ~40 | Translator, Imprint; Regel in [library-imprint.md](library-imprint.md) („Was ein Sketch imprintet“) | Zweig Imprint der Face: Projektion der Region, Bridges und Konstruktionsgeometrie nennen keine Face (+39 auf den Gruppen); übrig `imprint of model geometry` 35 (Kanten anderer Faces des Modells) |

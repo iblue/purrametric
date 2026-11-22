@@ -189,6 +189,11 @@ pub enum ParameterError {
     /// Loft: more than two curves of the guides meet at one point of a sketch or at one vertex, so they form no chain:
     /// the curves that meet there, by the names of their references.
     GuidesBranch(Vec<Name>),
+    /// Loft: it begins or ends in a point and has guides; the side of a loft into a point follows no guide.
+    PointWithGuides,
+    /// Loft as a surface: it begins or ends in a point and its sections are open chains of curves; a point closes the
+    /// loops of closed sections.
+    PointBesideOpenSections,
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
     /// normal of the source and has no sign; 0 is the plane of the source itself. Transform along a direction: the
     /// distance is below 0; it has no sign either, the direction is reversed instead.

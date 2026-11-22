@@ -56,7 +56,7 @@ pub use extend::{ExtendError, Extended};
 pub use import::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 pub use imprint::{EdgePieces, EdgeSplit, GroupError, GroupMember, ImprintEdge, PointGroup, PointGroups};
 pub use knit::{KnitError, Knitted};
-pub use loft::{LoftCell, LoftError, LoftRail, SectionPoint, SheetConnection, SheetGuide};
+pub use loft::{LoftCell, LoftEnds, LoftError, LoftPoint, LoftRail, SectionPoint, SheetConnection, SheetGuide};
 pub use planar::{AgainstCurve, BoundaryCurve, PlanarCell, PlanarError, PlanarSide};
 pub use profile::{CurveProfile, ProfileContour, ProfileError, ProfileLoop, ProfileSegment};
 pub use sheet::SheetError;
@@ -821,7 +821,9 @@ pub trait OperationsWorld {
 
     /// A new solid in the same world, named `body`: the loft through the planar sheets `sections`, in their order, with
     /// two caps (the faces of the first and the last section) and one side face per matched piece through all
-    /// sections, no edges at the sections between. `name` gives the names of the other objects from the cell of the loft
+    /// sections, no edges at the sections between. Where the loft begins or ends in a point (`ends`), that end has no
+    /// cap: the point is a section whose curve has shrunk to it, every side face closes at it and every side edge ends
+    /// in its vertex, the apex ([`LoftEnds`]). `name` gives the names of the other objects from the cell of the loft
     /// they arise from (see [`LoftCell`]): for faces it must give a name; for edges and vertices an empty name means
     /// implicit (the feature layer names them from their faces).
     ///
@@ -858,6 +860,8 @@ pub trait OperationsWorld {
     ///
     /// # Parameters
     /// - `sections`: the planar sheets of the sections in the order of the loft, each of one face on a plane.
+    /// - `ends`: the points the loft begins or ends in, before the first sheet and after the last; [`LoftEnds::NONE`]
+    ///   for none.
     /// - `start`: a vertex on the outer loop of one of the sheets, where the matching begins, e.g. the start of the first
     ///   entity of a sketch; empty for the start of the outer loop of the first section with vertices. Without effect
     ///   where there are connections.
@@ -876,14 +880,17 @@ pub trait OperationsWorld {
     /// matching; the sheets stay valid, and the caller removes them, as after a sweep.
     ///
     /// # Preconditions
-    /// At least two sections, each a sheet of one face on a plane; `start`, if given, a vertex on the outer loop of one
+    /// At least two sections with the points of `ends`, at least one of them a sheet, each sheet of one face on a
+    /// plane; no guides where the loft begins or ends in a point; `start`, if given, a vertex on the outer loop of one
     /// of them; every connection has a point per section, on an edge of the outer loop of its sheet, in the range of the
     /// edge; the callback names every face, otherwise [`pm_errors::BugKind::Unnamed`], raised before the result is
     /// created.
     ///
     /// # Errors
     /// [`LoftError::TooShort`] where the centroid of a section lies within the minimum size of the plane of the one
-    /// before; [`LoftError::SectionAlongLoft`] where the plane of a section contains the direction of the loft;
+    /// before; [`LoftError::PointTooNear`] where a point at an end lies within it of the plane of the sheet beside it;
+    /// [`LoftError::HolesToPoint`] for sheets with holes beside a point; [`LoftError::SectionAlongLoft`] where the
+    /// plane of a section contains the direction of the loft;
     /// [`LoftError::LoopCountMismatch`] and [`LoftError::HolesAmbiguous`] for loops that do not match;
     /// [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`] and [`LoftError::GuideReverses`] where
     /// a guide does not meet each section once, in their order; [`LoftError::ConnectionsCross`] where the points of the
@@ -906,7 +913,7 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{LoftCell, ProfileLoop, ProfileSegment, SweepEnd};
+    /// use pm_operations::{LoftCell, LoftEnds, ProfileLoop, ProfileSegment, SweepEnd};
     /// use pm_topology::{BodyId, Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -938,14 +945,14 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let solid = world
-    ///     .loft(&[below, above], None, &[], &[], named(Token::Body, 2), |_, cell| {
+    ///     .loft(&[below, above], LoftEnds::NONE, None, &[], &[], named(Token::Body, 2), |_, cell| {
     ///         let created = |role| Some(Name::created(loft.clone(), role, vec![]));
     ///         match cell {
     ///             LoftCell::Side(..) => created(Token::Side),
     ///             LoftCell::Cap(_, SweepEnd::Start) => created(Token::Start),
     ///             LoftCell::Cap(_, SweepEnd::End) => created(Token::End),
     ///             LoftCell::Rail(..) | LoftCell::JointVertex(..) | LoftCell::Joint(..) => None,
-    ///             LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
+    ///             LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) | LoftCell::Apex(_) => None,
     ///         }
     ///     })
     ///     .expect("two squares one above the other");
@@ -957,9 +964,14 @@ pub trait OperationsWorld {
     /// let volume = world.body(solid).mass_properties(1e-9).expect("converges").volume;
     /// assert!((volume - 28.0).abs() < 1e-6);
     /// ```
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+    )]
     fn loft(
         &mut self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
@@ -1001,7 +1013,7 @@ pub trait OperationsWorld {
     /// use pm_naming::{Name, Token};
     /// use pm_numerics::Vec3;
     /// use pm_operations::prelude::*;
-    /// use pm_operations::{LoftCell, ProfileLoop, ProfileSegment};
+    /// use pm_operations::{LoftCell, LoftEnds, ProfileLoop, ProfileSegment};
     /// use pm_topology::{BodyId, BodyKind, Closedness, Direction, World};
     ///
     /// # fn named(token: Token, n: u32) -> Name {
@@ -1033,7 +1045,7 @@ pub trait OperationsWorld {
     ///
     /// let loft = Name::numbered(None, Token::Loft, 1);
     /// let sheets = world
-    ///     .loft_sheets(&[below, above], None, &[], &[], named(Token::Body, 2), |_, cell| match cell {
+    ///     .loft_sheets(&[below, above], LoftEnds::NONE, None, &[], &[], named(Token::Body, 2), |_, cell| match cell {
     ///         LoftCell::Side(..) => Some(Name::created(loft.clone(), Token::Side, vec![])),
     ///         _ => None,
     ///     })
@@ -1047,9 +1059,14 @@ pub trait OperationsWorld {
     /// assert_eq!(walls.outer_shell().expect("a shell").closedness(), Closedness::Open);
     /// assert!((walls.area(1e-9).expect("converges") - 48.0).abs() < 1e-6);
     /// ```
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the sections, the points at their ends, the start, the connections and the guides of a loft"
+    )]
     fn loft_sheets(
         &mut self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
@@ -1206,7 +1223,7 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// The errors of the matching of [`OperationsWorld::loft`]: [`LoftError::TooShort`],
-    /// [`LoftError::SectionAlongLoft`], [`LoftError::LoopCountMismatch`], [`LoftError::HolesAmbiguous`],
+    /// [`LoftError::PointTooNear`], [`LoftError::HolesToPoint`], [`LoftError::SectionAlongLoft`], [`LoftError::LoopCountMismatch`], [`LoftError::HolesAmbiguous`],
     /// [`LoftError::GuideMissesSection`], [`LoftError::GuideMeetsSectionTwice`], [`LoftError::GuideReverses`] (for the
     /// order of its points; whether it turns back between them is asked where the loft is built),
     /// [`LoftError::ConnectionsCross`] and [`LoftError::PieceTooShort`].
@@ -1216,6 +1233,7 @@ pub trait OperationsWorld {
     fn loft_rails(
         &self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
@@ -2170,25 +2188,27 @@ impl OperationsWorld for World {
     fn loft(
         &mut self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<BodyId, LoftError> {
-        loft::loft(self, sections, start, connections, guides, body, name)
+        loft::loft(self, sections, ends, start, connections, guides, body, name)
     }
 
     fn loft_sheets(
         &mut self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
         body: Name,
         name: impl FnMut(&World, LoftCell<'_>) -> Option<Name>,
     ) -> Result<Vec<BodyId>, LoftError> {
-        loft::loft_sheets(self, sections, start, connections, guides, body, name)
+        loft::loft_sheets(self, sections, ends, start, connections, guides, body, name)
     }
 
     fn delete_faces(&mut self, faces: &[FaceId]) -> Vec<BodyId> {
@@ -2234,11 +2254,12 @@ impl OperationsWorld for World {
     fn loft_rails(
         &self,
         sections: &[BodyId],
+        ends: LoftEnds,
         start: Option<VertexId>,
         connections: &[SheetConnection],
         guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError> {
-        loft::rails(self, loft::Sections::Sheets(sections), start, connections, guides)
+        loft::rails(self, loft::Sections::Sheets(sections), ends, start, connections, guides)
     }
 
     fn loft_curves(
@@ -2258,7 +2279,14 @@ impl OperationsWorld for World {
         connections: &[SheetConnection],
         guides: &[SheetGuide],
     ) -> Result<Vec<LoftRail>, LoftError> {
-        loft::rails(self, loft::Sections::Curves(sections), None, connections, guides)
+        loft::rails(
+            self,
+            loft::Sections::Curves(sections),
+            LoftEnds::NONE,
+            None,
+            connections,
+            guides,
+        )
     }
 
     fn split_edges(&mut self, splits: &[EdgeSplit]) -> Vec<EdgePieces> {

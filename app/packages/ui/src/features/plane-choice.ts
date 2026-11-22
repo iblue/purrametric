@@ -171,3 +171,46 @@ export function pointChoiceField<S>(
     },
   };
 }
+
+/** Whether the choice `a`, if any, is the point `b`: both the origin, or both the same vertex or point of a sketch. */
+function samePoint(a: PointPick | null, b: PointPick): boolean {
+  return a !== null && (a.type === 'origin' ? b.type === 'origin' : b.type === 'on' && a.reference === b.reference);
+}
+
+/**
+ * The selection field of an optional choice of a point, on parameters of type `S` that hold it where `get` and `set`
+ * say: no point, the origin, or a vertex or a point of a sketch. A pick replaces the point, or clears it if it is the
+ * same; removing the item clears it.
+ *
+ * # Preconditions
+ * None.
+ */
+export function optionalPointChoiceField<S>(
+  texts: Pick<SpecField<S>, 'id' | 'label' | 'hint'>,
+  get: (spec: S) => PointPick | null,
+  set: (spec: S, choice: PointPick | null) => S,
+): SpecField<S> {
+  return {
+    ...texts,
+    kinds: ['vertex', 'sketchPoint', 'origin'],
+    items(spec): readonly PickedItem[] {
+      const choice = get(spec);
+      if (choice === null) {
+        return [];
+      }
+      return choice.type === 'origin' ? [{ kind: 'origin' }] : [{ kind: 'name', name: choice.reference }];
+    },
+    pick(spec, hit) {
+      const choice = pickedPoint(hit);
+      if (choice === null) {
+        return null;
+      }
+      return set(spec, samePoint(get(spec), choice) ? null : choice);
+    },
+    remove: (spec) => set(spec, null),
+    renamed(spec, rename) {
+      const choice = get(spec);
+      return choice?.type === 'on' ? set(spec, { type: 'on', reference: rename(choice.reference) }) : spec;
+    },
+  };
+}

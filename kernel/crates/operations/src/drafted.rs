@@ -513,7 +513,7 @@ fn built(
             ((Some(start), Some(end)), None) => {
                 let (a, b) = bottom.ordered(start, end);
                 SideLoops::Apex {
-                    bottom: start_piece,
+                    bottom: Some(start_piece),
                     ahead: vec![side_edge(b, ahead)],
                     back: vec![side_edge(a, back)],
                 }
@@ -523,7 +523,7 @@ fn built(
                 top: end_piece,
             },
             (_, None) => SideLoops::Apex {
-                bottom: start_piece,
+                bottom: Some(start_piece),
                 ahead: Vec::new(),
                 back: Vec::new(),
             },

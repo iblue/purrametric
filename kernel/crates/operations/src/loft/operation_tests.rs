@@ -16,7 +16,7 @@ use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyKind, CheckScope, Closedness, Direction, Facing, World};
 
 use super::tests::{angle_of, circle, connection, polygon, regular, ring, sheet, square, vertex_at};
-use super::{LoftCell, LoftError, SheetConnection, SheetGuide};
+use super::{LoftCell, LoftEnds, LoftError, LoftPoint, SheetConnection, SheetGuide};
 use crate::prelude::*;
 use crate::tests::{assert_mesh_encloses, entity, name, name_edges_and_vertices, segment};
 use crate::{ProfileLoop, ProfileSegment, SweepCell, SweepEnd};
@@ -42,7 +42,8 @@ pub(crate) fn namer() -> impl FnMut(&World, LoftCell<'_>) -> Option<Name> {
         | LoftCell::JointVertex(..)
         | LoftCell::Joint(..)
         | LoftCell::EdgeCopy(..)
-        | LoftCell::VertexCopy(..) => None,
+        | LoftCell::VertexCopy(..)
+        | LoftCell::Apex(_) => None,
     }
 }
 
@@ -71,7 +72,15 @@ fn lofted_along(
     guides: &[SheetGuide],
 ) -> (BodyId, f64, usize) {
     let solid = world
-        .loft(sections, start, connections, guides, name(Token::Body, 2), namer())
+        .loft(
+            sections,
+            LoftEnds::NONE,
+            start,
+            connections,
+            guides,
+            name(Token::Body, 2),
+            namer(),
+        )
         .expect("a loft");
     for &s in sections {
         world.remove_body(s);
@@ -345,7 +354,7 @@ fn sheets_against_solid(sections: impl Fn(&mut World) -> Vec<BodyId>) -> (World,
     let mut world = World::new();
     let bodies = sections(&mut world);
     let sheets = world
-        .loft_sheets(&bodies, None, &[], &[], name(Token::Body, 2), namer())
+        .loft_sheets(&bodies, LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer())
         .expect("the sheets of the sections");
     for &b in &bodies {
         world.remove_body(b);
@@ -419,14 +428,22 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
     let b = sheet(&mut world, &[square(4.0)], 4.0, false);
     let mut cells = Vec::new();
     world
-        .loft_sheets(&[a, b], None, &[], &[], name(Token::Body, 2), |_, cell| {
-            cells.push(format!("{cell:?}"));
-            match cell {
-                LoftCell::Side(..) => Some(name(Token::Side, cells.len() as u32)),
-                LoftCell::Cap(..) => panic!("sheets have no caps"),
-                _ => None,
-            }
-        })
+        .loft_sheets(
+            &[a, b],
+            LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            name(Token::Body, 2),
+            |_, cell| {
+                cells.push(format!("{cell:?}"));
+                match cell {
+                    LoftCell::Side(..) => Some(name(Token::Side, cells.len() as u32)),
+                    LoftCell::Cap(..) => panic!("sheets have no caps"),
+                    _ => None,
+                }
+            },
+        )
         .expect("a loft");
     let count = |kind: &str| cells.iter().filter(|c| c.starts_with(kind)).count();
     assert_eq!(
@@ -437,7 +454,7 @@ fn a_loft_of_sheets_is_never_asked_for_a_cap_and_fails_as_the_solid() {
     // Two sections in one plane are too short for sheets as for a solid.
     let c = sheet(&mut world, &[square(4.0)], 4.0, false);
     assert_eq!(
-        world.loft_sheets(&[b, c], None, &[], &[], name(Token::Body, 3), namer()),
+        world.loft_sheets(&[b, c], LoftEnds::NONE, None, &[], &[], name(Token::Body, 3), namer()),
         Err(LoftError::TooShort(1))
     );
 }
@@ -585,36 +602,44 @@ fn every_cell_is_named_once_by_what_it_arises_from() {
     let b = sheet(&mut world, &[square(4.0)], 4.0, false);
     let mut cells = Vec::new();
     world
-        .loft(&[a, b], None, &[], &[], name(Token::Body, 2), |w, cell| {
-            cells.push(format!("{cell:?}"));
-            match cell {
-                LoftCell::Side(edges, pieces) => {
-                    assert!(pieces.is_empty(), "no guides, no parts");
-                    assert_eq!(edges.len(), 2, "one edge per section");
-                    assert!(
-                        w.body(a).edges().any(|e| e.id() == edges[0]),
-                        "the arc of the circle below"
-                    );
-                    assert!(
-                        w.body(b).edges().any(|e| e.id() == edges[1]),
-                        "the side of the square above"
-                    );
-                    Some(name(Token::Side, cells.len() as u32))
+        .loft(
+            &[a, b],
+            LoftEnds::NONE,
+            None,
+            &[],
+            &[],
+            name(Token::Body, 2),
+            |w, cell| {
+                cells.push(format!("{cell:?}"));
+                match cell {
+                    LoftCell::Side(edges, pieces) => {
+                        assert!(pieces.is_empty(), "no guides, no parts");
+                        assert_eq!(edges.len(), 2, "one edge per section");
+                        assert!(
+                            w.body(a).edges().any(|e| e.id() == edges[0]),
+                            "the arc of the circle below"
+                        );
+                        assert!(
+                            w.body(b).edges().any(|e| e.id() == edges[1]),
+                            "the side of the square above"
+                        );
+                        Some(name(Token::Side, cells.len() as u32))
+                    }
+                    LoftCell::Cap(face, end) => {
+                        let sheet = if end == SweepEnd::Start { a } else { b };
+                        assert_eq!(w.body(sheet).faces().next().map(|f| f.id()), Some(face));
+                        Some(name(Token::Start, cells.len() as u32))
+                    }
+                    LoftCell::Rail(vertices, part, _) => {
+                        assert_eq!(vertices.len(), 2, "one vertex per section");
+                        assert_eq!(part, 0, "no joints, one edge per side edge");
+                        None
+                    }
+                    LoftCell::JointVertex(..) | LoftCell::Joint(..) => panic!("no guides, no joints"),
+                    LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) | LoftCell::Apex(_) => None,
                 }
-                LoftCell::Cap(face, end) => {
-                    let sheet = if end == SweepEnd::Start { a } else { b };
-                    assert_eq!(w.body(sheet).faces().next().map(|f| f.id()), Some(face));
-                    Some(name(Token::Start, cells.len() as u32))
-                }
-                LoftCell::Rail(vertices, part, _) => {
-                    assert_eq!(vertices.len(), 2, "one vertex per section");
-                    assert_eq!(part, 0, "no joints, one edge per side edge");
-                    None
-                }
-                LoftCell::JointVertex(..) | LoftCell::Joint(..) => panic!("no guides, no joints"),
-                LoftCell::EdgeCopy(..) | LoftCell::VertexCopy(..) => None,
-            }
-        })
+            },
+        )
         .expect("a loft");
     let count = |kind: &str| cells.iter().filter(|c| c.starts_with(kind)).count();
     assert_eq!(count("Side"), 4);
@@ -631,7 +656,7 @@ fn failures_of_the_loft() {
     let mut world = World::new();
     let a = sheet(&mut world, &[square(0.0)], 0.0, false);
     let b = sheet(&mut world, &[square(1e-4)], 1e-4, false);
-    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::TooShort(1)));
 
     // A square below, a C-shape above: a piece of the square running along −x is matched to the inner side of the C
@@ -649,7 +674,7 @@ fn failures_of_the_loft() {
         (-2.0, 2.0),
     ];
     let b = sheet(&mut world, &[polygon(&c, 3.0)], 3.0, false);
-    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
     assert!(matches!(result, Err(LoftError::Folds(_))), "{result:?}");
 
     // A square above tilted by 70° about x: its side along y folds where the side faces turn from leaving it upwards
@@ -684,7 +709,7 @@ fn failures_of_the_loft() {
         corners,
     };
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Folds(1)));
 
     // A circle of radius 2 below a circle of radius 1 tilted the same way: the side face leaves the tilted circle
@@ -693,7 +718,7 @@ fn failures_of_the_loft() {
     let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
     let top = ring(Curve::Circle(Circle::new(frame, 1.0)), Direction::Along);
     let b = tilted(&mut world, &[top], frame);
-    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::Reverses(SweepEnd::End)));
 
     // A hole that stays a cylinder of radius 1.45 inside a square of side 3 turned by 45° along the loft: the twisted
@@ -704,7 +729,7 @@ fn failures_of_the_loft() {
     let turned = regular(4, 1.5 * sqrt(2.0), FRAC_PI_2, (0.0, 0.0));
     let b = sheet(&mut world, &[polygon(&turned, 3.0), hole(3.0)], 3.0, false);
     let bodies = world.bodies().live();
-    let result = world.loft(&[a, b], None, &[], &[], name(Token::Body, 2), namer());
+    let result = world.loft(&[a, b], LoftEnds::NONE, None, &[], &[], name(Token::Body, 2), namer());
     assert_eq!(result.err(), Some(LoftError::CrossesItself));
     assert_eq!(world.bodies().live(), bodies, "the result is removed");
 }
@@ -768,6 +793,7 @@ fn connections_that_cross_fail() {
     let third = connection(&world, &[a, b], &[Vec3::new(1.0, 1.0, 0.0), Vec3::new(1.0, -1.0, 3.0)]);
     let result = world.loft(
         &[a, b],
+        LoftEnds::NONE,
         None,
         &[first, second, third],
         &[],
@@ -1006,7 +1032,15 @@ fn failures_of_guides() {
     };
     let loft = |world: &mut World, bodies: &[BodyId], guide: SheetGuide| {
         world
-            .loft(bodies, None, &[], &[guide], name(Token::Body, 2), namer())
+            .loft(
+                bodies,
+                LoftEnds::NONE,
+                None,
+                &[],
+                &[guide],
+                name(Token::Body, 2),
+                namer(),
+            )
             .err()
     };
 
@@ -1090,7 +1124,9 @@ fn the_side_edge_along_a_guide_is_planned_as_the_guide() {
     let mut world = World::new();
     let (a, b) = (disc(&mut world, 3.0, 0.0), disc(&mut world, 3.0, 2.0));
     let guides = [meridian(Vec3::X), meridian(-Vec3::X)];
-    let rails = world.loft_rails(&[a, b], None, &[], &guides).expect("matches");
+    let rails = world
+        .loft_rails(&[a, b], LoftEnds::NONE, None, &[], &guides)
+        .expect("matches");
     assert_eq!(rails.len(), 2);
     let mut by_guide: Vec<(Option<usize>, Option<usize>)> = rails.iter().map(|r| (r.connection, r.guide)).collect();
     by_guide.sort();
@@ -1211,4 +1247,199 @@ fn a_face_beside_a_cut_stretch_runs_along_both_edges_of_its_side_edge() {
         volume > 8.0 && volume < plain,
         "{volume} between the prism 8 and the plain loft {plain}"
     );
+}
+
+/// The point `p` of a sketch as an end of a loft.
+fn point(p: Vec3) -> LoftPoint {
+    LoftPoint { point: p, tol: None }
+}
+
+/// As [`lofted`], beginning or ending in the points `ends`; also the number of apexes the namer was asked for.
+fn lofted_to(world: &mut World, sections: &[BodyId], ends: LoftEnds) -> (BodyId, f64, usize, usize) {
+    let mut apexes = 0;
+    let mut names = namer();
+    let solid = world
+        .loft(sections, ends, None, &[], &[], name(Token::Body, 2), |world, cell| {
+            if matches!(cell, LoftCell::Apex(_)) {
+                apexes += 1;
+            }
+            names(world, cell)
+        })
+        .expect("a loft");
+    for &s in sections {
+        world.remove_body(s);
+    }
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    name_edges_and_vertices(world);
+    assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+    assert_eq!(world.deep_check(None), vec![]);
+    let body = world.body(solid);
+    assert_eq!(body.outer_shell().expect("a shell").closedness(), Closedness::Closed);
+    let volume = body.mass_properties(1e-10).expect("converges").volume;
+    assert_mesh_encloses(world, solid, volume);
+    (solid, volume, body.faces().count(), apexes)
+}
+
+/// The surfaces of the faces of `solid`, as the count of planes, cones and lofts.
+fn surface_kinds(world: &World, solid: BodyId) -> (usize, usize, usize) {
+    let faces: Vec<Surface> = world.body(solid).faces().map(|f| f.surface().clone()).collect();
+    let count = |f: fn(&Surface) -> bool| faces.iter().filter(|s| f(s)).count();
+    (
+        count(|s| matches!(s, Surface::Plane(_))),
+        count(|s| matches!(s, Surface::Cone(_))),
+        count(|s| matches!(s, Surface::Loft(_))),
+    )
+}
+
+#[test]
+fn a_square_lofted_to_a_point_above_is_a_pyramid() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let top = LoftEnds {
+        start: None,
+        end: Some(point(Vec3::new(0.5, -0.3, 3.0))),
+    };
+    let (solid, volume, faces, apexes) = lofted_to(&mut world, &[a], top);
+    assert_volume(volume, 16.0 * 3.0 / 3.0);
+    assert_eq!((faces, apexes), (5, 1), "a cap and four triangles meeting in one apex");
+    assert_eq!(surface_kinds(&world, solid), (5, 0, 0));
+}
+
+#[test]
+fn a_point_lofted_to_a_square_is_the_same_pyramid_either_way_up() {
+    for reversed in [false, true] {
+        let mut world = World::new();
+        let corners = [(-2.0, -2.0), (2.0, -2.0), (2.0, 2.0), (-2.0, 2.0)];
+        let mut ordered = corners.to_vec();
+        if reversed {
+            ordered.reverse();
+        }
+        let a = sheet(&mut world, &[polygon(&ordered, 3.0)], 3.0, reversed);
+        let below = LoftEnds {
+            start: Some(point(Vec3::new(0.0, 0.0, 0.0))),
+            end: None,
+        };
+        let (solid, volume, faces, apexes) = lofted_to(&mut world, &[a], below);
+        assert_volume(volume, 16.0);
+        assert_eq!((faces, apexes), (5, 1));
+        assert_eq!(surface_kinds(&world, solid), (5, 0, 0));
+    }
+}
+
+#[test]
+fn a_circle_lofted_to_a_point_on_its_axis_is_a_cone_and_off_it_an_oblique_one() {
+    for (apex, cone) in [(Vec3::new(0.0, 0.0, 3.0), true), (Vec3::new(0.6, 0.2, 3.0), false)] {
+        let mut world = World::new();
+        let a = sheet(&mut world, &[circle(Vec3::ZERO, 2.0, Direction::Along)], 0.0, false);
+        let ends = LoftEnds {
+            start: None,
+            end: Some(point(apex)),
+        };
+        let (solid, volume, faces, apexes) = lofted_to(&mut world, &[a], ends);
+        // Cavalieri: every cone over the disc has a third of the cylinder.
+        assert_volume(volume, PI * 4.0 * 3.0 / 3.0);
+        assert_eq!(
+            (faces, apexes),
+            (2, 0),
+            "a cap and the side of one ring, which closes in a pole without a vertex"
+        );
+        let expected = if cone { (1, 1, 0) } else { (1, 0, 1) };
+        assert_eq!(surface_kinds(&world, solid), expected);
+    }
+}
+
+#[test]
+fn a_point_before_two_circles_is_the_smooth_tip_of_a_loft() {
+    let mut world = World::new();
+    let a = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 1.0), 1.5, Direction::Along)],
+        1.0,
+        false,
+    );
+    let b = sheet(
+        &mut world,
+        &[circle(Vec3::new(0.0, 0.0, 3.0), 1.0, Direction::Along)],
+        3.0,
+        false,
+    );
+    let ends = LoftEnds {
+        start: Some(point(Vec3::ZERO)),
+        end: None,
+    };
+    let (solid, volume, faces, apexes) = lofted_to(&mut world, &[a, b], ends);
+    assert!(volume > 0.0);
+    assert_eq!((faces, apexes), (2, 0));
+    assert_eq!(surface_kinds(&world, solid), (1, 0, 1));
+}
+
+#[test]
+fn a_square_between_two_points_is_a_spindle_without_caps() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(2.0, 0.0)], 0.0, false);
+    let ends = LoftEnds {
+        start: Some(point(Vec3::new(0.0, 0.0, -2.0))),
+        end: Some(point(Vec3::new(0.0, 0.0, 2.0))),
+    };
+    let (_, volume, faces, apexes) = lofted_to(&mut world, &[a], ends);
+    assert!(volume > 0.0);
+    assert_eq!((faces, apexes), (4, 2), "four side faces from apex to apex");
+}
+
+#[test]
+fn the_sheets_of_a_loft_to_a_point_are_its_side_faces() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let top = LoftEnds {
+        start: None,
+        end: Some(point(Vec3::new(0.0, 0.0, 3.0))),
+    };
+    let sheets = world
+        .loft_sheets(&[a], top, None, &[], &[], name(Token::Body, 2), namer())
+        .expect("a loft");
+    world.remove_body(a);
+    name_edges_and_vertices(&mut world);
+    assert_eq!(world.deep_check(None), vec![]);
+    let walls = world.body(sheets[0]);
+    assert_eq!((sheets.len(), walls.faces().count()), (1, 4));
+    // Four triangles of base 4 and height √(3² + 2²).
+    let area = walls.area(1e-9).expect("converges");
+    assert!((area - 4.0 * 2.0 * sqrt(13.0)).abs() < 1e-7, "area {area}");
+}
+
+#[test]
+fn a_point_in_the_plane_beside_it_or_beside_holes_fails() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let flat = LoftEnds {
+        start: None,
+        end: Some(point(Vec3::new(5.0, 0.0, 0.0))),
+    };
+    let error = world
+        .loft(&[a], flat, None, &[], &[], name(Token::Body, 2), namer())
+        .err();
+    assert_eq!(error, Some(LoftError::PointTooNear(SweepEnd::End)));
+    let hole = circle(Vec3::ZERO, 1.0, Direction::Against);
+    let b = sheet(&mut world, &[square_of(4.0, 0.0), hole], 0.0, false);
+    let above = LoftEnds {
+        start: Some(point(Vec3::new(0.0, 0.0, -3.0))),
+        end: None,
+    };
+    let error = world
+        .loft(&[b], above, None, &[], &[], name(Token::Body, 3), namer())
+        .err();
+    assert_eq!(error, Some(LoftError::HolesToPoint(SweepEnd::Start)));
+}
+
+#[test]
+fn the_rails_of_a_loft_to_a_point_run_through_the_corners_of_its_sheet() {
+    let mut world = World::new();
+    let a = sheet(&mut world, &[square_of(4.0, 0.0)], 0.0, false);
+    let top = LoftEnds {
+        start: None,
+        end: Some(point(Vec3::new(0.0, 0.0, 3.0))),
+    };
+    let rails = world.loft_rails(&[a], top, None, &[], &[]).expect("matches");
+    assert_eq!(rails.len(), 4, "a side edge per corner");
+    assert!(rails.iter().all(|r| r.points.len() == 1), "a point per sheet");
 }

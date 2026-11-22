@@ -1,7 +1,8 @@
 // The loft feature: the profiles of several sketches, one section per sketch in the order they are picked, lofted
 // through the sections; optionally the corner point of a section where the matching of the sections begins; the
 // connections the user sets by dragging the connectors in the 3D view; optionally guides, curves of sketches or edges
-// the side of the loft follows; and what it builds: a solid from the regions of the sections, with what happens to it
+// the side of the loft follows; optionally a point it begins in and one it ends in, where it closes in an apex; and
+// what it builds: a solid from the regions of the sections, with what happens to it
 // (a new body, added to, removed from or intersected with bodies of a scope), or sheets from their contours, where a
 // section is its regions or a chain of its curves, all sections closed or all open.
 import type { NameId } from '@purrametric/protocol';
@@ -10,6 +11,7 @@ import { command, inModel } from '../commands/command';
 import { useTranslate, useUi, useUiContext } from '../context';
 import { Icon } from '../icons';
 import { CheckField, Section, SelectionBox, ValueRow } from './fields';
+import { optionalPointChoiceField } from './plane-choice';
 import {
   type FeatureModule,
   type FeaturePageProps,
@@ -39,10 +41,10 @@ import type { AppState } from '@purrametric/store';
 type LoftSpec = SpecOf<'loft'>;
 
 /**
- * The fewest regions or curves a loft can be built from: one for each of a first and a last section. Whether they lie
- * in two sketches the kernel decides, and says so if they do not.
+ * The fewest sections a loft can be built from: a first and a last, each regions or curves or a point it begins or
+ * ends in. Whether the regions lie in enough sketches the kernel decides, and says so if they do not.
  */
-export const MIN_LOFT_PROFILE = 2;
+export const MIN_LOFT_SECTIONS = 2;
 
 /**
  * The fields of the sections: the regions of sketches in the order the loft runs through them, and for sheets also
@@ -96,15 +98,30 @@ export const CONNECTIONS: SelectionField<'loft'> = {
   }),
 };
 
-/** Whether the parameters describe a loft the kernel can try to build. */
+/** The field of the point the loft begins in, before its first section: a vertex, a point of a sketch or the origin. */
+const FIRST_POINT: SelectionField<'loft'> = optionalPointChoiceField(
+  { id: 'firstPoint', label: 'loft.firstPoint', hint: 'loft.firstPointHint' },
+  (spec) => spec.firstPoint,
+  (spec, firstPoint) => ({ ...spec, firstPoint }),
+);
+
+/** The field of the point the loft ends in, after its last section. */
+const LAST_POINT: SelectionField<'loft'> = optionalPointChoiceField(
+  { id: 'lastPoint', label: 'loft.lastPoint', hint: 'loft.lastPointHint' },
+  (spec) => spec.lastPoint,
+  (spec, lastPoint) => ({ ...spec, lastPoint }),
+);
+
+/** Whether the parameters describe a loft the kernel can try to build: two sections at least, the points counted. */
 function complete(spec: LoftSpec): boolean {
-  return spec.profile.length >= MIN_LOFT_PROFILE && profileComplete(spec);
+  const points = (spec.firstPoint === null ? 0 : 1) + (spec.lastPoint === null ? 0 : 1);
+  return spec.profile.length > 0 && spec.profile.length + points >= MIN_LOFT_SECTIONS && profileComplete(spec);
 }
 
 /**
  * The parameters of a new loft that builds `kind`: what the selection holds for its sections in the order selected
- * (see `selectedProfile`), no start, no connections, no guides, and sheets, or a solid added to every body of the
- * part, or a new body if it has none (see `newResult`).
+ * (see `selectedProfile`), no start, no connections, no guides, no points at its ends, and sheets, or a solid added to
+ * every body of the part, or a new body if it has none (see `newResult`).
  *
  * # Preconditions
  * None.
@@ -116,6 +133,8 @@ export function newLoft(state: AppState, kind: ResultKind): LoftSpec {
     start: null,
     connections: [],
     guides: [],
+    firstPoint: null,
+    lastPoint: null,
     result: newResult(state, kind),
   };
 }
@@ -175,6 +194,10 @@ function LoftPage({ spec, awaiting, change }: FeaturePageProps<'loft'>) {
       <Section title="loft.guides" icon="loft">
         <SelectionBox field={GUIDES} spec={spec} change={change} />
       </Section>
+      <Section title="loft.points" icon="loft">
+        <SelectionBox field={FIRST_POINT} spec={spec} change={change} />
+        <SelectionBox field={LAST_POINT} spec={spec} change={change} />
+      </Section>
       <ConnectionsSection spec={spec} change={change} />
       <OperationSection {...props} scope={SCOPE} />
     </>
@@ -186,7 +209,7 @@ export const LOFT_FEATURE: FeatureModule<'loft'> = {
   kind: 'loft',
   icon: 'loft',
   label: 'token.Loft',
-  fields: (spec) => [SECTIONS[spec.result.type], START, GUIDES, SCOPE, CONNECTIONS],
+  fields: (spec) => [SECTIONS[spec.result.type], START, GUIDES, FIRST_POINT, LAST_POINT, SCOPE, CONNECTIONS],
   previewable: complete,
   previewModes: true,
   complete,

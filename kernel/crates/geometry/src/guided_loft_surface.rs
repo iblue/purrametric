@@ -1204,7 +1204,7 @@ impl GuidedLoftSurface {
     ///
     /// # Preconditions
     /// The invariant of [`LoftGuidance`] against `loft`; each guide meets the loft at each section within its
-    /// tolerance.
+    /// tolerance; no section of `loft` is a point ([`crate::LoftSection::of_point`]): the motion onto the guides has no pole.
     ///
     /// # Cost
     /// Per guide its run, O(sections²), and a point of the guide per section; per anchor a chord per section.
@@ -1240,6 +1240,10 @@ impl GuidedLoftSurface {
     /// assert!(s.eval(1.0, 1.0).dist(Vec3::new(2.0, 0.0, 1.0)) < 1e-12);
     /// ```
     pub fn new(loft: LoftSurface, guidance: LoftGuidance) -> GuidedLoftSurface {
+        assert!(
+            loft.sections().iter().all(|s| s.as_point().is_none()),
+            "the loft of a guided loft has no section that is a point"
+        );
         let blend = loft.blend();
         let n = loft.sections().len();
         let (anchor, moves) = match &guidance {

@@ -86,6 +86,10 @@ pub enum FeatureSpec {
         /// The guides: each an entity of a sketch or an edge that meets the outer loop of every section once, which
         /// the side of the loft follows; empty for none.
         guides: Vec<NameId>,
+        /// The point the loft begins in, before its first section: its side closes there in an apex; none for none.
+        first_point: Option<PointChoice>,
+        /// The point the loft ends in, after its last section; none for none.
+        last_point: Option<PointChoice>,
         /// What the loft builds.
         result: ProfileResult,
     },

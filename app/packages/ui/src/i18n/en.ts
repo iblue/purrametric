@@ -460,6 +460,14 @@ export const en = {
   'loft.guidesHint':
     'Optional: pick curves of sketches or edges that meet the outer boundary of every section once. Curves that touch ' +
     'each other form one guide and must meet tangentially. The side of the loft follows them.',
+  'loft.points': 'Points',
+  'loft.firstPoint': 'First point',
+  'loft.firstPointHint':
+    'Optional: pick a vertex, a point of a sketch or the origin before the first section: the loft begins there in a ' +
+    'tip.',
+  'loft.lastPoint': 'Last point',
+  'loft.lastPointHint':
+    'Optional: pick a vertex, a point of a sketch or the origin after the last section: the loft ends there in a tip.',
   'toolBody.operationSection': 'Result',
   'toolBody.operation': 'Operation',
   'toolBody.operation.newBody': 'New body',
@@ -1126,6 +1134,9 @@ export const en = {
   'error.Parameter.GuideNotCurve': '{o0} is a point and gives no curve to guide the loft. Pick a curve or an edge.',
   'error.Parameter.GuidesBranch':
     '{objects} meet at one point. Curves of guides that touch form one guide, which cannot branch.',
+  'error.Parameter.PointWithGuides': 'A loft that begins or ends in a point follows no guides. Remove the guides.',
+  'error.Parameter.PointBesideOpenSections':
+    'A loft of open chains of curves cannot begin or end in a point. Choose closed sections or remove the point.',
   'error.Parameter.NotPlanarFace': '{o0} is not planar. Choose a planar face or a plane.',
   'error.Parameter.SilhouetteUnsupported': 'The silhouette of {o0} cannot be taken yet: only cylinders are outlined.',
   'error.Parameter.ProjectionUnsupported':
@@ -1228,6 +1239,14 @@ export const en = {
     'The loft leaves the first section to both sides; the body would fold onto itself.',
   'error.Operation.Loft.Reverses.End':
     'The loft leaves the last section to both sides; the body would fold onto itself.',
+  'error.Operation.Loft.PointTooNear.Start':
+    'The first point lies too close to the plane of {o0}. Move it away from the plane of the section.',
+  'error.Operation.Loft.PointTooNear.End':
+    'The last point lies too close to the plane of {o0}. Move it away from the plane of the section.',
+  'error.Operation.Loft.HolesToPoint.Start':
+    'The loft begins in a point, but {o0} has holes, which cannot close in one point. Remove the holes or the point.',
+  'error.Operation.Loft.HolesToPoint.End':
+    'The loft ends in a point, but {o0} has holes, which cannot close in one point. Remove the holes or the point.',
   'error.Operation.Loft.Folds':
     'A side face of the loft folds over itself (piece {n0}). Change the sections or the start of the matching.',
   'error.Operation.Loft.NotConverged': 'A side face of the loft could not be computed (piece {n0}).',

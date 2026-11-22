@@ -78,10 +78,10 @@ use pm_features::prelude::*;
 use pm_features::{
     AngleFrom, AxisChoice, BasePlane, BooleanFeature, BooleanSpec, BugSink, ChamferFeature, ChamferMeasure, ChamferSet,
     CopyOf, Draft, EndCondition, EndObject, ExtrudeExtent, ExtrudeFeature, ExtrudeStart, Feature, FeatureError,
-    FeatureFailure, FilletCrossSection, FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, Need, Overflow,
-    ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice,
-    ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State, SweepFeature,
-    ToolOperation,
+    FeatureFailure, FilletCrossSection, FilletFeature, FilletSet, Located, LoftConnection, LoftFeature, LoftPoints,
+    Need, Overflow, ParameterError, Part, PatternFeature, PlaneChoice, PlaneDefinition, PlaneFeature, PlaneMiddle,
+    PointChoice, ProfilePoint, ProfileResult, RevolveExtent, RevolveFeature, SketchEntry, SketchFeature, State,
+    SweepFeature, ToolOperation,
 };
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{Curve, CurveEval, Frame, PCurveEval, Surface, SurfaceEval};
@@ -1976,9 +1976,10 @@ impl Builder<'_> {
     /// A loft through regions of planar sketches, as CADFS's `loft` defines its parameters:
     ///
     /// - `sheetProfilesArray`: per entry the regions its `sheetProfileEntities` names, one section, in the order of the
-    ///   array; each entry names regions of one sketch, and no two entries the same sketch. An entry that names a
-    ///   point (a query of a `VERTEX`) or a face of a body (a query of a `FACE` that is no imprint of a sketch) is a
-    ///   section the kernel's loft does not take yet.
+    ///   array; each entry names regions of one sketch, and no two entries the same sketch; a face of the model is the
+    ///   region of a sketch on it. The first or the last entry may name one point instead (a query of a `VERTEX`: a
+    ///   point of a sketch, a vertex, the world origin), where the loft begins or ends ([`LoftPoints`]); a point between
+    ///   sections or among other entities is unsupported.
     /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); the loft is one
     ///   feature, so an intersection is one too.
     /// - The start of the matching, which the program does not carry, as CADFS chooses it
@@ -2039,7 +2040,8 @@ impl Builder<'_> {
         };
         let mut sections: Vec<Vec<Reference>> = Vec::with_capacity(profiles.len());
         let mut sketches: Vec<u32> = Vec::with_capacity(profiles.len());
-        for profile in profiles {
+        let mut points = LoftPoints::NONE;
+        for (k, profile) in profiles.iter().enumerate() {
             let entities = profile
                 .get(entry)
                 .ok_or_else(|| syntax("the entities of a profile of a loft"))?;
@@ -2054,7 +2056,22 @@ impl Builder<'_> {
                 _ => Vec::new(),
             };
             if queries.iter().any(|q| is_point_query(q)) {
-                return Err(unsupported("loft point section"));
+                let point = match queries[..] {
+                    [query] => match self.plane_object(query)? {
+                        PlaneObject::Point(point) => point,
+                        PlaneObject::Plane(_) | PlaneObject::Line(_) => return Err(query_error("a point", entities)),
+                    },
+                    _ => return Err(unsupported("loft point section of several entities")),
+                };
+                let slot = if k == 0 {
+                    &mut points.first
+                } else if k + 1 == profiles.len() {
+                    &mut points.last
+                } else {
+                    return Err(unsupported("loft point section between sections"));
+                };
+                *slot = Some(point);
+                continue;
             }
             if surface {
                 let mut curves = Vec::new();
@@ -2092,8 +2109,11 @@ impl Builder<'_> {
             sketches.push(sketch);
             sections.push(section);
         }
+        if sketches.is_empty() {
+            return Err(syntax("a section of a loft that is no point"));
+        }
         let kind = result_kind(map, "loft", true)?;
-        let naming = self.loft_naming(&sketches, &sections);
+        let naming = self.loft_naming(&sketches, &sections, &points);
         self.lofts.insert(id.to_string(), naming);
         let start = self.loft_start(&sketches, &sections)?;
         let connections = if map.get("matchConnections") == Some(&Expr::Bool(true)) {
@@ -2127,6 +2147,7 @@ impl Builder<'_> {
             start,
             connections,
             guides,
+            points,
         };
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
@@ -2143,15 +2164,21 @@ impl Builder<'_> {
     }
 
     /// What tells the faces of a loft through the sections `sections` in the sketches `sketches` (indices in the state)
-    /// apart: the sketches of its first and its last section, and the entities of the loops of every section, in
+    /// and the points `points` apart: the sketches of its caps, those of its first and its last section where no point
+    /// lies beyond (CADFS calls its only cap the start either way, so the sketch tells the cap), and
+    /// the entities of the loops of every section, in
     /// order around each loop, each entity once where its pieces follow each other. A section whose profile cannot be
     /// read adds no loops; its faces are then named by the entities alone.
     ///
     /// # Cost
     /// The profile of each section.
-    fn loft_naming(&self, sketches: &[u32], sections: &[Vec<Reference>]) -> LoftNaming {
+    fn loft_naming(&self, sketches: &[u32], sections: &[Vec<Reference>], points: &LoftPoints) -> LoftNaming {
         let state = self.state();
-        let ends = [sketches[0], sketches[sketches.len() - 1]].map(|k| state.sketch_at(k).name.clone());
+        let cap = |k: u32, point: &Option<PointChoice>| point.is_none().then(|| state.sketch_at(k).name.clone());
+        let ends = [
+            cap(sketches[0], &points.first),
+            cap(sketches[sketches.len() - 1], &points.last),
+        ];
         let mut loops = Vec::new();
         for (&sketch, section) in sketches.iter().zip(sections) {
             let regions: Vec<Name> = section.iter().map(|r| r.name().clone()).collect();
@@ -3532,7 +3559,10 @@ impl Builder<'_> {
                     self.further.entry(id.to_string()).or_default().pop();
                 }
                 let Sweep::Loft {
-                    connections, guides, ..
+                    connections,
+                    guides,
+                    points,
+                    ..
                 } = sweep
                 else {
                     panic!("only a loft has a start that lies on a section");
@@ -3541,6 +3571,7 @@ impl Builder<'_> {
                     start: None,
                     connections: connections.clone(),
                     guides: guides.clone(),
+                    points: points.clone(),
                 };
                 self.insert_tool(id, name, regions, &unstarted, operation)
             }
@@ -4563,7 +4594,7 @@ impl Builder<'_> {
         data: Option<&Expr>,
         query: &Expr,
     ) -> Result<&'static [Token], TranslationError> {
-        let [first, last] = &naming.ends;
+        let [first, last] = naming.ends.each_ref().map(Option::as_ref);
         let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
             return Err(query_error("the original set of a cap", query));
         };
@@ -4591,7 +4622,8 @@ impl Builder<'_> {
                 named.extend(sketch.and_then(|sketch| self.features.get(sketch)));
             }
         }
-        match (named.contains(&first), named.contains(&last)) {
+        let names = |end: Option<&Name>| end.is_some_and(|sketch| named.contains(&sketch));
+        match (names(first), names(last)) {
             (true, false) => Ok(&[Token::Start]),
             (false, true) => Ok(&[Token::End]),
             _ => Err(query_error(
@@ -4700,6 +4732,8 @@ enum Sweep {
         connections: Vec<LoftConnection>,
         /// The guides of the program.
         guides: Vec<Reference>,
+        /// The points the loft begins or ends in.
+        points: LoftPoints,
     },
 }
 
@@ -4740,12 +4774,14 @@ impl Sweep {
                 start,
                 connections,
                 guides,
+                points,
             } => Feature::Loft(LoftFeature::new(
                 name,
                 profile,
                 start.clone(),
                 connections.clone(),
                 guides.clone(),
+                points.clone(),
                 result,
             )),
             Sweep::Path { path } => Feature::Sweep(SweepFeature::new(name, profile, path.clone(), 0.0, result)),
@@ -5183,8 +5219,9 @@ enum FaceRule {
 /// Invariant: every loop lists each entity once, in order around the loop, the first not repeated at the end.
 /// Established by [`Builder::loft_naming`].
 struct LoftNaming {
-    /// The sketches of the first and the last section.
-    ends: [Name; 2],
+    /// The sketches of the caps at the start and the end: of the first and the last section of regions; none at an end
+    /// where the loft begins or ends in a point, which has no cap.
+    ends: [Option<Name>; 2],
     /// The entities of every loop of every section.
     loops: Vec<Vec<Name>>,
 }
@@ -8760,7 +8797,7 @@ mod tests {
         let e = |n: u32| Name::numbered(None, Token::Line, n);
         let rectangle = |first: u32| (first..first + 4).map(e).collect::<Vec<Name>>();
         let naming = LoftNaming {
-            ends: [e(1), e(3)],
+            ends: [Some(e(1)), Some(e(3))],
             loops: vec![
                 rectangle(10),
                 rectangle(20),
@@ -10575,23 +10612,61 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_loft_to_a_point_is_unsupported() {
-        let program = program(&format!(
-            "var sketch = newSketch(context, id + \"F0\", {{\"sketchPlane\" : qUnion([{TOP}])}});\n\
+    /// A program with the circle of [`LOFT_CIRCLE`] on a plane 10 above Top and a loft whose profiles are
+    /// `profiles`, the region of the circle being `REGION`.
+    fn point_loft_program(profiles: &str) -> String {
+        let region = "{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F2\", false)]) }";
+        format!(
+            "cPlane(context, id + \"F1\", {{\"entities\" : qUnion([{TOP}]), \"cplaneType\" : CPlaneType.OFFSET, \
+             \"offset\" : 10 * mm, \"width\" : 150 * mm, \"height\" : 150 * mm}});\n\
+             var sketch = newSketch(context, id + \"F2\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F1.planeOp\", FACE)])}});\n\
              {LOFT_CIRCLE}\n\
              skSolve(sketch);\n\
-             loft(context, id + \"F3\", {{\"sheetProfilesArray\" : [\
-             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }}, \
-             {{ \"sheetProfileEntities\" : qUnion([{ORIGIN}]) }}]}});"
-        ));
-        match (FeatureScriptTranslator {
-            fonts: &pm_font::NoFonts,
-        })
-        .translate(&program, Arc::new(NoBugs), &mut |_| {})
-        {
-            Err(TranslationError::Unsupported(why)) => assert_eq!(why, "loft point section"),
-            other => panic!("{:?}", other.map(|t| t.result.is_ok())),
+             loft(context, id + \"F3\", {{\"sheetProfilesArray\" : [{}]}});",
+            profiles.replace("REGION", region)
+        )
+    }
+
+    #[test]
+    fn a_loft_from_the_origin_to_a_circle_is_a_cone_with_its_apex_at_the_first_point() {
+        let profiles = format!("{{ \"sheetProfileEntities\" : qUnion([{ORIGIN}]) }}, REGION");
+        let translation = translate(&point_loft_program(&profiles)).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        let Some(Feature::Loft(loft)) = translation.part.features().last() else {
+            panic!("the loft");
+        };
+        assert_eq!(loft.points().first, Some(PointChoice::Origin));
+        assert_eq!(loft.points().last, None);
+        let state = translation.part.current();
+        let body = state.world().body(*state.bodies().last().expect("the loft"));
+        let volume = body.mass_properties(1e-9).expect("converges").volume;
+        assert!(
+            (volume - std::f64::consts::PI * 25.0 * 10.0 / 3.0).abs() < 1e-6,
+            "{volume}"
+        );
+    }
+
+    #[test]
+    fn a_point_between_two_sections_or_among_regions_is_unsupported() {
+        let between = format!(
+            "REGION, {{ \"sheetProfileEntities\" : qUnion([{ORIGIN}]) }}, \
+             {{ \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F2\", false)]) }}"
+        );
+        let among =
+            format!("{{ \"sheetProfileEntities\" : qUnion([{ORIGIN}, qSketchRegion(id + \"F2\", false)]) }}, REGION");
+        for (profiles, reason) in [
+            (between, "loft point section between sections"),
+            (among, "loft point section of several entities"),
+        ] {
+            match translate(&point_loft_program(&profiles)) {
+                Err(TranslationError::Unsupported(why)) => assert_eq!(why, reason),
+                other => panic!("{:?}", other.map(|t| t.result.is_ok())),
+            }
         }
     }
 
