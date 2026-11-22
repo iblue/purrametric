@@ -1,0 +1,18 @@
+description = "The top edge of a plate bounded by an arc r = 13.2 over 4.1 rad and two lines that leave its ends turned inwards by 4.6 degrees, rounded with r = 2. No face at the ends crosses the band within its reach, and the continuation of the arc comes back to the arc before the planar estimate of the reach (over twelve widths at 4.6 degrees) is met: the end at the cross section closes the blend at both vertices. It failed as too big once the arc was longer than 3 rad, where the bound of the loop decided the end before the cross section was asked."
+
+# Checked: the volume by Pappus. The plate is the segment of the circle over 4.1 rad and the triangle below its chord
+# up to the meeting of the lines at (0, -24.7902), 647.56432 mm² times 7: 4532.95025. The round takes the spandrel
+# (4 - π) over 4.1 rad at its centroid, 13.2 - 2 (10 - 3π) / (3 (4 - π)) = 12.75330 from the axis: 44.88473. Both
+# ends at the cross section add nothing: 4488.06552. The faces are the five of the plate, the blend and the two end
+# faces in the planes of the cross sections.
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 8
+edges = 16
+vertices = 10
+genus = 0
+volume = 4488.065515590052
+area = 1937.0332516830051
+centroid = [-0.0000000000000008242052374823409, -2.594348899310581, 3.4695294633707183]
