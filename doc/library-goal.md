@@ -17,14 +17,14 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 | `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline |
 | `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
 | IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
-| `skText` | 299 | Kernel (Schrift) | offen, zuletzt |
+| `skText` | 324 | nicht übersetzbar: das Programm trägt weder Lage noch Größe | – |
 | Surface-Extrude/Revolve (`surfaceEntities`, `bodyType SURFACE`) | ~260 | Translator (Solid ignoriert `surfaceEntities`), Kernel hat Surface | ich |
 | Faces als Profil (`region query CAP_FACE`, `SWEPT_FACE`, `SPLIT`, `COPY`, `MERGE`, `qUnion`) | ~290 | Kernel: Extrude einer planaren Face | ich |
 | `assignVariable` | 131 | Programmleser: `getVariable` durch den Wert ersetzen | ich |
-| `transform` | 101 | Kernel-Feature Move/Copy/Scale Body + Translator | Zweig Transform |
-| `hasDraft` | 93 | Kernel: Extrude mit Draft | offen |
+| `transform` | 101 | Kernel-Feature Transform (gebaut, 58 korrekt; Skalieren offen) | Zweig Transform, fertig |
+| `hasDraft` | 100 | Kernel: Extrude mit Draft | Zweig Extrude |
 | TDD-Disambiguierung | 70 | Translator | offen |
-| zweite Richtung auf der Seite der ersten | 61 | Kernel: Extrude mit Start-Offset | offen |
+| zweite Richtung auf der Seite der ersten | 72 | Kernel: Extrude mit Start-Offset | Zweig Extrude |
 | Rest (Loft-Optionen, Chamfer, Ellipsenbogen ohne Geometrie …) | ~300 | verschieden | offen |
 
 Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Built 136, TranslationFailed 59, ReferenceFailed 26, Bug 6, Invalid 2).
@@ -38,3 +38,9 @@ Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Bui
 ## Verlauf
 
 - 22.11.: Start bei 6242.
+- Variablen der Part (`assignVariable`), `surfaceEntities` bei Solids: 6409.
+- IMPRINT-Faces als Ebenen, Modellkanten im Imprint, verschachtelte Unions: 6693.
+- Faces des Modells als Profil: 6882. Surfaces (Sheets gebaut, Vergleich der Sheets mit der Referenz offen): 6884. TDD bei einem Objekt: 6896.
+- IMPRINT-Face-Query als Filter über alle passenden Regionen, Transform-Feature (Zweig): 7018.
+
+Nicht erreichbar in den aufbereiteten Programmen: `skText` (324 Teile) und `skEllipticalArc` (34), deren Programme keine Geometrie tragen (nur Text und Schrift, bzw. `{}`).
