@@ -979,7 +979,12 @@ impl Builder<'_> {
                 "endBound" | "secondDirectionBound" => {
                     matches!(value, Expr::Name(n) if BOUNDS.iter().any(|(bound, _)| n.ends_with(bound)))
                 }
-                "hasOffset" | "hasSecondDirectionOffset" => *value == Expr::Bool(false),
+                // An offset moves the object a bound ends at; a blind, symmetric or through-all bound has none, and
+                // its switch changes nothing.
+                "hasOffset" => *value == Expr::Bool(false) || !bound_takes_offset(map, "endBound"),
+                "hasSecondDirectionOffset" => {
+                    *value == Expr::Bool(false) || !bound_takes_offset(map, "secondDirectionBound")
+                }
                 "surfaceEntities" | "surfaceOperationType" => true,
                 "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
                 _ => false,
@@ -5402,6 +5407,15 @@ const BOUNDS: [(&str, Bound); 7] = [
     (".UP_TO_VERTEX", Bound::UpToVertex),
 ];
 
+/// True if the bound of the extrude `map` under `key` ends at an object, which an offset of the bound moves: the next
+/// body, a face, a body or a vertex. A blind, symmetric or through-all bound (also one the program does not give) ends
+/// at none.
+fn bound_takes_offset(map: &Expr, key: &str) -> bool {
+    matches!(map.get(key), Some(Expr::Name(n)) if BOUNDS.iter().any(|(end, bound)| {
+        n.ends_with(end) && matches!(bound, Bound::UpToNext | Bound::UpToFace | Bound::UpToBody | Bound::UpToVertex)
+    }))
+}
+
 /// The bound of the extrude `map` under `key`, blind if the program gives none.
 ///
 /// # Preconditions
@@ -8849,6 +8863,17 @@ mod tests {
             translate(&offset).err(),
             Some(TranslationError::Unsupported("extrude hasOffset true".to_string()))
         );
+        // A blind bound ends at no object an offset could move: the switch changes nothing, as the general case
+        // without it.
+        let blind = |switch: &str| {
+            format!(
+                "{}\nextrude(context, id + \"F1\", {{\"entities\" : {ALL_REGIONS}, \"depth\" : 5 * mm{switch}}});",
+                rectangle("")
+            )
+        };
+        let with_switch = translate(&blind(", \"hasOffset\" : true, \"offsetDistance\" : 1 * mm")).expect("translated");
+        assert_volumes(&with_switch, &volumes(&translate(&blind("")).expect("translated")));
+        assert_volumes(&with_switch, &[20.0 * 10.0 * 5.0]);
         let unsolved = rectangle("").replace("skSolve(sketch);", "");
         assert_eq!(
             translate(&unsolved).err(),
