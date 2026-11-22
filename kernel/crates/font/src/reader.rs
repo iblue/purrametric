@@ -117,7 +117,11 @@ impl<'a> Cursor<'a> {
     }
 
     /// Reads with `read` at the position and moves past `size` bytes.
-    fn next<T>(&mut self, size: usize, read: impl FnOnce(Table<'a>, usize) -> Result<T, FontError>) -> Result<T, FontError> {
+    fn next<T>(
+        &mut self,
+        size: usize,
+        read: impl FnOnce(Table<'a>, usize) -> Result<T, FontError>,
+    ) -> Result<T, FontError> {
         let value = read(self.table, self.at)?;
         self.at += size;
         Ok(value)
