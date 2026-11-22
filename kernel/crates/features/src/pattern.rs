@@ -975,16 +975,15 @@ impl PatternFeature {
                 }
             }
         };
-        let from = match from {
-            Some(at) => {
-                let hit = ctx.resolve_among(at, &PointChoice::KINDS, Need::One)?.hits[0];
+        let from = match (from, &up_to.from) {
+            (Some(at), Some(point)) => {
+                let input = ctx.input();
                 Some(
-                    ctx.input()
-                        .point_of(hit)
-                        .expect("a vertex or a point of a sketch has a point"),
+                    PointChoice::On(point.clone())
+                        .chosen(input, |_| ctx.resolve_among(at, &PointChoice::KINDS, Need::One))?,
                 )
             }
-            None => None,
+            _ => None,
         };
         Ok(Reach { target, from })
     }

@@ -651,6 +651,21 @@ const BODIES = {
     ` stroke-width="${OUTLINE}"/>` +
     `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6" stroke="${A}"` +
     ` stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>`,
+  transform:
+    `<path d="M4.20 3.00L7.32 4.80L4.20 6.60L1.08 4.80Z" fill="${GREY_LIGHT}" stroke="none"/>` +
+    `<path d="M1.08 4.80L4.20 6.60L4.20 10.20L1.08 8.40Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M7.32 4.80L4.20 6.60L4.20 10.20L7.32 8.40Z" fill="${GREY_DARK}" stroke="none"/>` +
+    `<path d="M4.20 3.00L7.32 4.80L7.32 8.40L4.20 10.20L1.08 8.40L1.08 4.80Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M1.08 4.80L4.20 6.60L7.32 4.80M4.20 6.60L4.20 10.20" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.2 12.2L10.2 15.1M8.04 15.24L10.2 15.1L9.24 13.16" stroke="${A}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M17.25 8.51L22.5 11.55L16.46 15.03L11.21 12Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M11.21 12L16.46 15.03L16.46 21.09L11.21 18.06Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M22.5 11.55L16.46 15.03L16.46 21.09L22.5 17.61Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M17.25 8.51L22.5 11.55L22.5 17.61L16.46 21.09L11.21 18.06L11.21 12Z" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>` +
+    `<path d="M11.21 12L16.46 15.03L22.5 11.55M16.46 15.03L16.46 21.09" stroke="${INK}"` +
+    ` stroke-width="${OUTLINE}"/>`,
   deleteBody:
     `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" fill="${ACCENT_LIGHT}" fill-opacity="0.6"` +
     ` stroke="${A}" stroke-width="${OUTLINE}" stroke-dasharray="1.4 1.2"/>` +

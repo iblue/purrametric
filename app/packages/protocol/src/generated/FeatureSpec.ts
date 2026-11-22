@@ -13,6 +13,7 @@ import type { InstanceIndex } from "./InstanceIndex";
 import type { KnitResult } from "./KnitResult";
 import type { LinearDirection } from "./LinearDirection";
 import type { LoftConnectionSpec } from "./LoftConnectionSpec";
+import type { Motion } from "./Motion";
 import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
@@ -317,4 +318,16 @@ thickness: number,
 /**
  * On which side of the surface bodies it lies.
  */
-side: ThickenSide, };
+side: ThickenSide, } | { "type": "transform", 
+/**
+ * The bodies to move, solids or sheets.
+ */
+bodies: Array<NameId>, 
+/**
+ * How they move.
+ */
+motion: Motion, 
+/**
+ * Each body stays and its image is a new body; otherwise each body itself moves.
+ */
+copy: boolean, };

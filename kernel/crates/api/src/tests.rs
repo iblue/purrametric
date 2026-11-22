@@ -11,9 +11,10 @@ use pm_protocol::feature::{
     AngleFrom, AngularSpacing, AxisChoice, BaseAxis, BasePlane, BooleanOperation, ChamferMeasure, ChamferSet,
     CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter, FeatureSpec, FilletSet, HoleEnd,
     HoleHead, HoleShape, HoleStart, InstanceIndex, KnitResult, LinearDirection, LoftConnectionSpec, ModifiedInstance,
-    OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition,
-    PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide,
-    Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
+    PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
+    ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber,
+    Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -6315,4 +6316,129 @@ fn the_solids_of_the_part_are_exported_as_a_step_file_that_reads_back() {
         panic!("refused for a reason of the model");
     };
     assert_eq!(error.code, "Export.NoSolid");
+}
+
+#[test]
+fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives_the_file() {
+    // The block 20 × 10 × 10 with its centre at (10, 5, 5).
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let (body, face) = (views[0].bodies[0].name, views[0].bodies[0].faces[0]);
+    let up = FeatureSpec::Transform {
+        bodies: vec![body],
+        motion: Motion::Along {
+            direction: AxisChoice::Base { axis: BaseAxis::Z },
+            distance: 7.0,
+            flip: false,
+        },
+        copy: false,
+    };
+    let (moved, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: up.clone() },
+        quality: None,
+    }));
+    assert_eq!(moved.features[2].status, FeatureStatus::Ok);
+    assert_eq!(moved.features[2].spec, up);
+    assert_eq!(ui.text(moved.features[2].name), "Transform 1");
+    assert_eq!(views[0].bodies.len(), 1);
+    assert_eq!(views[0].bodies[0].name, body, "a moved body keeps its name");
+    let solids = mass_properties(&mut ui, vec![body], 1.0).solids.expect("a solid");
+    assert_numbers(&solids.center, &[10.0, 5.0, 12.0]);
+
+    let turned = FeatureSpec::Transform {
+        bodies: vec![body],
+        motion: Motion::Rotate {
+            axis: AxisChoice::Base { axis: BaseAxis::Z },
+            angle: std::f64::consts::FRAC_PI_2,
+            flip: false,
+        },
+        copy: true,
+    };
+    let (copied, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: turned.clone() },
+        quality: None,
+    }));
+    assert_eq!(copied.features[3].status, FeatureStatus::Ok);
+    assert_eq!(views[0].bodies.len(), 2, "the original and its copy");
+
+    // A planar face gives no axis to turn about, and a distance has no sign.
+    let failure = |ui: &mut Ui, motion: Motion| {
+        let spec = FeatureSpec::Transform {
+            bodies: vec![body],
+            motion,
+            copy: false,
+        };
+        let (preview, _, _) = previewed(ui.send(RequestBody::Preview {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        let FeatureStatus::Failed { error } = &preview.features[4].status else {
+            panic!("fails: {:?}", preview.features[4].status);
+        };
+        error.clone()
+    };
+    let about_face = Motion::Rotate {
+        axis: AxisChoice::On { reference: face },
+        angle: 1.0,
+        flip: false,
+    };
+    assert_eq!(failure(&mut ui, about_face).code, "Parameter.NoAxisLine");
+    let backwards = Motion::Along {
+        direction: AxisChoice::Base { axis: BaseAxis::X },
+        distance: -1.0,
+        flip: false,
+    };
+    assert_eq!(failure(&mut ui, backwards).code, "Parameter.DistanceNegative");
+    let refused = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Transform {
+                bodies: Vec::new(),
+                motion: Motion::Translate {
+                    vector: [1.0, 0.0, 0.0],
+                },
+                copy: false,
+            },
+        },
+        quality: None,
+    });
+    assert!(matches!(refused, RequestError::BadRequest { .. }), "{refused:?}");
+
+    // Back down by a vector, and by nothing from the origin to the origin: every motion goes into the file.
+    let back = FeatureSpec::Transform {
+        bodies: vec![body],
+        motion: Motion::Translate {
+            vector: [0.0, 0.0, -7.0],
+        },
+        copy: false,
+    };
+    let still = FeatureSpec::Transform {
+        bodies: vec![body],
+        motion: Motion::Between {
+            from: PointChoice::Origin,
+            to: PointChoice::Origin,
+        },
+        copy: false,
+    };
+    for spec in [back.clone(), still.clone()] {
+        let (done, _) = part(ui.send(RequestBody::Edit {
+            edit: FeatureEdit::Insert { spec },
+            quality: None,
+        }));
+        assert!(done.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    }
+    let solids = mass_properties(&mut ui, vec![body], 1.0).solids.expect("a solid");
+    assert_numbers(&solids.center, &[10.0, 5.0, 5.0]);
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let (reopened, views) = part(ui.send(RequestBody::OpenPart { content, quality: None }));
+    let specs: Vec<&FeatureSpec> = reopened.features[2..].iter().map(|f| &f.spec).collect();
+    assert_eq!(
+        specs,
+        [&up, &turned, &back, &still],
+        "the same names in the same session"
+    );
+    assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    assert_eq!(views[0].bodies.len(), 2);
 }

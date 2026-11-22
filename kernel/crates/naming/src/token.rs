@@ -166,10 +166,12 @@ pub enum Token {
     /// Instance of a pattern: numbered by its index along a direction, owned by the pattern or by the instance of the
     /// first direction.
     Instance = 76,
+    /// Feature: bodies moved by a rigid motion, in place or as copies.
+    Transform = 77,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Instance as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Transform as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -250,6 +252,7 @@ impl Token {
         Token::LinearPattern,
         Token::CircularPattern,
         Token::Instance,
+        Token::Transform,
     ];
 
     /// The stored value.
@@ -351,6 +354,7 @@ impl Token {
             Token::LinearPattern => "LinearPattern",
             Token::CircularPattern => "CircularPattern",
             Token::Instance => "Instance",
+            Token::Transform => "Transform",
         }
     }
 }
@@ -426,7 +430,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 76] = [
+    const STORED: [(Token, u16); 77] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -503,6 +507,7 @@ mod tests {
         (Token::LinearPattern, 74),
         (Token::CircularPattern, 75),
         (Token::Instance, 76),
+        (Token::Transform, 77),
     ];
 
     #[test]

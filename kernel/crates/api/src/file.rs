@@ -31,12 +31,12 @@ use pm_features::{
     BuildDirection, ChamferFeature, ChamferMeasure, ChamferSet, CircularDirection, CircularSecond, DeleteBodyFeature,
     DeleteFaceFeature, EndCondition, ExtendSurfaceFeature, ExtrudeExtent, ExtrudeFeature, Feature, FeatureParameter,
     FilletFeature, FilletSet, HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, KnitFeature, KnitResult,
-    LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance,
+    LinearDirection, LoftConnection, LoftFeature, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
     OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
     PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
     RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation,
-    VariedNumber, Vary,
+    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
+    UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -474,6 +474,13 @@ enum FeatureFile {
         name: NameIndex,
         suppressed: bool,
         bodies: Vec<ReferenceFile>,
+    },
+    Transform {
+        name: NameIndex,
+        suppressed: bool,
+        bodies: Vec<ReferenceFile>,
+        motion: MotionFile,
+        copy: bool,
     },
     TrimSurface {
         name: NameIndex,
@@ -1026,6 +1033,34 @@ enum AxisFile {
     X,
     Y,
     Z,
+}
+
+/// How a transform moves its bodies.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum MotionFile {
+    Translate {
+        vector: [f64; 3],
+    },
+    Along {
+        direction: AxisChoiceFile,
+        distance: f64,
+        flip: bool,
+    },
+    Between {
+        from: PointChoiceFile,
+        to: PointChoiceFile,
+    },
+    Rotate {
+        axis: AxisChoiceFile,
+        angle: f64,
+        flip: bool,
+    },
 }
 
 /// How a construction plane is made.
@@ -1878,6 +1913,35 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
             bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+        },
+        Feature::Transform(f) => FeatureFile::Transform {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            bodies: f.bodies().iter().map(|r| reference(r, table)).collect(),
+            motion: match f.motion() {
+                Motion::Translate(vector) => MotionFile::Translate {
+                    vector: (*vector).into(),
+                },
+                Motion::Along {
+                    direction,
+                    distance,
+                    flip,
+                } => MotionFile::Along {
+                    direction: axis_file(direction, table),
+                    distance: *distance,
+                    flip: *flip,
+                },
+                Motion::Between { from, to } => MotionFile::Between {
+                    from: point_file(from, table),
+                    to: point_file(to, table),
+                },
+                Motion::Rotate { axis, angle, flip } => MotionFile::Rotate {
+                    axis: axis_file(axis, table),
+                    angle: *angle,
+                    flip: *flip,
+                },
+            },
+            copy: f.copy(),
         },
         Feature::TrimSurface(f) => FeatureFile::TrimSurface {
             name: table.name(f.header().name()),
@@ -3192,6 +3256,40 @@ impl NameReader<'_> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Feature::DeleteBody(DeleteBodyFeature::new(self.at(*name)?, bodies))
             }
+            FeatureFile::Transform {
+                name,
+                bodies,
+                motion,
+                copy,
+                ..
+            } => {
+                let bodies = bodies
+                    .iter()
+                    .map(|r| self.reference(r))
+                    .collect::<Result<Vec<_>, _>>()?;
+                let motion = match motion {
+                    MotionFile::Translate { vector } => Motion::Translate(Vec3::from(*vector)),
+                    MotionFile::Along {
+                        direction,
+                        distance,
+                        flip,
+                    } => Motion::Along {
+                        direction: self.axis(direction)?,
+                        distance: *distance,
+                        flip: *flip,
+                    },
+                    MotionFile::Between { from, to } => Motion::Between {
+                        from: self.point(from)?,
+                        to: self.point(to)?,
+                    },
+                    MotionFile::Rotate { axis, angle, flip } => Motion::Rotate {
+                        axis: self.axis(axis)?,
+                        angle: *angle,
+                        flip: *flip,
+                    },
+                };
+                Feature::Transform(TransformFeature::new(self.at(*name)?, bodies, motion, *copy))
+            }
             FeatureFile::TrimSurface {
                 name,
                 targets,
@@ -3358,6 +3456,7 @@ impl NameReader<'_> {
         | FeatureFile::Pattern { suppressed, .. }
         | FeatureFile::DeleteFace { suppressed, .. }
         | FeatureFile::DeleteBody { suppressed, .. }
+        | FeatureFile::Transform { suppressed, .. }
         | FeatureFile::TrimSurface { suppressed, .. }
         | FeatureFile::ExtendSurface { suppressed, .. }
         | FeatureFile::OffsetSurface { suppressed, .. }

@@ -184,7 +184,8 @@ pub enum ParameterError {
     /// the curves that meet there, by the names of their references.
     GuidesBranch(Vec<Name>),
     /// Construction plane offset from a plane: the distance is below 0 or not a number. The distance goes along the
-    /// normal of the source and has no sign; 0 is the plane of the source itself.
+    /// normal of the source and has no sign; 0 is the plane of the source itself. Transform along a direction: the
+    /// distance is below 0; it has no sign either, the direction is reversed instead.
     DistanceNegative {
         /// The distance, in mm.
         distance: f64,
@@ -234,7 +235,7 @@ pub enum ParameterError {
     /// with `Intersect`: the bodies share no volume, all would be removed; the bodies.
     NoOverlap(Vec<Name>),
     /// Boolean: a union or an intersection with fewer than two bodies, a subtraction without a target or a tool.
-    /// Mirror, pattern: no body.
+    /// Mirror, pattern, transform: no body.
     TooFewBodies {
         /// The bodies the short list resolved to.
         count: usize,
@@ -246,20 +247,23 @@ pub enum ParameterError {
     },
     /// Boolean with `Unite`: no two bodies touch or overlap, nothing merged; the bodies.
     NothingMerged(Vec<Name>),
-    /// Linear pattern: the object chosen as a direction gives none: it is no straight edge or line of a sketch, no
-    /// circle or arc, no planar face or face of revolution, and no construction plane.
+    /// Linear pattern, transform along a direction: the object chosen as a direction gives none: it is no straight edge
+    /// or line of a sketch, no circle or arc, no planar face or face of revolution, and no construction plane.
     NoDirection {
         /// The object.
         object: Name,
     },
-    /// Circular pattern: the object chosen as the axis gives no line: it is a planar face or a construction plane,
-    /// which gives only a normal, or gives no direction at all.
+    /// Circular pattern, transform by a rotation: the object chosen as the axis gives no line: it is a planar face or a
+    /// construction plane, which gives only a normal, or gives no direction at all.
     NoAxisLine {
         /// The object.
         object: Name,
     },
     /// Pattern: a direction with no instance. The count includes the seed and is at least 1.
     InstanceCountZero,
+    /// Transform: a number of the motion is not a finite number: a component of the vector, the distance along a
+    /// direction or the angle of a rotation.
+    MotionUndetermined,
     /// Linear pattern: the two directions are parallel, either way, so that the instances would not form a grid.
     DirectionsParallel,
     /// Pattern: the seed, the instance (1, 1), is among the instances to skip; the seed is the original and is never

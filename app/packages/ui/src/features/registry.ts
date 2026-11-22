@@ -35,6 +35,7 @@ import { PLANE_FEATURE } from './plane-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
+import { TRANSFORM_FEATURE } from './transform-feature';
 import { TRIM_SURFACE_FEATURE } from './trim-surface-feature';
 
 /** The module of every kind. */
@@ -60,6 +61,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   planarSurface: PLANAR_SURFACE_FEATURE,
   knit: KNIT_FEATURE,
   thicken: THICKEN_FEATURE,
+  transform: TRANSFORM_FEATURE,
 };
 
 /** Works with parameters of any kind and the module of their kind. */
@@ -115,6 +117,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.knit, spec);
     case 'thicken':
       return apply(FEATURES.thicken, spec);
+    case 'transform':
+      return apply(FEATURES.transform, spec);
   }
 }
 
@@ -157,6 +161,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.mirror,
   FEATURES.linearPattern,
   FEATURES.circularPattern,
+  FEATURES.transform,
   FEATURES.planarSurface,
   FEATURES.trimSurface,
   FEATURES.extendSurface,

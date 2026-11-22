@@ -289,6 +289,9 @@ impl Coded for ParameterError {
             ParameterError::InstanceCountZero => {
                 data.segment("InstanceCountZero");
             }
+            ParameterError::MotionUndetermined => {
+                data.segment("MotionUndetermined");
+            }
             ParameterError::DirectionsParallel => {
                 data.segment("DirectionsParallel");
             }

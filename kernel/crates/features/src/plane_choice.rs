@@ -11,6 +11,7 @@ use pm_numerics::{
 };
 use pm_oriented_geometry::prelude::*;
 
+use crate::axis_choice::BaseAxis;
 use crate::error::{FeatureError, ParameterError};
 use crate::reference::{Located, Resolution};
 use crate::state::State;
@@ -37,6 +38,26 @@ impl BasePlane {
             BasePlane::Top => Vec3::Z,
             BasePlane::Front => -Vec3::Y,
             BasePlane::Right => Vec3::X,
+        }
+    }
+
+    /// The normal of the plane ([`BasePlane::normal`]) as a base axis and whether it runs against it: Top Z, Front −Y,
+    /// Right X. A base plane chosen as a direction gives its normal so ([`crate::AxisChoice`] takes no base plane).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{BaseAxis, BasePlane};
+    ///
+    /// assert_eq!(BasePlane::Front.normal_axis(), (BaseAxis::Y, true));
+    /// let (axis, against) = BasePlane::Right.normal_axis();
+    /// assert_eq!(axis.line().direction(), BasePlane::Right.normal());
+    /// assert!(!against);
+    /// ```
+    pub fn normal_axis(self) -> (BaseAxis, bool) {
+        match self {
+            BasePlane::Top => (BaseAxis::Z, false),
+            BasePlane::Front => (BaseAxis::Y, true),
+            BasePlane::Right => (BaseAxis::X, false),
         }
     }
 
@@ -270,6 +291,36 @@ impl PointChoice {
             PointChoice::Origin => None,
             PointChoice::On(reference) => Some(reference),
         }
+    }
+
+    /// The point chosen in `input`: the origin of the world, without calling `resolve`; or the point of the vertex or
+    /// the point of a sketch the resolution `resolve` returns for the reference, of the kinds [`PointChoice::KINDS`]
+    /// with [`crate::Need::One`].
+    ///
+    /// `resolve` lets the caller resolve the reference as it must: inside a regeneration through
+    /// [`crate::Regeneration`], which notes the resolution for refreshing.
+    ///
+    /// # Preconditions
+    /// The resolution `resolve` returns is that of this reference in `input`.
+    ///
+    /// # Errors
+    /// Those of `resolve`.
+    ///
+    /// # Cost
+    /// The resolution; O(1) for the point.
+    pub(crate) fn chosen(
+        &self,
+        input: &State,
+        resolve: impl FnOnce(&Reference) -> Result<Resolution, FeatureError>,
+    ) -> Result<Vec3, FeatureError> {
+        let reference = match self {
+            PointChoice::Origin => return Ok(Vec3::ZERO),
+            PointChoice::On(reference) => reference,
+        };
+        let hit = resolve(reference)?.hits[0];
+        Ok(input
+            .point_of(hit)
+            .expect("a reference of the kinds of a point choice resolves to a vertex or a point of a sketch"))
     }
 }
 

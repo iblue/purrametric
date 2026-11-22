@@ -23,7 +23,8 @@
 //! Present are the features Sketch, Extrude, Revolve, Sweep and Loft, with every result kind (a new body, or added to,
 //! removed from or intersected with the bodies of a scope; Extrude, Revolve and Sweep also as a surface, sheets from
 //! the contours of regions and curves), the boolean feature, the fillet, the chamfer, the hole with its cosmetic
-//! thread, the construction plane, the mirror of bodies and the linear and circular patterns of bodies.
+//! thread, the construction plane, the mirror of bodies, the linear and circular patterns of bodies and the transform
+//! that moves or copies bodies.
 #![cfg_attr(dylint_lib = "float_comparison", deny(float_comparison))]
 
 mod appearance;
@@ -63,6 +64,7 @@ mod sweep_feature;
 mod thicken;
 mod thread;
 mod tool;
+mod transform;
 mod trim_surface;
 
 pub use appearance::{Appearance, AppearanceTarget, BuildDirection, Look, LookAxis, LookError, MATERIAL_CODE_MAX};
@@ -106,6 +108,7 @@ pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
 pub use tool::{ProfileResult, THROUGH_ALL_MARGIN, ToolOperation};
+pub use transform::{Motion, TransformFeature};
 pub use trim_surface::{TrimKeep, TrimSurfaceFeature, TrimTool};
 
 /// The extensions of the features, to import with `use pm_features::prelude::*`.
@@ -159,5 +162,7 @@ mod tests;
 mod thicken_tests;
 #[cfg(test)]
 mod tool_tests;
+#[cfg(test)]
+mod transform_tests;
 #[cfg(test)]
 mod trim_tests;

@@ -1166,3 +1166,85 @@ fn propagated_copies_keep_their_threads_for_a_copied_hole_and_for_a_copied_body(
     assert_holes(threads[0], state, &[(3.0, 3.0, 5.0)]);
     assert_holes(threads[1], state, &[(3.0, 33.0, 5.0)]);
 }
+
+#[test]
+fn a_moved_body_takes_the_threads_of_its_holes_along_and_a_copied_one_copies_them() {
+    let holes = Holes {
+        thread: thread(ThreadExtent::Full),
+        ..Holes::through()
+    };
+    let up = Vec3::new(0.0, 0.0, 7.0);
+    for copy in [false, true] {
+        let (mut part, result, _) = drill_top(&[(3.0, 3.0)], &holes);
+        let hole = result.expect("the hole");
+        let body = body_reference(&part, hole);
+        let name = part.new_feature_name(Token::Transform);
+        let motion = crate::Motion::Translate(up);
+        let at = part.insert(Feature::Transform(crate::TransformFeature::new(
+            name,
+            vec![body],
+            motion,
+            copy,
+        )));
+        part.regenerate(at).expect("the block moves");
+        let state = after(&part, at);
+        let threads: Vec<&ThreadEntry> = state.threads().collect();
+        if copy {
+            // The thread of the original stays; the copy has one of its own on the bore of the copy.
+            assert_eq!(threads.len(), 2);
+            assert_holes(threads[0], state, &[(3.0, 3.0, 5.0)]);
+            assert_holes(threads[1], state, &[(3.0, 3.0, 12.0)]);
+            assert_eq!(threads[1].creator.owner(), part.features()[at].name());
+        } else {
+            // The one thread moved with the bore of its hole.
+            assert_holes(only_thread(state), state, &[(3.0, 3.0, 12.0)]);
+        }
+    }
+}
+
+#[test]
+fn the_thread_of_a_hole_through_two_bodies_moves_only_with_both() {
+    let holes = Holes {
+        thread: thread(ThreadExtent::Full),
+        ..Holes::through()
+    };
+    // The block and its mirror image in Top below it, one hole through both from the top of the block.
+    let (mut part, block) = high_block();
+    let body = body_reference(&part, block);
+    let name = part.new_feature_name(Token::Mirror);
+    let mirror = part.insert(Feature::Mirror(crate::MirrorFeature::new(
+        name,
+        PlaneChoice::Base(BasePlane::Top),
+        crate::Seed::bodies(vec![body.clone()]),
+        false,
+    )));
+    part.regenerate(mirror).expect("the image");
+    let image = {
+        let state = after(&part, mirror);
+        let id = state.bodies()[1];
+        Reference::new(state, state.world().body(id).name().clone()).expect("the image exists")
+    };
+    let top = PlaneChoice::On(end_cap(&part, block));
+    let (sketch, names) = points_on(&mut part, top, &[(3.0, 3.0)]);
+    let locations = located(&part, sketch, &names);
+    drill(&mut part, locations, vec![body.clone(), image.clone()], &holes).expect("the hole through both");
+    let down = crate::Motion::Translate(Vec3::new(0.0, 0.0, -7.0));
+    for (bodies, z) in [(vec![image.clone()], 5.0), (vec![body, image], -2.0)] {
+        let mut part = part.clone();
+        let name = part.new_feature_name(Token::Transform);
+        let feature = crate::TransformFeature::new(name, bodies, down.clone(), false);
+        let at = part.insert(Feature::Transform(feature));
+        part.regenerate(at).expect("moves");
+        let state = after(&part, at);
+        let holes = only_thread(state).holes(state);
+        let [(placement, faces)] = holes.as_slice() else {
+            panic!("one hole");
+        };
+        assert_eq!(faces.len(), 2, "a bore in each body");
+        assert!(
+            placement.axis.origin().dist(Vec3::new(3.0, 3.0, z)) < 1e-9,
+            "{:?}",
+            placement.axis
+        );
+    }
+}
