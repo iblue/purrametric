@@ -38,6 +38,8 @@ Gemessen an den Referenzen (STEP) und an der Berührung der Bodies vor der Opera
 
 Von 101 Teilen mit Mirror oder Circular Pattern `ADD` (korrekt, mit falscher Zahl von Bodies oder `NoContact`) widerspricht der Regel nur 00545722: Dort ist die Spiegelebene eine Fläche des Seeds selbst, Seed und Bild teilen die Fläche, und die Referenz lässt beide getrennt. Das bleibt offen.
 
+Gegenbeleg aus dem Lauf der Originalmodelle, 00555008 (Mirror `ADD` zweier Seeds): Seed A ist der große Body, Seed B sitzt mit einer ganzen Fläche auf ihm (z = 210) und endet 0,1 mm vor der Spiegelebene, sein Bild verfehlt ihn um 0,2 mm. Die Referenz des Originalmodells vereinigt A mit beiden Bildern und lässt B getrennt (2 Solids, Volumen 543 716,635 und 17 963 592,914). Die Regel oben macht B als Seed zum Tool, das A berührt, und vereinigt alles zu einem Body. Im aufbereiteten Programm (andere Richtungen der Kreise) berührt B sein Bild, und die Referenz hat einen Solid, wie die Regel. Seeds, die sich nur gegenseitig berühren, bleiben hier also getrennt, während in 00926642 ein Seed mit einem Body vereinigt wird, den keine Kopie berührt. Welche Regel beide erklärt (Art der Berührung, Seed gegen Seed, Reihenfolge der Vereinigung), ist mit diesen Teilen nicht zu entscheiden; offen.
+
 ## Gruppen der 140 Teile
 
 Stand `b16624b95`, 140 Teile mit falscher Zahl von Bodies. Gruppiert nach dem ersten Feature, ab dem unsere Zahl von der der Referenz abweicht, und nach der Differenz des Volumens (gleiches Gesamtvolumen heißt: dieselbe Geometrie, anders vereinigt).
