@@ -27,6 +27,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 | zweite Richtung auf der Seite der ersten | 72 | Kernel: Extrude mit Start-Offset | Zweig Extrude |
 | Rest (Loft-Optionen, Chamfer, Ellipsenbogen ohne Geometrie …) | ~300 | verschieden | offen |
 | falsche Zahl von Bodies | 140 | Translator (Scope eines ADD), [library-bodies.md](library-bodies.md) | Zweig Bodies |
+| falsches Volumen oder falsche Fläche | 157 | Translator (Richtung eines Extrudes mehrerer Gruppen u. a.), [library-volumes.md](library-volumes.md) | Zweig Volumen |
 
 Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Built 136, TranslationFailed 59, ReferenceFailed 26, Bug 6, Invalid 2).
 
