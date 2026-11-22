@@ -245,9 +245,10 @@ pub trait GeometricAlgorithmsCurve {
     fn in_plane(&self, plane: &Plane, t0: f64, t1: f64) -> Option<(PCurve, f64)>;
 
     /// ½ ∫ C × C′ dt over [t0, t1] for any curve: the closed form where the curve has one
-    /// ([`Curve::area_vector`]: a line, a circle, an ellipse), otherwise the integral by adaptive quadrature over the
-    /// spans of the curve. Projected onto a direction it is the area the ray from the origin sweeps along the curve
-    /// seen along that direction; summed over a closed loop, the area the loop encloses ([`PlanarLoop::signed_area`]).
+    /// ([`Curve::area_vector`]: a line, a circle, an ellipse, a NURBS curve without weights), otherwise the integral by
+    /// adaptive quadrature over the spans of the curve. Projected onto a direction it is the area the ray from the
+    /// origin sweeps along the curve seen along that direction; summed over a closed loop, the area the loop encloses
+    /// ([`PlanarLoop::signed_area`]).
     ///
     /// # Parameters
     /// - `t0`, `t1`: the range of the curve.

@@ -23,6 +23,7 @@ export type SketchToolId =
   | 'arc'
   | 'threePointArc'
   | 'tangentArc'
+  | 'spline'
   | 'point'
   | 'dimension'
   | 'trim';

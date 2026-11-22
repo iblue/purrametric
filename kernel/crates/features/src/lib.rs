@@ -155,6 +155,8 @@ mod plane_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]
+mod spline_tests;
+#[cfg(test)]
 mod surface_tests;
 #[cfg(test)]
 mod tests;

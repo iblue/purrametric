@@ -70,7 +70,7 @@ impl SketchSegment {
         let forward = self
             .curve
             .area_vector(self.t0, self.t1)
-            .expect("the curves of a sketch are those of its entities: lines, circles and ellipses")
+            .expect("the curves of a sketch are those of its entities: lines, circles, ellipses and splines without weights")
             .z;
         if self.reversed { -forward } else { forward }
     }

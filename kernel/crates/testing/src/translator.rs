@@ -94,6 +94,7 @@ use crate::sketch_sources::{CircleDirections, SketchSources};
 mod bodies;
 mod face_profile;
 mod hole;
+mod spline;
 mod surface;
 mod sweep;
 mod transform;
@@ -419,7 +420,9 @@ impl Builder<'_> {
             "newSketch" => self.new_sketch(&call.args),
             "skSolve" => self.solve(),
             "skSetInitialGuess" => Ok(Ok(())),
-            "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" => self.entity(f, &call.args),
+            "skLineSegment" | "skArc" | "skCircle" | "skPoint" | "skEllipse" | "skFitSpline" => {
+                self.entity(f, &call.args)
+            }
             "extrude" => self.extrude(&call.args),
             "revolve" => self.revolve(&call.args),
             "loft" => self.loft(&call.args),
@@ -538,6 +541,7 @@ impl Builder<'_> {
                     minor: sketch.point((center.0 - b * uy, center.1 + b * ux)),
                 })
             }
+            "skFitSpline" => sketch.spline(map)?,
             other => return Err(TranslationError::Unsupported(other.to_string())),
         };
         if !construction && sketch.first_start.is_none() && matches!(function, "skLineSegment" | "skArc") {
@@ -4892,6 +4896,7 @@ impl PlaneTurn {
     const NONE: PlaneTurn = PlaneTurn { cos: 1.0, sin: 0.0 };
 
     /// The point (u, v) of CADFS's frame in the kernel's frame, on the plane (z = 0).
+    /// A vector of the plane (a derivative) turns the same way: the turn keeps the origin.
     fn apply(self, (u, v): (f64, f64)) -> Vec3 {
         if self == PlaneTurn::NONE {
             return Vec3::new(u, v, 0.0);

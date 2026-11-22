@@ -1,6 +1,6 @@
 //! Helpers for the tests: sketches built directly (without solving) and through batches of edits.
 
-use pm_geometry::Frame;
+use pm_geometry::{CubicEnds, Frame};
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 
@@ -8,7 +8,7 @@ use crate::id::SketchObject;
 
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::edit::{SketchEdit, SketchRef};
-use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, LineEntity};
+use crate::entity::{ArcEntity, CircleEntity, EntityGeometry, InterpolatingSplineEntity, LineEntity};
 use crate::id::{ConstraintId, EntityId, SketchPointId};
 use crate::sketch::Sketch;
 
@@ -150,6 +150,25 @@ pub(crate) fn line_edits(first: usize, x0: f64, y0: f64, x1: f64, y1: f64) -> Ve
             construction: false,
         },
     ]
+}
+
+/// The edits of a spline through `points` with the ends `ends`: a point per fit point, then the spline, offset by
+/// `first`.
+pub(crate) fn spline_edits(first: usize, points: &[(f64, f64)], ends: CubicEnds<Vec3>) -> Vec<SketchEdit> {
+    let mut edits: Vec<SketchEdit> = points
+        .iter()
+        .map(|&(x, y)| SketchEdit::AddPoint {
+            position: Vec3::new(x, y, 0.0),
+        })
+        .collect();
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            points: (0..points.len()).map(|i| created(first + i, 0)).collect(),
+            ends,
+        }),
+        construction: false,
+    });
+    edits
 }
 
 /// A dimension edit.

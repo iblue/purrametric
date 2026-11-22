@@ -11,7 +11,7 @@ use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
 use pm_features::{FeatureError, Need, ReferenceError, SketchEntry, State};
 use pm_geometric_algorithms::prelude::*;
-use pm_geometry::{Curve, Frame};
+use pm_geometry::{CubicEnds, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
 use pm_numerics::{Vec2, Vec3};
 use pm_protocol::EnvelopeWriter;
@@ -21,12 +21,13 @@ use pm_protocol::sketch::{
     ConstraintSpec, CurvePoint, DerivationKindSpec, DimensionCandidate, DimensionGeometryView, DimensionView,
     EntitySpec, FrameView, RegionView, ShapeSpec, SketchConstraintView, SketchDerivationView, SketchEntityView,
     SketchOp, SketchPointView, SketchRef as WireRef, SketchView, SnapAxisView, SnapKindView, SnapPointView,
+    SplineEndsSpec,
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
-    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G, LineEntity,
-    MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit, SketchObject, SketchRef, SnapAxis, SnapCurve,
-    SnapKind, ValueConstraint as V, snap_points,
+    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G,
+    InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
+    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -719,7 +720,34 @@ fn entity_of<R, Q, X>(spec: &EntitySpec<R>, mut r: impl FnMut(&R) -> Result<Q, X
             mid: r(mid)?,
             end: r(end)?,
         }),
+        EntitySpec::InterpolatingSpline { points, ends } => {
+            EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points: points.iter().map(&mut r).collect::<Result<_, _>>()?,
+                ends: spline_ends_of(*ends),
+            })
+        }
     })
+}
+
+/// The kernel's ends of a spline of the wire: the derivatives in the plane of the sketch (z = 0).
+pub(crate) fn spline_ends_of(spec: SplineEndsSpec) -> CubicEnds<Vec3> {
+    match spec {
+        SplineEndsSpec::Open { start, end } => {
+            CubicEnds::Open([start, end].map(|d| d.map(|d| Vec2::from(d).with_z(0.0))))
+        }
+        SplineEndsSpec::Closed => CubicEnds::Closed,
+    }
+}
+
+/// The wire form of the ends of a spline, the inverse of [`spline_ends_of`].
+pub(crate) fn spline_ends_spec(ends: CubicEnds<Vec3>) -> SplineEndsSpec {
+    match ends {
+        CubicEnds::Open([start, end]) => SplineEndsSpec::Open {
+            start: start.map(|d| d.xy().into()),
+            end: end.map(|d| d.xy().into()),
+        },
+        CubicEnds::Closed => SplineEndsSpec::Closed,
+    }
 }
 
 /// The kernel's shape of a shape of the wire, with `r` translating each reference to a point.
@@ -798,6 +826,10 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
             start: r(&e.start),
             mid: r(&e.mid),
             end: r(&e.end),
+        },
+        EntityGeometry::InterpolatingSpline(s) => EntitySpec::InterpolatingSpline {
+            points: s.points.iter().map(&mut r).collect(),
+            ends: spline_ends_spec(s.ends),
         },
     }
 }

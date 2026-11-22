@@ -19,8 +19,9 @@
 //! sketch feature brings the derivations up to date at every regeneration.
 //!
 //! Every sketch is planar: its points lie in the plane z = 0 of its frame, and z is never an unknown. Spatial
-//! sketches, ellipses and splines do not exist yet; their entities, constraints and errors are absent, not half
-//! present.
+//! sketches and splines by control points do not exist yet; their entities, constraints and errors are absent, not
+//! half present. Ellipses and splines through fit points exist, but take fewer constraints and edits than lines and
+//! arcs: they are not split, trimmed, extended or offset, and a spline takes no constraint of its own.
 //!
 //! # Interface
 //!
@@ -72,6 +73,9 @@ mod sketch_tests;
 #[cfg(test)]
 mod regions_tests;
 
+#[cfg(test)]
+mod spline_tests;
+
 pub use analysis::SketchAnalysis;
 pub use constraint::{Constraint, GeometricConstraint, SketchConstraint, ValueConstraint, ValueRange};
 pub use content::{ContentConstraint, ContentDerivation, ContentEntity, ContentPoint, SketchContent};
@@ -81,8 +85,8 @@ pub use derivation::{Derivation, DerivationKind, Derived, DerivedEntity, Derived
 pub use dimension::{DimensionCandidate, DimensionGeometry, MeasuredDimension};
 pub use edit::{FIRST_YIELDED, SketchEdit, SketchRef};
 pub use entity::{
-    ArcEntity, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry, LineEntity, PointEntity,
-    RoundEntity, SketchPoint,
+    ArcEntity, CLOSED_SPLINE_POINTS, CircleEntity, EllipseEntity, EllipticalArcEntity, Entity, EntityGeometry,
+    InterpolatingSplineEntity, LineEntity, OPEN_SPLINE_POINTS, PointEntity, RoundEntity, SketchPoint,
 };
 pub use error::SketchError;
 pub use graph::EntityIntersection;

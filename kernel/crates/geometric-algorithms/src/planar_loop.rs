@@ -132,7 +132,8 @@ impl<'a> PlanarLoop<'a> {
     /// [`SolveError::NotConverged`] where the integral of a piece without a closed form does not converge.
     ///
     /// # Cost
-    /// O(pieces): a closed form per line, circle and ellipse, an adaptive quadrature per other piece.
+    /// O(pieces): a closed form per line, circle, ellipse and NURBS curve without weights, an adaptive quadrature per
+    /// other piece.
     ///
     /// # Examples
     /// ```
@@ -250,8 +251,8 @@ pub(crate) fn area_vector_over(curve: &Curve, t0: f64, t1: f64, target: f64) -> 
 }
 
 /// ½ ∫ C × C′ dt over [t0, t1] by adaptive quadrature, span by span of the curve, each component within `target`: the
-/// general case of [`area_vector_over`], which the closed forms of a line, a circle and an ellipse are measured
-/// against.
+/// general case of [`area_vector_over`], which the closed forms of a line, a circle, an ellipse and a NURBS curve
+/// without weights are measured against.
 pub(crate) fn general_area_vector(curve: &Curve, t0: f64, t1: f64, target: f64) -> Result<Vec3, SolveError> {
     let breaks = curve.spans(t0, t1);
     let share = target / (breaks.len().saturating_sub(1).max(1)) as f64;

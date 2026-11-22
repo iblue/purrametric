@@ -7,20 +7,25 @@
 //! | arc | `Circle` around `center` with radius \|start − center\|, x towards start, z = +z of the sketch if start → mid → end turns counterclockwise, otherwise −z | [0, φ], φ the angle from start to end about that z, in (0, 2π) |
 //! | ellipse | `Ellipse` around `center`, x along the longer of the semi-axes to `major` and `minor`, z that of the sketch | [0, 2π], counterclockwise |
 //! | arc of an ellipse | `Ellipse` as for the ellipse, z as for an arc | [t(start), t(end)] with t the parameter of a point, the end within a period after the start |
+//! | spline | `Nurbs`: the cubic B-spline through the fit points at their centripetal nodes ([`NurbsCurve::interpolating`]), its ends as given, or periodic | [0, 1], from the first fit point to the last (of a closed one back to the first) |
 //!
 //! A circle of a sketch always runs counterclockwise, however it was drawn, so the side of a region at a circle is
-//! unique.
+//! unique. A spline runs in the order of its fit points.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
 
-use pm_geometry::{Circle, Curve, Ellipse, Frame, Line, representative_from, representative_up_to};
+use std::sync::Arc;
+
+use pm_geometry::{
+    Circle, Curve, Ellipse, Frame, Line, NurbsCurve, centripetal_nodes, representative_from, representative_up_to,
+};
 use pm_numerics::{
     Comparison, LINEAR_RESOLUTION, Vec2, Vec3, atan2, classify, compare_exact, larger_exact, same_parameter,
 };
 
 use crate::area_sense;
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::sketch::Sketch;
@@ -92,14 +97,17 @@ pub(crate) struct Degenerate;
 /// point entity.
 ///
 /// # Errors
-/// [`Degenerate`] for a line or a radius not above the linear resolution, or an arc whose start, mid and end lie on a
-/// straight line or whose length is not above the linear resolution.
+/// [`Degenerate`] for a line or a radius not above the linear resolution, an arc whose start, mid and end lie on a
+/// straight line or whose length is not above the linear resolution, a spline with consecutive fit points within the
+/// linear resolution of each other or whose curve is not regular.
 ///
 /// # Cost
-/// O(1), a few square roots and one arc tangent.
+/// O(1), a few square roots and one arc tangent; for a spline of n fit points O(n) and the allocations of its
+/// interpolation ([`NurbsCurve::interpolating`]).
 pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<PlacedCurve>, Degenerate> {
     match geometry {
         EntityGeometry::Point(_) => Ok(None),
+        EntityGeometry::InterpolatingSpline(s) => spline_curve(s).map(Some),
         EntityGeometry::Line(l) => {
             if l.start.coincides(l.end, LINEAR_RESOLUTION) {
                 return Err(Degenerate);
@@ -184,6 +192,33 @@ pub(crate) fn placed_curve(geometry: &EntityGeometry<Vec3>) -> Result<Option<Pla
             }))
         }
     }
+}
+
+/// The curve of a spline whose fit points lie at the given positions, by the table of the module.
+///
+/// # Errors
+/// [`Degenerate`] for consecutive fit points (of a closed spline also the last and the first) within the linear
+/// resolution of each other, which give no interval of the parameter, or a curve that is not regular.
+fn spline_curve(spline: &InterpolatingSplineEntity<Vec3>) -> Result<PlacedCurve, Degenerate> {
+    let closed = spline.is_closed();
+    let mut chain = spline.points.clone();
+    if closed {
+        chain.push(spline.points[0]);
+    }
+    if chain
+        .windows(2)
+        .any(|pair| pair[0].coincides(pair[1], LINEAR_RESOLUTION))
+    {
+        return Err(Degenerate);
+    }
+    let nodes = centripetal_nodes(&chain);
+    let curve = NurbsCurve::interpolating(&nodes, &spline.points, spline.ends).map_err(|_| Degenerate)?;
+    Ok(PlacedCurve {
+        curve: Curve::Nurbs(Arc::new(curve)),
+        t0: 0.0,
+        t1: 1.0,
+        closed,
+    })
 }
 
 /// The ellipse around `center` with the semi-axes to `major` and `minor` (taken as perpendicular), the longer one as

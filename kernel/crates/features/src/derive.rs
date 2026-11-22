@@ -478,7 +478,9 @@ impl State {
                 let (name, at) = point(p.point);
                 return Some(Source::Point(name, at));
             }
-            EntityGeometry::Line(_) => (role(Token::Center, &entity.name), role(Token::Mid, &entity.name)),
+            EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) => {
+                (role(Token::Center, &entity.name), role(Token::Mid, &entity.name))
+            }
             EntityGeometry::Circle(c) => (projected(&point(c.center).0), role(Token::Mid, &entity.name)),
             EntityGeometry::Arc(a) => (projected(&point(a.center).0), projected(&point(a.mid).0)),
             EntityGeometry::Ellipse(el) => (projected(&point(el.center).0), role(Token::Mid, &entity.name)),

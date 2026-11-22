@@ -6,6 +6,7 @@
 
 use std::convert::Infallible;
 
+use pm_geometry::CubicEnds;
 use pm_naming::{Name, Token};
 use pm_numerics::Vec3;
 
@@ -50,7 +51,7 @@ pub struct Entity {
 /// The kind of an entity with its points. `P` refers to a point: inside the sketch a [`SketchPointId`], at the
 /// interface a [`Name`] or a reference into a batch of edits.
 ///
-/// Only the kinds that exist are present; ellipses and splines are new variants when they are added.
+/// Only the kinds that exist are present; splines by control points are a new variant when they are added.
 #[derive(Clone, Debug, PartialEq)]
 pub enum EntityGeometry<P> {
     /// A single point that means something on its own, e.g. the centre of a hole.
@@ -65,6 +66,8 @@ pub enum EntityGeometry<P> {
     Ellipse(EllipseEntity<P>),
     /// An arc of an ellipse.
     EllipticalArc(EllipticalArcEntity<P>),
+    /// A spline through fit points.
+    InterpolatingSpline(InterpolatingSplineEntity<P>),
 }
 
 /// A single point that means something on its own. Points that are only ends or centres of other entities need no
@@ -145,6 +148,50 @@ pub struct EllipticalArcEntity<P> {
     pub end: P,
 }
 
+/// A spline through fit points: the cubic B-spline through `points` in their order, C2 everywhere, its parameter
+/// running from 0 at the first point to 1 at the last by the centripetal nodes of the points
+/// ([`pm_geometry::centripetal_nodes`]), its ends fixed by `ends` (see the curves of the entities).
+///
+/// The fit points are points of the sketch like any other, which other entities share and constraints hold; the
+/// spline adds no equation of its own to the solver, it follows its points. The end derivatives are given vectors in
+/// the plane of the sketch, by the parameter of the spline: they stay as they are while the points move.
+///
+/// A closed spline returns to its first point after its last one, C2 there as everywhere; its points do not repeat
+/// the first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InterpolatingSplineEntity<P> {
+    /// The fit points in their order along the spline: at least two for an open spline and three for a closed one,
+    /// none twice.
+    pub points: Vec<P>,
+    /// How the ends are fixed: open, with a derivative given at an end or a natural end (no second derivative), or
+    /// closed. A derivative lies in the plane of the sketch (z = 0).
+    pub ends: CubicEnds<Vec3>,
+}
+
+impl<P> InterpolatingSplineEntity<P> {
+    /// True for a closed spline.
+    pub fn is_closed(&self) -> bool {
+        matches!(self.ends, CubicEnds::Closed)
+    }
+
+    /// The fewest fit points of a spline of its kind: [`OPEN_SPLINE_POINTS`] for an open spline,
+    /// [`CLOSED_SPLINE_POINTS`] for a closed one.
+    pub fn fewest_points(&self) -> usize {
+        if self.is_closed() {
+            CLOSED_SPLINE_POINTS
+        } else {
+            OPEN_SPLINE_POINTS
+        }
+    }
+}
+
+/// The fewest fit points of an open spline: its two ends.
+pub const OPEN_SPLINE_POINTS: usize = 2;
+
+/// The fewest fit points of a closed spline: three, as a closed curve through two points would run back and forth on
+/// the line between them and enclose nothing.
+pub const CLOSED_SPLINE_POINTS: usize = 3;
+
 /// A circle or an arc: the entities with a centre and a radius, e.g. what `EqualRadius` or `Concentric` refer to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RoundEntity<'a, P> {
@@ -167,7 +214,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Arc(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => {
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => {
                 panic!("the entity is a line, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -185,7 +233,8 @@ impl<P> EntityGeometry<P> {
             | EntityGeometry::Line(_)
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => {
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => {
                 panic!("the entity is an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -203,7 +252,8 @@ impl<P> EntityGeometry<P> {
             EntityGeometry::Point(_)
             | EntityGeometry::Line(_)
             | EntityGeometry::Ellipse(_)
-            | EntityGeometry::EllipticalArc(_) => {
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => {
                 panic!("the entity is a circle or an arc, as the kinds of a constraint are checked when it is added")
             }
         }
@@ -215,9 +265,11 @@ impl<P> EntityGeometry<P> {
         match self {
             EntityGeometry::Ellipse(e) => Some([&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => Some([&e.center, &e.major, &e.minor]),
-            EntityGeometry::Point(_) | EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => {
-                None
-            }
+            EntityGeometry::Point(_)
+            | EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::InterpolatingSpline(_) => None,
         }
     }
 }
@@ -232,13 +284,14 @@ impl<P: Clone> EntityGeometry<P> {
             EntityGeometry::Arc(_) => Token::Arc,
             EntityGeometry::Ellipse(_) => Token::Ellipse,
             EntityGeometry::EllipticalArc(_) => Token::EllipticalArc,
+            EntityGeometry::InterpolatingSpline(_) => Token::InterpolatingSpline,
         }
     }
 
-    /// The points the entity refers to, in the order of its fields.
+    /// The points the entity refers to, in the order of its fields; the fit points of a spline in their order.
     ///
     /// # Cost
-    /// One allocation of at most six references.
+    /// One allocation of at most six references, or of the fit points of a spline.
     pub fn points(&self) -> Vec<P> {
         match self {
             EntityGeometry::Point(p) => vec![p.point.clone()],
@@ -254,36 +307,51 @@ impl<P: Clone> EntityGeometry<P> {
                 e.mid.clone(),
                 e.end.clone(),
             ],
+            EntityGeometry::InterpolatingSpline(s) => s.points.clone(),
         }
     }
 
-    /// The start and end point of a line or an arc of a circle or an ellipse; empty for a closed curve and a point
-    /// entity.
+    /// The start and end point of a line, an arc of a circle or an ellipse, or an open spline; empty for a closed
+    /// curve and a point entity.
     pub fn ends(&self) -> Option<(P, P)> {
         match self {
             EntityGeometry::Line(l) => Some((l.start.clone(), l.end.clone())),
             EntityGeometry::Arc(a) => Some((a.start.clone(), a.end.clone())),
             EntityGeometry::EllipticalArc(e) => Some((e.start.clone(), e.end.clone())),
-            EntityGeometry::Point(_) | EntityGeometry::Circle(_) | EntityGeometry::Ellipse(_) => None,
+            EntityGeometry::InterpolatingSpline(s) if !s.is_closed() => {
+                Some((s.points.first()?.clone(), s.points.last()?.clone()))
+            }
+            EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Point(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Ellipse(_) => None,
         }
     }
 
     /// The points of the entity that lie on its curve by its definition, the ends first: start and end of a line;
     /// start, end and mid of an arc of a circle or an ellipse; the ends of the semi-axes of an ellipse; the point of a
-    /// point entity; none of a circle, whose only point is its centre.
+    /// point entity; none of a circle, whose only point is its centre; the fit points of a spline, of an open one its
+    /// first and its last before the others.
     ///
     /// # Cost
-    /// No allocation; at most three references.
-    pub fn points_on_curve(&self) -> impl Iterator<Item = P> + use<P> {
-        let points = match self {
-            EntityGeometry::Point(p) => [Some(p.point.clone()), None, None],
-            EntityGeometry::Line(l) => [Some(l.start.clone()), Some(l.end.clone()), None],
-            EntityGeometry::Circle(_) => [None, None, None],
-            EntityGeometry::Arc(a) => [Some(a.start.clone()), Some(a.end.clone()), Some(a.mid.clone())],
-            EntityGeometry::Ellipse(e) => [Some(e.major.clone()), Some(e.minor.clone()), None],
-            EntityGeometry::EllipticalArc(e) => [Some(e.start.clone()), Some(e.end.clone()), Some(e.mid.clone())],
+    /// No allocation; at most three references, or the fit points of a spline.
+    pub fn points_on_curve(&self) -> impl Iterator<Item = P> + '_ {
+        let none: &[P] = &[];
+        let (points, inner) = match self {
+            EntityGeometry::Point(p) => ([Some(p.point.clone()), None, None], none),
+            EntityGeometry::Line(l) => ([Some(l.start.clone()), Some(l.end.clone()), None], none),
+            EntityGeometry::Circle(_) => ([None, None, None], none),
+            EntityGeometry::Arc(a) => ([Some(a.start.clone()), Some(a.end.clone()), Some(a.mid.clone())], none),
+            EntityGeometry::Ellipse(e) => ([Some(e.major.clone()), Some(e.minor.clone()), None], none),
+            EntityGeometry::EllipticalArc(e) => {
+                ([Some(e.start.clone()), Some(e.end.clone()), Some(e.mid.clone())], none)
+            }
+            EntityGeometry::InterpolatingSpline(s) => match self.ends() {
+                Some((first, last)) => ([Some(first), Some(last), None], &s.points[1..s.points.len() - 1]),
+                None => ([None, None, None], &s.points[..]),
+            },
         };
-        points.into_iter().flatten()
+        points.into_iter().flatten().chain(inner.iter().cloned())
     }
 
     /// The common end point of two lines or arcs: the start of `self` if `other` begins or ends there, otherwise
@@ -328,6 +396,10 @@ impl<P: Clone> EntityGeometry<P> {
                 mid: f(&e.mid)?,
                 end: f(&e.end)?,
             }),
+            EntityGeometry::InterpolatingSpline(s) => EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+                points: s.points.iter().map(&mut f).collect::<Result<_, _>>()?,
+                ends: s.ends,
+            }),
         })
     }
 
@@ -343,7 +415,11 @@ impl<P: Clone> EntityGeometry<P> {
 impl<P: Clone + PartialEq> EntityGeometry<P> {
     /// True if two points that must differ for the kind are the same (the ends of a line, any two of centre, start,
     /// mid and end of an arc, the centre and the ends of the semi-axes of an ellipse, or start, mid and end of an arc
-    /// of it), or a circle has no radius above the linear resolution.
+    /// of it, any two fit points of a spline), a spline has fewer fit points than its kind needs
+    /// ([`InterpolatingSplineEntity::fewest_points`]), or a circle has no radius above the linear resolution.
+    ///
+    /// # Cost
+    /// O(1); for a spline of n fit points O(n²) comparisons of references and one allocation of n references.
     pub fn is_degenerate(&self) -> bool {
         let repeats = |p: &[&P]| (0..p.len()).any(|i| (i + 1..p.len()).any(|j| p[i] == p[j]));
         match self {
@@ -354,6 +430,9 @@ impl<P: Clone + PartialEq> EntityGeometry<P> {
             EntityGeometry::Ellipse(e) => repeats(&[&e.center, &e.major, &e.minor]),
             EntityGeometry::EllipticalArc(e) => {
                 repeats(&[&e.center, &e.major, &e.minor]) || repeats(&[&e.center, &e.start, &e.mid, &e.end])
+            }
+            EntityGeometry::InterpolatingSpline(s) => {
+                s.points.len() < s.fewest_points() || repeats(&s.points.iter().collect::<Vec<_>>())
             }
         }
     }

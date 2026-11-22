@@ -1,5 +1,6 @@
 // The tools that draw: line (as a chain), rectangle (from two corners, or from its centre), straight slot, circle, arc
-// (from its centre, through three points, or continuing a curve along its tangent) and point.
+// (from its centre, through three points, or continuing a curve along its tangent), spline through fit points, and
+// point.
 // Each collects clicks and says which batch a click at the pointer would send: the points the snaps stand for, the
 // entity or the shape the kernel constructs from them, and the relations the snaps implied. The kernel previews that
 // batch at every position of the pointer and applies it on the last click, so that what the tool shows is what it
@@ -553,6 +554,85 @@ export const THREE_POINT_ARC_TOOL = shapeTool<readonly [Snap, Snap]>(
     },
   },
 );
+
+/** The fewest fit points of an open spline: its two ends. */
+const OPEN_SPLINE_POINTS = 2;
+
+/** The fewest fit points of a closed spline: a closed curve through two points would run back and forth. */
+const CLOSED_SPLINE_POINTS = 3;
+
+/**
+ * The batch of a spline through the clicks `fit`, closed or open with natural ends: a point per click (or the point it
+ * snapped to), then the spline.
+ */
+function splineBatch(fit: Clicks, closed: boolean, context: ToolContext): SketchBatch {
+  const batch = new SketchBatch();
+  const points = fit.map((click) => pointRef(click, batch));
+  const ends = closed ? ({ type: 'closed' } as const) : ({ type: 'open', start: null, end: null } as const);
+  addEntity(batch, { type: 'interpolatingSpline', points, ends }, context);
+  return batch;
+}
+
+/** Whether a click at `cursor` closes the spline through `clicks`: it lies on the first of enough fit points. */
+function closesSpline(clicks: Clicks, cursor: Snap): boolean {
+  const first = clicks[0];
+  return first !== undefined && clicks.length >= CLOSED_SPLINE_POINTS && samePosition(first.position, cursor.position);
+}
+
+/**
+ * The batch that ends the spline through `clicks` at `cursor`: closed where the cursor lies on the first fit point,
+ * otherwise open with the cursor as its last fit point; none before the first click or on the last one.
+ */
+function splineDraft(clicks: Clicks, cursor: Snap, context: ToolContext): SketchBatch | null {
+  if (clicks.length === 0 || repeats(clicks, cursor.position)) {
+    return null;
+  }
+  return closesSpline(clicks, cursor)
+    ? splineBatch(clicks, true, context)
+    : splineBatch([...clicks, cursor], false, context);
+}
+
+/**
+ * A spline through fit points: every click adds a fit point; a double click or Enter ends it at the last one, a click on
+ * the first fit point closes it. The kernel previews the spline that would end at the pointer, as the kernel defines the
+ * curve; the tool draws nothing of its own. Its ends are natural: the kernel's spline takes end derivatives, which this
+ * tool does not set.
+ */
+export const SPLINE_TOOL: SketchTool<Clicks> = {
+  id: 'spline',
+  initial: () => [],
+  handle(state, event, context) {
+    switch (event.type) {
+      case 'escape':
+        return escape(state.length > 0, []);
+      case 'applied':
+        return stay([]);
+      case 'enter':
+      case 'doubleClick':
+        return state.length >= OPEN_SPLINE_POINTS
+          ? { state, effects: [send(splineBatch(state, false, context))] }
+          : stay(state);
+      case 'refused':
+      case 'move':
+      case 'up':
+      case 'candidates':
+        return stay(state);
+      case 'down':
+        break;
+    }
+    const snapped = event.input.snap;
+    if (!snapped || repeats(state, snapped.position)) {
+      return stay(state);
+    }
+    if (closesSpline(state, snapped)) {
+      return { state, effects: [send(splineBatch(state, true, context))] };
+    }
+    return stay([...state, snapped]);
+  },
+  draft: splineDraft,
+  preview: () => NO_PREVIEW,
+  anchor: (state) => state.at(-1)?.position ?? null,
+};
 
 /** A point entity: a point that means something on its own, e.g. the centre of a hole. */
 export const POINT_TOOL: SketchTool<null> = {

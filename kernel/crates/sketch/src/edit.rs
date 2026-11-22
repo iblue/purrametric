@@ -9,15 +9,18 @@
 //!
 //! Every single method (`add_point`, `split`, …) is a batch of one edit, so there is one way of editing, not two.
 
+use std::cmp::Ordering;
+
+use pm_geometry::CubicEnds;
 use pm_naming::Name;
-use pm_numerics::{Vec2, Vec3};
+use pm_numerics::{Vec2, Vec3, compare_exact};
 
 use pm_naming::Reference;
 
 use crate::analysis::analyze;
 use crate::constraint::{Constraint, GeometricConstraint, ValueConstraint};
 use crate::derivation::{DerivationKind, Derived};
-use crate::entity::EntityGeometry;
+use crate::entity::{EntityGeometry, InterpolatingSplineEntity};
 use crate::error::SketchError;
 use crate::id::{EntityId, SketchPointId};
 use crate::shape::Shape;
@@ -482,7 +485,8 @@ impl Sketch {
     /// entity that comes from outside the sketch (an edit, a derivation or a file).
     ///
     /// # Preconditions
-    /// The name is new in the sketch; the radius of a circle is finite.
+    /// The name is new in the sketch; the radius of a circle is finite, the derivatives at the ends of a spline are
+    /// finite with z = 0.
     ///
     /// # Errors
     /// [`SketchError::Degenerate`] with the name if the entity is degenerate.
@@ -494,6 +498,21 @@ impl Sketch {
     ) -> Result<EntityId, SketchError> {
         if let EntityGeometry::Circle(c) = &geometry {
             assert!(c.radius.is_finite(), "a circle has a finite radius, got {}", c.radius);
+        }
+        if let EntityGeometry::InterpolatingSpline(InterpolatingSplineEntity {
+            ends: CubicEnds::Open(given),
+            ..
+        }) = &geometry
+        {
+            let in_plane = |d: &Vec3| {
+                d.is_finite()
+                    && compare_exact(d.z, 0.0, "a coordinate as given, checked against the precondition")
+                        == Ordering::Equal
+            };
+            assert!(
+                given.iter().flatten().all(in_plane),
+                "the derivatives at the ends of a spline are finite and lie in the plane of the sketch, got {given:?}"
+            );
         }
         if geometry.is_degenerate() {
             return Err(SketchError::Degenerate(name));
@@ -585,10 +604,14 @@ impl Sketch {
             EntityGeometry::Line(_) | EntityGeometry::Circle(_) | EntityGeometry::Arc(_) => Ok(()),
             _ => wrong(e),
         };
-        // Every curve, ellipses among them: what a point can lie on.
+        // Every curve the solver holds a point on, ellipses among them; a spline is none of them.
         let any_curve = |e: EntityId| match kind(e) {
-            EntityGeometry::Point(_) => wrong(e),
-            _ => Ok(()),
+            EntityGeometry::Line(_)
+            | EntityGeometry::Circle(_)
+            | EntityGeometry::Arc(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_) => Ok(()),
+            EntityGeometry::Point(_) | EntityGeometry::InterpolatingSpline(_) => wrong(e),
         };
         let arc = |e: EntityId| match kind(e) {
             EntityGeometry::Arc(_) => Ok(()),

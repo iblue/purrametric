@@ -118,6 +118,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.center, geometry.major, geometry.minor];
     case 'ellipticalArc':
       return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
+    case 'interpolatingSpline':
+      return geometry.points;
   }
 }
 

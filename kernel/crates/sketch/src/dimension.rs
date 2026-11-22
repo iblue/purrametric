@@ -148,7 +148,10 @@ impl Sketch {
                 V::Diameter { circle: e, value: 0.0 },
                 V::ArcAngle { arc: e, value: 0.0 },
             ],
-            EntityGeometry::Point(_) | EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => Vec::new(),
+            EntityGeometry::Point(_)
+            | EntityGeometry::Ellipse(_)
+            | EntityGeometry::EllipticalArc(_)
+            | EntityGeometry::InterpolatingSpline(_) => Vec::new(),
         }
     }
 
@@ -221,7 +224,7 @@ impl Sketch {
     }
 
     /// The point an object stands for in a distance: a point, the point of a point entity, the centre of a circle, an
-    /// ellipse or an arc of either; none for a line, a constraint or a derivation.
+    /// ellipse or an arc of either; none for a line, a spline, a constraint or a derivation.
     fn point_of(&self, o: SketchObject) -> Option<SketchPointId> {
         match o {
             SketchObject::Point(p) => Some(p),
@@ -231,7 +234,7 @@ impl Sketch {
                 EntityGeometry::Arc(a) => Some(a.center),
                 EntityGeometry::Ellipse(e) => Some(e.center),
                 EntityGeometry::EllipticalArc(e) => Some(e.center),
-                EntityGeometry::Line(_) => None,
+                EntityGeometry::Line(_) | EntityGeometry::InterpolatingSpline(_) => None,
             },
             SketchObject::Constraint(_) | SketchObject::Derivation(_) => None,
         }
