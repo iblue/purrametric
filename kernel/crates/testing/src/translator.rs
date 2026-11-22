@@ -92,6 +92,7 @@ use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
 
 mod bodies;
+mod dependency;
 mod face_profile;
 mod hole;
 mod shell;
@@ -2474,7 +2475,15 @@ impl Builder<'_> {
             _ => false,
         };
         if tells_apart && names.len() > 1 {
-            return Err(unsupported("edges a true dependency tells apart"));
+            let data = match query {
+                Expr::Call(_, args) => args.get(3),
+                _ => None,
+            };
+            let told = self.told_by_dependency(names, data, false)?;
+            if told.len() != 1 {
+                return Err(unsupported("edges a true dependency tells apart"));
+            }
+            return Ok(told);
         }
         Ok(names)
     }
@@ -3722,7 +3731,11 @@ impl Builder<'_> {
             return Err(query_error("a face named so", query));
         }
         if dependency_tells_apart(args) && names.len() > 1 {
-            return Err(unsupported("faces a true dependency tells apart"));
+            let told = self.told_by_dependency(names, data, true)?;
+            if told.len() != 1 {
+                return Err(unsupported("faces a true dependency tells apart"));
+            }
+            return Ok(told);
         }
         Ok(names)
     }
@@ -5530,7 +5543,7 @@ fn adjacent_objects(data: Option<&Expr>) -> Option<Vec<&Expr>> {
 /// True if the data of a query holds a true dependency, `{"disambiguationData": [TDD([…]), …]}`: the object the
 /// query names depends on the objects it lists, which tells apart the pieces its original sets name together, e.g.
 /// the side faces of the pieces of one entity. Where the original sets name one object, the true dependency is met by
-/// it; where they name several, the translation does not tell them apart.
+/// it; where they name several, it tells the one that lies over its piece ([`Builder::told_by_dependency`]).
 fn has_true_dependency(data: Option<&Expr>) -> bool {
     matches!(data.and_then(|d| d.get("disambiguationData")), Some(Expr::List(items))
         if items.iter().any(|item| matches!(item, Expr::Call(f, _) if f == "TDD")))
