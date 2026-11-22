@@ -41,4 +41,4 @@ Wo die Operation einen Bereich der Fläche fragt, rechnet sie ihn über die Abbi
 
 ## Verlauf
 
-- 22.11.: konischer Querschnitt gefaltet (Extrusion und Sweep); von den 26 Teilen der Library sind 7 korrekt (00113712, 00115252, 00185661, 00297012, 00609305, 00653597, 00682162).
+- 22.11.: konischer Querschnitt gefaltet (Extrusion und Sweep); von den 26 Teilen der Library sind 10 korrekt (00023477, 00113712, 00115252, 00185661, 00297012, 00403316, 00609305, 00653597, 00682162, 00785149). Die Reichweite war zuerst zusätzlich auf eine Breite des Bandes begrenzt; das hielt die Hyperbel von 00403316 vor ihrem Schnitt an, die Grenze ist entfallen.

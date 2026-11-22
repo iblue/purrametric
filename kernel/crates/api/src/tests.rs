@@ -1458,6 +1458,69 @@ fn the_overflow_of_a_fillet_survives_an_edit_and_the_file_which_writes_all_but_t
 }
 
 #[test]
+fn a_conic_fillet_goes_to_the_kernel_and_into_the_file_and_a_circle_is_not_written() {
+    let mut ui = Ui::new();
+    let (_, _, views) = block(&mut ui, 10.0);
+    let lid = views[0]
+        .faces
+        .iter()
+        .map(|f| f.face)
+        .find(|&f| ui.text(f).contains("· End("))
+        .expect("the lid");
+    let fillet = |cross_section: FilletCrossSection| FeatureSpec::Fillet {
+        sets: vec![FilletSet {
+            targets: vec![lid],
+            radius: 2.0,
+        }],
+        propagate: true,
+        overflow: Overflow::ByConvexity,
+        cross_section,
+    };
+    let (circle, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: fillet(FilletCrossSection::Circular),
+        },
+        quality: None,
+    }));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        !content.contains("crossSection"),
+        "the default is not written: {content}"
+    );
+    let conic = FilletCrossSection::Conic { rho: 0.5 };
+    let (parabola, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Replace {
+            feature: circle.features[2].name,
+            spec: fillet(conic),
+        },
+        quality: None,
+    }));
+    assert_eq!(parabola.features[2].status, FeatureStatus::Ok);
+    assert_eq!(parabola.features[2].spec, fillet(conic));
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert!(
+        content.contains(r#""crossSection":{"type":"conic","rho":0.5}"#),
+        "{content}"
+    );
+    let (opened, _) = part(Ui::new().send(RequestBody::OpenPart { content, quality: None }));
+    let FeatureSpec::Fillet { cross_section, .. } = opened.features[2].spec else {
+        panic!("a fillet: {:?}", opened.features[2].spec)
+    };
+    assert_eq!(cross_section, conic);
+    // The wire and the kernel convert into each other.
+    for section in [FilletCrossSection::Circular, conic] {
+        assert_eq!(
+            crate::features::wire_cross_section(crate::features::kernel_cross_section(section)),
+            section
+        );
+    }
+}
+
+#[test]
 fn a_file_that_keeps_the_edges_of_a_fillet_by_the_old_flag_keeps_the_edge_and_is_written_without_the_flag() {
     let mut ui = Ui::new();
     let (_, _, views) = block(&mut ui, 10.0);

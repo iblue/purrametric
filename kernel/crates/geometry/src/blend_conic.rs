@@ -11,17 +11,16 @@
 //!
 //! The place v across the cross section is linear in the parameter t of the Bézier curve, v = (t − 1/2) · |R − L|, so
 //! that the contact points lie at ∓|R − L| / 2 as on the chord of a chamfer. Beyond the contact points the curve runs on
-//! as the same conic, by [`CONIC_REACH`] of t on each side, no farther than one width of the band from the contact point
-//! and than where a weight of the one rational quadratic over the whole reach keeps [`CONIC_REACH_WEIGHT`] of its value
-//! on the band: the end weights of a hyperbola fall towards its asymptote, the middle weight of an ellipse towards the
-//! half turn its arc may span.
+//! as the same conic, by [`CONIC_REACH`] of t on each side, no farther than where a weight of the one rational quadratic
+//! over the whole reach keeps [`CONIC_REACH_WEIGHT`] of its value on the band: the end weights of a hyperbola fall
+//! towards its asymptote, the middle weight of an ellipse towards the half turn its arc may span.
 
 use std::cmp::Ordering;
 use std::sync::Arc;
 
 use pm_numerics::{
     ANGULAR_RESOLUTION, Comparison, LINEAR_RESOLUTION, Transform, Vec3, clamp_exact, classify, compare_exact,
-    largest_exact, smaller_exact, sqrt,
+    smaller_exact, sqrt,
 };
 
 use crate::curve::Curve;
@@ -30,12 +29,12 @@ use crate::nurbs::NurbsCurve;
 
 /// How far the curve of a conic cross section reaches beyond each contact point in the parameter t of its Bézier
 /// curve, whose band runs from 0 to 1, at most: half the band. On a parabola at a right-angled edge that is about one
-/// width of the band beyond each contact point, which bounds the reach in space: twice the half width a cut of the band
-/// asks for around it, as the range of a chord has (`CHORD_RANGE_MARGIN`).
+/// width of the band beyond each contact point, twice the half width a cut of the band asks for around it, as the range
+/// of a chord has (`CHORD_RANGE_MARGIN`).
 pub const CONIC_REACH: f64 = 0.5;
 
-/// The halvings of the search for the reach of a conic by the distance of its end from the contact point: 40 take the
-/// parameter to 2⁻⁴⁰ of the reach, far below any resolution.
+/// The halvings of the search for the reach of a conic narrowed by a condition on its control points
+/// ([`ConicArc::within`]): 40 take the parameter to 2⁻⁴⁰ of the reach, far below any resolution.
 const CONIC_REACH_HALVINGS: usize = 40;
 
 /// The least fraction of its value on the band that each weight of the arc over its whole reach keeps, the one
@@ -227,48 +226,14 @@ impl ConicArc {
         Some(ConicArc { reach: near, ..*self })
     }
 
-    /// How far the arc reaches in t beyond each contact point by itself: [`CONIC_REACH`], no farther than where a weight of the
-    /// rational quadratic over [−δ, 1 + δ] falls to [`CONIC_REACH_WEIGHT`] of its value on the band, and than where an
-    /// end of the reach lies one width of the band from its contact point (a hyperbola runs off fast beyond it). Its
+    /// How far the arc reaches in t beyond each contact point by itself: [`CONIC_REACH`], no farther than where a
+    /// weight of the rational quadratic over [−δ, 1 + δ] falls to [`CONIC_REACH_WEIGHT`] of its value on the band. Its
     /// weights are 1 − 2 (w − 1) δ (1 + δ) at both ends (1 on the band) and w + 2 (w − 1) δ (1 + δ) in the middle (w on
     /// the band): on a hyperbola (w > 1) the ends fall, on an ellipse (w < 1) the middle, a parabola keeps them all.
-    /// The distance is found by halving the reach the weights allow, [`CONIC_REACH_HALVINGS`] times, where it is too
-    /// far.
     ///
     /// # Cost
-    /// O(1): a square root and up to [`CONIC_REACH_HALVINGS`] pairs of points.
+    /// O(1): a square root.
     fn default_reach(&self) -> f64 {
-        let by_weights = self.reach_by_weights();
-        let width = self.width();
-        let too_far = |d: f64| {
-            let beyond = largest_exact(
-                [self.point(-d).dist(self.left), self.point(1.0 + d).dist(self.right)],
-                0.0,
-                "distances of both ends of the reach from their contact points, the larger of which bounds it",
-            );
-            compare_exact(
-                beyond,
-                width,
-                "a distance against the bound of the reach: where it equals the width, either side is the reach",
-            ) == Ordering::Greater
-        };
-        if !too_far(by_weights) {
-            return by_weights;
-        }
-        let (mut near, mut far) = (0.0, by_weights);
-        for _ in 0..CONIC_REACH_HALVINGS {
-            let middle = (near + far) / 2.0;
-            if too_far(middle) {
-                far = middle;
-            } else {
-                near = middle;
-            }
-        }
-        near
-    }
-
-    /// The reach as far as the weights allow it ([`ConicArc::default_reach`]).
-    fn reach_by_weights(&self) -> f64 {
         let w = self.weight;
         // The weight that falls reaches c times its value on the band where δ (1 + δ) = k.
         let k = match compare_exact(
@@ -545,26 +510,17 @@ mod tests {
     #[test]
     fn a_hyperbola_stops_before_its_asymptote_and_an_ellipse_before_its_half_turn() {
         let hyperbola = corner(0.9);
-        let reach = hyperbola.reach_by_weights();
+        let reach = hyperbola.default_reach();
         assert!(reach < CONIC_REACH);
         let (_, end) = hyperbola.blossom(1.0 + reach, 1.0 + reach);
         assert!((end - CONIC_REACH_WEIGHT).abs() < 1e-12);
         let ellipse = corner(0.15);
-        let reach = ellipse.reach_by_weights();
+        let reach = ellipse.default_reach();
         assert!(reach < CONIC_REACH);
         let (_, middle) = ellipse.blossom(-reach, 1.0 + reach);
         assert!((middle - CONIC_REACH_WEIGHT * ellipse.weight).abs() < 1e-12);
-        assert_eq!(corner(0.5).reach_by_weights(), CONIC_REACH);
-        // In space no end of the reach lies farther than one width from its contact point.
-        for rho in [0.15, 0.25, 0.5, 0.7, 0.9] {
-            let arc = corner(rho);
-            let reach = arc.reach();
-            assert!(reach <= arc.reach_by_weights());
-            assert!(
-                arc.point(1.0 + reach).dist(arc.right) <= arc.width() * (1.0 + 1e-9),
-                "{rho}"
-            );
-        }
+        assert_eq!(corner(0.5).default_reach(), CONIC_REACH);
+        assert_eq!(corner(0.7).reach(), corner(0.7).default_reach());
     }
 
     #[test]
