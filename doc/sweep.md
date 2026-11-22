@@ -14,7 +14,9 @@ Das Profil ist starr an einen Rahmen gebunden, der vom Start des Pfads an entlan
 
 Das Profil behält seine Lage zum Rahmen, in der es gezeichnet ist. Es muss den Pfad weder berühren noch senkrecht auf ihm stehen. Der Twist dreht es zusätzlich um die Tangente, proportional zur Bogenlänge.
 
-Ein Stück bewegt das Profil auf eine von drei Arten, die dasselbe Produkt geben: eine Translation (gerades Stück ohne Twist), eine Drehung um die Achse eines Kreisbogens ohne Twist und jede andere Bewegung entlang der Kurve (Sweep Surface). Die Fläche, die eine Edge des Profils überstreicht, ist analytisch, wo sie es ist (Ebene, Zylinder, Kegel, Kugel, Torus), sonst die exakte Sweep Surface. Bei einer Drehung ist sie die Rotationsfläche der Edge: analytisch, wo die Edge in einer Ebene durch die Achse liegt oder eine Line quer zur Achse ist (die ihre Ebene überstreicht), sonst die Sweep Surface entlang eines Kreises um die Achse, dieselbe Drehung. So dreht der Revolve auch um eine Achse außerhalb der Ebene des Profils.
+Ein Stück bewegt das Profil auf eine von drei Arten, die dasselbe Produkt geben: eine Translation (gerades Stück ohne Twist), eine Drehung um die Achse eines Kreisbogens ohne Twist und jede andere Bewegung entlang der Kurve (Sweep Surface). Die Fläche, die eine Edge des Profils überstreicht, ist analytisch, wo sie es ist (Ebene, Zylinder, Kegel, Kugel, Torus), sonst die exakte Sweep Surface. Bei einer Drehung ist sie die Rotationsfläche der Edge: analytisch, wo die Edge in einer Ebene durch die Achse liegt oder eine Line quer zur Achse ist (die ihre Ebene überstreicht), sonst die Sweep Surface entlang eines Kreises um die Achse, dieselbe Drehung; das gilt auch für eine Ellipse, die sich um eine Achse in ihrer Ebene dreht. So dreht der Revolve auch um eine Achse außerhalb der Ebene des Profils.
+
+Die Stücke eines Pfads dürfen in verschiedenen Ebenen liegen: Jedes Stück hat die Normale seiner Ebene (`SweepPath::normals`), ein Pfad aus Kurven mehrerer Sketches die Normale des Sketches jeder Kurve. Über ein tangentiales Gelenk zwischen zwei Ebenen läuft der Rahmen ohne Sprung weiter, an einer Ecke dreht er sich um t₁ × t₂ wie in einer Ebene.
 
 ### 2. Eine Ecke ist eine Gehrung
 
@@ -46,7 +48,7 @@ Der Rahmen beginnt dort, wo das Profil auf dem Pfad liegt:
 
 ### 5. Der Pfad
 
-Der Pfad ist eine Kette aus Kurven eines Sketches, verbunden, wo ihre Enden zusammenfallen. Jedes Stück liegt in der Ebene des Sketches: Line, Kreisbogen, Ellipsenbogen, Spline, der nicht rational ist und dessen Tangente sich um höchstens einen rechten Winkel dreht.
+Der Pfad ist eine Kette aus Kurven eines oder mehrerer Sketches. Die Kurven eines Sketches verbinden sich, wo ihre Enden zusammenfallen (`Sketch::paths`); die Ketten mehrerer Sketches verbinden sich im Raum, wo ihre Enden innerhalb der linearen Auflösung liegen, der Genauigkeit, mit der Sketches gelöst werden (`SketchPath::joined`). Jedes Stück liegt in der Ebene seines Sketches: Line, Kreisbogen, Ellipsenbogen, Spline, der nicht rational ist und dessen Tangente sich um höchstens einen rechten Winkel dreht.
 
 ## Fälle
 
@@ -66,7 +68,8 @@ Der Pfad ist eine Kette aus Kurven eines Sketches, verbunden, wo ihre Enden zusa
 | ein Stück trägt das Profil zur anderen Seite als die Stücke davor | | `Reverses` |
 | Pfad erreicht die Ebene des Profils nicht | Start am nächsten Ende | |
 | Spline-Stück, dessen Tangente sich um mehr als einen rechten Winkel dreht | offen | `UnsupportedPath` |
-| Pfad aus Kurven mehrerer Sketches | offen | `PathFromDifferentSketches` |
+| Pfad aus Kurven mehrerer Sketches | die Ketten der Sketches im Raum verbunden, jedes Stück mit der Normalen seines Sketches | Sketch `NotAChain`, wo sie keine Kette bilden |
+| Ellipse (oder eine andere Edge ohne analytische Rotationsfläche), die sich um eine Achse in ihrer Ebene dreht | Sweep Surface entlang eines Kreises um die Achse | `Unsupported`, wo sie die Achse erreicht (dort wäre die Fläche nicht regulär) |
 | Pfad aus Edges eines Bodies | offen | im Translator nicht übersetzt |
 | `keepProfileOrientation` (das Profil behält seine Richtung im Raum) | offen | im Translator nicht übersetzt |
 
@@ -78,10 +81,10 @@ Die Zellen bleiben, was sie sind (`SweepCell`): Die Kopie einer Edge an einer Ge
 
 - **Gehrung neben gebogenen Stücken und zurück in frühere Stücke:** die Fortsetzung eines Stücks durch Translation auf der Außenseite und der Schnitt seiner Side Surfaces mit der Gehrungsebene auf der Innenseite. Das verlangt Faces, deren Rand die Schnittkurve einer Sweep Surface mit einer Ebene ist; der allgemeine Weg wäre die Union der Stücke zwischen den Ecken, jedes mit seiner Fortsetzung, geschnitten an den Gehrungsebenen.
 - **Gehrung, die das Profil genau berührt:** Ein Punkt des Profils mit dem Weg null zwischen zwei Gehrungen (z. B. ein Kreis, dessen Radius gleich der Länge des Stücks bis zur Ecke ist) gibt eine Side Face, deren Ränder sich in einem Punkt berühren. CADFS baut sie; der Kernel scheitert mit `TooShort`.
-- **Pfade aus mehreren Sketches und aus Edges:** Der Rahmen nach Prinzip 1 läuft über Stücke in verschiedenen Ebenen (jedes Stück mit der Normalen seiner Ebene); offen ist die Kette über Sketches und Bodies und ihre Benennung.
+- **Pfade aus Edges:** Der Rahmen nach Prinzip 1 läuft über Stücke in verschiedenen Ebenen; offen sind Referenzen des Pfads auf Edges von Bodies (`CAP_EDGE` im Translator), ihre Kette und die Benennung ihrer Side Faces.
 - **Splines, deren Tangente sich weit dreht:** geteilt in Stücke, deren Tangenten sich weniger drehen, mit der Prüfung auf Selbstdurchdringung des Features.
 - **`keepProfileOrientation`:** eine Translation entlang der Kurve, deren Fläche (Translationsfläche) die Geometrie noch nicht hat.
 
 ## Verlauf
 
-- 22.11.: Gehrung zwischen geraden Stücken, `MID_CAP_EDGE` im Translator, die Regel J für schräge Profile und Drehungen um Achsen außerhalb der Ebene, Start am nächsten Ende eines Pfads abseits des Profils. Messung auf den 70 Teilen, deren erster Grund ein Sweep oder sein Pfad war: siehe Commit-Messages.
+- 22.11.: Gehrung zwischen geraden Stücken, `MID_CAP_EDGE` im Translator, die Regel J für schräge Profile und Drehungen um Achsen außerhalb der Ebene, Start am nächsten Ende eines Pfads abseits des Profils. Danach Pfade aus mehreren Sketches mit einer Normalen je Stück und Sweep Surfaces für Edges ohne analytische Rotationsfläche. Messung auf den 70 Teilen, deren erster Grund ein Sweep oder sein Pfad war: siehe Commit-Messages.

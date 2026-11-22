@@ -381,8 +381,8 @@ fn swept(path: &SweepPath) -> (f64, usize) {
 #[test]
 fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
     // Up from the profile, a quarter turn about the axis through (3, 0, 2) along y towards +x, then along +x.
-    let path = SweepPath {
-        chain: CurveChain::new(
+    let path = SweepPath::planar(
+        CurveChain::new(
             vec![
                 straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
                 arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
@@ -390,9 +390,9 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
             ],
             false,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let (volume, faces) = swept(&path);
     assert_volume(volume, 2.0 + 3.0 * FRAC_PI_2 + 2.0);
     assert_eq!(faces, 4 * 3 + 2);
@@ -400,17 +400,17 @@ fn a_square_along_a_line_a_bend_and_a_line_keeps_its_area_along_the_path() {
 
 #[test]
 fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the_path() {
-    let path = SweepPath {
-        chain: CurveChain::new(
+    let path = SweepPath::planar(
+        CurveChain::new(
             vec![
                 straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
                 arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
             ],
             false,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let (start, up) = (Vec3::ZERO, Vec3::Z);
     // At the start nothing moves, half way up the line only a translation.
     assert_eq!(path.place_at(0, 0.0).expect("a line").apply_point(start), start);
@@ -431,11 +431,7 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
         reversed: true,
         ..segment.clone()
     };
-    let back = SweepPath {
-        chain: CurveChain::new(vec![against], false),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+    let back = SweepPath::planar(CurveChain::new(vec![against], false), Vec3::Y, 0.0);
     let from = segment.curve.eval(FRAC_PI_2);
     let halfway = back.place_at(0, FRAC_PI_2 / 2.0).expect("a circle");
     assert!(halfway.apply_point(from).dist(point) < 1e-12);
@@ -443,8 +439,8 @@ fn the_place_along_a_path_carries_its_start_to_the_point_with_the_tangent_of_the
 
 #[test]
 fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
-    let path = SweepPath {
-        chain: CurveChain::new(
+    let path = SweepPath::planar(
+        CurveChain::new(
             vec![
                 straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
                 arc(Vec3::new(3.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
@@ -452,9 +448,9 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
             ],
             false,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let (whole, _) = swept(&path);
     let pieces = path.pieces().expect("lines and arcs");
     assert_eq!(pieces.len(), 4);
@@ -469,17 +465,17 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
     let middle = path.place_at(1, FRAC_PI_2 / 2.0).expect("a circle");
     assert_eq!(pieces[2].place, middle);
     // A closed path of n segments has n pieces, the last around the joint at its start.
-    let ring = SweepPath {
-        chain: CurveChain::new(
+    let ring = SweepPath::planar(
+        CurveChain::new(
             vec![
                 arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, PI),
                 arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::new(6.0, 0.0, 0.0), PI),
             ],
             true,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let around = ring.pieces().expect("arcs");
     assert_eq!(
         around.iter().map(|p| p.segments.clone()).collect::<Vec<_>>(),
@@ -489,17 +485,17 @@ fn the_pieces_of_a_path_add_up_to_the_sweep_along_it() {
 
 #[test]
 fn a_closed_path_has_no_caps() {
-    let ring = SweepPath {
-        chain: CurveChain::new(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+    let ring = SweepPath::planar(
+        CurveChain::new(vec![arc(Vec3::new(3.0, 0.0, 0.0), Vec3::Y, Vec3::ZERO, TAU)], true),
+        Vec3::Y,
+        0.0,
+    );
     let (volume, faces) = swept(&ring);
     assert_volume(volume, TAU * 3.0);
     assert_eq!(faces, 4);
     // A stadium: up, a half turn over to x = 2, down, a half turn back.
-    let stadium = SweepPath {
-        chain: CurveChain::new(
+    let stadium = SweepPath::planar(
+        CurveChain::new(
             vec![
                 straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
                 arc(Vec3::new(1.0, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), PI),
@@ -508,9 +504,9 @@ fn a_closed_path_has_no_caps() {
             ],
             true,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let (volume, faces) = swept(&stadium);
     assert_volume(volume, 4.0 + TAU);
     assert_eq!(faces, 16);
@@ -662,17 +658,17 @@ fn failures_of_the_sweep_along_a_path() {
     let mut world = World::new();
     let profile = sheet(&mut world, &[square()]);
     // A bend whose axis runs through the square.
-    let tight = SweepPath {
-        chain: CurveChain::new(
+    let tight = SweepPath::planar(
+        CurveChain::new(
             vec![
                 straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
                 arc(Vec3::new(0.3, 0.0, 2.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
             ],
             false,
         ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
+        Vec3::Y,
+        0.0,
+    );
     let result = world.sweep(profile, &tight, name(Token::Body, 2), by_cell);
     assert_eq!(result, Err(SweepError::CrossesAxis(1)));
     assert_eq!(world.bodies().live(), 1, "a failure leaves nothing behind");
@@ -688,11 +684,7 @@ pub(crate) fn with_twist(path: &SweepPath, rate: f64) -> SweepPath {
 
 /// The path of `segments` in the plane y = 0.
 pub(crate) fn in_xz(segments: Vec<ChainPiece>, closed: bool) -> SweepPath {
-    SweepPath {
-        chain: CurveChain::new(segments, closed),
-        normal: Vec3::Y,
-        twist: 0.0,
-    }
+    SweepPath::planar(CurveChain::new(segments, closed), Vec3::Y, 0.0)
 }
 
 /// The length of the path.
@@ -906,6 +898,38 @@ fn an_oblique_profile_is_carried_along_a_bend_with_and_without_twist() {
         assert_volume(volume, 1.5);
         assert_eq!(faces, 6);
     }
+}
+
+/// The ellipse about `centre` in the ground plane with the semi-axis `a` along x and `b` along y, counterclockwise.
+fn ellipse_at(centre: Vec3, a: f64, b: f64) -> ProfileLoop {
+    let frame = Frame::new(centre, Vec3::Z, Vec3::X).expect("not parallel");
+    ProfileLoop {
+        segments: vec![ProfileSegment {
+            curve: Curve::Ellipse(pm_geometry::Ellipse::new(frame, a, b)),
+            t0: 0.0,
+            t1: TAU,
+            direction: Direction::Along,
+            name: entity(1),
+        }],
+        corners: vec![],
+    }
+}
+
+#[test]
+fn an_ellipse_turns_on_the_sweep_surface_about_the_axis_where_it_keeps_off_it() {
+    // An ellipse revolved has no analytic surface: the sweep surface along a circle about the axis, by Pappus the
+    // angle times the distance 3 of its centre times its area.
+    let area = PI * 1.0 * 0.5;
+    for angle in [FRAC_PI_2, TAU] {
+        let (volume, faces) = revolved(&[ellipse_at(Vec3::new(3.0, 0.0, 0.0), 1.0, 0.5)], angle);
+        assert_volume(volume, angle * 3.0 * area);
+        assert_eq!(faces, if angle == TAU { 1 } else { 3 });
+    }
+    // Touching the axis it would have a pole there, where the sweep surface is not regular.
+    let mut world = World::new();
+    let touching = sheet(&mut world, &[ellipse_at(Vec3::new(1.0, 0.0, 0.0), 1.0, 0.5)]);
+    let result = world.revolve(touching, &y_axis(), FRAC_PI_2, name(Token::Body, 2), by_cell);
+    assert!(matches!(result, Err(SweepError::Unsupported(_, 0))), "{result:?}");
 }
 
 #[test]

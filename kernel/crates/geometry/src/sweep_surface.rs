@@ -1048,8 +1048,9 @@ impl SweepMotion {
     /// use pm_geometry::{Circle, Curve, Frame, SweepMotion, Twist};
     /// use pm_numerics::{Box3, Vec3};
     ///
-    /// // The circle of radius 2 about the origin in the plane z = 0, from (2, 0, 0): N points to the centre, so a point
-    /// // across the path at x = −1, outside, moves at 1 − κ · x = 1 + 1/2, one at x = 3, beyond the centre, backwards.
+    /// // The circle of radius 2 about the origin in the plane z = 0, from (2, 0, 0): N points to the centre, so a
+    /// // point across the path at x = −1, outside, moves at 1 − κ · x = 1 + 1/2, one at x = 3, beyond the centre,
+    /// // backwards.
     /// let spine = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
     /// let m = SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0));
     /// let near = Box3::new(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0));
@@ -1088,7 +1089,8 @@ impl SweepMotion {
     /// use pm_geometry::{Circle, Curve, Frame, SweepMotion, Twist};
     /// use pm_numerics::{Box3, Vec3};
     ///
-    /// // Along the circle of radius 2 about the origin, from (2, 0, 0): its centre, at x = 2 in the frame there, stays.
+    /// // Along the circle of radius 2 about the origin, from (2, 0, 0): its centre, at x = 2 in the frame there,
+    /// // stays.
     /// let spine = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
     /// let m = SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0));
     /// let centre = Box3::new(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));

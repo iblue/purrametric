@@ -657,6 +657,50 @@ fn a_path_off_the_profile_carries_it_at_its_distance_from_the_end_nearest_to_it(
 }
 
 #[test]
+fn a_sweep_follows_a_path_of_two_sketches_in_different_planes() {
+    // The line along y on Top, then a line up along z on Right from its end: a corner in the plane x = 0, mitred; the
+    // square of area 4 along both lines of length 10, its centroid on the path.
+    let mut part = Part::new(Arc::new(Collect::default()));
+    sketch_on(&mut part, BasePlane::Front, &rectangle(-1.0, -1.0, 2.0, 2.0));
+    let profile = region(&part, 0);
+    let along = sketch_on(&mut part, BasePlane::Top, &path(Vec3::ZERO, false));
+    let right = BasePlane::Right.frame(false);
+    let mut up: Vec<SketchEdit> = [Vec3::new(0.0, 10.0, 0.0), Vec3::new(0.0, 10.0, 10.0)]
+        .into_iter()
+        .map(|p| SketchEdit::AddPoint {
+            position: right.local(p),
+        })
+        .collect();
+    up.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(LineEntity {
+            start: created(0),
+            end: created(1),
+        }),
+        construction: false,
+    });
+    let rising = sketch_on(&mut part, BasePlane::Right, &up);
+    let feature = SweepFeature::new(
+        part.new_feature_name(Token::Sweep),
+        vec![profile],
+        vec![reference(&part, &along[5][0]), reference(&part, &rising[2][0])],
+        0.0,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    );
+    let at = part.insert(Feature::Sweep(feature));
+    part.regenerate(at).expect("the sweep along two sketches regenerates");
+    let state = part.current();
+    let body = state.world().body(state.bodies()[0]);
+    let volume = body.mass_properties(1e-9).expect("converges").volume;
+    assert!((volume - 80.0).abs() < 1e-8, "{volume}");
+    let reach = body.bounding_box(&pm_numerics::Transform::IDENTITY);
+    // The end lies across the second line at z = 10; the mitre reaches out to y = 11.
+    assert!(
+        (reach.max.z - 10.0).abs() < 1e-9 && (reach.max.y - 11.0).abs() < 1e-9,
+        "{reach:?}"
+    );
+}
+
+#[test]
 fn a_sweep_carries_an_oblique_profile_along_an_arc() {
     // An arc that leaves the profile at an angle: its center (−3, 4) lies off the plane y = 0 of the profile, its
     // tangent at the start (0.8, 0.6) leans by acos 0.6 against the normal. The centroid of the square lies on the

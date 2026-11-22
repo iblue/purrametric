@@ -1123,8 +1123,6 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.AngleNotPositive': 'Der Winkel muss größer als 0 sein.',
   'error.Parameter.AngleAboveFullTurn': 'Der Winkel darf höchstens eine volle Umdrehung (360°) sein.',
   'error.Parameter.AxisNotStraight': '{o0} ist nicht gerade. Eine Linie oder eine gerade Kante als Achse wählen.',
-  'error.Parameter.PathFromDifferentSketches':
-    'Der Pfad liegt in mehr als einer Skizze ({objects}). Linien und Bögen einer Skizze wählen.',
   'error.Parameter.TooFewSections':
     'Eine Ausformung braucht Bereiche oder Kurven von mindestens zwei Skizzen, einen Querschnitt je Skizze.',
   'error.Parameter.SectionNotConnected':
@@ -1212,9 +1210,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Sweep.TooShort': 'Das Profil bewegt sich eine zu kurze Strecke ({n0} mm).',
   'error.Operation.Sweep.CrossesAxis': 'Das Profil kreuzt die Achse. Das Profil auf einer Seite der Achse halten.',
   'error.Operation.Sweep.Unsupported':
-    'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden um eine Achse gedreht ' +
-    'oder mit einer Formschräge versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne ' +
-    'Gewichte auf Gehrung geschnitten.',
+    'Aus {o0} lässt sich noch keine Fläche bilden: Nur Linien, Kreise und Kreisbögen werden mit einer Formschräge ' +
+    'versehen, an einer Ecke des Pfads nur Linien, Kreise, Ellipsen und Splines ohne Gewichte auf Gehrung ' +
+    'geschnitten, und eine Kurve ohne eigene Rotationsfläche (etwa eine Ellipse) dreht sich nur um eine Achse, die ' +
+    'sie nicht berührt.',
   'error.Operation.Sweep.DraftCollapses':
     'Die Formschräge lässt {o0} vor dem Ende verschwinden. Winkel der Formschräge oder Tiefe verkleinern.',
   'error.Operation.Sweep.DraftCrosses':

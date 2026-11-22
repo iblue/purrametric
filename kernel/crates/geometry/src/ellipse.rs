@@ -162,7 +162,8 @@ impl Ellipse {
     /// use pm_geometry::{CurveEval, Ellipse};
     /// use pm_numerics::{Vec3, sin_cos};
     ///
-    /// // Conjugate semi-diameters of the ellipse with a = 2 along x and b = 1 along y, at the angles 0.3 and 0.3 + π/2.
+    /// // Conjugate semi-diameters of the ellipse with a = 2 along x and b = 1 along y, at the angles 0.3 and
+    /// // 0.3 + π/2.
     /// let (s, c) = sin_cos(0.3);
     /// let (p, r) = (Vec3::new(2.0 * c, s, 0.0), Vec3::new(-2.0 * s, c, 0.0));
     /// let (ellipse, shift) = Ellipse::from_conjugate_diameters(Vec3::ZERO, p, r);

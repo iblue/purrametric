@@ -443,8 +443,8 @@ impl CurveChain {
     }
 
     /// The first joint where the pieces do not join tangentially ([`CurveChain::joint`] is no
-    /// [`JointKind::Tangent`]). Joint j lies at the start of piece j, between it and the piece before; joint 0 only in a
-    /// closed chain of several pieces, where the joints are visited from joint 1 on, as the pieces follow each other.
+    /// [`JointKind::Tangent`]). Joint j lies at the start of piece j, between it and the piece before; joint 0 only in
+    /// a closed chain of several pieces, where the joints are visited from joint 1 on, as the pieces follow each other.
     ///
     /// # Parameters
     /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.

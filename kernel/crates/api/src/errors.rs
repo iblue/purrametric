@@ -184,9 +184,6 @@ impl Coded for ParameterError {
             ParameterError::AxisNotStraight { axis } => {
                 data.segment("AxisNotStraight").objects([axis]);
             }
-            ParameterError::PathFromDifferentSketches(sketches) => {
-                data.segment("PathFromDifferentSketches").objects(sketches);
-            }
             ParameterError::TooFewSections => {
                 data.segment("TooFewSections");
             }

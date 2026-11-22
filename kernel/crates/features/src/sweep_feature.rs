@@ -1,4 +1,4 @@
-//! The sweep feature: the profile of a planar sketch swept along a path of entities of another sketch. As a solid, the
+//! The sweep feature: the profile of a planar sketch swept along a path of entities of other sketches. As a solid, the
 //! chosen regions give one tool body per profile, which becomes a body of its own or is united with, subtracted from
 //! or intersected with the bodies of a scope ([`crate::ToolOperation`]); as a surface, the contours of the chosen
 //! regions and curves give sheets ([`ProfileResult`]).
@@ -21,10 +21,7 @@ use crate::feature::FeatureHeader;
 use crate::parameter::{FeatureParameter, ParameterGeometry, ParameterLocation};
 use crate::reference::{Located, Need};
 use crate::regeneration::{Regeneration, impossible};
-use crate::tool::{
-    ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_in_sketches, resolve_profile, sketch_names,
-    swept_sheets, swept_tool,
-};
+use crate::tool::{ProfileNames, ProfileResult, Tool, ToolMotion, marker, resolve_profile, swept_sheets, swept_tool};
 
 /// The profile of a planar sketch swept along a path of lines, arcs, ellipses and splines of a sketch, carried in the
 /// place relative to the path in which it is drawn and twisted about it, mitred at the corners between straight pieces.
@@ -44,7 +41,7 @@ pub struct SweepFeature {
 
 impl SweepFeature {
     /// A sweep named `name` (e.g. Sweep 1), not suppressed: the profile along the entities of `path`, which form one
-    /// chain in one sketch, twisted by the whole angle `twist` over the path.
+    /// chain in one sketch or across several, twisted by the whole angle `twist` over the path.
     ///
     /// # Parameters
     /// - `name`: the name of the feature.
@@ -153,9 +150,11 @@ impl SweepFeature {
     /// 1. **Profile:** every reference resolved with [`Need::Many`] to regions or, for a surface, to regions or curves;
     ///    all hits must lie in the same sketch.
     /// 2. **Scope** of a solid: as for the extrusion ([`crate::ToolOperation`]).
-    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities, all of one sketch; joined into one chain
-    ///    ([`pm_sketch::Sketch::path`]) and carried into space, with the normal of its sketch and the twist as a rate:
-    ///    the whole angle over the length of the path, the sum of the lengths of its entities.
+    /// 3. **Path:** every reference resolved with [`Need::Many`] to entities; those of one sketch joined into one chain
+    ///    ([`pm_sketch::Sketch::path`]), those of several sketches into chains per sketch, carried into space and
+    ///    joined there where their ends meet within the linear resolution ([`pm_sketch::SketchPath::joined`]); each
+    ///    segment with the normal of its sketch, and the twist as a rate: the whole angle over the length of the path,
+    ///    the sum of the lengths of its entities.
     /// 4. **Start:** the profile begins its way where the path meets the plane of the profile nearest to the profile
     ///    (the middle of the box of its loops or contours): at an end of an open path or a point between two entities
     ///    of a closed path that lies in the plane within the linear resolution, the accuracy to which sketches are
@@ -201,7 +200,7 @@ impl SweepFeature {
     /// # Errors
     /// [`FeatureError::Reference`] for a reference of the profile (a curve in the profile of a solid is of the wrong
     /// kind), an entity of the path or a body of the scope;
-    /// [`ParameterError::ProfileFromDifferentSketches`]; [`ParameterError::PathFromDifferentSketches`];
+    /// [`ParameterError::ProfileFromDifferentSketches`];
     /// [`FeatureError::Sketch`] if no profile or contour can be formed or the entities form no chain;
     /// [`FeatureError::Operation`] with the errors of the sweep along a path a
     /// valid feature can cause (every one but a profile that is no planar sheet and, for a solid, a twist that does
@@ -272,7 +271,8 @@ impl SweepFeature {
     /// sketch in `frame` swept along the path, each sheet a new body.
     ///
     /// # Errors
-    /// Those of resolving the path; [`FeatureError::Operation`] with the error of the sweep; [`ParameterError::SurfaceCrossesItself`] for a sheet of several segments whose faces cut each other.
+    /// Those of resolving the path; [`FeatureError::Operation`] with the error of the sweep;
+    /// [`ParameterError::SurfaceCrossesItself`] for a sheet of several segments whose faces cut each other.
     ///
     /// # Cost
     /// Per contour O(segments × segments of the path) objects, and the check of the faces of every sheet along a path
@@ -408,7 +408,7 @@ impl SweepFeature {
     /// from those coordinates into space.
     ///
     /// # Errors
-    /// [`FeatureError::Reference`]; [`ParameterError::PathFromDifferentSketches`]; [`FeatureError::Sketch`] for
+    /// [`FeatureError::Reference`]; [`FeatureError::Sketch`] for
     /// entities that form no chain.
     fn resolve_path(
         &self,
@@ -417,25 +417,38 @@ impl SweepFeature {
         bounds: &Box3,
     ) -> Result<(SketchPath, Transform), FeatureError> {
         let first = self.first_path();
-        let groups = resolve_in_sketches(ctx, first..first + self.path.len(), EntityKind::SketchEntity)?;
-        let sketches: Vec<u32> = groups.iter().map(|(sketch, _)| *sketch).collect();
-        let [sketch] = sketches[..] else {
-            return Err(FeatureError::Parameter(ParameterError::PathFromDifferentSketches(
-                sketch_names(ctx, sketches),
-            )));
-        };
-        let mut entities: Vec<EntityId> = Vec::new();
+        let mut by_sketch: Vec<(u32, Vec<EntityId>)> = Vec::new();
         for index in first..first + self.path.len() {
             for hit in ctx.resolve(index, EntityKind::SketchEntity, Need::Many)?.hits {
-                let Located::SketchEntity(_, entity) = hit else {
+                let Located::SketchEntity(sketch, entity) = hit else {
                     panic!("a reference to an entity resolves to entities");
                 };
-                entities.push(entity);
+                match by_sketch.iter_mut().find(|(s, _)| *s == sketch) {
+                    Some((_, entities)) => entities.push(entity),
+                    None => by_sketch.push((sketch, vec![entity])),
+                }
             }
         }
-        let entry = ctx.input().sketch_at(sketch);
-        let path = entry.sketch.path(&entities).map_err(FeatureError::Sketch)?;
-        let to_world = entry.sketch.frame().to_world();
+        let (path, to_world) = match by_sketch.as_slice() {
+            [(sketch, entities)] => {
+                let entry = ctx.input().sketch_at(*sketch);
+                let path = entry.sketch.path(entities).map_err(FeatureError::Sketch)?;
+                (path, entry.sketch.frame().to_world())
+            }
+            _ => {
+                // The chains of every sketch in space, joined where their ends meet within the linear resolution, the
+                // accuracy to which sketches are solved.
+                let mut chains = Vec::new();
+                for (sketch, entities) in &by_sketch {
+                    let entry = ctx.input().sketch_at(*sketch);
+                    let to_world = entry.sketch.frame().to_world();
+                    let paths = entry.sketch.paths(entities).map_err(FeatureError::Sketch)?;
+                    chains.extend(paths.iter().map(|path| path.transformed(&to_world)));
+                }
+                let path = SketchPath::joined(&chains, LINEAR_RESOLUTION).map_err(FeatureError::Sketch)?;
+                (path, Transform::IDENTITY)
+            }
+        };
         if path.corners.is_empty() {
             return Ok((path, to_world));
         }
@@ -600,7 +613,7 @@ fn united(ctx: &mut Regeneration<'_>, profile: &SketchProfile, bodies: &[BodyId]
     })
 }
 
-/// The path `path` in space, by the transform `place` from the coordinates of its sketch, in the plane of the sketch,
+/// The path `path` in space, by the transform `place` from its coordinates, each segment in the plane of its sketch,
 /// twisted by the whole angle `twist` over its length.
 fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
     let length = path
@@ -609,7 +622,7 @@ fn swept_path(path: &SketchPath, place: &Transform, twist: f64) -> SweepPath {
         .expect("an entity of a sketch has its length in closed form or converges");
     SweepPath {
         chain: path.chain.transformed(place),
-        normal: place.apply_vector(Vec3::Z),
+        normals: path.normals.iter().map(|&n| place.apply_vector(n)).collect(),
         twist: twist / length,
     }
 }

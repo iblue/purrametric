@@ -155,10 +155,10 @@ pub trait GeometricAlgorithmsCurve {
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
 
     /// True if the curve over [t0, t1] lies within `tol` in a plane through `axis` (a meridian plane of the turn about
-    /// it), or is a line across the axis, whose turn sweeps the plane it lies in: the curves whose surface of revolution
-    /// [`GeometricAlgorithmsCurve::revolve`] builds. A line runs across the axis where its height along it changes by at
-    /// most `tol`; a NURBS curve lies in the plane where the control points of its piece do; an ellipse and a curve on a
-    /// surface lie in none here.
+    /// it), or is a line across the axis, whose turn sweeps the plane it lies in: the curves whose surface of
+    /// revolution [`GeometricAlgorithmsCurve::revolve`] builds. A line runs across the axis where its height along it
+    /// changes by at most `tol`; a NURBS curve lies in the plane where the control points of its piece do; an ellipse
+    /// and a curve on a surface lie in none here.
     ///
     /// # Preconditions
     /// t0 < t1; `axis` has a unit direction; the curve does not lie on the axis.

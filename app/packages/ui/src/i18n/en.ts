@@ -1084,8 +1084,6 @@ export const en = {
   'error.Parameter.AngleNotPositive': 'The angle must be greater than 0.',
   'error.Parameter.AngleAboveFullTurn': 'The angle must be at most a full turn (360°).',
   'error.Parameter.AxisNotStraight': '{o0} is not straight. Choose a line or a straight edge as the axis.',
-  'error.Parameter.PathFromDifferentSketches':
-    'The path lies in more than one sketch ({objects}). Choose lines and arcs of one sketch.',
   'error.Parameter.TooFewSections': 'A loft needs regions or curves of at least two sketches, one section per sketch.',
   'error.Parameter.SectionNotConnected':
     'What is chosen in {o0} forms more than one profile or chain, or holds both regions and curves. A section is ' +
@@ -1165,8 +1163,9 @@ export const en = {
   'error.Operation.Sweep.TooShort': 'The profile moves too short a distance ({n0} mm).',
   'error.Operation.Sweep.CrossesAxis': 'The profile crosses the axis. Keep it on one side of the axis.',
   'error.Operation.Sweep.Unsupported':
-    'No surface can be built from {o0} yet: only lines, circles and arcs of circles are turned about an axis or ' +
-    'drafted, and only lines, circles, ellipses and splines without weights are mitred at a corner of the path.',
+    'No surface can be built from {o0} yet: only lines, circles and arcs of circles are drafted, only lines, ' +
+    'circles, ellipses and splines without weights are mitred at a corner of the path, and a curve without a ' +
+    'surface of revolution of its own (such as an ellipse) turns only about an axis it does not touch.',
   'error.Operation.Sweep.DraftCollapses':
     'The draft moves {o0} to nothing before the end. Make the draft angle or the depth smaller.',
   'error.Operation.Sweep.DraftCrosses':
