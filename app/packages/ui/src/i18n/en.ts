@@ -183,6 +183,7 @@ export const en = {
   'tip.knit':
     'Join surface bodies along the boundary edges they share into one surface body, or into a solid where they close.',
   'tip.thicken': 'Make a solid of a surface body by giving it a thickness in front, behind or on both sides.',
+  'tip.hollow': 'Turn a solid into walls of a thickness, open at the faces picked or closed around a cavity.',
   'tip.planarSurface':
     'Make planar surfaces from curves that close in one plane: regions and curves of sketches and edges of bodies.',
   'tip.trimSurface': 'Trim surface bodies at a body or a plane and keep the pieces on one side of it.',
@@ -603,6 +604,15 @@ export const en = {
   'thicken.side.front': 'In front',
   'thicken.side.behind': 'Behind',
   'thicken.side.both': 'Both sides',
+  'hollow.section': 'Shell',
+  'hollow.faces': 'Faces to remove',
+  'hollow.facesHint': 'Pick the faces to open. Every solid they lie on is hollowed.',
+  'hollow.bodies': 'Solids to hollow closed',
+  'hollow.bodiesHint': 'Pick a face of each solid to hollow without an opening, around a cavity.',
+  'hollow.thickness': 'Thickness',
+  'hollow.side': 'Walls',
+  'hollow.side.inside': 'Inside',
+  'hollow.side.outside': 'Outside',
   'planarSurface.section': 'Planar surface',
   'planarSurface.boundary': 'Boundary',
   'planarSurface.boundaryHint':
@@ -1263,6 +1273,11 @@ export const en = {
   'error.Operation.Thicken.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Thicken.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+  'error.Operation.Thicken.Steps':
+    'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
+  'error.Operation.Thicken.Crosses': 'The offsets of {o0} and {o1} cut each other: the solid would run through itself.',
+  'error.Operation.Thicken.LoopsPass':
+    'The edges of {o0} would pass each other: the thickness is too large for the face.',
   'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
   'error.Operation.Thicken.SideFails': 'The side face along {o0} could not be built.',
   'error.Operation.Knit.Apart': '{o0} shares no boundary edge with the other surfaces.',
@@ -1295,6 +1310,11 @@ export const en = {
   'error.Operation.Offset.VertexSplits':
     'The offset faces no longer meet in one point at {o0}: a new edge would have to appear there.',
   'error.Operation.Offset.EdgeLost': 'The offset faces at {o0} no longer meet along an edge.',
+  'error.Operation.Offset.Steps':
+    'The faces at {o0} meet smoothly but move by different distances: their offsets no longer meet.',
+  'error.Operation.Offset.Crosses': 'The offsets of {o0} and {o1} cut each other: the offset would run through itself.',
+  'error.Operation.Offset.LoopsPass':
+    'The edges of {o0} would pass each other: the distance is too large for the face.',
   'error.Operation.Extend.NotBoundary': '{o0} is no boundary edge of a surface body.',
   'error.Operation.Extend.EdgeEnds': '{o0} would have to grow beyond the end of its curve, which is not defined there.',
   'error.Operation.Extend.NotConverged': 'The new edge of {o0} could not be computed to its accuracy.',

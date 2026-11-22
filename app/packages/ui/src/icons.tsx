@@ -685,6 +685,14 @@ const BODIES = {
     `<path d="M3.5 17L12 12L20.5 17L12 22Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 9L12 4L20.5 9L12 14Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +
     `<path d="M12 19.5L12 14.8M10.3 16.5L12 14.8L13.7 16.5" stroke="${A}" stroke-width="${OUTLINE}"/>`,
+  hollow:
+    `<path d="M3.34 7L12 12L12 22L3.34 17Z" fill="${ACCENT_MID}" stroke="none"/>` +
+    `<path d="M20.66 7L12 12L12 22L20.66 17Z" fill="${ACCENT_DARK}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L12 12L3.34 7Z" fill="${ACCENT_LIGHT}" stroke="none"/>` +
+    `<path d="M12 3.5L18.06 7L12 10.5L5.94 7Z" fill="${GREY_DARK}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M5.94 7L12 3.5L18.06 7L18.06 9L12 5.5L5.94 9Z" fill="${GREY_MID}" stroke="none"/>` +
+    `<path d="M12 2L20.66 7L20.66 17L12 22L3.34 17L3.34 7Z" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
+    `<path d="M3.34 7L12 12L20.66 7M12 12L12 22" stroke="${INK}" stroke-width="${OUTLINE}"/>`,
   thicken:
     `<path d="M3.5 14L12 9L20.5 14L20.5 18L12 23L3.5 18Z" fill="${GREY_MID}" stroke="${INK}" stroke-width="${OUTLINE}"/>` +
     `<path d="M3.5 14L12 9L20.5 14L12 19Z" fill="${ACCENT_LIGHT}" stroke="${A}" stroke-width="${OUTLINE}"/>` +

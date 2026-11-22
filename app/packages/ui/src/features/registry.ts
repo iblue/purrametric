@@ -25,6 +25,7 @@ import {
 } from './feature-module';
 import { FILLET_FEATURE } from './fillet-feature';
 import { HOLE_FEATURE } from './hole-feature';
+import { HOLLOW_FEATURE } from './hollow-feature';
 import { KNIT_FEATURE } from './knit-feature';
 import { THICKEN_FEATURE } from './thicken-feature';
 import { LINEAR_PATTERN_FEATURE } from './linear-pattern-feature';
@@ -49,6 +50,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   fillet: FILLET_FEATURE,
   chamfer: CHAMFER_FEATURE,
   hole: HOLE_FEATURE,
+  hollow: HOLLOW_FEATURE,
   plane: PLANE_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
@@ -93,6 +95,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.chamfer, spec);
     case 'hole':
       return apply(FEATURES.hole, spec);
+    case 'hollow':
+      return apply(FEATURES.hollow, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
     case 'mirror':
@@ -158,6 +162,7 @@ const MODULES: readonly AnyFeatureModule[] = [
   FEATURES.fillet,
   FEATURES.chamfer,
   FEATURES.hole,
+  FEATURES.hollow,
   FEATURES.mirror,
   FEATURES.linearPattern,
   FEATURES.circularPattern,

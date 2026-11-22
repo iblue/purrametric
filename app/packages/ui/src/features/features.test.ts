@@ -37,6 +37,7 @@ import { DEFAULT_EXTEND_DISTANCE, newExtendSurface } from './extend-surface-feat
 import { DEFAULT_OFFSET_DISTANCE, newOffsetSurface } from './offset-surface-feature';
 import { DEFAULT_KNIT_RESULT, newKnit } from './knit-feature';
 import { DEFAULT_THICKEN_SIDE, DEFAULT_THICKNESS, newThicken } from './thicken-feature';
+import { DEFAULT_HOLLOW_SIDE, DEFAULT_WALL, newHollow } from './hollow-feature';
 import { newPlanarSurface } from './planar-surface-feature';
 import { complete as mirrorComplete, newMirror } from './mirror-feature';
 import {
@@ -1008,6 +1009,8 @@ describe('the registry of features', () => {
       SEPARATOR,
       'hole',
       SEPARATOR,
+      'hollow',
+      SEPARATOR,
       'mirror',
       SEPARATOR,
       'linearPattern',
@@ -1910,6 +1913,48 @@ describe('the thicken feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names({ ...thicken, bodies: [11, 9] })).toEqual([11, 9]);
     expect(SPEC_NAMES.renamed(thicken, (name) => name + 100)).toEqual({ ...thicken, bodies: [111] });
+  });
+});
+
+describe('the hollow feature', () => {
+  // 1 and 2 are faces of the solid 9, 3 the face of the surface body 11.
+  const hollow = {
+    type: 'hollow' as const,
+    faces: [1],
+    bodies: [] as number[],
+    thickness: 3,
+    side: 'outside' as const,
+  };
+
+  it('opens the selected faces of solids, with walls of the default thickness inside', () => {
+    expect(newHollow(stateWithFaces([1, 3, 7], true))).toEqual({
+      type: 'hollow',
+      faces: [1],
+      bodies: [],
+      thickness: DEFAULT_WALL,
+      side: DEFAULT_HOLLOW_SIDE,
+    });
+  });
+
+  it('is complete with a face or a solid, stands on the Features tab and shows a ghost over the input', () => {
+    expect(FEATURES.hollow.complete(hollow)).toBe(true);
+    expect(FEATURES.hollow.complete({ ...hollow, faces: [], bodies: [9] })).toBe(true);
+    expect(FEATURES.hollow.complete({ ...hollow, faces: [] })).toBe(false);
+    expect(FEATURES.hollow.defaultPreview(hollow)).toBe('ghost');
+    expect(FEATURES.hollow.tabs).toEqual(['features']);
+  });
+
+  it('takes a solid to hollow closed by a face of it, never a surface body', () => {
+    const state = stateWithFaces([], true);
+    const bodies = FEATURES.hollow.fields(hollow).find((field) => field.id === 'bodies');
+    expect(bodies?.pick(hollow, { kind: 'face', name: 2 }, state)).toEqual({ ...hollow, bodies: [9] });
+    expect(bodies?.pick(hollow, { kind: 'face', name: 3 }, state)).toBeNull();
+  });
+
+  it('holds its names in its fields', () => {
+    const both = { ...hollow, bodies: [9] };
+    expect(SPEC_NAMES.names(both)).toEqual([1, 9]);
+    expect(SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({ ...both, faces: [101], bodies: [109] });
   });
 });
 

@@ -190,6 +190,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.knit':
     'Flächenkörper entlang ihrer gemeinsamen Randkanten zu einem Flächenkörper zusammenfügen, oder zu einem Volumenkörper, wenn sie sich schließen.',
   'tip.thicken': 'Aus einem Flächenkörper einen Volumenkörper machen: eine Dicke vorn, hinten oder auf beiden Seiten.',
+  'tip.hollow':
+    'Aus einem Volumenkörper Wände einer Dicke machen, offen an den gewählten Flächen oder geschlossen um einen Hohlraum.',
   'tip.planarSurface':
     'Ebene Flächen aus Kurven bauen, die sich in einer Ebene schließen: Regionen und Kurven von Skizzen und Kanten von Körpern.',
   'tip.trimSurface': 'Flächenkörper an einem Körper oder einer Ebene trimmen und die Stücke auf einer Seite behalten.',
@@ -612,6 +614,15 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'thicken.side.front': 'Vorn',
   'thicken.side.behind': 'Hinten',
   'thicken.side.both': 'Beide Seiten',
+  'hollow.section': 'Wandung',
+  'hollow.faces': 'Zu entfernende Flächen',
+  'hollow.facesHint': 'Die zu öffnenden Flächen wählen. Jeder Volumenkörper, auf dem sie liegen, wird ausgehöhlt.',
+  'hollow.bodies': 'Geschlossen auszuhöhlende Körper',
+  'hollow.bodiesHint': 'Eine Fläche jedes Volumenkörpers wählen, der ohne Öffnung um einen Hohlraum ausgehöhlt wird.',
+  'hollow.thickness': 'Dicke',
+  'hollow.side': 'Wände',
+  'hollow.side.inside': 'Innen',
+  'hollow.side.outside': 'Außen',
   'planarSurface.section': 'Ebene Fläche',
   'planarSurface.boundary': 'Grenze',
   'planarSurface.boundaryHint':
@@ -1317,6 +1328,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Thicken.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+  'error.Operation.Thicken.Steps':
+    'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
+  'error.Operation.Thicken.Crosses':
+    'Die Offsets von {o0} und {o1} schneiden sich: Der Körper würde sich selbst durchdringen.',
+  'error.Operation.Thicken.LoopsPass':
+    'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Dicke ist zu groß für die Fläche.',
   'error.Operation.Thicken.SidesDoNotClose': 'Die Seitenflächen schließen sich bei {o0} nicht mit einer geraden Kante.',
   'error.Operation.Thicken.SideFails': 'Die Seitenfläche entlang {o0} ließ sich nicht bauen.',
   'error.Operation.Knit.Apart': '{o0} hat mit den anderen Flächen keine gemeinsame Randkante.',
@@ -1352,6 +1369,12 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Offset.VertexSplits':
     'Die versetzten Flächen treffen sich bei {o0} nicht mehr in einem Punkt: Dort müsste eine neue Kante entstehen.',
   'error.Operation.Offset.EdgeLost': 'Die versetzten Flächen bei {o0} treffen sich nicht mehr entlang einer Kante.',
+  'error.Operation.Offset.Steps':
+    'Die Flächen bei {o0} gehen glatt ineinander über, werden aber verschieden weit versetzt: Ihre Offsets treffen sich nicht mehr.',
+  'error.Operation.Offset.Crosses':
+    'Die Offsets von {o0} und {o1} schneiden sich: Der Versatz würde sich selbst durchdringen.',
+  'error.Operation.Offset.LoopsPass':
+    'Die Kanten von {o0} würden aneinander vorbeilaufen: Der Abstand ist zu groß für die Fläche.',
   'error.Operation.Extend.NotBoundary': '{o0} ist keine Randkante eines Flächenkörpers.',
   'error.Operation.Extend.EdgeEnds':
     '{o0} müsste über das Ende ihrer Kurve hinaus wachsen, die dort nicht definiert ist.',

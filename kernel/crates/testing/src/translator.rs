@@ -94,6 +94,7 @@ use crate::sketch_sources::{CircleDirections, SketchSources};
 mod bodies;
 mod face_profile;
 mod hole;
+mod shell;
 mod surface;
 mod sweep;
 mod transform;
@@ -432,6 +433,7 @@ impl Builder<'_> {
             "sweep" => self.sweep_along(&call.args),
             "deleteBodies" => self.delete_bodies(&call.args),
             "transform" => self.transform(&call.args),
+            "shell" => self.shell(&call.args),
             "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             // A variable of the part, which the reader put in where it is used.
@@ -2451,18 +2453,18 @@ impl Builder<'_> {
     }
 
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
-    /// its criteria; with a true dependency only one ([`has_true_dependency`]).
+    /// its criteria; with a true dependency that tells them apart only one ([`dependency_tells_apart`]).
     ///
     /// # Errors
     /// Those of [`Builder::edge_criteria`]; [`TranslationError::Unsupported`] for several edges a true dependency
     /// would tell apart.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
         let names = self.edges_meeting(&self.edge_criteria(query)?)?;
-        let data = match query {
-            Expr::Call(_, args) => args.get(3),
-            _ => None,
+        let tells_apart = match query {
+            Expr::Call(_, args) => dependency_tells_apart(args),
+            _ => false,
         };
-        if has_true_dependency(data) && names.len() > 1 {
+        if tells_apart && names.len() > 1 {
             return Err(unsupported("edges a true dependency tells apart"));
         }
         Ok(names)
@@ -2509,7 +2511,7 @@ impl Builder<'_> {
             return self
                 .edge_criteria(original)?
                 .into_iter()
-                .map(|c| c.seen_through(&copy))
+                .map(|c| c.seen_through(&Through::Copy(copy.clone())))
                 .collect();
         }
         let data = args.get(3);
@@ -2556,6 +2558,9 @@ impl Builder<'_> {
         }
         if is_blend(op) && kind == Some("BLEND_EDGE") {
             return self.blend_edge(id, data, query);
+        }
+        if op == "opShell" && kind == Some("OFFSET_EDGE") {
+            return self.offset_edge(id, data, query);
         }
         // An edge of the profile of a hole is unsupported: no name of the kernel tells the rim of the bore at the start
         // of the hole from the rim where a hole through all leaves the part.
@@ -3707,7 +3712,7 @@ impl Builder<'_> {
         if names.is_empty() {
             return Err(query_error("a face named so", query));
         }
-        if has_true_dependency(data) && names.len() > 1 {
+        if dependency_tells_apart(args) && names.len() > 1 {
             return Err(unsupported("faces a true dependency tells apart"));
         }
         Ok(names)
@@ -3783,7 +3788,7 @@ impl Builder<'_> {
     /// one direction and at the far end of the second for two. A face query into a hole is [`Builder::hole_face`].
     fn swept_face(&self, query: &Expr) -> Result<FaceCriterion, TranslationError> {
         if let Some((copy, original)) = self.copy_query(query)? {
-            return Ok(self.swept_face(original)?.seen_through(&copy));
+            return Ok(self.swept_face(original)?.seen_through(&Through::Copy(copy)));
         }
         let Expr::Call(_, args) = query else {
             return Err(query_error("a face query", query));
@@ -3794,6 +3799,9 @@ impl Builder<'_> {
             .ok_or_else(|| query_error("the feature of a face query", query))?;
         if let Some(instance) = hole_instance(op) {
             return self.hole_face(id, instance, query);
+        }
+        if op == "opShell" && kind_of(args) == Some("OFFSET_FACE") {
+            return self.offset_face(id, args.get(3), query);
         }
         let blend = is_blend(op) && kind_of(args) == Some("BLEND_FACE");
         let data = args.get(3);
@@ -3916,7 +3924,7 @@ impl Builder<'_> {
             return Ok(self
                 .body_criteria(original)?
                 .into_iter()
-                .map(|c| c.seen_through(&copy))
+                .map(|c| c.seen_through(&Through::Copy(copy.clone())))
                 .collect());
         }
         let Expr::Call(f, args) = query else {
@@ -4026,7 +4034,7 @@ impl Builder<'_> {
                 return Err(query_error("an original set", query));
             };
             // A true dependency tells apart what the original sets name together; it is checked where the query
-            // resolves ([`has_true_dependency`]).
+            // resolves ([`dependency_tells_apart`]).
             if osd == "TDD" {
                 continue;
             }
@@ -4094,7 +4102,7 @@ impl Builder<'_> {
                 return Err(query_error("an original set", query));
             };
             // A true dependency tells apart what the original sets name together; it is checked where the query
-            // resolves ([`has_true_dependency`]).
+            // resolves ([`dependency_tells_apart`]).
             if osd == "TDD" {
                 continue;
             }
@@ -4446,10 +4454,42 @@ struct FaceCriterion {
     /// For [`FaceRule::Among`] the entities of the loops of the sections the query names; a source of a side face from
     /// none of them is not asked about. Empty otherwise.
     scope: Vec<Name>,
-    /// The copies its faces are seen through, the outermost first ([`seen_parts`]): a query of the copy of a face (a
-    /// `COPY` of a mirror or a pattern) names the faces of the copy whose originals the query of the original names.
-    /// Empty for the faces themselves.
-    through: Vec<CopyOf>,
+    /// What its faces are seen through, the outermost first ([`seen_parts`]): a query of the copy of a face (a `COPY`
+    /// of a mirror or a pattern) names the faces of the copy whose originals the query of the original names, a query
+    /// of the offset of a face (an `OFFSET_FACE` of a shell) the walls of the hollow whose sources it names. Empty for
+    /// the faces themselves.
+    through: Vec<Through>,
+}
+
+/// What the faces of a criterion are seen through ([`seen_parts`]): the faces it names are made of the faces the
+/// criterion inside names.
+#[derive(Clone)]
+enum Through {
+    /// The copy of a mirror or a pattern: its faces `Copy(original)`.
+    Copy(CopyOf),
+    /// The hollow feature of this name: its walls `Offset(source)`, the offsets of the faces of its solid.
+    Offset(Name),
+}
+
+impl Through {
+    /// The face `part` comes from: the original of a face of the copy, the source of a wall of the hollow; none for a
+    /// face that is neither.
+    fn original_of(&self, part: &Name) -> Option<Name> {
+        match self {
+            Through::Copy(copy) => copy.original_of(part),
+            Through::Offset(hollow) => match part.body() {
+                NameBody::Created {
+                    creator,
+                    role: Token::Offset,
+                    sources,
+                } if creator == hollow => match sources.as_slice() {
+                    [source] => Some(source.clone()),
+                    _ => None,
+                },
+                _ => None,
+            },
+        }
+    }
 }
 
 /// How the entities of a [`FaceCriterion`] tell its faces.
@@ -4459,6 +4499,10 @@ enum FaceRule {
     /// walls of the edge it comes from (for `Blend`) or the points of its instance (for the `Bore` of a hole) contain
     /// all of them. The faces of an extrude, a revolve, a blend or a hole.
     Each,
+    /// The entities are exactly those that name the face as for [`FaceRule::Each`], no fewer and no more: a face told
+    /// by its original set alone, without its role, such as the source of an offset face of a shell, which is the
+    /// side face of one entity or the cap whose regions the entities bound.
+    Exactly,
     /// The sources of a side face from the sections the query names (its scope) lie among the entities; a cap is told
     /// by its role alone. The faces of a loft, whose side faces each come from one entity per section, and which has
     /// one cap at each end.
@@ -4524,7 +4568,7 @@ enum EdgeCriterion {
     Sides {
         creators: Vec<Name>,
         walls: Vec<Vec<Name>>,
-        through: Vec<CopyOf>,
+        through: Vec<Through>,
     },
     /// One face meets `wall`, the other is no face of the creators of `wall`: where a wall of a tool ends on an older
     /// face that took the place of its cap ([`Builder::names_on_the_older_body`]).
@@ -4549,6 +4593,10 @@ enum EdgeCriterion {
         creators: Vec<Name>,
         edges: Box<(EdgeCriterion, EdgeCriterion)>,
     },
+    /// The offset of an edge `edge` names, by the hollow feature `hollow`: one face is a wall `Offset(source)` of the
+    /// hollow, the other a wall too or the rim of an opening (a face `Side(source)` of the hollow, or a piece of the
+    /// open face itself), and `edge` names the edge between the sources ([`offset_sides`]).
+    Offset { hollow: Name, edge: Box<EdgeCriterion> },
 }
 
 impl EdgeCriterion {
@@ -4557,7 +4605,7 @@ impl EdgeCriterion {
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for an edge of a blend, whose faces it reads by the edges they come from.
-    fn seen_through(self, copy: &CopyOf) -> Result<EdgeCriterion, TranslationError> {
+    fn seen_through(self, copy: &Through) -> Result<EdgeCriterion, TranslationError> {
         let faces = |criteria: Vec<FaceCriterion>| criteria.into_iter().map(|c| c.seen_through(copy)).collect();
         Ok(match self {
             EdgeCriterion::Between(x, y) => EdgeCriterion::Between(faces(x), faces(y)),
@@ -4583,6 +4631,7 @@ impl EdgeCriterion {
             EdgeCriterion::Blended { .. } | EdgeCriterion::BetweenBlends { .. } => {
                 return Err(unsupported("an edge of the copy of a blend"));
             }
+            EdgeCriterion::Offset { .. } => return Err(unsupported("an edge of the copy of a shell")),
         })
     }
 
@@ -4604,7 +4653,8 @@ impl EdgeCriterion {
             EdgeCriterion::Between(..)
             | EdgeCriterion::Sides { .. }
             | EdgeCriterion::OnAnOlderPlane { .. }
-            | EdgeCriterion::BetweenBlends { .. } => true,
+            | EdgeCriterion::BetweenBlends { .. }
+            | EdgeCriterion::Offset { .. } => true,
         }
     }
 
@@ -4619,6 +4669,9 @@ impl EdgeCriterion {
                 blended_from(a, creators, &edges.0) && blended_from(b, creators, &edges.1)
             }
             EdgeCriterion::Between(x, y) => x.iter().any(|c| c.matches(a)) && y.iter().any(|c| c.matches(b)),
+            EdgeCriterion::Offset { hollow, edge } => {
+                offset_sides(hollow, a, b).is_some_and(|(a, b)| edge.matches(&a, &b))
+            }
             EdgeCriterion::OnAnOlderPlane { wall } => wall.matches(a)
                 && seen_parts(&wall.through, b).iter().all(
                     |part| !matches!(part.body(), NameBody::Created { creator, .. } if wall.creators.contains(creator)),
@@ -4661,6 +4714,32 @@ impl EdgeCriterion {
     }
 }
 
+/// The faces `a` and `b` of an edge seen through the offset of the hollow feature `hollow`: the source of a wall
+/// `Offset(source)` of it; the source of the rim `Side(source)` of an opening, or a face of another feature itself (a
+/// piece of an open face, which keeps its name), on the other side of a wall. None where neither is a wall: an edge
+/// the hollow did not make.
+fn offset_sides(hollow: &Name, a: &Name, b: &Name) -> Option<(Name, Name)> {
+    let wall = |name: &Name| {
+        face_parts(name)
+            .iter()
+            .find_map(|part| Through::Offset(hollow.clone()).original_of(part))
+    };
+    let rim = |name: &Name| match name.stem().body() {
+        NameBody::Created {
+            creator,
+            role: Token::Side,
+            sources,
+        } if creator == hollow && sources.len() == 1 => sources[0].clone(),
+        _ => name.clone(),
+    };
+    match (wall(a), wall(b)) {
+        (Some(a), Some(b)) => Some((a, b)),
+        (Some(a), None) => Some((a, rim(b))),
+        (None, Some(b)) => Some((rim(a), b)),
+        (None, None) => None,
+    }
+}
+
 /// True if `face` shares an edge with a face of each of `neighbours`: true without any.
 ///
 /// # Cost
@@ -4696,9 +4775,9 @@ fn blended_from(face: &Name, creators: &[Name], edge: &EdgeCriterion) -> bool {
 }
 
 impl FaceCriterion {
-    /// The criterion of the copies under `copy` of the faces this one names: the same, with the faces seen through
-    /// `copy` as well, outside the copies it sees through already.
-    fn seen_through(mut self, copy: &CopyOf) -> FaceCriterion {
+    /// The criterion of the faces made under `copy` of the faces this one names (their copies, their offsets): the
+    /// same, with the faces seen through `copy` as well, outside what it sees through already.
+    fn seen_through(mut self, copy: &Through) -> FaceCriterion {
         self.through.insert(0, copy.clone());
         self
     }
@@ -4706,7 +4785,7 @@ impl FaceCriterion {
     /// True if the face named `name` meets the criterion: its stem, or for a merged face the stem of one of its parts.
     fn matches(&self, name: &Name) -> bool {
         match self.rule {
-            FaceRule::Each => self.score(name) == self.entities.len(),
+            FaceRule::Each | FaceRule::Exactly => self.score(name) == self.entities.len(),
             FaceRule::Among => self.score(name) > 0,
         }
     }
@@ -4714,11 +4793,23 @@ impl FaceCriterion {
     /// How many of the entities name the face named `name`: of its stem, or for a merged face of its parts together,
     /// those parts counting that one of the creators created in one of the roles; 0 otherwise.
     ///
-    /// By [`FaceRule::Among`] 1 for a face that meets the criterion and 0 otherwise.
+    /// By [`FaceRule::Among`] 1 for a face that meets the criterion and 0 otherwise; by [`FaceRule::Exactly`] the
+    /// number of the entities for a face named by exactly them and 0 otherwise.
     fn score(&self, name: &Name) -> usize {
         if self.rule == FaceRule::Among {
             return usize::from(seen_parts(&self.through, name).iter().any(|part| self.among(part)));
         }
+        let bounded = self.bounded(name);
+        let found = self.entities.iter().filter(|e| bounded.contains(e)).count();
+        match self.rule {
+            FaceRule::Exactly if bounded.iter().any(|e| !self.entities.contains(e)) => 0,
+            FaceRule::Each | FaceRule::Exactly | FaceRule::Among => found,
+        }
+    }
+
+    /// The entities that name the face named `name` as [`FaceRule::Each`] reads them: of its stem, or for a merged
+    /// face of its parts together, those parts counting that one of the creators created in one of the roles.
+    fn bounded(&self, name: &Name) -> Vec<Name> {
         let mut bounded: Vec<Name> = Vec::new();
         for part in seen_parts(&self.through, name) {
             let NameBody::Created { creator, role, sources } = part.body() else {
@@ -4743,7 +4834,7 @@ impl FaceCriterion {
                 );
             }
         }
-        self.entities.iter().filter(|e| bounded.contains(e)).count()
+        bounded
     }
 
     /// True if one of the creators created the face `part` in one of the roles and, for a side face, every source of it
@@ -5413,6 +5504,14 @@ fn has_true_dependency(data: Option<&Expr>) -> bool {
         if items.iter().any(|item| matches!(item, Expr::Call(f, _) if f == "TDD")))
 }
 
+/// True if the query of the arguments `args` has a true dependency that tells apart what its original sets name
+/// together ([`has_true_dependency`]): one its criterion does not read. The criterion of an offset of a shell
+/// (`OFFSET_FACE`, `OFFSET_EDGE`) reads its true dependency as the face or edge it is the offset of
+/// ([`Builder::offset_face`]), and every piece of that offset depends on it alike.
+fn dependency_tells_apart(args: &[Expr]) -> bool {
+    !matches!(kind_of(args), Some("OFFSET_FACE" | "OFFSET_EDGE")) && has_true_dependency(args.get(3))
+}
+
 /// The order of an order disambiguation in the data of a query, `{"disambiguationData": [OD(k)]}`; None without one.
 fn order(data: Option<&Expr>) -> Option<usize> {
     let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
@@ -5437,10 +5536,10 @@ fn face_parts(name: &Name) -> Vec<Name> {
     }
 }
 
-/// The parts of the face named `name` ([`face_parts`]) as seen through the copies `through`, the outermost first: per
-/// copy the parts that are faces of the copy, each taken back to the parts of its original ([`CopyOf::original_of`]);
-/// a part that is no face of the copy (of a face a boolean merged with a face of the copy) drops out. The parts
-/// themselves without copies.
+/// The parts of the face named `name` ([`face_parts`]) as seen through the copies and offsets `through`, the outermost
+/// first: per copy the parts that are faces of the copy, each taken back to the parts of its original
+/// ([`Through::original_of`]); a part that is no face of the copy (of a face a boolean merged with a face of the copy)
+/// drops out. The parts themselves without copies.
 ///
 /// # Examples
 /// The face `Mirror 1 · Copy(Extrude 1 · End)` seen through Mirror 1 is `Extrude 1 · End`; `Extrude 1 · End` seen
@@ -5448,7 +5547,7 @@ fn face_parts(name: &Name) -> Vec<Name> {
 ///
 /// # Cost
 /// O(parts) per copy.
-fn seen_parts(through: &[CopyOf], name: &Name) -> Vec<Name> {
+fn seen_parts(through: &[Through], name: &Name) -> Vec<Name> {
     through.iter().fold(face_parts(name), |parts, copy| {
         parts
             .iter()
@@ -8266,10 +8365,10 @@ mod tests {
 
     #[test]
     fn what_the_kernel_lacks_is_unsupported_and_a_broken_program_fails() {
-        let shell = format!("{}\nshell(context, id + \"F1\", {{}});", rectangle(""));
+        let draft = format!("{}\ndraft(context, id + \"F1\", {{}});", rectangle(""));
         assert_eq!(
-            translate(&shell).err(),
-            Some(TranslationError::Unsupported("shell".to_string()))
+            translate(&draft).err(),
+            Some(TranslationError::Unsupported("draft".to_string()))
         );
         let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
         let cap = extrude_query("CAP_EDGE", "EDGE", &["E0"], ", \"isStart\" : false");

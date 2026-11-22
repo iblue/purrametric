@@ -399,8 +399,8 @@ fn decide(world: &World, p: Vec3, target: FaceRef<'_>, uv: Vec2, index: &FaceInd
         },
     )
 }
-/// See [`crate::FaceAlgorithmsBodyRef::crosses_itself`].
-pub(crate) fn crosses_itself(body: BodyRef<'_>) -> bool {
+/// See [`crate::FaceAlgorithmsBodyRef::crossing_faces`].
+pub(crate) fn crossing_faces(body: BodyRef<'_>) -> Option<(FaceId, FaceId)> {
     let faces: Vec<_> = body
         .faces()
         .map(|f| {
@@ -409,12 +409,16 @@ pub(crate) fn crosses_itself(body: BodyRef<'_>) -> bool {
             (f, f.space_box(), edges, vertices)
         })
         .collect();
-    faces.iter().enumerate().any(|(i, (a, box_a, edges_a, vertices_a))| {
-        faces[i + 1..].iter().any(|(b, box_b, edges_b, vertices_b)| {
-            box_a.intersects(box_b)
-                && edges_a.is_disjoint(edges_b)
-                && vertices_a.is_disjoint(vertices_b)
-                && a.intersect(*b, &Hints::default()).is_ok_and(|x| !x.pieces.is_empty())
+    faces
+        .iter()
+        .enumerate()
+        .find_map(|(i, (a, box_a, edges_a, vertices_a))| {
+            faces[i + 1..].iter().find_map(|(b, box_b, edges_b, vertices_b)| {
+                (box_a.intersects(box_b)
+                    && edges_a.is_disjoint(edges_b)
+                    && vertices_a.is_disjoint(vertices_b)
+                    && a.intersect(*b, &Hints::default()).is_ok_and(|x| !x.pieces.is_empty()))
+                .then(|| (a.id(), b.id()))
+            })
         })
-    })
 }

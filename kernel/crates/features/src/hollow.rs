@@ -1,0 +1,237 @@
+//! The hollow feature (a shell): solids of the part turned into walls of a thickness, open at the faces chosen. The
+//! walls are the difference of the solid and its offset ([`OperationsWorld::offset_solid`]): every face that stays
+//! closed moves by the thickness, inwards or outwards, every face chosen to be open stays where it is; walls inside
+//! are the solid minus its offset, walls outside the offset minus the solid ([`OperationsWorld::boolean`]). The
+//! result keeps the name of the solid.
+
+use std::cmp::Ordering;
+
+use pm_naming::{EntityKind, Name, Reference, Token};
+use pm_numerics::compare_exact;
+use pm_operations::prelude::*;
+use pm_operations::{BoolOp, SkinCell};
+use pm_topology::{BodyId, BodyKind, FaceId};
+
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
+use crate::feature::FeatureHeader;
+use crate::offset_surface::skin_objects;
+use crate::reference::{Located, Need};
+use crate::regeneration::Regeneration;
+
+/// On which side of the faces of a solid a hollow feature lays its walls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum HollowSide {
+    /// Inside the solid: its faces stay the outside of the walls, and the solid keeps its size.
+    Inside,
+    /// Outside the solid: its faces become the inside of the walls, and the part grows by the thickness.
+    Outside,
+}
+
+/// Solids of the part hollowed into walls of a thickness.
+///
+/// Invariant: at least one reference, faces to open or bodies to hollow closed. Established by
+/// [`HollowFeature::new`]. That the thickness is positive is checked when it regenerates.
+///
+/// # Cost
+/// The header, the thickness, the side and a pointer per reference: about 70 bytes plus 8 per reference.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HollowFeature {
+    header: FeatureHeader,
+    faces: Vec<Reference>,
+    bodies: Vec<Reference>,
+    thickness: f64,
+    side: HollowSide,
+}
+
+impl HollowFeature {
+    /// The feature named `name` (e.g. Hollow 1, drawn with [`crate::Part::new_feature_name`]), not suppressed.
+    ///
+    /// # Parameters
+    /// - `name`: the name of the feature.
+    /// - `faces`: references to the faces to open; each solid they lie on is hollowed, open there.
+    /// - `bodies`: references to solids to hollow; a solid none of the faces lies on stays closed, with a cavity.
+    /// - `thickness`: the thickness of the walls, in mm.
+    /// - `side`: on which side of the faces of the solids the walls lie.
+    ///
+    /// # Returns
+    /// The feature; nothing is resolved or checked before it regenerates.
+    ///
+    /// # Preconditions
+    /// At least one reference in `faces` or `bodies`.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_features::{HollowFeature, HollowSide};
+    /// use pm_naming::{EntityKind, Name, Reference, Token};
+    ///
+    /// let name = Name::numbered(None, Token::Hollow, 1);
+    /// let top = Reference::restore(EntityKind::Face, Name::numbered(None, Token::Face, 1));
+    /// let hollow = HollowFeature::new(name.clone(), vec![top.clone()], Vec::new(), 2.0, HollowSide::Inside);
+    /// assert_eq!(hollow.header().name(), &name);
+    /// assert_eq!((hollow.faces(), hollow.bodies()), (&[top][..], &[][..]));
+    /// assert_eq!((hollow.thickness(), hollow.side()), (2.0, HollowSide::Inside));
+    /// ```
+    pub fn new(
+        name: Name,
+        faces: Vec<Reference>,
+        bodies: Vec<Reference>,
+        thickness: f64,
+        side: HollowSide,
+    ) -> HollowFeature {
+        assert!(
+            !faces.is_empty() || !bodies.is_empty(),
+            "a hollow feature opens at least one face or hollows at least one body"
+        );
+        HollowFeature {
+            header: FeatureHeader::new(name),
+            faces,
+            bodies,
+            thickness,
+            side,
+        }
+    }
+
+    /// The name and whether the feature is suppressed.
+    pub fn header(&self) -> &FeatureHeader {
+        &self.header
+    }
+
+    /// The writing access to the header.
+    pub(crate) fn header_mut(&mut self) -> &mut FeatureHeader {
+        &mut self.header
+    }
+
+    /// The references to the faces to open, each resolved with [`Need::Many`].
+    pub fn faces(&self) -> &[Reference] {
+        &self.faces
+    }
+
+    /// The references to the solids to hollow, each resolved with [`Need::Many`].
+    pub fn bodies(&self) -> &[Reference] {
+        &self.bodies
+    }
+
+    /// The thickness of the walls, in mm.
+    pub fn thickness(&self) -> f64 {
+        self.thickness
+    }
+
+    /// On which side of the faces the walls lie.
+    pub fn side(&self) -> HollowSide {
+        self.side
+    }
+
+    /// The references: the faces, then the bodies.
+    pub fn references(&self) -> Vec<&Reference> {
+        self.faces.iter().chain(&self.bodies).collect()
+    }
+
+    /// Replaces reference number `index` in the order of [`HollowFeature::references`], when it is refreshed.
+    ///
+    /// # Preconditions
+    /// `index` is below the number of references.
+    pub(crate) fn set_reference(&mut self, index: usize, reference: Reference) {
+        let faces = self.faces.len();
+        let slot = if index < faces {
+            self.faces.get_mut(index)
+        } else {
+            self.bodies.get_mut(index - faces)
+        };
+        *slot.unwrap_or_else(|| panic!("the hollow feature has no reference at {index}")) = reference;
+    }
+
+    /// Regenerates the feature:
+    ///
+    /// 1. **Checking** the thickness: above 0 and finite.
+    /// 2. **Resolving** every face with [`Need::Many`] and every body to the solids to hollow: the solids of the faces
+    ///    and the bodies, each once, in the order of their names; each has to be a solid.
+    /// 3. **The offset** of each solid ([`OperationsWorld::offset_solid`]): the faces chosen on it by 0, every other
+    ///    face by the thickness, against its normal for walls inside and along it for walls outside. Its faces are
+    ///    named `Offset(source)` for a face that moved and `Side(source)` for one that stayed: where a face of it is
+    ///    left in the result, it is the inner wall at the face `source` (the outer one for walls outside) or the rim
+    ///    of the opening at `source`.
+    /// 4. **The walls:** inside the solid minus its offset, outside the offset minus the solid
+    ///    ([`OperationsWorld::boolean`]), with the faces that lie side by side on one surface merged. The open faces
+    ///    lie on their offsets, so they leave the solid but where the walls end on them. The result has the name of
+    ///    the solid.
+    /// 5. **Naming** at the end of the feature, as for every feature: the new edges and vertices.
+    ///
+    /// # Errors
+    /// [`ParameterError::LengthNotPositive`] for a thickness not above 0; [`FeatureError::Reference`] for a face or a
+    /// body that does not resolve; [`ParameterError::NotSolid`] for a sheet; [`FeatureError::Operation`] with the
+    /// error of the offset ([`OperationKind::OffsetSolid`]) and the face, the edge or the vertex it names, or that of
+    /// the boolean.
+    ///
+    /// # Cost
+    /// The resolutions, and per solid its offset and a boolean with it.
+    pub fn regenerate(&self, ctx: &mut Regeneration<'_>) -> Result<(), FeatureError> {
+        let positive =
+            compare_exact(self.thickness, 0.0, "a thickness as given, checked against zero") == Ordering::Greater;
+        if !positive || !self.thickness.is_finite() {
+            return Err(FeatureError::Parameter(ParameterError::LengthNotPositive {
+                length: self.thickness,
+            }));
+        }
+        let mut open: Vec<FaceId> = Vec::new();
+        for index in 0..self.faces.len() {
+            for hit in ctx.resolve(index, EntityKind::Face, Need::Many)?.hits {
+                let Located::Face(face) = hit else {
+                    panic!("a reference to a face resolves to faces");
+                };
+                if !open.contains(&face) {
+                    open.push(face);
+                }
+            }
+        }
+        let first_body = self.faces.len();
+        let mut solids: Vec<(Name, BodyId)> = ctx.resolve_bodies(first_body..first_body + self.bodies.len())?;
+        let world = ctx.input().world();
+        for &face in &open {
+            let body = world.face(face).body();
+            if !solids.iter().any(|(_, b)| *b == body.id()) {
+                solids.push((body.name().clone(), body.id()));
+            }
+        }
+        solids.sort();
+        if let Some((name, _)) = solids
+            .iter()
+            .find(|(_, body)| world.body(*body).kind() != BodyKind::Solid)
+        {
+            return Err(FeatureError::Parameter(ParameterError::NotSolid { body: name.clone() }));
+        }
+        let moved = match self.side {
+            HollowSide::Inside => -self.thickness,
+            HollowSide::Outside => self.thickness,
+        };
+        let creator = ctx.creator().clone();
+        let open_names: Vec<Name> = open.iter().map(|&f| world.face(f).name().clone()).collect();
+        for (body_name, solid) in solids {
+            let distance = |face: FaceId| if open.contains(&face) { 0.0 } else { moved };
+            let name = |cell: SkinCell<'_>| match cell {
+                SkinCell::Body => body_name.clone(),
+                SkinCell::Face(source) if open_names.contains(source) => {
+                    creator.created(Token::Side, vec![source.clone()])
+                }
+                SkinCell::Face(source) => creator.created(Token::Offset, vec![source.clone()]),
+            };
+            let offset = ctx
+                .operation(OperationKind::OffsetSolid, |world| {
+                    world.offset_solid(solid, distance, name)
+                })
+                .map_err(|error| {
+                    let world = ctx.state().world();
+                    FeatureError::Operation(OperationFailure {
+                        operation: OperationKind::OffsetSolid,
+                        error: OperationError::Skin(error),
+                        objects: skin_objects(world, error),
+                        position: None,
+                    })
+                })?;
+            match self.side {
+                HollowSide::Inside => ctx.boolean(solid, &[offset.body], BoolOp::Subtract)?,
+                HollowSide::Outside => ctx.boolean(offset.body, &[solid], BoolOp::Subtract)?,
+            };
+        }
+        Ok(())
+    }
+}

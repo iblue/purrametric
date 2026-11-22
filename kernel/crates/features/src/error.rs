@@ -491,6 +491,8 @@ pub enum OperationKind {
     Knit,
     /// The skin of faces: their offset by a distance.
     OffsetFaces,
+    /// The offset of a solid, each face by its own distance.
+    OffsetSolid,
     /// Thickening a sheet.
     Thicken,
 }
@@ -519,7 +521,7 @@ pub enum OperationError {
     Planar(PlanarError),
     /// Knitting sheets; boxed, as the error of the boolean, whose failures of the arrangement it shares.
     Knit(Box<KnitError>),
-    /// The skin of faces.
+    /// The skin of faces, or the offset of a solid.
     Skin(SkinError),
     /// Thickening a sheet.
     Thicken(ThickenError),

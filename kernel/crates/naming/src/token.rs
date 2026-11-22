@@ -77,7 +77,7 @@ pub enum Token {
     ControlPointSpline = 31,
     /// Derivation in a sketch from the model.
     Convert = 32,
-    /// Derivation in a sketch from the model.
+    /// Derivation in a sketch from the model; role: the offset of a face, a wall of a hollow.
     Offset = 33,
     /// Role: entity of a derivation.
     Projected = 34,

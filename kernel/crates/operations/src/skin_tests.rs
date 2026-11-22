@@ -9,12 +9,12 @@ use pm_geometry::{Curve, Cylinder, Frame, Plane, Surface, SurfaceEval};
 use pm_naming::{Name, Token};
 use pm_numerics::{Vec2, Vec3, sqrt};
 use pm_oriented_geometry::prelude::*;
-use pm_topology::{BodyId, CheckScope, FaceId, Facing, World};
+use pm_topology::{BodyId, BodyKind, CheckScope, FaceId, Facing, World};
 
-use crate::boolean_tests::{block, column, name_all};
+use crate::boolean_tests::{block, column, extruded, name_all};
 use crate::prelude::*;
-use crate::tests::segment;
-use crate::{ProfileLoop, SkinCell, SkinError};
+use crate::tests::{segment, slot};
+use crate::{BoolOp, ProfileLoop, SkinCell, SkinError};
 
 fn name(token: Token, n: u32) -> Name {
     Name::numbered(None, token, n)
@@ -398,5 +398,132 @@ fn faces_whose_offsets_meet_in_no_point_split_a_vertex() {
     let before = sizes(&world);
     let failed = world.offset_faces(&faces, 1.0, |_| name(Token::Body, 9));
     assert!(matches!(failed, Err(SkinError::VertexSplits(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+/// The offset of the solid `body` with the distance `distance` per face, checked: a valid solid with the topology of
+/// the body.
+fn solid_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f64) -> BodyId {
+    name_all(world);
+    let before = counts(world, body);
+    let offset = world
+        .offset_solid(body, distance, |cell| match cell {
+            SkinCell::Body => name(Token::Body, 9),
+            SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+        })
+        .expect("the solid has an offset");
+    assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
+    assert_eq!(world.body(offset.body).kind(), BodyKind::Solid);
+    assert_eq!(counts(world, offset.body), before, "the topology stays");
+    assert_eq!(counts(world, body), before, "the solid given stays");
+    name_all(world);
+    assert_eq!(world.deep_check(Some(offset.body)), vec![], "the full check");
+    offset.body
+}
+
+/// The face of `body` whose normal at its inner point is `normal`.
+fn face_facing(world: &World, body: BodyId, normal: Vec3) -> FaceId {
+    world
+        .body(body)
+        .faces()
+        .find(|f| f.normal(f.inner_point()).coincides(normal, 1e-9))
+        .expect("a face of that normal")
+        .id()
+}
+
+fn volume(world: &World, body: BodyId) -> f64 {
+    world.body(body).mass_properties(1e-9).expect("converges").volume
+}
+
+#[test]
+fn a_box_moved_inwards_but_at_its_top_is_the_box_inside_its_walls() {
+    // The box 20 × 10 × 30, every face by 2 inwards but the top, which stays: the box from (2, 2, 2) to (18, 8, 30).
+    // All faces by 2 outwards: the box from (−2, −2, −2) to (22, 12, 32).
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 10.0, 30.0));
+    let top = face_facing(&world, body, Vec3::Z);
+    let inner = solid_offset(&mut world, body, |face| if face == top { 0.0 } else { -2.0 });
+    assert!(
+        near(volume(&world, inner), 16.0 * 6.0 * 28.0),
+        "{}",
+        volume(&world, inner)
+    );
+    assert!(has_vertex(&world, inner, Vec3::new(2.0, 2.0, 30.0)));
+    assert!(has_vertex(&world, inner, Vec3::new(18.0, 8.0, 2.0)));
+    let outer = solid_offset(&mut world, body, |_| 2.0);
+    assert!(
+        near(volume(&world, outer), 24.0 * 14.0 * 34.0),
+        "{}",
+        volume(&world, outer)
+    );
+}
+
+#[test]
+fn faces_tangent_to_each_other_that_move_apart_have_no_offset() {
+    // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 stays, the half cylinders tangent to it
+    // move inwards. Their offsets lie apart along the tangent edges.
+    let mut world = World::new();
+    let body = extruded(&mut world, 1, 0.0, &[slot()], 5.0);
+    let flat = face_facing(&world, body, -Vec3::Y);
+    let before = sizes(&world);
+    let failed = world.offset_solid(
+        body,
+        |face| if face == flat { 0.0 } else { -0.5 },
+        |_| name(Token::Body, 9),
+    );
+    assert!(matches!(failed, Err(SkinError::Steps(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn a_hole_that_grows_past_the_offset_of_a_wall_passes_the_loop_of_the_top() {
+    // The box 20 × 20 × 10 with a hole of radius 2 about (16, 10), 2 from the wall at x = 20: moved inwards by 3,
+    // the hole has the radius 5 and reaches x = 21, beyond the wall at x = 17. On the top and the bottom its circle
+    // passes the outer loop.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 10.0));
+    let tool = column(&mut world, 2, 16.0, 10.0, 2.0, -1.0, 12.0);
+    let holed = world.boolean(body, &[tool], BoolOp::Subtract).expect("a hole").bodies[0];
+    name_all(&mut world);
+    let before = sizes(&world);
+    let failed = world.offset_solid(holed, |_| -3.0, |_| name(Token::Body, 9));
+    assert!(matches!(failed, Err(SkinError::LoopsPass(_))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+}
+
+#[test]
+fn a_cavity_that_grows_into_the_offset_of_a_wall_runs_through_it() {
+    // The cube of 20 with the cavity (14, 8, 8) to (18, 12, 12), 2 from the wall at x = 20: moved inwards by 3, the
+    // cavity reaches x = 21, beyond the wall at x = 17. Their faces share no edge: the offset runs through itself.
+    let mut world = World::new();
+    let body = block(&mut world, 1, Vec3::ZERO, Vec3::new(20.0, 20.0, 20.0));
+    let tool = block(&mut world, 2, Vec3::new(14.0, 8.0, 8.0), Vec3::new(18.0, 12.0, 12.0));
+    let hollow = world.boolean(body, &[tool], BoolOp::Subtract).expect("a cavity").bodies[0];
+    assert_eq!(world.body(hollow).shells().count(), 2);
+    name_all(&mut world);
+    let before = sizes(&world);
+    let failed = world.offset_solid(hollow, |_| -3.0, |_| name(Token::Body, 9));
+    assert!(matches!(failed, Err(SkinError::Crosses(..))), "{failed:?}");
+    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    // By 1 the cavity stays inside: the offset has both shells.
+    let inner = solid_offset(&mut world, hollow, |_| -1.0);
+    assert_eq!(world.body(inner).shells().count(), 2);
+    assert!(
+        near(volume(&world, inner), 18.0 * 18.0 * 18.0 - 6.0 * 6.0 * 6.0),
+        "{}",
+        volume(&world, inner)
+    );
+}
+
+#[test]
+fn a_plate_thinner_than_twice_the_distance_turns_its_side_inside_out() {
+    // A disc of radius 10 and 3 thick moved inwards by 2: its top would lie at z = 1, below its bottom at z = 2, and
+    // the two circles of its side pass each other.
+    let mut world = World::new();
+    let body = column(&mut world, 1, 0.0, 0.0, 10.0, 0.0, 3.0);
+    name_all(&mut world);
+    let before = sizes(&world);
+    let failed = world.offset_solid(body, |_| -2.0, |_| name(Token::Body, 9));
+    assert!(matches!(failed, Err(SkinError::LoopsPass(_))), "{failed:?}");
     assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
 }

@@ -244,6 +244,19 @@ pub enum FeatureSpec {
         /// Each body stays and its image is a new body; otherwise each body itself moves.
         copy: bool,
     },
+    /// Solids made walls of a thickness (a shell): the faces that stay closed move by the thickness, inwards or
+    /// outwards, and the faces to open stay where they are, open. The walls take the place of their solid.
+    Hollow {
+        /// The faces to open; every solid one of them lies on is hollowed. May be empty if `bodies` is not.
+        faces: Vec<NameId>,
+        /// Solids to hollow closed, around a cavity, where no face of `faces` lies on them. May be empty if `faces` is
+        /// not.
+        bodies: Vec<NameId>,
+        /// The thickness of the walls, in mm; above 0.
+        thickness: f64,
+        /// On which side of the faces of the solids the walls lie.
+        side: HollowSide,
+    },
 }
 
 /// How a transform moves its bodies.
@@ -303,6 +316,17 @@ impl Motion {
             Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
         }
     }
+}
+
+/// On which side of the faces of a solid a hollow feature lays its walls.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub enum HollowSide {
+    /// Inside the solid, which keeps its size.
+    Inside,
+    /// Outside the solid, which grows by the thickness.
+    Outside,
 }
 
 /// On which side of a surface body a thicken feature adds its thickness.

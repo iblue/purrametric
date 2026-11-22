@@ -42,6 +42,7 @@ mod extrude;
 mod feature;
 mod fillet;
 mod hole;
+mod hollow;
 mod index;
 mod knit;
 mod loft_feature;
@@ -83,6 +84,7 @@ pub use extrude::{EndCondition, ExtrudeExtent, ExtrudeFeature};
 pub use feature::{Feature, FeatureHeader};
 pub use fillet::{FilletFeature, FilletSet, Overflow};
 pub use hole::{HoleEnd, HoleFeature, HoleHead, HoleShape, HoleStart, STANDARD_DRILL_POINT_ANGLE};
+pub use hollow::{HollowFeature, HollowSide};
 pub use index::{IndexEntry, NameIndex};
 pub use knit::{KnitFeature, KnitResult};
 pub use loft_feature::{LoftConnection, LoftConnector, LoftConnectors, LoftFeature, OutlinePoint, ProfilePoint};
@@ -138,6 +140,8 @@ mod extrude_up_to_tests;
 mod fillet_tests;
 #[cfg(test)]
 mod hole_tests;
+#[cfg(test)]
+mod hollow_tests;
 #[cfg(test)]
 mod knit_tests;
 #[cfg(test)]

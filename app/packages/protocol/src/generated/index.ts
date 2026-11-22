@@ -78,6 +78,7 @@ export * from './HoleEnd';
 export * from './HoleHead';
 export * from './HoleShape';
 export * from './HoleStart';
+export * from './HollowSide';
 export * from './InstanceIndex';
 export * from './InstanceMarkerView';
 export * from './IntersectionOutcome';
