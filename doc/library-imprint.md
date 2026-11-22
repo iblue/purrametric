@@ -86,7 +86,7 @@ Programme, Sketches und die Reihenfolge der Entities sind in beiden Läufen glei
 
 ### Früheste Quelle, Hollow-Kanten ohne Sweep
 
-Gegen main `6dee0060b`, beide Läufe. Gruppen und Stichprobe wie unten (884 Teile), dazu alle 7756 Teile, die im Bericht des aufbereiteten Laufs korrekt sind, und die 1519 Teile der zweiten Stichprobe im ursprünglichen Lauf.
+Gegen main `6dee0060b`, beide Läufe; gegen main `a94e1202e` nach dem Merge dieselben Unterschiede (Gruppen und Stichprobe aufbereitet 396 → 465, ursprünglich 445 → 375, alle im Bericht korrekten Teile +00247639, −00710981). Gruppen und Stichprobe wie unten (884 Teile), dazu alle 7756 Teile, die im Bericht des aufbereiteten Laufs korrekt sind, und die 1519 Teile der zweiten Stichprobe im ursprünglichen Lauf.
 
 | Menge | aufbereitet | ursprünglich |
 |---|---|---|
