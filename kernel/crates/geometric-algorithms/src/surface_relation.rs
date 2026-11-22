@@ -335,7 +335,8 @@ struct ContactCurve {
 
 /// The contact curve of `blend` (the surface `x`) with its support `side`, which is the surface `y` (its value where
 /// `same_value`, otherwise a twin): the curve on the blend over the range of u of `uv.0` within the data of the blend,
-/// on y its curve of the fit, or on a twin a curve fitted to it, cut to both ranges `uv`. Empty where the contact
+/// on y its curve of the fit, or on a twin a curve fitted to it, each laid in the period of its range in `uv`
+/// ([`SurfaceEval::unrolled_pcurve`] about the middle of the range) and cut to both ranges. Empty where the contact
 /// curves cannot be fitted.
 ///
 /// # Cost
@@ -370,6 +371,10 @@ fn contact(
     ) == Ordering::Equal
         && compare_exact(u1, uv.0.max.x, "the end of a range, the region's where it ends there") == Ordering::Equal;
     let (on_blend, on_support, deviation) = blend.contact_pcurves(side, u0, u1).ok()?;
+    // The regions may name their places a whole number of periods away from where the fits lay the curves: each
+    // curve is laid in the period of its region, where its pieces and its strip are measured against it.
+    let middle = (u0 + u1) / 2.0;
+    let on_blend = x.unrolled_pcurve(&on_blend, middle, uv.0.center());
     let curve = Curve::Surface(Arc::new(SurfaceCurve::new(x.clone(), on_blend.clone())));
     // A contact curve not longer than the tolerance is no branch (the assembly drops such pieces), and the rims of a
     // region that thin in u are no curves to cut it with.
@@ -394,6 +399,7 @@ fn contact(
             ),
         )
     };
+    let on_y = y.unrolled_pcurve(&on_y, middle, uv.1.center());
     let pieces = pieces_in([&on_blend, &on_y], [uv.0, uv.1], (u0, u1));
     let branches = pieces
         .into_iter()
@@ -1532,6 +1538,26 @@ mod tests {
         assert!(swapped.complete && swapped.branches.len() == 1);
         let s = &swapped.branches[0];
         assert!((s.pcurve_a.eval(5.0) - branch.pcurve_b.eval(5.0)).length() < 1e-12);
+    }
+
+    #[test]
+    fn a_round_whose_region_lies_a_turn_on_touches_its_plane_support_along_its_contact_curve_alone() {
+        // The region of a face of the round may name its places a turn on in v: the same band, the same relation.
+        let (round, top) = (box_blend(), box_top());
+        let base = related(&round, &top, &box_region(), &[], TOL);
+        for turns in [-1.0, 1.0] {
+            let shift = Vec2::new(0.0, turns * TAU);
+            let region = SearchRegion {
+                uv_a: Box2::new(box_region().uv_a.min + shift, box_region().uv_a.max + shift),
+                ..box_region()
+            };
+            let r = related(&round, &top, &region, &[], TOL);
+            assert!(r.complete && r.branches.len() == 1, "{turns}: {r:?}");
+            let (branch, at) = (&r.branches[0], &base.branches[0]);
+            assert!((branch.pcurve_a.eval(5.0) - (at.pcurve_a.eval(5.0) + shift)).length() < 1e-12);
+            assert!((branch.pcurve_b.eval(5.0) - at.pcurve_b.eval(5.0)).length() < 1e-12);
+            same_as_the_search(&round, &top, &region, &r.branches);
+        }
     }
 
     #[test]
