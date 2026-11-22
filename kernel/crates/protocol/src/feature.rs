@@ -234,6 +234,75 @@ pub enum FeatureSpec {
         /// On which side of the surface bodies it lies.
         side: ThickenSide,
     },
+    /// Bodies moved by one rigid motion, in place or as copies. A moved body keeps its names; a copy is a body of its
+    /// own, never united with another.
+    Transform {
+        /// The bodies to move, solids or sheets.
+        bodies: Vec<NameId>,
+        /// How they move.
+        motion: Motion,
+        /// Each body stays and its image is a new body; otherwise each body itself moves.
+        copy: bool,
+    },
+}
+
+/// How a transform moves its bodies.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum Motion {
+    /// A translation by a vector.
+    Translate {
+        /// The vector, in mm, in world coordinates; finite.
+        vector: [f64; 3],
+    },
+    /// A translation along a direction by a distance.
+    Along {
+        /// The direction: a line gives its direction, a planar face or a plane its normal.
+        direction: AxisChoice,
+        /// How far, in mm; at least 0.
+        distance: f64,
+        /// Reverses the direction.
+        flip: bool,
+    },
+    /// A translation from one point to another.
+    Between {
+        /// Where the translation starts.
+        from: PointChoice,
+        /// Where it ends.
+        to: PointChoice,
+    },
+    /// A rotation about an axis, right-handed about its direction.
+    Rotate {
+        /// The axis: an object that gives a line.
+        axis: AxisChoice,
+        /// The angle in radians, of any sign; finite.
+        angle: f64,
+        /// Reverses the sense of the turn.
+        flip: bool,
+    },
+}
+
+impl Motion {
+    /// The names the motion refers to: the object or the dimension of its direction or its axis, or its points that
+    /// are no origin; none for a vector.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::{Motion, PointChoice};
+    ///
+    /// let between = Motion::Between { from: PointChoice::Origin, to: PointChoice::On { reference: NameId(3) } };
+    /// assert_eq!(between.names(), [NameId(3)]);
+    /// assert!(Motion::Translate { vector: [1.0, 0.0, 0.0] }.names().is_empty());
+    /// ```
+    pub fn names(&self) -> Vec<NameId> {
+        match self {
+            Motion::Translate { .. } => Vec::new(),
+            Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => axis.name().into_iter().collect(),
+            Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
+        }
+    }
 }
 
 /// On which side of a surface body a thicken feature adds its thickness.
@@ -350,6 +419,25 @@ pub enum PointChoice {
         /// The vertex or the point.
         reference: NameId,
     },
+}
+
+impl PointChoice {
+    /// The vertex or point of a sketch chosen; none for the origin, which is a value.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::PointChoice;
+    ///
+    /// assert_eq!(PointChoice::On { reference: NameId(2) }.reference(), Some(NameId(2)));
+    /// assert_eq!(PointChoice::Origin.reference(), None);
+    /// ```
+    pub fn reference(&self) -> Option<NameId> {
+        match self {
+            PointChoice::Origin => None,
+            PointChoice::On { reference } => Some(*reference),
+        }
+    }
 }
 
 /// How a construction plane is made.

@@ -27,10 +27,10 @@
 //!   the edges it derives from; `INTERSECT`: the edges between the faces it derives from.
 //! - The `SWEPT_BODY` of an extrude or a revolve from entities: every body with a face that feature created from one of
 //!   them.
-//! - The `COPY` of a mirror or a pattern (`opPattern`) of what a query `derivedFrom` names, the copy `instanceName`: the
-//!   objects of the copy whose originals that query names, its criteria seen through the copy (the kernel's names of a
-//!   copy are those of its originals wrapped, `CopyOf`). The faces, edges and bodies of an extrude, a revolve or a
-//!   sweep, and copies of copies.
+//! - The `COPY` of a mirror, a pattern or a transform (`opPattern`) of what a query `derivedFrom` names, the copy
+//!   `instanceName`: the objects of the copy whose originals that query names, its criteria seen through the copy (the
+//!   kernel's names of a copy are those of its originals wrapped, `CopyOf`). The faces, edges and bodies of an
+//!   extrude, a revolve or a sweep, and copies of copies.
 //! - The points of a hole: points of sketches (`sQuery(…, VERTEX, …)`), a point entity by its own id or the start, end
 //!   or centre of an entity.
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
@@ -96,6 +96,7 @@ mod face_profile;
 mod hole;
 mod surface;
 mod sweep;
+mod transform;
 
 use hole::hole_instance;
 
@@ -430,6 +431,7 @@ impl Builder<'_> {
             "booleanBodies" => self.boolean_bodies(&call.args),
             "sweep" => self.sweep_along(&call.args),
             "deleteBodies" => self.delete_bodies(&call.args),
+            "transform" => self.transform(&call.args),
             "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             // A variable of the part, which the reader put in where it is used.
@@ -642,21 +644,14 @@ impl Builder<'_> {
                 continue;
             }
             for edge in face.edges() {
-                let cap = edge.faces().any(|g| swept(g.name(), &[Token::Side]))
-                    && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]));
-                let rail = Self::swept_rail(edge);
-                if !cap && !rail {
+                let Some(source_reversed) = self.swept_reversal(edge) else {
                     continue;
-                }
+                };
                 pieces.push(FaceEdge {
                     curve: edge.curve().clone(),
                     t0: edge.t0(),
                     t1: edge.t1(),
-                    source_reversed: if rail {
-                        Some(true)
-                    } else {
-                        self.swept_edge_direction(edge)
-                    },
+                    source_reversed,
                 });
             }
         }
@@ -702,6 +697,35 @@ impl Builder<'_> {
                     |b| matches!(b.body(), NameBody::Created { creator: other, role: Token::Side, .. } if creator == other),
                 )
         })
+    }
+
+    /// Whether the source's direction of the sweep edge `edge` runs against the kernel's: a rail between two sides of
+    /// the same sweep runs against it ([`Builder::swept_rail`]); a cap edge, between a side and a cap, has the source
+    /// direction of the entities of its sides ([`Builder::swept_edge_direction`]), unknown (`Some(None)`) where they
+    /// disagree. None for an edge of no sweep, which inherits no direction.
+    fn swept_reversal(&self, edge: pm_topology::EdgeRef<'_>) -> Option<Option<bool>> {
+        if Self::swept_rail(edge) {
+            return Some(Some(true));
+        }
+        let cap = edge.faces().any(|g| swept(g.name(), &[Token::Side]))
+            && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]));
+        cap.then(|| self.swept_edge_direction(edge))
+    }
+
+    /// Whether the source's direction of the line or edge `line`, chosen as a direction or an axis, runs against the
+    /// kernel's: that of a sweep edge ([`Builder::swept_reversal`]); the kernel's for a line of a sketch, which keeps
+    /// its direction from start to end, and for every other edge.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a cap edge whose entities disagree in their source direction.
+    fn line_reversed(&self, line: &Reference) -> Result<bool, TranslationError> {
+        let Some(Located::Edge(edge)) = self.state().locate(line.name()) else {
+            return Ok(false);
+        };
+        match self.swept_reversal(self.state().world().edge(edge)) {
+            None => Ok(false),
+            Some(reversed) => reversed.ok_or_else(|| unsupported("an edge direction ambiguous in the source sketches")),
+        }
     }
 
     /// The source's direction against the kernel's canonical direction. Entities without a direction of their own
@@ -1344,11 +1368,25 @@ impl Builder<'_> {
     fn sketch_point_name(&self, query: &Expr) -> Result<Name, TranslationError> {
         let missing = || query_error("a point a sketch has", query);
         let (sketch, id) = sketch_entity(query).ok_or_else(missing)?;
-        let entities = self.sketches.get(sketch).ok_or_else(missing)?;
-        let (name, part) = point_entity(entities, id).ok_or_else(missing)?;
+        self.sketch_point(sketch, id)?.ok_or_else(missing)
+    }
+
+    /// The name of the point `id` of the sketch `sketch` of the program, e.g. `E0.end`: a point entity by its own id,
+    /// or the `start`, `end` or `center` of an entity ([`point_entity`]); none if the sketch has no such point.
+    ///
+    /// # Errors
+    /// Those of [`Builder::sketch_entry`] for a sketch the program has not made.
+    fn sketch_point(&self, sketch: &str, id: &str) -> Result<Option<Name>, TranslationError> {
+        let Some((name, part)) = self
+            .sketches
+            .get(sketch)
+            .and_then(|entities| point_entity(entities, id))
+        else {
+            return Ok(None);
+        };
         let solved = &self.sketch_entry(sketch)?.sketch;
         let Ok(SketchObject::Entity(entity)) = solved.object(name) else {
-            return Err(missing());
+            return Ok(None);
         };
         let point = match (&solved.entity(entity).geometry, part) {
             (EntityGeometry::Point(p), None) => p.point,
@@ -1359,9 +1397,9 @@ impl Builder<'_> {
             (EntityGeometry::Arc(a), Some("center")) => a.center,
             (EntityGeometry::Circle(c), Some("center")) => c.center,
             (EntityGeometry::Ellipse(e), Some("center")) => e.center,
-            _ => return Err(missing()),
+            _ => return Ok(None),
         };
-        Ok(solved.point(point).name.clone())
+        Ok(Some(solved.point(point).name.clone()))
     }
 
     /// The name of the vertex a query of the model names:
@@ -3910,11 +3948,11 @@ impl Builder<'_> {
             .collect())
     }
 
-    /// The copy a `COPY` query of a mirror or a pattern of the program names, `makeQuery(id + "F2.opPattern", "COPY",
-    /// …, {"derivedFrom": q, "instanceName": "k"})`, and the query `q` of the original it derives from; empty for any
-    /// other query. CADFS numbers the copies of a pattern from 1, the seed not among them, where the
-    /// kernel's instance (1, 1) is the seed: its copy k is the kernel's instance (k + 1, 1). A mirror makes one copy,
-    /// which the kernel names without an instance.
+    /// The copy a `COPY` query of a mirror, a pattern or a transform of the program names, `makeQuery(id +
+    /// "F2.opPattern", "COPY", …, {"derivedFrom": q, "instanceName": "k"})`, and the query `q` of the original it
+    /// derives from; empty for any other query. CADFS numbers the copies of a pattern from 1, the seed
+    /// not among them, where the kernel's instance (1, 1) is the seed: its copy k is the kernel's instance (k + 1, 1). A
+    /// mirror and a transform make one copy, which the kernel names without an instance.
     ///
     /// # Errors
     /// [`TranslationError::Query`] for a feature the program has not made, no query it derives from, or an instance
@@ -3947,7 +3985,7 @@ impl Builder<'_> {
             return Err(query_error("a copy of a feature", query));
         };
         let instance = match kind {
-            Token::Mirror => None,
+            Token::Mirror | Token::Transform => None,
             Token::CircularPattern | Token::LinearPattern => {
                 let copy = match data.and_then(|d| d.get("instanceName")) {
                     Some(Expr::String(k)) => k.parse::<u32>().ok().filter(|&k| k >= FIRST_COPY),
@@ -3956,7 +3994,11 @@ impl Builder<'_> {
                 .ok_or_else(|| query_error("the instance of a copy", query))?;
                 Some(PatternFeature::instance_name(&owner, (copy + 1, FIRST_INDEX)))
             }
-            _ => return Err(unsupported("a copy of a feature that is no mirror or pattern")),
+            _ => {
+                return Err(unsupported(
+                    "a copy of a feature that is no mirror, pattern or transform",
+                ));
+            }
         };
         Ok(Some((CopyOf { owner, instance }, original)))
     }

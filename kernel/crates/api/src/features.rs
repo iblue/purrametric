@@ -11,18 +11,20 @@ use pm_features::{
     FeatureParameter as KernelParameter, FilletFeature, FilletSet, HoleEnd as KernelHoleEnd, HoleFeature,
     HoleHead as KernelHoleHead, HoleShape as KernelHoleShape, HoleStart as KernelHoleStart, KnitFeature,
     KnitResult as KernelKnitResult, LinearDirection as KernelLinear, LoftConnection, LoftConnectors, LoftFeature,
-    MirrorFeature, ModifiedInstance as KernelModified, OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow,
-    ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature,
-    PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle,
-    PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult, ReferenceError,
-    RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State, SweepFeature,
-    ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    MirrorFeature, ModifiedInstance as KernelModified, Motion as KernelMotion, OffsetSurfaceFeature, OutlinePoint,
+    Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part, PatternFeature, PatternLayout,
+    PlanarSurfaceFeature, PlaneChoice as KernelChoice, PlaneDefinition as KernelDefinition, PlaneFeature,
+    PlaneMiddle as KernelMiddle, PointChoice as KernelPoint, ProfilePoint, ProfileResult as KernelResult,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
+    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
     ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
-    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TrimKeep as KernelTrimKeep,
-    TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo, UpToGiven as KernelUpToGiven,
-    Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary, seed_numbers,
+    ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
+    TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
+    UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
+    seed_numbers,
 };
 use pm_naming::{Name, Reference, Token};
+use pm_numerics::Vec3;
 use pm_protocol::NameId;
 use pm_protocol::appearance::AppearanceTarget;
 use pm_protocol::feature::{
@@ -30,10 +32,10 @@ use pm_protocol::feature::{
     ChamferSet as WireChamferSet, CircularDirection, CircularSecond, EndCondition, ExtrudeExtent, FeatureParameter,
     FeatureSpec, FilletSet as WireFilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, InstanceIndex,
     InstanceMarkerView, KnitResult, LinearDirection, LoftConnectionSpec, LoftConnectorView, LoftConnectorsView,
-    ModifiedInstance, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice,
-    PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView,
-    ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView, ParameterValue, ParameterView,
+    PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec, ProfileResult, RevolveExtent, Seed,
+    SeedParameterView, ThickenSide, Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep,
+    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -332,6 +334,11 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
                 KernelThickenSide::Both => ThickenSide::Both,
             },
         },
+        Feature::Transform(f) => FeatureSpec::Transform {
+            bodies: f.bodies().iter().map(|r| names.id(r.name())).collect(),
+            motion: motion_view(f.motion(), names),
+            copy: f.copy(),
+        },
         Feature::Hole(f) => FeatureSpec::Hole {
             locations: f.locations().iter().map(|r| names.id(r.name())).collect(),
             shape: wire_hole_shape(f.shape()),
@@ -494,10 +501,7 @@ fn definition_view(definition: &KernelDefinition, names: &mut NameTable) -> Plan
 /// The names a definition of a construction plane refers to.
 fn definition_names(definition: &PlaneDefinition) -> Vec<NameId> {
     let plane = PlaneChoice::reference;
-    let point = |choice: &PointChoice| match choice {
-        PointChoice::Origin => None,
-        PointChoice::On { reference } => Some(*reference),
-    };
+    let point = PointChoice::reference;
     match definition {
         PlaneDefinition::Offset { base, .. } => plane(base).into_iter().collect(),
         PlaneDefinition::ThroughPoint { base, point: through } => {
@@ -672,6 +676,33 @@ fn axis_view(choice: &KernelAxisChoice, names: &mut NameTable) -> AxisChoice {
     }
 }
 
+/// The wire form of the motion of a transform.
+fn motion_view(motion: &KernelMotion, names: &mut NameTable) -> Motion {
+    match motion {
+        KernelMotion::Translate(vector) => Motion::Translate {
+            vector: (*vector).into(),
+        },
+        KernelMotion::Along {
+            direction,
+            distance,
+            flip,
+        } => Motion::Along {
+            direction: axis_view(direction, names),
+            distance: *distance,
+            flip: *flip,
+        },
+        KernelMotion::Between { from, to } => Motion::Between {
+            from: point_view(from, names),
+            to: point_view(to, names),
+        },
+        KernelMotion::Rotate { axis, angle, flip } => Motion::Rotate {
+            axis: axis_view(axis, names),
+            angle: *angle,
+            flip: *flip,
+        },
+    }
+}
+
 /// The wire form of a choice of a plane.
 fn choice_view(choice: &KernelChoice, names: &mut NameTable) -> PlaneChoice {
     match choice {
@@ -747,6 +778,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::PlanarSurface { .. } => Token::PlanarSurface,
         FeatureSpec::Knit { .. } => Token::Knit,
         FeatureSpec::Thicken { .. } => Token::Thicken,
+        FeatureSpec::Transform { .. } => Token::Transform,
     }
 }
 
@@ -1025,6 +1057,11 @@ pub fn build_feature(
             let bodies = references(bodies, "a delete body feature removes at least one body", input, names)?;
             Ok(Feature::DeleteBody(DeleteBodyFeature::new(name, bodies)))
         }
+        FeatureSpec::Transform { bodies, motion, copy } => {
+            let bodies = references(bodies, "a transform moves at least one body", input, names)?;
+            let motion = kernel_motion(motion, input, names)?;
+            Ok(Feature::Transform(TransformFeature::new(name, bodies, motion, *copy)))
+        }
         FeatureSpec::TrimSurface { targets, tool, keep } => {
             let targets = references(targets, "a trim surface feature trims at least one sheet", input, names)?;
             let tool = match tool {
@@ -1252,6 +1289,34 @@ fn kernel_axis(choice: &AxisChoice, input: &mut Input<'_>, names: &NameTable) ->
     })
 }
 
+/// The kernel's motion of a transform, its references made in `input`.
+///
+/// # Errors
+/// Those of [`reference`].
+fn kernel_motion(motion: &Motion, input: &mut Input<'_>, names: &NameTable) -> Result<KernelMotion, Refusal> {
+    Ok(match motion {
+        Motion::Translate { vector } => KernelMotion::Translate(Vec3::from(*vector)),
+        Motion::Along {
+            direction,
+            distance,
+            flip,
+        } => KernelMotion::Along {
+            direction: kernel_axis(direction, input, names)?,
+            distance: *distance,
+            flip: *flip,
+        },
+        Motion::Between { from, to } => KernelMotion::Between {
+            from: kernel_point(from, input, names)?,
+            to: kernel_point(to, input, names)?,
+        },
+        Motion::Rotate { axis, angle, flip } => KernelMotion::Rotate {
+            axis: kernel_axis(axis, input, names)?,
+            angle: *angle,
+            flip: *flip,
+        },
+    })
+}
+
 /// The kernel's arm of a circular pattern.
 fn kernel_circular(direction: &CircularDirection) -> KernelCircular {
     KernelCircular {
@@ -1443,6 +1508,10 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }
         Some(FeatureSpec::DeleteFace { faces }) => found.extend(faces),
         Some(FeatureSpec::DeleteBody { bodies }) => found.extend(bodies),
+        Some(FeatureSpec::Transform { bodies, motion, .. }) => {
+            found.extend(bodies);
+            found.extend(motion.names());
+        }
         Some(FeatureSpec::TrimSurface { targets, tool, .. }) => {
             found.extend(tool.references());
             found.extend(targets);

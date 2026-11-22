@@ -47,6 +47,7 @@ import {
   upToReference,
 } from './linear-pattern-feature';
 import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
+import { DEFAULT_ANGLE, DEFAULT_DISTANCE, newMotion, newTransform } from './transform-feature';
 import { pickedAxis, sameInstance, toggledSkip } from './pattern';
 import { bodiesSeed, type SeedSpec, seedComplete, startingSeed, withSeedKind } from './seed';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
@@ -1013,6 +1014,8 @@ describe('the registry of features', () => {
       SEPARATOR,
       'circularPattern',
       SEPARATOR,
+      'transform',
+      SEPARATOR,
       'deleteFace',
       SEPARATOR,
       'deleteBody',
@@ -1031,6 +1034,7 @@ describe('the registry of features', () => {
       'mirror',
       'linearPattern',
       'circularPattern',
+      'transform',
       'planarSurface',
       'trimSurface',
       'extendSurface',
@@ -2043,5 +2047,54 @@ describe('the extend surface feature', () => {
   it('holds its names in its field', () => {
     expect(SPEC_NAMES.names({ ...extension, edges: [5, 7] })).toEqual([5, 7]);
     expect(SPEC_NAMES.renamed(extension, (name) => name + 100)).toEqual({ ...extension, edges: [105] });
+  });
+});
+
+describe('the transform feature', () => {
+  const moved = { type: 'transform' as const, bodies: [9], motion: newMotion('translate'), copy: false };
+
+  it('starts with the body of the selected face, translated by zero and not copied', () => {
+    expect(newTransform(stateWithFaces([1, 2]))).toEqual(moved);
+    expect(newTransform(stateWithFaces([])).bodies).toEqual([9]);
+  });
+
+  it('starts every kind of motion about Z or at the origin', () => {
+    const z = { type: 'base', axis: 'Z' };
+    expect(newMotion('translate')).toEqual({ type: 'translate', vector: [0, 0, 0] });
+    expect(newMotion('along')).toEqual({ type: 'along', direction: z, distance: DEFAULT_DISTANCE, flip: false });
+    expect(newMotion('between')).toEqual({ type: 'between', from: { type: 'origin' }, to: { type: 'origin' } });
+    expect(newMotion('rotate')).toEqual({ type: 'rotate', axis: z, angle: DEFAULT_ANGLE, flip: false });
+  });
+
+  it('is complete with a body', () => {
+    expect(FEATURES.transform.complete(moved)).toBe(true);
+    expect(FEATURES.transform.previewable({ ...moved, bodies: [] })).toBe(false);
+    expect(FEATURES.transform.defaultPreview(moved)).toBe('ghost');
+  });
+
+  it('picks the objects of its motion in the fields of its kind and holds their names', () => {
+    const state = stateWithFaces([]);
+    expect(FEATURES.transform.fields(moved).map((field) => field.id)).toEqual(['bodies']);
+    const along = { ...moved, motion: newMotion('along') };
+    const [, direction] = FEATURES.transform.fields(along);
+    const picked = direction?.pick(along, { kind: 'edge', name: 5 }, state);
+    expect(picked).toEqual({ ...along, motion: { ...along.motion, direction: { type: 'on', reference: 5 } } });
+    const between = { ...moved, motion: newMotion('between') };
+    const [, from, to] = FEATURES.transform.fields(between);
+    const fromPicked = from?.pick(between, { kind: 'sketchPoint', name: 12 }, state);
+    const both = fromPicked && to?.pick(fromPicked, { kind: 'vertex', name: 13 }, state);
+    expect(both).toEqual({
+      ...between,
+      motion: { type: 'between', from: { type: 'on', reference: 12 }, to: { type: 'on', reference: 13 } },
+    });
+    const rotate = { ...moved, motion: newMotion('rotate') };
+    const [, axis] = FEATURES.transform.fields(rotate);
+    expect(axis?.pick(rotate, { kind: 'region', name: 6 }, state)).toBeNull();
+    expect(both && SPEC_NAMES.names(both)).toEqual([9, 12, 13]);
+    expect(both && SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({
+      ...between,
+      bodies: [109],
+      motion: { type: 'between', from: { type: 'on', reference: 112 }, to: { type: 'on', reference: 113 } },
+    });
   });
 });

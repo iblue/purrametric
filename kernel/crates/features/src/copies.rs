@@ -1,13 +1,15 @@
-//! Copies under a motion, named after their originals: the images of a mirror and the instances of a pattern. Copying,
-//! moving and naming a copy happen here and nowhere else: the name of a copy ([`CopyOf`]), the copy of a body
-//! ([`image`]), and the name a feature gives what it creates, which for a feature regenerated as a copy is the name of
-//! the copy ([`Creator`]).
+//! Copies under a motion, named after their originals: the images of a mirror, the instances of a pattern and the
+//! copies of a transform. Copying, moving and naming a copy happen here and nowhere else: the name of a copy
+//! ([`CopyOf`]), the copy of a body ([`image`]) with its cosmetic threads ([`copy_threads`]), and the name a feature
+//! gives what it creates, which for a feature regenerated as a copy is the name of the copy ([`Creator`]).
 
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::Transform;
 use pm_topology::{BodyId, FaceId};
 
 use crate::regeneration::Regeneration;
+use crate::state::State;
+use crate::thread::ThreadEntry;
 
 /// The image of `body` under `motion` as a new body of the state of `ctx`, named after its original: the body and
 /// every face `Copy(original)` of the running feature (as it names what it creates, [`Creator::created`]), with `instance` as a second source where the feature makes
@@ -62,8 +64,37 @@ pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform
     image
 }
 
-/// One copy made by a feature: the feature that makes it (a mirror or a pattern) and, where the feature makes several
-/// copies of one original, the instance (e.g. Linear Pattern 1 / Instance 2 / Instance 1).
+/// Copies the cosmetic threads that lie on `bodies` in `state` as the copy `copy` moved by `motion` makes them: per
+/// thread with a face on one of the bodies a thread of the copied creator ([`crate::Creator::copied`], which names the faces as
+/// [`image`] names the copies of the faces) with every placement moved. Before the copies of the bodies are made, so
+/// that the faces are those of the originals.
+///
+/// # Cost
+/// Per thread its faces in `state` ([`ThreadEntry::faces`]).
+pub(crate) fn copy_threads(state: &mut State, bodies: &[BodyId], motion: &Transform, copy: &CopyOf) {
+    let world = state.world();
+    let on_bodies: Vec<ThreadEntry> = state
+        .threads()
+        .filter(|entry| {
+            entry
+                .faces(state)
+                .iter()
+                .any(|&face| bodies.contains(&world.face(face).body().id()))
+        })
+        .map(|entry| ThreadEntry {
+            creator: entry.creator.copied(copy.clone()),
+            role: entry.role,
+            thread: entry.thread.clone(),
+            placements: entry.placements.iter().map(|p| p.moved(motion)).collect(),
+        })
+        .collect();
+    for entry in on_bodies {
+        state.push_thread(entry);
+    }
+}
+
+/// One copy made by a feature: the feature that makes it (a mirror, a pattern or a transform) and, where the feature
+/// makes several copies of one original, the instance (e.g. Linear Pattern 1 / Instance 2 / Instance 1).
 ///
 /// The copy of an object named x is named `owner · Copy(x, instance)` ([`CopyOf::copied`]). Mapping names between an
 /// original and its copy happens here and nowhere else.

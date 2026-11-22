@@ -500,6 +500,7 @@ describe('Shell', () => {
           'Mirror',
           'LinearPattern',
           'CircularPattern',
+          'Transform',
           'PlanarSurface',
           'TrimSurface',
           'ExtendSurface',

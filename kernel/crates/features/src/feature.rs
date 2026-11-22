@@ -27,6 +27,7 @@ use crate::sketch_feature::SketchFeature;
 use crate::state::State;
 use crate::sweep_feature::SweepFeature;
 use crate::thicken::ThickenFeature;
+use crate::transform::TransformFeature;
 use crate::trim_surface::TrimSurfaceFeature;
 
 /// What every feature has apart from its parameters: its name and whether it is suppressed.
@@ -113,6 +114,8 @@ pub enum Feature {
     Knit(KnitFeature),
     /// Sheets thickened into solids.
     Thicken(ThickenFeature),
+    /// Bodies moved by a rigid motion, in place or as copies.
+    Transform(TransformFeature),
 }
 
 impl Feature {
@@ -139,6 +142,7 @@ impl Feature {
             Feature::PlanarSurface(f) => f.header(),
             Feature::Knit(f) => f.header(),
             Feature::Thicken(f) => f.header(),
+            Feature::Transform(f) => f.header(),
         }
     }
 
@@ -170,6 +174,7 @@ impl Feature {
             Feature::PlanarSurface(_) => Token::PlanarSurface,
             Feature::Knit(_) => Token::Knit,
             Feature::Thicken(_) => Token::Thicken,
+            Feature::Transform(_) => Token::Transform,
         }
     }
 
@@ -201,6 +206,7 @@ impl Feature {
             Feature::PlanarSurface(f) => f.header_mut(),
             Feature::Knit(f) => f.header_mut(),
             Feature::Thicken(f) => f.header_mut(),
+            Feature::Transform(f) => f.header_mut(),
         };
         header.set_suppressed(suppressed);
     }
@@ -234,6 +240,7 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Thicken(_)
+            | Feature::Transform(_)
             | Feature::Knit(_) => false,
         }
     }
@@ -289,6 +296,7 @@ impl Feature {
             Feature::PlanarSurface(f) => f.references(),
             Feature::Knit(f) => f.references(),
             Feature::Thicken(f) => f.references(),
+            Feature::Transform(f) => f.references(),
         }
     }
 
@@ -319,6 +327,7 @@ impl Feature {
             Feature::PlanarSurface(f) => f.set_reference(index, reference),
             Feature::Knit(f) => f.set_reference(index, reference),
             Feature::Thicken(f) => f.set_reference(index, reference),
+            Feature::Transform(f) => f.set_reference(index, reference),
         }
     }
 
@@ -390,6 +399,7 @@ impl Feature {
             Feature::Chamfer(f) => f.parameter_mut(parameter),
             Feature::Plane(f) => f.parameter_mut(parameter),
             Feature::Hole(f) => f.parameter_mut(parameter),
+            Feature::Transform(f) => f.parameter_mut(parameter),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -417,6 +427,7 @@ impl Feature {
             Feature::Revolve(f) => f.reflect(),
             Feature::Sweep(f) => f.reflect(),
             Feature::Hole(f) => f.reflect(),
+            Feature::Transform(f) => f.reflect(),
             Feature::Sketch(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
@@ -460,7 +471,8 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Knit(_)
-            | Feature::Thicken(_) => Vec::new(),
+            | Feature::Thicken(_)
+            | Feature::Transform(_) => Vec::new(),
         }
     }
 
@@ -552,6 +564,7 @@ impl Feature {
             | Feature::ExtendSurface(_)
             | Feature::OffsetSurface(_)
             | Feature::Thicken(_)
+            | Feature::Transform(_)
             | Feature::Knit(_) => Vec::new(),
         };
         let mut sketches: Vec<Name> = objects
@@ -596,6 +609,7 @@ impl Feature {
             Feature::PlanarSurface(f) => f.regenerate(ctx),
             Feature::Knit(f) => f.regenerate(ctx),
             Feature::Thicken(f) => f.regenerate(ctx),
+            Feature::Transform(f) => f.regenerate(ctx),
         }
     }
 
@@ -637,6 +651,7 @@ impl Feature {
             | Feature::OffsetSurface(_)
             | Feature::PlanarSurface(_)
             | Feature::Thicken(_)
+            | Feature::Transform(_)
             | Feature::Knit(_) => Ok(Vec::new()),
         }
     }

@@ -66,7 +66,7 @@ impl Builder<'_> {
     /// `circularPattern` defines its parameters:
     ///
     /// - `entities`: the bodies to pattern ([`Builder::body_references`]); `axis`: a line of a sketch, a straight or
-    ///   circular edge or a face of revolution ([`Builder::plane_object`]), turned by `oppositeDirection`.
+    ///   circular edge or a face of revolution ([`Builder::axis_object`]), turned by `oppositeDirection`.
     /// - `instanceCount` instances, the seed among them; `angle` between neighbouring instances, or with `equalSpace`
     ///   the angle they are spread over ([`AngularSpacing`]). A negative angle turns the other way.
     /// - `operationType` as for a mirror ([`Builder::mirror`]), with the copies of all instances as the tools.
@@ -88,16 +88,11 @@ impl Builder<'_> {
             _ => false,
         })?;
         let bodies = self.body_references(map, "entities", "circular pattern")?;
-        let axis = match map
+        let (axis, against) = match map
             .get("axis")
             .map(|a| single_query(a, "the axis of a circular pattern"))
         {
-            Some(query) => match self.plane_object(query?)? {
-                PlaneObject::Line(line) | PlaneObject::Plane(PlaneChoice::On(line)) => AxisChoice::On(line),
-                PlaneObject::Plane(_) | PlaneObject::Point(_) => {
-                    return Err(unsupported("a circular pattern axis that is no line"));
-                }
-            },
+            Some(query) => self.axis_object(query?, "a circular pattern axis")?,
             None => return Err(syntax("the axis of a circular pattern")),
         };
         let angle = map
@@ -122,7 +117,7 @@ impl Builder<'_> {
         };
         let layout = PatternLayout::Circular {
             axis,
-            flip: flag("oppositeDirection") != negative,
+            flip: flag("oppositeDirection") ^ negative ^ against,
             first: CircularDirection {
                 spacing,
                 count,
@@ -211,13 +206,37 @@ impl Builder<'_> {
         Ok(self.part.regenerate(at))
     }
 
+    /// The axis the object `query` names, an axis of the program's circular pattern or rotation, and whether the
+    /// program's direction of it runs against the kernel's ([`Builder::line_reversed`]): a line of a sketch or an edge
+    /// gives its line, a face its axis or none ([`AxisChoice::On`]). `what` names the axis in an error.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] for a plane or a point, which give no axis; those of the query.
+    pub(super) fn axis_object(&self, query: &Expr, what: &str) -> Result<(AxisChoice, bool), TranslationError> {
+        match self.plane_object(query)? {
+            PlaneObject::Line(line) => {
+                let against = self.line_reversed(&line)?;
+                Ok((AxisChoice::On(line), against))
+            }
+            PlaneObject::Plane(PlaneChoice::On(face)) => Ok((AxisChoice::On(face), false)),
+            PlaneObject::Plane(PlaneChoice::Base(_)) | PlaneObject::Point(_) => {
+                Err(unsupported(&format!("{what} that is no line")))
+            }
+        }
+    }
+
     /// The references to the bodies the union `qUnion([…])` under `key` of `map` names, each body once in the order
     /// in which the queries name them first ([`Builder::queried_bodies`]).
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] for a missing union or one that names no body (`what` tells the feature); those of
     /// the queries.
-    fn body_references(&self, map: &Expr, key: &str, what: &str) -> Result<Vec<Reference>, TranslationError> {
+    pub(super) fn body_references(
+        &self,
+        map: &Expr,
+        key: &str,
+        what: &str,
+    ) -> Result<Vec<Reference>, TranslationError> {
         let queries = map
             .get(key)
             .and_then(union_queries)
@@ -241,7 +260,7 @@ impl Builder<'_> {
 ///
 /// # Errors
 /// [`TranslationError::Syntax`] for a call of another shape (`what` tells the feature).
-fn feature_call<'a>(args: &'a [Expr], what: &str) -> Result<(&'a str, &'a Expr), TranslationError> {
+pub(super) fn feature_call<'a>(args: &'a [Expr], what: &str) -> Result<(&'a str, &'a Expr), TranslationError> {
     let (id, _) = args
         .get(1)
         .and_then(Expr::feature_id)
@@ -256,7 +275,11 @@ fn feature_call<'a>(args: &'a [Expr], what: &str) -> Result<(&'a str, &'a Expr),
 ///
 /// # Errors
 /// [`TranslationError::Unsupported`] for the first key it refuses, named with the function, the key and the value.
-fn supported_keys(map: &Expr, function: &str, supported: &dyn Fn(&str, &Expr) -> bool) -> Result<(), TranslationError> {
+pub(super) fn supported_keys(
+    map: &Expr,
+    function: &str,
+    supported: &dyn Fn(&str, &Expr) -> bool,
+) -> Result<(), TranslationError> {
     let Expr::Map(entries) = map else {
         return Ok(());
     };
@@ -276,7 +299,7 @@ fn all_copies_apart(apart: &[Name], tools: usize) -> bool {
 }
 
 /// The queries of `qUnion([…])`; empty for anything else.
-fn union_queries(union: &Expr) -> Option<&[Expr]> {
+pub(super) fn union_queries(union: &Expr) -> Option<&[Expr]> {
     match union {
         Expr::Call(f, args) if f == "qUnion" => match args.as_slice() {
             [Expr::List(list)] => Some(list),
@@ -291,7 +314,7 @@ fn union_queries(union: &Expr) -> Option<&[Expr]> {
 /// # Errors
 /// [`TranslationError::Syntax`] for anything else, `what` telling what it should have been; unsupported for a union of
 /// several queries.
-fn single_query<'e>(union: &'e Expr, what: &str) -> Result<&'e Expr, TranslationError> {
+pub(super) fn single_query<'e>(union: &'e Expr, what: &str) -> Result<&'e Expr, TranslationError> {
     match union_queries(union) {
         Some([one]) => Ok(one),
         Some([]) | None => Err(syntax(what)),
@@ -300,7 +323,7 @@ fn single_query<'e>(union: &'e Expr, what: &str) -> Result<&'e Expr, Translation
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::f64::consts::PI;
 
     use pm_features::CopyOf;
@@ -314,17 +337,17 @@ mod tests {
     use super::*;
 
     /// The box 20 × 10 × 5 of the rectangle of the sketch `F0` on Top, extruded by `F1` up from Top.
-    fn block() -> String {
+    pub(in crate::translator) fn block() -> String {
         format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0))
     }
 
     /// The query of the body of [`block`].
-    fn block_body() -> String {
+    pub(in crate::translator) fn block_body() -> String {
         extrude_query("SWEPT_BODY", "BODY", &["E0", "E1", "E2", "E3"], "")
     }
 
     /// The query of the copy `instance` the mirror or pattern `feature` made of what `of` names, of the kind `kind`.
-    fn copy(of: &str, feature: &str, kind: &str, instance: &str) -> String {
+    pub(in crate::translator) fn copy(of: &str, feature: &str, kind: &str, instance: &str) -> String {
         format!(
             "makeQuery(id + \"{feature}.opPattern\", \"COPY\", {kind}, {{\"derivedFrom\" : {of}, \"instanceName\" : \
              \"{instance}\"}})"
@@ -342,7 +365,7 @@ mod tests {
     }
 
     /// The boxes of the bodies of the last state, by volume.
-    fn boxes(translation: &Translation) -> Vec<Box3> {
+    pub(in crate::translator) fn boxes(translation: &Translation) -> Vec<Box3> {
         let state = translation.part.current();
         state
             .bodies()
@@ -352,7 +375,7 @@ mod tests {
     }
 
     /// The translation of `statements`, which succeeds.
-    fn built(statements: &str) -> Translation {
+    pub(in crate::translator) fn built(statements: &str) -> Translation {
         let translation = translate(statements).expect("translated");
         assert!(
             translation.result.is_ok(),
@@ -446,7 +469,7 @@ mod tests {
     }
 
     /// The centres of the boxes of the bodies of the last state, sorted.
-    fn centres(translation: &Translation) -> Vec<(i64, i64, i64)> {
+    pub(in crate::translator) fn centres(translation: &Translation) -> Vec<(i64, i64, i64)> {
         // In units of a thousandth of a millimetre, so that equal centres compare equal.
         let rounded = |v: f64| (v * 1000.0).round() as i64;
         let mut centres: Vec<(i64, i64, i64)> = boxes(translation)

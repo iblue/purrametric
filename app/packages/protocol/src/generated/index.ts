@@ -101,6 +101,7 @@ export * from './MeshQualityView';
 export * from './MeshVertex';
 export * from './ModelView';
 export * from './ModifiedInstance';
+export * from './Motion';
 export * from './NameBody';
 export * from './NameId';
 export * from './NameNode';

@@ -20,7 +20,7 @@ use pm_numerics::{Box3, Transform};
 use pm_sketch::{SketchEdit, SketchRef};
 use pm_topology::{BodyId, BodyKind};
 
-use crate::copies::{CopyOf, image};
+use crate::copies::{CopyOf, copy_threads, image};
 use crate::error::{FeatureError, ParameterError};
 use crate::feature::Feature;
 use crate::parameter::FeatureParameter;
@@ -28,7 +28,6 @@ use crate::plane_choice::ChosenPlane;
 use crate::reference::{Located, Need};
 use crate::regeneration::Regeneration;
 use crate::state::{PlaneEntry, State};
-use crate::thread::ThreadEntry;
 use crate::tool::{Tool, ToolOperation, bodies_box};
 
 /// What a pattern or a mirror copies.
@@ -388,7 +387,7 @@ impl Seeds<'_> {
     /// the other on the state the one before left, by the rule of this module, each named as the copy and finished as
     /// every feature is (naming, check). The sketches return to their place afterwards; warnings of the copies are
     /// kept. With `propagate` the copies keep their cosmetic threads: a seed hole leaves the thread of its copy, and a
-    /// thread on a copied body is copied with it ([`ThreadEntry`] of the copied creator, its placements moved);
+    /// thread on a copied body is copied with it ([`crate::ThreadEntry`] of the copied creator, its placements moved);
     /// without, a copy has none.
     ///
     /// # Returns
@@ -549,35 +548,6 @@ fn copy_features(
     state.prepend_warnings(&warnings);
     *ctx.state_mut() = state;
     Ok(Copied::Made(Vec::new()))
-}
-
-/// Copies the cosmetic threads that lie on `bodies` in `state` as the copy `copy` moved by `motion` makes them: per
-/// thread with a face on one of the bodies a thread of the copied creator ([`crate::Creator::copied`], which names the faces as
-/// [`image`] names the copies of the faces) with every placement moved. Before the copies of the bodies are made, so
-/// that the faces are those of the originals.
-///
-/// # Cost
-/// Per thread its faces in `state` ([`ThreadEntry::faces`]).
-fn copy_threads(state: &mut State, bodies: &[BodyId], motion: &Transform, copy: &CopyOf) {
-    let world = state.world();
-    let on_bodies: Vec<ThreadEntry> = state
-        .threads()
-        .filter(|entry| {
-            entry
-                .faces(state)
-                .iter()
-                .any(|&face| bodies.contains(&world.face(face).body().id()))
-        })
-        .map(|entry| ThreadEntry {
-            creator: entry.creator.copied(copy.clone()),
-            role: entry.role,
-            thread: entry.thread.clone(),
-            placements: entry.placements.iter().map(|p| p.moved(motion)).collect(),
-        })
-        .collect();
-    for entry in on_bodies {
-        state.push_thread(entry);
-    }
 }
 
 /// Whether `error` says that a feature has no effect: its tools reach no body of its scope (an addition that touches

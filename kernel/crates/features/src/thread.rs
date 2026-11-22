@@ -15,7 +15,7 @@ use std::cmp::Ordering;
 use pm_geometry::Line;
 use pm_naming::{Name, Token};
 use pm_numerics::{Transform, Vec3, compare_exact};
-use pm_topology::FaceId;
+use pm_topology::{BodyId, FaceId};
 
 use crate::copies::Creator;
 use crate::error::{HoleMeasure, ParameterError};
@@ -192,6 +192,35 @@ impl ThreadEntry {
                 (placement, faces)
             })
             .collect()
+    }
+
+    /// This thread after the bodies `bodies` of `state` moved by `motion` (a rigid motion or a reflection) with their
+    /// names: the placement of every hole whose faces ([`ThreadEntry::holes`]) all lie on those bodies moved
+    /// ([`ThreadPlacement::moved`]), every other placement as it is. A hole with faces also on a body that stays keeps
+    /// its placement: a thread has one axis per hole. None if no placement moves.
+    ///
+    /// # Cost
+    /// That of [`ThreadEntry::holes`], plus O(bodies) per face.
+    pub(crate) fn moved_with(&self, state: &State, bodies: &[BodyId], motion: &Transform) -> Option<ThreadEntry> {
+        let world = state.world();
+        let mut moved = false;
+        let placements = self
+            .holes(state)
+            .into_iter()
+            .map(|(placement, faces)| {
+                let on_bodies = !faces.is_empty() && faces.iter().all(|&f| bodies.contains(&world.face(f).body().id()));
+                moved |= on_bodies;
+                if on_bodies {
+                    placement.moved(motion)
+                } else {
+                    placement.clone()
+                }
+            })
+            .collect();
+        moved.then(|| ThreadEntry {
+            placements,
+            ..self.clone()
+        })
     }
 
     /// Whether `root`, a root of the name of a face, is a face the feature created in the role of the entry.

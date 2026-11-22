@@ -8,7 +8,7 @@
 
 use std::cmp::Ordering;
 
-use pm_numerics::compare_exact;
+use pm_numerics::{compare_exact, sqrt};
 
 /// One degree in radians, the unit `degree` of the programs: a half turn of π is 180 degrees.
 pub const DEGREE: f64 = std::f64::consts::PI / 180.0;
@@ -86,8 +86,8 @@ impl Expr {
         })
     }
 
-    /// The value of the arithmetic of numbers, `round(…)` to the nearest whole number, and of the names `unit` gives a
-    /// value, e.g. the units of a quantity.
+    /// The value of the arithmetic of numbers, `round(…)` to the nearest whole number, `sqrt(…)` of a number not below
+    /// 0, and of the names `unit` gives a value, e.g. the units of a quantity.
     fn value(&self, unit: &dyn Fn(&str) -> Option<f64>) -> Option<f64> {
         match self {
             Expr::Number(n) => Some(*n),
@@ -99,6 +99,14 @@ impl Expr {
             Expr::Div(a, b) => Some(a.value(unit)? / b.value(unit)?),
             Expr::Call(f, args) if f == "round" => match args.as_slice() {
                 [a] => Some(a.value(unit)?.round()),
+                _ => None,
+            },
+            Expr::Call(f, args) if f == "sqrt" => match args.as_slice() {
+                [a] => {
+                    let a = a.value(unit)?;
+                    let real = compare_exact(a, 0.0, "a number as the program writes it, a datum") != Ordering::Less;
+                    real.then(|| sqrt(a))
+                }
                 _ => None,
             },
             _ => None,
@@ -693,5 +701,14 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
             matches!(map.get("c"), Some(Expr::Call(f, _)) if f == "getVariable"),
             "unknown stays a call"
         );
+    }
+
+    #[test]
+    fn a_square_root_is_read_of_a_number_not_below_zero() {
+        let root = |n: f64| Expr::Call("sqrt".into(), vec![Expr::Number(n)]);
+        assert_eq!(root(4.0).number(), Some(2.0));
+        let length = Expr::Mul(Box::new(root(9.0)), Box::new(Expr::Name("mm".into())));
+        assert_eq!(length.number(), Some(3.0));
+        assert_eq!(root(-1.0).number(), None);
     }
 }

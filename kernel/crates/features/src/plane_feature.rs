@@ -215,16 +215,10 @@ impl PlaneInputs<'_, '_> {
     /// # Errors
     /// [`FeatureError::Reference`] if it does not resolve to one vertex or point of a sketch.
     fn point(&mut self, choice: &PointChoice) -> Result<Vec3, FeatureError> {
-        if choice.reference().is_none() {
-            return Ok(Vec3::ZERO);
-        }
-        let index = self.index();
-        let hit = self.ctx.resolve_among(index, &PointChoice::KINDS, Need::One)?.hits[0];
-        Ok(self
-            .ctx
-            .input()
-            .point_of(hit)
-            .expect("a reference to a vertex or a point of a sketch resolves to one"))
+        let index = if choice.reference().is_some() { self.index() } else { 0 };
+        let input = self.ctx.input();
+        let ctx = &mut *self.ctx;
+        choice.chosen(input, |_| ctx.resolve_among(index, &PointChoice::KINDS, Need::One))
     }
 
     /// The curve of a reference to an edge or an entity of a sketch, with its range and the object.

@@ -280,6 +280,24 @@ impl State {
         self.threads.len()
     }
 
+    /// Moves the cosmetic threads of the holes on `bodies` with them, after the bodies were moved by `motion` (a rigid
+    /// motion or a reflection) keeping their names ([`ThreadEntry::moved_with`]).
+    ///
+    /// # Cost
+    /// Per thread that of [`ThreadEntry::moved_with`]; an entry whose placements move is replaced.
+    pub(crate) fn move_threads(&mut self, bodies: &[BodyId], motion: &Transform) {
+        let moved: Vec<Option<ThreadEntry>> = self
+            .threads
+            .iter()
+            .map(|entry| entry.moved_with(self, bodies, motion))
+            .collect();
+        for (slot, entry) in self.threads.iter_mut().zip(moved) {
+            if let Some(entry) = entry {
+                *slot = Arc::new(entry);
+            }
+        }
+    }
+
     /// Drops the cosmetic threads after the first `count`, e.g. those a copy of a hole left.
     pub(crate) fn truncate_threads(&mut self, count: usize) {
         self.threads.truncate(count);
