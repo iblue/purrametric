@@ -425,6 +425,8 @@ impl Builder<'_> {
             "deleteBodies" => self.delete_bodies(&call.args),
             "cPlane" => self.construction_plane(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
+            // A variable of the part, which the reader put in where it is used.
+            "assignVariable" => Ok(Ok(())),
             _ if f.starts_with('q') => Ok(Ok(())),
             _ => Err(TranslationError::Unsupported(f.to_string())),
         }
@@ -828,6 +830,8 @@ impl Builder<'_> {
     ///   bound (`secondDirectionBoundEntityFace`, …), against the normal unless `secondDirectionOppositeDirection` is
     ///   false.
     /// - `operationType` and the scope of the operation ([`Builder::sweep`]).
+    /// - `bodyType` only `SOLID`, the default. The parameters of a surface (`surfaceEntities`, `surfaceOperationType`)
+    ///   are ignored for a solid, as for a revolve.
     ///
     /// Only the entity of the bound in effect is read; the entities of the other bounds (`endBoundEntityFace` beside
     /// `UP_TO_BODY`, `endBoundEntity` beside `UP_TO_NEXT`, …) are ignored, as `offsetDistance` without `hasOffset`.
@@ -878,7 +882,8 @@ impl Builder<'_> {
                 "hasDraft" | "hasOffset" | "hasSecondDirectionDraft" | "hasSecondDirectionOffset" => {
                     *value == Expr::Bool(false)
                 }
-                "surfaceEntities" => is_empty_union(value),
+                "surfaceEntities" | "surfaceOperationType" => true,
+                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID")),
                 _ => false,
             };
             if !supported {
@@ -4894,11 +4899,6 @@ fn single(union: &Expr) -> Option<&Expr> {
         },
         _ => None,
     }
-}
-
-/// True for `qUnion([])`.
-fn is_empty_union(value: &Expr) -> bool {
-    matches!(value, Expr::Call(f, args) if f == "qUnion" && matches!(args.as_slice(), [Expr::List(l)] if l.is_empty()))
 }
 
 /// The kind of a `makeQuery(id, kind, …)`, e.g. `IMPRINT`.

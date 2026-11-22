@@ -2,7 +2,9 @@
 //! order, with their parameters as expressions. Only the shape the library's programs have is read: a preamble of
 //! definitions up to `precondition{}`, then a block of statements (blocks, `var` declarations, assignments and calls)
 //! in which variables hold queries. A variable is replaced by its value where it is used, so that every operation
-//! carries its queries as whole expressions. What the operations mean is the business of the translator.
+//! carries its queries as whole expressions. So is a variable of the part: `assignVariable(context, id, {"name": n,
+//! "anyValue": v})` (or `lengthValue`, `angleValue`, `numberValue`) gives `n` the value `v`, and a later
+//! `getVariable(context, n)` is `v`. What the operations mean is the business of the translator.
 
 use std::cmp::Ordering;
 
@@ -188,6 +190,7 @@ pub fn read_program(program: &str) -> Result<Vec<Call>, ProgramError> {
         text: program.as_bytes(),
         at: start + START.len(),
         variables: Vec::new(),
+        part_variables: Vec::new(),
         calls: Vec::new(),
     };
     parser.expect(b'{', "the block of the feature")?;
@@ -195,11 +198,16 @@ pub fn read_program(program: &str) -> Result<Vec<Call>, ProgramError> {
     Ok(parser.calls)
 }
 
-/// The reader of the body: position, the variables in scope (innermost last) and the calls read so far.
+/// The keys of the parameters of `assignVariable` that hold the value of the variable, one per type of variable.
+const VARIABLE_VALUES: [&str; 4] = ["anyValue", "lengthValue", "angleValue", "numberValue"];
+
+/// The reader of the body: position, the variables in scope (innermost last), the variables of the part
+/// (`assignVariable`, the last value of each name last) and the calls read so far.
 struct Parser<'a> {
     text: &'a [u8],
     at: usize,
     variables: Vec<(String, Expr)>,
+    part_variables: Vec<(String, Expr)>,
     calls: Vec<Call>,
 }
 
@@ -288,9 +296,17 @@ impl Parser<'_> {
         self.expect(b';', "';' after a statement")
     }
 
-    /// Notes a call at the top of a statement as an operation.
+    /// Notes a call at the top of a statement as an operation; an `assignVariable` also gives its variable of the part
+    /// its value (see the module).
     fn record(&mut self, value: &Expr) {
         if let Expr::Call(function, args) = value {
+            if function == "assignVariable"
+                && let Some(map) = args.get(2)
+                && let Some(Expr::String(name)) = map.get("name")
+                && let Some(value) = VARIABLE_VALUES.iter().find_map(|key| map.get(key))
+            {
+                self.part_variables.push((name.clone(), value.clone()));
+            }
             self.calls.push(Call {
                 function: function.clone(),
                 args: args.clone(),
@@ -389,7 +405,15 @@ impl Parser<'_> {
                     return Err(self.error("an expression"));
                 }
                 if self.eat(b'(') {
-                    return Ok(Expr::Call(name, self.items(b')')?));
+                    let args = self.items(b')')?;
+                    // A variable of the part is its value; one never assigned stays a call.
+                    if name == "getVariable"
+                        && let Some(Expr::String(variable)) = args.get(1)
+                        && let Some((_, value)) = self.part_variables.iter().rev().find(|(n, _)| n == variable)
+                    {
+                        return Ok(value.clone());
+                    }
+                    return Ok(Expr::Call(name, args));
                 }
                 Ok(match name.as_str() {
                     "true" => Expr::Bool(true),
@@ -652,5 +676,22 @@ export const myFeature = defineFeature(function(context is Context, id is Id, de
         assert_eq!(Expr::Number(-3.0).count(), None);
         let length = Expr::Mul(Box::new(Expr::Number(4.0)), Box::new(Expr::Name("mm".into())));
         assert_eq!(length.count(), None);
+    }
+
+    #[test]
+    fn a_variable_of_the_part_is_its_value_where_it_is_used() {
+        let program = "precondition{}\n{\nassignVariable(context, id + \"F0\", {\"name\" : \"w\", \"anyValue\" : 4});\n\
+            assignVariable(context, id + \"F1\", {\"variableType\" : VariableType.LENGTH, \"name\" : \"h\", \
+            \"lengthValue\" : 2 * mm});\n\
+            f(context, id + \"F2\", {\"a\" : (getVariable(context, 'w')) * mm, \"b\" : getVariable(context, \"h\"), \
+            \"c\" : getVariable(context, 'x')});\n}";
+        let calls = read_program(program).expect("read");
+        let map = &calls[2].args[2];
+        assert_eq!(map.get("a").and_then(Expr::number), Some(4.0));
+        assert_eq!(map.get("b").and_then(Expr::number), Some(2.0));
+        assert!(
+            matches!(map.get("c"), Some(Expr::Call(f, _)) if f == "getVariable"),
+            "unknown stays a call"
+        );
     }
 }
