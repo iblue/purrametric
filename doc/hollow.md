@@ -85,5 +85,5 @@ Jeder dieser Punkte ist ein Wechsel der Topologie des Offsets, den der Offset he
 
 ## Verlauf
 
-- 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen.
+- 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.
