@@ -153,9 +153,10 @@ pub(super) enum SheetCurveKind {
     Extension(EdgeId),
     /// The continuation of the edge `.0` beyond a smooth edge of its face that its `Extension` crosses, up to the
     /// sheet: the cut of the face of the edge that grows along the continuation with the face beyond the smooth edge,
-    /// which holds the contact curve it ends. Per face its curve there: the face beyond the smooth edge first, then
-    /// the face that grows.
-    ExtensionAcross(EdgeId, [(FaceId, PCurve); 2]),
+    /// which holds the contact curve it ends. Without an edge, the cut of the face that caps the other side of a blend
+    /// with a support that goes on past the vertex at the end of its chain, from that vertex up to the contact curve
+    /// it ends. Per face its curve there: the support of that contact curve first, then the face that grows.
+    ExtensionAcross(Option<EdgeId>, [(FaceId, PCurve); 2]),
     /// A rim that borders no face of the body: the end of a sheet beyond a cap or a mitre, the piece of a contact
     /// curve beyond the place where the mitre of its blend begins, and beside a piece trimmed at its apex the piece of
     /// the contact curve beyond the cut with the blend across it and the part of the cross curve below the apex. A
@@ -673,7 +674,7 @@ mod tests {
             .collect();
         let on: Vec<FaceId> = edge.faces().map(|f| f.id()).collect();
         let pcurve = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::X));
-        let kind = SheetCurveKind::ExtensionAcross(e, [(off[0], pcurve.clone()), (off[1], pcurve)]);
+        let kind = SheetCurveKind::ExtensionAcross(Some(e), [(off[0], pcurve.clone()), (off[1], pcurve)]);
         assert!(
             kind.lies_on_any(&world, &off[..1]),
             "on the face beyond the smooth edge"

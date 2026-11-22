@@ -1124,6 +1124,35 @@ impl<'a> ContinuationSearch<'a> {
         let Some((smooth, at, crossing_tol)) = crossing else {
             return Ok(None);
         };
+        let start = CutStart {
+            on: CornerOn::Edge(smooth, at.s),
+            position: at.position,
+            tol: crossing_tol,
+            s: at.t,
+        };
+        self.cut_onto(grows, onto, start)
+    }
+
+    /// The cut of the surface of `grows` with `onto`, the support of the contact curve, from `start` up to where the
+    /// contact curve meets the surface of `grows` inside `onto`, the place nearest to the end of the chain
+    /// ([`ContinuationSearch::nearest`]): the continuation along which `grows` grows onto `onto` up to the sheet
+    /// ([`Across`]). None where the contact curve does not meet that surface inside `onto` or no branch of the cut runs
+    /// between both places ([`branch_between`]).
+    ///
+    /// The surface of `grows` is searched over its face grown by the reach of the sheet ([`Surface::grown_range`]): the
+    /// cap lies within that reach of the vertex.
+    ///
+    /// # Errors
+    /// The partner and the failure of an intersection that fails.
+    ///
+    /// # Cost
+    /// An intersection of the contact curve with a surface; an intersection of two surfaces.
+    fn cut_onto(
+        &self,
+        grows: FaceRef<'a>,
+        onto: FaceRef<'a>,
+        start: CutStart,
+    ) -> Result<Option<Continued>, (super::SewPartner, IntersectionError)> {
         let region = grows.surface().grown_range(grows.uv_box(), self.length);
         let tol = self.tol();
         let (c0, c1) = self.on_contact;
@@ -1137,19 +1166,19 @@ impl<'a> ContinuationSearch<'a> {
             return Ok(None);
         };
         // The cut bulges by less than its chord: neither surface is curved like the blend.
-        let chord = hit.position.dist(at.position);
+        let chord = hit.position.dist(start.position);
         let search = SearchRegion {
             uv_a: region,
             uv_b: onto.uv_box(),
-            space: Box3::from_points([at.position, hit.position]).expanded(chord),
+            space: Box3::from_points([start.position, hit.position]).expanded(chord),
         };
         let hints = Hints {
-            through: vec![at.position, hit.position],
+            through: vec![start.position, hit.position],
             known: Vec::new(),
             touching: Vec::new(),
             ..Hints::default()
         };
-        let cut_tol = larger_tolerance(tol, crossing_tol);
+        let cut_tol = larger_tolerance(tol, start.tol);
         let x = grows
             .surface()
             .intersect(onto.surface(), &search, &hints, cut_tol)
@@ -1164,7 +1193,7 @@ impl<'a> ContinuationSearch<'a> {
         let cut = x.branches[k].clone();
         Ok(Some(Continued {
             t: hit.t,
-            s: at.t,
+            s: start.s,
             s_v: self.s_v,
             position: hit.position,
             edge: self.edge.id(),
@@ -1172,10 +1201,9 @@ impl<'a> ContinuationSearch<'a> {
             beyond_data: self.beyond_data.clone(),
             tol: larger_tolerance(tol, cut.tolerance()),
             across: Some(Box::new(Across {
-                smooth,
-                r: at.s,
-                position: at.position,
-                tol: crossing_tol,
+                from: start.on,
+                position: start.position,
+                tol: start.tol,
                 onto: onto.id(),
                 grows: grows.id(),
                 cut,
@@ -1279,6 +1307,39 @@ fn branch_between(x: &SurfaceIntersection) -> Option<(usize, bool)> {
         };
         Some((k, forward))
     })
+}
+
+/// The range of a contact curve searched for the place where something beyond the end `k` (0 at the start, 1 at the
+/// end) of the blended `edge` ends it: the segment `within` at that end, cut at the middle of the edge. None where
+/// that range is not longer than the parameter resolution, a sliver (`is_sliver`) that nothing crosses strictly inside.
+///
+/// # Cost
+/// Constant.
+fn search_on_contact(edge: EdgeRef<'_>, k: usize, within: (f64, f64)) -> Option<(f64, f64)> {
+    let middle = (edge.t0() + edge.t1()) / 2.0;
+    let on_contact = if k == 0 {
+        (
+            within.0,
+            smaller_exact(
+                middle,
+                within.1,
+                "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
+            ),
+        )
+    } else {
+        (
+            larger_exact(
+                middle,
+                within.0,
+                "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
+            ),
+            within.1,
+        )
+    };
+    match compare_parameters(on_contact.0, on_contact.1) {
+        Comparison::Less => Some(on_contact),
+        Comparison::Within | Comparison::Greater => None,
+    }
 }
 
 /// The failure of the end `k` (0 at the start, 1 at the end) of the piece of `edge` over `range` that neither a face
@@ -2851,7 +2912,9 @@ pub(super) enum Tracing {
 }
 
 /// The phase B of the chains in general, see the module; stops where strips of different convexity overlap. `along`
-/// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met.
+/// holds the continuations of the edges for this trace, a new one per round, and tells afterwards what it met. `later`
+/// are the edges the call rounds in later rounds, on the body as it is now: an end of a chain where such an edge goes on
+/// is met by its blend there.
 ///
 /// # Errors
 /// [`BlendError::TooBig`]; [`BlendError::NoCap`] where a contact curve does not leave its support within the
@@ -2864,6 +2927,7 @@ pub(super) enum Tracing {
 pub(super) fn trace(
     world: &World,
     chains: &[Chain],
+    later: &[EdgeId],
     options: &BlendOptions,
     along: &Continuations,
 ) -> Result<Tracing, BlendError> {
@@ -2871,7 +2935,7 @@ pub(super) fn trace(
     let mut first = None;
     let mut options = options.clone();
     loop {
-        match trace_reaching(world, chains, &options, &farther, along) {
+        match trace_reaching(world, chains, later, &options, &farther, along) {
             Ok(Attempt::Done(mut tracing)) => {
                 if let Tracing::Traced(traced) = &mut tracing {
                     traced.reached_farther = first;
@@ -2952,6 +3016,7 @@ fn support_span(world: &World, piece: &TracedPiece, v: VertexId) -> f64 {
 fn trace_reaching(
     world: &World,
     chains: &[Chain],
+    later: &[EdgeId],
     options: &BlendOptions,
     farther: &BTreeMap<(EdgeId, usize), f64>,
     along: &Continuations,
@@ -3079,7 +3144,7 @@ fn trace_reaching(
         spheres.push(corner);
     }
     merge_corners_of_vanished_blends(&mut edges, &mut blends, &mut ends, &mut spheres, &mut corner_at)?;
-    let mut builder = Builder::new(world, options, chains, along);
+    let mut builder = Builder::new(world, options, chains, later, along);
     let mut widths: Vec<[f64; 2]> = Vec::with_capacity(edges.len());
     for (i, &(_, edge)) in edges.iter().enumerate() {
         widths.push(end_widths(world, edge, &blends[i])?);
@@ -5482,6 +5547,8 @@ struct Builder<'w> {
     world: &'w World,
     options: &'w BlendOptions,
     chains: &'w [Chain],
+    /// The edges the call rounds in later rounds ([`trace`]).
+    later: &'w [EdgeId],
     /// The continuations of the edges of the round ([`Continuations`]), which the continuations of edges beyond their
     /// vertices read ([`beyond_vertex`]).
     along: &'w Continuations,
@@ -5583,26 +5650,41 @@ struct Continued {
     across: Option<Box<Across>>,
 }
 
-/// The continuation of an edge beyond the smooth edge across which it leaves its face, onto the face beyond that
-/// smooth edge, on which the contact curve it ends lies ([`Builder::continuation_point`]).
+/// The cut along which a face grows onto the support of a contact curve up to that curve, where no edge of that
+/// support continues to it ([`Builder::continuation_point`]): the continuation of an edge beyond the smooth edge across
+/// which it leaves its face, onto the face beyond that smooth edge; or the cut of the face that caps the other side of
+/// the blend with a support that goes on past the vertex, from the vertex.
 #[derive(Clone, Debug)]
 struct Across {
-    /// The smooth edge.
-    smooth: EdgeId,
-    /// The parameter of the smooth edge where the continuation crosses it.
-    r: f64,
-    /// The crossing.
+    /// Where the cut starts: on the smooth edge where the continuation crosses it, with its parameter there; or at the
+    /// vertex at the end of the chain.
+    from: CornerOn,
+    /// The start of the cut.
     position: Vec3,
-    /// The tolerance of the crossing, at least the linear resolution.
+    /// The tolerance of the start, at least the linear resolution.
     tol: f64,
-    /// The face beyond the smooth edge, the support of the contact curve.
+    /// The support of the contact curve: the face beyond the smooth edge, or the support that goes on past the vertex.
     onto: FaceId,
-    /// The face of the edge other than the one it leaves, which grows along the continuation.
+    /// The face that grows along the cut: the face of the edge other than the one it leaves, or the face that caps the
+    /// other side.
     grows: FaceId,
-    /// The cut of the surfaces of `grows` (a) and `onto` (b) between the crossing and the contact curve.
+    /// The cut of the surfaces of `grows` (a) and `onto` (b) between its start and the contact curve.
     cut: IntersectionBranch,
-    /// The cut runs from the crossing to the contact curve.
+    /// The cut runs from its start to the contact curve.
     forward: bool,
+}
+
+/// The start of the cut of a face that grows onto a support ([`ContinuationSearch::cut_onto`]).
+#[derive(Clone, Copy, Debug)]
+struct CutStart {
+    /// Where it lies on the body: on a smooth edge, or at the vertex at the end of the chain.
+    on: CornerOn,
+    /// The point.
+    position: Vec3,
+    /// Its tolerance, at least the linear resolution.
+    tol: f64,
+    /// The parameter of the curve of the continued edge there; at the vertex, that of the vertex.
+    s: f64,
 }
 
 /// Where the continuation of an edge beyond its vertex reaches the sheet: the end of a curve of the sheet
@@ -5632,11 +5714,18 @@ struct Pierced {
 impl<'w> Builder<'w> {
     /// The builder of the sheet of `chains` on the bodies of `world`, without curves or corners yet; the edges are
     /// continued beyond their vertices along `along`, the continuations of the round.
-    fn new(world: &'w World, options: &'w BlendOptions, chains: &'w [Chain], along: &'w Continuations) -> Builder<'w> {
+    fn new(
+        world: &'w World,
+        options: &'w BlendOptions,
+        chains: &'w [Chain],
+        later: &'w [EdgeId],
+        along: &'w Continuations,
+    ) -> Builder<'w> {
         Builder {
             world,
             options,
             chains,
+            later,
             along,
             corners: Corners {
                 world,
@@ -7700,16 +7789,20 @@ impl<'w> Builder<'w> {
             });
             return Ok(Some((c.t, corner)));
         };
-        let crossing = self.add_extension(Pierced {
-            edge: c.edge,
-            s_v: c.s_v,
-            s: c.s,
-            curve: c.curve.clone(),
-            beyond_data: c.beyond_data.clone(),
-            position: across.position,
-            tol: across.tol,
-            on: CornerOn::Edge(across.smooth, across.r),
-        });
+        // From the vertex the face that grows meets the support right there: no continuation of an edge leads to it.
+        let crossing = match across.from {
+            CornerOn::Vertex(_) => self.corners.add(across.position, across.tol, across.from),
+            on => self.add_extension(Pierced {
+                edge: c.edge,
+                s_v: c.s_v,
+                s: c.s,
+                curve: c.curve.clone(),
+                beyond_data: c.beyond_data.clone(),
+                position: across.position,
+                tol: across.tol,
+                on,
+            }),
+        };
         let corner = self.corners.add(c.position, c.tol, CornerOn::Nothing);
         let (start, end) = if across.forward {
             (crossing, corner)
@@ -7724,7 +7817,10 @@ impl<'w> Builder<'w> {
             start: Some(start),
             end: Some(end),
             tol: cut.tolerance(),
-            kind: SheetCurveKind::ExtensionAcross(c.edge, [(across.onto, cut.pcurve_b), (across.grows, cut.pcurve_a)]),
+            kind: SheetCurveKind::ExtensionAcross(
+                matches!(across.from, CornerOn::Edge(..)).then_some(c.edge),
+                [(across.onto, cut.pcurve_b), (across.grows, cut.pcurve_a)],
+            ),
             beyond_data: None,
         });
         Ok(Some((c.t, corner)))
@@ -8194,6 +8290,10 @@ impl<'w> Builder<'w> {
     /// meets the surface of the face that grows. A smooth edge is no obstacle to the cap: the face that grows meets
     /// both faces of the smooth edge as it meets the support at the vertex.
     ///
+    /// Where the support holds v only along the extension of the chain (it goes on past v, the far side of a saddle),
+    /// the face that caps the other side ends the contact curve along its cut with the support from v
+    /// ([`Builder::cut_by_the_far_cap`]).
+    ///
     /// # Errors
     /// [`BlendError::IntersectionFailed`] if the intersection of the curves fails.
     fn continued(
@@ -8241,65 +8341,60 @@ impl<'w> Builder<'w> {
         within: (f64, f64),
     ) -> Result<Sought, BlendError> {
         let support = self.world.face(piece.supports[side]);
-        let at_v = |face: FaceRef<'w>| {
-            face.lanes().find(|l| {
-                l.edge().id() != piece.edge && l.edge().vertices().any(|x| x.id() == v) && !l.edge().is_ring()
-            })
-        };
-        // Beyond a change of support the support of the piece need not hold the vertex: the continuation starts on
-        // the support of the edge on that side, which does, and crosses a smooth edge onto the support of the piece.
-        let origin = support_lanes(self.world.edge(piece.edge), piece.convex)[side].face();
-        let (lane, across) = match at_v(support) {
-            Some(lane) => (lane, false),
-            None if origin.id() != support.id() => match at_v(origin) {
-                Some(lane) => (lane, true),
-                None => return Ok(Sought::default()),
-            },
-            None => return Ok(Sought::default()),
-        };
-        let e = lane.edge();
-        if self.tangent.contains(&(piece.edge, k, e.id())) {
-            // Its line lies along the extension of the chain: its continuation caps nothing.
-            return Ok(Sought::default());
-        }
-        if self.chains.iter().any(|c| c.edges.contains(&e.id())) {
-            // Rounded itself: no face grows along its continuation, the two blends cut each other instead.
-            return Ok(Sought::default());
-        }
-        let at_start = e.start().is_some_and(|x| x.id() == v);
-        let s_v = if at_start { e.t0() } else { e.t1() };
         let length = self
             .reaches
             .get(&(piece.edge, k))
             .copied()
             .unwrap_or(BLEND_EXTENSION_LIMIT * piece.width);
         let edge = self.world.edge(piece.edge);
-        let middle = (edge.t0() + edge.t1()) / 2.0;
-        let on_contact = if k == 0 {
-            (
-                within.0,
-                smaller_exact(
-                    middle,
-                    within.1,
-                    "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
-                ),
-            )
-        } else {
-            (
-                larger_exact(
-                    middle,
-                    within.0,
-                    "bounds of the search on the contact curve, the inner of which bounds it; a tie changes nothing",
-                ),
-                within.1,
-            )
+        let on_contact = match search_on_contact(edge, k, within) {
+            Some(on_contact) => on_contact,
+            None => return Ok(Sought::default()),
         };
-        match compare_parameters(on_contact.0, on_contact.1) {
-            Comparison::Less => {}
-            // A stretch not longer than the parameter resolution is a sliver (`is_sliver`), which no continuation
-            // crosses strictly inside.
-            Comparison::Within | Comparison::Greater => return Ok(Sought::default()),
+        // The edges of a face at v other than the blended one, those whose line lies along the extension of the chain
+        // ([`CapReach::tangent`]) apart: their continuations cap nothing.
+        let at_v = |face: FaceRef<'w>, along: bool| {
+            face.lanes().find(|l| {
+                l.edge().id() != piece.edge
+                    && l.edge().vertices().any(|x| x.id() == v)
+                    && !l.edge().is_ring()
+                    && self.tangent.contains(&(piece.edge, k, l.edge().id())) == along
+            })
+        };
+        // Beyond a change of support the support of the piece need not hold the vertex: the continuation starts on
+        // the support of the edge on that side, which does, and crosses a smooth edge onto the support of the piece.
+        let origin = support_lanes(edge, piece.convex)[side].face();
+        // The edge goes on past v along the chain with the other convexity, rounded by no chain of the call: a saddle.
+        // One of the same convexity continues the chain where it is not rounded with it (left out, or refused), and a
+        // rounded one, in this round or a later one, has a blend of its own that meets this one there.
+        let saddle = |l: LaneRef<'_>| {
+            let e = l.edge().id();
+            of_opposite_convexity(piece.convex, l.edge())
+                && !self.chains.iter().any(|c| c.edges.contains(&e))
+                && !self.later.contains(&e)
+        };
+        let (lane, across) = match at_v(support, false) {
+            Some(lane) => (lane, false),
+            // The support holds v only along the extension of the chain: it goes on past v.
+            None if let Some(along) = at_v(support, true) => {
+                if !saddle(along) {
+                    return Ok(Sought::default());
+                }
+                return self.cut_by_the_far_cap(piece, side, v, k, (within, on_contact), length);
+            }
+            None if origin.id() != support.id() => match at_v(origin, false) {
+                Some(lane) => (lane, true),
+                None => return Ok(Sought::default()),
+            },
+            None => return Ok(Sought::default()),
+        };
+        let e = lane.edge();
+        if self.chains.iter().any(|c| c.edges.contains(&e.id())) {
+            // Rounded itself: no face grows along its continuation, the two blends cut each other instead.
+            return Ok(Sought::default());
         }
+        let at_start = e.start().is_some_and(|x| x.id() == v);
+        let s_v = if at_start { e.t0() } else { e.t1() };
         let Some(beyond) = beyond_vertex(e, s_v, length, at_start, self.along) else {
             return Ok(Sought::default());
         };
@@ -8355,6 +8450,85 @@ impl<'w> Builder<'w> {
             across: None,
         });
         Ok(Sought { found, short })
+    }
+
+    /// Where the face that caps the other side of the blend ends the contact curve `side`, whose support holds the
+    /// vertex `v` at the end `k` of the chain only along the extension of the chain: the support goes on past v (the
+    /// edge goes on straight past v with the other convexity, where two faces cross), and no edge of its own ends the
+    /// curve there. The face that caps is the one beyond the edge of the other support at v, as for that side; it
+    /// grows from v along its cut with this support up to the contact curve ([`ContinuationSearch::cut_onto`] from
+    /// the corner at v, [`Across`]). The continuation of an edge of the support is that cut where the face that caps
+    /// meets the support along an edge at v. None where the other support has no such edge at v, where that edge is
+    /// rounded itself (the two blends cut each other), where the face beyond it is this support, or where the cut
+    /// does not reach the contact curve inside the support within the reach of the sheet.
+    ///
+    /// `within` is the segment at that end the meeting lies strictly inside, `on_contact` the range of the contact
+    /// curve searched ([`search_on_contact`]), `length` the reach of the sheet beyond v.
+    ///
+    /// # Errors
+    /// [`BlendError::IntersectionFailed`] if an intersection fails.
+    ///
+    /// # Cost
+    /// An intersection of the contact curve with the surface of the face that caps; an intersection of two surfaces.
+    fn cut_by_the_far_cap(
+        &self,
+        piece: &TracedPiece,
+        side: usize,
+        v: VertexId,
+        k: usize,
+        (within, on_contact): ((f64, f64), (f64, f64)),
+        length: f64,
+    ) -> Result<Sought, BlendError> {
+        let support = self.world.face(piece.supports[side]);
+        let other = self.world.face(piece.supports[1 - side]);
+        let Some(y) = other.lanes().map(|l| l.edge()).find(|y| {
+            y.id() != piece.edge
+                && y.vertices().any(|x| x.id() == v)
+                && !y.is_ring()
+                && !self.tangent.contains(&(piece.edge, k, y.id()))
+        }) else {
+            return Ok(Sought::default());
+        };
+        if self.chains.iter().any(|c| c.edges.contains(&y.id())) {
+            return Ok(Sought::default());
+        }
+        let Some(caps) = y.faces().find(|f| f.id() != other.id()) else {
+            return Ok(Sought::default());
+        };
+        if caps.id() == support.id() {
+            return Ok(Sought::default());
+        }
+        let at_start = y.start().is_some_and(|x| x.id() == v);
+        let s_v = if at_start { y.t0() } else { y.t1() };
+        let edge = self.world.edge(piece.edge);
+        let search = ContinuationSearch {
+            contact: piece.contact(side),
+            on_contact,
+            within,
+            end: if k == 0 { edge.t0() } else { edge.t1() },
+            edge: y,
+            beyond_data: None,
+            curve: y.curve().clone(),
+            s_v,
+            on_edge: (s_v, s_v),
+            outwards: if at_start {
+                Comparison::Less
+            } else {
+                Comparison::Greater
+            },
+            length,
+        };
+        let vertex = self.world.vertex(v);
+        let start = CutStart {
+            on: CornerOn::Vertex(v),
+            position: vertex.point(),
+            tol: floored_tolerance(vertex.tolerance()),
+            s: s_v,
+        };
+        search
+            .cut_onto(caps, support, start)
+            .map(|found| Sought { found, short: None })
+            .map_err(|(partner, why)| BlendError::IntersectionFailed(BlendCell::Blend(piece.edge), partner, why))
     }
 
     /// The crossings of the contact curve `side` of the piece `index` with the boundary of its support, over the range
@@ -10540,7 +10714,7 @@ mod tests {
         };
         let options = BlendOptions::default();
         let found = chains(world, body, &[spec], |_| options.propagate).expect("the edge can be rounded");
-        match trace(world, &found, &options, &Continuations::new()).expect("phase B succeeds") {
+        match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("one round overlaps nothing"),
         }
@@ -10797,7 +10971,7 @@ mod tests {
         let aside = Vec3::Y;
         for (gap, meets) in [(0.0, true), (JOINT_GAP, true), (MAX_LOCAL_TOL + JOINT_GAP, false)] {
             let along = Continuations::new();
-            let mut builder = Builder::new(&world, &options, &[], &along);
+            let mut builder = Builder::new(&world, &options, &[], &[], &along);
             let corners = [0, 1].map(|side| {
                 let end = piece.contact(side).curve.eval(u);
                 builder

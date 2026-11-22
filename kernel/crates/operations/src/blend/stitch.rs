@@ -1576,7 +1576,7 @@ fn imprint_supports(
             // The continuation goes on across a smooth edge of its face: that face is the support of the strip it
             // bounds, the other face of the edge grows along both, and the contact curve is the one the continuation
             // across ends.
-            SheetCurveKind::ExtensionAcross(across, [_, (grows, _)]) if *across == e && ends_at(d) => {
+            SheetCurveKind::ExtensionAcross(across, [_, (grows, _)]) if *across == Some(e) && ends_at(d) => {
                 let support = x.faces().map(|f| f.id()).find(|f| f != grows)?;
                 let contact = across_contact(sheet, d)?;
                 Some((support, contact))
@@ -6307,7 +6307,7 @@ mod tests {
         };
         let options = BlendOptions::default();
         let found = chains(world, body, &[spec], |_| options.propagate).expect("the edges can be rounded");
-        let traced = match trace(world, &found, &options, &Continuations::new()).expect("phase B succeeds") {
+        let traced = match trace(world, &found, &[], &options, &Continuations::new()).expect("phase B succeeds") {
             Tracing::Traced(traced) => *traced,
             Tracing::Overlap(..) => panic!("rounds of one convexity overlap nothing"),
         };
