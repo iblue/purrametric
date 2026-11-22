@@ -2412,9 +2412,21 @@ impl Builder<'_> {
     }
 
     /// The names of the edges in the current state an edge query names: the edges between two faces that meet one of
-    /// its criteria.
+    /// its criteria; with a true dependency only one ([`has_true_dependency`]).
+    ///
+    /// # Errors
+    /// Those of [`Builder::edge_criteria`]; [`TranslationError::Unsupported`] for several edges a true dependency
+    /// would tell apart.
     fn edge_names(&self, query: &Expr) -> Result<Vec<Name>, TranslationError> {
-        self.edges_meeting(&self.edge_criteria(query)?)
+        let names = self.edges_meeting(&self.edge_criteria(query)?)?;
+        let data = match query {
+            Expr::Call(_, args) => args.get(3),
+            _ => None,
+        };
+        if has_true_dependency(data) && names.len() > 1 {
+            return Err(unsupported("edges a true dependency tells apart"));
+        }
+        Ok(names)
     }
 
     /// The names of the edges of the current state that meet one of `criteria`.
@@ -3666,6 +3678,9 @@ impl Builder<'_> {
         if names.is_empty() {
             return Err(query_error("a face named so", query));
         }
+        if has_true_dependency(data) && names.len() > 1 {
+            return Err(unsupported("faces a true dependency tells apart"));
+        }
         Ok(names)
     }
 
@@ -3977,6 +3992,11 @@ impl Builder<'_> {
             let Expr::Call(osd, osd_args) = item else {
                 return Err(query_error("an original set", query));
             };
+            // A true dependency tells apart what the original sets name together; it is checked where the query
+            // resolves ([`has_true_dependency`]).
+            if osd == "TDD" {
+                continue;
+            }
             let [Expr::List(set)] = osd_args.as_slice() else {
                 return Err(query_error("an original set", query));
             };
@@ -4040,6 +4060,11 @@ impl Builder<'_> {
             let Expr::Call(osd, osd_args) = item else {
                 return Err(query_error("an original set", query));
             };
+            // A true dependency tells apart what the original sets name together; it is checked where the query
+            // resolves ([`has_true_dependency`]).
+            if osd == "TDD" {
+                continue;
+            }
             let [Expr::List(set)] = osd_args.as_slice() else {
                 return Err(query_error("an original set", query));
             };
@@ -5344,6 +5369,15 @@ fn adjacent_objects(data: Option<&Expr>) -> Option<Vec<&Expr>> {
         }
     }
     Some(objects)
+}
+
+/// True if the data of a query holds a true dependency, `{"disambiguationData": [TDD([…]), …]}`: the object the
+/// query names depends on the objects it lists, which tells apart the pieces its original sets name together, e.g.
+/// the side faces of the pieces of one entity. Where the original sets name one object, the true dependency is met by
+/// it; where they name several, the translation does not tell them apart.
+fn has_true_dependency(data: Option<&Expr>) -> bool {
+    matches!(data.and_then(|d| d.get("disambiguationData")), Some(Expr::List(items))
+        if items.iter().any(|item| matches!(item, Expr::Call(f, _) if f == "TDD")))
 }
 
 /// The order of an order disambiguation in the data of a query, `{"disambiguationData": [OD(k)]}`; None without one.
