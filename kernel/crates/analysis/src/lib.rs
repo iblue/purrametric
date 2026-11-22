@@ -47,7 +47,7 @@ pub use traced::{TracedSurface, TracedTessellation, TracedWorld};
 use pm_geometric_algorithms::IntersectionError;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CombTooth, ParameterAxis};
-use pm_numerics::{Box3, SolveError, Transform, Vec2, Vec3};
+use pm_numerics::{Box3, QuadratureTarget, SolveError, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyId, BodyRef, EdgeId, EdgeRef, FaceId, FaceRef, VertexRef, World};
 
@@ -341,13 +341,14 @@ pub trait AnalysisBodyRef {
     /// principal curvatures of a face, θ the angle between the normals of the two faces of an edge. It bounds how fast
     /// the area changes when the boundary moves: a shape whose boundary lies along the normals within d of this one's
     /// has an area within d · S of its area, to first order in d (see the module `curvature`). `target` bounds the
-    /// error, in mm.
+    /// error: an absolute bound in mm, or a share of S ([`QuadratureTarget::relative_or_absolute`]), which S, a bound
+    /// that scales a tolerance, usually needs.
     ///
     /// Comparing the area of a body with that of a shape known only within a distance (an export whose
     /// surfaces approximate the exact ones) needs a tolerance by that distance, which the area alone does not give.
     ///
     /// # Preconditions
-    /// The body is valid; `target` > 0 and finite.
+    /// The body is valid.
     ///
     /// # Errors
     /// [`SolveError::NotConverged`] if the quadrature of a triangle, a side or an edge needs more pieces than it may
@@ -356,7 +357,7 @@ pub trait AnalysisBodyRef {
     /// # Cost
     /// As for [`AnalysisBodyRef::area`] with second derivatives, plus per edge between two faces an adaptive
     /// quadrature along its curve.
-    fn area_sensitivity(self, target: f64) -> Result<f64, SolveError>;
+    fn area_sensitivity(self, target: QuadratureTarget) -> Result<f64, SolveError>;
 }
 
 /// The extension of [`World`].
@@ -614,7 +615,7 @@ impl AnalysisBodyRef for BodyRef<'_> {
         mass::measure(self)
     }
 
-    fn area_sensitivity(self, target: f64) -> Result<f64, SolveError> {
+    fn area_sensitivity(self, target: QuadratureTarget) -> Result<f64, SolveError> {
         curvature::area_sensitivity(self, target)
     }
 }

@@ -33,8 +33,8 @@ use std::f64::consts::FRAC_PI_4;
 use pm_errors::{Bug, BugKind};
 use pm_geometry::{CurveEval, PCurveEval, SurfaceEval};
 use pm_numerics::{
-    Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, SolveError, Transform, Vec2, Vec3, compare_exact,
-    larger_exact, smaller_exact,
+    Box2, Box3, Integrand, MEASURE_ACCURACY, Mat3, Quadrature, QuadratureTarget, SolveError, Transform, Vec2, Vec3,
+    compare_exact, larger_exact, smaller_exact,
 };
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyKind, BodyRef, EdgeRef, FaceId, FaceRef};
@@ -515,7 +515,7 @@ fn face_integral<T: Integrand>(
 ) -> Result<T, SolveError> {
     let surface = face.surface();
     let sign = face.facing().normal_sign();
-    face_density_integral(face, region, target, &|uv: Vec2| {
+    face_density_integral(face, region, QuadratureTarget::absolute(target), &|uv: Vec2| {
         let d = surface.derivatives(uv.x, uv.y, 1);
         g(d.at(0, 0), d.at(1, 0).cross(d.at(0, 1)) * sign)
     })
@@ -525,22 +525,25 @@ fn face_integral<T: Integrand>(
 /// face reach into a fold of its surface.
 fn face_area(face: FaceRef<'_>, region: &PlaneRegion<'_>, target: f64) -> Result<f64, SolveError> {
     let surface = face.surface();
-    face_density_integral(face, region, target, &|uv: Vec2| surface.area_density(uv.x, uv.y))
+    face_density_integral(face, region, QuadratureTarget::absolute(target), &|uv: Vec2| {
+        surface.area_density(uv.x, uv.y)
+    })
 }
 
 /// The integral over one face of `at`, a density per area of the parameter plane at (u, v) (e.g. g(S, S_u × S_v)
 /// for an integral over the area of the face), as [`face_integral`] takes it: its triangles and the corrections of
-/// its sides on lanes, the target shared equally by them. The integral of another quantity of the surface
-/// than the point and the area vector (the curvature, from the second derivatives) needs the same region and sides.
+/// its sides on lanes, the absolute part of the target shared equally by them ([`QuadratureTarget::share`]). The
+/// integral of another quantity of the surface than the point and the area vector (the curvature, from the second
+/// derivatives) needs the same region and sides.
 pub(crate) fn face_density_integral<T: Integrand>(
     face: FaceRef<'_>,
     region: &PlaneRegion<'_>,
-    target: f64,
+    target: QuadratureTarget,
     at: &impl Fn(Vec2) -> T,
 ) -> Result<T, SolveError> {
     let surface = face.surface();
     let sides = region.lane_sides();
-    let share = target / (region.triangle_count() + sides.len()) as f64;
+    let share = target.share(1.0 / (region.triangle_count() + sides.len()) as f64);
     let mut sum = T::ZERO;
     for [a, b, c] in region.triangles() {
         // A surface is smooth within its span areas, not across them (a fitted one has knots, where a derivative
@@ -612,7 +615,11 @@ pub(crate) fn face_density_integral<T: Integrand>(
         let strips = (taus.len() - 1).max(1);
         for w in taus.windows(2) {
             let strip = Box2::new(Vec2::new(w[0], 0.0), Vec2::new(w[1], 1.0));
-            sum = sum.plus(Quadrature::integrate_2d(&mut between, strip, share / strips as f64)?);
+            sum = sum.plus(Quadrature::integrate_2d(
+                &mut between,
+                strip,
+                share.share(1.0 / strips as f64),
+            )?);
         }
     }
     Ok(sum)

@@ -9,11 +9,11 @@ use pm_geometric_algorithms::GeometricAlgorithmsBlendSurface;
 use pm_geometry::test_support::{same_value, same_vector};
 use pm_geometry::{
     BlendSection, BlendStart, BlendSupport, BlendSurface, Circle, Curve, CurveEval, Cylinder, Ellipse,
-    ExtrusionSurface, Frame, Law, Line, Line2, NormalSide, PCurve, ParameterAxis, Plane, Sphere, Surface, SurfaceCurve,
-    SurfaceEval, Torus,
+    ExtrusionSurface, Frame, KnotVector, Law, Line, Line2, NormalSide, NurbsSurface, PCurve, ParameterAxis, Plane,
+    Sphere, Surface, SurfaceCurve, SurfaceEval, Torus,
 };
 use pm_naming::{Name, Token};
-use pm_numerics::{Box2, Transform, Vec2, Vec3};
+use pm_numerics::{Box2, QuadratureTarget, Transform, Vec2, Vec3};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{
     BodyId, BodyKind, CheckError, Direction, EdgeId, FaceId, Facing, LaneSpec, LoopSpec, ShellId, World,
@@ -2053,7 +2053,10 @@ fn the_area_sensitivity_sums_the_curvature_of_the_faces_and_the_angles_at_the_ed
         (hollow, 2.0 * PI * (12.0 + 4.0)),
     ];
     for (body, exact) in cases {
-        let m = world.body(body).area_sensitivity(1e-9).expect("converges");
+        let m = world
+            .body(body)
+            .area_sensitivity(QuadratureTarget::absolute(1e-9))
+            .expect("converges");
         assert!((m - exact).abs() <= 1e-8, "{m} instead of {exact}");
     }
 }
@@ -2080,8 +2083,67 @@ fn the_area_sensitivity_converges_on_a_torus_whose_mean_curvature_changes_its_si
         .sum::<f64>()
         * (TAU / steps as f64)
         * TAU;
-    let m = world.body(body).area_sensitivity(1e-6).expect("converges");
+    let m = world
+        .body(body)
+        .area_sensitivity(QuadratureTarget::absolute(1e-6))
+        .expect("converges");
     assert!((m - exact).abs() <= 1e-6, "{m} instead of {exact}");
+}
+
+/// The surface ruled along z with the height `height` over a cubic B-spline through `count` control points that
+/// zigzag in y, over [0, `count` − 3] × [0, 1]: an inflection in nearly every span.
+fn zigzag(count: usize, height: f64) -> NurbsSurface {
+    let last = (count - 3) as f64;
+    let u_knots: Vec<f64> = [0.0; 3]
+        .into_iter()
+        .chain((0..count - 2).map(|i| i as f64))
+        .chain([last; 3])
+        .collect();
+    let u = Arc::new(KnotVector::new(3, u_knots, false).expect("clamped cubic knots"));
+    let v = Arc::new(KnotVector::new(1, vec![0.0, 0.0, 1.0, 1.0], false).expect("linear knots"));
+    let mut points = Vec::new();
+    for i in 0..count {
+        let y = if i % 2 == 0 { 0.8 } else { -0.8 };
+        for z in [0.0, height] {
+            points.push(Vec3::new(i as f64, y, z));
+        }
+    }
+    NurbsSurface::new(u, v, points, Vec::new()).expect("a regular ruled sheet")
+}
+
+#[test]
+fn the_area_sensitivity_converges_on_a_ruled_sheet_whose_profile_winds_back_and_forth() {
+    // Along the inflections both curvatures vanish and the density √2·|κ| has a kink along a whole line of the sheet.
+    // Its S = √2 · h · ∫ |κ| ds = √2 · h · ∫ |C′ × C″| / |C′|² du over the profile C(u) = S(u, 0), summed by the
+    // midpoint rule.
+    let (count, height) = (24, 3.0);
+    let surface = zigzag(count, height);
+    let last = (count - 3) as f64;
+    let (world, face) = rectangle_on(Surface::Nurbs(Arc::new(surface.clone())), (0.0, last), (0.0, 1.0));
+    let body = world.face(face).body();
+    let steps = 200_000;
+    let turn: f64 = (0..steps)
+        .map(|k| {
+            let d = surface.derivatives(last * (k as f64 + 0.5) / steps as f64, 0.0, 2);
+            let (first, second) = (d.at(1, 0), d.at(2, 0));
+            first.cross(second).length() / first.dot(first)
+        })
+        .sum::<f64>()
+        * (last / steps as f64);
+    let exact = SQRT_2 * height * turn;
+    let target = 1e-4;
+    let absolute = body
+        .area_sensitivity(QuadratureTarget::absolute(target))
+        .expect("converges");
+    assert!((absolute - exact).abs() <= target, "{absolute} instead of {exact}");
+    // To a hundredth of S, as a tolerance needs it, and with an absolute bound far below that.
+    let relative = body
+        .area_sensitivity(QuadratureTarget::relative_or_absolute(1e-2, 1e-9))
+        .expect("converges");
+    assert!(
+        (relative - exact).abs() <= 1e-2 * exact,
+        "{relative} instead of {exact}"
+    );
 }
 
 #[test]

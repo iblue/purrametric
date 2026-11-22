@@ -16,30 +16,37 @@
 //! their lanes at each parameter.
 //!
 //! The density √(2·(κ₁² + κ₂²)) is smooth wherever the surface is not flat in both directions at once, also along
-//! lines where H changes its sign. Its integral is ∫ |2·H| dA for a sphere and √2 times that for a cylinder.
+//! lines where H changes its sign. Its integral is ∫ |2·H| dA for a sphere and √2 times that for a cylinder. Where
+//! both curvatures vanish it has a kink like |x|, e.g. on the extrusion of a profile along the lines of its
+//! inflections. Across such a line the rule converges
+//! only to first order; the quadrature spends its pieces there because its target bounds the sum of the error
+//! estimates of all pieces, not each piece against a share by its size ([`Quadrature`]).
+//!
+//! S is a bound that only scales a tolerance and is needed to a few digits whatever its size: the target may be
+//! relative ([`QuadratureTarget`]). The density is nowhere negative, so the faces and edges each within the relative
+//! share of their own integral are together within it of S, up to the corrections of the sides, which can be negative
+//! but are of the size of the sagitta of a chord. A profile that winds back and forth (a spline through many points
+//! with an inflection between each two) has an S of many times its size, and an absolute target of a share of the size
+//! would ask for digits that nobody reads.
 //!
 //! **Cost:** as the area, with second derivatives instead of first, plus per edge with two lanes an adaptive
 //! quadrature of 15 evaluations of the curve and of both surfaces per subinterval.
 
 use pm_geometry::{CurveEval, SurfaceEval};
-use pm_numerics::{Quadrature, SolveError, Vec2, larger_exact, sqrt};
+use pm_numerics::{Quadrature, QuadratureTarget, SolveError, Vec2, larger_exact, sqrt};
 use pm_oriented_geometry::prelude::*;
 use pm_topology::{BodyRef, EdgeRef, LaneRef};
 use pm_trace::{Module, Span, Trace};
 
-use crate::mass::{extent, face_density_integral, faces_of, is_positive_target, per_face};
+use crate::mass::{extent, face_density_integral, faces_of, per_face};
 
 /// See [`crate::AnalysisBodyRef::area_sensitivity`].
-pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: f64) -> Result<f64, SolveError> {
-    assert!(
-        is_positive_target(target),
-        "the target of the area sensitivity is positive, got {target}"
-    );
+pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: QuadratureTarget) -> Result<f64, SolveError> {
     Trace::span(Span::MassProperties, Module::Analysis, || {
         let size = extent(body).diagonal();
         let faces = faces_of(body);
         let edges: Vec<EdgeRef<'_>> = body.edges().collect();
-        let share = target / (faces.len() + edges.len()) as f64;
+        let share = target.share(1.0 / (faces.len() + edges.len()) as f64);
         let parts = per_face(body, &faces, size, |face, region| {
             let surface = face.surface();
             face_density_integral(face, region, share, &|uv: Vec2| {
@@ -74,7 +81,7 @@ pub(crate) fn area_sensitivity(body: BodyRef<'_>, target: f64) -> Result<f64, So
 /// ∫ θ ds along `edge`: θ the angle between the normals of its two faces (out of the material) at each point; 0 for
 /// an edge that does not lie between two lanes (the boundary of a sheet), and for a seam, whose two lanes have the same
 /// normal.
-fn edge_angle_integral(edge: EdgeRef<'_>, target: f64) -> Result<f64, SolveError> {
+fn edge_angle_integral(edge: EdgeRef<'_>, target: QuadratureTarget) -> Result<f64, SolveError> {
     let lanes: Vec<LaneRef<'_>> = edge.lanes().collect();
     let [a, b] = lanes[..] else {
         return Ok(0.0);
@@ -90,7 +97,7 @@ fn edge_angle_integral(edge: EdgeRef<'_>, target: f64) -> Result<f64, SolveError
             |t| a.normal(t).angle(b.normal(t)) * curve.derivatives(t, 1).at(1).length(),
             w[0],
             w[1],
-            target / pieces as f64,
+            target.share(1.0 / pieces as f64),
         )?;
     }
     Ok(sum)
