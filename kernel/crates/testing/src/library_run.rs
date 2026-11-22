@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use pm_font::{FontDirectory, FontSource};
 use pm_testing::{
     BuildStage, FEATURE_TIMEOUT_SECONDS, Library, LibraryAudit, LibraryManifest, LibraryOutcome, LibraryResult,
     SketchSources, audit, build, chunk, panic_text, report,
@@ -130,14 +131,25 @@ impl PartResult for LibraryAudit {
 ///
 /// # Errors
 /// A text for the developer if the library cannot be opened.
-pub fn worker(job: Job, manifest: &LibraryManifest, data: &Path) -> Result<(), String> {
+pub fn worker(job: Job, manifest: &LibraryManifest, data: &Path, fonts: &Path) -> Result<(), String> {
+    let fonts = FontDirectory::new(fonts);
     match job {
-        Job::Build => serve_parts(manifest, data, |id, program, sketches, reference, bugs, started| {
-            build(id, program, sketches, reference, bugs, started)
-        }),
-        Job::Audit => serve_parts(manifest, data, |id, program, sketches, reference, bugs, started| {
-            audit(id, program, sketches, reference, bugs, started)
-        }),
+        Job::Build => serve_parts(
+            manifest,
+            data,
+            fonts,
+            |id, program, sketches, reference, bugs, fonts, started| {
+                build(id, program, sketches, reference, bugs, fonts, started)
+            },
+        ),
+        Job::Audit => serve_parts(
+            manifest,
+            data,
+            fonts,
+            |id, program, sketches, reference, bugs, fonts, started| {
+                audit(id, program, sketches, reference, bugs, fonts, started)
+            },
+        ),
     }
 }
 
@@ -146,7 +158,8 @@ pub fn worker(job: Job, manifest: &LibraryManifest, data: &Path) -> Result<(), S
 fn serve_parts<R: PartResult>(
     manifest: &LibraryManifest,
     data: &Path,
-    job: impl Fn(&str, &str, Option<&SketchSources>, &[u8], &Path, &mut dyn FnMut(BuildStage)) -> R,
+    fonts: FontDirectory,
+    job: impl Fn(&str, &str, Option<&SketchSources>, &[u8], &Path, &dyn FontSource, &mut dyn FnMut(BuildStage)) -> R,
 ) -> Result<(), String> {
     let mut library = Library::open(manifest, data)?;
     let bugs = std::env::temp_dir().join(BUG_DIRECTORY);
@@ -161,7 +174,15 @@ fn serve_parts<R: PartResult>(
                 let mut started = |stage: BuildStage| {
                     let _ = writeln!(stdout, "{STAGE}{stage:?}").and_then(|()| stdout.flush());
                 };
-                job(&id, &program, sketches.as_ref(), &reference, &bugs, &mut started)
+                job(
+                    &id,
+                    &program,
+                    sketches.as_ref(),
+                    &reference,
+                    &bugs,
+                    &fonts,
+                    &mut started,
+                )
             }
             (Err(reason), _, _) | (_, Err(reason), _) => R::failed(&id, PartFailure::Crash(reason)),
             (_, _, Err(reason)) => R::failed(&id, PartFailure::Sketches(reason)),
@@ -192,8 +213,17 @@ pub fn select(all: &[String], given: &[String], limit: Option<usize>) -> Vec<Str
 
 /// Runs `ids` in `jobs` workers of the executable `exe` on the data in `data` and returns the results in the order
 /// of the ids; prints the progress to standard error. Every worker reads the same explicit `manifest`, including its
-/// optional source metadata, so a custom audit cannot silently use the default references.
-pub fn run<R: PartResult>(job: Job, exe: &Path, data: &Path, manifest: &Path, ids: Vec<String>, jobs: usize) -> Vec<R> {
+/// optional source metadata, so a custom audit cannot silently use the default references, and takes the fonts of
+/// texts from the directory `fonts`.
+pub fn run<R: PartResult>(
+    job: Job,
+    exe: &Path,
+    data: &Path,
+    manifest: &Path,
+    fonts: &Path,
+    ids: Vec<String>,
+    jobs: usize,
+) -> Vec<R> {
     let total = ids.len();
     let queue = Arc::new(Mutex::new(ids.into_iter().collect::<VecDeque<String>>()));
     let results = Arc::new(Mutex::new(Vec::with_capacity(total)));
@@ -201,7 +231,8 @@ pub fn run<R: PartResult>(job: Job, exe: &Path, data: &Path, manifest: &Path, id
         .map(|_| {
             let (queue, results) = (queue.clone(), results.clone());
             let (exe, data, manifest) = (exe.to_path_buf(), data.to_path_buf(), manifest.to_path_buf());
-            thread::spawn(move || serve(job, &exe, &data, &manifest, &queue, &results, total))
+            let fonts = fonts.to_path_buf();
+            thread::spawn(move || serve(job, &exe, &data, &manifest, &fonts, &queue, &results, total))
         })
         .collect();
     for t in threads {
@@ -222,12 +253,14 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(job: Job, exe: &Path, data: &Path, manifest: &Path) -> Option<Worker> {
+    fn start(job: Job, exe: &Path, data: &Path, manifest: &Path, fonts: &Path) -> Option<Worker> {
         let mut child = Command::new(exe)
             .args(["library", job.command(), "--data"])
             .arg(data)
             .arg("--manifest")
             .arg(manifest)
+            .arg("--fonts")
+            .arg(fonts)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -300,11 +333,16 @@ fn await_result(lines: &Receiver<String>, timeout: Duration) -> Awaited {
 
 /// Takes parts from the queue until it is empty, each in the current worker, starting a new one after a timeout or a
 /// crash.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the loop of one thread of the pool, called once"
+)]
 fn serve<R: PartResult>(
     job: Job,
     exe: &Path,
     data: &Path,
     manifest: &Path,
+    fonts: &Path,
     queue: &Mutex<VecDeque<String>>,
     results: &Mutex<Vec<R>>,
     total: usize,
@@ -316,7 +354,7 @@ fn serve<R: PartResult>(
         };
         let current = match worker.take() {
             Some(w) => Some(w),
-            None => Worker::start(job, exe, data, manifest),
+            None => Worker::start(job, exe, data, manifest, fonts),
         };
         let result = match current {
             Some(mut w) => {

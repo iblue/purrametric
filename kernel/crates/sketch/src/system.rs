@@ -522,7 +522,8 @@ impl System {
                 EntityGeometry::Point(_)
                 | EntityGeometry::Line(_)
                 | EntityGeometry::Circle(_)
-                | EntityGeometry::InterpolatingSpline(_) => {}
+                | EntityGeometry::InterpolatingSpline(_)
+                | EntityGeometry::Text(_) => {}
             }
         }
         // The origin stays at (0, 0), owned by no constraint: a constraint that pulls it away is the one in conflict.
@@ -934,7 +935,7 @@ impl Builder<'_> {
                     EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) => {
                         self.on_ellipse(self.column(point), self.geometry(curve))
                     }
-                    EntityGeometry::InterpolatingSpline(_) => {
+                    EntityGeometry::InterpolatingSpline(_) | EntityGeometry::Text(_) => {
                         panic!(
                             "no point is held on a spline, as the kinds of a constraint are checked when it is added"
                         )

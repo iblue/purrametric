@@ -9,7 +9,7 @@ import { useValueEntry } from '../../components/DimensionEditor';
 import { commandAction, ErrorBox, PageHeader } from '../../components/PageHeader';
 import { useCommandContext } from '../../components/use-commands';
 import { useNameLabel, useOwnNameLabel, useTranslate, useUi, useUiContext } from '../../context';
-import { CheckField, Section } from '../../features/fields';
+import { CheckField, Section, TextField } from '../../features/fields';
 import { requestErrorMessage } from '../../i18n/errors';
 import { formatNumber } from '../../i18n/i18n';
 import { Icon } from '../../icons';
@@ -70,6 +70,21 @@ function SketchPage({ confirmation }: { readonly confirmation: ModeConfirmation 
       </Section>
       <Section title={`tool.${tool}`} icon={commandById(`tool.${tool}`).icon}>
         <div className="pm-note">{t(`hint.tool.${tool}`)}</div>
+        {tool === 'text' && (
+          <>
+            <TextField
+              label="sketch.textString"
+              value={uiState.textDraft.text}
+              multiline
+              change={(text) => ui.setState({ textDraft: { ...uiState.textDraft, text } })}
+            />
+            <TextField
+              label="sketch.textFont"
+              value={uiState.textDraft.font}
+              change={(font) => ui.setState({ textDraft: { ...uiState.textDraft, font } })}
+            />
+          </>
+        )}
         {DRAWING_TOOLS.has(tool) && (
           <CheckField
             label="command.construction"

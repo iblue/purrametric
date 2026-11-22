@@ -83,7 +83,7 @@ tools/walkthroughs      baut die Doku des Kernels aus Code, Katalogen und Aufzei
 tools/float_comparisons.py zählt die Meldungen des Lints float_comparison pro Crate
 ```
 
-Die Schichten des Kernels von oben nach unten: `features`, `exchange` (STEP lesen und schreiben), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Tests `testing` (Part-Tests und Library).
+Die Schichten des Kernels von oben nach unten: `features`, `exchange` (STEP lesen und schreiben), `operations`, `analysis`, `face-algorithms`, `oriented-geometry`, `topology`, `sketch`, `font` (TrueType-Schriften für Texte im Sketch), `geometric-algorithms`, `geometry`, `arena`, `errors`, `naming`, `numerics`, `cache`, `trace`. Darüber liegen `protocol` (die Nachrichten an die UI), `api` (Session und Abbildung auf das Protokoll), die Transporte `wasm` und `server` und die Tests `testing` (Part-Tests und Library).
 
 Der Kernel läuft entweder als WebAssembly in einem Web Worker oder nativ hinter einem lokalen HTTP-Server (`pm-server`). Die UI spricht mit beiden dasselbe Protokoll.
 
@@ -122,7 +122,7 @@ Das baut den Kernel nach `apps/web/public/kernel/pm_wasm.wasm` und startet Vite.
 npm run dev:native
 ```
 
-Das startet `pm-server` (Port 7001) und Vite zusammen; die Seiten dieses Vite sprechen ohne weiteres mit dem nativen Kernel. Eine Seite kann den Kernel auch selbst wählen: `?kernel=worker` nimmt den WebAssembly-Kernel, `?kernel=http` den nativen. Port 7001 muss frei sein; sonst beendet sich der Kernel mit einer Meldung, und der Entwicklungsserver bricht mit ab, auch unter `--debug`. Der Server protokolliert jede Anfrage im Terminal. Fängt die Grenze eines Features einen Bug des Kernels, schreibt er eine Reproduktionsdatei nach `/tmp/purrametric-bugs`, statt die Session zu beenden.
+Das startet `pm-server` (Port 7001) und Vite zusammen; die Seiten dieses Vite sprechen ohne weiteres mit dem nativen Kernel. Eine Seite kann den Kernel auch selbst wählen: `?kernel=worker` nimmt den WebAssembly-Kernel, `?kernel=http` den nativen. Port 7001 muss frei sein; sonst beendet sich der Kernel mit einer Meldung, und der Entwicklungsserver bricht mit ab, auch unter `--debug`. Der Server protokolliert jede Anfrage im Terminal. Fängt die Grenze eines Features einen Bug des Kernels, schreibt er eine Reproduktionsdatei nach `/tmp/purrametric-bugs`, statt die Session zu beenden. Texte im Sketch brauchen Schriften: `npm run dev:native -- --fonts <verzeichnis>` gibt dem Kernel ein Verzeichnis mit TrueType-Dateien (z. B. `OpenSans-Regular.ttf`); ohne es lehnt der Kernel einen Text ab, weil seine Schrift fehlt. Schriften liegen wie der Datensatz außerhalb des Repositorys (siehe [doc/sketch-text.md](doc/sketch-text.md)).
 
 **Mit dem Debugger:**
 
@@ -249,7 +249,7 @@ cargo run --release -p pm-testing -- library run --data <daten> <id>…       # 
 cargo run --release -p pm-testing -- library audit --data <daten> --out <verzeichnis> --ids <datei>  # die Form gegen die Referenz prüfen, schreibt audit.json
 ```
 
-Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet.
+Der Lauf schreibt die Ergebnisse pro Chunk nach `kernel/library/results/` und den Bericht nach `kernel/library/report.md`; beides wird mit dem Code committet. Die Schriften der Texte (`skText`) liest er aus dem Verzeichnis `fonts` neben `<daten>` oder aus `--fonts <verzeichnis>`; welche Schriften das sind und woher sie kommen, steht in [doc/sketch-text.md](doc/sketch-text.md).
 
 Die aufbereiteten Programme können sich von den ursprünglichen Modellen unterscheiden: Beispielsweise fehlt bei gespiegelten Kreisen die ursprüngliche Laufrichtung, obwohl deren Queries den alten Sense behalten. Für den Vergleich mit den ursprünglichen Modellen gibt es deshalb ein getrenntes Manifest. Es ergänzt die Sketch-Metadaten, stellt Kreisrichtungen für Queries wieder her und verwendet die ursprünglichen STEP-Referenzen. Fehlende oder mehrdeutige Richtungen werden bei ihrer Verwendung als `Unsupported` abgelehnt. Die Geometrie primitiver Sketch-Elemente dient zur Zuordnung; generierte Namen und Suffixe bestimmen keine Richtung.
 

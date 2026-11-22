@@ -323,6 +323,37 @@ impl<P: InnerProductSpace> Nurbs<P> {
         Nurbs::wound(knots, points, weights, P::ZERO)
     }
 
+    /// The Bézier curve of `points` over [0, 1]: degree one less than the number of points, without inner knots and
+    /// weights, from the first point to the last.
+    ///
+    /// # Preconditions
+    /// At least two points.
+    ///
+    /// # Errors
+    /// [`NurbsError::Singular`] where the regularity cannot be proven, e.g. a quadratic piece whose control point lies
+    /// beyond its ends on the line through them.
+    ///
+    /// # Cost
+    /// As [`Nurbs::new`]; the knot vector is allocated.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, NurbsCurve};
+    /// use pm_numerics::Vec3;
+    ///
+    /// let q = NurbsCurve::bezier(vec![Vec3::ZERO, Vec3::new(1.0, 2.0, 0.0), Vec3::new(2.0, 0.0, 0.0)]).expect("regular");
+    /// assert!(q.eval(0.5).dist(Vec3::new(1.0, 1.0, 0.0)) < 1e-15);
+    /// ```
+    pub fn bezier(points: Vec<P>) -> Result<Nurbs<P>, NurbsError> {
+        assert!(points.len() >= 2, "a Bézier curve has at least two points");
+        let degree = points.len() - 1;
+        let knots: Vec<f64> = std::iter::repeat_n(0.0, points.len())
+            .chain(std::iter::repeat_n(1.0, points.len()))
+            .collect();
+        let knots = KnotVector::new(degree, knots, false).expect("the clamped knots of a single span");
+        Nurbs::new(Arc::new(knots), points, Vec::new())
+    }
+
     /// The periodic curve that moves by `winding` per period (see the module), checked like [`Nurbs::new`].
     ///
     /// # Preconditions
@@ -1811,6 +1842,22 @@ mod tests {
 
     use super::*;
     use crate::pieces::{Pieces, SplineEnds};
+
+    #[test]
+    fn a_bezier_curve_is_the_single_span_of_its_points() {
+        let points = vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 2.0), Vec2::new(3.0, 0.0)];
+        let knots = Arc::new(KnotVector::new(2, vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0], false).expect("valid knots"));
+        let general = NurbsCurve2::new(knots, points.clone(), Vec::new()).expect("regular");
+        let bezier = NurbsCurve2::bezier(points).expect("regular");
+        for t in [0.0, 0.3, 0.5, 1.0] {
+            assert!((bezier.eval(t) - general.eval(t)).length() < 1e-15);
+        }
+        assert_eq!(bezier.knots.degree(), 2);
+        let line = NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(1.0, 0.0)]).expect("regular");
+        assert!((line.eval(0.25) - Vec2::new(0.25, 0.0)).length() < 1e-15);
+        // A control point beyond the end on the line through the ends turns the curve back: not regular.
+        assert!(NurbsCurve2::bezier(vec![Vec2::new(0.0, 0.0), Vec2::new(3.0, 0.0), Vec2::new(1.0, 0.0)]).is_err());
+    }
 
     #[test]
     fn a_curve_held_in_a_box_lies_in_it_and_keeps_what_lies_in_it() {

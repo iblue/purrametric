@@ -17,7 +17,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 | `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline, [sketch-spline.md](sketch-spline.md) |
 | `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
 | IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
-| `skText` | 324 | nicht übersetzbar: das Programm trägt weder Lage noch Größe | – |
+| `skText` | 363 | Kernel (Text-Entity, Schriften) + Translator: Lage und Größe stehen im Initial Guess | Zweig Text, [sketch-text.md](sketch-text.md) |
 | Surface-Extrude/Revolve (`surfaceEntities`, `bodyType SURFACE`) | ~260 | Translator (Solid ignoriert `surfaceEntities`), Kernel hat Surface | ich |
 | Faces als Profil (`region query CAP_FACE`, `SWEPT_FACE`, `SPLIT`, `COPY`, `MERGE`, `qUnion`) | ~290 | Kernel: Extrude einer planaren Face | ich |
 | `assignVariable` | 131 | Programmleser: `getVariable` durch den Wert ersetzen | ich |
@@ -44,4 +44,4 @@ Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Bui
 - IMPRINT-Face-Query als Filter über alle passenden Regionen, Transform-Feature (Zweig): 7018.
 - Shell (Hollow), Splines, Sheets im Vergleich, TDD-Stücke, Start-Offset und Draft beim Extrude (Branches), Schnittpunkt von Kurven bei der größten Annäherung: 7693. Originalmodelle 6542; ihr Lauf braucht `--jobs 4`, mehr Worker überschreiten zusammen 6 GB.
 
-Nicht erreichbar in den aufbereiteten Programmen: `skText` (324 Teile) und `skEllipticalArc` (34), deren Programme keine Geometrie tragen (nur Text und Schrift, bzw. `{}`).
+Nicht erreichbar in den aufbereiteten Programmen: `skEllipticalArc` (34), deren Programme keine Geometrie tragen (`{}`). `skText` ist erreichbar: Lage, Richtung und Höhe eines Textes stehen im Initial Guess seines Sketches (`skSetInitialGuess`), siehe [sketch-text.md](sketch-text.md); von den 363 Teilen sind damit 282 korrekt.

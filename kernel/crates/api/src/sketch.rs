@@ -6,10 +6,12 @@
 //! in a model view at the quality its request asks for, in the open sketch at the default ([`default_quality`]).
 
 use std::convert::Infallible;
+use std::sync::Arc;
 
 use pm_analysis::MeshQuality;
 use pm_features::prelude::*;
 use pm_features::{FeatureError, Need, ReferenceError, SketchEntry, State};
+use pm_font::FontSource;
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{CubicEnds, Curve, Frame};
 use pm_naming::{Name, Reference, Token};
@@ -25,9 +27,9 @@ use pm_protocol::sketch::{
 };
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, Derivation, DerivationKind, Derived, DerivedKey, DimensionGeometry,
-    EllipseEntity, EllipticalArcEntity, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G,
+    EllipseEntity, EllipticalArcEntity, EntityCurve, EntityGeometry, EntityId, FIRST_YIELDED, GeometricConstraint as G,
     InterpolatingSplineEntity, LineEntity, MeasuredDimension, PointEntity, Region, Shape, Sketch, SketchEdit,
-    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, ValueConstraint as V, snap_points,
+    SketchObject, SketchRef, SnapAxis, SnapCurve, SnapKind, TextContent, TextEntity, ValueConstraint as V, snap_points,
 };
 
 use crate::errors::Refusal;
@@ -52,6 +54,8 @@ pub struct SketchScope<'a> {
     pub sketch: &'a Sketch,
     /// The state before the sketch.
     pub input: &'a State,
+    /// Where the fonts of texts come from.
+    pub fonts: &'a dyn FontSource,
 }
 
 /// The edits of a batch of operations, with the names of the request resolved. A name of an object outside the sketch
@@ -94,8 +98,15 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
             Ok::<(), Infallible>(())
         };
         match op {
+            // A text refers to its two points; its content needs no reference.
+            SketchOp::AddEntity {
+                geometry: EntitySpec::Text { origin, top, .. },
+                ..
+            } => nested.extend([*origin, *top]),
             SketchOp::AddEntity { geometry, .. } => {
-                let Ok(_) = entity_of(geometry, &mut collect);
+                let Ok(_) = entity_of(geometry, &mut collect, |_, _| {
+                    unreachable!("a text is collected by its points above")
+                });
             }
             SketchOp::AddShape { shape, .. } => {
                 let Ok(_) = shape_of(shape, &mut collect);
@@ -110,7 +121,8 @@ fn outside(ops: &[SketchOp], names: &NameTable, sketch: &Sketch) -> Result<Vec<N
             | SketchOp::SetValue { constraint: r, .. }
             | SketchOp::SetLabel { constraint: r, .. }
             | SketchOp::RemoveDerivation { derivation: r }
-            | SketchOp::SetDerivationKind { derivation: r, .. } => nested.push(*r),
+            | SketchOp::SetDerivationKind { derivation: r, .. }
+            | SketchOp::SetText { entity: r, .. } => nested.push(*r),
             SketchOp::MergePoints { keep: a, remove: b } | SketchOp::Split { entity: a, at: b } => {
                 nested.extend([*a, *b]);
             }
@@ -179,8 +191,12 @@ impl<'a> Translation<'a> {
                 position: Vec3::from(*position),
             },
             SketchOp::AddEntity { geometry, construction } => SketchEdit::AddEntity {
-                geometry: entity_of(geometry, r)?,
+                geometry: entity_of(geometry, r, |text, font| text_content(text, font, self.scope.fonts))?,
                 construction: *construction,
+            },
+            SketchOp::SetText { entity, text, font } => SketchEdit::SetText {
+                entity: r(entity)?,
+                content: text_content(text, font, self.scope.fonts)?,
             },
             SketchOp::AddShape { shape, construction } => SketchEdit::AddShape {
                 shape: shape_of(shape, r)?,
@@ -648,7 +664,8 @@ fn creates(op: &SketchOp) -> Option<u32> {
         | SketchOp::SetValue { .. }
         | SketchOp::SetLabel { .. }
         | SketchOp::RemoveDerivation { .. }
-        | SketchOp::SetDerivationKind { .. } => Some(0),
+        | SketchOp::SetDerivationKind { .. }
+        | SketchOp::SetText { .. } => Some(0),
         SketchOp::Split { .. } | SketchOp::Trim { .. } | SketchOp::Derive { .. } => None,
     }
 }
@@ -677,8 +694,21 @@ pub fn known(id: NameId, names: &NameTable) -> Result<Name, Refusal> {
         .ok_or_else(|| Refusal::BadRequest(format!("the session has no name {}", id.0)))
 }
 
-/// The kernel's geometry of an entity of the wire, with `r` translating each reference to a point.
-fn entity_of<R, Q, X>(spec: &EntitySpec<R>, mut r: impl FnMut(&R) -> Result<Q, X>) -> Result<EntityGeometry<Q>, X> {
+/// The content of a text: `text` set in the font `font` of `fonts`.
+///
+/// # Errors
+/// [`Refusal::Font`] if the font is missing or cannot be read, or the text cannot be set in it.
+pub(crate) fn text_content(text: &str, font: &str, fonts: &dyn FontSource) -> Result<Arc<TextContent>, Refusal> {
+    TextContent::set(text, font, fonts).map(Arc::new).map_err(Refusal::Font)
+}
+
+/// The kernel's geometry of an entity of the wire, with `r` translating each reference to a point and `content`
+/// setting the string of a text in its font.
+fn entity_of<R, Q, X>(
+    spec: &EntitySpec<R>,
+    mut r: impl FnMut(&R) -> Result<Q, X>,
+    content: impl FnOnce(&str, &str) -> Result<Arc<TextContent>, X>,
+) -> Result<EntityGeometry<Q>, X> {
     Ok(match spec {
         EntitySpec::Point { point } => EntityGeometry::Point(PointEntity { point: r(point)? }),
         EntitySpec::Line { start, end } => EntityGeometry::Line(LineEntity {
@@ -726,6 +756,16 @@ fn entity_of<R, Q, X>(spec: &EntitySpec<R>, mut r: impl FnMut(&R) -> Result<Q, X
                 ends: spline_ends_of(*ends),
             })
         }
+        EntitySpec::Text {
+            origin,
+            top,
+            text,
+            font,
+        } => EntityGeometry::Text(TextEntity {
+            origin: r(origin)?,
+            top: r(top)?,
+            content: content(text, font)?,
+        }),
     })
 }
 
@@ -830,6 +870,12 @@ fn entity_spec<Q, R>(geometry: &EntityGeometry<Q>, mut r: impl FnMut(&Q) -> R) -
         EntityGeometry::InterpolatingSpline(s) => EntitySpec::InterpolatingSpline {
             points: s.points.iter().map(&mut r).collect(),
             ends: spline_ends_spec(s.ends),
+        },
+        EntityGeometry::Text(t) => EntitySpec::Text {
+            origin: r(&t.origin),
+            top: r(&t.top),
+            text: t.content.text().to_string(),
+            font: t.content.font().to_string(),
         },
     }
 }
@@ -1104,7 +1150,10 @@ pub fn sketch_view(
             geometry: entity_spec(&sketch.named_geometry(id), |p| names.id(p)),
             construction: e.construction,
             defined: analysis.is_determined(&e.name),
-            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id, default_quality()), None)),
+            polylines: entity_polylines(sketch, id, default_quality())
+                .iter()
+                .map(|polyline| writer.push_f32(&flat(polyline, None)))
+                .collect(),
             derivation: e.derivation.map(|d| names.id(&sketch.derivation(d).name)),
         })
         .collect();
@@ -1169,7 +1218,10 @@ pub fn sketch_display(
         .map(|(id, e)| SketchCurveView {
             entity: names.id(&e.name),
             curve: sketch.entity_curve(id).ok().flatten().map(|c| curve_kind(&c.curve)),
-            polyline: writer.push_f32(&flat(&entity_polyline(sketch, id, quality), Some(frame))),
+            polylines: entity_polylines(sketch, id, quality)
+                .iter()
+                .map(|polyline| writer.push_f32(&flat(polyline, Some(frame))))
+                .collect(),
         })
         .collect();
     SketchDisplay {
@@ -1194,10 +1246,10 @@ pub fn sketch_display(
     }
 }
 
-/// Points along an entity in the sketch's coordinates: its curve sampled at `quality`; the point of a
-/// point entity; for an entity without a valid curve at its solved position (degenerate) its points, which is what
-/// is left of it to see.
-fn entity_polyline(sketch: &Sketch, id: EntityId, quality: MeshQuality) -> Vec<Vec3> {
+/// Polylines along an entity in the sketch's coordinates, one per connected piece: its curve sampled at `quality`, of
+/// a text each contour of its outline (its strokes in their order, joined); the point of a point entity; for an entity
+/// without a valid curve at its solved position (degenerate) its points, which is what is left of it to see.
+fn entity_polylines(sketch: &Sketch, id: EntityId, quality: MeshQuality) -> Vec<Vec<Vec3>> {
     let points = || {
         sketch
             .entity(id)
@@ -1207,9 +1259,32 @@ fn entity_polyline(sketch: &Sketch, id: EntityId, quality: MeshQuality) -> Vec<V
             .map(|p| sketch.point(p).position)
             .collect()
     };
+    let sample = |c: &EntityCurve| c.curve.polyline(c.t0, c.t1, quality.chord(), Some(quality.angle()));
+    if let EntityGeometry::Text(text) = &sketch.entity(id).geometry {
+        let Ok(strokes) = sketch.entity_curves(id) else {
+            return vec![points()];
+        };
+        let mut strokes = strokes.into_iter();
+        return text
+            .content
+            .outline()
+            .contours()
+            .iter()
+            .map(|contour| {
+                let mut polyline: Vec<Vec3> = Vec::new();
+                for stroke in strokes.by_ref().take(contour.len()) {
+                    let sampled = sample(&stroke.curve);
+                    // Each stroke begins where the one before it ends.
+                    let skip = usize::from(!polyline.is_empty());
+                    polyline.extend(sampled.into_iter().skip(skip));
+                }
+                polyline
+            })
+            .collect();
+    }
     match sketch.entity_curve(id) {
-        Ok(Some(c)) => c.curve.polyline(c.t0, c.t1, quality.chord(), Some(quality.angle())),
-        Ok(None) | Err(_) => points(),
+        Ok(Some(c)) => vec![sample(&c)],
+        Ok(None) | Err(_) => vec![points()],
     }
 }
 
@@ -1291,8 +1366,8 @@ mod tests {
         let sketch = square(10.0);
         let (line, _) = sketch.entities().next().expect("a line");
         assert_eq!(
-            entity_polyline(&sketch, line, default_quality()),
-            vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)]
+            entity_polylines(&sketch, line, default_quality()),
+            vec![vec![Vec3::ZERO, Vec3::new(10.0, 0.0, 0.0)]]
         );
     }
 
@@ -1303,6 +1378,7 @@ mod tests {
         let scope = SketchScope {
             sketch: &sketch,
             input: &input,
+            fonts: &pm_font::NoFonts,
         };
         let line = |start, end| SketchOp::AddEntity {
             geometry: EntitySpec::Line { start, end },

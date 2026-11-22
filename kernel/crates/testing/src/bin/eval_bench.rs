@@ -78,7 +78,7 @@ impl Checksum {
 
 /// The part of `content`, restored and ready to regenerate.
 fn restored(content: &str) -> Part {
-    let opened = read_part(content).expect("a part reads");
+    let opened = read_part(content, &pm_font::NoFonts).expect("a part reads");
     let sink = Arc::new(BugFiles::new(
         std::env::temp_dir().join("pm-eval-bench"),
         "bench".to_string(),

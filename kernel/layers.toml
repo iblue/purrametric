@@ -10,17 +10,17 @@
 [crates]
 testing = [
   "api", "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "oriented-geometry",
-  "topology", "sketch", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "arena",
+  "topology", "sketch", "font", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "arena",
 ]
 server = ["api", "protocol"]
 wasm = ["api", "protocol"]
 api = [
-  "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "topology", "sketch",
+  "protocol", "features", "exchange", "operations", "analysis", "face-algorithms", "topology", "sketch", "font",
   "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "arena",
 ]
 protocol = []
 features = [
-  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "geometric-algorithms",
+  "operations", "analysis", "face-algorithms", "oriented-geometry", "topology", "sketch", "font", "geometric-algorithms",
   "geometry", "numerics", "naming", "errors", "trace", "cache", "arena",
 ]
 exchange = [
@@ -40,7 +40,8 @@ face-algorithms = [
 ]
 oriented-geometry = ["topology", "geometry", "numerics", "naming", "errors", "trace", "arena"]
 topology = ["geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
-sketch = ["geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
+sketch = ["font", "geometric-algorithms", "geometry", "numerics", "naming", "errors", "trace", "cache", "arena"]
+font = ["numerics"]
 geometric-algorithms = ["geometry", "numerics", "errors", "trace", "cache"]
 geometry = ["numerics", "errors", "trace", "cache"]
 arena = ["errors", "numerics", "trace"]

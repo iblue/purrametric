@@ -173,7 +173,10 @@ impl Derived {
         if let Some(e) = self.entities.iter().find(|e| {
             matches!(
                 e.geometry,
-                EntityGeometry::Ellipse(_) | EntityGeometry::EllipticalArc(_) | EntityGeometry::InterpolatingSpline(_)
+                EntityGeometry::Ellipse(_)
+                    | EntityGeometry::EllipticalArc(_)
+                    | EntityGeometry::InterpolatingSpline(_)
+                    | EntityGeometry::Text(_)
             )
         }) {
             return Err(SketchError::NotOffsettable(source_of(&e.key)));
@@ -205,7 +208,8 @@ impl Derived {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => None,
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => None,
         }
     }
 
@@ -358,7 +362,8 @@ impl Derived {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("a chain holds lines and arcs")
             }
         }
@@ -501,7 +506,8 @@ impl Derived {
             | EntityGeometry::Circle(_)
             | EntityGeometry::Ellipse(_)
             | EntityGeometry::EllipticalArc(_)
-            | EntityGeometry::InterpolatingSpline(_) => {
+            | EntityGeometry::InterpolatingSpline(_)
+            | EntityGeometry::Text(_) => {
                 panic!("an arc of the chain is an arc of the yield")
             }
         }

@@ -51,7 +51,7 @@ fn every_part_test_of_the_repository_passes() {
 fn the_meshes_around_a_seam_through_windows_enclose_the_solid() {
     let file = repository_parts().join("bugs/windows-of-two-rows-covering-every-meridian-of-a-cylinder.part.json");
     let content = std::fs::read_to_string(file).expect("the part file reads");
-    let opened = read_part(&content).expect("the part reads");
+    let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
     let sink = Arc::new(BugFiles::new(
         std::env::temp_dir().join("pm-parts-test"),
         "test".to_string(),

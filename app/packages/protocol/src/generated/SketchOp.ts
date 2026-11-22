@@ -90,7 +90,19 @@ constraint: SketchRef,
 /**
  * Its new value, in millimetres or radians as the constraint measures.
  */
-value: number, } | { "type": "setLabel", 
+value: number, } | { "type": "setText", 
+/**
+ * The text.
+ */
+entity: SketchRef, 
+/**
+ * The string, `\n` between its lines.
+ */
+text: string, 
+/**
+ * The name of the font.
+ */
+font: string, } | { "type": "setLabel", 
 /**
  * The dimension.
  */

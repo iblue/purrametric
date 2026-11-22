@@ -249,6 +249,35 @@ export function DirectionToggle({ pressed, change, label = 'pm.reverse' }: Direc
   );
 }
 
+/** Properties of a field of a string the user types. */
+export interface TextFieldProps {
+  readonly label: MessageKey;
+  readonly value: string;
+  /** Whether the string may have several lines (Enter begins a new one). */
+  readonly multiline?: boolean;
+  readonly change: (value: string) => void;
+}
+
+/** A string the user types, e.g. the text of a sketch, with its label. */
+export function TextField({ label, value, multiline = false, change }: TextFieldProps) {
+  const t = useTranslate();
+  const id = useId();
+  return (
+    <div className="pm-row">
+      <label className="pm-label" htmlFor={id}>
+        {t(label)}
+      </label>
+      <span className="pm-field">
+        {multiline ? (
+          <textarea id={id} className="pm-input" value={value} onChange={(event) => change(event.target.value)} />
+        ) : (
+          <input id={id} className="pm-input" value={value} onChange={(event) => change(event.target.value)} />
+        )}
+      </span>
+    </div>
+  );
+}
+
 /** Properties of a check box. */
 export interface CheckFieldProps {
   readonly label: MessageKey;

@@ -168,10 +168,14 @@ pub enum Token {
     Instance = 76,
     /// Feature: bodies moved by a rigid motion, in place or as copies.
     Transform = 77,
+    /// Entity of a sketch: a text set in a font.
+    Text = 78,
+    /// A curve of a text in a sketch: one piece of the outline of its glyphs, numbered through the text.
+    Stroke = 79,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Transform as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::Stroke as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -253,6 +257,8 @@ impl Token {
         Token::CircularPattern,
         Token::Instance,
         Token::Transform,
+        Token::Text,
+        Token::Stroke,
     ];
 
     /// The stored value.
@@ -355,6 +361,8 @@ impl Token {
             Token::CircularPattern => "CircularPattern",
             Token::Instance => "Instance",
             Token::Transform => "Transform",
+            Token::Text => "Text",
+            Token::Stroke => "Stroke",
         }
     }
 }
@@ -430,7 +438,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 77] = [
+    const STORED: [(Token, u16); 79] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -508,6 +516,8 @@ mod tests {
         (Token::CircularPattern, 75),
         (Token::Instance, 76),
         (Token::Transform, 77),
+        (Token::Text, 78),
+        (Token::Stroke, 79),
     ];
 
     #[test]

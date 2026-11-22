@@ -58,7 +58,6 @@ use crate::area_sense;
 use crate::curve::EntityCurve;
 use crate::error::SketchError;
 use crate::graph::Arrangement;
-use crate::id::SketchObject;
 use crate::loops::{SketchLoop, SketchSegment};
 use crate::order::{counterclockwise, departure};
 use crate::sketch::Sketch;
@@ -257,17 +256,13 @@ impl Region {
                 if *entity == segment.entity {
                     return None;
                 }
-                let Ok(SketchObject::Entity(id)) = sketch.object(entity) else {
+                let curve = sketch.named_curve(entity).ok().flatten().unwrap_or_else(|| {
                     panic!(
-                        "the bound {} of a region of the sketch is no entity of it",
+                        "the bound {} of a region of the sketch is an entity or a stroke of it with a curve: the \
+                         regions fail for a degenerate one",
                         entity.to_text()
-                    );
-                };
-                let curve = sketch
-                    .entity_curve(id)
-                    .ok()
-                    .flatten()
-                    .expect("an entity that bounds a region has a curve: the regions fail for a degenerate one");
+                    )
+                });
                 segment.lies_on(&curve).then_some(entity)
             },
         ))

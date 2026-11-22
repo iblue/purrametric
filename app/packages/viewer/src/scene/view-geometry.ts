@@ -472,8 +472,11 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       if (selected !== undefined && !selected.has(sketch.feature) && !selected.has(curve.entity)) {
         continue;
       }
-      curves.push({ name: curve.entity, points: curve.polyline });
-      bounds.addPoints(curve.polyline);
+      // A curve of several pieces (the contours of a text) is drawn piece by piece under its one name.
+      for (const polyline of curve.polylines) {
+        curves.push({ name: curve.entity, points: polyline });
+        bounds.addPoints(polyline);
+      }
     }
     if (selected === undefined || selected.has(sketch.feature)) {
       for (const { point, position } of sketch.points) {

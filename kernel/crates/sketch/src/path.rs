@@ -212,7 +212,7 @@ impl Sketch {
     /// At least one entity; every entity exists in this sketch.
     ///
     /// # Errors
-    /// [`SketchError::WrongEntityKind`] for a point entity; [`SketchError::Degenerate`] for an entity without a valid
+    /// [`SketchError::WrongEntityKind`] for a point entity or a text; [`SketchError::Degenerate`] for an entity without a valid
     /// curve; [`SketchError::Crowded`] with the entities at ends that lie in a chain of close points, as for the
     /// regions; [`SketchError::NotAChain`] with the entities at an end that joins more than two of them, sorted.
     ///

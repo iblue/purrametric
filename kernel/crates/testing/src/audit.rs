@@ -18,6 +18,7 @@
 //! Solids are compared as one shape, not in pairs: rule 1 does not need the pairs, and the count of solids is already
 //! the business of the comparison.
 
+use pm_font::FontSource;
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::Path;
@@ -405,11 +406,12 @@ pub fn audit(
     sketches: Option<&SketchSources>,
     reference: &[u8],
     bugs: &Path,
+    fonts: &dyn FontSource,
     started: &mut dyn FnMut(BuildStage),
 ) -> LibraryAudit {
     let start = Instant::now();
     let mut result = match catch_unwind(AssertUnwindSafe(|| {
-        compared(id, program, sketches, reference, bugs, started)
+        compared(id, program, sketches, reference, bugs, fonts, started)
     })) {
         Ok(Ok(part)) => {
             let outcome = part.outcome().kind().to_string();
@@ -847,7 +849,9 @@ mod tests {
     fn a_part_is_audited_against_its_reference_through_the_stages_of_its_build() {
         let bugs = directory("audit");
         let mut stages = Vec::new();
-        let same = audit("id", &block(5.0, ""), None, BOX, &bugs, &mut |s| stages.push(s));
+        let same = audit("id", &block(5.0, ""), None, BOX, &bugs, &pm_font::NoFonts, &mut |s| {
+            stages.push(s)
+        });
         assert!(same.ok, "{same:?}");
         assert_eq!(same.outcome, "Correct");
         assert_eq!(same.reason, "");
@@ -856,14 +860,22 @@ mod tests {
         assert!(shape.ours_to_reference.distance < 1e-9);
         assert!(shape.ours_to_reference.samples > 0 && shape.reference_to_ours.samples > 0);
 
-        let thicker = audit("id", &block(5.1, ""), None, BOX, &bugs, &mut |_| {});
+        let thicker = audit("id", &block(5.1, ""), None, BOX, &bugs, &pm_font::NoFonts, &mut |_| {});
         assert!(!thicker.ok);
         assert!(
             thicker.reason.starts_with("our shape lies off the reference"),
             "{thicker:?}"
         );
 
-        let unread = audit("id", &block(5.0, ""), None, b"no step file", &bugs, &mut |_| {});
+        let unread = audit(
+            "id",
+            &block(5.0, ""),
+            None,
+            b"no step file",
+            &bugs,
+            &pm_font::NoFonts,
+            &mut |_| {},
+        );
         assert!(!unread.ok);
         assert_eq!(unread.outcome, "ReferenceFailed");
         assert_eq!(unread.shape, None);

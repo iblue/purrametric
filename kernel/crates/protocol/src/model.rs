@@ -266,10 +266,12 @@ pub struct PlaneDisplay {
 pub struct SketchCurveView {
     /// The entity.
     pub entity: NameId,
-    /// The kind of its curve; empty for a point entity, or an entity that is degenerate where it was solved.
+    /// The kind of its curve; empty for a point entity, a text (whose curves are its strokes), or an entity that is
+    /// degenerate where it was solved.
     pub curve: Option<CurveKind>,
-    /// Points along the curve: `x, y, z` per point.
-    pub polyline: F32Buffer,
+    /// Points along its curves: `x, y, z` per point, one polyline per connected piece (the curve of most entities, a
+    /// contour of a text).
+    pub polylines: Vec<F32Buffer>,
 }
 
 #[cfg(test)]

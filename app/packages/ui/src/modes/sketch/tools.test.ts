@@ -13,6 +13,7 @@ import {
   SLOT_TOOL,
   SPLINE_TOOL,
   TANGENT_ARC_TOOL,
+  TEXT_TOOL,
   THREE_POINT_ARC_TOOL,
 } from './drawing-tools';
 import { DIMENSION_TOOL, SELECT_TOOL, TRIM_TOOL } from './editing-tools';
@@ -21,15 +22,28 @@ import { type Candidate, OFFSET_PAGE } from './dimensions';
 import { lookupSketch } from './sketch-model';
 import { LINE_1, MODEL, MODEL_LOOKUP, TEST_LOOKUP, TEST_SKETCH } from './sketch.fixture';
 import type { SketchHit, Snap, SnapTarget } from './snap';
-import { instantiate, NO_PREVIEW, type SketchTool, type ToolContext, type ToolEffect, type ToolEvent } from './tools';
+import {
+  DEFAULT_TEXT_FONT,
+  instantiate,
+  NO_PREVIEW,
+  type SketchTool,
+  type ToolContext,
+  type ToolEffect,
+  type ToolEvent,
+} from './tools';
 
 function context(construction = false): ToolContext {
-  return { construction, lookup: TEST_LOOKUP, outside: NO_OUTSIDE_CURVES };
+  return { construction, text: { text: '', font: DEFAULT_TEXT_FONT }, lookup: TEST_LOOKUP, outside: NO_OUTSIDE_CURVES };
 }
 
 /** The tools' context with the model before the sketch. */
 function modelContext(): ToolContext {
-  return { construction: false, lookup: MODEL_LOOKUP, outside: NO_OUTSIDE_CURVES };
+  return {
+    construction: false,
+    text: { text: '', font: DEFAULT_TEXT_FONT },
+    lookup: MODEL_LOOKUP,
+    outside: NO_OUTSIDE_CURVES,
+  };
 }
 
 function free(x: number, y: number, inference: Snap['inference'] = null): Snap {
@@ -482,6 +496,41 @@ describe('SPLINE_TOOL', () => {
   });
 });
 
+describe('TEXT_TOOL', () => {
+  const words = { ...context(), text: { text: 'Ab\nc', font: 'Tinos-Bold.ttf' } };
+
+  it('places the text from the start of its baseline to the point above it, with the string and the font of the page', () => {
+    const { effects } = run(
+      TEXT_TOOL,
+      [event('down', snapped(0, 0, { kind: 'point', point: 2 })), event('down', free(0, 5))],
+      words,
+    );
+    expect(batch(effects)).toEqual([
+      { type: 'addPoint', position: [0, 5, 0] },
+      {
+        type: 'addEntity',
+        geometry: { type: 'text', origin: name(2), top: created(0), text: 'Ab\nc', font: 'Tinos-Bold.ttf' },
+        construction: false,
+      },
+    ]);
+  });
+
+  it('drafts the text at the pointer after the first click, and nothing without a string or at the first click', () => {
+    const instance = instantiate<Snap | null>(TEXT_TOOL);
+    expect(instance.draft(free(1, 1), words)).toBeNull();
+    instance.handle(event('down', free(0, 0)), words);
+    expect(instance.draft(free(0, 3), words)?.at(-1)).toMatchObject({ geometry: { type: 'text', text: 'Ab\nc' } });
+    expect(instance.draft(free(0, 0), words)).toBeNull();
+    expect(instance.draft(free(0, 3), context())).toBeNull();
+    expect(instance.preview(free(0, 3)).segments).toEqual([
+      [
+        [0, 0, 0],
+        [0, 3, 0],
+      ],
+    ]);
+  });
+});
+
 describe('POINT_TOOL', () => {
   it('places a point entity on a new point', () => {
     expect(batch(run(POINT_TOOL, [event('down', free(2, 2))]).effects)).toEqual([
@@ -702,7 +751,12 @@ describe('SELECT_TOOL', () => {
     });
     const click = event('doubleClick', free(5, 0), { kind: 'curve', name: LINE_1, position: [5, 0, 0] });
     expect(
-      run(SELECT_TOOL, [click], { construction: false, lookup: offset, outside: NO_OUTSIDE_CURVES }).effects,
+      run(SELECT_TOOL, [click], {
+        construction: false,
+        text: { text: '', font: DEFAULT_TEXT_FONT },
+        lookup: offset,
+        outside: NO_OUTSIDE_CURVES,
+      }).effects,
     ).toEqual([
       {
         type: 'dimension',

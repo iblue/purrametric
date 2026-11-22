@@ -120,6 +120,8 @@ export function entityPoints(geometry: ViewGeometry): readonly NameId[] {
       return [geometry.center, geometry.major, geometry.minor, geometry.start, geometry.mid, geometry.end];
     case 'interpolatingSpline':
       return geometry.points;
+    case 'text':
+      return [geometry.origin, geometry.top];
   }
 }
 

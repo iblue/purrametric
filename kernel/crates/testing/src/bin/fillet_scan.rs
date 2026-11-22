@@ -49,7 +49,7 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
 }
 
 fn run(content: &str, radius_of: impl Fn(f64) -> f64) -> Option<(f64, String)> {
-    let mut opened = read_part(content).ok()?;
+    let mut opened = read_part(content, &pm_font::NoFonts).ok()?;
     let at = opened.features.iter().rposition(|f| matches!(f, Feature::Fillet(_)))?;
     let old = opened.features[at].clone();
     let Feature::Fillet(f) = &old else { return None };

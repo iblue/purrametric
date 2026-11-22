@@ -23,6 +23,7 @@ pm-errors = { path = "../errors" }
 pm-exchange = { path = "../exchange" }
 pm-face-algorithms = { path = "../face-algorithms" }
 pm-features = { path = "../features" }
+pm-font = { path = "../font" }
 pm-geometric-algorithms = { path = "../geometric-algorithms" }
 pm-geometry = { path = "../geometry" }
 pm-naming = { path = "../naming" }
@@ -38,6 +39,9 @@ serde_json.workspace = true
 sha2.workspace = true
 toml.workspace = true
 zip.workspace = true
+
+[dev-dependencies]
+pm-font = { path = "../font", features = ["test-support"] }
 
 [lints]
 workspace = true

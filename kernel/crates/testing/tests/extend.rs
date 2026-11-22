@@ -34,7 +34,7 @@ fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
         if !SHEET_MARKS.iter().any(|mark| content.contains(mark)) {
             continue;
         }
-        let opened = read_part(&content).expect("the part reads");
+        let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
         let sink = Arc::new(BugFiles::new(
             std::env::temp_dir().join("pm-extend-test"),
             "test".to_string(),
@@ -93,7 +93,7 @@ fn every_boundary_edge_of_every_sheet_extends_to_a_valid_sheet_or_is_refused() {
 fn extension(test: &str, edge: &str, distance: f64) -> Option<FeatureError> {
     let file = repository_parts().join(format!("{test}.part.json"));
     let content = std::fs::read_to_string(file).expect("the part file reads");
-    let opened = read_part(&content).expect("the part reads");
+    let opened = read_part(&content, &pm_font::NoFonts).expect("the part reads");
     let sink = Arc::new(BugFiles::new(
         std::env::temp_dir().join("pm-extend-test"),
         "test".to_string(),

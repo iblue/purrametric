@@ -150,5 +150,5 @@ export {
   sketchProfile,
   type ViewObject,
   viewObjects,
-  viewPolyline,
+  viewPolylines,
 } from './views';

@@ -86,4 +86,20 @@ points: Array<R>,
 /**
  * How the ends are fixed.
  */
-ends: SplineEndsSpec, };
+ends: SplineEndsSpec, } | { "type": "text", 
+/**
+ * The start of the baseline of the first line.
+ */
+origin: R, 
+/**
+ * The point above `origin` by the height.
+ */
+top: R, 
+/**
+ * The string, `\n` between its lines.
+ */
+text: string, 
+/**
+ * The name of the font, e.g. `OpenSans-Regular.ttf`, one the kernel's fonts have.
+ */
+font: string, };

@@ -212,8 +212,10 @@ fn parts(mode: &str, mut args: impl Iterator<Item = String>) -> Vec<(String, Par
             for id in args {
                 let Ok(program) = library.program(&id) else { continue };
                 let Ok(sketches) = library.sketches(&id) else { continue };
-                if let Ok(t) =
-                    FeatureScriptTranslator.translate_with_sketches(&program, sketches.as_ref(), sink(), &mut |_| {})
+                if let Ok(t) = (FeatureScriptTranslator {
+                    fonts: &pm_font::NoFonts,
+                })
+                .translate_with_sketches(&program, sketches.as_ref(), sink(), &mut |_| {})
                     && t.result.is_ok()
                 {
                     parts.push((id, t.part));
@@ -223,7 +225,7 @@ fn parts(mode: &str, mut args: impl Iterator<Item = String>) -> Vec<(String, Par
         "parts" => {
             for file in args {
                 let content = std::fs::read_to_string(&file).expect("a part file reads");
-                let opened = read_part(&content).expect("a part reads");
+                let opened = read_part(&content, &pm_font::NoFonts).expect("a part reads");
                 let mut part = Part::restore(sink(), opened.features, opened.rollback, opened.counters);
                 if part.regenerate(0).is_ok() {
                     parts.push((file, part));

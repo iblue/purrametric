@@ -465,7 +465,7 @@ fn bug_sink(name: &str) -> Arc<BugFiles> {
 /// The world before the last fillet of a part.
 fn before_fillet(parts: &Path, part: &str) -> World {
     let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
-    let mut opened = read_part(&content).expect("a valid part file");
+    let mut opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
     let at = opened
         .features
         .iter()
@@ -480,7 +480,7 @@ fn before_fillet(parts: &Path, part: &str) -> World {
 /// A built part, every feature.
 fn built(parts: &Path, part: &str) -> World {
     let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
-    let opened = read_part(&content).expect("a valid part file");
+    let opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
     let mut p = Part::restore(bug_sink(part), opened.features, opened.rollback, opened.counters);
     p.regenerate(0).expect("the part builds");
     p.current().world().clone()
@@ -962,7 +962,7 @@ fn sized(feature: &Feature, size: f64) -> Option<Feature> {
 fn run_part(parts: &Path, part: &str, radius: Option<f64>) -> Stopped {
     let run = |level: TraceLevel| {
         let content = fs::read_to_string(parts.join(format!("{part}.part.json"))).expect("the part file");
-        let mut opened = read_part(&content).expect("a valid part file");
+        let mut opened = read_part(&content, &pm_font::NoFonts).expect("a valid part file");
         if let Some(size) = radius {
             let at = opened
                 .features

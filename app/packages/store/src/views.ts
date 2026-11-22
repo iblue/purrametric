@@ -62,19 +62,20 @@ export type ViewObject =
   | { readonly kind: 'sketchCurve'; readonly curve: CurveKind | null };
 
 /** The polylines of the edges and sketch curves of every view asked for so far; a view never changes. */
-const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonly number[]>>();
+const POLYLINES_OF_VIEWS = new WeakMap<ComposedView, ReadonlyMap<NameId, readonly (readonly number[])[]>>();
 
 /**
- * The polyline of an edge, a curve of a sketch or a vertex (a single point) of a view in world coordinates, `x, y, z`
- * per point, or none if the view has no such object. An edge on several faces has the same polyline on each.
+ * The polylines of an edge, a curve of a sketch or a vertex (a single point) of a view in world coordinates, `x, y, z`
+ * per point, one per connected piece (one for an edge, a vertex and most curves of a sketch, one per contour of a
+ * text), or none if the view has no such object. An edge on several faces has the same polyline on each.
  *
  * # Cost
  * O(faces + points of their edges and vertices + sketch curves) the first time for a view, O(1) after.
  */
-export function viewPolyline(view: ComposedView, name: NameId): readonly number[] | null {
+export function viewPolylines(view: ComposedView, name: NameId): readonly (readonly number[])[] | null {
   let polylines = POLYLINES_OF_VIEWS.get(view);
   if (polylines === undefined) {
-    const found = new Map<NameId, readonly number[]>();
+    const found = new Map<NameId, readonly (readonly number[])[]>();
     for (const mesh of view.faces.values()) {
       const at = (index: number) => [
         mesh.positions[3 * index] ?? 0,
@@ -82,15 +83,18 @@ export function viewPolyline(view: ComposedView, name: NameId): readonly number[
         mesh.positions[3 * index + 2] ?? 0,
       ];
       for (const edge of mesh.edges) {
-        found.set(edge.edge, Array.from(edge.indices).flatMap(at));
+        found.set(edge.edge, [Array.from(edge.indices).flatMap(at)]);
       }
       for (const vertex of mesh.vertices) {
-        found.set(vertex.vertex, at(vertex.index));
+        found.set(vertex.vertex, [at(vertex.index)]);
       }
     }
     for (const sketch of view.sketches) {
       for (const curve of sketch.curves) {
-        found.set(curve.entity, Array.from(curve.polyline));
+        found.set(
+          curve.entity,
+          curve.polylines.map((polyline) => Array.from(polyline)),
+        );
       }
     }
     POLYLINES_OF_VIEWS.set(view, found);

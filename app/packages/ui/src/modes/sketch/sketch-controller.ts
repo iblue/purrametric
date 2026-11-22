@@ -2,7 +2,7 @@
 // hit-tested against the sketch as drawn and the model before it), carries out the tool's effects through the store,
 // and draws the sketch with the tool's preview on the overlay.
 import type { ComposedView, NameId, Revived, SketchView, SnapPointView } from '@purrametric/protocol';
-import { type Op, viewObjects, viewPolyline } from '@purrametric/store';
+import { type Op, viewObjects, viewPolylines } from '@purrametric/store';
 import type { OverlayContext, PickKind, ScreenPoint } from '@purrametric/viewer/api';
 
 import type { ControllerDependencies, KeyInput, ModeController, PointerInput } from '../controller';
@@ -118,12 +118,20 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
         : { kind, name: hit.name, position };
     };
 
-  /** The polyline of an object of the model before the sketch on the screen; empty if the view has none. */
+  /**
+   * The polylines of an object of the model before the sketch on the screen, one after the other with a break (none)
+   * between them; empty if the view has none.
+   */
   const polylineOnScreen = (name: NameId): readonly (ScreenPoint | null)[] => {
-    const polyline = viewPolyline(app.store.getState().views.Base, name) ?? [];
+    const polylines = viewPolylines(app.store.getState().views.Base, name) ?? [];
     const screen: (ScreenPoint | null)[] = [];
-    for (let i = 0; i + 2 < polyline.length; i += 3) {
-      screen.push(viewer.project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+    for (const polyline of polylines) {
+      if (screen.length > 0) {
+        screen.push(null);
+      }
+      for (let i = 0; i + 2 < polyline.length; i += 3) {
+        screen.push(viewer.project([polyline[i] ?? 0, polyline[i + 1] ?? 0, polyline[i + 2] ?? 0]));
+      }
     }
     return screen;
   };
@@ -224,6 +232,7 @@ export function sketchController(dependencies: ControllerDependencies): ModeCont
 
   const context = (open: Revived<SketchView>): ToolContext => ({
     construction: ui.getState().construction,
+    text: ui.getState().textDraft,
     lookup: lookupOf(open),
     outside: outsideCurves(lookupOf(open), toSketchOf(open)),
   });

@@ -38,6 +38,7 @@ use pm_features::{
     Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
     TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
+use pm_font::FontSource;
 use pm_geometry::CubicEnds;
 use pm_naming::{
     Bound, EntityKind, Evidence, FIRST_NUMBER, Key, Link, LinkKind, Name, NameBody, NameCounters, Reference,
@@ -47,12 +48,12 @@ use pm_numerics::{Box3, Vec2, Vec3, compare_exact};
 use pm_sketch::{
     ArcEntity, CircleEntity, Constraint, ContentConstraint, ContentDerivation, ContentEntity, ContentPoint,
     DerivationKind, EllipseEntity, EllipticalArcEntity, EntityGeometry, GeometricConstraint as G,
-    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, ValueConstraint as V,
+    InterpolatingSplineEntity, LineEntity, PointEntity, Sketch, SketchContent, TextEntity, ValueConstraint as V,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::errors::Refusal;
-use crate::sketch::label_of;
+use crate::sketch::{label_of, text_content};
 
 /// The value of `format` in a part file, so that another JSON file is recognised as none.
 pub const PART_FORMAT: &str = "purrametric-part";
@@ -1432,6 +1433,14 @@ enum GeometryFile {
         points: Vec<NameIndex>,
         ends: SplineEndsFile,
     },
+    /// Added without a new version of the format, as the spline. The string and the name of the font; the outline is
+    /// set again from the font when the file is read.
+    Text {
+        origin: NameIndex,
+        top: NameIndex,
+        text: String,
+        font: String,
+    },
 }
 
 /// How the ends of a spline through fit points are fixed: open, with the derivative at each end in the plane of the
@@ -2475,6 +2484,12 @@ fn sketch_file(sketch: &Sketch, table: &mut NameWriter) -> SketchFile {
                         points: s.points.iter().map(|p| table.name(p)).collect(),
                         ends: SplineEndsFile::of(s.ends),
                     },
+                    EntityGeometry::Text(t) => GeometryFile::Text {
+                        origin: table.name(&t.origin),
+                        top: table.name(&t.top),
+                        text: t.content.text().to_string(),
+                        font: t.content.font().to_string(),
+                    },
                 },
                 construction: e.construction,
                 derivation: e.derivation.as_ref().map(|d| table.name(d)),
@@ -2618,11 +2633,12 @@ pub struct OpenedPart {
 /// [`Refusal::BadRequest`] for content that is no part file of this version: invalid JSON, another format or
 /// version, an index that refers to nothing or to a later name, an unknown token, a set of the wrong size, two
 /// features or objects of a sketch with the same name, a feature number not below its counter, a marker outside the
-/// list, an extrusion without regions, or a sketch whose content does not build (see [`Sketch::from_content`]).
+/// list, an extrusion without regions, or a sketch whose content does not build (see [`Sketch::from_content`]);
+/// [`Refusal::Font`] for a text whose font `fonts` lacks or cannot set it.
 ///
 /// # Cost
-/// O(size of the file), plus one solve and analysis per sketch.
-pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
+/// O(size of the file), plus one solve and analysis per sketch and the outline of every text.
+pub fn read_part(content: &str, fonts: &dyn FontSource) -> Result<OpenedPart, Refusal> {
     let file: PartFile =
         serde_json::from_str(content).map_err(|e| Refusal::BadRequest(format!("not a part file: {e}")))?;
     if file.format != PART_FORMAT || file.version != FILE_VERSION {
@@ -2635,6 +2651,7 @@ pub fn read_part(content: &str) -> Result<OpenedPart, Refusal> {
         groups: &file.groups,
         built_groups: vec![None; file.groups.len()],
         names: Vec::with_capacity(file.names.len()),
+        fonts,
     };
     for node in &file.names {
         let name = reader.node(node)?;
@@ -2729,6 +2746,8 @@ struct NameReader<'f> {
     groups: &'f [GroupFile],
     built_groups: Vec<Option<Arc<SplitGroup>>>,
     names: Vec<Name>,
+    /// Where the fonts of the texts of the sketches come from.
+    fonts: &'f dyn FontSource,
 }
 
 impl NameReader<'_> {
@@ -3732,6 +3751,16 @@ impl NameReader<'_> {
                                 ends: ends.ends(),
                             })
                         }
+                        GeometryFile::Text {
+                            origin,
+                            top,
+                            text,
+                            font,
+                        } => EntityGeometry::Text(TextEntity {
+                            origin: r(origin)?,
+                            top: r(top)?,
+                            content: text_content(text, font, self.fonts)?,
+                        }),
                     },
                     construction: e.construction,
                     derivation: e.derivation.map(|d| self.at(d)).transpose()?,
