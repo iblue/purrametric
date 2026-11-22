@@ -743,11 +743,9 @@ fn sweep_failure(world: &World, operation: OperationKind, error: SweepError, pat
             .into_iter()
             .filter_map(|edge| world.edge(edge).name().cloned())
             .collect(),
-        SweepError::AxisNotInPlane(k)
-        | SweepError::UnsupportedPath(k)
-        | SweepError::Reverses(k)
-        | SweepError::Folds(k)
-        | SweepError::NotNormalToPath(k) => segment(k).into_iter().collect(),
+        SweepError::UnsupportedPath(k) | SweepError::Reverses(k) | SweepError::Folds(k) => {
+            segment(k).into_iter().collect()
+        }
         SweepError::PathCorner(joint) => match path {
             Some(p) => {
                 let after = joint as usize;

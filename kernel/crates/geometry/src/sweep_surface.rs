@@ -1017,6 +1017,98 @@ impl SweepMotion {
         Range::spanning(rate * self.spine_length(v0, 0)[0], rate * self.spine_length(v1, 0)[0])
     }
 
+    /// The range of the speed through a moving plane: for the points p of `local`, a box in the frame at `at` (x along
+    /// N, y along B, z along T, [`SweepMotion::start`]), carried by the motion, and v in [v0, v1], the component of the
+    /// velocity of p per arc length of the spine, in the direction of growing v, along the normal n of a plane that
+    /// turns with the frame, `normal` in the same frame at `at`. With (X, Y) the coordinates (x, y) turned by the twist
+    /// θ, κ the signed curvature of the spine about B and ω the rate of the twist, the velocity is (κ · z − ω · Y,
+    /// ω · X, 1 − κ · X) in (N, B, T) and its component n_z · (1 − κ · X) + κ · z · n′_x + ω · (n_y · x − n_x · y),
+    /// with n′ the normal turned by θ; the last term is free of θ, which turns both factors of the cross product.
+    /// Enclosed by interval arithmetic, so it shrinks with the box and the range of v.
+    ///
+    /// For a profile on the plane of `normal`, a point moves forward through its plane while the speed is positive:
+    /// for a profile across the path (n along T) while 1 − κ · X > 0, short of the centre of curvature.
+    ///
+    /// # Parameters
+    /// - `local`: the box of the points, in the frame at `at`.
+    /// - `normal`: the unit normal of the plane, in the frame at `at`.
+    /// - `v0`, `v1`: the range of the spine.
+    ///
+    /// # Returns
+    /// The range of the speed; none where the spine has no range of its curvature ([`Curve::signed_curvature_range`]).
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite; `normal` is a unit vector.
+    ///
+    /// # Cost
+    /// The range of the curvature of the spine, two arc lengths and the turn of two boxes.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, SweepMotion, Twist};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// // The circle of radius 2 about the origin in the plane z = 0, from (2, 0, 0): N points to the centre, so a point
+    /// // across the path at x = −1, outside, moves at 1 − κ · x = 1 + 1/2, one at x = 3, beyond the centre, backwards.
+    /// let spine = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let m = SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0));
+    /// let near = Box3::new(Vec3::new(-1.0, 0.0, 0.0), Vec3::new(-1.0, 0.0, 0.0));
+    /// let speed = m.normal_speed(&near, Vec3::Z, 0.0, 1.0).expect("a circle");
+    /// assert!((speed.lo() - 1.5).abs() < 1e-12 && (speed.hi() - 1.5).abs() < 1e-12);
+    /// let far = Box3::new(Vec3::new(3.0, 0.0, 0.0), Vec3::new(3.0, 0.0, 0.0));
+    /// assert!(m.normal_speed(&far, Vec3::Z, 0.0, 1.0).expect("a circle").hi() < 0.0);
+    /// ```
+    pub fn normal_speed(&self, local: &Box3, normal: Vec3, v0: f64, v1: f64) -> Option<Range> {
+        let (kappa, [x, y, z], (turned_x, _)) = self.carried(local, v0, v1)?;
+        let theta = self.twist_range(v0, v1);
+        let (turned_nx, _) = SweepSurface::turned(Range::point(normal.x), Range::point(normal.y), theta);
+        let along = Range::point(1.0).minus(kappa.times(turned_x)).scaled(normal.z);
+        let across = kappa.times(z).times(turned_nx);
+        let turning = x.scaled(normal.y).minus(y.scaled(normal.x)).scaled(self.rate());
+        Some(along.plus(across).plus(turning))
+    }
+
+    /// The ranges of the velocity of the points of `local`, a box in the frame at `at` ([`SweepMotion::start`]),
+    /// carried by the motion over [v0, v1], per arc length of the spine in the direction of growing v, in the moving
+    /// frame (N, B, T): (κ · z − ω · Y, ω · X, 1 − κ · X) with (X, Y) the coordinates (x, y) turned by the twist, κ the
+    /// signed curvature of the spine about B and ω the rate of the twist. A point does not move where all three are
+    /// zero: on the axis about which the frame turns.
+    ///
+    /// # Returns
+    /// The three ranges; none where the spine has no range of its curvature ([`Curve::signed_curvature_range`]).
+    ///
+    /// # Preconditions
+    /// v0 ≤ v1, both finite.
+    ///
+    /// # Cost
+    /// The range of the curvature of the spine, two arc lengths and the turn of a box.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame, SweepMotion, Twist};
+    /// use pm_numerics::{Box3, Vec3};
+    ///
+    /// // Along the circle of radius 2 about the origin, from (2, 0, 0): its centre, at x = 2 in the frame there, stays.
+    /// let spine = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let m = SweepMotion::new(spine, Vec3::Z, 0.0, Twist::Rate(0.0));
+    /// let centre = Box3::new(Vec3::new(2.0, 0.0, 0.0), Vec3::new(2.0, 0.0, 0.0));
+    /// let [n, b, t] = m.velocity(&centre, 0.0, 1.0).expect("a circle");
+    /// assert!(n.largest_magnitude() < 1e-12 && b.largest_magnitude() < 1e-12 && t.largest_magnitude() < 1e-12);
+    /// ```
+    pub fn velocity(&self, local: &Box3, v0: f64, v1: f64) -> Option<[Range; 3]> {
+        let (kappa, [_, _, z], (turned_x, turned_y)) = self.carried(local, v0, v1)?;
+        Some(SweepSurface::velocity_ranges(turned_x, turned_y, z, kappa, self.rate()))
+    }
+
+    /// The range of the signed curvature of the spine over [v0, v1], the coordinates of `local` and its x and y turned
+    /// by the twist over that range: what the speeds of the points of a box need.
+    fn carried(&self, local: &Box3, v0: f64, v1: f64) -> Option<(Range, [Range; 3], (Range, Range))> {
+        let kappa = self.spine.signed_curvature_range(v0, v1, self.binormal)?;
+        let theta = self.twist_range(v0, v1);
+        let [x, y, z] = [0, 1, 2].map(|i| Range::new(local.min.component(i), local.max.component(i)));
+        Some((kappa, [x, y, z], SweepSurface::turned(x, y, theta)))
+    }
+
     /// The directions e1 and e2 = B × e1 in the plane of the spine and the half width h of the range [−h, h] of the
     /// angle of the tangent from e1 over [v0, v1]: from the tangent cone of the spine, its axis put into the plane; a
     /// cone of more than a right angle gives the whole turn, h = π. Then T = cos α·e1 + sin α·e2 and N = cos α·e2 −

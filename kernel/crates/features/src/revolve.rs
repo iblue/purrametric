@@ -190,7 +190,7 @@ impl RevolveFeature {
     /// [`ParameterError::AxisNotStraight`]; [`ParameterError::AngleNotPositive`];
     /// [`ParameterError::AngleAboveFullTurn`]; [`FeatureError::Sketch`] if no profile or contour can be formed or the
     /// entity of the axis gives no curve; [`FeatureError::Operation`] with the errors of the revolution a valid
-    /// feature can cause ([`pm_operations::SweepError::AxisNotInPlane`], [`pm_operations::SweepError::CrossesAxis`],
+    /// feature can cause ([`pm_operations::SweepError::CrossesAxis`],
     /// [`pm_operations::SweepError::TooShort`], [`pm_operations::SweepError::Unsupported`], and for a surface
     /// [`pm_operations::SweepError::TouchesAxis`]) or of a boolean; those of the operation of a solid.
     ///

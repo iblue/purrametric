@@ -318,7 +318,7 @@ pub(crate) fn project_sweep(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Bo
 /// range of the spine or of the profile cannot be searched (unbounded, the curve neither a line nor periodic).
 fn sweep_start(surface: &Surface, s: &SweepSurface, p: Vec3, uv: Box2) -> Option<(Vec2, f64)> {
     let (v0, v1) = searched_range(s.spine(), uv.min.y, uv.max.y, s.at())?;
-    let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, uv.min.x)?;
+    let (u0, u1) = searched_range(s.profile(), uv.min.x, uv.max.x, s.profile().period_start())?;
     let profile = Onto::new(s.profile(), u0, u1);
     let mut best: Option<(Vec2, f64)> = None;
     let range = Range::new(v0, v1);
@@ -1078,6 +1078,19 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_closed_profile_is_searched_over_one_period_from_its_start_where_the_range_is_unbounded() {
+        // The circle across the circular spine, with no bound on the parameter of the circle.
+        let (s, range) = sweeps().swap_remove(4);
+        let Surface::Sweep(sweep) = &s else {
+            unreachable!("a sweep")
+        };
+        let unbounded = b(f64::NEG_INFINITY, f64::INFINITY, range.min.y, range.max.y);
+        let p = s.eval(1.3, 0.9);
+        let (uv, d) = project_sweep(&s, sweep, p, unbounded);
+        assert!(d < 1e-9 && s.eval(uv.x, uv.y).dist(p) < 1e-9, "{uv:?} {d}");
     }
 
     #[test]

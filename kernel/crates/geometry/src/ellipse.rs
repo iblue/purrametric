@@ -5,7 +5,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 use pm_numerics::{
     Box3, Range, SolveError, Transform, UpperBound, Vec3, atan2, compare_exact, cos_sin_derivative, larger_exact,
-    sin_cos, sqrt,
+    sin_cos, smaller_exact, sqrt,
 };
 
 use crate::analytic_box::{box3, conic_box};
@@ -142,6 +142,58 @@ impl Ellipse {
     /// The semi-axis b along y.
     pub fn minor(&self) -> f64 {
         self.minor
+    }
+
+    /// The ellipse C(t) = `centre` + p · cos t + r · sin t of the two conjugate semi-diameters p and r, e.g. the image
+    /// of a circle under an affine map. Its major axis lies at the angle t₀ with tan 2t₀ = 2 p · r / (|p|² − |r|²),
+    /// where |C − centre| is largest, so C(t) is the point of the ellipse at t − t₀.
+    ///
+    /// # Returns
+    /// The ellipse and the shift −t₀ of the parameter: the point at t above is the point of the ellipse at t − t₀.
+    ///
+    /// # Preconditions
+    /// p and r are not parallel (p × r ≠ 0).
+    ///
+    /// # Cost
+    /// O(1): an arc tangent, a sine and a cosine, two square roots.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{CurveEval, Ellipse};
+    /// use pm_numerics::{Vec3, sin_cos};
+    ///
+    /// // Conjugate semi-diameters of the ellipse with a = 2 along x and b = 1 along y, at the angles 0.3 and 0.3 + π/2.
+    /// let (s, c) = sin_cos(0.3);
+    /// let (p, r) = (Vec3::new(2.0 * c, s, 0.0), Vec3::new(-2.0 * s, c, 0.0));
+    /// let (ellipse, shift) = Ellipse::from_conjugate_diameters(Vec3::ZERO, p, r);
+    /// assert!((ellipse.major() - 2.0).abs() < 1e-12 && (ellipse.minor() - 1.0).abs() < 1e-12);
+    /// let (st, ct) = sin_cos(1.1);
+    /// assert!(ellipse.eval(1.1 + shift).dist(p * ct + r * st) < 1e-12);
+    /// ```
+    pub fn from_conjugate_diameters(centre: Vec3, p: Vec3, r: Vec3) -> (Ellipse, f64) {
+        let normal = p.cross(r);
+        assert!(
+            normal.normalized().is_some(),
+            "the conjugate semi-diameters of an ellipse are not parallel, got {p:?} and {r:?}"
+        );
+        let t0 = atan2(2.0 * p.dot(r), p.dot(p) - r.dot(r)) / 2.0;
+        let (s, c) = sin_cos(t0);
+        let (major, minor) = (p * c + r * s, r * c - p * s);
+        let frame = Frame::new(centre, normal, major).expect("the major axis lies in the plane of the ellipse");
+        let (a, b) = (major.length(), minor.length());
+        let a_major = larger_exact(
+            a,
+            b,
+            "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of rounding \
+             changes nothing",
+        );
+        let b_minor = smaller_exact(
+            a,
+            b,
+            "the semi-axes at the extremes of the distance, apart unless the ellipse is round, where a tie of rounding \
+             changes nothing",
+        );
+        (Ellipse::new(frame, a_major, b_minor), -t0)
     }
 }
 

@@ -32,6 +32,7 @@
 
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
 use pm_numerics::{
     Box3, Comparison, Range, SolveError, Transform, UpperBound, Vec3, clamp_exact, classify, compare_exact, composed,
@@ -47,6 +48,17 @@ use crate::periodic::{periods_up_to, representative_from};
 /// The length of the derivatives of the map of a piece: the value and the derivatives up to
 /// [`MAX_DERIVATIVE_ORDER`]. Follows from it.
 const JET: usize = MAX_DERIVATIVE_ORDER + 1;
+
+/// How two pieces of a chain meet at a joint ([`CurveChain::joint`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JointKind {
+    /// The tangents agree: the chain runs on smoothly.
+    Tangent,
+    /// The tangents meet at an angle between 0 and π.
+    Corner,
+    /// The tangents are opposite: the chain runs back the way it came.
+    Reversal,
+}
 
 /// A piece of a chain: a range of a curve, run in a direction.
 ///
@@ -430,10 +442,9 @@ impl CurveChain {
         })
     }
 
-    /// The first joint where the pieces do not join tangentially: the angle between their tangents there times the
-    /// length of the shorter of the two pieces above `tol`, the rule for directions the kernel decides with everywhere.
-    /// Joint j lies at the start of piece j, between it and the piece before; joint 0 only in a closed chain of several
-    /// pieces, where the joints are visited from joint 1 on, as the pieces follow each other.
+    /// The first joint where the pieces do not join tangentially ([`CurveChain::joint`] is no
+    /// [`JointKind::Tangent`]). Joint j lies at the start of piece j, between it and the piece before; joint 0 only in a
+    /// closed chain of several pieces, where the joints are visited from joint 1 on, as the pieces follow each other.
     ///
     /// # Parameters
     /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.
@@ -446,21 +457,52 @@ impl CurveChain {
     pub fn corner(&self, tol: f64) -> Option<usize> {
         let n = self.pieces.len();
         let joints = if self.closed && n > 1 { n } else { n - 1 };
-        (1..=joints).map(|j| j % n).find(|&j| {
-            let (a, b) = (&self.pieces[(j + n - 1) % n], &self.pieces[j]);
-            let angle = a.tangent_at(a.end_parameter()).angle(b.tangent_at(b.start_parameter()));
-            let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
-            let shorter = smaller_exact(
-                length(a),
-                length(b),
-                "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
-            );
-            // An angle is not negative; within the tolerance the pieces join tangentially.
-            match classify(angle * shorter, tol) {
-                Comparison::Less | Comparison::Within => false,
-                Comparison::Greater => true,
-            }
-        })
+        (1..=joints)
+            .map(|j| j % n)
+            .find(|&j| self.joint(j, tol) != JointKind::Tangent)
+    }
+
+    /// How the pieces meet at joint `joint`, between the piece before it and piece `joint`: with θ the angle between
+    /// the tangent of the piece before at its end and the tangent of piece `joint` at its start and L the length of
+    /// the shorter of the two pieces, [`JointKind::Tangent`] where θ · L lies within `tol`, [`JointKind::Reversal`]
+    /// where (π − θ) · L does, a [`JointKind::Corner`] otherwise: the rule for directions the kernel decides with
+    /// everywhere, angle times lever.
+    ///
+    /// # Parameters
+    /// - `joint`: the joint, 1 to pieces − 1 in an open chain, 0 to pieces − 1 in a closed chain of several pieces.
+    /// - `tol`: the tolerance of the chain, e.g. the linear resolution for a chain of entities of a sketch.
+    ///
+    /// # Preconditions
+    /// The joint lies between two pieces.
+    ///
+    /// # Cost
+    /// Two derivatives and the lengths of two pieces.
+    pub fn joint(&self, joint: usize, tol: f64) -> JointKind {
+        let n = self.pieces.len();
+        assert!(
+            joint < n && (joint > 0 || (self.closed && n > 1)),
+            "joint {joint} of a chain of {n} pieces lies between two of them"
+        );
+        let (a, b) = (&self.pieces[(joint + n - 1) % n], &self.pieces[joint]);
+        let angle = a.tangent_at(a.end_parameter()).angle(b.tangent_at(b.start_parameter()));
+        let length = |p: &ChainPiece| p.length().unwrap_or(f64::INFINITY);
+        let shorter = smaller_exact(
+            length(a),
+            length(b),
+            "lengths of two pieces, the shorter of which is the lever; a tie changes nothing",
+        );
+        // An angle lies in [0, π]; within the tolerance at either end the pieces run on, or back.
+        let near = |angle: f64| match classify(angle * shorter, tol) {
+            Comparison::Less | Comparison::Within => true,
+            Comparison::Greater => false,
+        };
+        if near(angle) {
+            JointKind::Tangent
+        } else if near(PI - angle) {
+            JointKind::Reversal
+        } else {
+            JointKind::Corner
+        }
     }
 
     /// The parameters of the chain at the joints where its curvature jumps, ascending: the second derivatives of the

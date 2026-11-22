@@ -340,6 +340,30 @@ fn pole_side(lo: f64) -> f64 {
 }
 
 #[test]
+fn a_joint_is_tangent_a_corner_or_a_reversal_by_its_angle_times_the_shorter_piece() {
+    let turned = |direction: Vec3| {
+        CurveChain::new(
+            vec![line(Vec3::ZERO, Vec3::X, 1.0), line(Vec3::X, direction, 2.0)],
+            false,
+        )
+    };
+    assert_eq!(turned(Vec3::X).joint(1, 1e-9), JointKind::Tangent);
+    assert_eq!(turned(Vec3::Y).joint(1, 1e-9), JointKind::Corner);
+    assert_eq!(turned(-Vec3::X).joint(1, 1e-9), JointKind::Reversal);
+    // An angle of 10⁻¹⁰ times the shorter length 1 lies within 10⁻⁹ of either end, 10⁻⁸ does not.
+    let slightly = |angle: f64| {
+        let (s, c) = pm_numerics::sin_cos(angle);
+        Vec3::new(c, s, 0.0)
+    };
+    assert_eq!(turned(slightly(1e-10)).joint(1, 1e-9), JointKind::Tangent);
+    assert_eq!(turned(slightly(1e-8)).joint(1, 1e-9), JointKind::Corner);
+    assert_eq!(turned(slightly(PI - 1e-10)).joint(1, 1e-9), JointKind::Reversal);
+    assert_eq!(turned(slightly(PI - 1e-8)).joint(1, 1e-9), JointKind::Corner);
+    // A closed chain has a joint at its start too.
+    assert_eq!(square().joint(0, 1e-9), JointKind::Corner);
+}
+
+#[test]
 fn a_corner_is_the_joint_where_the_tangents_turn() {
     let corner = CurveChain::new(vec![line(Vec3::ZERO, Vec3::X, 1.0), line(Vec3::X, Vec3::Y, 1.0)], false);
     assert_eq!(corner.corner(1e-9), Some(1));

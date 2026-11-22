@@ -67,6 +67,38 @@ impl Plane {
         &self.frame
     }
 
+    /// The signed distance s along `direction` from `point` to this plane: point + s · direction lies on it, s = (o −
+    /// point) · z / (direction · z) with the origin o and the normal z.
+    ///
+    /// # Preconditions
+    /// `direction` leaves the plane: direction · z ≠ 0.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Frame, Plane};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // The plane z = 2, reached from the origin along (0, 1, 1) after twice that vector.
+    /// let plane = Plane::new(Frame::new(Vec3::new(0.0, 0.0, 2.0), Vec3::Z, Vec3::X).expect("not parallel"));
+    /// assert_eq!(plane.distance_along(Vec3::ZERO, Vec3::new(0.0, 1.0, 1.0)), 2.0);
+    /// ```
+    pub fn distance_along(&self, point: Vec3, direction: Vec3) -> f64 {
+        let across = direction.dot(self.frame.z());
+        assert!(
+            compare_exact(
+                across,
+                0.0,
+                "the precondition that the direction leaves the plane, as given"
+            ) != Ordering::Equal,
+            "a plane is reached only along a direction that leaves it, got {direction:?} for the normal {:?}",
+            self.frame.z()
+        );
+        (self.frame.origin() - point).dot(self.frame.z()) / across
+    }
+
     /// See [`Surface::parameter_shift_onto`]: the offset of the origin from that of `other` along its x and y, where
     /// the axes agree ([`Frame::turn_onto`] gives no turn, within [`ANGULAR_RESOLUTION`]) and the origin lies in
     /// `other` within [`LINEAR_RESOLUTION`]. A plane turned within itself is the same point set, but its parameters

@@ -428,8 +428,8 @@ pub trait OperationsWorld {
     /// The profile is a sheet of one face on a plane; 0 < `angle` ≤ 2π; the callback names every face.
     ///
     /// # Errors
-    /// [`SweepError::AxisNotInPlane`] if the axis does not lie in the plane of the profile; [`SweepError::CrossesAxis`]
-    /// if the profile lies on both sides of it; [`SweepError::TooShort`] if the point of the profile farthest from the
+    /// [`SweepError::CrossesAxis`] if the profile lies on both sides of it (of the line in its plane where the turn
+    /// moves points along the plane, for an axis off the plane, which turns the profile along a circle about it); [`SweepError::TooShort`] if the point of the profile farthest from the
     /// axis moves less than the minimum size; [`SweepError::Unsupported`] for an edge whose surface of revolution has
     /// no type of the geometry yet.
     ///
@@ -450,11 +450,13 @@ pub trait OperationsWorld {
     /// its axis; any other segment, and every segment with a twist, the motion of the frame of the path along it,
     /// turned about the tangent by the twist (side faces on sweep surfaces, folded to cylinders and tori where they
     /// are). The profile keeps its place relative to the path (it is carried rigidly, not projected), so a path that
-    /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. The product has
-    /// side faces per segment and copies of the edges and vertices at every joint, smooth between two segments
-    /// where the path is tangent and its curvature, times the twist, changes within the tolerance, and caps only at
-    /// the ends of an open path. Everything else as for [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`],
-    /// per segment.
+    /// starts in the plane of the profile and perpendicular to it keeps the profile perpendicular. At a corner of the
+    /// path the frame turns by the angle of the corner about the axis across both tangents, and the segments on both
+    /// sides meet on the plane that halves that angle (a mitre), where the copies of the edges are the profile moved
+    /// along the tangent onto it. The product has side faces per segment and copies of the edges and vertices at every
+    /// joint, smooth between two segments where the path is tangent and its curvature, times the twist, changes within
+    /// the tolerance, and caps only at the ends of an open path. Everything else as for [`OperationsWorld::extrude`]
+    /// and [`OperationsWorld::revolve`], per segment.
     ///
     /// Not checked: whether segments far apart along the path sweep through each other (a path that comes back across
     /// itself); the result is then not valid.
@@ -464,10 +466,12 @@ pub trait OperationsWorld {
     ///
     /// # Errors
     /// [`SweepError::UnsupportedPath`] for a segment that is no motion of the profile (see [`SweepError`]);
-    /// [`SweepError::PathCorner`] where the path is not tangent; [`SweepError::Reverses`] for a segment that sweeps to
-    /// the other side of the profile; [`SweepError::Folds`] where the profile reaches the centre of curvature of the
-    /// path or a screw line of an oblique profile crosses its plane again; [`SweepError::NotNormalToPath`] for an
-    /// oblique profile at a bending segment; [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
+    /// [`SweepError::PathCorner`] where the path runs back or has a corner next to a segment that is no translation;
+    /// [`SweepError::TooShort`] where the mitres of a segment cross within the profile; [`SweepError::Unsupported`] for
+    /// an edge whose copy on a mitre has no exact form; [`SweepError::Reverses`] for a segment that sweeps to
+    /// the other side of the profile; [`SweepError::Folds`] where a point of the profile does not move forward through
+    /// its plane (it reaches the centre of curvature of the path, an oblique profile meets its own side lines, or the
+    /// twist turns it faster than it moves); [`SweepError::TwistDoesNotClose`] for a closed path whose twist is no
     /// whole number of turns; per segment those of [`OperationsWorld::extrude`] and [`OperationsWorld::revolve`].
     ///
     /// # Cost

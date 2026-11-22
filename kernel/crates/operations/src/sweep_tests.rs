@@ -319,9 +319,10 @@ fn failures_of_the_revolution() {
     );
     let crossing = world.revolve(across, &y_axis(), 1.0, name(Token::Body, 2), by_cell);
     assert_eq!(crossing, Err(SweepError::CrossesAxis(0)));
+    // An axis off the plane moves the points of the profile along its plane on the line x = 0, across the triangle.
     let tilted = Line::new(Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8));
     let off = world.revolve(across, &tilted, 1.0, name(Token::Body, 2), by_cell);
-    assert_eq!(off, Err(SweepError::AxisNotInPlane(0)));
+    assert_eq!(off, Err(SweepError::CrossesAxis(0)));
     let ring = sheet(&mut world, &[circle(Vec3::new(3.0, 0.0, 0.0), 1.0, Direction::Along)]);
     let short = world.revolve(ring, &y_axis(), 1e-6, name(Token::Body, 2), by_cell);
     assert!(matches!(short, Err(SweepError::TooShort(_))), "{short:?}");
@@ -515,23 +516,151 @@ fn a_closed_path_has_no_caps() {
     assert_eq!(faces, 16);
 }
 
+/// The path through `points` in the plane y = 0, open or closed, its segments the lines between them.
+fn polyline(points: &[Vec3], closed: bool) -> SweepPath {
+    let n = points.len();
+    let ends = if closed { n } else { n - 1 };
+    in_xz(
+        (0..ends).map(|i| straight(points[i], points[(i + 1) % n])).collect(),
+        closed,
+    )
+}
+
+/// The copies on the plane through `corner` with the normal along `normal` in `world`: the edges all of whose points
+/// lie on it, by the kind of their curve.
+fn copies_on_plane(world: &World, solid: BodyId, corner: Vec3, normal: Vec3) -> Vec<&'static str> {
+    let m = normal * (1.0 / normal.length());
+    let body = world.body(solid);
+    let mut kinds: Vec<&'static str> = body
+        .edges()
+        .filter(|e| {
+            (0..=8).all(|k| {
+                let t = e.t0() + (e.t1() - e.t0()) * f64::from(k) / 8.0;
+                (e.curve().eval(t) - corner).dot(m).abs() < 1e-9
+            })
+        })
+        .map(|e| e.curve().variant_name())
+        .collect();
+    kinds.sort_unstable();
+    kinds
+}
+
+#[test]
+fn a_profile_around_a_corner_meets_itself_on_the_plane_that_halves_the_angle() {
+    // Up 2 along z and on 2 along x: the mitre lies on the plane through (0, 0, 2) with the normal (1, 0, 1). A
+    // profile about the path loses as much inside the corner as it gains outside: the area times the length.
+    let elbow = polyline(&[Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)], false);
+    let corner = Vec3::new(0.0, 0.0, 2.0);
+    let mitre = Vec3::new(1.0, 0.0, 1.0);
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[square()]);
+    let solid = world
+        .sweep(profile, &elbow, name(Token::Body, 2), by_cell)
+        .expect("a mitred elbow");
+    assert_eq!(copies_on_plane(&world, solid, corner, mitre), vec!["Line"; 4]);
+    assert_eq!(
+        world.edges().iter().filter(|(_, e)| e.is_smooth()).count(),
+        0,
+        "a corner is no smooth joint"
+    );
+    let (volume, faces) = checked(&mut world, profile, solid);
+    assert_volume(volume, 4.0);
+    assert_eq!(faces, 10, "four sides per segment and two caps");
+    // A circle meets itself in an ellipse with the semi-axes r · √2 and r.
+    let mut world = World::new();
+    let profile = sheet(&mut world, &[circle(Vec3::ZERO, 0.5, Direction::Along)]);
+    let solid = world
+        .sweep(profile, &elbow, name(Token::Body, 2), by_cell)
+        .expect("a mitred pipe");
+    assert_eq!(copies_on_plane(&world, solid, corner, mitre), vec!["Ellipse"]);
+    let (volume, faces) = checked(&mut world, profile, solid);
+    assert_volume(volume, PI * 0.25 * 4.0);
+    assert_eq!(faces, 4, "a cylinder per segment and two caps");
+}
+
+#[test]
+fn a_profile_off_the_path_around_a_corner_keeps_its_place_in_the_frame() {
+    // The square moved by 0.3 along x lies inside the corner: each segment holds the prism of the area times the
+    // travel of its centroid, from its plane where the path starts to the mitre and on to the end.
+    let elbow = polyline(&[Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)], false);
+    let (volume, faces, smooth, _) = sweep_checked(&[square_at(0.3)], &elbow).expect("a mitred elbow off the path");
+    assert_volume(volume, (2.0 - 0.3) + (2.0 - 0.3));
+    assert_eq!((faces, smooth), (10, 0));
+}
+
+#[test]
+fn a_profile_around_a_closed_polygon_is_mitred_at_every_corner_also_at_its_start() {
+    // A square path of side 4 in the plane y = 0, started at a corner: a picture frame of 16 sides and no caps.
+    let frame = polyline(
+        &[
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 4.0),
+            Vec3::new(4.0, 0.0, 4.0),
+            Vec3::new(4.0, 0.0, 0.0),
+        ],
+        true,
+    );
+    let (volume, faces, smooth, _) = sweep_checked(&[square()], &frame).expect("a picture frame");
+    assert_volume(volume, 16.0);
+    assert_eq!((faces, smooth), (16, 0));
+}
+
+#[test]
+fn mitres_that_cross_within_the_profile_or_a_path_that_runs_back_fail() {
+    // A turn back by two right angles 0.2 apart: the two mitres cross inside the square of side 1.
+    let hairpin = polyline(
+        &[
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 2.0),
+            Vec3::new(0.2, 0.0, 2.0),
+            Vec3::new(0.2, 0.0, 0.0),
+        ],
+        false,
+    );
+    assert!(matches!(
+        sweep_checked(&[square()], &hairpin).err(),
+        Some(SweepError::TooShort(_))
+    ));
+    // Two right angles the other way, an offset step: the mitres are parallel and every point travels 0.2.
+    let step = polyline(
+        &[
+            Vec3::ZERO,
+            Vec3::new(0.0, 0.0, 2.0),
+            Vec3::new(0.2, 0.0, 2.0),
+            Vec3::new(0.2, 0.0, 4.0),
+        ],
+        false,
+    );
+    let (volume, ..) = sweep_checked(&[square()], &step).expect("an offset step");
+    assert_volume(volume, 4.2);
+    let back = polyline(&[Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(0.0, 0.0, 1.0)], false);
+    assert_eq!(sweep_checked(&[square()], &back).err(), Some(SweepError::PathCorner(1)));
+    // A corner next to a bend has no mitre on the surfaces the segments already have.
+    let bent = in_xz(
+        vec![
+            straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
+            arc(Vec3::new(0.0, 0.0, 5.0), Vec3::Y, Vec3::new(0.0, 0.0, 2.0), FRAC_PI_2),
+        ],
+        false,
+    );
+    assert_eq!(sweep_checked(&[square()], &bent).err(), Some(SweepError::PathCorner(1)));
+}
+
+#[test]
+fn the_place_after_a_corner_is_turned_by_its_angle() {
+    let elbow = polyline(&[Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)], false);
+    let place = elbow.place_at(1, 1.0).expect("a line after a corner");
+    assert!(place.apply_point(Vec3::ZERO).dist(Vec3::new(1.0, 0.0, 2.0)) < 1e-12);
+    assert!(
+        place.apply_vector(Vec3::Z).dist(Vec3::X) < 1e-12,
+        "the normal of the profile turns with the path"
+    );
+}
+
 #[test]
 fn failures_of_the_sweep_along_a_path() {
     let mut world = World::new();
     let profile = sheet(&mut world, &[square()]);
-    let corner = SweepPath {
-        chain: CurveChain::new(
-            vec![
-                straight(Vec3::ZERO, Vec3::new(0.0, 0.0, 2.0)),
-                straight(Vec3::new(0.0, 0.0, 2.0), Vec3::new(2.0, 0.0, 2.0)),
-            ],
-            false,
-        ),
-        normal: Vec3::Y,
-        twist: 0.0,
-    };
-    let result = world.sweep(profile, &corner, name(Token::Body, 2), by_cell);
-    assert_eq!(result, Err(SweepError::PathCorner(1)));
     // A bend whose axis runs through the square.
     let tight = SweepPath {
         chain: CurveChain::new(
@@ -767,13 +896,59 @@ fn a_twisted_bend_tighter_than_the_profile_folds() {
 }
 
 #[test]
-fn a_twisted_bend_needs_the_profile_across_the_path() {
-    // The tangent at the origin leans by atan(1/3) against the normal of the profile.
+fn an_oblique_profile_is_carried_along_a_bend_with_and_without_twist() {
+    // The tangent at the origin leans by atan(1/3) against the normal of the profile. The speed of a point through
+    // the plane of the profile is affine in the point, so the volume is the area times the length times that speed at
+    // the centroid, which lies on the path: cos φ = 3 / √10 over the length √10 / 2 of the arc.
     let path = in_xz(vec![arc(Vec3::new(3.0, 0.0, 1.0), Vec3::Y, Vec3::ZERO, 0.5)], false);
-    assert_eq!(
-        sweep_checked(&[square()], &with_twist(&path, 0.5)).err(),
-        Some(SweepError::NotNormalToPath(0))
-    );
+    for rate in [0.0, 0.5] {
+        let (volume, faces, ..) = sweep_checked(&[square()], &with_twist(&path, rate)).expect("an oblique bend");
+        assert_volume(volume, 1.5);
+        assert_eq!(faces, 6);
+    }
+}
+
+#[test]
+fn a_turn_about_an_axis_off_the_plane_of_the_profile_has_the_volume_of_its_speed_at_the_centroid() {
+    // The square [1, 2] × [0, 1] turned about the axis through the origin along (0, 0.6, 0.8): every point moves
+    // through the plane at n · (a × r) = −0.6 · x per radian, one sign over the square; the volume is the angle times
+    // the area times that speed at the centroid (1.5, 0.5), Pappus for an axis off the plane.
+    let profile = polygon(&[
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(2.0, 0.0, 0.0),
+        Vec3::new(2.0, 1.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+    ]);
+    let tilted = Line::new(Vec3::ZERO, Vec3::new(0.0, 0.6, 0.8));
+    for angle in [FRAC_PI_2, TAU] {
+        let mut world = World::new();
+        let sheet = sheet(&mut world, std::slice::from_ref(&profile));
+        let solid = world
+            .revolve(sheet, &tilted, angle, name(Token::Body, 2), by_cell)
+            .expect("a turn about an axis off the plane");
+        let (volume, faces) = checked(&mut world, sheet, solid);
+        assert_volume(volume, angle * 0.9);
+        assert_eq!(faces, if angle == TAU { 4 } else { 6 });
+    }
+    // The unit square [0, 1]² about the axis along y through (0, 0, −1), parallel to its plane: its edge at x = 0
+    // lies on the line where the turn moves points along the plane, and sweeps a cylinder of radius 1 that the
+    // plane touches. The speed is −x per radian, of one sign: the volume is the angle times 1/2.
+    let unit = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(1.0, 0.0, 0.0),
+        Vec3::new(1.0, 1.0, 0.0),
+        Vec3::new(0.0, 1.0, 0.0),
+    ]);
+    let below = Line::new(Vec3::new(0.0, 0.0, -1.0), Vec3::Y);
+    for angle in [FRAC_PI_2, TAU] {
+        let mut world = World::new();
+        let sheet = sheet(&mut world, std::slice::from_ref(&unit));
+        let solid = world
+            .revolve(sheet, &below, angle, name(Token::Body, 2), by_cell)
+            .expect("a turn about an axis parallel to the plane");
+        let (volume, _) = checked(&mut world, sheet, solid);
+        assert_volume(volume, angle * 0.5);
+    }
 }
 
 #[test]
