@@ -1,10 +1,20 @@
-//! B-spline surfaces that are only C1 where a file gives them a double knot: the kernel holds a NURBS as C2 at least,
-//! and shows a tangent transition with a jump of curvature as an edge. A face on such a surface becomes one face per
-//! strip between two kinks, with edges along the kinks, and the edges of its bounds get vertices where they cross a
-//! kink. A file may write a chamfer so, a ruled surface linear across and cubic along.
+//! B-splines of a file that the kernel holds only as pieces: the kernel holds a NURBS as C2 at least, so a knot whose
+//! multiplicity is too high and that cannot go (a jump of curvature or a kink, see [`allowed_multiplicity`]) cuts the
+//! spline there, in every direction it has one. A curve becomes a chain of pieces, and an edge on it one edge per piece
+//! it runs through, with a vertex at each kink inside it. A surface becomes a grid of patches, and a face on it one face
+//! per patch it covers: the edges of its bounds get vertices where they cross a kink, and edges along the kinks join
+//! them. A file may write a chamfer so (a ruled surface linear across and cubic along), a profile of tangent arcs (a
+//! cubic with double knots) or a revolved one.
 //!
-//! The division happens on the description of the solids, before the import. The strips keep the parameters of the
-//! surface of the file, so that a point on two strips has the same (u, v) on both.
+//! The pieces keep the parameters of the file, so that a point on two pieces has the same parameters on both. A face
+//! is divided one direction after the other on the description of the solids, before the import: into strips between
+//! the kinks of the first direction, then every strip between those of the second. A closed direction goes first, so
+//! that every kink line has ends; a kink line along a closed direction without kinks would be a loop without a vertex
+//! and is refused.
+//!
+//! A vertex within the largest local tolerance ([`MAX_LOCAL_TOL`]) of a kink lies on it, and a cut within it of a
+//! vertex is that vertex: the import gives a vertex of a file that lies so far from its edges and faces a tolerance of
+//! its own, and two vertices closer than that would bound an edge shorter than any edge may be.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,16 +22,16 @@ use std::sync::Arc;
 
 use pm_geometric_algorithms::prelude::*;
 use pm_geometry::{
-    Curve, CurveEval, KnotVector, Line, NurbsCurve, NurbsError, NurbsSurface, Surface, SurfaceEval, insert_knot,
+    Curve, CurveEval, KnotVector, Line, NurbsCurve, NurbsSurface, ParameterAxis, Surface, SurfaceEval, clamp_ends,
 };
 use pm_numerics::{
-    Box2, Comparison, LINEAR_RESOLUTION, Vec2, Vec3, classify, compare_exact, part_bound, smaller_exact,
-    total_order_key,
+    Box2, Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, Vec2, Vec3, classify, compare_exact, compare_parameters,
+    part_bound, smaller_exact, total_order_key,
 };
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySpec};
 use pm_topology::{Direction, Facing};
 
-use crate::step::{StepError, same_knot, same_weight};
+use crate::step::{HomogeneousNet, StepError, same_knot, same_weight, transposed};
 
 /// How many samples of an edge per strip of a surface look for its crossings of the kinks. Eight, so that an edge
 /// running across a strip once shows the sign change of its side at every kink, and an edge that wanders back and
@@ -32,33 +42,431 @@ const SAMPLES_PER_STRIP: usize = 8;
 /// resolution of a double.
 const CROSSING_HALVINGS: usize = 64;
 
-/// One B-spline surface of a file with kinks along v, in the coordinates of the kernel.
+/// The largest multiplicity the kernel allows an inner knot of a spline of `degree`, at least C2.
+pub(crate) fn allowed_multiplicity(degree: usize) -> usize {
+    degree.saturating_sub(2)
+}
+
+/// The distinct knots strictly inside the range k_p … k_n of a direction of degree p with n control points whose
+/// multiplicity exceeds [`allowed_multiplicity`], rising: where the spline is cut. Empty if the knots do not fit n.
+///
+/// # Cost
+/// O(knots²) for the multiplicities, without an allocation where there is no such knot.
+pub(crate) fn inner_kinks(degree: usize, knots: &[f64], n: usize) -> Vec<f64> {
+    if n <= degree || knots.len() != n + degree + 1 {
+        return Vec::new();
+    }
+    let (start, end) = (knots[degree], knots[n]);
+    let allowed = allowed_multiplicity(degree);
+    let mut kinks: Vec<f64> = Vec::new();
+    for (i, &k) in knots.iter().enumerate().take(n).skip(degree + 1) {
+        let fresh = !same_knot(knots[i - 1], k);
+        let inside = !same_knot(k, start) && !same_knot(k, end);
+        if fresh && inside && multiplicity(knots, k) > allowed {
+            kinks.push(k);
+        }
+    }
+    kinks
+}
+
+/// How often `value` occurs among `knots`.
+fn multiplicity(knots: &[f64], value: f64) -> usize {
+    knots.iter().filter(|&&k| same_knot(k, value)).count()
+}
+
+/// The spline of `degree` with `knots` and the homogeneous `lines` along one direction over its range k_p … k_n,
+/// clamped there ([`clamp_ends`]), and whether it is a ring: the file calls the direction closed, and every line ends
+/// where it starts, with the same weight. Empty for knots that do not fit the lines.
+///
+/// # Cost
+/// O(lines · n) for the copy, at most 2 · `degree` insertions.
+fn over_range(
+    degree: usize,
+    closed: bool,
+    knots: &[f64],
+    mut lines: HomogeneousNet,
+) -> Option<(Vec<f64>, HomogeneousNet, bool)> {
+    let n = lines.first().map_or(0, Vec::len);
+    if n <= degree || knots.len() != n + degree + 1 {
+        return None;
+    }
+    let mut knots = knots.to_vec();
+    let (start, end) = (knots[degree], knots[n]);
+    clamp_ends(degree, &mut knots, &mut lines, start, end);
+    let point = |(q, w): (Vec3, f64)| q * (1.0 / w);
+    let ring = closed
+        && lines.iter().all(|line| {
+            let (a, b) = (line[0], line[line.len() - 1]);
+            point(a).coincides(point(b), LINEAR_RESOLUTION) && same_weight(a.1, b.1)
+        });
+    Some((knots, lines, ring))
+}
+
+/// One direction of a spline of a file cut into pieces at its kinks ([`inner_kinks`]), over its range k_p … k_n. A ring
+/// (the unclamped closed form of STEP, or a clamped direction the file calls closed, whose ends meet) is also cut at its
+/// seam, the start of its range: its last piece ends where its first begins.
+///
+/// Invariant: `starts` rises and is not empty, its first value is the start of the range of `knots`, `end` its end;
+/// `knots` are clamped at both. Established by [`Cut::new`] and [`Cut::whole`].
+#[derive(Clone, Debug)]
+pub(crate) struct Cut {
+    /// The degree.
+    degree: usize,
+    /// The knots, clamped at the ends of the range.
+    knots: Vec<f64>,
+    /// The lines of homogeneous control points along the direction.
+    lines: HomogeneousNet,
+    /// Where the pieces begin.
+    starts: Vec<f64>,
+    /// Where the last piece ends.
+    end: f64,
+    /// Whether the pieces close into a ring.
+    ring: bool,
+}
+
+/// A piece of a [`Cut`]: the spline over its range, clamped there.
+struct Piece {
+    /// The range of the parameter.
+    range: (f64, f64),
+    /// The knots, both ends of multiplicity degree + 1.
+    knots: Vec<f64>,
+    /// The lines of homogeneous control points.
+    lines: HomogeneousNet,
+}
+
+impl Cut {
+    /// The direction of `degree` with `knots` and the homogeneous `lines` along it cut at its kinks, `closed` as the
+    /// file calls it. Empty for a direction without a kink inside its range, which needs no cut, and for knots that do
+    /// not fit the lines, which the reader reports.
+    ///
+    /// # Cost
+    /// O(knots²) to find the kinks, O(lines · n) to clamp the data at the ends of the range.
+    pub(crate) fn new(degree: usize, closed: bool, knots: &[f64], lines: HomogeneousNet) -> Option<Cut> {
+        let kinks = inner_kinks(degree, knots, lines.first().map_or(0, Vec::len));
+        if kinks.is_empty() {
+            return None;
+        }
+        let (knots, lines, ring) = over_range(degree, closed, knots, lines)?;
+        Some(Cut {
+            degree,
+            starts: std::iter::once(knots[0]).chain(kinks).collect(),
+            end: knots[knots.len() - 1],
+            knots,
+            lines,
+            ring,
+        })
+    }
+
+    /// A direction without kinks as one piece over its range, open.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] for knots that do not fit the lines.
+    fn whole(number: u64, degree: usize, knots: &[f64], lines: HomogeneousNet) -> Result<Cut, StepError> {
+        let (knots, lines, _) = over_range(degree, false, knots, lines)
+            .ok_or(StepError::Malformed(number, "n + p + 1 knots for n control points"))?;
+        Ok(Cut {
+            degree,
+            starts: vec![knots[0]],
+            end: knots[knots.len() - 1],
+            knots,
+            lines,
+            ring: false,
+        })
+    }
+
+    /// The ranges of the pieces, in their order.
+    fn ranges(&self) -> impl Iterator<Item = (f64, f64)> + '_ {
+        (0..self.starts.len()).map(|j| (self.starts[j], self.starts.get(j + 1).copied().unwrap_or(self.end)))
+    }
+
+    /// The pieces, in their order.
+    ///
+    /// # Cost
+    /// O(lines · n) per piece: a copy of the data and at most 2 · degree insertions.
+    fn pieces(&self) -> Vec<Piece> {
+        self.ranges()
+            .map(|(a, b)| {
+                let (mut knots, mut lines) = (self.knots.clone(), self.lines.clone());
+                clamp_ends(self.degree, &mut knots, &mut lines, a, b);
+                Piece {
+                    range: (a, b),
+                    knots,
+                    lines,
+                }
+            })
+            .collect()
+    }
+}
+
+/// The curve of a line of homogeneous control points with `knots`.
+///
+/// # Errors
+/// [`StepError::Nurbs`] for knots or weights that break the rules of the kernel.
+fn line_curve(
+    number: u64,
+    degree: usize,
+    knots: Vec<f64>,
+    line: &[(Vec3, f64)],
+    rational: bool,
+) -> Result<Curve, StepError> {
+    let knots = KnotVector::new(degree, knots, false).map_err(|e| StepError::Nurbs(number, e))?;
+    let points = line.iter().map(|&(q, w)| q * (1.0 / w)).collect();
+    let weights = if rational {
+        line.iter().map(|&(_, w)| w).collect()
+    } else {
+        Vec::new()
+    };
+    let curve = NurbsCurve::new(Arc::new(knots), points, weights).map_err(|e| StepError::Nurbs(number, e))?;
+    Ok(Curve::Nurbs(Arc::new(curve)))
+}
+
+/// A B-spline curve of a file with kinks, as its pieces in the order of its parameter.
+///
+/// Invariant: more than one piece; each range begins where the one before ends; for a ring the last ends one period
+/// after the first begins. Established by [`KinkedCurve::of`].
+#[derive(Clone, Debug)]
+pub(crate) struct KinkedCurve {
+    /// The pieces with their ranges.
+    pieces: Vec<(Curve, (f64, f64))>,
+    /// Whether the last piece ends where the first begins.
+    ring: bool,
+}
+
+/// A B-spline curve of a file as the reader reads it.
+#[derive(Clone, Debug)]
+pub(crate) enum SplineCurve {
+    /// One NURBS of the kernel.
+    Whole(Curve),
+    /// The pieces between its kinks.
+    Kinked(KinkedCurve),
+}
+
+impl KinkedCurve {
+    /// The curve of the one line of `cut` as its pieces, with weights if `rational`; a ring of one piece is the open
+    /// curve whose ends meet.
+    ///
+    /// # Errors
+    /// [`StepError::Nurbs`] for a piece that breaks the rules of the kernel.
+    ///
+    /// # Cost
+    /// As [`Cut`] per piece, and a NURBS per piece.
+    pub(crate) fn of(number: u64, cut: &Cut, rational: bool) -> Result<SplineCurve, StepError> {
+        let mut pieces = cut
+            .pieces()
+            .into_iter()
+            .map(|piece| {
+                Ok((
+                    line_curve(number, cut.degree, piece.knots, &piece.lines[0], rational)?,
+                    piece.range,
+                ))
+            })
+            .collect::<Result<Vec<_>, StepError>>()?;
+        if pieces.len() == 1 {
+            return Ok(SplineCurve::Whole(pieces.remove(0).0));
+        }
+        Ok(SplineCurve::Kinked(KinkedCurve { pieces, ring: cut.ring }))
+    }
+
+    /// The start of the first piece and the end of the last one.
+    fn range(&self) -> (f64, f64) {
+        (self.pieces[0].1.0, self.pieces[self.pieces.len() - 1].1.1)
+    }
+
+    /// `s` on a ring brought into the range of the pieces; `s` itself on an open curve.
+    ///
+    /// # Preconditions
+    /// `s` lies below the end of the range plus one period.
+    fn reduced(&self, s: f64) -> f64 {
+        let (first, last) = self.range();
+        let beyond = compare_exact(
+            s,
+            last,
+            "a parameter of the chain against the end of its range, where the ring begins again",
+        );
+        if self.ring && beyond != Ordering::Less {
+            s - (last - first)
+        } else {
+            s
+        }
+    }
+
+    /// The index of the piece that holds `s` ([`KinkedCurve::reduced`]): the last one starting at or before it.
+    fn piece_at(&self, s: f64) -> usize {
+        let s = self.reduced(s);
+        self.pieces
+            .iter()
+            .rposition(|(_, (a, _))| {
+                compare_exact(
+                    *a,
+                    s,
+                    "the starts of the pieces of a chain against a parameter in it: a start is the piece it begins",
+                ) != Ordering::Greater
+            })
+            .unwrap_or(0)
+    }
+
+    /// The point at `s`.
+    fn eval(&self, s: f64) -> Vec3 {
+        self.pieces[self.piece_at(s)].0.eval(self.reduced(s))
+    }
+
+    /// The parameter of the point of the chain nearest to `p`, by the nearest of its pieces.
+    ///
+    /// # Cost
+    /// A projection per piece.
+    fn parameter(&self, p: Vec3) -> f64 {
+        let mut best = (self.range().0, f64::INFINITY);
+        for (curve, (a, b)) in &self.pieces {
+            let (s, distance) = curve.project(p, *a, *b);
+            if compare_exact(
+                distance,
+                best.1,
+                "the nearest of a few pieces: on a tie the first, whose parameter at a shared end is the same",
+            ) == Ordering::Less
+            {
+                best = (s, distance);
+            }
+        }
+        best.0
+    }
+
+    /// Adds to `spec` the edges of an edge of the file from the vertex `start` to the vertex `end`, along the curve:
+    /// one per piece it runs through, with a new vertex at each kink inside it; returns them in the order of the curve.
+    /// A kink within the largest local tolerance of the foot of a vertex on the curve is that vertex. A closed edge (`start`
+    /// = `end`) runs around a ring from its vertex, or over the whole of an open chain whose ends meet.
+    ///
+    /// # Errors
+    /// [`StepError::Malformed`] for distinct vertices whose order on an open chain is not that of the curve.
+    ///
+    /// # Cost
+    /// Two projections onto every piece, a point per kink.
+    pub(crate) fn edges(
+        &self,
+        spec: &mut BoundarySpec,
+        (start, end): (usize, usize),
+        number: u64,
+    ) -> Result<Vec<usize>, StepError> {
+        let (p, q) = (spec.vertices[start], spec.vertices[end]);
+        let (first, last) = self.range();
+        let period = last - first;
+        let (mut s0, mut s1) = (self.parameter(p), self.parameter(q));
+        if start == end {
+            if self.ring {
+                s1 = s0 + period;
+            } else {
+                (s0, s1) = (first, last);
+            }
+        } else {
+            match (compare_parameters(s1, s0), self.ring) {
+                (Comparison::Greater, _) => {}
+                (Comparison::Less | Comparison::Within, true) => s1 += period,
+                (Comparison::Less | Comparison::Within, false) => {
+                    return Err(StepError::Malformed(number, "an edge along its curve"));
+                }
+            }
+        }
+        let mut candidates: Vec<f64> = self.pieces.iter().skip(1).map(|(_, (a, _))| *a).collect();
+        if self.ring {
+            candidates.push(first);
+            let turned: Vec<f64> = candidates.iter().map(|&a| a + period).collect();
+            candidates.extend(turned);
+        }
+        candidates.sort_by_key(|&a| total_order_key(a));
+        let (from, to) = (self.eval(s0), self.eval(s1));
+        let mut at = vec![(s0, start)];
+        for a in candidates {
+            let inside = matches!(
+                (compare_parameters(a, s0), compare_parameters(a, s1)),
+                (Comparison::Greater, Comparison::Less)
+            );
+            let point = self.eval(a);
+            if inside && !point.coincides(from, MAX_LOCAL_TOL) && !point.coincides(to, MAX_LOCAL_TOL) {
+                spec.vertices.push(point);
+                at.push((a, spec.vertices.len() - 1));
+            }
+        }
+        at.push((s1, end));
+        let mut edges = Vec::with_capacity(at.len() - 1);
+        for w in at.windows(2) {
+            let piece = self.piece_at((w[0].0 + w[1].0) / 2.0);
+            spec.edges.push(BoundaryEdge {
+                curve: self.pieces[piece].0.clone(),
+                start: w[0].1,
+                end: w[1].1,
+            });
+            edges.push(spec.edges.len() - 1);
+        }
+        Ok(edges)
+    }
+}
+
+/// One B-spline surface of a file with kinks, in the coordinates of the kernel, as strips between the kinks across
+/// one axis.
 #[derive(Clone, Debug)]
 pub(crate) struct KinkedSurface {
-    /// The strips in the order of v. Invariant: more than one where the surface is closed.
+    /// The axis across the kinks: the strips follow each other along it, the kinks run along the other one.
+    across: ParameterAxis,
+    /// The strips in their order. Invariant: more than one where the surface is closed.
     strips: Vec<Strip>,
     /// The kinks between them: where the surface is closed `kinks[j]` is the lower one of strip j, the last strip
     /// ending on `kinks[0]`; otherwise `kinks[j]` lies between the strips j and j + 1.
-    kinks: Vec<Curve>,
-    /// The curves of the edges along the kinks: a line where the surface is ruled, as the kernel holds a straight
-    /// edge. Rising in the same direction as `kinks`, whose parameter is that of the surface and which [`Self::side`]
-    /// needs for it.
-    kink_edges: Vec<Curve>,
-    /// Whether the surface is closed along v.
+    kinks: Vec<Kink>,
+    /// Whether the surface is closed across.
     closed: bool,
-    /// How far an edge may pass beside each kink and still cross it: the narrower extent of the strips beside it. A
-    /// bound, not a tolerance: the bounds of a face in a file may lie beside its surface by more than any tolerance,
-    /// and the bound stays below the distance to the far side of a closed surface.
+    /// How far an edge may pass beside each kink and still cross it: half the narrower extent of the strips beside it,
+    /// so that a point at the kink lies nearer to it than to the middle of either strip. A bound, not a tolerance: the
+    /// bounds of a face in a file may lie beside its surface by more than any tolerance, and the bound stays below the
+    /// distance to the far side of a closed surface, also of one closed by two strips.
     reach: Vec<f64>,
 }
 
 /// A strip of a surface between two kinks, or between a kink and the end of the surface.
+///
+/// Invariant: at least one patch, each over the range of the strip across. Established by [`SplineNet::split`] and
+/// [`KinkedSurface::of_cells`].
 #[derive(Clone, Debug)]
 struct Strip {
-    /// The strip with the parameters of the surface of the file.
+    /// Its patches, in their order along the kinks: one where the surface has no kinks along them.
+    cells: Vec<Cell>,
+    /// Its range in the parameter plane.
+    range: Box2,
+    /// The strip as strips between the kinks along, which divide it further; empty for a strip of one patch.
+    further: Option<KinkedSurface>,
+}
+
+/// A patch of a surface with kinks, between kinks or ends in both directions.
+#[derive(Clone, Debug)]
+struct Cell {
+    /// The patch with the parameters of the surface of the file.
     surface: Surface,
     /// Its range in the parameter plane.
     range: Box2,
+}
+
+/// A kink of a surface: the parameter line at a kink across, as one piece per patch above it.
+///
+/// Invariant: at least one piece; each range begins where the one before ends. Established by [`SplineNet::split`] and
+/// [`KinkedSurface::of_cells`].
+#[derive(Clone, Debug)]
+struct Kink {
+    /// The value of the parameter across.
+    at: f64,
+    /// The pieces, in the order of the parameter along.
+    pieces: Vec<KinkPiece>,
+}
+
+/// A piece of a kink, on the rim of one patch.
+#[derive(Clone, Debug)]
+struct KinkPiece {
+    /// The parameter line, with the parameter of the surface along.
+    curve: Curve,
+    /// The curve of an edge along it: a line where it is straight, as the kernel holds a straight edge; rising with
+    /// `curve`.
+    edge: Curve,
+    /// Its range along.
+    range: (f64, f64),
+    /// The patch above it, whose derivative across points from the kink into the strip above.
+    above: Surface,
 }
 
 /// A shell of a boundary description, where the faces read from it go: the shell `shell` of the solid `solid`, or the
@@ -111,15 +519,17 @@ pub(crate) struct KinkedFace {
 /// Invariant: `rows` are n lines of m points along v; `weights` empty or of the same shape; the knots have
 /// n + `u_degree` + 1 and m + `v_degree` + 1 values. Established by the reader.
 pub(crate) struct SplineNet<'a> {
-    /// The degree across.
+    /// The degree in u.
     pub u_degree: usize,
-    /// The degree along.
+    /// The degree in v.
     pub v_degree: usize,
-    /// The knots across.
+    /// The knots in u.
     pub u_knots: &'a [f64],
-    /// The knots along.
+    /// The knots in v.
     pub v_knots: &'a [f64],
-    /// Whether the file calls the direction along closed.
+    /// Whether the file calls u closed.
+    pub u_closed: bool,
+    /// Whether the file calls v closed.
     pub v_closed: bool,
     /// The control points.
     pub rows: &'a [Vec<Vec3>],
@@ -127,78 +537,47 @@ pub(crate) struct SplineNet<'a> {
     pub weights: &'a [Vec<f64>],
 }
 
-/// The largest multiplicity the kernel allows an inner knot of a spline of `degree`, at least C2.
-pub(crate) fn allowed_multiplicity(degree: usize) -> usize {
-    degree.saturating_sub(2)
+/// The lines along `axis` of a net of homogeneous points, rows along v as [`SplineNet::rows`].
+fn lines_along(net: &HomogeneousNet, axis: ParameterAxis) -> HomogeneousNet {
+    match axis {
+        ParameterAxis::U => transposed(net),
+        ParameterAxis::V => net.clone(),
+    }
 }
 
 impl SplineNet<'_> {
-    /// The range along v in which the spline is defined, and whether it is closed in the unclamped form of STEP, the
-    /// last control points repeating the first: then the knots go on beyond both ends of the range.
-    fn v_form(&self) -> ((usize, usize), bool) {
-        let (p, m) = (self.v_degree, self.rows.first().map_or(0, Vec::len));
-        let clamped = same_knot(self.v_knots[0], self.v_knots[p]);
-        ((p, m), self.v_closed && !clamped)
-    }
-
-    /// The distinct knots along v that the kernel cannot hold: inner knots of too high a multiplicity, and both ends
-    /// of a closed direction whose knots repeat there too often to be smooth around the closing.
-    ///
-    /// # Cost
-    /// O(knots).
-    fn v_kinks(&self) -> Vec<f64> {
-        let ((first, end), closed) = self.v_form();
-        let allowed = allowed_multiplicity(self.v_degree);
-        let mut kinks = Vec::new();
-        let mut i = 0;
-        while i < self.v_knots.len() {
-            let mut m = 1;
-            while i + m < self.v_knots.len() && same_knot(self.v_knots[i + m], self.v_knots[i]) {
-                m += 1;
-            }
-            let last = i + m - 1;
-            let inner = last > first && i < end;
-            let at_the_ends = closed && ((i..=last).contains(&first) || (i..=last).contains(&end));
-            if (inner || at_the_ends) && m > allowed {
-                kinks.push(self.v_knots[i]);
-            }
-            i += m;
-        }
-        kinks
-    }
-
-    /// Whether the kernel cannot hold this surface as one NURBS because of its knots along v.
-    pub(crate) fn has_kinks(&self) -> bool {
-        let ((first, end), closed) = self.v_form();
-        if self.v_knots.len() != end + self.v_degree + 1 || end <= first {
-            return false;
-        }
-        let kinks = self.v_kinks();
-        if closed {
-            // A closed direction with kinks only inside keeps failing in the reader, which names the reason.
-            same_knot_in(&kinks, self.v_knots[first])
-        } else {
-            !kinks.is_empty()
+    /// The degree, the knots and the closed flag of the file for `axis`.
+    fn direction(&self, axis: ParameterAxis) -> (usize, &[f64], bool) {
+        match axis {
+            ParameterAxis::U => (self.u_degree, self.u_knots, self.u_closed),
+            ParameterAxis::V => (self.v_degree, self.v_knots, self.v_closed),
         }
     }
 
-    /// The strips of the surface and the kinks between them.
-    ///
-    /// # Preconditions
-    /// [`SplineNet::has_kinks`].
+    /// The surface divided at its kinks, if it has kinks; empty otherwise.
     ///
     /// # Errors
-    /// [`StepError::Unsupported`] for a closed direction with fewer than two kinks (a single strip would touch itself
-    /// along an edge, which the kernel does not have) or whose ends do not agree; [`StepError::Nurbs`] for knots that
-    /// break the rules of the kernel across.
+    /// [`StepError::Unsupported`] for kinks along a closed direction without kinks or in two closed directions (a kink
+    /// line would close on itself); [`StepError::Nurbs`] for a patch that breaks the rules of the kernel;
+    /// [`StepError::Malformed`] for knots that do not fit the points.
     ///
     /// # Cost
-    /// O(rows · m) per knot inserted, O(rows · m) per strip for its points.
-    pub(crate) fn split(&self, number: u64) -> Result<KinkedSurface, StepError> {
-        let ((first, end), closed) = self.v_form();
-        let p = self.v_degree;
+    /// O(knots²) without kinks; otherwise O(rows · m) per piece of each direction, a NURBS per patch and the two rims of
+    /// each strip.
+    pub(crate) fn split(&self, number: u64) -> Result<Option<KinkedSurface>, StepError> {
+        let counts = |axis: ParameterAxis| match axis {
+            ParameterAxis::U => self.rows.len(),
+            ParameterAxis::V => self.rows.first().map_or(0, Vec::len),
+        };
+        let kinked = |axis: ParameterAxis| {
+            let (degree, knots, _) = self.direction(axis);
+            !inner_kinks(degree, knots, counts(axis)).is_empty()
+        };
+        if !kinked(ParameterAxis::U) && !kinked(ParameterAxis::V) {
+            return Ok(None);
+        }
         let rational = !self.weights.is_empty();
-        let mut lines: Vec<Vec<(Vec3, f64)>> = self
+        let net: HomogeneousNet = self
             .rows
             .iter()
             .enumerate()
@@ -212,186 +591,233 @@ impl SplineNet<'_> {
                     .collect()
             })
             .collect();
-        let kinks = self.v_kinks();
-        let (domain_start, domain_end) = (self.v_knots[first], self.v_knots[end]);
-        if closed && kinks.iter().filter(|&&k| !same_knot(k, domain_end)).count() < 2 {
+        let cut = |axis: ParameterAxis| {
+            let (degree, knots, closed) = self.direction(axis);
+            Cut::new(degree, closed, knots, lines_along(&net, axis))
+        };
+        let ring = |axis: ParameterAxis| {
+            let (degree, knots, closed) = self.direction(axis);
+            over_range(degree, closed, knots, lines_along(&net, axis)).is_some_and(|(_, _, ring)| ring)
+        };
+        let (first, first_cut, both) = match (cut(ParameterAxis::U), cut(ParameterAxis::V)) {
+            (Some(u), Some(v)) if u.ring && v.ring => {
+                return Err(StepError::Unsupported(
+                    number,
+                    "a B-spline surface with kinks in two closed directions".to_string(),
+                ));
+            }
+            (Some(_), Some(v)) if v.ring => (ParameterAxis::V, v, true),
+            (Some(u), Some(_)) => (ParameterAxis::U, u, true),
+            (Some(u), None) => (ParameterAxis::U, u, false),
+            (None, Some(v)) => (ParameterAxis::V, v, false),
+            (None, None) => return Ok(None),
+        };
+        let second = first.other();
+        if !both && ring(second) {
             return Err(StepError::Unsupported(
                 number,
-                "a closed B-spline with fewer than two kinks".to_string(),
+                "kinks of a B-spline across a closed direction".to_string(),
             ));
         }
-        let mut knots = self.v_knots.to_vec();
-        if closed {
-            // Inserting at the end of the range takes control points beyond it: one more turn of p of them.
-            let at = |value: f64| {
-                knots
-                    .iter()
-                    .position(|&k| same_knot(k, value))
-                    .expect("an end of the range is a knot")
+        let degrees = (self.u_degree, self.v_degree);
+        let (second_degree, second_knots, second_closed) = self.direction(second);
+        let mut strips = Vec::with_capacity(first_cut.starts.len());
+        let mut rims: Vec<Vec<KinkPiece>> = Vec::with_capacity(first_cut.starts.len());
+        for block in first_cut.pieces() {
+            // The lines of the block along the second axis: the net of the block, its rows along v.
+            let lines = match first {
+                ParameterAxis::U => transposed(&block.lines),
+                ParameterAxis::V => block.lines.clone(),
             };
-            let shift = at(domain_end) - at(domain_start);
-            let period = domain_end - domain_start;
-            let repeats = lines.iter().all(|line| {
-                (0..line.len().saturating_sub(shift)).all(|i| {
-                    line[i].0.coincides(line[i + shift].0, LINEAR_RESOLUTION)
-                        && same_weight(line[i].1, line[i + shift].1)
-                })
-            });
-            if !repeats {
-                return Err(StepError::Unsupported(
-                    number,
-                    "a closed B-spline that does not repeat".to_string(),
-                ));
-            }
-            for _ in 0..p {
-                let next = knots[knots.len() - shift] + period;
-                knots.push(next);
-                for line in &mut lines {
-                    line.push(line[line.len() - shift]);
-                }
-            }
-        }
-        for &kink in &kinks {
-            while multiplicity(&knots, kink) < p {
-                insert_knot(p, &mut knots, &mut lines, kink);
-            }
-        }
-        let mut breaks: Vec<f64> = Vec::with_capacity(kinks.len() + 2);
-        if !closed {
-            breaks.push(domain_start);
-        }
-        breaks.extend(kinks.iter().copied());
-        if !closed {
-            breaks.push(domain_end);
-        }
-        let u_knots = Arc::new(
-            KnotVector::new(self.u_degree, self.u_knots.to_vec(), false).map_err(|e| StepError::Nurbs(number, e))?,
-        );
-        let u_range = u_knots.range();
-        let mut strips = Vec::with_capacity(breaks.len() - 1);
-        let mut kink_curves = Vec::with_capacity(kinks.len());
-        let mut kink_edges = Vec::with_capacity(kinks.len());
-        for pair in breaks.windows(2) {
-            let (a, b) = (pair[0], pair[1]);
-            let last_a = knots
-                .iter()
-                .rposition(|&k| same_knot(k, a))
-                .expect("a break is a knot of the vector");
-            let first_b = knots
-                .iter()
-                .position(|&k| same_knot(k, b))
-                .expect("a break is a knot of the vector");
-            let columns = last_a - p..first_b;
-            let mut v_knots = vec![a; p + 1];
-            v_knots.extend_from_slice(&knots[last_a + 1..first_b]);
-            v_knots.extend(std::iter::repeat_n(b, p + 1));
-            let v_knots = KnotVector::new(p, v_knots, false).map_err(|e| StepError::Nurbs(number, e))?;
-            let mut points = Vec::with_capacity(lines.len() * columns.len());
-            let mut weights = Vec::new();
-            for line in &lines {
-                for &(q, w) in &line[columns.clone()] {
-                    points.push(q * (1.0 / w));
-                    if rational {
-                        weights.push(w);
-                    }
-                }
-            }
-            if !same_knot(a, domain_start) || closed {
-                let lower: Vec<(Vec3, f64)> = lines.iter().map(|line| line[last_a - p]).collect();
-                kink_curves.push(row_curve(number, &u_knots, &lower, rational)?);
-                kink_edges.push(edge_curve(&kink_curves[kink_curves.len() - 1], &lower, rational));
-            }
-            let surface = NurbsSurface::new(u_knots.clone(), Arc::new(v_knots), points, weights)
-                .map_err(|e| StepError::Nurbs(number, e))?;
-            strips.push(Strip {
-                surface: Surface::Nurbs(Arc::new(surface)),
-                range: Box2::new(Vec2::new(u_range.0, a), Vec2::new(u_range.1, b)),
-            });
-        }
-        if closed {
-            let start = strips.first().expect("a closed surface has strips");
-            let finish = strips.last().expect("a closed surface has strips");
-            let agree = (0..=SAMPLES_PER_STRIP).all(|k| {
-                let u = part_bound(u_range.0, u_range.1, SAMPLES_PER_STRIP, k);
-                start
-                    .surface
-                    .eval(u, domain_start)
-                    .coincides(finish.surface.eval(u, domain_end), LINEAR_RESOLUTION)
-            });
-            if !agree {
-                return Err(StepError::Unsupported(
-                    number,
-                    "a closed B-spline whose ends do not agree".to_string(),
-                ));
-            }
-        }
-        let reach = (0..kink_curves.len())
-            .map(|k| {
-                let above = if closed { k } else { k + 1 };
-                let below = if closed {
-                    (k + strips.len() - 1) % strips.len()
-                } else {
-                    k
+            let along_second = lines_along(&lines, second);
+            let second_cut = match Cut::new(second_degree, second_closed, second_knots, along_second.clone()) {
+                Some(cut) => cut,
+                None => Cut::whole(number, second_degree, second_knots, along_second)?,
+            };
+            let mut cells = Vec::with_capacity(second_cut.starts.len());
+            let mut lower_rim = Vec::with_capacity(second_cut.starts.len());
+            for piece in second_cut.pieces() {
+                let (first_range, second_range) = (block.range, piece.range);
+                let range = Box2::from_points([
+                    Vec2::ZERO
+                        .with_component(first.index(), first_range.0)
+                        .with_component(second.index(), second_range.0),
+                    Vec2::ZERO
+                        .with_component(first.index(), first_range.1)
+                        .with_component(second.index(), second_range.1),
+                ]);
+                let (u_knots, v_knots) = match first {
+                    ParameterAxis::U => (block.knots.clone(), piece.knots),
+                    ParameterAxis::V => (piece.knots, block.knots.clone()),
                 };
-                smaller_exact(
-                    strips[above].extent(),
-                    strips[below].extent(),
-                    "the extents of two strips, of which the narrower bounds the reach: a tie changes nothing",
-                )
-            })
+                let rows = match second {
+                    ParameterAxis::U => transposed(&piece.lines),
+                    ParameterAxis::V => piece.lines,
+                };
+                let surface = patch(number, degrees, (u_knots, v_knots), &rows, rational)?;
+                lower_rim.push(kink_piece(number, &surface, first, first_range.0, second_range)?);
+                cells.push(Cell { surface, range });
+            }
+            let range = Box2::from_points(cells.iter().flat_map(|c| [c.range.min, c.range.max]));
+            let further = if cells.len() > 1 {
+                Some(KinkedSurface::of_cells(number, second, &cells, block.range)?)
+            } else {
+                None
+            };
+            strips.push(Strip { cells, range, further });
+            rims.push(lower_rim);
+        }
+        let closed = first_cut.ring;
+        let kinks: Vec<Kink> = first_cut
+            .starts
+            .iter()
+            .zip(rims)
+            .skip(if closed { 0 } else { 1 })
+            .map(|(&at, pieces)| Kink { at, pieces })
             .collect();
-        Ok(KinkedSurface {
-            strips,
-            kinks: kink_curves,
-            kink_edges,
-            closed,
-            reach,
-        })
+        Ok(Some(KinkedSurface::new(first, strips, kinks, closed)))
     }
 }
 
-/// Whether the sorted `values` hold `knot`.
-fn same_knot_in(values: &[f64], knot: f64) -> bool {
-    values.iter().any(|&v| same_knot(v, knot))
-}
-
-/// How often `value` occurs among `knots`.
-fn multiplicity(knots: &[f64], value: f64) -> usize {
-    knots.iter().filter(|&&k| same_knot(k, value)).count()
-}
-
-/// The curve of a row of homogeneous control points with the knots across, with the parameter of the surface.
-fn row_curve(number: u64, knots: &Arc<KnotVector>, row: &[(Vec3, f64)], rational: bool) -> Result<Curve, StepError> {
-    let points = row.iter().map(|&(q, w)| q * (1.0 / w)).collect();
+/// A patch with the given degrees and knots and the homogeneous net `rows` (rows along v), weights if `rational`.
+///
+/// # Errors
+/// [`StepError::Nurbs`] for knots or weights that break the rules of the kernel.
+fn patch(
+    number: u64,
+    (u_degree, v_degree): (usize, usize),
+    (u_knots, v_knots): (Vec<f64>, Vec<f64>),
+    rows: &HomogeneousNet,
+    rational: bool,
+) -> Result<Surface, StepError> {
+    let nurbs = |e| StepError::Nurbs(number, e);
+    let u = KnotVector::new(u_degree, u_knots, false).map_err(nurbs)?;
+    let v = KnotVector::new(v_degree, v_knots, false).map_err(nurbs)?;
+    let points = rows.iter().flatten().map(|&(q, w)| q * (1.0 / w)).collect();
     let weights = if rational {
-        row.iter().map(|&(_, w)| w).collect()
+        rows.iter().flatten().map(|&(_, w)| w).collect()
     } else {
         Vec::new()
     };
-    let curve = NurbsCurve::new(knots.clone(), points, weights).map_err(|e: NurbsError| StepError::Nurbs(number, e))?;
-    Ok(Curve::Nurbs(Arc::new(curve)))
+    let surface = NurbsSurface::new(Arc::new(u), Arc::new(v), points, weights).map_err(nurbs)?;
+    Ok(Surface::Nurbs(Arc::new(surface)))
 }
 
-/// The curve of an edge along a kink with the curve `kink` of a row: the line through a row of two points of equal
-/// weight, the curve itself otherwise.
-fn edge_curve(kink: &Curve, row: &[(Vec3, f64)], rational: bool) -> Curve {
-    if let ([(p, _), (q, _)], false) = (row, rational)
-        && let Some(direction) = (*q - *p).normalized()
-    {
-        return Curve::Line(Line::new(*p, direction));
-    }
-    kink.clone()
+/// The piece of a kink on the lower rim of `surface` across `across`: its parameter line where the parameter across
+/// is `at`, over `range` along.
+///
+/// # Errors
+/// [`StepError::Unsupported`] for a rim that contracts to a point.
+fn kink_piece(
+    number: u64,
+    surface: &Surface,
+    across: ParameterAxis,
+    at: f64,
+    range: (f64, f64),
+) -> Result<KinkPiece, StepError> {
+    let curve = surface
+        .parameter_line(across.other(), at)
+        .ok_or(StepError::Unsupported(
+            number,
+            "a kink of a B-spline that contracts to a point".to_string(),
+        ))?;
+    let edge = match &curve {
+        Curve::Nurbs(nurbs) if nurbs.points().len() == 2 && !nurbs.is_rational() => {
+            let (p, q) = (nurbs.points()[0], nurbs.points()[1]);
+            (q - p)
+                .normalized()
+                .map_or(curve.clone(), |direction| Curve::Line(Line::new(p, direction)))
+        }
+        _ => curve.clone(),
+    };
+    Ok(KinkPiece {
+        curve,
+        edge,
+        range,
+        above: surface.clone(),
+    })
 }
 
 impl Strip {
-    /// The distance between the two rims of the strip, at the start of the range across.
-    fn extent(&self) -> f64 {
-        let (u, range) = (self.range.min.x, self.range);
-        (self.surface.eval(u, range.max.y) - self.surface.eval(u, range.min.y)).length()
+    /// The distance between the two rims of the strip, at the start of the range along.
+    fn extent(&self, across: ParameterAxis) -> f64 {
+        let (cell, along) = (&self.cells[0], across.other());
+        let s = self.range.min.component(along.index());
+        let at = |a: f64| {
+            let uv = Vec2::ZERO
+                .with_component(across.index(), a)
+                .with_component(along.index(), s);
+            cell.surface.eval(uv.x, uv.y)
+        };
+        (at(self.range.max.component(across.index())) - at(self.range.min.component(across.index()))).length()
     }
 }
 
 impl KinkedSurface {
+    /// The surface of `strips` across `across` with the `kinks` between them.
+    fn new(across: ParameterAxis, strips: Vec<Strip>, kinks: Vec<Kink>, closed: bool) -> KinkedSurface {
+        let mut surface = KinkedSurface {
+            across,
+            strips,
+            kinks,
+            closed,
+            reach: Vec::new(),
+        };
+        surface.reach = (0..surface.kinks.len())
+            .map(|k| {
+                smaller_exact(
+                    surface.strips[surface.above(k)].extent(across),
+                    surface.strips[surface.below(k)].extent(across),
+                    "the extents of two strips, of which the narrower bounds the reach: a tie changes nothing",
+                ) / 2.0
+            })
+            .collect();
+        surface
+    }
+
+    /// The strip `range` of patches `cells` divided across `across` between them, one strip per patch.
+    ///
+    /// # Errors
+    /// As [`kink_piece`].
+    fn of_cells(
+        number: u64,
+        across: ParameterAxis,
+        cells: &[Cell],
+        range: (f64, f64),
+    ) -> Result<KinkedSurface, StepError> {
+        let mut kinks = Vec::with_capacity(cells.len() - 1);
+        for cell in &cells[1..] {
+            let at = cell.range.min.component(across.index());
+            kinks.push(Kink {
+                at,
+                pieces: vec![kink_piece(number, &cell.surface, across, at, range)?],
+            });
+        }
+        let strips = cells
+            .iter()
+            .map(|cell| Strip {
+                cells: vec![cell.clone()],
+                range: cell.range,
+                further: None,
+            })
+            .collect();
+        Ok(KinkedSurface::new(across, strips, kinks, false))
+    }
+
+    /// The strip above kink `k`.
+    fn above(&self, k: usize) -> usize {
+        if self.closed { k } else { k + 1 }
+    }
+
+    /// The strip below kink `k`.
+    fn below(&self, k: usize) -> usize {
+        if self.closed {
+            (k + self.strips.len() - 1) % self.strips.len()
+        } else {
+            k
+        }
+    }
+
     /// Whether a point at `distance` from kink `k` lies at it rather than a turn away.
     fn at_kink(&self, k: usize, distance: f64) -> bool {
         !matches!(
@@ -414,35 +840,114 @@ impl KinkedSurface {
         }
     }
 
-    /// The side of `p` of kink `k`, in mm along the surface in the direction of rising v, and the distance of `p` from
-    /// the kink with the parameter of the nearest point on it: (side, distance, s).
+    /// The point of kink `k` nearest to `p`: the index of its piece, the parameter along and the distance.
+    ///
+    /// # Cost
+    /// A projection per piece.
+    fn nearest(&self, k: usize, p: Vec3) -> (usize, f64, f64) {
+        let mut best = (0, 0.0, f64::INFINITY);
+        for (i, piece) in self.kinks[k].pieces.iter().enumerate() {
+            let (s, distance) = piece.curve.project(p, piece.range.0, piece.range.1);
+            if compare_exact(
+                distance,
+                best.2,
+                "the nearest of a few pieces of a kink: on a tie the first, whose parameter at a shared end is the same",
+            ) == Ordering::Less
+            {
+                best = (i, s, distance);
+            }
+        }
+        best
+    }
+
+    /// The derivatives of the patch above kink `k` at its piece `i` and the parameter `s` along.
+    fn derivatives_at(&self, k: usize, i: usize, s: f64) -> pm_geometry::SurfaceDerivatives {
+        let uv = Vec2::ZERO
+            .with_component(self.across.index(), self.kinks[k].at)
+            .with_component(self.across.other().index(), s);
+        self.kinks[k].pieces[i].above.derivatives(uv.x, uv.y, 1)
+    }
+
+    /// The side of `p` of kink `k`, in mm along the surface in the direction of the rising parameter across, and the
+    /// distance of `p` from the kink with the parameter of the nearest point on it: (side, distance, s).
     fn side(&self, k: usize, p: Vec3) -> (f64, f64, f64) {
-        let curve = &self.kinks[k];
-        let strip = &self.strips[if self.closed { k } else { k + 1 }];
-        let (s, distance) = curve.project(p, strip.range.min.x, strip.range.max.x);
-        let along = strip.surface.derivatives(s, strip.range.min.y, 1).at(0, 1);
-        let side = along.normalized().map_or(0.0, |d| (p - curve.eval(s)).dot(d));
+        let (i, s, distance) = self.nearest(k, p);
+        let across = self.derivatives_at(k, i, s).along(self.across).at(1);
+        let foot = self.kinks[k].pieces[i].curve.eval(s);
+        let side = across.normalized().map_or(0.0, |d| (p - foot).dot(d));
         (side, distance, s)
     }
 
     /// The index of the strip nearest to `p`.
     ///
     /// # Cost
-    /// A projection per strip.
+    /// A projection per patch.
     fn strip_of(&self, p: Vec3) -> usize {
         let mut best = (0, f64::INFINITY);
         for (j, strip) in self.strips.iter().enumerate() {
-            let (_, distance) = strip.surface.project(p, strip.range);
-            if compare_exact(
-                distance,
-                best.1,
-                "the nearest of a few strips: on a tie the one with the lowest index",
-            ) == Ordering::Less
-            {
-                best = (j, distance);
+            for cell in &strip.cells {
+                let (_, distance) = cell.surface.project(p, cell.range);
+                if compare_exact(
+                    distance,
+                    best.1,
+                    "the nearest of a few patches: on a tie the one with the lowest index",
+                ) == Ordering::Less
+                {
+                    best = (j, distance);
+                }
             }
         }
         best.0
+    }
+
+    /// The strip that the lane `(e, direction)` of a face with `facing` belongs to: the strip nearest its middle, and for
+    /// a lane along a kink the strip on its left, where the face lies.
+    ///
+    /// # Errors
+    /// [`StepError::Import`] for an edge whose range cannot be found; [`StepError::Malformed`] for a lane along a kink
+    /// whose left side runs along it.
+    fn strip_of_lane(
+        &self,
+        spec: &BoundarySpec,
+        (e, direction): (usize, Direction),
+        facing: Facing,
+        number: u64,
+    ) -> Result<usize, StepError> {
+        let edge = &spec.edges[e];
+        let ((t0, t1), _) = spec.edge_range(e).map_err(StepError::Import)?;
+        let t = (t0 + t1) / 2.0;
+        let middle = edge.curve.eval(t);
+        let (start, end) = (spec.vertices[edge.start], spec.vertices[edge.end]);
+        let near = |k: usize, q: Vec3| {
+            let (side, distance, _) = self.side(k, q);
+            matches!(classify(side, MAX_LOCAL_TOL), Comparison::Within) && self.at_kink(k, distance)
+        };
+        let along = (0..self.kinks.len())
+            .find(|&k| edge.start != edge.end && near(k, start) && near(k, end) && near(k, middle));
+        let Some(k) = along else {
+            return Ok(self.strip_of(middle));
+        };
+        let (i, s, _) = self.nearest(k, middle);
+        let d = self.derivatives_at(k, i, s);
+        let tangent = match direction {
+            Direction::Along => edge.curve.derivatives(t, 1).at(1),
+            Direction::Against => -edge.curve.derivatives(t, 1).at(1),
+        };
+        // Seen from the normal of the surface the face lies to the left of a loop that faces out, else to the right.
+        let normal = d.at(1, 0).cross(d.at(0, 1));
+        let left = match facing {
+            Facing::Outward => normal.cross(tangent),
+            Facing::Inward => tangent.cross(normal),
+        };
+        let malformed = StepError::Malformed(number, "an edge along a kink with the face beside it");
+        let (Some(left), Some(across)) = (left.normalized(), d.along(self.across).at(1).normalized()) else {
+            return Err(malformed);
+        };
+        match left.side_within(across, self.reach[k], LINEAR_RESOLUTION) {
+            Comparison::Greater => Ok(self.above(k)),
+            Comparison::Less => Ok(self.below(k)),
+            Comparison::Within => Err(malformed),
+        }
     }
 
     /// The parameters on edge `(t0, t1)` of `curve` where it crosses a kink, rising, each with the kink.
@@ -483,6 +988,56 @@ impl KinkedSurface {
         }
         found.sort_by_key(|&(t, _)| total_order_key(t));
         found
+    }
+
+    /// The edges along kink `k` from the vertex `low` to the vertex `high` further along it: one per piece of the kink
+    /// between them, with new vertices where the pieces meet, except within the largest local tolerance of the foot of
+    /// `low` or `high` on the kink; returns them in their order.
+    ///
+    /// # Cost
+    /// Two projections onto every piece of the kink.
+    fn edges_along(&self, spec: &mut BoundarySpec, k: usize, (low, high): (usize, usize)) -> Vec<usize> {
+        let pieces = &self.kinks[k].pieces;
+        let ((i, lo, _), (j, hi, _)) = (
+            self.nearest(k, spec.vertices[low]),
+            self.nearest(k, spec.vertices[high]),
+        );
+        let (p, q) = (pieces[i].curve.eval(lo), pieces[j].curve.eval(hi));
+        let mut at = vec![(lo, low)];
+        for piece in &pieces[1..] {
+            let s = piece.range.0;
+            let inside = matches!(
+                (compare_parameters(s, lo), compare_parameters(s, hi)),
+                (Comparison::Greater, Comparison::Less)
+            );
+            let corner = piece.curve.eval(s);
+            if inside && !corner.coincides(p, MAX_LOCAL_TOL) && !corner.coincides(q, MAX_LOCAL_TOL) {
+                spec.vertices.push(corner);
+                at.push((s, spec.vertices.len() - 1));
+            }
+        }
+        at.push((hi, high));
+        let mut edges = Vec::with_capacity(at.len() - 1);
+        for w in at.windows(2) {
+            let s = (w[0].0 + w[1].0) / 2.0;
+            let piece = pieces
+                .iter()
+                .rposition(|piece| {
+                    compare_exact(
+                        piece.range.0,
+                        s,
+                        "the starts of the pieces of a kink against a parameter between two of its vertices",
+                    ) != Ordering::Greater
+                })
+                .unwrap_or(0);
+            spec.edges.push(BoundaryEdge {
+                curve: pieces[piece].edge.clone(),
+                start: w[0].1,
+                end: w[1].1,
+            });
+            edges.push(spec.edges.len() - 1);
+        }
+        edges
     }
 }
 
@@ -559,12 +1114,9 @@ fn divide_edge(spec: &mut BoundarySpec, pending: &mut [KinkedFace], e: usize, at
             *lanes = new;
         }
     };
-    for solid in &mut spec.solids {
-        for shell in &mut solid.shells {
-            for face in shell {
-                face.loops.iter_mut().for_each(replace);
-            }
-        }
+    let shells = spec.solids.iter_mut().flat_map(|solid| solid.shells.iter_mut());
+    for face in shells.chain(spec.sheets.iter_mut()).flatten() {
+        face.loops.iter_mut().for_each(replace);
     }
     for face in pending {
         face.loops.iter_mut().for_each(replace);
@@ -572,20 +1124,22 @@ fn divide_edge(spec: &mut BoundarySpec, pending: &mut [KinkedFace], e: usize, at
     vertices
 }
 
-/// Divides every face on a surface with kinks into its strips, and adds them to their shells.
+/// Divides every face on a surface with kinks into its patches, and adds them to their shells: first into the strips
+/// between the kinks across one axis, then every strip that has kinks along into its patches in the same way.
 ///
 /// # Parameters
 /// - `spec`: the description, complete but for the faces in `pending`; its edges gain vertices.
 /// - `pending`: the faces to divide.
 ///
 /// # Errors
-/// [`StepError::Malformed`] for a bound that does not close over a kink; [`StepError::Unsupported`] for an edge along a
-/// kink; [`StepError::Import`] for an edge whose range cannot be found.
+/// [`StepError::Malformed`] for a bound that does not close over a kink or a lane along a kink with the face beside
+/// it; [`StepError::Import`] for an edge whose range cannot be found.
 ///
 /// # Cost
-/// Per face [`KinkedSurface::crossings`] per edge of its bounds, and a projection per strip per piece of an edge.
+/// Per face [`KinkedSurface::crossings`] per edge of its bounds, and a projection per patch per piece of an edge.
 pub(crate) fn split_faces(spec: &mut BoundarySpec, mut pending: Vec<KinkedFace>) -> Result<(), StepError> {
-    for i in 0..pending.len() {
+    let mut i = 0;
+    while i < pending.len() {
         let surface = pending[i].surface.clone();
         let edges: Vec<usize> = pending[i].loops.iter().flatten().map(|&(e, _)| e).collect();
         let mut on_kink: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); surface.kinks.len()];
@@ -596,19 +1150,21 @@ pub(crate) fn split_faces(spec: &mut BoundarySpec, mut pending: Vec<KinkedFace>)
             for vertex in [first, last] {
                 for (k, set) in on_kink.iter_mut().enumerate() {
                     let (side, distance, _) = surface.side(k, spec.vertices[vertex]);
-                    if matches!(classify(side, LINEAR_RESOLUTION), Comparison::Within) && surface.at_kink(k, distance) {
+                    if matches!(classify(side, MAX_LOCAL_TOL), Comparison::Within) && surface.at_kink(k, distance) {
                         set.insert(vertex);
                     }
                 }
             }
             let mut at: Vec<Vec3> = Vec::new();
             let mut of_new: Vec<(usize, usize)> = Vec::new();
+            // A crossing within the largest local tolerance of the foot of a vertex on the curve is that vertex.
+            let feet = (curve.eval(t0), curve.eval(t1));
             for (t, k) in surface.crossings(&curve, (t0, t1)) {
                 let p = curve.eval(t);
-                let known = |q: Vec3| q.coincides(p, LINEAR_RESOLUTION);
-                if known(spec.vertices[first]) {
+                let known = |q: Vec3| q.coincides(p, MAX_LOCAL_TOL);
+                if known(feet.0) {
                     on_kink[k].insert(first);
-                } else if known(spec.vertices[last]) {
+                } else if known(feet.1) {
                     on_kink[k].insert(last);
                 } else if let Some(index) = at.iter().position(|&q| known(q)) {
                     of_new.push((index, k));
@@ -624,41 +1180,27 @@ pub(crate) fn split_faces(spec: &mut BoundarySpec, mut pending: Vec<KinkedFace>)
                 }
             }
         }
-        let faces = strip_faces(spec, &pending[i], &on_kink)?;
+        let (faces, further) = strip_faces(spec, &pending[i], &on_kink)?;
         pending[i].shell.faces(spec).extend(faces);
+        pending.extend(further);
+        i += 1;
     }
     Ok(())
 }
 
 /// The faces of a face on a surface with kinks, one per strip with lanes, after its edges are divided at the kinks:
-/// the lanes of the strip, joined by edges along the kinks that the face crosses.
+/// the lanes of the strip, joined by edges along the kinks that the face crosses. A strip with kinks along becomes a
+/// face to divide further, the others faces of the description.
 fn strip_faces(
     spec: &mut BoundarySpec,
     face: &KinkedFace,
     on_kink: &[BTreeSet<usize>],
-) -> Result<Vec<BoundaryFace>, StepError> {
+) -> Result<(Vec<BoundaryFace>, Vec<KinkedFace>), StepError> {
     let surface = &face.surface;
     let strips = surface.strips.len();
     let mut lanes: Vec<Vec<(usize, Direction)>> = vec![Vec::new(); strips];
-    for &(e, direction) in face.loops.iter().flatten() {
-        let edge = &spec.edges[e];
-        let ((t0, t1), _) = spec.edge_range(e).map_err(StepError::Import)?;
-        let middle = edge.curve.eval((t0 + t1) / 2.0);
-        let along_a_kink = (0..surface.kinks.len()).any(|k| {
-            let (start, end) = (spec.vertices[edge.start], spec.vertices[edge.end]);
-            let near = |q: Vec3| {
-                let (side, distance, _) = surface.side(k, q);
-                matches!(classify(side, LINEAR_RESOLUTION), Comparison::Within) && surface.at_kink(k, distance)
-            };
-            edge.start != edge.end && near(start) && near(end) && near(middle)
-        });
-        if along_a_kink {
-            return Err(StepError::Unsupported(
-                face.number,
-                "an edge along a kink of a B-spline".to_string(),
-            ));
-        }
-        lanes[surface.strip_of(middle)].push((e, direction));
+    for &lane in face.loops.iter().flatten() {
+        lanes[surface.strip_of_lane(spec, lane, face.facing, face.number)?].push(lane);
     }
     let start_of = |spec: &BoundarySpec, (e, direction): (usize, Direction)| match direction {
         Direction::Along => spec.edges[e].start,
@@ -669,8 +1211,9 @@ fn strip_faces(
         Direction::Against => spec.edges[e].start,
     };
     // Along each kink the edges between two vertices, the same for the strips on both sides.
-    let mut along: BTreeMap<(usize, usize, usize), usize> = BTreeMap::new();
+    let mut along: BTreeMap<(usize, usize, usize), Vec<usize>> = BTreeMap::new();
     let mut faces = Vec::with_capacity(strips);
+    let mut further = Vec::new();
     for (j, strip) in surface.strips.iter().enumerate() {
         let of_strip = &lanes[j];
         if of_strip.is_empty() {
@@ -696,10 +1239,10 @@ fn strip_faces(
                 let next = match starts.get(&end) {
                     Some(&next) => next,
                     None => {
-                        let (next, lane) =
+                        let (next, kink_lanes) =
                             along_the_kink(spec, (surface, on_kink), j, end, &starts, face.facing, &mut along)
                                 .ok_or(StepError::Malformed(face.number, "a bound that closes over a kink"))?;
-                        lp.push(lane);
+                        lp.extend(kink_lanes);
                         next
                     }
                 };
@@ -719,19 +1262,29 @@ fn strip_faces(
             .copied()
             .filter(|&p| surface.strip_of(p) == j)
             .collect();
-        faces.push(BoundaryFace {
-            surface: strip.surface.clone(),
-            facing: face.facing,
-            loops,
-            points,
-        });
+        match &strip.further {
+            Some(divided) => further.push(KinkedFace {
+                number: face.number,
+                shell: face.shell,
+                surface: divided.clone(),
+                facing: face.facing,
+                loops,
+                points,
+            }),
+            None => faces.push(BoundaryFace {
+                surface: strip.cells[0].surface.clone(),
+                facing: face.facing,
+                loops,
+                points,
+            }),
+        }
     }
-    Ok(faces)
+    Ok((faces, further))
 }
 
 /// From vertex `end` on a kink at the rim of strip `j`, the next vertex along the kink where a lane of the strip
 /// starts, in the direction that keeps the face on the left of its loop: the index of that lane among `starts`, and the
-/// lane along the kink that leads there, an edge created once for both strips beside it.
+/// lanes along the kink that lead there, edges created once for both strips beside it.
 fn along_the_kink(
     spec: &mut BoundarySpec,
     (surface, on_kink): (&KinkedSurface, &[BTreeSet<usize>]),
@@ -739,12 +1292,17 @@ fn along_the_kink(
     end: usize,
     starts: &BTreeMap<usize, usize>,
     facing: Facing,
-    along: &mut BTreeMap<(usize, usize, usize), usize>,
-) -> Option<(usize, (usize, Direction))> {
-    // Seen from the normal of the surface a loop runs counterclockwise in (u, v) around the face: back along u on the
-    // upper rim of a strip, on along u on the lower one. Against the normal the other way.
+    along: &mut BTreeMap<(usize, usize, usize), Vec<usize>>,
+) -> Option<(usize, Vec<(usize, Direction)>)> {
+    // Seen from the normal of the surface a loop runs counterclockwise in (u, v) around the face: on the upper rim of a
+    // strip across v back along u, on the upper rim of a strip across u on along v, and the other way on the lower
+    // rims. Against the normal the other way.
     let outward = facing == Facing::Outward;
-    let sides = [(surface.upper(j), !outward), (surface.lower(j), outward)];
+    let rising_above = match surface.across {
+        ParameterAxis::U => outward,
+        ParameterAxis::V => !outward,
+    };
+    let sides = [(surface.upper(j), rising_above), (surface.lower(j), !rising_above)];
     for (kink, rising) in sides {
         let Some(kink) = kink else { continue };
         if !on_kink[kink].contains(&end) {
@@ -772,21 +1330,19 @@ fn along_the_kink(
         }
         if let Some((_, vertex)) = best {
             let (low, high) = if rising { (end, vertex) } else { (vertex, end) };
-            let edge = *along.entry((kink, low, high)).or_insert_with(|| {
-                spec.edges.push(BoundaryEdge {
-                    curve: surface.kink_edges[kink].clone(),
-                    start: low,
-                    end: high,
-                });
-                spec.edges.len() - 1
-            });
-            let direction = if rising { Direction::Along } else { Direction::Against };
-            return Some((starts[&vertex], (edge, direction)));
+            let edges = along
+                .entry((kink, low, high))
+                .or_insert_with(|| surface.edges_along(spec, kink, (low, high)));
+            let lanes = if rising {
+                edges.iter().map(|&e| (e, Direction::Along)).collect()
+            } else {
+                edges.iter().rev().map(|&e| (e, Direction::Against)).collect()
+            };
+            return Some((starts[&vertex], lanes));
         }
     }
     None
 }
-
 #[cfg(test)]
 mod tests {
     use std::f64::consts::TAU;
@@ -893,10 +1449,47 @@ mod tests {
             ))
         }
 
+        /// A ruled surface between two lines of control points written the other way round: cubic across, along the
+        /// lines, and linear along.
+        fn ruled_across(&mut self, rows: [&[Vec3]; 2], multiplicities: &str, knots: &str) -> String {
+            let lines: Vec<String> = (0..rows[0].len())
+                .map(|i| {
+                    let (p, q) = (self.point(rows[0][i]), self.point(rows[1][i]));
+                    format!("({p},{q})")
+                })
+                .collect();
+            self.add(&format!(
+                "B_SPLINE_SURFACE_WITH_KNOTS('',3,1,({}),.RULED_SURF.,.F.,.F.,.F.,({multiplicities}),(2,2),\
+                 ({knots}),(0.,1.),.UNSPECIFIED.)",
+                lines.join(",")
+            ))
+        }
+
+        /// A cubic B-spline curve through `points` with knots.
+        fn cubic(&mut self, points: &[Vec3], multiplicities: &str, knots: &str) -> String {
+            let refs: Vec<String> = points.iter().map(|&p| self.point(p)).collect();
+            self.add(&format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.F.,.F.,({multiplicities}),({knots}),.UNSPECIFIED.)",
+                refs.join(",")
+            ))
+        }
+
         /// Reads the structure as one solid of `faces`.
         fn read(mut self, faces: &[String]) -> Result<(World, Vec<BodyId>), StepError> {
             let shell = self.add(&format!("CLOSED_SHELL('',({}))", faces.join(",")));
             self.add(&format!("MANIFOLD_SOLID_BREP('',{shell})"));
+            self.finish()
+        }
+
+        /// Reads the structure as one sheet of `faces`.
+        fn read_sheet(mut self, faces: &[String]) -> Result<(World, Vec<BodyId>), StepError> {
+            let shell = self.add(&format!("OPEN_SHELL('',({}))", faces.join(",")));
+            self.add(&format!("SHELL_BASED_SURFACE_MODEL('',({shell}))"));
+            self.finish()
+        }
+
+        /// Reads the structure.
+        fn finish(self) -> Result<(World, Vec<BodyId>), StepError> {
             let text = format!(
                 "ISO-10303-21;\nHEADER;\nFILE_DESCRIPTION((''),'2;1');\nENDSEC;\nDATA;\n{}ENDSEC;\nEND-ISO-10303-21;\n",
                 self.data
@@ -997,11 +1590,12 @@ mod tests {
     #[test]
     fn a_closed_ruled_surface_with_a_single_kink_is_refused() {
         // A single strip would touch itself along the kink, an edge with two lanes on one face.
-        assert!(matches!(frustum(1), Err(StepError::Unsupported(_, _))));
+        assert!(frustum(1).is_err());
     }
 
-    #[test]
-    fn an_open_ruled_surface_divides_at_the_vertices_on_its_kink() {
+    /// Reads a prism whose wall is a ruled surface with a kink, the wall written linear across and cubic along, or
+    /// `transposed` the other way round, and checks it.
+    fn prism(transposed: bool) {
         // A prism of height 2 over a profile with a tangent joint at which the curvature jumps: two cubics from (0, 0)
         // over (3, 1) to (6, 2), and straight lines around (6, −1) and (0, −1). The bounds of the wall have their
         // vertices on the kink already. The area below the curve comes from ∮ x dy / 2 − y dx / 2 per cubic.
@@ -1057,7 +1651,12 @@ mod tests {
         let row = |z: f64| {
             [(0.0, 0.0), (1.0, 0.0), (2.0, 1.0), (4.0, 1.0), (4.5, 2.0), (6.0, 2.0)].map(|(x, y)| Vec3::new(x, y, z))
         };
-        let wall = w.ruled([&row(0.0), &row(2.0)], false, "4,2,4", "0.,1.,2.");
+        // Written the other way round, the normal of the wall turns, and the face is against it.
+        let wall = if transposed {
+            w.ruled_across([&row(0.0), &row(2.0)], "4,2,4", "0.,1.,2.")
+        } else {
+            w.ruled([&row(0.0), &row(2.0)], false, "4,2,4", "0.,1.,2.")
+        };
         let bound = w.bound(&[
             (&rims[0][1], false),
             (&rims[0][0], false),
@@ -1066,7 +1665,7 @@ mod tests {
             (&rims[1][1], true),
             (&up[2], false),
         ]);
-        let mut faces = vec![w.face(&[bound], &wall, true)];
+        let mut faces = vec![w.face(&[bound], &wall, !transposed)];
         for i in 2..5 {
             let n = (i + 1) % 5;
             let along = at(n, 0.0) - at(i, 0.0);
@@ -1106,6 +1705,16 @@ mod tests {
     }
 
     #[test]
+    fn an_open_ruled_surface_divides_at_the_vertices_on_its_kink() {
+        prism(false);
+    }
+
+    #[test]
+    fn a_kink_across_u_divides_the_surface_as_one_across_v() {
+        prism(true);
+    }
+
+    #[test]
     fn a_strip_keeps_the_points_of_the_spline_it_comes_from() {
         // Cubics with a double knot at v = 1, as in the prism: the first strip is the first cubic, with its end at the
         // middle of the two inner points around the kink, and the kink is its upper row.
@@ -1125,18 +1734,18 @@ mod tests {
             v_degree: 3,
             u_knots: &[0.0, 0.0, 1.0, 1.0],
             v_knots: &[0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+            u_closed: false,
             v_closed: false,
             rows: &rows,
             weights: &[],
         };
-        assert!(net.has_kinks());
-        let split = net.split(1).expect("two strips");
+        let split = net.split(1).expect("reads").expect("two strips");
         assert_eq!((split.strips.len(), split.kinks.len()), (2, 1));
-        let kink = split.strips[0].surface.eval(0.5, 1.0);
+        let kink = split.strips[0].cells[0].surface.eval(0.5, 1.0);
         assert!(kink.coincides(Vec3::new(3.0, 1.0, 1.0), 1e-12), "{kink:?}");
-        assert!(split.strips[1].surface.eval(0.5, 1.0).coincides(kink, 1e-12));
-        assert!(split.kinks[0].eval(0.5).coincides(kink, 1e-12));
-        let middle = split.strips[0].surface.eval(0.5, 0.5);
+        assert!(split.strips[1].cells[0].surface.eval(0.5, 1.0).coincides(kink, 1e-12));
+        assert!(split.kinks[0].pieces[0].curve.eval(0.5).coincides(kink, 1e-12));
+        let middle = split.strips[0].cells[0].surface.eval(0.5, 0.5);
         assert!(middle.coincides(Vec3::new(1.5, 0.5, 1.0), 1e-12), "{middle:?}");
     }
 
@@ -1157,10 +1766,366 @@ mod tests {
             v_degree: 3,
             u_knots: &[0.0, 0.0, 1.0, 1.0],
             v_knots: &[0.0, 0.0, 0.0, 0.0, 1.0, 2.0, 2.0, 2.0, 2.0],
+            u_closed: false,
             v_closed: false,
             rows: &rows,
             weights: &[],
         };
-        assert!(!net.has_kinks());
+        assert!(net.split(1).expect("reads").is_none());
+    }
+
+    /// The control points of the closed cubic of [`hermite_ring`] in the clamped form: from the joint at the angle 0
+    /// around to it, with the double knots inside.
+    fn clamped_hermite_ring(spans: usize, r: f64, z: f64) -> Vec<Vec3> {
+        let ring = hermite_ring(spans, r, z);
+        let joint = Vec3::new(r, 0.0, z);
+        let mut points = vec![joint];
+        points.extend_from_slice(&ring[1..ring.len() - 1]);
+        points.push(joint);
+        points
+    }
+
+    /// The multiplicities and the knots of a clamped cubic with a double knot at each of its `spans` − 1 joints.
+    fn clamped_double_knots(spans: usize) -> (String, String) {
+        let mut multiplicities = vec!["4"];
+        multiplicities.extend(std::iter::repeat_n("2", spans - 1));
+        multiplicities.push("4");
+        let values: Vec<String> = (0..=spans).map(|j| format!("{:?}", j as f64)).collect();
+        (multiplicities.join(","), values.join(","))
+    }
+
+    /// The cone of [`frustum`] with its side as a clamped ring: the file calls it closed, and its clamped ends meet at
+    /// the angle 0. With `seam` the side is bounded by one loop over a seam edge there instead of by the two rims.
+    fn clamped_frustum(spans: usize, seam: bool) -> Result<(World, Vec<BodyId>), StepError> {
+        let mut w = Writer::new();
+        let (p, q) = (Vec3::new(10.0, 0.0, 0.0), Vec3::new(8.0, 0.0, 5.0));
+        let (low, high) = (w.vertex(p), w.vertex(q));
+        let (lower, upper) = (Vec3::ZERO, Vec3::Z * 5.0);
+        let frame = w.frame(lower, Vec3::Z, Vec3::X);
+        let circle = w.add(&format!("CIRCLE('',{frame},10.)"));
+        let bottom_rim = w.edge(&low, &low, &circle);
+        let frame = w.frame(upper, Vec3::Z, Vec3::X);
+        let circle = w.add(&format!("CIRCLE('',{frame},8.)"));
+        let top_rim = w.edge(&high, &high, &circle);
+        let (mults, knots) = clamped_double_knots(spans);
+        let side = w.ruled(
+            [
+                &clamped_hermite_ring(spans, 10.0, 0.0),
+                &clamped_hermite_ring(spans, 8.0, 5.0),
+            ],
+            true,
+            &mults,
+            &knots,
+        );
+        let bounds = if seam {
+            let up = w.line_edge((&low, p), (&high, q));
+            vec![w.bound(&[(&bottom_rim, true), (&up, true), (&top_rim, false), (&up, false)])]
+        } else {
+            vec![w.bound(&[(&bottom_rim, true)]), w.bound(&[(&top_rim, false)])]
+        };
+        let side = w.face(&bounds, &side, false);
+        let plane = w.plane(lower, Vec3::Z, Vec3::X);
+        let b = w.bound(&[(&bottom_rim, false)]);
+        let bottom = w.face(&[b], &plane, false);
+        let plane = w.plane(upper, Vec3::Z, Vec3::X);
+        let t = w.bound(&[(&top_rim, true)]);
+        let top = w.face(&[t], &plane, true);
+        w.read(&[side, bottom, top])
+    }
+
+    #[test]
+    fn a_clamped_ring_with_double_knots_is_cut_at_its_seam_too() {
+        // The rims cross the 15 kinks inside and meet the seam at their vertices: 16 strips as from the unclamped form.
+        // A seam edge of the file lies along the kink at the seam; each of its lanes goes to the strip on its left.
+        for seam in [false, true] {
+            let (world, bodies) = clamped_frustum(16, seam).expect("the file reads");
+            assert_eq!(world.deep_check(None), vec![], "seam {seam}");
+            assert_eq!(world.body(bodies[0]).faces().count(), 16 + 2, "seam {seam}");
+            assert_eq!(world.body(bodies[0]).edges().count(), 48, "seam {seam}");
+            let expected = std::f64::consts::PI * 5.0 / 3.0 * (100.0 + 80.0 + 64.0);
+            let measured = volume(&world, bodies[0]);
+            assert!((measured - expected).abs() < 1e-3, "{measured} against {expected}");
+        }
+    }
+
+    /// The control points of the profile of the prism: two cubics with a tangent joint at which the curvature jumps,
+    /// a double knot at 1 of the knots 0, 1, 2.
+    const PROFILE: [(f64, f64); 6] = [(0.0, 0.0), (1.0, 0.0), (2.0, 1.0), (4.0, 1.0), (4.5, 2.0), (6.0, 2.0)];
+
+    /// The profile along x, rising in z.
+    fn across_x(i: usize) -> Vec3 {
+        Vec3::new(PROFILE[i].0, 0.0, PROFILE[i].1)
+    }
+
+    /// The profile along y, rising in z by half as much.
+    fn across_y(j: usize) -> Vec3 {
+        Vec3::new(0.0, PROFILE[j].0, PROFILE[j].1 / 2.0)
+    }
+
+    /// The derivative of the profile at u in 0 … 2, (x′, z′), from its two Bézier pieces.
+    fn profile_derivative(u: f64) -> (f64, f64) {
+        let mid = ((PROFILE[2].0 + PROFILE[3].0) / 2.0, (PROFILE[2].1 + PROFILE[3].1) / 2.0);
+        let (b, t) = if u < 1.0 {
+            ([PROFILE[0], PROFILE[1], PROFILE[2], mid], u)
+        } else {
+            ([mid, PROFILE[3], PROFILE[4], PROFILE[5]], u - 1.0)
+        };
+        let s = 1.0 - t;
+        let d = |k: usize| (b[k + 1].0 - b[k].0, b[k + 1].1 - b[k].1);
+        let (d0, d1, d2) = (d(0), d(1), d(2));
+        let (a, c, e) = (3.0 * s * s, 6.0 * s * t, 3.0 * t * t);
+        (a * d0.0 + c * d1.0 + e * d2.0, a * d0.1 + c * d1.1 + e * d2.1)
+    }
+
+    #[test]
+    fn a_surface_with_kinks_in_both_directions_becomes_a_patch_per_cell() {
+        // The translation surface S(u, v) = P(u) + Q(v) of the profile along x and along y, the net P_i + Q_j with the
+        // double knot in u and in v, as a sheet bounded by its four rims. The rims are cubics with the kink, so each
+        // becomes two edges; the kink across u is cut at the corner where it meets the kink across v: 4 patches, 12
+        // edges, 9 vertices.
+        let mut w = Writer::new();
+        let net: Vec<String> = (0..6)
+            .map(|i| {
+                let refs: Vec<String> = (0..6).map(|j| w.point(across_x(i) + across_y(j))).collect();
+                format!("({})", refs.join(","))
+            })
+            .collect();
+        let surface = w.add(&format!(
+            "B_SPLINE_SURFACE_WITH_KNOTS('',3,3,({}),.UNSPECIFIED.,.F.,.F.,.F.,(4,2,4),(4,2,4),(0.,1.,2.),(0.,1.,2.),\
+             .UNSPECIFIED.)",
+            net.join(",")
+        ));
+        let corner = |i: usize, j: usize| across_x(i) + across_y(j);
+        let vertices: Vec<String> = [(0, 0), (5, 0), (5, 5), (0, 5)]
+            .iter()
+            .map(|&(i, j)| w.vertex(corner(i, j)))
+            .collect();
+        let rim_u = |w: &mut Writer, j: usize| {
+            let points: Vec<Vec3> = (0..6).map(|i| corner(i, j)).collect();
+            w.cubic(&points, "4,2,4", "0.,1.,2.")
+        };
+        let rim_v = |w: &mut Writer, i: usize| {
+            let points: Vec<Vec3> = (0..6).map(|j| corner(i, j)).collect();
+            w.cubic(&points, "4,2,4", "0.,1.,2.")
+        };
+        let (bottom, top) = (rim_u(&mut w, 0), rim_u(&mut w, 5));
+        let (left, right) = (rim_v(&mut w, 0), rim_v(&mut w, 5));
+        let edges = [
+            w.edge(&vertices[0], &vertices[1], &bottom),
+            w.edge(&vertices[1], &vertices[2], &right),
+            w.edge(&vertices[3], &vertices[2], &top),
+            w.edge(&vertices[0], &vertices[3], &left),
+        ];
+        let bound = w.bound(&[
+            (&edges[0], true),
+            (&edges[1], true),
+            (&edges[2], false),
+            (&edges[3], false),
+        ]);
+        let face = w.face(&[bound], &surface, true);
+        let (world, bodies) = w.read_sheet(&[face]).expect("the file reads");
+        assert_eq!(world.deep_check(None), vec![]);
+        let sheet = world.body(bodies[0]);
+        assert_eq!((sheet.faces().count(), sheet.edges().count()), (4, 12));
+        assert_eq!(sheet.vertices().count(), 9);
+        // |S_u × S_v| = |(−z′(u) y′(v), −x′(u) z′(v) / 2, x′(u) y′(v))| by Simpson's rule on each of the four cells,
+        // where it is smooth.
+        let parts = 64;
+        let simpson = |k: usize| match k {
+            0 => 1.0,
+            k if k == parts => 1.0,
+            k if k % 2 == 1 => 4.0,
+            _ => 2.0,
+        };
+        let mut expected = 0.0;
+        for (cu, cv) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+            let h = 1.0 / parts as f64;
+            for a in 0..=parts {
+                for b in 0..=parts {
+                    // At the joint of a cell the derivative of the piece of the cell, which the other piece shares.
+                    let (x, z) = profile_derivative(cu + a as f64 * h);
+                    let (y, zv) = profile_derivative(cv + b as f64 * h);
+                    let normal = Vec3::new(-z * y, -x * zv / 2.0, x * y);
+                    expected += simpson(a) * simpson(b) * normal.length() * h * h / 9.0;
+                }
+            }
+        }
+        let area = sheet.area(1e-9).expect("converges");
+        assert!((area - expected).abs() < 1e-6, "{area} against {expected}");
+    }
+
+    /// The homogeneous line of `points` without weights.
+    fn line_of(points: &[Vec3]) -> HomogeneousNet {
+        vec![points.iter().map(|&p| (p, 1.0)).collect()]
+    }
+
+    /// Knots expanded from comma-separated multiplicities and values.
+    fn expand(multiplicities: &str, values: &str) -> Vec<f64> {
+        multiplicities
+            .split(',')
+            .zip(values.split(','))
+            .flat_map(|(m, v)| {
+                let m: usize = m.parse().expect("a multiplicity");
+                std::iter::repeat_n(v.parse::<f64>().expect("a knot"), m)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_curve_is_cut_at_its_kinks_and_not_at_simple_knots() {
+        let points: Vec<Vec3> = (0..6).map(across_x).collect();
+        let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        let cut = Cut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
+        assert!(!cut.ring);
+        let pieces = cut.pieces();
+        assert_eq!(
+            pieces.iter().map(|p| p.range).collect::<Vec<_>>(),
+            [(0.0, 1.0), (1.0, 2.0)]
+        );
+        // The joint is the middle of the two points around the double knot: the end of the first piece and the start
+        // of the second.
+        let joint = (across_x(2) + across_x(3)) * 0.5;
+        assert!(pieces[0].lines[0][3].0.coincides(joint, 1e-12));
+        assert!(pieces[1].lines[0][0].0.coincides(joint, 1e-12));
+        let simple = [0.0, 0.0, 0.0, 0.0, 1.0, 1.5, 2.0, 2.0, 2.0, 2.0];
+        assert!(Cut::new(3, false, &simple, line_of(&points)).is_none());
+    }
+
+    #[test]
+    fn a_clamped_ring_is_cut_at_its_seam_and_an_unclamped_one_at_its_kinks() {
+        // The same circle of 4 Hermite spans in both forms: 4 pieces from joint to joint, a ring.
+        let (spans, r) = (4, 10.0);
+        let joints: Vec<Vec3> = (0..=spans)
+            .map(|j| {
+                let a = TAU * j as f64 / spans as f64;
+                Vec3::new(r * cos(a), r * sin(a), 0.0)
+            })
+            .collect();
+        let (mults, values) = clamped_double_knots(spans);
+        let clamped_knots = expand(&mults, &values);
+        let clamped = Cut::new(3, true, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
+        let (mults, values) = double_knots(spans);
+        let unclamped_knots = expand(&mults, &values);
+        let unclamped = Cut::new(3, true, &unclamped_knots, line_of(&hermite_ring(spans, r, 0.0)));
+        for cut in [clamped.expect("kinks"), unclamped.expect("kinks")] {
+            assert!(cut.ring);
+            let pieces = cut.pieces();
+            assert_eq!(pieces.len(), spans);
+            for (j, piece) in pieces.iter().enumerate() {
+                let line = &piece.lines[0];
+                assert!(line[0].0.coincides(joints[j], 1e-9), "{j}: {:?}", line[0].0);
+                assert!(line[line.len() - 1].0.coincides(joints[j + 1], 1e-9), "{j}");
+            }
+        }
+        // Called open, the clamped form is the open spline from the joint at 0 around to it.
+        let open = Cut::new(3, false, &clamped_knots, line_of(&clamped_hermite_ring(spans, r, 0.0)));
+        assert!(!open.expect("kinks").ring);
+    }
+
+    #[test]
+    fn a_ring_with_a_smooth_seam_is_cut_at_its_seam_too() {
+        // A uniform closed cubic of 12 points in the unclamped form (15 points, knots 0 … 18, the range 3 … 15) with the
+        // knots 7.5 and 9.5 inserted twice: cut at them and at the seam at 3, where the ring closes. All pieces lie on
+        // the closed cubic as the reader reads it without the inserted knots.
+        let distinct: Vec<Vec3> = (0..12)
+            .map(|i| {
+                let a = TAU * i as f64 / 12.0;
+                Vec3::new(10.0 * cos(a), 6.0 * sin(a), sin(3.0 * a))
+            })
+            .collect();
+        let mut points = distinct.clone();
+        points.extend_from_slice(&distinct[..3]);
+        let knots: Vec<f64> = (0..19).map(|k| k as f64).collect();
+        let mut reference_points = vec![points.clone()];
+        let reference_knots =
+            crate::step::spline_knots(1, 3, true, knots.clone(), &mut reference_points, &mut Vec::new())
+                .expect("a periodic cubic");
+        let reference = NurbsCurve::new(Arc::new(reference_knots), reference_points.remove(0), Vec::new())
+            .expect("a periodic cubic");
+        let (mut knots, mut lines) = (knots, line_of(&points));
+        for u in [7.5, 7.5, 9.5, 9.5] {
+            pm_geometry::insert_knot(3, &mut knots, &mut lines, u);
+        }
+        let cut = Cut::new(3, true, &knots, lines).expect("kinks at 7.5 and 9.5");
+        assert!(cut.ring);
+        let pieces = cut.pieces();
+        let ranges = [(3.0, 7.5), (7.5, 9.5), (9.5, 15.0)];
+        assert_eq!(pieces.iter().map(|p| p.range).collect::<Vec<_>>(), ranges);
+        for piece in pieces {
+            let curve = line_curve(1, 3, piece.knots, &piece.lines[0], false).expect("a piece");
+            for k in 0..=8 {
+                let t = part_bound(piece.range.0, piece.range.1, 8, k);
+                let (got, want) = (curve.eval(t), reference.eval(t));
+                assert!(got.coincides(want, 1e-9), "{t}: {got:?} against {want:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn an_edge_on_a_curve_with_a_kink_is_one_edge_per_piece_it_runs_through() {
+        let points: Vec<Vec3> = (0..6).map(across_x).collect();
+        let knots = [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 2.0, 2.0, 2.0, 2.0];
+        let cut = Cut::new(3, false, &knots, line_of(&points)).expect("a kink at 1");
+        let SplineCurve::Kinked(curve) = KinkedCurve::of(1, &cut, false).expect("pieces") else {
+            panic!("two pieces");
+        };
+        let joint = (across_x(2) + across_x(3)) * 0.5;
+        let (inside, beyond) = (curve.pieces[0].0.eval(0.5), curve.pieces[1].0.eval(1.5));
+        let mut spec = BoundarySpec {
+            vertices: vec![inside, beyond, joint],
+            ..BoundarySpec::default()
+        };
+        // Across the kink: two edges with a new vertex at it.
+        let edges = curve.edges(&mut spec, (0, 1), 1).expect("along the curve");
+        assert_eq!(edges.len(), 2);
+        assert!(spec.vertices[spec.edges[edges[0]].end].coincides(joint, 1e-12));
+        assert_eq!((spec.edges[edges[0]].start, spec.edges[edges[1]].end), (0, 1));
+        // Up to the kink, where a vertex is already: one edge.
+        assert_eq!(curve.edges(&mut spec, (0, 2), 1).expect("along the curve").len(), 1);
+        // Against the curve.
+        assert!(matches!(
+            curve.edges(&mut spec, (1, 0), 1),
+            Err(StepError::Malformed(1, _))
+        ));
+        // To a vertex a little beyond the kink, within the largest local tolerance: the vertex stands for the kink.
+        spec.vertices.push(joint + Vec3::X * (MAX_LOCAL_TOL / 2.0));
+        let near = spec.vertices.len() - 1;
+        assert_eq!(curve.edges(&mut spec, (0, near), 1).expect("along the curve").len(), 1);
+    }
+
+    #[test]
+    fn a_ring_of_two_strips_divides_its_rims_at_both_kinks() {
+        // A frustum whose side is a closed ruled surface of two cubics, each over half the turn, and whose rims are its
+        // closed cubics with the same double knots: a vertex on one kink lies a strip away from the other one, across
+        // the diameter, and must not count as on it. Each rim becomes two edges, and two edges join them along the
+        // kinks.
+        let spans = 2;
+        let (mults, knots) = double_knots(spans);
+        let mut w = Writer::new();
+        let (bottom_ring, top_ring) = (hermite_ring(spans, 10.0, 0.0), hermite_ring(spans, 8.0, 5.0));
+        let (low, high) = (w.vertex(Vec3::new(10.0, 0.0, 0.0)), w.vertex(Vec3::new(8.0, 0.0, 5.0)));
+        let rim = |w: &mut Writer, points: &[Vec3]| {
+            let refs: Vec<String> = points.iter().map(|&p| w.point(p)).collect();
+            w.add(&format!(
+                "B_SPLINE_CURVE_WITH_KNOTS('',3,({}),.UNSPECIFIED.,.T.,.F.,({mults}),({knots}),.UNSPECIFIED.)",
+                refs.join(",")
+            ))
+        };
+        let (bottom_curve, top_curve) = (rim(&mut w, &bottom_ring), rim(&mut w, &top_ring));
+        let bottom_rim = w.edge(&low, &low, &bottom_curve);
+        let top_rim = w.edge(&high, &high, &top_curve);
+        let side = w.ruled([&bottom_ring, &top_ring], true, &mults, &knots);
+        let (b, t) = (w.bound(&[(&bottom_rim, true)]), w.bound(&[(&top_rim, false)]));
+        let side = w.face(&[b, t], &side, false);
+        let plane = w.plane(Vec3::ZERO, Vec3::Z, Vec3::X);
+        let b = w.bound(&[(&bottom_rim, false)]);
+        let bottom = w.face(&[b], &plane, false);
+        let plane = w.plane(Vec3::Z * 5.0, Vec3::Z, Vec3::X);
+        let t = w.bound(&[(&top_rim, true)]);
+        let top = w.face(&[t], &plane, true);
+        let (world, bodies) = w.read(&[side, bottom, top]).expect("the file reads");
+        assert_eq!(world.deep_check(None), vec![]);
+        assert_eq!(world.body(bodies[0]).faces().count(), 2 + 2);
+        assert_eq!(world.body(bodies[0]).edges().count(), 6);
     }
 }

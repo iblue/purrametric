@@ -37,7 +37,7 @@ Wo die Operation einen Bereich der Fläche fragt, rechnet sie ihn über die Abbi
 
 - Die prozedurale Fläche für konische Querschnitte (Kanten ohne Symmetrie, Freiformflächen als Supports, Wechsel des Supports): 00263318, 00542344, 00703026.
 - Das Eckenpatch für drei konische Verrundungen an einer Ecke: 00291226, 00980192.
-- Der STEP-Leser liest die konischen Flächen der Referenz in 6 Teilen nicht (`a bound that closes over a kink`): 00119756, 00264719, 00388616, 00545102, 00576130, 00829924.
+- Der STEP-Leser liest die konischen Flächen der Referenz jetzt als Ringe von Streifen ([spline-knicke.md](spline-knicke.md)): 00119756, 00264719, 00388616, 00576130 sind korrekt; 00545102 und 00829924 sind gebaut, ihr Volumen weicht um 3,5 % und 5 % ab.
 
 ## Verlauf
 

@@ -15,11 +15,12 @@
 //!   torus) bounds no area and becomes no vertex; only where it lies is checked.
 //! - **Surfaces:** plane, cylinder, cone, sphere, torus, the degenerate torus and B-spline surfaces (also rational,
 //!   simple or complex instances, a closed direction in the unclamped form periodic, another unclamped one clamped at
-//!   the ends of its range), with the knot rules of the
-//!   kernel; a surface with knots of too high a multiplicity along v that cannot go becomes one face per strip between
-//!   them ([`crate::kinks`]). Surfaces of extrusion or revolution are refused ([`StepError::Unsupported`]); no file of
-//!   the library (CADFS writes them as B-spline surfaces) has needed them.
-//! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel.
+//!   the ends of its range), with the knot rules of the kernel; a surface with knots of too high a multiplicity that
+//!   cannot go, in either direction, becomes one face per patch between them ([`crate::kinks`]). Surfaces of extrusion
+//!   or revolution are refused ([`StepError::Unsupported`]); no file of the library (CADFS writes them
+//!   as B-spline surfaces) has needed them.
+//! - **Curves:** line, circle, ellipse and B-spline curves (also rational), with the knot rules of the kernel; an edge
+//!   on a B-spline curve with such knots becomes one edge per piece between them it runs through.
 //! - **Units:** the length unit and the plane angle unit of the context of the representation, SI with prefix or a
 //!   conversion-based unit on top of one (e.g. inch, degree).
 //!
@@ -45,7 +46,10 @@ use pm_operations::prelude::*;
 use pm_operations::{BoundaryEdge, BoundaryFace, BoundarySolid, BoundarySpec, ImportCell, ImportError};
 use pm_topology::{BodyId, Direction, Facing, World};
 
-use crate::kinks::{KinkedFace, KinkedSurface, ShellPlace, SplineNet, allowed_multiplicity, split_faces};
+use crate::kinks::{
+    Cut, KinkedCurve, KinkedFace, KinkedSurface, ShellPlace, SplineCurve, SplineNet, allowed_multiplicity, inner_kinks,
+    split_faces,
+};
 use crate::part21::{Instance, Parameter, Part21, SyntaxError};
 
 /// Millimetres per metre: the factor of an SI length without prefix.
@@ -498,8 +502,9 @@ struct Reader<'f> {
     spec: BoundarySpec,
     /// Index in the description per number of a `VERTEX_POINT`.
     vertices: BTreeMap<u64, usize>,
-    /// Index in the description per number of an `EDGE_CURVE`, and whether it runs along its curve.
-    edges: BTreeMap<u64, (usize, bool)>,
+    /// The indices in the description per number of an `EDGE_CURVE`, in the order of its curve (more than one on a
+    /// curve with kinks), and whether it runs along its curve.
+    edges: BTreeMap<u64, (Vec<usize>, bool)>,
     /// The faces on surfaces with kinks, kept apart until all edges are known.
     kinked: Vec<KinkedFace>,
     /// The shell being read.
@@ -678,23 +683,23 @@ impl Reader<'_> {
             let attributes = Attributes::of(self.file, o, "ORIENTED_EDGE")?;
             let edge = attributes.reference(position::ORIENTED_EDGE_ELEMENT)?;
             let orientation = attributes.flag(position::ORIENTED_EDGE_ORIENTATION)?;
-            let (index, along_curve) = self.edge(edge)?;
-            let direction = if orientation == along_curve {
-                Direction::Along
+            let (indices, along_curve) = self.edge(edge)?;
+            if orientation == along_curve {
+                lanes.extend(indices.into_iter().map(|index| (index, Direction::Along)));
             } else {
-                Direction::Against
-            };
-            lanes.push((index, direction));
+                lanes.extend(indices.into_iter().rev().map(|index| (index, Direction::Against)));
+            }
         }
         Ok(lanes)
     }
 
-    /// The index of an `EDGE_CURVE` in the description, and whether the edge curve runs along its curve
-    /// (`same_sense`); added at the first use. The description's edge runs along the curve, so its start is the
-    /// second vertex of an edge curve against its curve.
-    fn edge(&mut self, number: u64) -> Result<(usize, bool), StepError> {
-        if let Some(&known) = self.edges.get(&number) {
-            return Ok(known);
+    /// The indices of an `EDGE_CURVE` in the description, in the order of its curve, and whether the edge curve runs
+    /// along its curve (`same_sense`); added at the first use. The description's edge runs along the curve, so its
+    /// start is the second vertex of an edge curve against its curve. An edge on a curve with kinks becomes one edge
+    /// per piece it runs through ([`KinkedCurve::edges`]).
+    fn edge(&mut self, number: u64) -> Result<(Vec<usize>, bool), StepError> {
+        if let Some(known) = self.edges.get(&number) {
+            return Ok(known.clone());
         }
         let attributes = Attributes::of(self.file, number, "EDGE_CURVE")?;
         let (first, second) = (
@@ -704,10 +709,15 @@ impl Reader<'_> {
         let curve = self.curve(attributes.reference(position::EDGE_GEOMETRY)?)?;
         let same_sense = attributes.flag(position::EDGE_SAME_SENSE)?;
         let (start, end) = if same_sense { (first, second) } else { (second, first) };
-        let index = self.spec.edges.len();
-        self.spec.edges.push(BoundaryEdge { curve, start, end });
-        self.edges.insert(number, (index, same_sense));
-        Ok((index, same_sense))
+        let indices = match curve {
+            SplineCurve::Whole(curve) => {
+                self.spec.edges.push(BoundaryEdge { curve, start, end });
+                vec![self.spec.edges.len() - 1]
+            }
+            SplineCurve::Kinked(curve) => curve.edges(&mut self.spec, (start, end), number)?,
+        };
+        self.edges.insert(number, (indices.clone(), same_sense));
+        Ok((indices, same_sense))
     }
 
     /// The index of a `VERTEX_POINT` in the description, added at the first use.
@@ -847,8 +857,8 @@ impl Reader<'_> {
         Ok((surface, facing))
     }
 
-    /// A curve.
-    fn curve(&self, number: u64) -> Result<Curve, StepError> {
+    /// A curve: one curve of the kernel, or the pieces of a B-spline curve with kinks.
+    fn curve(&self, number: u64) -> Result<SplineCurve, StepError> {
         let instance = self.file.get(number).ok_or(StepError::Missing(number))?;
         if instance.part("B_SPLINE_CURVE_WITH_KNOTS").is_some() {
             return self.spline(number, instance);
@@ -856,7 +866,7 @@ impl Reader<'_> {
         let (name, attributes) = Attributes::simple_entity(number, instance, "the parameters of a curve")?;
         let frame = || self.placement_frame(attributes);
         let size = |index: usize| self.length(attributes, index);
-        Ok(match name {
+        Ok(SplineCurve::Whole(match name {
             "LINE" => {
                 let line = attributes.named("LINE");
                 let (p, v) = (
@@ -896,19 +906,19 @@ impl Reader<'_> {
                 }
             }
             other => return Err(StepError::Unsupported(number, other.to_string())),
-        })
+        }))
     }
 
     /// A B-spline curve with knots, rational if the instance has the rational part: the knots as [`spline_knots`] reads
     /// them after [`repaired_knots`] (a closed curve in the unclamped form of STEP periodic, its repeated control points
-    /// dropped, another unclamped one clamped at the ends of its range), the control points in millimetres. A simple
-    /// instance lists the attributes of `B_SPLINE_CURVE` after its name and those of `B_SPLINE_CURVE_WITH_KNOTS` after
-    /// them; a complex one has a part for each.
+    /// dropped, another unclamped one clamped at the ends of its range), the control points in millimetres; a curve with
+    /// a kink inside its range as its pieces ([`Cut`]). A simple instance lists the attributes of `B_SPLINE_CURVE`
+    /// after its name and those of `B_SPLINE_CURVE_WITH_KNOTS` after them; a complex one has a part for each.
     ///
     /// # Errors
     /// [`StepError::Malformed`] for missing attributes and as [`spline_knots`]; [`StepError::Nurbs`] as
-    /// [`spline_knots`], and for weights that break the rules of the kernel.
-    fn spline(&self, number: u64, instance: &Instance) -> Result<Curve, StepError> {
+    /// [`spline_knots`], and for weights or pieces that break the rules of the kernel.
+    fn spline(&self, number: u64, instance: &Instance) -> Result<SplineCurve, StepError> {
         let (curve, knots) = spline_parts(
             number,
             instance,
@@ -938,13 +948,18 @@ impl Reader<'_> {
         let mut net = vec![points];
         let mut net_weights = if weights.is_empty() { Vec::new() } else { vec![weights] };
         let knots = repaired_knots(degree, closed, knots, &mut net, &mut net_weights);
+        if !inner_kinks(degree, &knots, net[0].len()).is_empty() {
+            let rational = !net_weights.is_empty();
+            let cut = Cut::new(degree, closed, &knots, homogeneous(&net, &net_weights)).expect("a curve with kinks");
+            return KinkedCurve::of(number, &cut, rational);
+        }
         let knots = spline_knots(number, degree, closed, knots, &mut net, &mut net_weights)?;
         let (points, weights) = (
             net.pop().expect("a curve is one line"),
             net_weights.pop().unwrap_or_default(),
         );
         let curve = NurbsCurve::new(Arc::new(knots), points, weights).map_err(|e| StepError::Nurbs(number, e))?;
-        Ok(Curve::Nurbs(Arc::new(curve)))
+        Ok(SplineCurve::Whole(Curve::Nurbs(Arc::new(curve))))
     }
 
     /// A B-spline surface with knots, rational if the instance has the rational part, read per direction as
@@ -979,8 +994,7 @@ impl Reader<'_> {
         Ok(Surface::Nurbs(Arc::new(surface)))
     }
 
-    /// The surface `number` divided at its kinks along v, if it is a B-spline surface that the kernel can hold only so.
-    /// A surface closed across or with kinks across stays with [`Reader::surface`], which refuses it.
+    /// The surface `number` divided at its kinks, if it is a B-spline surface that the kernel can hold only so.
     ///
     /// # Errors
     /// As [`SplineNet::split`], and those of reading the net.
@@ -995,14 +1009,12 @@ impl Reader<'_> {
             v_degree: net.v_degree,
             u_knots: &net.u_knots,
             v_knots: &net.v_knots,
+            u_closed: net.u_closed,
             v_closed: net.v_closed,
             rows: &net.rows,
             weights: &net.weights,
         };
-        if net.u_closed || !spline.has_kinks() {
-            return Ok(None);
-        }
-        spline.split(number).map(Some)
+        spline.split(number)
     }
 
     /// The net of a B-spline surface with the knots of too high a multiplicity gone that can go.
@@ -1175,7 +1187,8 @@ const KNOT_REMOVAL_TOLERANCE: f64 = LINEAR_RESOLUTION;
 /// # Errors
 /// [`StepError::Malformed`] for missing lists, a multiplicity without its knot, multiplicities that are not positive
 /// integers of at most degree + 1 or whose sum exceeds the number of knots of the control points (n + degree + 1), so
-/// that no file makes the reader allocate more than its own size.
+/// that no file makes the reader allocate more than its own size, and for a value given more than once whose
+/// multiplicities add up to more than degree + 1.
 fn expanded_knots(
     number: u64,
     degree: usize,
@@ -1203,15 +1216,21 @@ fn expanded_knots(
                 "multiplicities from 1 to degree + 1, at most n + degree + 1 knots in all",
             ))?;
         knots.extend(std::iter::repeat_n(k, m));
+        if multiplicity_ending_at(&knots, knots.len() - 1) > degree + 1 {
+            return Err(StepError::Malformed(
+                number,
+                "multiplicities from 1 to degree + 1, at most n + degree + 1 knots in all",
+            ));
+        }
     }
     Ok(knots)
 }
 
 /// Lines of homogeneous control points (w · P, w) along one direction of a spline.
-type HomogeneousNet = Vec<Vec<(Vec3, f64)>>;
+pub(crate) type HomogeneousNet = Vec<Vec<(Vec3, f64)>>;
 
 /// The rows of `net` as columns; empty for an empty net.
-fn transposed<T: Copy>(net: &[Vec<T>]) -> Vec<Vec<T>> {
+pub(crate) fn transposed<T: Copy>(net: &[Vec<T>]) -> Vec<Vec<T>> {
     let columns = net.first().map_or(0, Vec::len);
     (0..columns).map(|j| net.iter().map(|row| row[j]).collect()).collect()
 }
@@ -1275,7 +1294,7 @@ fn repaired_knots(
 }
 
 /// The lines `points` with their `weights` (empty for a spline that is not rational) as homogeneous control points.
-fn homogeneous(points: &[Vec<Vec3>], weights: &[Vec<f64>]) -> HomogeneousNet {
+pub(crate) fn homogeneous(points: &[Vec<Vec3>], weights: &[Vec<f64>]) -> HomogeneousNet {
     let rational = !weights.is_empty();
     points
         .iter()
@@ -1467,7 +1486,7 @@ fn repeats_by_period(knots: &[f64], lines: &[Vec<(Vec3, f64)>], repeated: usize,
 /// # Cost
 /// Nothing beyond the knot vector for a clamped direction; otherwise O(lines · n · p) for the conversion and the
 /// clamping, with an allocation per line.
-fn spline_knots(
+pub(crate) fn spline_knots(
     number: u64,
     degree: usize,
     closed: bool,
@@ -2180,6 +2199,14 @@ mod tests {
         assert!(poles(&surface).is_empty());
     }
 
+    /// The one curve of the kernel that a curve of a file reads as.
+    fn whole(curve: SplineCurve) -> Curve {
+        match curve {
+            SplineCurve::Whole(curve) => curve,
+            SplineCurve::Kinked(_) => panic!("a curve without kinks reads as one curve"),
+        }
+    }
+
     fn reader(file: &Part21) -> Reader<'_> {
         Reader {
             file,
@@ -2201,7 +2228,7 @@ mod tests {
             "#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=DIRECTION('',(0.,0.,1.));\n#3=DIRECTION('',(1.,0.,0.));\n\
              #4=AXIS2_PLACEMENT_3D('',#1,#2,#3);\n#5=ELLIPSE('',#4,1.,3.);\n",
         );
-        let Curve::Ellipse(e) = reader(&file).curve(5).expect("reads") else {
+        let Curve::Ellipse(e) = whole(reader(&file).curve(5).expect("reads")) else {
             panic!("an ellipse");
         };
         assert_eq!((e.major(), e.minor()), (3.0, 1.0));
@@ -2225,7 +2252,7 @@ mod tests {
             refs.join(",")
         );
         let file = geometry(&data);
-        let Curve::Nurbs(n) = reader(&file).curve(5).expect("reads") else {
+        let Curve::Nurbs(n) = whole(reader(&file).curve(5).expect("reads")) else {
             panic!("a NURBS curve");
         };
         assert_eq!(n.knots().range(), (3.0, 7.0));
@@ -2303,9 +2330,9 @@ mod tests {
             "-3.,-2.,-1.,0.,1.,2.,3.,4.,5.,6.,7.,8.,9.,10.,11.",
         );
         let plain = geometry(&plain);
-        let plain = reader(&plain).curve(5).expect("the plain form reads");
+        let plain = whole(reader(&plain).curve(5).expect("the plain form reads"));
         let seam = geometry(&seam_cubic(&g, Vec3::ZERO));
-        let Curve::Nurbs(n) = reader(&seam).curve(5).expect("the seam form reads") else {
+        let Curve::Nurbs(n) = whole(reader(&seam).curve(5).expect("the seam form reads")) else {
             panic!("a NURBS curve");
         };
         assert_eq!(n.period(), Some(8.0));
@@ -2321,9 +2348,9 @@ mod tests {
     fn a_real_kink_at_the_seam_of_a_closed_cubic_reads_as_the_open_cubic_whose_ends_meet() {
         let g = closed_points();
         let smooth = geometry(&seam_cubic(&g, Vec3::ZERO));
-        let smooth = reader(&smooth).curve(5).expect("the smooth seam reads");
+        let smooth = whole(reader(&smooth).curve(5).expect("the smooth seam reads"));
         let kinked = geometry(&seam_cubic(&g, Vec3::new(0.0, 0.0, 0.25)));
-        let Curve::Nurbs(n) = reader(&kinked).curve(5).expect("the kinked seam reads open") else {
+        let Curve::Nurbs(n) = whole(reader(&kinked).curve(5).expect("the kinked seam reads open")) else {
             panic!("a NURBS curve");
         };
         assert_eq!(n.period(), None);
@@ -2351,7 +2378,7 @@ mod tests {
         let f = mid(d, e);
         let data = cubic(&[p[0], a, d, f, e, c, p[3]], ".F.", "4,3,4", "0.,1.,2.");
         let file = geometry(&data);
-        let Curve::Nurbs(n) = reader(&file).curve(5).expect("reads") else {
+        let Curve::Nurbs(n) = whole(reader(&file).curve(5).expect("reads")) else {
             panic!("a NURBS curve");
         };
         assert_eq!(n.knots().range(), (0.0, 2.0));
@@ -2383,7 +2410,7 @@ mod tests {
         );
         let file = geometry(&data);
         // The flag closed is only information: the curve is the B-spline over the range of its knots, not periodic.
-        let curve = reader(&file).curve(5).expect("an unclamped B-spline reads");
+        let curve = whole(reader(&file).curve(5).expect("an unclamped B-spline reads"));
         assert!(matches!(&curve, Curve::Nurbs(n) if n.period().is_none()), "{curve:?}");
     }
 
@@ -2444,7 +2471,7 @@ mod tests {
     #[test]
     fn a_spline_with_valid_multiplicities_reads() {
         let file = spline_file("2,2");
-        let Curve::Nurbs(n) = reader(&file).curve(5).expect("reads") else {
+        let Curve::Nurbs(n) = whole(reader(&file).curve(5).expect("reads")) else {
             panic!("a NURBS curve");
         };
         assert_eq!(n.knots().range(), (0.0, 1.0));
@@ -2466,6 +2493,12 @@ mod tests {
                 "{multiplicities}"
             );
         }
+        // A value given twice adds its multiplicities: 2 + 1 equal knots for a line, one more than its degree + 1.
+        let repeated = geometry(
+            "#1=CARTESIAN_POINT('',(0.,0.,0.));\n#2=CARTESIAN_POINT('',(1.,0.,0.));\n\
+             #5=B_SPLINE_CURVE_WITH_KNOTS('',1,(#1,#2),.UNSPECIFIED.,.F.,.F.,(2,1,1),(0.,0.,1.),.UNSPECIFIED.);\n",
+        );
+        assert_eq!(reader(&repeated).curve(5).err(), Some(StepError::Malformed(5, bad)));
         assert_eq!(
             reader(&spline_file("2.,2.")).curve(5).err(),
             Some(StepError::Malformed(5, "knots with multiplicities"))
