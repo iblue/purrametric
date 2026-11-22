@@ -12,23 +12,22 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 
 ## Blöcke (erster Grund, Teile)
 
+Stand 8089 korrekt (`d6c14cfdc`), danach auf main: Achse des Revolve aus Kreis, Bogen oder Rotationsfläche (+34 gemessen), elliptische Bögen aus der Startschätzung (+16), Naht der Kurvenschnitte über mehr als eine Periode (6 Bugs weg, +2).
+
 | Block | Teile | Art | Wer |
 |---|---|---|---|
-| `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline, [sketch-spline.md](sketch-spline.md) |
-| `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
-| IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
-| `skText` | 363 | Kernel (Text-Entity, Schriften) + Translator: Lage und Größe stehen im Initial Guess | Zweig Text, [sketch-text.md](sketch-text.md) |
-| Surface-Extrude/Revolve (`surfaceEntities`, `bodyType SURFACE`) | ~260 | Translator (Solid ignoriert `surfaceEntities`), Kernel hat Surface | ich |
-| Faces als Profil (`region query CAP_FACE`, `SWEPT_FACE`, `SPLIT`, `COPY`, `MERGE`, `qUnion`) | ~290 | Kernel: Extrude einer planaren Face | ich |
-| `assignVariable` | 131 | Programmleser: `getVariable` durch den Wert ersetzen | ich |
-| `transform` | 101 | Kernel-Feature Transform (gebaut, 58 korrekt; Skalieren offen) | Zweig Transform, fertig |
-| `hasDraft` | 100 | Kernel: Extrude mit Draft | Zweig Extrude |
-| TDD-Disambiguierung | 70 | Translator | offen |
-| zweite Richtung auf der Seite der ersten | 72 | Kernel: Extrude mit Start-Offset | Zweig Extrude |
-| Rest (Loft-Optionen, Chamfer, Ellipsenbogen ohne Geometrie …) | ~300 | verschieden | offen |
-| falsche Zahl von Bodies | 140 | Translator (Scope eines ADD), [library-bodies.md](library-bodies.md) | Zweig Bodies |
-
-Daneben die Fehlschläge unter den unterstützten Teilen (FeatureFailed 194, Built 136, TranslationFailed 59, ReferenceFailed 26, Bug 6, Invalid 2).
+| IMPRINT-Queries (Reihenfolge von Schnitten ~224, Region durch die Face des Sketches geschlossen 82, Modellgeometrie im Imprint 55, Kante ohne Region 19, Linie auf früherer Linie) | ~380 | Translator, Naming | Zweig IMPRINT |
+| Falsches Volumen (`Built`, Volumen 145, Fläche 12) | 157 | verschieden, nach Gruppen | Zweig Volumen |
+| Falsche Zahl von Bodies (`Built`) | 118 | Gegenbeleg 00555008 in [library-bodies.md](library-bodies.md) offen | offen |
+| Referenz nicht lesbar (Knoten der Vielfachheit p − 1 quer und in Kurven 53, Flächenempfindlichkeit 13 + 24 Invalid, Fit) | ~140 | STEP-Leser, Analyse | Zweig Referenzen |
+| Fillet/Chamfer (Unclosed 51, TooBig 35, NoCap 29, NotManifold 27, …) | ~200 | Kernel, Blend | offen |
+| Hollow (SurfaceEnds 41, VertexSplits 12, Collapses 11) | ~64 | Kernel: Selbstvereinigung des rohen Offsets | offen ([hollow.md](hollow.md)) |
+| Sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | Kernel | offen ([sweep.md](sweep.md)) |
+| `SWEPT_EDGE` mit Entities, die das Programm nicht hat | 47 | nicht übersetzbar ohne Raten | – |
+| Projektion einer Spline in einen Sketch (`ProjectionUnsupported`) | 17 | Kernel: Entity mit fester Kurve im Sketch | offen |
+| Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves | offen |
+| `cPoint`, Loft zu einem Punkt, `hasOffset`, Muster von Faces, `loft startCondition` | ~85 | Kernel-Features | offen |
+| Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |
 
 ## Arbeitsweise
 
