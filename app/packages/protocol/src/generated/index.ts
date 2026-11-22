@@ -126,6 +126,8 @@ export * from './PlaneDefinition';
 export * from './PlaneDisplay';
 export * from './PlaneMiddle';
 export * from './PointChoice';
+export * from './PointDefinition';
+export * from './PointDisplay';
 export * from './PointKindSnapshot';
 export * from './PointSnapshot';
 export * from './ProfilePointSpec';

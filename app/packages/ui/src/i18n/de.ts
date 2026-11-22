@@ -134,6 +134,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'command.showSketch': 'Skizze einblenden',
   'command.hidePlane': 'Ebene ausblenden',
   'command.showPlane': 'Ebene einblenden',
+  'command.hidePoint': 'Punkt ausblenden',
+  'command.showPoint': 'Punkt einblenden',
   'command.rollbackHere': 'Vor dieses Feature zurückführen',
   'command.rollbackToEnd': 'Bis zum Ende vorführen',
   'command.deleteFeature': 'Feature löschen',
@@ -167,6 +169,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.redo': 'Die zuletzt rückgängig gemachte Änderung wiederholen.',
   'tip.requestLog': 'Jede Anfrage an den Kernel mit Zeiten und Größen zeigen.',
   'tip.sketch': 'Eine Skizze auf einer Grundebene, einer ebenen Fläche oder einer Referenzebene zeichnen.',
+  'tip.constructionPoint':
+    'Einen Konstruktionspunkt auf einer Kante oder einer Kurve eines Sketches erzeugen, bei einem Anteil ihrer Länge.',
   'tip.plane':
     'Eine Konstruktionsebene erstellen: parallel, durch Punkte, senkrecht zu einer Linie oder Kurve, in der Mitte oder im Winkel.',
   'tip.extrude':
@@ -227,6 +231,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'tip.showSketch': 'Die Skizze in der 3D-Ansicht wieder einblenden.',
   'tip.hidePlane': 'Die Ebene in der 3D-Ansicht ausblenden; Skizzen auf ihr bleiben, wo sie sind.',
   'tip.showPlane': 'Die Ebene in der 3D-Ansicht wieder einblenden.',
+  'tip.hidePoint': 'Den Punkt in der 3D-Ansicht ausblenden; Ebenen durch ihn bleiben, wo sie sind.',
+  'tip.showPoint': 'Den Punkt in der 3D-Ansicht wieder einblenden.',
   'tip.rollbackHere': 'Die Rückführleiste über dieses Feature setzen.',
   'tip.rollbackToEnd': 'Die Rückführleiste unter das letzte Feature setzen.',
   'tip.deleteFeature': 'Das Feature löschen.',
@@ -596,7 +602,11 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'plane.fromHint': 'Optional: eine Ebene, einen Punkt oder eine Linie wählen, von der aus der Winkel gemessen wird.',
   'plane.angle': 'Winkel',
   'plane.otherBisector': 'Die andere Ebene dazwischen',
-  'pointChoice.hint': 'Einen Vertex, einen Punkt eines Sketches oder den Ursprung wählen.',
+  'pointChoice.hint': 'Einen Vertex, einen Punkt eines Sketches, einen Konstruktionspunkt oder den Ursprung wählen.',
+  'point.definitionSection': 'Definition',
+  'point.curve': 'Kurve',
+  'point.curveHint': 'Eine Kante oder eine Kurve eines Sketches wählen.',
+  'point.share': 'Beim Anteil ihrer Länge',
   'plane.flip': 'Normale umkehren',
   'boolean.section': 'Körper',
   'boolean.operation': 'Operation',
@@ -984,6 +994,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
 
   'token.Sketch': 'Skizze',
   'token.Plane': 'Ebene',
+  'token.ConstructionPoint': 'Punkt',
   'token.Extrude': 'Extrusion',
   'token.Cut': 'Schnitt',
   'token.Revolve': 'Rotation',
@@ -1127,6 +1138,8 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NoAxis':
     '{o0} hat keine Achse. Eine gerade Kante oder eine Linie eines Sketches wählen, oder einen Kreis oder Bogen.',
   'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve eines Sketches wählen.',
+  'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
+  'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
     '{o0} gibt keine Richtung. Eine gerade oder kreisförmige Kante, eine Linie oder einen Kreis eines Sketches, eine ebene oder runde Fläche oder eine Ebene wählen.',
   'error.Parameter.NoAxisLine':

@@ -1,5 +1,5 @@
 //! What the UI shows of a state of the part: the meshes of its faces, the sketches with their regions, the
-//! construction planes and the cosmetic threads on its faces.
+//! construction planes and points and the cosmetic threads on its faces.
 //!
 //! The session tessellates each state incrementally and sends a [`ModelView`] as a change against the view it sent
 //! last for the same [`ViewKind`]: faces that are new or changed, and the names of faces that are gone. A face's mesh
@@ -65,6 +65,8 @@ pub struct ModelView {
     pub sketches: Vec<SketchDisplay>,
     /// The construction planes of the state. Always complete; planes are few and small.
     pub planes: Vec<PlaneDisplay>,
+    /// The construction points of the state. Always complete; points are few and small.
+    pub points: Vec<PointDisplay>,
     /// The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
     /// Always complete; threads are few, and their faces are names.
     pub threads: Vec<ThreadView>,
@@ -257,6 +259,17 @@ pub struct PlaneDisplay {
     /// The plane's coordinate system: z its normal, the origin the foot of the world's origin on it; the plane is
     /// z = 0.
     pub frame: FrameView,
+}
+
+/// A construction point of the state, as the model view shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export)]
+pub struct PointDisplay {
+    /// The point feature, which names the point.
+    pub name: NameId,
+    /// Where it lies, in world coordinates.
+    pub position: [f64; 3],
 }
 
 /// An entity of a solved sketch as a polyline.

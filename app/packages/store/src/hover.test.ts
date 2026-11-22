@@ -94,6 +94,7 @@ const VIEW = composeView(EMPTY_VIEW, {
     },
   ],
   planes: [{ name: PLANE, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
+  points: [],
 });
 
 function feature(name: number): Revived<FeatureView> {

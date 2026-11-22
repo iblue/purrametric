@@ -332,6 +332,13 @@ export function pick(
   const visible = (point: Vec3): boolean =>
     kept(point) && (!facesHide || faceT === null || faceT >= dot(sub(point, ray.origin), ray.direction) - tolerance);
 
+  if (geometry !== null && kinds.has('point')) {
+    // Construction points are drawn over the model, as the points of sketches are.
+    const hit = nearestPoint(projection, at, geometry.points, POINT_PICK_RADIUS, kept);
+    if (hit !== null) {
+      return { kind: 'point', name: hit.item.name, point: hit.point };
+    }
+  }
   if (geometry !== null && kinds.has('sketchPoint')) {
     // Points of sketches are drawn over the model, as their curves are.
     const hit = nearestPoint(projection, at, geometry.sketchPoints, POINT_PICK_RADIUS, kept);

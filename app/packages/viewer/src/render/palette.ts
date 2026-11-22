@@ -199,6 +199,15 @@ export const SKETCH_STROKE_WIDTH: EmphasisTable<number> = [1.4, EMPHASIZED_WIDTH
 export const VERTEX_DOT_RADIUS = 4;
 
 /**
+ * The radius of the ring that marks a construction point, in CSS pixels: the dot of a vertex, so that a point on a vertex
+ * rings it, told apart from the vertex by being a ring.
+ */
+export const CONSTRUCTION_POINT_RADIUS = VERTEX_DOT_RADIUS;
+
+/** The width of the ring of a construction point, in CSS pixels: that of a plain sketch curve. */
+export const CONSTRUCTION_POINT_LINE = SKETCH_STROKE_WIDTH[0];
+
+/**
  * The radius of the ring that marks the place of an error, in CSS pixels: three times the dot of a vertex, so that the
  * ring stands clear around a vertex or a point it marks and is found at a glance in the whole view.
  */

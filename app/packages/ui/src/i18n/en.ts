@@ -130,6 +130,8 @@ export const en = {
   'command.showSketch': 'Show sketch',
   'command.hidePlane': 'Hide plane',
   'command.showPlane': 'Show plane',
+  'command.hidePoint': 'Hide point',
+  'command.showPoint': 'Show point',
   'command.rollbackHere': 'Roll back to before this feature',
   'command.rollbackToEnd': 'Roll forward to the end',
   'command.deleteFeature': 'Delete feature',
@@ -162,6 +164,7 @@ export const en = {
   'tip.redo': 'Redo the change undone last.',
   'tip.requestLog': 'Show every request to the kernel with its times and sizes.',
   'tip.sketch': 'Draw a sketch on a base plane, a planar face or a construction plane.',
+  'tip.constructionPoint': 'Make a construction point on an edge or a curve of a sketch, at a share of its length.',
   'tip.plane':
     'Make a construction plane: parallel, through points, perpendicular to a line or a curve, in the middle, or at an angle.',
   'tip.extrude':
@@ -217,6 +220,8 @@ export const en = {
   'tip.showSketch': 'Show the sketch in the 3D view again.',
   'tip.hidePlane': 'Hide the plane in the 3D view; sketches on it stay where they are.',
   'tip.showPlane': 'Show the plane in the 3D view again.',
+  'tip.hidePoint': 'Hide the point in the 3D view; planes through it stay where they are.',
+  'tip.showPoint': 'Show the point in the 3D view again.',
   'tip.rollbackHere': 'Move the rollback bar above this feature.',
   'tip.rollbackToEnd': 'Move the rollback bar below the last feature.',
   'tip.deleteFeature': 'Delete the feature.',
@@ -576,7 +581,11 @@ export const en = {
   'plane.fromHint': 'Optional: pick a plane, a point or a line to measure the angle from.',
   'plane.angle': 'Angle',
   'plane.otherBisector': 'The other plane between them',
-  'pointChoice.hint': 'Pick a vertex, a point of a sketch or the origin.',
+  'pointChoice.hint': 'Pick a vertex, a point of a sketch, a construction point or the origin.',
+  'point.definitionSection': 'Definition',
+  'point.curve': 'Curve',
+  'point.curveHint': 'Pick an edge or a curve of a sketch.',
+  'point.share': 'At the share of its length',
   'plane.flip': 'Reverse the normal',
   'boolean.section': 'Bodies',
   'boolean.operation': 'Operation',
@@ -948,6 +957,7 @@ export const en = {
 
   'token.Sketch': 'Sketch',
   'token.Plane': 'Plane',
+  'token.ConstructionPoint': 'Point',
   'token.Extrude': 'Extrude',
   'token.Cut': 'Cut',
   'token.Revolve': 'Revolve',
@@ -1086,6 +1096,8 @@ export const en = {
     'These references determine no plane, e.g. points on one line, or a line along the normal of the plane the angle is measured from.',
   'error.Parameter.NoAxis': '{o0} has no axis. Choose a straight edge or a line of a sketch, or a circle or an arc.',
   'error.Parameter.NoCurve': '{o0} is no curve. Choose an edge or a curve of a sketch.',
+  'error.Parameter.ShareOutOfRange': 'The share of the length must lie between 0 and 1 (it is {n0}).',
+  'error.Parameter.LengthUnmeasured': 'The length of {o0} could not be measured.',
   'error.Parameter.NoDirection':
     '{o0} gives no direction. Choose a straight or circular edge, a line or circle of a sketch, a planar or round face, or a plane.',
   'error.Parameter.NoAxisLine':

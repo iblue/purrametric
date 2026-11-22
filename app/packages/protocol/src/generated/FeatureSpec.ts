@@ -22,6 +22,7 @@ import type { NameId } from "./NameId";
 import type { Overflow } from "./Overflow";
 import type { PlaneChoice } from "./PlaneChoice";
 import type { PlaneDefinition } from "./PlaneDefinition";
+import type { PointDefinition } from "./PointDefinition";
 import type { ProfileResult } from "./ProfileResult";
 import type { RevolveExtent } from "./RevolveExtent";
 import type { Seed } from "./Seed";
@@ -206,7 +207,11 @@ definition: PlaneDefinition,
  * Turn the normal: sketches on the plane look at it from the other side, planes offset from it go the
  * other way.
  */
-flip: boolean, } | { "type": "mirror", 
+flip: boolean, } | { "type": "point", 
+/**
+ * How the point is made.
+ */
+definition: PointDefinition, } | { "type": "mirror", 
 /**
  * The mirror plane: a base plane, a planar face or a construction plane.
  */

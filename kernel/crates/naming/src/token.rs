@@ -172,10 +172,12 @@ pub enum Token {
     Text = 78,
     /// A curve of a text in a sketch: one piece of the outline of its glyphs, numbered through the text.
     Stroke = 79,
+    /// Feature: a construction point.
+    ConstructionPoint = 80,
 }
 
 /// Slots of a table indexed by the value of a token: the largest value plus one.
-pub const TOKEN_SLOTS: usize = Token::Stroke as usize + 1;
+pub const TOKEN_SLOTS: usize = Token::ConstructionPoint as usize + 1;
 
 impl Token {
     /// Every token, in the order of its value.
@@ -259,6 +261,7 @@ impl Token {
         Token::Transform,
         Token::Text,
         Token::Stroke,
+        Token::ConstructionPoint,
     ];
 
     /// The stored value.
@@ -363,6 +366,7 @@ impl Token {
             Token::Transform => "Transform",
             Token::Text => "Text",
             Token::Stroke => "Stroke",
+            Token::ConstructionPoint => "ConstructionPoint",
         }
     }
 }
@@ -438,7 +442,7 @@ mod tests {
     use super::*;
 
     /// The values of the file format. Changing a value here or in the enum breaks saved files.
-    const STORED: [(Token, u16); 79] = [
+    const STORED: [(Token, u16); 80] = [
         (Token::Sketch, 1),
         (Token::Extrude, 2),
         (Token::Cut, 3),
@@ -518,6 +522,7 @@ mod tests {
         (Token::Transform, 77),
         (Token::Text, 78),
         (Token::Stroke, 79),
+        (Token::ConstructionPoint, 80),
     ];
 
     #[test]

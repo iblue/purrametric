@@ -51,6 +51,7 @@ export function canStandOn(state: AppState, on: PickedObject): boolean {
     case 'region':
     case 'sketchCurve':
     case 'sketchPoint':
+    case 'point':
     case 'origin':
     case 'feature':
       return false;
@@ -127,8 +128,8 @@ export type PointPick = Revived<PointChoice>;
 export const DEFAULT_POINT_CHOICE: PointPick = { type: 'origin' };
 
 /**
- * The choice a picked object stands for: the origin, or a vertex or a point of a sketch by its name; none for any other
- * object.
+ * The choice a picked object stands for: the origin, or a vertex, a point of a sketch or a construction point by its
+ * name; none for any other object.
  *
  * # Preconditions
  * None.
@@ -137,7 +138,9 @@ export function pickedPoint(on: PickedObject): PointPick | null {
   if (on.kind === 'origin') {
     return DEFAULT_POINT_CHOICE;
   }
-  return on.kind === 'vertex' || on.kind === 'sketchPoint' ? { type: 'on', reference: on.name } : null;
+  return on.kind === 'vertex' || on.kind === 'sketchPoint' || on.kind === 'point'
+    ? { type: 'on', reference: on.name }
+    : null;
 }
 
 /**
@@ -155,7 +158,7 @@ export function pointChoiceField<S>(
   return {
     ...texts,
     hint: 'pointChoice.hint',
-    kinds: ['vertex', 'sketchPoint', 'origin'],
+    kinds: ['vertex', 'sketchPoint', 'point', 'origin'],
     items(spec): readonly PickedItem[] {
       const choice = get(spec);
       return choice.type === 'origin' ? [{ kind: 'origin' }] : [{ kind: 'name', name: choice.reference }];

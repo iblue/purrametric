@@ -128,6 +128,14 @@ describe('pick', () => {
     expect(picked(pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [0, 0, 20]), true))).toBe('face 11');
   });
 
+  it('takes a construction point if asked for, before the vertex it lies on', () => {
+    const withPoint = geometryOf({ bodies: [body], faces, points: [{ name: 107, position: [10, 10, 20] }] });
+    expect(withPoint.points).toEqual([{ name: 107, point: [10, 10, 20] }]);
+    const at = screen(TOP, [10, 10, 20]);
+    expect(picked(pick(withPoint, [], null, new Set([...ALL, 'point']), camera(TOP), at, true))).toBe('point 107');
+    expect(pick(withPoint, [], null, ALL, camera(TOP), at, true)?.kind).toBe('vertex');
+  });
+
   it('prefers a vertex near the pointer to its edges', () => {
     const hit = pick(geometry, [], null, ALL, camera(TOP), screen(TOP, [10 - 0.2, 10 - 0.2, 20]), true);
     expect(hit?.kind).toBe('vertex');

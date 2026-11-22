@@ -418,7 +418,7 @@ fn the_frame_of_a_sketch_on_a_plane_is_the_one_its_regeneration_places_it_in() {
 /// A part with a sketch on Top: the points (0, 0), (10, 0), (10, 5), (0, 5), a line from (0, 0) to (10, 0), a line from
 /// (0, 5) to (10, 5), and a circle of radius 2 about (20, 0). Returns the part and the references to the four points, the
 /// two lines and the circle.
-fn sketch_of_objects() -> (Part, Vec<Reference>, [Reference; 3]) {
+pub(crate) fn sketch_of_objects() -> (Part, Vec<Reference>, [Reference; 3]) {
     let mut part = Part::new(Arc::new(Collect::default()));
     let corners = [(0.0, 0.0), (10.0, 0.0), (10.0, 5.0), (0.0, 5.0), (20.0, 0.0)];
     let mut edits: Vec<SketchEdit> = corners

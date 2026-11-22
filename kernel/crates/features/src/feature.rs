@@ -22,6 +22,7 @@ use crate::parameter::{FeatureParameter, ParameterLocation};
 use crate::pattern::{InstanceMarker, PatternFeature};
 use crate::planar_surface::PlanarSurfaceFeature;
 use crate::plane_feature::PlaneFeature;
+use crate::point_feature::PointFeature;
 use crate::regeneration::Regeneration;
 use crate::revolve::RevolveFeature;
 use crate::sketch_feature::SketchFeature;
@@ -95,6 +96,8 @@ pub enum Feature {
     Hole(HoleFeature),
     /// A construction plane.
     Plane(PlaneFeature),
+    /// A construction point.
+    Point(PointFeature),
     /// Bodies mirrored in a plane.
     Mirror(MirrorFeature),
     /// Bodies copied along one or two directions or about an axis.
@@ -135,6 +138,7 @@ impl Feature {
             Feature::Chamfer(f) => f.header(),
             Feature::Hole(f) => f.header(),
             Feature::Plane(f) => f.header(),
+            Feature::Point(f) => f.header(),
             Feature::Mirror(f) => f.header(),
             Feature::Pattern(f) => f.header(),
             Feature::DeleteFace(f) => f.header(),
@@ -168,6 +172,7 @@ impl Feature {
             Feature::Chamfer(_) => Token::Chamfer,
             Feature::Hole(_) => Token::Hole,
             Feature::Plane(_) => Token::Plane,
+            Feature::Point(_) => Token::ConstructionPoint,
             Feature::Mirror(_) => Token::Mirror,
             Feature::Pattern(f) => f.layout().kind(),
             Feature::DeleteFace(_) => Token::DeleteFace,
@@ -201,6 +206,7 @@ impl Feature {
             Feature::Chamfer(f) => f.header_mut(),
             Feature::Hole(f) => f.header_mut(),
             Feature::Plane(f) => f.header_mut(),
+            Feature::Point(f) => f.header_mut(),
             Feature::Mirror(f) => f.header_mut(),
             Feature::Pattern(f) => f.header_mut(),
             Feature::DeleteFace(f) => f.header_mut(),
@@ -217,18 +223,19 @@ impl Feature {
         header.set_suppressed(suppressed);
     }
 
-    /// True if the feature shows an object of its own the user can hide in the views: a sketch or a construction
-    /// plane. Hiding changes no state.
+    /// True if the feature shows an object of its own the user can hide in the views: a sketch, a construction plane
+    /// or a construction point. Hiding changes no state.
     pub fn is_hideable(&self) -> bool {
-        matches!(self, Feature::Sketch(_) | Feature::Plane(_))
+        matches!(self, Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_))
     }
 
-    /// True if the feature is hidden: its sketch or its plane is left out of the views. False for a feature that
+    /// True if the feature is hidden: its sketch, its plane or its point is left out of the views. False for a feature that
     /// cannot be hidden ([`Feature::is_hideable`]).
     pub fn is_hidden(&self) -> bool {
         match self {
             Feature::Sketch(f) => f.is_hidden(),
             Feature::Plane(f) => f.is_hidden(),
+            Feature::Point(f) => f.is_hidden(),
             Feature::Extrude(_)
             | Feature::Revolve(_)
             | Feature::Sweep(_)
@@ -252,7 +259,7 @@ impl Feature {
         }
     }
 
-    /// Hides the sketch or the plane of the feature, or shows it again.
+    /// Hides the sketch, the plane or the point of the feature, or shows it again.
     ///
     /// # Preconditions
     /// The feature can be hidden ([`Feature::is_hideable`]).
@@ -260,8 +267,9 @@ impl Feature {
         match self {
             Feature::Sketch(f) => f.set_hidden(hidden),
             Feature::Plane(f) => f.set_hidden(hidden),
+            Feature::Point(f) => f.set_hidden(hidden),
             other => panic!(
-                "{} is a sketch or a plane feature, which can be hidden",
+                "{} is a sketch, a plane or a point feature, which can be hidden",
                 other.name().to_text()
             ),
         }
@@ -293,6 +301,7 @@ impl Feature {
             Feature::Chamfer(f) => f.references(),
             Feature::Hole(f) => f.references(),
             Feature::Plane(f) => f.references(),
+            Feature::Point(f) => f.references(),
             Feature::Mirror(f) => f.references(),
             Feature::Pattern(f) => f.references(),
             Feature::DeleteFace(f) => f.references(),
@@ -325,6 +334,7 @@ impl Feature {
             Feature::Chamfer(f) => f.set_reference(index, reference),
             Feature::Hole(f) => f.set_reference(index, reference),
             Feature::Plane(f) => f.set_reference(index, reference),
+            Feature::Point(f) => f.set_reference(index, reference),
             Feature::Mirror(f) => f.set_reference(index, reference),
             Feature::Pattern(f) => f.set_reference(index, reference),
             Feature::DeleteFace(f) => f.set_reference(index, reference),
@@ -410,6 +420,7 @@ impl Feature {
             Feature::Hole(f) => f.parameter_mut(parameter),
             Feature::Transform(f) => f.parameter_mut(parameter),
             Feature::Sketch(_)
+            | Feature::Point(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)
@@ -444,6 +455,7 @@ impl Feature {
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
             | Feature::Plane(_)
+            | Feature::Point(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -475,6 +487,7 @@ impl Feature {
             | Feature::Chamfer(_)
             | Feature::Hole(_)
             | Feature::Plane(_)
+            | Feature::Point(_)
             | Feature::DeleteFace(_)
             | Feature::DeleteBody(_)
             | Feature::TrimSurface(_)
@@ -568,6 +581,7 @@ impl Feature {
             | Feature::Fillet(_)
             | Feature::Chamfer(_)
             | Feature::Plane(_)
+            | Feature::Point(_)
             | Feature::Mirror(_)
             | Feature::Pattern(_)
             | Feature::DeleteFace(_)
@@ -612,6 +626,7 @@ impl Feature {
             Feature::Chamfer(f) => f.regenerate(ctx),
             Feature::Hole(f) => f.regenerate(ctx),
             Feature::Plane(f) => f.regenerate(ctx),
+            Feature::Point(f) => f.regenerate(ctx),
             Feature::Mirror(f) => f.regenerate(ctx),
             Feature::Pattern(f) => f.regenerate(ctx),
             Feature::DeleteFace(f) => f.regenerate(ctx),
@@ -654,6 +669,7 @@ impl Feature {
             Feature::Plane(f) => f.parameter_locations(&mut ctx),
             Feature::Sweep(f) => f.parameter_locations(&mut ctx),
             Feature::Sketch(_)
+            | Feature::Point(_)
             | Feature::Loft(_)
             | Feature::Boolean(_)
             | Feature::Mirror(_)

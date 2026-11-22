@@ -106,6 +106,7 @@ const MAIN_VIEW: ModelView = {
   bounds: { min: [0, 0, 0], max: [10, 20, 30] },
   sketches: [],
   planes: [{ name: 17, frame: { origin: [0, 0, 5], x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] } }],
+  points: [],
 };
 
 const FEATURES: readonly FeatureView[] = [

@@ -14,13 +14,13 @@ use std::sync::Arc;
 
 use pm_analysis::prelude::*;
 use pm_analysis::{FaceMesh as KernelMesh, MeshQuality, Tessellation};
-use pm_features::{Appearance, State};
+use pm_features::{Appearance, PointEntry, State};
 use pm_geometry::Surface;
 use pm_naming::Name;
 use pm_numerics::{Box3, Transform};
 use pm_protocol::model::{
-    BodyView, BoundsView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, ThreadHoleView,
-    ThreadView, ViewKind,
+    BodyView, BoundsView, FaceMesh, MeshEdge, MeshQualityView, MeshVertex, ModelView, PlaneDisplay, PointDisplay,
+    ThreadHoleView, ThreadView, ViewKind,
 };
 use pm_protocol::{EnvelopeWriter, NameId};
 use pm_topology::{BodyKind, FaceId, World};
@@ -79,8 +79,8 @@ impl ViewCache {
     }
 
     /// The change that brings the UI's view of this kind to `state` at `quality`, and the state taken as sent. The
-    /// first change resets the view. The sketches and construction planes of the features named in `hidden` are left
-    /// out. The threads are those of `state` ([`thread_views`]), the looks of its faces those `appearance` gives them
+    /// first change resets the view. The sketches and construction planes and points of the features named in `hidden`
+    /// are left out. The threads are those of `state` ([`thread_views`]), the looks of its faces those `appearance` gives them
     /// ([`crate::appearance::face_looks`]).
     ///
     /// The state is tessellated incrementally from the state sent last at the same quality, if the view keeps that
@@ -94,7 +94,7 @@ impl ViewCache {
     /// # Cost
     /// The tessellation of the faces whose meshes can have changed (all of them in a new family or at a quality the
     /// view does not keep), O(faces · log faces) for the comparison, the sampling of every shown sketch of the state,
-    /// O((sketches + planes) · hidden) to leave out the hidden ones, the threads ([`thread_views`]), and the copy of the
+    /// O((sketches + planes + points) · hidden) to leave out the hidden ones, the threads ([`thread_views`]), and the copy of the
     /// changed meshes into the envelope; O([`MESH_LEVELS_PER_VIEW`]) to find the quality; the looks of the faces.
     pub fn update(
         &mut self,
@@ -158,6 +158,11 @@ impl ViewCache {
                 frame: frame_view(&p.frame),
             })
             .collect();
+        let points = state
+            .points()
+            .filter(|p| !hidden.contains(&&p.name))
+            .map(|p| point_display(p, names))
+            .collect();
         let threads = thread_views(state, names);
         let (looks, face_looks) = crate::appearance::face_looks(appearance, state, names);
         let bounds = bounds_view(state);
@@ -178,6 +183,7 @@ impl ViewCache {
             removed_faces,
             sketches,
             planes,
+            points,
             threads,
             looks,
             face_looks,
@@ -308,14 +314,16 @@ fn face_mesh(
     }
 }
 
-/// The preview objects that show what a feature adds to its input: the faces on new surfaces and the new planes. A
+/// The preview objects that show what a feature adds to its input: the faces on new surfaces and the new planes and
+/// points. A
 /// fillet thus reports its blends, not the faces it trims. A feature that adds no surface, e.g. the union of two
 /// existing bodies, only changes boundaries, so that it reports the faces whose boundary changed: they are then all
 /// there is to see. Removed faces have no surviving representation. Worlds of separate families share no identities,
 /// so that all preview faces are new to the input then.
 ///
 /// # Cost
-/// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(planes²).
+/// One topology comparison ([`World::faces_on_new_surfaces`], at most also [`World::changed_faces`]), and O(planes² +
+/// points²).
 pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: &mut NameTable) -> Vec<NameId> {
     let world = current.world();
     let faces = if world.faces().same_family(previous.world().faces()) {
@@ -337,10 +345,15 @@ pub(crate) fn changed_preview_objects(previous: &State, current: &State, names: 
             changed.insert(names.id(&plane.name));
         }
     }
+    for point in current.points() {
+        if !previous.points().any(|candidate| candidate == point) {
+            changed.insert(names.id(&point.name));
+        }
+    }
     changed.into_iter().collect()
 }
 
-/// Input sketches and planes, including hidden ones, for explicit reference hover. No faces (nor threads on them) are
+/// Input sketches, planes and points, including hidden ones, for explicit reference hover. No faces (nor threads on them) are
 /// copied: visible topology is already available in Base. The separate view must never be shaded or picked as the
 /// original model.
 ///
@@ -369,10 +382,20 @@ pub(crate) fn reference_view(
                 frame: frame_view(&plane.frame),
             })
             .collect(),
+        points: state.points().map(|point| point_display(point, names)).collect(),
         threads: Vec::new(),
         looks: Vec::new(),
         face_looks: Vec::new(),
         bounds: None,
+    }
+}
+
+/// A construction point as the model view shows it.
+fn point_display(point: &PointEntry, names: &mut NameTable) -> PointDisplay {
+    let p = point.position;
+    PointDisplay {
+        name: names.id(&point.name),
+        position: [p.x, p.y, p.z],
     }
 }
 

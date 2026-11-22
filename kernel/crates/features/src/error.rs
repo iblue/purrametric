@@ -211,6 +211,17 @@ pub enum ParameterError {
         /// The object.
         object: Name,
     },
+    /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
+    ShareOutOfRange {
+        /// The share, 0 at the start of the curve and 1 at its end.
+        share: f64,
+    },
+    /// Construction point on a curve: the length of the curve does not converge to the resolution, so the place at a
+    /// share of it is not known.
+    LengthUnmeasured {
+        /// The curve.
+        object: Name,
+    },
     /// Sketch or construction plane on a face: the surface of the face is no plane.
     NotPlanarFace {
         /// The face.

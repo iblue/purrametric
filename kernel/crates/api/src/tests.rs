@@ -12,9 +12,9 @@ use pm_protocol::feature::{
     CircularDirection, CircularSecond, Draft, EndCondition, ExtrudeExtent, ExtrudeStart, FeatureParameter, FeatureSpec,
     FilletCrossSection, FilletSet, HoleEnd, HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, KnitResult,
     LinearDirection, LoftConnectionSpec, ModifiedInstance, Motion, OutlinePointView, Overflow, ParameterGeometryView,
-    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, ProfilePointSpec,
-    ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent, ToolOperation, TrimKeep,
-    TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice, PointDefinition,
+    ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadExtent,
+    ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_protocol::measure::MassPropertiesView;
 use pm_protocol::model::{MeshQualityView, ModelView, ThreadHoleView, ThreadView, ViewKind};
@@ -5654,6 +5654,108 @@ fn a_plane_of_every_kind_is_built_on_a_sketch_and_survives_the_file() {
         panic!("a file")
     };
     assert_eq!(again, content, "the file reads back as it was written");
+}
+
+#[test]
+fn a_construction_point_on_a_line_is_shown_carries_a_plane_hides_and_survives_the_file() {
+    let mut ui = Ui::new();
+    ui.send(RequestBody::Hello {
+        version: PROTOCOL_VERSION,
+    });
+    ui.send(RequestBody::NewPart { quality: None });
+    let (with_sketch, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Sketch {
+                placement: PlaneChoice::Base { plane: BasePlane::Top },
+                flip: false,
+            },
+        },
+        quality: None,
+    }));
+    sketch(ui.send(RequestBody::OpenSketch {
+        feature: with_sketch.features[0].name,
+        quality: None,
+    }));
+    ui.send(RequestBody::EditSketch {
+        ops: rectangle(4.0, 2.0),
+    });
+    let (_, views) = part(ui.send(RequestBody::FinishSketch { quality: None }));
+    let shown = &views[0].sketches[0];
+    let line = shown.curves[0].entity;
+    let [a, b] = [2, 3].map(|i| PointChoice::On {
+        reference: shown.points[i].point,
+    });
+    let spec = FeatureSpec::Point {
+        definition: PointDefinition::OnCurve {
+            curve: Some(line),
+            share: 0.5,
+        },
+    };
+    let (inserted, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: spec.clone() },
+        quality: None,
+    }));
+    let point = inserted.features[1].name;
+    assert_eq!(inserted.features[1].spec, spec);
+    assert_eq!(inserted.features[1].status, FeatureStatus::Ok);
+    assert_eq!(ui.text(point), "ConstructionPoint 1");
+    assert_eq!(views[0].points.len(), 1);
+    assert_eq!(views[0].points[0].name, point);
+    let position = views[0].points[0].position;
+    assert!(
+        position[2].abs() < 1e-12 && (position[0].abs() + position[1].abs()) > 0.0,
+        "{position:?}"
+    );
+
+    let through = FeatureSpec::Plane {
+        definition: PlaneDefinition::ThreePoints {
+            points: [a, b, PointChoice::On { reference: point }],
+        },
+        flip: false,
+    };
+    let (with_plane, _) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Insert { spec: through },
+        quality: None,
+    }));
+    assert!(with_plane.features.iter().all(|f| f.status == FeatureStatus::Ok));
+
+    let (hidden, views) = part(ui.send(RequestBody::Edit {
+        edit: FeatureEdit::Hide {
+            feature: point,
+            hidden: true,
+        },
+        quality: None,
+    }));
+    assert!(hidden.features[1].hidden);
+    assert!(views[0].points.is_empty(), "a hidden point leaves the view");
+
+    let ReplyBody::PartFile { content } = ui.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    let mut fresh = Ui::new();
+    let (opened, _) = part(fresh.send(RequestBody::OpenPart {
+        content: content.clone(),
+        quality: None,
+    }));
+    assert!(opened.features[1].hidden);
+    assert!(opened.features.iter().all(|f| f.status == FeatureStatus::Ok));
+    let ReplyBody::PartFile { content: again } = fresh.send(RequestBody::SavePart) else {
+        panic!("a file")
+    };
+    assert_eq!(again, content, "the file reads back as it was written");
+
+    let refusal = ui.refused(RequestBody::Edit {
+        edit: FeatureEdit::Insert {
+            spec: FeatureSpec::Point {
+                definition: PointDefinition::OnCurve {
+                    curve: None,
+                    share: 0.5,
+                },
+            },
+        },
+        quality: None,
+    });
+    assert!(matches!(refusal, RequestError::BadRequest { .. }), "got {refusal:?}");
 }
 
 #[test]

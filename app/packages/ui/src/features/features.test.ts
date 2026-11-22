@@ -609,6 +609,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
       },
     ],
     planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
+    points: [],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }

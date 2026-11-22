@@ -28,6 +28,8 @@ pub enum EntityKind {
     Region,
     /// A construction plane.
     Plane,
+    /// A construction point.
+    Point,
 }
 
 /// A pointer at an object of a state: its kind and its name when it was chosen, or at its last refresh.

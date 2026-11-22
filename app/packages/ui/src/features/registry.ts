@@ -33,6 +33,7 @@ import { LOFT_FEATURE } from './loft-feature';
 import { MIRROR_FEATURE } from './mirror-feature';
 import { PLANAR_SURFACE_FEATURE } from './planar-surface-feature';
 import { PLANE_FEATURE } from './plane-feature';
+import { POINT_FEATURE } from './point-feature';
 import { REVOLVE_FEATURE } from './revolve-feature';
 import { SKETCH_FEATURE } from './sketch-feature';
 import { SWEEP_FEATURE } from './sweep-feature';
@@ -52,6 +53,7 @@ export const FEATURES: { readonly [K in FeatureKind]: FeatureModule<K> } = {
   hole: HOLE_FEATURE,
   hollow: HOLLOW_FEATURE,
   plane: PLANE_FEATURE,
+  point: POINT_FEATURE,
   mirror: MIRROR_FEATURE,
   linearPattern: LINEAR_PATTERN_FEATURE,
   circularPattern: CIRCULAR_PATTERN_FEATURE,
@@ -99,6 +101,8 @@ export function withFeature<R>(spec: Spec, apply: WithFeature<R>): R {
       return apply(FEATURES.hollow, spec);
     case 'plane':
       return apply(FEATURES.plane, spec);
+    case 'point':
+      return apply(FEATURES.point, spec);
     case 'mirror':
       return apply(FEATURES.mirror, spec);
     case 'linearPattern':

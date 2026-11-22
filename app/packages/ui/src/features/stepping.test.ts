@@ -67,6 +67,13 @@ describe('snapped and bounded', () => {
     expect(bounded('angle', 4, 'belowFullTurn')).toBe(4);
   });
 
+  it('keep a share between nothing and the whole', () => {
+    expect(bounded('percent', -0.2, 'share')).toBe(0);
+    expect(bounded('percent', 1.3, 'share')).toBe(1);
+    expect(bounded('percent', 0.4, 'share')).toBe(0.4);
+    expect(stepped('percent', 0.995, 1, 'share')).toBe(1);
+  });
+
   it('snap a dragged value to the nearest step within the bounds', () => {
     expect(snapped('length', 12.4, 'positive')).toBe(12);
     expect(snapped('length', 12.6, 'positive')).toBe(13);

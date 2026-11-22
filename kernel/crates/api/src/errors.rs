@@ -224,6 +224,12 @@ impl Coded for ParameterError {
             ParameterError::NoCurve { object } => {
                 data.segment("NoCurve").objects([object]);
             }
+            ParameterError::ShareOutOfRange { share } => {
+                data.segment("ShareOutOfRange").number(*share);
+            }
+            ParameterError::LengthUnmeasured { object } => {
+                data.segment("LengthUnmeasured").objects([object]);
+            }
             ParameterError::NotPlanarFace { face } => {
                 data.segment("NotPlanarFace").objects([face]);
             }
