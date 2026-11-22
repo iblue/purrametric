@@ -1885,9 +1885,11 @@ impl Builder<'_> {
     /// - `connections` where `matchConnections` is true ([`Builder::loft_connection`]), and `guidesArray` where
     ///   `addGuides` is true ([`Builder::loft_guide`]).
     ///
-    /// Start and end conditions, a spine, wire profiles, a body type and added sections are options the kernel's loft
-    /// does not have, each unsupported with its own reason; `false` for a switch of them is its default and changes
-    /// nothing.
+    /// - `bodyType` `SURFACE`: the curves of the sketches its `wireProfilesArray` names (`wireProfileEntities`, one
+    ///   section per entry and sketch) lofted into sheets, one feature ([`ProfileResult::Surface`]).
+    ///
+    /// Start and end conditions, a spine and added sections are options the kernel's loft does not have, each
+    /// unsupported with its own reason; `false` for a switch of them is its default and changes nothing.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for an option or a value the kernel does not have, each with its own reason;
@@ -1911,7 +1913,11 @@ impl Builder<'_> {
                 "startCondition" | "startMagnitude" => "loft startCondition",
                 "endCondition" | "endMagnitude" => "loft endCondition",
                 "spine" => "loft spine",
-                "wireProfilesArray" => "loft wireProfilesArray",
+                // The curves of the sections of a surface, read with the body type.
+                "wireProfilesArray" => continue,
+                "bodyType" if matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")) => {
+                    continue;
+                }
                 "bodyType" => "loft bodyType",
                 "addSections" | "sectionCount" => "loft addSections",
                 _ => {
@@ -1920,14 +1926,21 @@ impl Builder<'_> {
             };
             return Err(unsupported(reason));
         }
-        let Some(Expr::List(profiles)) = map.get("sheetProfilesArray") else {
+        // A surface lofts the curves of its wire profiles into a sheet, a solid the regions of its sheet profiles.
+        let surface = matches!(map.get("bodyType"), Some(Expr::Name(n)) if n.ends_with(".SURFACE"));
+        let (array, entry) = if surface {
+            ("wireProfilesArray", "wireProfileEntities")
+        } else {
+            ("sheetProfilesArray", "sheetProfileEntities")
+        };
+        let Some(Expr::List(profiles)) = map.get(array) else {
             return Err(syntax("the profiles of a loft"));
         };
         let mut sections: Vec<Vec<Reference>> = Vec::with_capacity(profiles.len());
         let mut sketches: Vec<u32> = Vec::with_capacity(profiles.len());
         for profile in profiles {
             let entities = profile
-                .get("sheetProfileEntities")
+                .get(entry)
                 .ok_or_else(|| syntax("the entities of a profile of a loft"))?;
             let queries: Vec<&Expr> = match entities {
                 Expr::Call(_, args) => args
@@ -1941,6 +1954,22 @@ impl Builder<'_> {
             };
             if queries.iter().any(|q| is_point_query(q)) {
                 return Err(unsupported("loft point section"));
+            }
+            if surface {
+                let mut curves = Vec::new();
+                for query in &queries {
+                    curves.extend(self.curves(query, "a curve of a loft section")?);
+                }
+                let sketch = match curves.first().and_then(|c| self.state().locate(c.name())) {
+                    Some(Located::SketchEntity(sketch, _)) => sketch,
+                    _ => return Err(query_error("a curve of a sketch", entities)),
+                };
+                if sketches.contains(&sketch) {
+                    return Err(unsupported("loft profiles in one sketch"));
+                }
+                sketches.push(sketch);
+                sections.push(curves);
+                continue;
             }
             // A face of the model as a section is the region of a sketch on it, as a face as the profile of an extrude.
             let groups = match self.profile_groups(entities)? {
@@ -2000,12 +2029,16 @@ impl Builder<'_> {
         };
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
+        let profile: Vec<Reference> = sections.into_iter().flatten().collect();
+        if surface {
+            let at = self.part.insert(sweep.built(name, profile, ProfileResult::Surface));
+            return Ok(self.part.regenerate(at));
+        }
         if kind == ResultKind::Add {
             self.added.insert(id.to_string());
         }
-        let regions: Vec<Reference> = sections.into_iter().flatten().collect();
-        let operation = self.tool_operation(kind, &name, &regions, &sweep)?;
-        Ok(self.insert_tool(id, name, regions, &sweep, operation))
+        let operation = self.tool_operation(kind, &name, &profile, &sweep)?;
+        Ok(self.insert_tool(id, name, profile, &sweep, operation))
     }
 
     /// What tells the faces of a loft through the sections `sections` in the sketches `sketches` (indices in the state)
@@ -9932,6 +9965,39 @@ mod tests {
         assert_volumes(&translation, &[500.0]);
     }
 
+    #[test]
+    fn a_surface_loft_lofts_the_curves_of_its_wire_profiles_into_a_sheet() {
+        use pm_analysis::prelude::*;
+        // The line from (0, 0) to (10, 0) on Top and the same line on a plane 10 above it: the square sheet between them.
+        let line =
+            |id: &str| format!("skLineSegment(sketch, \"{id}\", {{\"start\": v(0, 0) * mm, \"end\": v(10, 0) * mm}});");
+        let program = loft_program(&line("E0"), &line("E1"), "", "").replace(
+            "loft(context, id + \"F3\", {\"sheetProfilesArray\" : [\
+             { \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F0\", false)]) }, \
+             { \"sheetProfileEntities\" : qUnion([qSketchRegion(id + \"F2\", false)]) }]});",
+            "loft(context, id + \"F3\", {\"bodyType\" : ToolBodyType.SURFACE, \"wireProfilesArray\" : [\
+             { \"wireProfileEntities\" : qUnion([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")]) }, \
+             { \"wireProfileEntities\" : qUnion([sQuery(id + \"F2.wireOp\", EDGE, \"E1\")]) }]});",
+        );
+        assert!(program.contains("ToolBodyType.SURFACE"), "{program}");
+        let translation = translate(&program).expect("translated");
+        assert!(
+            translation.result.is_ok(),
+            "{:?}",
+            translation.result.as_ref().err().map(|f| &f.error)
+        );
+        let state = translation.part.current();
+        let area: f64 = state
+            .bodies()
+            .iter()
+            .map(|&b| state.world().body(b))
+            .inspect(|b| assert_eq!(b.kind(), pm_topology::BodyKind::Sheet))
+            .flat_map(|b| b.faces())
+            .map(|f| f.area().expect("measurable"))
+            .sum();
+        assert!((area - 100.0).abs() < 1e-6, "{area}");
+    }
+
     /// by `after`.
     fn loft_program(bottom: &str, top: &str, more: &str, after: &str) -> String {
         format!(
@@ -10092,9 +10158,8 @@ mod tests {
                 "loft endCondition",
             ),
             (", \"spine\" : qUnion([])", "loft spine"),
-            (", \"bodyType\" : ToolBodyType.SURFACE", "loft bodyType"),
+            (", \"bodyType\" : ToolBodyType.OTHER", "loft bodyType"),
             (", \"addSections\" : true", "loft addSections"),
-            (", \"wireProfilesArray\" : []", "loft wireProfilesArray"),
         ];
         for (more, reason) in cases {
             let program = loft_program(LOFT_CIRCLE, &loft_rectangle(0), more, "");
