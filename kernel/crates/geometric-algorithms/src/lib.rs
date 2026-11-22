@@ -139,16 +139,18 @@ pub trait GeometricAlgorithmsCurve {
     ///
     /// Takes the range of the curve, which decides which of its arcs is revolved (for a circle that crosses the axis,
     /// a lemon or an apple), and the angle, for the rim of the turned curve; returns the curves of the rims with the
-    /// surface, as the extrusion does. Empty where the
-    /// surface would be a surface of revolution of no analytic type (an ellipse, a NURBS curve): the geometry does not
-    /// have that type yet.
+    /// surface, as the extrusion does. A NURBS curve without weights sweeps its NURBS surface of revolution within
+    /// [`pm_numerics::FIT_ACCURACY`] ([`pm_geometry::NurbsSurface::revolution`]), with its pole at an end within `tol`
+    /// of the axis. Empty where the surface would be a surface of revolution of no analytic type and no NURBS of its
+    /// own (an ellipse, a rational curve, a curve on a surface): the geometry does not have that type yet.
     ///
     /// # Preconditions
     /// t0 < t1; 0 < `angle` ≤ 2π; `tol` > 0; the curve over [t0, t1] lies within `tol` in a plane through the axis,
     /// on one side of the axis and not on it (its ends may lie on it); a circle crosses the half plane of the curve.
     ///
     /// # Cost
-    /// O(1): three evaluations, an arc tangent and a sine and cosine.
+    /// O(1): three evaluations, an arc tangent and a sine and cosine; for a NURBS curve the piece over the range and its
+    /// surface of revolution ([`pm_geometry::NurbsSurface::revolution`]).
     fn revolve(&self, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved>;
 
     /// The surface the curve over [t0, t1] sweeps moved along `spine` from the parameter `at`, where it lies, to `to`,

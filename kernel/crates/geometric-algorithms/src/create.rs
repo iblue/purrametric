@@ -101,7 +101,7 @@ impl Extruded {
 /// The surface plus two curves in the plane, about 300 bytes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Revolved {
-    /// The swept surface: a plane, cylinder, cone, sphere or torus.
+    /// The swept surface: a plane, cylinder, cone, sphere or torus, or the NURBS surface of revolution of a NURBS curve.
     pub surface: Surface,
     /// The curve itself in the parameter plane of `surface`, with its parameter.
     pub start: PCurve,
@@ -1028,12 +1028,15 @@ fn swept(curve: &Curve, direction: Vec3, height: f64) -> Parts {
 ///   (0, 0)), any other a cone about its far end, whose apex lies on the axis.
 /// - A circle whose centre lies within `tol` of the axis sweeps a sphere, any other a torus with the signed distance
 ///   of the centre as its major radius: a ring, or a lemon or apple where the circle crosses the axis.
+/// - A NURBS curve without weights sweeps its NURBS surface of revolution ([`NurbsSurface::revolution`]) within
+///   [`FIT_ACCURACY`], of its piece over the range, an end within `tol` of the axis moved onto it, so that the surface
+///   has its pole there ([`revolve_nurbs`]).
 /// - Everything else would be a surface of revolution of its own, a type the geometry does not have: empty.
 ///
-/// On the cylinder, cone, sphere and torus the curve is a line in the parameter plane at u = 0 (along v), and its
-/// image after the turn the same line moved by the angle in u. On the plane it is the line in the coordinates of the
-/// plane, and its image the line turned about (0, 0). Whether the normal is reversed is read in the middle of the
-/// range, which lies off the axis.
+/// On the cylinder, cone, sphere, torus and the NURBS surface the curve is a line in the parameter plane at u = 0
+/// (along v), and its image after the turn the same line moved by the angle in u. On the plane it is the line in the
+/// coordinates of the plane, and its image the line turned about (0, 0). Whether the normal is reversed is read in the
+/// middle of the range, which lies off the axis.
 pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, tol: f64) -> Option<Revolved> {
     assert!(
         compare_exact(tol, 0.0, "a tolerance, whose sign is a precondition checked as given") == Ordering::Greater,
@@ -1109,6 +1112,7 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
             let end = start.shifted(Vec2::new(angle, 0.0));
             (surface, start, end)
         }
+        Curve::Nurbs(nurbs) if !nurbs.is_rational() => revolve_nurbs(nurbs, t0, t1, &frame, angle, tol)?,
         Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => return None,
     };
     let p = curve.eval(middle);
@@ -1121,6 +1125,41 @@ pub(crate) fn revolve(curve: &Curve, t0: f64, t1: f64, axis: &Line, angle: f64, 
         end,
         normal_reversed,
     })
+}
+
+/// The NURBS surface the NURBS curve `curve` without weights sweeps over [t0, t1] turning about the z axis of `frame`
+/// by `angle` ([`NurbsSurface::revolution`], within [`FIT_ACCURACY`]), with the rims of its turn: the piece of the
+/// curve over the range ([`NurbsCurve::piece`]), an end of it within `tol` of the axis moved onto its foot there, so
+/// that the surface has its pole at that end; u is the angle and v the parameter of the curve, so the curve is the line
+/// u = 0 with its own parameter. Empty where the piece or the surface is not regular.
+///
+/// # Cost
+/// The piece of the curve and the surface of revolution with its check of regularity.
+fn revolve_nurbs(
+    curve: &NurbsCurve,
+    t0: f64,
+    t1: f64,
+    frame: &Frame,
+    angle: f64,
+    tol: f64,
+) -> Option<(Surface, PCurve, PCurve)> {
+    let piece = curve.piece(t0, t1).ok()?;
+    let mut points = piece.points().to_vec();
+    let last = points.len() - 1;
+    for end in [0, last] {
+        let local = frame.local(points[end]);
+        // The distance of an end of the piece from the axis against the tolerance: within it the end lies on the axis.
+        // A distance is not negative.
+        match classify(Vec2::new(local.x, local.y).length(), tol) {
+            Comparison::Less | Comparison::Within => points[end] = frame.origin() + frame.z() * local.z,
+            Comparison::Greater => {}
+        }
+    }
+    let profile = NurbsCurve::new(Arc::clone(piece.knots()), points, Vec::new()).ok()?;
+    let surface = NurbsSurface::revolution(&profile, frame, angle, FIT_ACCURACY).ok()?;
+    let start = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::Y));
+    let end = start.shifted(Vec2::new(angle, 0.0));
+    Some((Surface::Nurbs(Arc::new(surface)), start, end))
 }
 
 /// The surface, the start and the end of a line revolved in `frame` (origin and z on the axis, x towards the half

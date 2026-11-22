@@ -176,6 +176,36 @@ mod tests {
     }
 
     #[test]
+    fn the_points_of_a_spline_are_its_ends_and_its_fit_points_by_index() {
+        // A plane parallel to Right through a point of the spline: its origin lies at the x of that point.
+        let open = "skFitSpline(sketch, \"E0\", {\"points\": [v(1, 0) * mm, v(4, 3) * mm, v(9, 1) * mm]});";
+        for (point, x) in [
+            ("E0.start", 1.0),
+            ("E0.1.internal", 4.0),
+            ("E0.end", 9.0),
+            ("E0.2.internal", 9.0),
+        ] {
+            let statements = format!(
+                "{}\ncPlane(context, id + \"F1\", {{\"entities\" : qUnion([sQuery(id + \"F0.wireOp\", VERTEX, \
+                 \"{point}\"), qCreatedBy(makeId(\"Right.planeOp\"), FACE)]), \"cplaneType\" : \
+                 CPlaneType.PLANE_POINT}});",
+                on_top(open)
+            );
+            let translation = translate(&statements).expect("translated");
+            assert!(translation.result.is_ok(), "{point}: {:?}", translation.result.err());
+            let frame = translation.part.current().planes().last().expect("the plane").frame;
+            assert!((frame.origin().x - x).abs() < 1e-9, "{point}: {:?}", frame.origin());
+        }
+        let beyond = format!(
+            "{}\ncPlane(context, id + \"F1\", {{\"entities\" : qUnion([sQuery(id + \"F0.wireOp\", VERTEX, \
+             \"E0.3.internal\"), qCreatedBy(makeId(\"Right.planeOp\"), FACE)]), \"cplaneType\" : \
+             CPlaneType.PLANE_POINT}});",
+            on_top(open)
+        );
+        assert!(matches!(translate(&beyond).err(), Some(TranslationError::Query(_))));
+    }
+
+    #[test]
     fn a_closed_spline_with_a_derivative_and_an_unknown_key_are_unsupported() {
         let closed = "skFitSpline(sketch, \"E0\", {\"points\": [v(0, 0) * mm, v(20, -2) * mm, v(24, 12) * mm, \
                       v(0, 0) * mm], \"startDerivative\": vector(1, 0) * mm, \"endDerivative\": vector(1, 0) * mm});";

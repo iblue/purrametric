@@ -1,16 +1,22 @@
-//! Tests of the features on regions bounded by splines through fit points: extruded and as a planar sheet, measured
-//! against the integrals of the spline.
+//! Tests of the features on regions bounded by splines through fit points: extruded, revolved and as a planar sheet,
+//! measured against the integrals of the spline.
+
+use std::f64::consts::{PI, TAU};
 
 use pm_geometry::{CubicEnds, CurveEval, Surface};
-use pm_naming::{NameBody, Token};
+use pm_naming::{NameBody, Reference, Token};
 use pm_numerics::{LINEAR_RESOLUTION, Quadrature, Vec3};
 use pm_sketch::{EntityGeometry, InterpolatingSplineEntity, LineEntity, SketchEdit};
 
 use pm_analysis::prelude::*;
 
 use crate::planar_tests::{last, new_part, planar};
+use crate::prelude::*;
 use crate::tests::{created, extrude_with, region_reference, sketch_on};
-use crate::{BasePlane, EndCondition, ExtrudeExtent, Part, PlaneChoice};
+use crate::{
+    BasePlane, EndCondition, ExtrudeExtent, Feature, Part, PlaneChoice, ProfileResult, RevolveExtent, RevolveFeature,
+    ToolOperation,
+};
 
 /// The fit points of an arch from (0, 0) over (3, 4) and (7, 3) to (10, 0).
 const ARCH: [(f64, f64); 4] = [(0.0, 0.0), (3.0, 4.0), (7.0, 3.0), (10.0, 0.0)];
@@ -124,6 +130,47 @@ fn a_closed_spline_extrudes_into_a_cylinder_of_its_shape() {
         "{volume} against {}",
         3.0 * area
     );
+}
+
+/// Revolves the arch about its line by `angle` into a new body of a new part; the part and the index of the sketch.
+fn revolved_arch(angle: f64) -> (Part, usize) {
+    let mut part = new_part();
+    let sketch = sketch_on(&mut part, PlaneChoice::Base(BasePlane::Top), &arch());
+    let axis = {
+        let state = part.state_after(sketch).expect("computed");
+        let entry = state.sketches().last().expect("a sketch");
+        let (_, line) = entry
+            .sketch
+            .entities()
+            .find(|(_, e)| matches!(e.geometry, EntityGeometry::Line(_)))
+            .expect("the line");
+        Reference::new(state, line.name.clone()).expect("the line exists")
+    };
+    let name = part.new_feature_name(Token::Revolve);
+    let at = part.insert(Feature::Revolve(RevolveFeature::new(
+        name,
+        vec![region_reference(&part, sketch, 0)],
+        axis,
+        RevolveExtent::OneSide(angle),
+        false,
+        ProfileResult::Solid(ToolOperation::NewBody),
+    )));
+    part.regenerate(at).expect("the arch revolves");
+    (part, sketch)
+}
+
+#[test]
+fn a_region_bounded_by_a_spline_revolves_about_its_line_with_poles_at_the_ends_of_the_spline() {
+    // The ends of the arch lie on its line, the axis: the surface of the spline closes at both poles. Its solid about
+    // the x axis: π ∫ y² dx over x from 0 to 10, along the arch; a half turn half of it.
+    for (angle, share) in [(TAU, 1.0), (PI, 0.5)] {
+        let (part, sketch) = revolved_arch(angle);
+        let expected = share * PI * along_spline(&part, sketch, |_, y| y * y);
+        let state = last(&part);
+        let body = state.world().body(state.bodies()[0]);
+        let volume = body.mass_properties(LINEAR_RESOLUTION).expect("converges").volume;
+        assert!((volume - expected).abs() < 1e-6 * volume, "{volume} against {expected}");
+    }
 }
 
 #[test]

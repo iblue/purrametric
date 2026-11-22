@@ -10,6 +10,8 @@ Der Sketch hat Splines durch Fit-Punkte (`InterpolatingSpline`) als Entity wie j
 
 **Die Kurve:** die kubische B-Spline durch die Fit-Punkte, C2 überall, mit einfachen Knoten an den Parametern der Punkte. Die Parameter sind zentripetal: 0 am ersten Punkt, dann die Wurzeln der Abstände aufeinanderfolgender Punkte aufsummiert und durch ihre Summe geteilt, so dass der letzte Punkt bei 1 liegt. An einem offenen Ende gilt die gegebene erste Ableitung nach diesem Parameter, ohne sie ist das Ende natürlich (zweite Ableitung null). Eine geschlossene Spline ist periodisch, C2 auch am Anfang. Die Interpolation ist eine Methode der Geometrie (`NurbsCurve::interpolating`, `centripetal_nodes`), die Wahl der Parameter gehört zur Definition der Entity (Tabelle der Kurven in `pm-sketch`).
 
+**Die Flächen der Features:** Extrude und Sweep nehmen die Kurve, wie sie ist (`Surface::Extrusion`, `SweepSurface`). Für Revolve hat die Geometrie keine eigene Rotationsfläche; die Rotation einer B-Spline ohne Gewichte ist eine NURBS-Fläche (`NurbsSurface::revolution`): längs exakt die Kurve selbst (ihr Stück über den Bereich der Edge, `NurbsCurve::piece`), quer der Kreis der Drehung als kubische Spline durch seine Punkte in gleichen Winkeln (periodisch bei voller Drehung, sonst mit den Tangenten des Kreises eingespannt). Der Abstand der Stützstellen folgt aus der Fehlerschranke der kubischen Spline, √2 · 5/384 · h⁴ mal dem größten Abstand eines Kontrollpunkts von der Achse, so dass die Fläche innerhalb von `FIT_ACCURACY` an der exakten Rotationsfläche liegt; bei u = 0 ist sie die Kurve selbst, u ist der Drehwinkel. Ein Ende der Kurve innerhalb seiner Toleranz auf der Achse wird auf die Achse gelegt: eine Reihe von Kontrollpunkten in einem Punkt, ein Pol, den die NURBS-Fläche kennt.
+
 **Was eine Kurve kann, kann die Spline.** Die Regionen arbeiten auf `Curve` (Schnitte, Knoten, Ordnung an den Knoten, Zyklen, Fläche); die Fläche einer Kurve ohne Gewichte ist in geschlossener Form exakt (Kronrod-Regel je Span, exakt für den Grad 2p − 1 des Integranden). Was eine Entity eigens behandelt (Split, Trim, Extend, Offset, Constraints auf der Kurve, Bemaßung), nimmt die Spline nicht, so wie die Ellipse; das ist abwesend, nicht halb vorhanden.
 
 ## Fälle
@@ -42,7 +44,7 @@ Die übrigen Splines finden keine Kurve gleicher Zahl von Kontrollpunkten in der
 
 ## Offene Punkte
 
-- Revolve einer Spline: Die Geometrie hat keine Fläche für die Rotation einer Kurve ohne analytischen Typ (`GeometricAlgorithmsCurve::revolve` liefert nichts), der Revolve scheitert mit `Sweep.Unsupported`.
+- Revolve einer Ellipse oder einer rationalen Kurve: weiter keine Fläche (`Sweep.Unsupported`); die Rotation als NURBS gilt nur für B-Splines ohne Gewichte. Eine eigene prozedurale Rotationsfläche würde die Näherung quer ersetzen, kostet aber einen neuen Flächentyp in jedem Algorithmus.
 - Eine Spline, die sich selbst schneidet: Die Regionen schneiden nur verschiedene Kurven miteinander, nicht eine Kurve mit sich selbst.
 - Projektion von B-Spline-Edges des Modells in einen Sketch (`Convert`) als Spline.
 - Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher.

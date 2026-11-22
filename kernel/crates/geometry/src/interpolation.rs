@@ -30,7 +30,8 @@ use crate::knots::{KnotVector, NurbsError};
 use crate::nurbs::Nurbs;
 use crate::periodic::representative_from;
 
-/// The degree of a spline through points ([`Nurbs::interpolating`]): cubic, the lowest degree with continuous curvature.
+/// The degree of a spline through points ([`Nurbs::interpolating`]): cubic, the lowest degree with continuous
+/// curvature.
 pub const INTERPOLATION_DEGREE: usize = 3;
 
 /// The number of control points of a periodic cubic, one per knot interval, at least: degree + 1.
@@ -139,7 +140,8 @@ impl<P: FitPoint> Nurbs<P> {
     ///
     /// // Three points with natural ends: the curve passes through every one of them.
     /// let points = [Vec3::new(0.0, 0.0, 0.0), Vec3::new(1.0, 1.0, 0.0), Vec3::new(2.0, 0.0, 0.0)];
-    /// let curve = NurbsCurve::interpolating(&[0.0, 0.5, 1.0], &points, CubicEnds::Open([None, None])).expect("regular");
+    /// let natural = CubicEnds::Open([None, None]);
+    /// let curve = NurbsCurve::interpolating(&[0.0, 0.5, 1.0], &points, natural).expect("regular");
     /// assert!(curve.eval(0.5).dist(points[1]) < 1e-12);
     /// assert!(curve.eval(1.0).dist(points[2]) < 1e-12);
     /// ```

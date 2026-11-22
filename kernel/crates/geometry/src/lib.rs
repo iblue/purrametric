@@ -80,6 +80,7 @@ mod loft_surface;
 mod normal_cone;
 mod nurbs;
 mod nurbs_axis;
+mod nurbs_piece;
 mod nurbs_surface;
 #[cfg(test)]
 mod nurbs_surface_tests;
@@ -90,6 +91,7 @@ mod piece_on_surface;
 mod piece_on_surface_tests;
 mod pieces;
 mod plane;
+mod revolution;
 mod ribbon;
 mod singularity;
 mod sinusoid2;
@@ -179,6 +181,7 @@ pub use pieces::{
     Coefficients, Join, PIECE_DEGREE, PIECE_POINTS, Pieces, SplineEnds, hermite_points, polynomial, power_form,
 };
 pub use plane::Plane;
+pub use revolution::CUBIC_SPLINE_ERROR;
 pub use ribbon::{RIBBON_MAX_ORDER, RIBBON_POINTS, Ribbon};
 pub use singularity::{C1_JOINT_ORDER, C2_JOINT_ORDER, Singularity, SingularityKind};
 pub use sinusoid2::Sinusoid2;

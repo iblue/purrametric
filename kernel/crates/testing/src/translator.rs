@@ -83,8 +83,8 @@ use pm_numerics::{
     atan2, classify, compare_exact, compare_with_tolerance, sin_cos,
 };
 use pm_sketch::{
-    ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
-    Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
+    ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, InterpolatingSplineEntity,
+    LineEntity, PointEntity, Region, Sketch, SketchEdit, SketchObject, SketchPointId, SketchRef, SketchSegment,
 };
 use pm_topology::{BodyKind, BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
@@ -1376,7 +1376,8 @@ impl Builder<'_> {
     }
 
     /// The name of the point `id` of the sketch `sketch` of the program, e.g. `E0.end`: a point entity by its own id,
-    /// or the `start`, `end` or `center` of an entity ([`point_entity`]); none if the sketch has no such point.
+    /// or the `start`, `end` or `center` of an entity, or a fit point of a spline ([`point_entity`],
+    /// [`spline_point`]); none if the sketch has no such point.
     ///
     /// # Errors
     /// Those of [`Builder::sketch_entry`] for a sketch the program has not made.
@@ -1401,6 +1402,10 @@ impl Builder<'_> {
             (EntityGeometry::Arc(a), Some("center")) => a.center,
             (EntityGeometry::Circle(c), Some("center")) => c.center,
             (EntityGeometry::Ellipse(e), Some("center")) => e.center,
+            (EntityGeometry::InterpolatingSpline(s), Some(part)) => match spline_point(s, part) {
+                Some(point) => point,
+                None => return Ok(None),
+            },
             _ => return Ok(None),
         };
         Ok(Some(solved.point(point).name.clone()))
@@ -5234,14 +5239,36 @@ fn plane_definition(
 
 /// The entity of the point `id` of a vertex query of a sketch with the entities `entities` (by their ids in the
 /// program), and the part of it: a point entity by its own id, which may end like a part (`E61.center`), else the
-/// `start`, `end` or `center` of the entity before the last dot. None if the sketch has no such entity.
+/// `start`, `end` or `center` of the entity before the last dot, or a fit point `k.internal` of a spline (the fit point
+/// of index k among all of them, from 0). None if the sketch has no such entity.
 fn point_entity<'e>(entities: &'e BTreeMap<String, Name>, id: &'e str) -> Option<(&'e Name, Option<&'e str>)> {
     if let Some(name) = entities.get(id) {
         return Some((name, None));
     }
     match id.rsplit_once('.') {
         Some((entity, part @ ("start" | "end" | "center"))) => entities.get(entity).map(|name| (name, Some(part))),
+        Some((rest, "internal")) => {
+            let (entity, index) = rest.rsplit_once('.')?;
+            index.parse::<usize>().ok()?;
+            entities.get(entity).map(|name| (name, Some(&id[entity.len() + 1..])))
+        }
         _ => None,
+    }
+}
+
+/// The fit point of the spline `spline` that the part `part` of a vertex query names: its first point for `start`, its
+/// last for `end` (of an open spline), the fit point of index k for `k.internal`, where the point that closes a closed
+/// spline is its first. None for another part or an index beyond the fit points.
+fn spline_point(spline: &InterpolatingSplineEntity<SketchPointId>, part: &str) -> Option<SketchPointId> {
+    let index = match part {
+        "start" if !spline.is_closed() => 0,
+        "end" if !spline.is_closed() => spline.points.len() - 1,
+        _ => part.strip_suffix(".internal")?.parse::<usize>().ok()?,
+    };
+    match spline.points.get(index) {
+        Some(&point) => Some(point),
+        None if spline.is_closed() && index == spline.points.len() => Some(spline.points[0]),
+        None => None,
     }
 }
 
