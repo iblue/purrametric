@@ -65,6 +65,11 @@ fn skin_of(world: &mut World, body: BodyId, distance: f64) -> BodyId {
         .offset_faces(&faces, distance, |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
             SkinCell::Face(source) => Name::created(name(Token::Extrude, 9), Token::Face, vec![source.clone()]),
+            SkinCell::Step(source) => Name::created(
+                name(Token::Extrude, 9),
+                Token::Side,
+                source.into_iter().cloned().collect(),
+            ),
         })
         .expect("the faces have a skin");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
@@ -412,6 +417,11 @@ fn solid_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> f6
         .offset_solid(body, distance, |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
             SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+            SkinCell::Step(source) => Name::created(
+                name(Token::Hollow, 9),
+                Token::Side,
+                source.into_iter().cloned().collect(),
+            ),
         })
         .expect("the solid has an offset");
     let [offset] = offset.as_slice() else {
@@ -436,6 +446,11 @@ fn regular_offset(world: &mut World, body: BodyId, distance: impl Fn(FaceId) -> 
         .offset_solid(body, distance, |cell| match cell {
             SkinCell::Body => name(Token::Body, 9),
             SkinCell::Face(source) => Name::created(name(Token::Hollow, 9), Token::Offset, vec![source.clone()]),
+            SkinCell::Step(source) => Name::created(
+                name(Token::Hollow, 9),
+                Token::Side,
+                source.into_iter().cloned().collect(),
+            ),
         })
         .expect("the solid has an offset");
     assert_eq!(world.check_topology(CheckScope::Operation), vec![]);
@@ -499,23 +514,35 @@ fn a_box_moved_inwards_but_at_its_top_is_the_box_inside_its_walls() {
 }
 
 #[test]
-fn faces_tangent_to_each_other_that_move_apart_have_no_offset() {
-    // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 stays, the half cylinders tangent to it
-    // move inwards. Their offsets lie apart along the tangent edges.
+fn faces_tangent_to_each_other_that_move_apart_meet_at_a_step() {
+    // The slot 4 long with ends of radius 1, 5 high: its flat side at y = 0 stays, every other face moves inwards by
+    // 0.5. Along the edges where the half cylinders are tangent to the flat side their offsets lie apart; a step face
+    // along the common normal joins them, from y = 0 to y = 0.5, and the bottom and the top each get an edge across
+    // it at either end. The section is the rectangle 4 × 1.5 with two half discs of radius 0.5, over z from 0.5 to
+    // 4.5.
     let mut world = World::new();
     let body = extruded(&mut world, 1, 0.0, &[slot()], 5.0);
     let flat = face_facing(&world, body, -Vec3::Y);
-    let before = sizes(&world);
-    let failed = world.offset_solid(
-        body,
-        |face| if face == flat { 0.0 } else { -0.5 },
-        |_| name(Token::Body, 9),
+    let offset = regular_offset(&mut world, body, |face| if face == flat { 0.0 } else { -0.5 });
+    let [inner] = offset[..] else {
+        panic!("one solid, got {offset:?}");
+    };
+    assert_eq!(
+        counts(&world, inner),
+        (8, 18, 12),
+        "two step faces, an edge across each at either end"
     );
     assert!(
-        matches!(failed, Err(SolidOffsetError::Skin(SkinError::Steps(_)))),
-        "{failed:?}"
+        near(volume(&world, inner), (6.0 + PI / 4.0) * 4.0),
+        "{}",
+        volume(&world, inner)
     );
-    assert_eq!(sizes(&world), before, "a failure leaves the world as it was");
+    for corner in [(0.0, 0.0, 0.5), (0.0, 0.5, 0.5), (4.0, 0.0, 4.5), (4.0, 0.5, 4.5)] {
+        assert!(
+            has_vertex(&world, inner, Vec3::new(corner.0, corner.1, corner.2)),
+            "{corner:?}"
+        );
+    }
 }
 
 #[test]

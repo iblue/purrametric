@@ -34,7 +34,7 @@ Ohne geöffnete Face liegt O ganz in B (innen) bzw. B ganz in O (außen), und de
 | umgestülpt: eine Face, deren Ränder aneinander vorbeigelaufen sind oder deren Fläche über ein Krümmungszentrum hinaus versetzt ist | −1 oder 0 | fällt weg, die Nachbarn treffen sich direkt |
 | durchdrungen: zwei Teile von R laufen ineinander (Bohrung nahe der Wand) | 2 im gemeinsamen Teil | vereinigt, die Durchdringung wird zur Edge |
 
-**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Jede Face wird über ihren Rand hinaus so weit versetzt, wie ihre Edges es brauchen: bis zur Gehrung, plus was die Krümmung beider Offsets dazugibt (sie entfernen sich von ihren Tangentialebenen um höchstens κ · L² / 2 über die Länge L, was ihren Schnitt entlang der Face um das durch den Sinus des Winkels der Normalen verschiebt), auf der Fläche gestreckt um 1 / (1 − d · k), wo der Offset zu einem Krümmungszentrum hin läuft.
+**Der rohe Offset, Objekt für Objekt** (Modul `skin` in `pm-operations`, dieselben Regeln wie für Offset Surface und Thicken, mit einem Abstand je Face). Jede Face wird über ihren Rand hinaus so weit versetzt, wie ihre Edges es brauchen: bis zur Gehrung, gemessen vom Bild der Edge auf ihrem eigenen Offset, und auf ihrer Fläche gestreckt um 1 / (1 − d · k) mit der Normalkrümmung k in der Richtung, in die sie wächst (der Offset verkürzt Längen dort, wo er zu einem Krümmungszentrum hin läuft). Die Gehrung ist der Schnitt der Tangentialebenen, eine Schätzung erster Ordnung; wo sich die Offsets einer Edge nicht innerhalb der Bereiche ihrer Faces treffen (gekrümmte Faces unter flachem Winkel), werden beide Faces doppelt so weit versetzt, bis zu sechs Mal, wie die Suche nach den Vertices wächst.
 
 | Edge von B | in R |
 |---|---|
@@ -78,7 +78,7 @@ Der rohe Offset wird gebaut, wenn er die Topologie von B halten kann. Der Plan p
 | Jede Edge behält Länge und Richtung | `Collapses(Edge)` | Kante einer Face, die schmaler als die Dicke wird |
 | Die Offsets einer scharfen Edge treffen sich bei ihr | `EdgeLost(Edge)` | Messerkante, deren Offsets weit von ihr auseinanderlaufen |
 | Die Edges eines Vertex treffen sich in einem Punkt | `VertexSplits(Vertex)` | Vertex mit vier Faces, an dem eine neue Edge entstehen müsste |
-| Glatte Edge zwischen Faces mit demselben Abstand (bis die Stufenfläche gebaut ist) | `Steps(Edge)` | geschlossene Face tangential an eine geöffnete |
+| Die Stufenfläche hat eine Fläche, und ihre Ecken schließen | `Steps(Edge)` | Ecke einer Face, deren Edges an Stufen verschiedener Edges enden |
 | Die Loops einer Face behalten ihre Seiten | `LoopsPass(Face)` | Platte dünner als 2t, Bohrung, deren Offset über die Außenkontur wächst |
 | Keine zwei Faces ohne gemeinsame Edge schneiden sich | `Crosses(Face, Face)` | Hohlraum, der in die Wand wächst |
 
@@ -91,15 +91,17 @@ Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund
 | Fall | Teile | R | Berechnung | Stand |
 |---|---|---|---|---|
 | Edges und Vertices zwischen Faces, die bleiben (zwei oder drei geöffnete Faces an einer Ecke) | 6 | eingebettet | die Bilder stimmen überein: die Edge und der Vertex selbst | gebaut |
-| Edge, an der eine Face nicht bis zur Gehrung wuchs (gemessen am Bild der anderen Face, ohne Krümmung) | 5 | eingebettet | Wachstum vom eigenen Bild aus, mit Krümmung und Streckung | gebaut |
+| Edge, an der eine Face nicht bis zur Gehrung wuchs (gemessen am Bild der anderen Face, ohne Krümmung) | 5 | eingebettet | Wachstum vom eigenen Bild aus, gestreckt, und verdoppelt, wo die Offsets sich nicht treffen | gebaut |
 | weitere Edge eines Vertex, die weiter als der Abstand von ihrem alten Ende läuft | 3 | eingebettet | die Suche wächst wie für die ersten zwei | gebaut |
-| Stufe (Rundung tangential an die Öffnung) | 8 | eingebettet | Stufenfläche | offen |
+| Stufe (Rundung tangential an die Öffnung) | 8 | eingebettet | Stufenfläche | gebaut |
 | Bohrung oder Boss nahe der Wand, Ring dünner als 2t (`LoopsPass` an inneren Loops) | 16 | durchdrungen | Zerlegung an inneren Loops und Shells | gebaut |
 | Rundung, Bogen, Kugel- oder Torusecke mit r ≤ t, Kegel über seine Spitze (`SurfaceEnds`) | 18 | umgestülpt | | offen |
 | Spline-, Loft- oder NURBS-Fläche mit einem Krümmungsradius < t in der Face | 14 | in einem Teil der Face umgestülpt | | offen |
 | schmale Face, deren Edges kollabieren (`Collapses`), Band dünner als 2t | 12 | umgestülpt | | offen |
 | Vertex mit vier Faces, deren Offsets sich nicht in einem Punkt treffen | 5 | eingebettet, mit einer Edge mehr | | offen |
 | Messerkante, Offsets ohne Schnitt nahe der Edge (`EdgeLost`) | 9 | | | offen |
+
+Gemessen mit `library run --out` über die 445 Teile: 226 korrekt (vorher 198), keine Regression. Von den 97, an denen das Hollow-Feature scheiterte, sind 27 korrekt; 56 scheitern weiter am Offset (`SurfaceEnds` 33, `Collapses` 11, `VertexSplits` 7, `LoopsPass` 3, `EdgeLost` 2), eines am Boolean B − O (00474069), die übrigen an späteren Features (Unsupported 6, TranslationFailed 2) oder am Vergleich (Built 3).
 
 ## Offene Punkte
 
@@ -128,4 +130,5 @@ Die Teile der Library, deren Programm `shell(` ruft (445), nach dem ersten Grund
 ## Verlauf
 
 - 22.11.: Ohne Feature 0 der 317 Teile korrekt. Erster Lauf mit Offset und Boolean: 124 korrekt. Mit `OFFSET_FACE`/`OFFSET_EDGE` im Translator: 157 korrekt; die übrigen scheitern am Offset (Tabelle der offenen Punkte) oder an anderen Gründen. Lauf über alle 10.000 Teile: 6400 korrekt (vorher 6242), 0 Regressionen. Auf dem Stand von main mit den Queries der echten Abhängigkeit (TDD) und dem Transform: 180 der 317 Teile korrekt; erste Gründe der übrigen: Hollow scheitert am Offset 72 (LoopsPass 16, SurfaceEnds 16, EdgeLost 12, VertexSplits 12, Collapses 9, Steps 7), andere Features 8, Unsupported 35 (z. B. skText 6), TranslationFailed 12, Built 6, Bug 1 (Boolean, Teil 00474069), Timeout 1 (Loft, Teil 00955558).
+- 22.11. (Branch des Regularisierens): Bilder, die übereinstimmen (Abstand 0), Wachstum vom eigenen Bild, die Suche weiterer Edges eines Vertex, Zerlegung an Shells und inneren Loops, Stufen: 226 der 445 Teile mit `shell(` korrekt (vorher 198).
 - Zeit: Bei Lofts bestimmen die Fits der Offsets der NURBS-Flächen und der Boolean die Kosten (Teil 00495736: Plan 17 s, Boolean 17 s, Prüfung auf Durchdringung 0,2 s); Teil 00955558 läuft in die Zeitgrenze.

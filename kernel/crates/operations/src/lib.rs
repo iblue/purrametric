@@ -38,6 +38,7 @@ mod merge;
 mod planar;
 mod product;
 mod profile;
+mod ruled;
 mod sheet;
 mod skin;
 mod solid_offset;
@@ -1555,7 +1556,7 @@ pub trait OperationsWorld {
     /// let skin = world
     ///     .offset_faces(&[face], 3.0, |cell| match cell {
     ///         SkinCell::Body => name(3),
-    ///         SkinCell::Face(_) => name(4),
+    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(4),
     ///     })
     ///     .expect("a plane has an offset everywhere");
     /// let moved = world.body(skin.body).faces().next().expect("a face");
@@ -1628,7 +1629,7 @@ pub trait OperationsWorld {
     /// let offset = world
     ///     .offset_solid(plate, |face| if face == top { 0.0 } else { -1.0 }, |cell| match cell {
     ///         SkinCell::Body => name(4),
-    ///         SkinCell::Face(_) => name(5),
+    ///         SkinCell::Face(_) | SkinCell::Step(_) => name(5),
     ///     })
     ///     .expect("a box has an offset");
     /// let inner = world.body(offset[0]);

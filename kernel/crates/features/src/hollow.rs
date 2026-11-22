@@ -214,6 +214,7 @@ impl HollowFeature {
                     creator.created(Token::Side, vec![source.clone()])
                 }
                 SkinCell::Face(source) => creator.created(Token::Offset, vec![source.clone()]),
+                SkinCell::Step(source) => creator.created(Token::Side, source.into_iter().cloned().collect()),
             };
             let offset = ctx
                 .operation(OperationKind::OffsetSolid, |world| {
