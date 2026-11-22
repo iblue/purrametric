@@ -512,7 +512,7 @@ impl Derived {
         let (ca, cb) = (placed_curve(&a.geometry()).ok()??, placed_curve(&b.geometry()).ok()??);
         let crossing = ca
             .curve
-            .intersect_curve(&cb.curve, ca.t0, ca.t1, cb.t0, cb.t1, LINEAR_RESOLUTION)
+            .intersect_curve_in_plane(&cb.curve, (ca.t0, ca.t1), (cb.t0, cb.t1), LINEAR_RESOLUTION, Vec3::Z)
             .ok()?;
         crossing.points.iter().map(|p| p.position).min_by(|p, q| {
             compare_exact(

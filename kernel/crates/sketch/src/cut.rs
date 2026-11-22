@@ -289,7 +289,7 @@ impl Sketch {
         };
         let intersection = curve
             .curve
-            .intersect_curve(&other.curve, lo, hi, other.t0, other.t1, LINEAR_RESOLUTION)
+            .intersect_curve_in_plane(&other.curve, (lo, hi), (other.t0, other.t1), LINEAR_RESOLUTION, Vec3::Z)
             .map_err(|_| SketchError::IntersectionFailed {
                 a: e.name.clone(),
                 b: target_entity.name.clone(),

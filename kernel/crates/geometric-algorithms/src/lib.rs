@@ -521,6 +521,53 @@ pub trait GeometricAlgorithmsCurve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError>;
 
+    /// [`GeometricAlgorithmsCurve::intersect_curve`] of two curves known to lie in a common plane, e.g. the curves of a
+    /// sketch: a line or a circle against a curve without a closed form takes the roots and the extrema of the signed
+    /// distance of that curve from it, which find two crossings closer than the start values of the general way (a
+    /// flat crossing beside a common end, a shallow cut) where the distance without sign shows one minimum.
+    ///
+    /// # Parameters
+    /// - `other`: the other curve.
+    /// - `range`: the range of this curve.
+    /// - `other_range`: the range of `other`.
+    /// - `tol`: the distance within which the curves meet, in mm.
+    /// - `normal`: the unit normal of the plane both curves lie in.
+    ///
+    /// # Returns
+    /// The points and the sections as [`GeometricAlgorithmsCurve::intersect_curve`] gives them.
+    ///
+    /// # Preconditions
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`]; both curves lie in the plane through any of their
+    /// points with the normal `normal`, within the tolerance.
+    ///
+    /// # Errors
+    /// Those of [`GeometricAlgorithmsCurve::intersect_curve`].
+    ///
+    /// # Cost
+    /// That of [`GeometricAlgorithmsCurve::intersect_curve`], the scan of a line or a circle by the signed distance in
+    /// place of its start values.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometric_algorithms::prelude::*;
+    /// use pm_geometry::{Circle, Curve, Frame, Line};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A line through a circle of radius 2 in the plane z = 0 crosses it twice.
+    /// let circle = Curve::Circle(Circle::new(Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"), 2.0));
+    /// let line = Curve::Line(Line::new(Vec3::new(-5.0, 1.0, 0.0), Vec3::X));
+    /// let x = line.intersect_curve_in_plane(&circle, (0.0, 10.0), (0.0, std::f64::consts::TAU), 1e-5, Vec3::Z);
+    /// assert_eq!(x.expect("converges").points.len(), 2);
+    /// ```
+    fn intersect_curve_in_plane(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        normal: Vec3,
+    ) -> Result<CurveIntersection, IntersectionError>;
+
     /// [`GeometricAlgorithmsCurve::intersect_curve`], knowing with `beyond` what continues this curve and `other`
     /// (in that order) beyond the ends of their data by their definitions ([`Continuation`]), e.g. the continuations
     /// of two edges. The contact of a common point is decided by the curves along their whole extension: where the
@@ -1669,6 +1716,17 @@ impl GeometricAlgorithmsCurve for Curve {
         tol: f64,
     ) -> Result<CurveIntersection, IntersectionError> {
         curve_curve::intersect_curve(self, other, t0, t1, s0, s1, tol)
+    }
+
+    fn intersect_curve_in_plane(
+        &self,
+        other: &Curve,
+        range: (f64, f64),
+        other_range: (f64, f64),
+        tol: f64,
+        normal: Vec3,
+    ) -> Result<CurveIntersection, IntersectionError> {
+        curve_curve::intersect_curve_in_plane(self, other, range, other_range, tol, normal)
     }
 
     fn intersect_curve_knowing(

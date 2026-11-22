@@ -12,7 +12,11 @@ Der Sketch hat Splines durch Fit-Punkte (`InterpolatingSpline`) als Entity wie j
 
 **Die Flächen der Features:** Extrude und Sweep nehmen die Kurve, wie sie ist (`Surface::Extrusion`, `SweepSurface`). Für Revolve hat die Geometrie keine eigene Rotationsfläche; die Rotation einer B-Spline ohne Gewichte ist eine NURBS-Fläche (`NurbsSurface::revolution`): längs exakt die Kurve selbst (ihr Stück über den Bereich der Edge, `NurbsCurve::piece`), quer der Kreis der Drehung als kubische Spline durch seine Punkte in gleichen Winkeln (periodisch bei voller Drehung, sonst mit den Tangenten des Kreises eingespannt). Der Abstand der Stützstellen folgt aus der Fehlerschranke der kubischen Spline, √2 · 5/384 · h⁴ mal dem größten Abstand eines Kontrollpunkts von der Achse, so dass die Fläche innerhalb von `FIT_ACCURACY` an der exakten Rotationsfläche liegt; bei u = 0 ist sie die Kurve selbst, u ist der Drehwinkel. Ein Ende der Kurve innerhalb seiner Toleranz auf der Achse wird auf die Achse gelegt: eine Reihe von Kontrollpunkten in einem Punkt, ein Pol, den die NURBS-Fläche kennt.
 
-**Was eine Kurve kann, kann die Spline.** Die Regionen arbeiten auf `Curve` (Schnitte, Knoten, Ordnung an den Knoten, Zyklen, Fläche); die Fläche einer Kurve ohne Gewichte ist in geschlossener Form exakt (Kronrod-Regel je Span, exakt für den Grad 2p − 1 des Integranden). Was eine Entity eigens behandelt (Split, Trim, Extend, Offset, Constraints auf der Kurve, Bemaßung), nimmt die Spline nicht, so wie die Ellipse; das ist abwesend, nicht halb vorhanden.
+**Was eine Kurve kann, kann die Spline.** Die Regionen arbeiten auf `Curve` (Schnitte, Knoten, Ordnung an den Knoten, Zyklen, Fläche); die Fläche einer Kurve ohne Gewichte ist in geschlossener Form exakt (Kronrod-Regel je Span, exakt für den Grad 2p − 1 des Integranden).
+
+**Die Schnitte im Sketch sind Schnitte in seiner Ebene.** Alle Kurven eines Sketches liegen in z = 0; der Sketch schneidet sie mit `intersect_curve_in_plane`. Gegen eine Linie oder einen Kreis nimmt der allgemeine Weg dann den vorzeichenbehafteten Abstand (m · (B − o) bzw. |B − c| − r) statt des Abstands ohne Vorzeichen: Seine Nullstellen und Extrema zwischen den Startwerten finden zwei Schnitte, die näher beieinander liegen als zwei Startwerte. Der Fall, an dem das sichtbar wurde: eine Spline, die am gemeinsamen Ende eines Bogens unter 0,34° gegen dessen Tangente ankommt und ihn 0,8 mm davor flach schneidet (eine Familie von etwa 40 Teilen der Library, die bisher an „an imprint edge that bounds no region“ scheiterten); ohne Vorzeichen zeigt der Abstand dort nur ein Minimum am Ende.
+
+**Eine Kurve, die sich selbst schneiden kann, wird mit sich selbst geschnitten.** Linien, Kreise und Ellipsen schneiden sich nie selbst; eine Spline wird an ihren Spans geteilt und dann halbiert, bis die Tangenten jedes Stücks innerhalb weniger als eines rechten Winkels um eine Richtung liegen (ihr Tangentenkegel): Ein solches Stück läuft entlang dieser Richtung vorwärts und kann sich nicht selbst treffen. Je zwei Stücke, deren Boxen sich treffen, werden geschnitten; die Stoßstelle zweier Nachbarn ist kein Schnitt. Eine Kurve, die einen Knoten verlässt und zu ihm zurückkehrt, passiert ihn zweimal, mit der Schleife dazwischen als Edge; zwei Durchgänge, zwischen denen sie am Knoten bleibt (ihre Mitte innerhalb der linearen Auflösung), sind einer, wie bisher. Was eine Entity eigens behandelt (Split, Trim, Extend, Offset, Constraints auf der Kurve, Bemaßung), nimmt die Spline nicht, so wie die Ellipse; das ist abwesend, nicht halb vorhanden.
 
 ## Fälle
 
@@ -25,6 +29,7 @@ Der Sketch hat Splines durch Fit-Punkte (`InterpolatingSpline`) als Entity wie j
 | zwei aufeinanderfolgende Fit-Punkte innerhalb der linearen Auflösung | – | `Degenerate` (kein Parameterintervall) |
 | ein Punkt zweimal, offen unter zwei, geschlossen unter drei Punkten | – | `Degenerate` beim Einfügen |
 | Kurve nicht regulär (Spitze) | – | `Degenerate` |
+| Spline schneidet sich selbst | Knoten am Schnitt, die Schleife eine Edge vom Knoten zu ihm zurück | – |
 | `PointOnCurve`, Tangente usw. mit der Spline | – | `WrongEntityKind` |
 | Split, Trim, Extend, Offset | – | `WrongEntityKind`, `NotOffsettable` |
 
@@ -45,6 +50,6 @@ Die übrigen Splines finden keine Kurve gleicher Zahl von Kontrollpunkten in der
 ## Offene Punkte
 
 - Revolve einer Ellipse oder einer rationalen Kurve: weiter keine Fläche (`Sweep.Unsupported`); die Rotation als NURBS gilt nur für B-Splines ohne Gewichte. Eine eigene prozedurale Rotationsfläche würde die Näherung quer ersetzen, kostet aber einen neuen Flächentyp in jedem Algorithmus.
-- Eine Spline, die sich selbst schneidet: Die Regionen schneiden nur verschiedene Kurven miteinander, nicht eine Kurve mit sich selbst.
+- Zwei Splines, die fast aufeinander liegen und erst gegen ein Ende auseinanderlaufen (eine Spline und dieselbe ohne ihren letzten Punkt): Der allgemeine Weg ohne Vorzeichen entscheidet den Abschnitt nicht (`Sketch.IntersectionFailed`). Ein vorzeichenbehafteter Abstand von einer Spline bräuchte die Projektion; offen.
 - Projektion von B-Spline-Edges des Modells in einen Sketch (`Convert`) als Spline.
 - Constraints auf der Spline (Punkt auf Kurve, Tangente an den Enden über die Ableitung) und Ableitungen als Griffe im Sketcher.

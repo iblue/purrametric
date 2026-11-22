@@ -3,9 +3,10 @@
 //!
 //! 1. **Curves:** the curve of every entity that is no construction geometry; point entities have none.
 //! 2. **Intersections:** candidates are the pairs whose boxes (grown by the linear resolution) overlap, from a
-//!    [`BoxTree`], in the order of the entities. Every pair is intersected with the linear resolution as the
-//!    tolerance; points (crossing or touching) and the ends of sections lying on each other become intersection
-//!    points with their parameter on both curves.
+//!    [`BoxTree`], in the order of the entities. Every pair is intersected in the plane of the sketch
+//!    ([`GeometricAlgorithmsCurve::intersect_curve_in_plane`]: a line or a circle against another curve by the signed
+//!    distance) with the linear resolution as the tolerance; points (crossing or touching) and the ends of sections
+//!    lying on each other become intersection points with their parameter on both curves.
 //! 3. **Nodes:** the end points of the curves and the intersection points; two that lie at most the linear resolution
 //!    apart are one node (connected components). Its position is that of the sketch point with the smallest ID among
 //!    them, otherwise that of the first intersection point. An intersection at the end of a curve thereby becomes its
@@ -16,13 +17,16 @@
 //! 5. **Bridges:** an edge on no cycle of the graph (Tarjan, O(nodes + edges)) bounds no area; on both its sides lies
 //!    the same. All bridges go at once, which changes nothing for the other edges.
 
+use std::cmp::Ordering;
+use std::f64::consts::FRAC_PI_2;
+
 use pm_geometric_algorithms::prelude::*;
 use pm_geometric_algorithms::{CurveOverlap, DistanceCheck};
-use pm_geometry::{CurveEval, representative_from, unroll};
+use pm_geometry::{Curve, CurveEval, representative_from, unroll};
 use pm_naming::Name;
 use pm_numerics::{
     Box3, BoxTree, Comparison, DisjointSets, LINEAR_RESOLUTION, Placement, Range, Vec3, bridges, classify,
-    compare_exact, consecutive_stops,
+    compare_exact, consecutive_stops, same_parameter,
 };
 
 use crate::curve::EntityCurve;
@@ -168,7 +172,7 @@ impl Sketch {
         let mut edges_of: Vec<Vec<usize>> = Vec::with_capacity(curves.len());
         for (c, list) in occurrences.into_iter().enumerate() {
             let first = edges.len();
-            cut_curve(c, &curves[c].curve, list, &mut edges);
+            cut_curve(c, &curves[c].curve, list, &nodes, &mut edges);
             edges_of.push((first..edges.len()).collect());
         }
         let edges = merge_overlapping(&curves, edges, &edges_of, &overlaps);
@@ -327,13 +331,15 @@ fn passes_through_nodes(curves: &[ArrangedCurve], nodes: &[Vec3], occurrences: &
 /// Step 2: the intersection points of the candidate pairs whose first curve is among the first `firsts` curves, and
 /// the sections lying on each other: all of them for the regions (`firsts` the number of curves), those of the first
 /// curve with the others for trimming (1, the hits then all have a = 0), those of the curves of a sketch with each
-/// other and with the curves after them for the points a pointer snaps to.
+/// other and with the curves after them for the points a pointer snaps to. A curve among the first that may cross
+/// itself is intersected with itself as well ([`self_hits`]): its hits have a = b, at two parameters of it.
 ///
 /// # Errors
 /// [`SketchError::IntersectionFailed`] with the names of the first pair whose intersection fails.
 ///
 /// # Cost
-/// O(n log n) for the candidates of n curves and one intersection per candidate pair; the lists are allocated.
+/// O(n log n) for the candidates of n curves and one intersection per candidate pair, and per curve that may cross
+/// itself those of [`self_hits`]; the lists are allocated.
 #[allow(clippy::type_complexity, reason = "a step of the regions and of trimming")]
 pub(crate) fn intersections(
     curves: &[ArrangedCurve],
@@ -354,7 +360,7 @@ pub(crate) fn intersections(
             let (ca, cb) = (&curves[i].curve, &curves[j].curve);
             let x = ca
                 .curve
-                .intersect_curve(&cb.curve, ca.t0, ca.t1, cb.t0, cb.t1, LINEAR_RESOLUTION)
+                .intersect_curve_in_plane(&cb.curve, (ca.t0, ca.t1), (cb.t0, cb.t1), LINEAR_RESOLUTION, Vec3::Z)
                 .map_err(|_| SketchError::IntersectionFailed {
                     a: curves[i].name.clone(),
                     b: curves[j].name.clone(),
@@ -381,12 +387,113 @@ pub(crate) fn intersections(
                 overlaps.push((i, j, *o));
             }
         }
+        for (t, s, position) in self_hits(&curves[i])? {
+            hits.push(Hit {
+                a: i,
+                b: i,
+                t,
+                s,
+                position,
+            });
+        }
     }
     Ok((hits, overlaps))
 }
 
-/// Step 4 for one curve: its edges between consecutive nodes, appended to `edges`.
-fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &mut Vec<Edge>) {
+/// The most halvings of a piece of a curve while it is cut into pieces that do not cross themselves ([`self_hits`]):
+/// after 20 a piece is a millionth (2⁻²⁰) of its span, over which the tangent of a regular curve turns by far less than
+/// a right angle. Bounds the search only for a curve that is not regular, which no entity yields. Depends on the
+/// parametrization, not on the size.
+const SIMPLE_PIECE_HALVINGS: usize = 20;
+
+/// The points where the curve `arranged` crosses or touches itself, (t, s, position) with t < s: none for a line, a
+/// circle or an ellipse, which never cross themselves; a spline is cut at its spans and then halved until the tangents
+/// of every piece lie within less than a right angle of one direction (its tangent cone, [`CurveEval::tangent_cone`]),
+/// so that the piece runs forward along that direction and cannot meet itself, and every two pieces whose boxes meet
+/// are intersected in the plane of the sketch. The joint of two neighbouring pieces is where they meet, no point of
+/// the curve meeting itself, and is left out; the pieces lie on each other nowhere, the curve being regular.
+///
+/// # Errors
+/// [`SketchError::IntersectionFailed`] with the name of the curve if the intersection of two of its pieces fails.
+///
+/// # Cost
+/// For a spline its spans, a tangent cone per piece and per halving, and an intersection per pair of pieces whose
+/// boxes meet, mostly the neighbours; allocations of the pieces and their tree.
+fn self_hits(arranged: &ArrangedCurve) -> Result<Vec<(f64, f64, Vec3)>, SketchError> {
+    let EntityCurve { curve, t0, t1, .. } = &arranged.curve;
+    let (t0, t1) = (*t0, *t1);
+    match curve {
+        Curve::Line(_) | Curve::Circle(_) | Curve::Ellipse(_) => return Ok(Vec::new()),
+        Curve::Nurbs(_) | Curve::Surface(_) => {}
+    }
+    // The pieces, as the parameters between them: the spans, each halved while its tangents may turn by a right angle.
+    let mut pieces: Vec<f64> = Vec::new();
+    for span in curve.spans(t0, t1).windows(2) {
+        let mut stack = vec![(span[0], span[1], 0)];
+        let mut ends = Vec::new();
+        while let Some((lo, hi, depth)) = stack.pop() {
+            let turns = compare_exact(
+                curve.tangent_cone(lo, hi).half_angle(),
+                FRAC_PI_2,
+                "the half angle of a cone grown outward against a right angle: at a tie a tangent may be across",
+            ) != Ordering::Less;
+            if turns && depth < SIMPLE_PIECE_HALVINGS {
+                let mid = (lo + hi) / 2.0;
+                stack.push((mid, hi, depth + 1));
+                stack.push((lo, mid, depth + 1));
+            } else {
+                ends.push(lo);
+            }
+        }
+        pieces.extend(ends);
+    }
+    pieces.push(t1);
+    let count = pieces.len() - 1;
+    let boxes: Vec<Box3> = pieces
+        .windows(2)
+        .map(|w| curve.bounding_box(w[0], w[1]).expanded(LINEAR_RESOLUTION))
+        .collect();
+    let tree = BoxTree::new(boxes.clone());
+    let closed = arranged.curve.closed;
+    let mut hits = Vec::new();
+    for (k, b) in boxes.iter().enumerate() {
+        for l in tree.query(b) {
+            if l <= k {
+                continue;
+            }
+            let (range_k, range_l) = ((pieces[k], pieces[k + 1]), (pieces[l], pieces[l + 1]));
+            let x = curve
+                .intersect_curve_in_plane(curve, range_k, range_l, LINEAR_RESOLUTION, Vec3::Z)
+                .map_err(|_| SketchError::IntersectionFailed {
+                    a: arranged.name.clone(),
+                    b: arranged.name.clone(),
+                })?;
+            // The joints of neighbours: the end of piece k at the start of piece l, and on a closed curve the end of the
+            // last at the start of the first.
+            let joint = |t: f64, s: f64| {
+                (l == k + 1 && same_parameter(t, range_k.1) && same_parameter(s, range_l.0))
+                    || (closed
+                        && k == 0
+                        && l == count - 1
+                        && same_parameter(t, range_k.0)
+                        && same_parameter(s, range_l.1))
+            };
+            for p in &x.points {
+                if !joint(p.t, p.s) {
+                    hits.push((p.t, p.s, p.position));
+                }
+            }
+        }
+    }
+    Ok(hits)
+}
+
+/// Step 4 for one curve: its edges between consecutive nodes, appended to `edges`. Consecutive passes of the same node
+/// are one where the curve stays at the node between them (its middle lies within the linear resolution of the node,
+/// `nodes` their positions), as where two intersections find one point at parameters a little apart; a curve that
+/// leaves the node and comes back (a spline that crosses itself) passes it twice, with the loop between them as an
+/// edge.
+fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, nodes: &[Vec3], edges: &mut Vec<Edge>) {
     let period = curve.t1 - curve.t0;
     if curve.closed {
         for o in &mut list {
@@ -402,12 +509,20 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &m
         .then(b.end.cmp(&a.end))
         .then(a.item.cmp(&b.item))
     });
-    // Consecutive passes of the same node are one; an end of the curve gives its exact parameter.
+    // Whether the curve stays at the node `item` from t to s: its middle within the linear resolution of the node.
+    let stays = |t: f64, s: f64, item: usize| {
+        curve
+            .curve
+            .eval((t + s) / 2.0)
+            .coincides(nodes[item], LINEAR_RESOLUTION)
+    };
+    // Consecutive passes of the same node where the curve stays there are one; an end of the curve gives its exact
+    // parameter.
     let mut stops: Vec<(f64, usize)> = Vec::with_capacity(list.len());
     let mut stop_is_end: Vec<bool> = Vec::with_capacity(list.len());
     for o in list {
         match stops.last_mut() {
-            Some(last) if last.1 == o.item => {
+            Some(last) if last.1 == o.item && stays(last.0, o.t, o.item) => {
                 let is_end = stop_is_end.last_mut().expect("one flag per stop");
                 if o.end && !*is_end {
                     last.0 = o.t;
@@ -429,7 +544,9 @@ fn cut_curve(c: usize, curve: &EntityCurve, mut list: Vec<Occurrence>, edges: &m
         others: Vec::new(),
     };
     if curve.closed {
-        if stops.len() > 1 && stops[0].1 == stops[stops.len() - 1].1 {
+        // The last stop and the first across the seam, at the same node where the curve stays there.
+        let last = stops.len().saturating_sub(1);
+        if stops.len() > 1 && stops[0].1 == stops[last].1 && stays(stops[last].0, stops[0].0 + period, stops[0].1) {
             stops.pop();
         }
         if stops.is_empty() {

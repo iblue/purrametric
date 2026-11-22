@@ -510,6 +510,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
           { entity: 7, curve: 'line', polyline: empty },
           { entity: 8, curve: 'circle', polyline: empty },
           { entity: 10, curve: 'ellipse', polyline: empty },
+          { entity: 11, curve: 'nurbs', polyline: empty },
         ],
         regions: [region],
       },
@@ -767,9 +768,16 @@ describe('newSweep', () => {
     });
   });
 
-  it('takes lines, arcs and ellipses of sketches into the path, no edge and no face', () => {
+  it('takes lines, arcs, ellipses and splines of sketches into the path, no edge and no face', () => {
     const state = stateWithFaces([]);
-    expect([7, 8, 5, 10, 1].map((name) => isPathCurve(state, name))).toEqual([true, true, false, true, false]);
+    expect([7, 8, 5, 10, 11, 1].map((name) => isPathCurve(state, name))).toEqual([
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+    ]);
     const spec = newSweep(state, 'solid');
     const path = FEATURES.sweep.fields(spec).find((field) => field.id === 'path');
     const picked = path?.pick(spec, { kind: 'sketchCurve', name: 8 }, state);

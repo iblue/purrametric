@@ -102,6 +102,30 @@ fn two_splines_crossing_each_other_bound_the_lens_between_them() {
 }
 
 #[test]
+fn a_spline_that_crosses_itself_bounds_its_loop() {
+    // Right, up, back to the left and down across its own first stretch: the loop between the crossing and its return
+    // is a region of one edge from the crossing back to it; the tails before and after are bridges.
+    let points = [(0.0, 0.0), (10.0, 2.0), (8.0, 8.0), (4.0, 6.0), (6.0, -3.0)];
+    let (s, _) = build(&spline_edits(0, &points, NATURAL));
+    let regions = s.regions().expect("regions");
+    assert_eq!(regions.len(), 1, "the loop");
+    let lp = &regions[0].loops[0];
+    assert_eq!((lp.segments.len(), lp.corners.len()), (1, 1));
+    assert!(lp.signed_area() > 10.0, "{}", lp.signed_area());
+    // A line from the end of the spline back to its start closes the tails: a second region beside the loop.
+    let mut edits = spline_edits(0, &points, NATURAL);
+    edits.push(SketchEdit::AddEntity {
+        geometry: EntityGeometry::Line(crate::entity::LineEntity {
+            start: created(4, 0),
+            end: created(0, 0),
+        }),
+        construction: false,
+    });
+    let (s, _) = build(&edits);
+    assert_eq!(s.regions().expect("regions").len(), 2);
+}
+
+#[test]
 fn a_spline_follows_a_fit_point_that_a_dimension_moves() {
     // A line from the last fit point; a horizontal distance of 20 from the first moves the shared point.
     let mut edits = spline_edits(0, &[(0.0, 0.0), (4.0, 3.0), (8.0, 0.0)], NATURAL);

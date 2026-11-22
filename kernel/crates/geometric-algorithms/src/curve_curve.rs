@@ -35,12 +35,14 @@
 //! start values come from both curves, so that the search does not depend on which curve comes first or how their
 //! sizes compare.
 //!
-//! A line and a curve known to lie in a common plane (curves of the parameter plane, see
-//! [`intersect_pcurve`]) take, in place of the start values of the line, the roots and the extrema of the
-//! signed distance of the curve from the line between the start values of the curve. The start values of a line lie
+//! A line or a circle and a curve known to lie in a common plane (curves of the parameter plane, see
+//! [`intersect_pcurve`], or the curves of a sketch, see [`intersect_curve_in_plane`]) take, in place of the start
+//! values of the line or the circle, the roots and the extrema of the signed distance of the curve from it between the
+//! start values of the curve: m · (B − o) from a line, |B − c| − r from a circle. The start values of a line lie
 //! far from the curve, each a projection onto the whole of it (e.g. a ray of a classification against a long
 //! intersection curve), while the signed distance needs only the curve; its extrema find where two crossings lie
-//! closer than two start values of the curve (a shallow cut), which the distance without sign misses.
+//! closer than two start values of the curve (a shallow cut, or a flat crossing beside a common end), which the
+//! distance without sign misses.
 
 use std::cell::{OnceCell, RefCell};
 use std::cmp::Ordering;
@@ -48,8 +50,8 @@ use std::f64::consts::{PI, TAU};
 use std::sync::Arc;
 
 use pm_geometry::{
-    Circle, Continuation, Curve, CurveContinuation, CurveEval, DomainLimit, Frame, Line, PCurve, PCurveEval, Plane,
-    Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
+    Circle, Continuation, Curve, CurveContinuation, CurveDerivatives, CurveEval, DomainLimit, Frame, Line, PCurve,
+    PCurveEval, Plane, Wave, WaveZeros, clamp_periodic, covers_period, periods_meeting, representative_in,
 };
 use pm_numerics::{
     Box2, Box3, Comparison, Lipschitz, MODEL_EXTENT, Placement, Range, Roots, Vec2, Vec3, atan2, clamp_exact, classify,
@@ -138,6 +140,20 @@ pub(crate) fn intersect_curve_knowing(
     beyond: [Beyond<'_>; 2],
 ) -> Result<CurveIntersection, IntersectionError> {
     intersect(a, b, (t0, t1), (s0, s1), tol, None, beyond)
+}
+
+/// See [`crate::GeometricAlgorithmsCurve::intersect_curve_in_plane`]: [`intersect_curve`] of two curves known to lie
+/// in the plane with the unit normal `normal`, a line or a circle against a curve without a closed form by the signed
+/// distance (see the module).
+pub(crate) fn intersect_curve_in_plane(
+    a: &Curve,
+    b: &Curve,
+    (t0, t1): (f64, f64),
+    (s0, s1): (f64, f64),
+    tol: f64,
+    normal: Vec3,
+) -> Result<CurveIntersection, IntersectionError> {
+    intersect(a, b, (t0, t1), (s0, s1), tol, Some(normal), [&nothing_beyond; 2])
 }
 
 /// See [`crate::GeometricAlgorithmsPCurve::intersect_pcurve`]: both curves carried onto the plane z = 0 and
@@ -1273,10 +1289,10 @@ impl Pair<'_> {
     /// [`Pair::general`] with each curve prepared and where each lies near the other (`near`, a then b): the scans
     /// visit only the spans of one curve that meet the reach of the other, the way `way` chooses. The second scan, of
     /// `b`, visits only what the first left in its windows: against `a` the spans of `a` that hold a window of the
-    /// scan of `a` ([`Reach::within`]); where the first is the scan of `b` against the line `a` in a common plane, only
-    /// the spans of `b` that hold one of its windows. That loses nothing: the windows of a scan hold every point of its
-    /// curve within the tolerance of the other, and a point of `b` within the tolerance of `a` has its partner on `a`
-    /// in a window of the scan of `a`.
+    /// scan of `a` ([`Reach::within`]); where the first is the scan of `b` against the line or circle `a` in a common
+    /// plane, only the spans of `b` that hold one of its windows. That loses nothing: the windows of a scan hold every
+    /// point of its curve within the tolerance of the other, and a point of `b` within the tolerance of `a` has its
+    /// partner on `a` in a window of the scan of `a`.
     fn general_near(
         &self,
         (onto_a, spans_a): (&Onto<'_>, &SpanBoxes<'_>),
@@ -1287,12 +1303,13 @@ impl Pair<'_> {
         let mut candidates: Vec<(f64, f64)> = Vec::new();
         let mut runs: Vec<(f64, f64)> = Vec::new();
         let in_plane = match (self.a, self.plane) {
-            (Curve::Line(line), Some(normal)) => Some((line, normal)),
+            (Curve::Line(line), Some(normal)) => Some((Signed::Line(line), normal)),
+            (Curve::Circle(circle), Some(normal)) => Some((Signed::Circle(circle), normal)),
             _ => None,
         };
         let first = match in_plane {
-            Some((line, normal)) => line_scan(
-                (line, (self.t0, self.t1), near_a),
+            Some((signed, normal)) => signed_scan(
+                (signed, (self.t0, self.t1), near_a),
                 normal,
                 spans_b,
                 (self.tol, way),
@@ -2400,20 +2417,87 @@ fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64, within: Option<&[(
     groups
 }
 
-/// The candidates of the line `line` over [t0, t1], with `near` its segment ([`Reach::near`]), against the curve of
-/// `b` over its range in a common plane with the unit normal `normal` (see the module): with g(s) = m · (B(s) − o)
-/// the signed distance of `b` from the line (m the unit normal of the line in the plane, o its origin), |g| is the
-/// distance of B(s) from the whole line, and the windows where it may come within the tolerance ([`windows`] with
-/// |g|) are scanned at their ends and at the start values of the sampled scan in them ([`line_values`]): every
-/// extremum of g within the tolerance between neighbouring values, every root of g between them, every value where g
-/// or g′ vanishes, and the ends of `b`, each with its foot on the line. Only the groups of spans of `b` near the line
-/// are scanned, as in [`scan`]; `way` is [`Scan::Covered`] but in the tests.
+/// A curve with a signed distance in closed form in a plane it lies in, against which another curve of the plane is
+/// scanned by that distance ([`signed_scan`]): a line, or a circle.
+#[derive(Clone, Copy)]
+enum Signed<'c> {
+    /// g = m · (B − o), m the unit normal of the line in the plane (normal × direction), o its origin.
+    Line(&'c Line),
+    /// g = ρ − r, ρ the distance of B from the centre in the plane, r the radius: positive outside.
+    Circle(&'c Circle),
+}
+
+impl Signed<'_> {
+    /// g, g′ and g″ along the other curve, from its point and its first two derivatives `d` at a parameter, in the plane
+    /// with the unit normal `normal`. For a circle the components along the normal are left out, so that ρ is the
+    /// distance within the plane; at the centre itself, where the distance has no derivative, g′ and g″ are 0.
+    ///
+    /// # Cost
+    /// O(1), one square root for a circle.
+    fn signed(&self, d: &CurveDerivatives, normal: Vec3) -> [f64; 3] {
+        match *self {
+            Signed::Line(line) => {
+                let across = normal.cross(line.direction());
+                [
+                    across.dot(d.at(0) - line.origin()),
+                    across.dot(d.at(1)),
+                    across.dot(d.at(2)),
+                ]
+            }
+            Signed::Circle(circle) => {
+                let flat = |v: Vec3| v - normal * v.dot(normal);
+                let (q, q1, q2) = (flat(d.at(0) - circle.frame().origin()), flat(d.at(1)), flat(d.at(2)));
+                let rho = q.length();
+                if compare_exact(rho, 0.0, "a distance from the centre, zero only there exactly") != Ordering::Greater {
+                    return [-circle.radius(), 0.0, 0.0];
+                }
+                let slope = q.dot(q1) / rho;
+                [
+                    rho - circle.radius(),
+                    slope,
+                    (q1.dot(q1) + q.dot(q2)) / rho - slope * slope / rho,
+                ]
+            }
+        }
+    }
+
+    /// The foot of `p` on the curve over [t0, t1]: the parameter of its nearest point on the whole line or circle,
+    /// clamped into the range, whose nearest point beyond it is the nearer end (on a circle across its period).
+    ///
+    /// # Cost
+    /// O(1), an arc tangent for a circle.
+    fn foot(&self, p: Vec3, (t0, t1): (f64, f64)) -> f64 {
+        match *self {
+            Signed::Line(line) => clamp_exact(
+                (p - line.origin()).dot(line.direction()),
+                t0,
+                t1,
+                "the foot on the whole line clamped into its range, whose nearest point beyond it is the end",
+            ),
+            Signed::Circle(circle) => {
+                let local = circle.frame().local(p);
+                clamp_periodic(atan2(local.y, local.x), t0, t1, Some(TAU))
+            }
+        }
+    }
+}
+
+/// The candidates of the line or circle `signed` over [t0, t1], with `near` where it lies ([`Reach::near`]), against
+/// the curve of `b` over its range in a common plane with the unit normal `normal` (see the module): with g(s) the
+/// signed distance of `b` from it ([`Signed::signed`]), |g| is the distance of B(s) from the whole line or circle, and
+/// the windows where it may come within the tolerance ([`windows`] with |g|) are scanned at their ends and at the start
+/// values of the sampled scan in them ([`line_values`]): every extremum of g within the tolerance between neighbouring
+/// values, every root of g between them, every value where g or g′ vanishes, and the ends of `b`, each with its foot
+/// on the line or circle ([`Signed::foot`]). Only the groups of spans of `b` near it are scanned, as in [`scan`]; `way`
+/// is [`Scan::Covered`] but in the tests.
 ///
 /// Every root of g, and every extremum within the tolerance, lies where |g| ≤ tol, so in a window: the windows lose
 /// none of them, for the reasons [`scan`] gives for the distance of two curves (|g| is 1-Lipschitz in B(s) as well).
 ///
-/// The ends of the line need no candidates of their own: where `b` comes within the tolerance of an end, it crosses
-/// or touches the line or its extension there (a root or an extremum of g), or ends there.
+/// The ends of a line or an arc need no candidates of their own: where `b` comes within the tolerance of an end, it
+/// crosses or touches the line or circle there (a root or an extremum of g), or ends there. A candidate whose foot lies
+/// at an end without `b` meeting the arc there is dropped by the general way, which keeps only the candidates within
+/// the tolerance.
 ///
 /// # Errors
 /// [`IntersectionError::NotConverged`] if a root search fails (only for values that are not numbers).
@@ -2421,29 +2505,17 @@ fn near_groups(spans: &SpanBoxes<'_>, near: &Reach, tol: f64, within: Option<&[(
 /// # Cost
 /// Per group the evaluations of [`windows`] and those of [`line_values`] in the windows, each an evaluation of `b`
 /// with two derivatives.
-fn line_scan(
-    (line, (t0, t1), near): (&Line, (f64, f64), &Reach),
+fn signed_scan(
+    (from, (t0, t1), near): (Signed<'_>, (f64, f64), &Reach),
     normal: Vec3,
     b: &SpanBoxes<'_>,
     (tol, way): (f64, Scan),
     mut candidate: impl FnMut(f64, f64),
 ) -> Result<Vec<(f64, f64)>, IntersectionError> {
     let (curve, (s0, s1)) = (b.curve(), b.range());
-    let (origin, direction) = (line.origin(), line.direction());
-    let across = normal.cross(direction);
-    let foot = |s: f64| {
-        clamp_exact(
-            (curve.eval(s) - origin).dot(direction),
-            t0,
-            t1,
-            "the foot on the whole line clamped into its range, whose nearest point beyond it is the end",
-        )
-    };
+    let foot = |s: f64| from.foot(curve.eval(s), (t0, t1));
     // g, g′ and g″ at s.
-    let signed = |s: f64| {
-        let d = curve.derivatives(s, 2);
-        [across.dot(d.at(0) - origin), across.dot(d.at(1)), across.dot(d.at(2))]
-    };
+    let signed = |s: f64| from.signed(&curve.derivatives(s, 2), normal);
     let groups = near_groups(b, near, tol, None);
     for s in group_ends(&groups, s0, s1) {
         candidate(foot(s), s);
@@ -2472,7 +2544,7 @@ fn line_scan(
     Ok(scanned)
 }
 
-/// The candidates of [`line_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″ at
+/// The candidates of [`signed_scan`] among `values`, ascending parameters of the curve `b`, with `signed` g, g′ and g″ at
 /// s, `evaluate` the same where they are known already (for the values themselves), and `foot` the foot of B(s) on the
 /// line: every extremum of g within the tolerance between neighbouring values where g′ changes its side beyond its
 /// tolerance, every root of g where it changes its side over a monotone piece between neighbouring values (the interval
@@ -3110,6 +3182,62 @@ mod tests {
         assert_eq!(agree_in_plane(&oblique, &e, (0.0, 12.0), (0.1, 4.0)).points.len(), 1);
     }
 
+    /// The cubic from `from` to `to` in the plane of `frame()` with the end derivatives `d0` and `d1` there (coordinates
+    /// of the plane), over [0, 1].
+    fn cubic(from: (f64, f64), to: (f64, f64), d0: (f64, f64), d1: (f64, f64)) -> Curve {
+        let f = frame();
+        let vector = |(a, b): (f64, f64)| f.x() * a + f.y() * b;
+        let ends = pm_geometry::CubicEnds::Open([Some(vector(d0)), Some(vector(d1))]);
+        let points = [at(from.0, from.1), at(to.0, to.1)];
+        Curve::Nurbs(Arc::new(
+            pm_geometry::NurbsCurve::interpolating(&[0.0, 1.0], &points, ends).expect("regular"),
+        ))
+    }
+
+    #[test]
+    fn in_their_plane_a_circle_meets_a_spline_as_in_space() {
+        let c = circle(1.0, 2.0, 3.0);
+        let full = (0.0, TAU);
+        // Across the circle: two crossings; above it: none; through its top within the tolerance: one touch.
+        let across = cubic((-5.0, 1.0), (7.0, 3.0), (10.0, 4.0), (10.0, -4.0));
+        assert_eq!(agree_in_plane(&c, &across, full, (0.0, 1.0)).points.len(), 2);
+        let above = cubic((-5.0, 6.0), (7.0, 6.0), (12.0, 0.0), (12.0, 0.0));
+        assert!(agree_in_plane(&c, &above, full, (0.0, 1.0)).points.is_empty());
+        let touching = cubic(
+            (-5.0, 5.0 + 0.5 * TOL),
+            (7.0, 5.0 + 0.5 * TOL),
+            (12.0, 0.0),
+            (12.0, 0.0),
+        );
+        let touch = agree_in_plane(&c, &touching, full, (0.0, 1.0));
+        assert_eq!(touch.points.len(), 1);
+        assert_eq!(touch.points[0].contact, Contact::Tangential);
+    }
+
+    #[test]
+    fn in_their_plane_a_spline_crossing_an_arc_flatly_beside_their_common_end_crosses_it_twice() {
+        // An arc of radius 34.9252 about (57.15, 27) to its top, and a cubic ending there at 0.34° to its tangent: it
+        // runs inside the arc over the last 0.8 of its length, at most 1.1·10⁻³ from it, and crosses it on the way in.
+        // Without the sign of the distance, the general way sees one minimum near the common end.
+        let arc = circle(57.15, 27.0, 34.9252);
+        let quarter = (FRAC_PI_2, PI);
+        let spline = cubic(
+            (-41.275, 9.525),
+            (57.15, 61.9252),
+            (2.3946141421795075, 85.4497620642185),
+            (103.26984174426232, 0.6149693634032449),
+        );
+        let x = general_with(&arc, &spline, quarter, (0.0, 1.0), Some(frame().z()));
+        assert_eq!(x.points.len(), 2, "{x:?}");
+        let mut s: Vec<f64> = x.points.iter().map(|p| p.s).collect();
+        s.sort_by(f64::total_cmp);
+        assert!((0.99..0.997).contains(&s[0]), "the flat crossing at {}", s[0]);
+        assert_eq!(s[1], 1.0, "the common end");
+        let swapped =
+            intersect_curve_in_plane(&spline, &arc, (0.0, 1.0), quarter, TOL, frame().z()).expect("converges");
+        assert_eq!(swapped.points.len(), 2);
+    }
+
     #[test]
     fn in_their_plane_a_line_through_a_start_value_finds_the_crossing_beside_it() {
         // The line runs exactly through the point of the ellipse at t = 0, a start value, and crosses it again at t ≈
@@ -3698,9 +3826,13 @@ mod tests {
             Reach::near(&spans_b, &spans_a, TOL),
         );
         let first = match (a, plane) {
-            (Curve::Line(line), Some(normal)) => {
-                line_scan((line, ta, &near_a), normal, &spans_b, (TOL, Scan::Covered), |_, _| ())
-            }
+            (Curve::Line(line), Some(normal)) => signed_scan(
+                (Signed::Line(line), ta, &near_a),
+                normal,
+                &spans_b,
+                (TOL, Scan::Covered),
+                |_, _| (),
+            ),
             _ => scan(
                 &spans_a,
                 (&onto_b, &near_b, None),
