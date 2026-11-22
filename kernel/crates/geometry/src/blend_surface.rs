@@ -3291,13 +3291,24 @@ impl SurfaceEval for BlendSurface {
         }
     }
 
-    /// The same definition and fit, the placement followed by `t`.
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Blend(Arc::new(BlendSurface {
-            placement: self.placement.then(t),
-            placed: Arc::new(PlacedValues::default()),
-            ..self.clone()
-        }))
+    /// u the parameter of the edge of the definition, v the angle of the circle or the place on the chord: neither
+    /// changes when the placement does.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// Under a rigid motion the same definition and fit, the placement followed by `t`. Empty under a scaling: the
+    /// definition and the fit stay in the space of the definition, and what the surface measures there in the world
+    /// (the radius of its tube, distances of the search for the nearest point, bounds of its derivatives) is taken as a
+    /// length of the world, which a placement with a scale would make wrong by its factor.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        t.is_rigid().then(|| {
+            Surface::Blend(Arc::new(BlendSurface {
+                placement: self.placement.then(t),
+                placed: Arc::new(PlacedValues::default()),
+                ..self.clone()
+            }))
+        })
     }
 }
 
@@ -4055,5 +4066,16 @@ mod tests {
             section.x == f64::INFINITY && (section.y - radius).abs() < 1e-9 * radius,
             "{section:?}"
         );
+    }
+
+    #[test]
+    fn a_blend_has_its_image_under_a_rigid_motion_and_none_under_a_scaling() {
+        let round = crate::test_support::blend_fixtures::box_round();
+        let motion = crate::test_support::motion();
+        let image = round.similar(&motion).expect("a rigid motion moves the placement");
+        let (u, v) = (3.0, 0.4);
+        assert!(image.eval(u, v).dist(motion.apply_point(round.eval(u, v))) < 1e-9);
+        assert_eq!(round.parameter_factors(&motion), Vec2::new(1.0, 1.0));
+        assert_eq!(round.similar(&motion.then(&crate::test_support::scaling())), None);
     }
 }

@@ -4,7 +4,8 @@
 //
 // Ownership of the meshes: the composition copies every face mesh that arrives, so that the received envelope, which
 // holds the meshes of all faces of its change, is freed once the next change replaces its bodies, sketches,
-// construction planes and threads (which the kernel always sends complete, so that they hold only the newest envelope).
+// construction planes and points and threads (which the kernel always sends complete, so that they hold only the newest
+// envelope).
 // Nothing else copies a mesh.
 import type {
   BodyView,
@@ -15,6 +16,7 @@ import type {
   ModelView,
   NameId,
   PlaneDisplay,
+  PointDisplay,
   ReplyBody,
   SketchDisplay,
   ThreadView,
@@ -30,6 +32,8 @@ export interface ComposedView {
   readonly sketches: readonly Revived<SketchDisplay>[];
   /** The construction planes that are shown. */
   readonly planes: readonly Revived<PlaneDisplay>[];
+  /** The construction points that are shown. */
+  readonly points: readonly Revived<PointDisplay>[];
   /** The cosmetic threads on the faces of the view, by the features that made them in the order of regeneration. */
   readonly threads: readonly Revived<ThreadView>[];
   /**
@@ -53,6 +57,7 @@ export const EMPTY_VIEW: ComposedView = {
   faces: new Map(),
   sketches: [],
   planes: [],
+  points: [],
   threads: [],
   looks: new Map(),
   bounds: null,
@@ -69,7 +74,7 @@ export const EMPTY_VIEWS: ModelViews = {
 /**
  * Applies a change to a view: drops everything first if the change resets the view, removes the removed faces, adds
  * copies of the changed ones or replaces them by those (a replaced face keeps its place in the order), and takes
- * bodies, sketches, construction planes, threads, looks and bounds as they are (the kernel always sends them complete).
+ * bodies, sketches, construction planes and points, threads, looks and bounds as they are (the kernel always sends them complete).
  * The looks of the faces are resolved from their places in the change's table of looks.
  *
  * # Preconditions
@@ -100,6 +105,7 @@ export function composeView(view: ComposedView, change: Revived<ModelView>): Com
     faces,
     sketches: change.sketches,
     planes: change.planes,
+    points: change.points,
     threads: change.threads,
     looks,
     bounds: change.bounds,

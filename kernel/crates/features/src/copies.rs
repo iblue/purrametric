@@ -5,7 +5,7 @@
 
 use pm_naming::{Name, NameBody, Token};
 use pm_numerics::Transform;
-use pm_topology::{BodyId, FaceId};
+use pm_topology::{BodyId, FaceId, ImageError};
 
 use crate::regeneration::Regeneration;
 use crate::state::State;
@@ -29,7 +29,12 @@ use crate::thread::ThreadEntry;
 ///
 /// # Cost
 /// A copy of the body and an image of its geometry, O(objects of the body) plus O(faces of the world) to find them.
-pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform, instance: Option<&Name>) -> BodyId {
+pub(crate) fn image(
+    ctx: &mut Regeneration<'_>,
+    body: BodyId,
+    motion: &Transform,
+    instance: Option<&Name>,
+) -> Result<BodyId, ImageError> {
     let creator = ctx.creator().clone();
     let copy_of = |original: &Name| {
         let sources = std::iter::once(original).chain(instance).cloned().collect();
@@ -37,7 +42,7 @@ pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform
     };
     let world = ctx.state_mut().world_mut();
     let image = world.copy_body(body);
-    world.transform_body(image, motion);
+    world.transform_body(image, motion)?;
     let name = copy_of(world.body(image).name());
     world.body_mut(image).set_name(name);
     let faces: Vec<FaceId> = world.body(image).faces().map(|f| f.id()).collect();
@@ -61,7 +66,7 @@ pub(crate) fn image(ctx: &mut Regeneration<'_>, body: BodyId, motion: &Transform
             None => world.vertex_mut(vertex).clear_name(),
         }
     }
-    image
+    Ok(image)
 }
 
 /// Copies the cosmetic threads that lie on `bodies` in `state` as the copy `copy` moved by `motion` makes them: per

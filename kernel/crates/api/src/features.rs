@@ -16,9 +16,10 @@ use pm_features::{
     OffsetSurfaceFeature, OutlinePoint, Overflow as KernelOverflow, ParameterGeometry, ParameterLocation, Part,
     PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice as KernelChoice,
     PlaneDefinition as KernelDefinition, PlaneFeature, PlaneMiddle as KernelMiddle, PointChoice as KernelPoint,
-    ProfilePoint, ProfileResult as KernelResult, ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature,
-    Seed as KernelSeed, SketchFeature, State, SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide,
-    Thread as KernelThread, ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
+    PointDefinition as KernelPointDefinition, PointFeature, ProfilePoint, ProfileResult as KernelResult,
+    ReferenceError, RevolveExtent as KernelRevolveExtent, RevolveFeature, Seed as KernelSeed, SketchFeature, State,
+    SweepFeature, ThickenFeature, ThickenSide as KernelThickenSide, Thread as KernelThread,
+    ThreadDesignation as KernelThreadDesignation, ThreadExtent as KernelThreadExtent,
     ThreadStandard as KernelThreadStandard, ToolOperation as KernelOperation, TransformFeature,
     TrimKeep as KernelTrimKeep, TrimSurfaceFeature, TrimTool as KernelTrimTool, UpTo as KernelUpTo,
     UpToGiven as KernelUpToGiven, Variation as KernelVariation, VariedNumber as KernelNumber, Vary as KernelVary,
@@ -35,8 +36,9 @@ use pm_protocol::feature::{
     HoleHead, HoleShape, HoleStart, HollowSide, InstanceIndex, InstanceMarkerView, KnitResult, LinearDirection,
     LoftConnectionSpec, LoftConnectorView, LoftConnectorsView, ModifiedInstance, Motion, OutlinePointView, Overflow,
     ParameterGeometryView, ParameterValue, ParameterView, PlaneChoice, PlaneDefinition, PlaneMiddle, PointChoice,
-    ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
+    PointDefinition, ProfilePointSpec, ProfileResult, RevolveExtent, Seed, SeedParameterView, ThickenSide, Thread,
+    ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TrimKeep, TrimTool, UpTo, UpToGiven, Variation,
+    VariedNumber, Vary,
 };
 use pm_protocol::part::{BasePlaneView, FeatureEdit, FeatureStatus, FeatureView, PartView};
 use pm_sketch::Sketch;
@@ -321,6 +323,14 @@ pub fn feature_spec(feature: &Feature, names: &mut NameTable) -> FeatureSpec {
         Feature::Plane(f) => FeatureSpec::Plane {
             definition: definition_view(f.definition(), names),
             flip: f.flip(),
+        },
+        Feature::Point(f) => FeatureSpec::Point {
+            definition: match f.definition() {
+                KernelPointDefinition::OnCurve { curve, share } => PointDefinition::OnCurve {
+                    curve: Some(names.id(curve.name())),
+                    share: *share,
+                },
+            },
         },
         Feature::Mirror(f) => FeatureSpec::Mirror {
             plane: choice_view(f.plane(), names),
@@ -752,6 +762,10 @@ fn motion_view(motion: &KernelMotion, names: &mut NameTable) -> Motion {
             angle: *angle,
             flip: *flip,
         },
+        KernelMotion::Scale { centre, factor } => Motion::Scale {
+            centre: point_view(centre, names),
+            factor: *factor,
+        },
     }
 }
 
@@ -826,6 +840,7 @@ fn kind_of(spec: &FeatureSpec) -> Token {
         FeatureSpec::Fillet { .. } => Token::Fillet,
         FeatureSpec::Chamfer { .. } => Token::Chamfer,
         FeatureSpec::Plane { .. } => Token::Plane,
+        FeatureSpec::Point { .. } => Token::ConstructionPoint,
         FeatureSpec::Hole { .. } => Token::Hole,
         FeatureSpec::Mirror { .. } => Token::Mirror,
         FeatureSpec::LinearPattern { .. } => Token::LinearPattern,
@@ -1074,6 +1089,15 @@ pub fn build_feature(
         FeatureSpec::Plane { definition, flip } => {
             let definition = kernel_definition(definition, input, names)?;
             Ok(Feature::Plane(PlaneFeature::new(name, definition, *flip)))
+        }
+        FeatureSpec::Point { definition } => {
+            let definition = match definition {
+                PointDefinition::OnCurve { curve, share } => KernelPointDefinition::OnCurve {
+                    curve: awaited(*curve, input, names)?,
+                    share: *share,
+                },
+            };
+            Ok(Feature::Point(PointFeature::new(name, definition)))
         }
         FeatureSpec::Mirror { plane, seed, propagate } => {
             let plane = kernel_choice(plane, input, names)?;
@@ -1369,12 +1393,12 @@ fn kernel_definition(
     })
 }
 
-/// The reference to the line or the curve of a construction plane, made in `input`.
+/// The reference to the line or the curve of a construction plane or point, made in `input`.
 ///
 /// # Errors
 /// [`Refusal::BadRequest`] without one; those of [`reference`].
 fn awaited(line: Option<NameId>, input: &mut Input<'_>, names: &NameTable) -> Result<Reference, Refusal> {
-    let line = line.ok_or_else(|| Refusal::BadRequest("a construction plane needs its line or curve".to_string()))?;
+    let line = line.ok_or_else(|| Refusal::BadRequest("a construction object needs its line or curve".to_string()))?;
     reference(line, input, names)
 }
 
@@ -1440,6 +1464,10 @@ fn kernel_motion(motion: &Motion, input: &mut Input<'_>, names: &NameTable) -> R
             axis: kernel_axis(axis, input, names)?,
             angle: *angle,
             flip: *flip,
+        },
+        Motion::Scale { centre, factor } => KernelMotion::Scale {
+            centre: kernel_point(centre, input, names)?,
+            factor: *factor,
         },
     })
 }
@@ -1556,6 +1584,7 @@ pub fn names_in_edit(edit: &FeatureEdit) -> Vec<NameId> {
         }) => found.push(*reference),
         Some(FeatureSpec::Sketch { .. }) => {}
         Some(FeatureSpec::Plane { definition, .. }) => found.extend(definition_names(definition)),
+        Some(FeatureSpec::Point { definition }) => found.extend(definition.references()),
         Some(FeatureSpec::Extrude {
             profile,
             extent,

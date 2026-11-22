@@ -1163,3 +1163,26 @@ fn a_ring_lofted_to_a_point_closes_in_u() {
 fn a_point_between_two_sections_is_refused() {
     LoftSurface::new(vec![segment(), apex(), elliptic()], LoftBlend::new(&[0.0, 1.0, 2.0]));
 }
+
+#[test]
+fn a_scaled_section_map_is_the_map_times_the_factor() {
+    let maps = [
+        SectionMap::Affine {
+            t_start: 1.0,
+            t_end: 4.0,
+        },
+        SectionMap::Hermite {
+            t_start: 0.5,
+            t_end: -1.5,
+            slope_start: -3.0,
+            slope_end: -1.0,
+        },
+    ];
+    for map in maps {
+        let scaled = map.scaled(2.5);
+        for u in [-0.5, 0.0, 0.3, 1.0, 1.4] {
+            assert!((scaled.eval(u) - 2.5 * map.eval(u)).abs() < 1e-12, "{map:?} at {u}");
+        }
+        assert_eq!(map.scaled(1.0), map, "the factor 1 keeps the map");
+    }
+}

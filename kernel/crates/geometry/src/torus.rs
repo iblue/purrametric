@@ -1,5 +1,7 @@
-//! The torus: S(u, v) = o + (R + r·cos v)·r(u) + r·sin v·z, u the angle about the axis, v the angle about the circle of
-//! the tube.
+//! The torus: S(u, v) = o + (R + r·cos v)·r(u) + r·sin v·z, u the angle about the axis, v the angle about the circle
+//! of the tube. One type for the ring (R > r), the horn (R = r) and the spindle (|R| < r: apple for R > 0, lemon for
+//! R < 0): every fillet of a convex circular edge with a radius above half the radius
+//! of the edge is an apple, one with half its radius a horn.
 
 use std::cmp::Ordering;
 use std::f64::consts::TAU;
@@ -325,8 +327,19 @@ impl SurfaceEval for Torus {
         }
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Torus(Torus::new(self.frame.transformed(t), self.major, self.minor))
+    /// Two angles.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// The frame moved, both radii times the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        let k = t.length_factor();
+        Some(Surface::Torus(Torus::new(
+            self.frame.transformed(t),
+            self.major * k,
+            self.minor * k,
+        )))
     }
 }
 

@@ -1,5 +1,6 @@
-// The transform feature: bodies moved by one rigid motion, in place or as copies. The motion is a translation by a
-// vector, along a direction by a distance, from one point to another, or a rotation about an axis. A moved body keeps
+// The transform feature: bodies moved by one similarity, in place or as copies. The motion is a translation by a
+// vector, along a direction by a distance, from one point to another, a rotation about an axis, or a uniform scaling
+// about a point. A moved body keeps
 // its names; a copy is a body of its own. Bodies are picked by one of their faces; which direction or axis a picked
 // object gives is the kernel's decision when the feature regenerates.
 import type { Motion, Revived } from '@purrametric/protocol';
@@ -35,8 +36,15 @@ export const DEFAULT_DISTANCE = 10;
 /** The angle of a new rotation, in radians: a quarter turn. */
 export const DEFAULT_ANGLE = Math.PI / 2;
 
+/** The factor of a new scaling: twice as large, a change that shows and is undone by halving. */
+export const DEFAULT_FACTOR = 2;
+
 /** The codes of the errors of the numbers of a motion. */
-const NUMBER_FAILURES: ReadonlySet<string> = new Set(['Parameter.MotionUndetermined', 'Parameter.DistanceNegative']);
+const NUMBER_FAILURES: ReadonlySet<string> = new Set([
+  'Parameter.MotionUndetermined',
+  'Parameter.DistanceNegative',
+  'Parameter.ScaleNotPositive',
+]);
 
 /** The options of the kind of motion. */
 const MOTION_KINDS: readonly ChoiceOption<MotionKind>[] = [
@@ -44,6 +52,7 @@ const MOTION_KINDS: readonly ChoiceOption<MotionKind>[] = [
   { value: 'along', label: 'transform.motion.along' },
   { value: 'between', label: 'transform.motion.between' },
   { value: 'rotate', label: 'transform.motion.rotate' },
+  { value: 'scale', label: 'transform.motion.scale' },
 ];
 
 /** The field of the bodies to move, each picked by one of its faces; a pick toggles one. */
@@ -83,6 +92,13 @@ function betweenField(end: 'from' | 'to'): SpecField<TransformSpec> {
 const FROM = betweenField('from');
 const TO = betweenField('to');
 
+/** The field of the point a scaling keeps; on another motion it holds the origin. */
+const CENTRE = pointChoiceField<TransformSpec>(
+  { id: 'centre', label: 'transform.centre' },
+  (spec) => (spec.motion.type === 'scale' ? spec.motion.centre : DEFAULT_POINT_CHOICE),
+  (spec, centre: PointPick) => (spec.motion.type === 'scale' ? { ...spec, motion: { ...spec.motion, centre } } : spec),
+);
+
 /**
  * The selection fields of the parameters: the bodies, then those of the motion.
  *
@@ -99,12 +115,14 @@ export function transformFields(spec: TransformSpec): readonly SpecField<Transfo
       return [BODIES, FROM, TO];
     case 'rotate':
       return [BODIES, AXIS];
+    case 'scale':
+      return [BODIES, CENTRE];
   }
 }
 
 /**
  * The motion of a new kind `kind`: a translation by zero, by `DEFAULT_DISTANCE` along Z, from the origin to the
- * origin, or by `DEFAULT_ANGLE` about Z.
+ * origin, by `DEFAULT_ANGLE` about Z, or a scaling by `DEFAULT_FACTOR` about the origin.
  *
  * # Preconditions
  * None.
@@ -119,6 +137,8 @@ export function newMotion(kind: MotionKind): Move {
       return { type: 'between', from: DEFAULT_POINT_CHOICE, to: DEFAULT_POINT_CHOICE };
     case 'rotate':
       return { type: 'rotate', axis: DEFAULT_AXIS, angle: DEFAULT_ANGLE, flip: false };
+    case 'scale':
+      return { type: 'scale', centre: DEFAULT_POINT_CHOICE, factor: DEFAULT_FACTOR };
   }
 }
 
@@ -225,6 +245,20 @@ function MotionRows({ spec, failure, change }: MotionRowsProps) {
             range="any"
             value={motion.angle}
             change={(angle) => set({ ...motion, angle })}
+            invalid={invalid}
+          />
+        </>
+      );
+    case 'scale':
+      return (
+        <>
+          <SelectionBox field={CENTRE} spec={spec} change={change} />
+          <MeasureField
+            label="transform.factor"
+            unit="factor"
+            range="positive"
+            value={motion.factor}
+            change={(factor) => set({ ...motion, factor })}
             invalid={invalid}
           />
         </>

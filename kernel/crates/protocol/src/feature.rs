@@ -141,6 +141,11 @@ pub enum FeatureSpec {
         /// other way.
         flip: bool,
     },
+    /// A construction point: a point of its own with a name, through which construction planes pass.
+    Point {
+        /// How the point is made.
+        definition: PointDefinition,
+    },
     /// The mirror images of bodies in a plane.
     Mirror {
         /// The mirror plane: a base plane, a planar face or a construction plane.
@@ -311,11 +316,18 @@ pub enum Motion {
         /// Reverses the sense of the turn.
         flip: bool,
     },
+    /// A uniform scaling about a point: every length times the factor.
+    Scale {
+        /// The point that stays where it is.
+        centre: PointChoice,
+        /// The factor, above 0.
+        factor: f64,
+    },
 }
 
 impl Motion {
     /// The names the motion refers to: the object or the dimension of its direction or its axis, or its points that
-    /// are no origin; none for a vector.
+    /// are no origin (also the centre of a scaling); none for a vector.
     ///
     /// # Examples
     /// ```
@@ -331,6 +343,7 @@ impl Motion {
             Motion::Translate { .. } => Vec::new(),
             Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => axis.name().into_iter().collect(),
             Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
+            Motion::Scale { centre, .. } => centre.reference().into_iter().collect(),
         }
     }
 }
@@ -455,7 +468,7 @@ impl PlaneChoice {
 pub enum PointChoice {
     /// The origin of the world.
     Origin,
-    /// A vertex or a point of a sketch.
+    /// A vertex, a point of a sketch or a construction point.
     On {
         /// The vertex or the point.
         reference: NameId,
@@ -463,7 +476,7 @@ pub enum PointChoice {
 }
 
 impl PointChoice {
-    /// The vertex or point of a sketch chosen; none for the origin, which is a value.
+    /// The vertex, point of a sketch or construction point chosen; none for the origin, which is a value.
     ///
     /// # Examples
     /// ```
@@ -477,6 +490,39 @@ impl PointChoice {
         match self {
             PointChoice::Origin => None,
             PointChoice::On { reference } => Some(*reference),
+        }
+    }
+}
+
+/// How a construction point is made.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[ts(export)]
+pub enum PointDefinition {
+    /// On a curve, at a share of its length from its start.
+    OnCurve {
+        /// An edge or an entity of a sketch. None while a draft awaits it.
+        curve: Option<NameId>,
+        /// The share of the length from the start of the curve, from 0 to 1; 0.5 is its middle by length.
+        share: f64,
+    },
+}
+
+impl PointDefinition {
+    /// The objects the definition refers to, in the order of its fields.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_protocol::NameId;
+    /// use pm_protocol::feature::PointDefinition;
+    ///
+    /// let on = PointDefinition::OnCurve { curve: Some(NameId(3)), share: 0.5 };
+    /// assert_eq!(on.references(), vec![NameId(3)]);
+    /// assert!(PointDefinition::OnCurve { curve: None, share: 0.5 }.references().is_empty());
+    /// ```
+    pub fn references(&self) -> Vec<NameId> {
+        match self {
+            PointDefinition::OnCurve { curve, .. } => curve.iter().copied().collect(),
         }
     }
 }

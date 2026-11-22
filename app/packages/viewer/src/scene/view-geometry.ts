@@ -251,6 +251,8 @@ export interface ViewGeometry {
   readonly faceBodies: number;
   /** The construction planes, drawn and picked with the base planes (see `PlaneShape`). */
   readonly planes: readonly Revived<PlaneDisplay>[];
+  /** The construction points, drawn as rings over the model and picked as `point`. */
+  readonly points: readonly PickPoint[];
   /** The box around the faces, or none without faces. */
   readonly faceBounds: Bounds | null;
   /** The box around faces, regions and sketch curves, or none if the view is empty. */
@@ -484,6 +486,13 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
       }
     }
   }
+  const constructionPoints: PickPoint[] = [];
+  for (const { name, position } of view.points) {
+    if (selected === undefined || selected.has(name)) {
+      constructionPoints.push({ name, point: position });
+      bounds.addPoint(...position);
+    }
+  }
   const regionVertices = new Float32Array(regionCorners * SLOT_VERTEX_STRIDE);
   let regionVertex = 0;
   for (const region of regions) {
@@ -527,6 +536,7 @@ export function assembleViewGeometry(view: ViewState, selected?: ReadonlySet<Nam
     ),
     faceBodies: shownBodies.size,
     planes: selected === undefined ? view.planes : view.planes.filter((plane) => selected.has(plane.name)),
+    points: constructionPoints,
     faceBounds: faceBounds.build(),
     bounds: bounds.build(),
   };

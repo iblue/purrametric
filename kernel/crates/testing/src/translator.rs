@@ -40,8 +40,10 @@
 //! - The axis of a revolve: a line of a sketch (`sQuery`), or an edge query naming one edge.
 //! - `cPlane`: a construction plane of the kernel, from a face, a base plane or another construction plane
 //!   (`qCreatedBy(id + "F0.planeOp")`, also as the plane of a sketch), the points `sQuery(…, VERTEX, "E0.end")` of a
-//!   sketch, the `CAP_VERTEX` of an extrude, the world origin (`qCreatedBy(makeId("Origin.pointOp"))`), and the edges
-//!   and the entities of sketches that give it a line or a curve.
+//!   sketch, the `CAP_VERTEX` of an extrude, the world origin (`qCreatedBy(makeId("Origin.pointOp"))`), construction
+//!   points (`qCreatedBy(id + "F4", VERTEX)`), and the edges and the entities of sketches that give it a line or a
+//!   curve.
+//! - `cPoint`: a construction point of the kernel on an edge or an entity of a sketch, at a share of its length.
 //!
 //! The frame of a sketch: the coordinates of the program are those of CADFS's frame, which
 //! the translation turns into the kernel's frame on the same plane ([`reference_turn`]). Both frames have the
@@ -104,6 +106,7 @@ mod dependency;
 mod elliptical_arc;
 mod face_profile;
 mod hole;
+mod point;
 mod shell;
 mod spline;
 mod surface;
@@ -481,6 +484,7 @@ impl Builder<'_> {
             "transform" => self.transform(&call.args),
             "shell" => self.shell(&call.args),
             "cPlane" => self.construction_plane(&call.args),
+            "cPoint" => self.construction_point(&call.args),
             "makeQuery" | "sQuery" | "makeId" => Ok(Ok(())),
             // A variable of the part, which the reader put in where it is used.
             "assignVariable" => Ok(Ok(())),
@@ -1564,6 +1568,9 @@ impl Builder<'_> {
         }
         if is_world_origin(query) {
             return Ok(PlaneObject::Point(PointChoice::Origin));
+        }
+        if let Some(point) = self.construction_point_of(query)? {
+            return Ok(PlaneObject::Point(PointChoice::On(point)));
         }
         if let Some(plane) = self.construction_plane_of(query)? {
             return Ok(PlaneObject::Plane(PlaneChoice::On(plane)));
@@ -5949,7 +5956,7 @@ fn bound(map: &Expr, key: &str) -> Bound {
 enum PlaneObject {
     /// A base plane, a planar face or a construction plane.
     Plane(PlaneChoice),
-    /// The world origin, a vertex or a point of a sketch.
+    /// The world origin, a vertex, a point of a sketch or a construction point.
     Point(PointChoice),
     /// An edge or an entity of a sketch.
     Line(Reference),

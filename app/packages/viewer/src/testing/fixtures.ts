@@ -17,6 +17,7 @@ import {
   type ModelViews,
   type NameId,
   type PlaneDisplay,
+  type PointDisplay,
   type Revived,
   type SketchDisplay,
   type ThreadView,
@@ -81,6 +82,7 @@ export function modelView(change: {
   readonly removedFaces?: readonly NameId[];
   readonly sketches?: readonly Revived<SketchDisplay>[];
   readonly planes?: readonly Revived<PlaneDisplay>[];
+  readonly points?: readonly Revived<PointDisplay>[];
   readonly threads?: readonly Revived<ThreadView>[];
 }): Revived<ModelView> {
   return {
@@ -91,6 +93,7 @@ export function modelView(change: {
     removedFaces: change.removedFaces ?? [],
     sketches: change.sketches ?? [],
     planes: change.planes ?? [],
+    points: change.points ?? [],
     threads: change.threads ?? [],
     looks: [],
     faceLooks: [],

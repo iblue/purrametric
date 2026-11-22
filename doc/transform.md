@@ -64,7 +64,41 @@ Ein Transform von Bodies, die ein Seed-Feature erzeugt hat, ist selbst ein mögl
 
 ### 6. Skalieren
 
-Eine Kurve und eine Fläche behalten unter einer Starrbewegung ihre Parametrisierung (`CurveEval::transformed`, `SurfaceEval::transformed`). Unter einer Skalierung um k bleibt der Typ jeder analytischen Geometrie erhalten (ein Kreis bleibt ein Kreis), aber ein Parameter, der eine Länge ist (Bogenlänge einer Linie, u und v einer Ebene, die Höhe eines Zylinders oder Kegels, die Länge einer Extrusion), wird mit k multipliziert; ein Winkel oder ein freier Parameter (NURBS) bleibt. Für die Topologie heißt das: Die Bereiche der Edges werden mit dem Faktor ihrer Kurve abgebildet, die PCurves mit den Faktoren ihrer Fläche, die Toleranzen mit k. Das ist eine Regel für alle Typen; sie ist nicht Teil des ersten Schritts (offene Punkte).
+**Regel.** T ist eine Ähnlichkeit p ↦ s · Q p + b mit dem Faktor s > 0 und Q orthogonal (`Transform`). Das Bild jeder Kurve und jeder Fläche unter T hat denselben Typ; jede Länge ihrer Definition (Radius, Halbachse, Lage) wird mit s multipliziert, jeder Winkel bleibt, jede Richtung wird mit Q gedreht. Jeder Parameter, der eine Länge misst, wird mit s multipliziert, jeder andere (ein Winkel, ein freier Parameter) bleibt: Das Bild C′ einer Kurve erfüllt C′(k · t) = T(C(t)), das Bild S′ einer Fläche S′(k_u · u, k_v · v) = T(S(u, v)), mit den Parameterfaktoren k ∈ {1, s}, die der Typ festlegt (`CurveEval::parameter_is_length`, `SurfaceEval::parameters_are_lengths`). Eine Starrbewegung ist der Fall s = 1: alle Faktoren 1, die Parametrisierung bleibt, wie bisher.
+
+| Typ | Parameter | Faktor | Bild |
+|---|---|---|---|
+| Line | Bogenlänge t | s | Ursprung T, Richtung Q |
+| Circle | Winkel | 1 | Frame T, Radius · s |
+| Ellipse | Winkel | 1 | Frame T, Halbachsen · s |
+| NURBS-Kurve | frei | 1 | Kontrollpunkte T, Knoten und Gewichte bleiben |
+| Kurve auf einer Fläche (`SurfaceCurve`) | der ihrer PCurve | 1 | Fläche T, PCurve mit den Faktoren der Fläche abgebildet (s. u.) |
+| Plane | u, v Längen | (s, s) | Frame T |
+| Cylinder | u Winkel, v Länge längs der Achse | (1, s) | Frame T, Radius · s |
+| Cone | u Winkel, v Länge längs der Mantellinie | (1, s) | Frame T, Radius · s, halber Öffnungswinkel bleibt |
+| Sphere | Winkel | (1, 1) | Frame T, Radius · s |
+| Torus | Winkel | (1, 1) | Frame T, beide Radien · s |
+| NURBS-Fläche | frei | (1, 1) | Kontrollpunkte T |
+| Extrusion | u der des Profils, v Länge | (k des Profils, s) | Profil T, Richtung Q |
+| Sweep | u der des Profils, v der der Spine | (k des Profils, k der Spine) | Profil und Spine T, Binormale Q, Parameter `at` · k der Spine, Twist-Rate / s (Radiant pro Länge), ganze Windungen bleiben |
+| Loft | u ∈ [0, 1], v die Knoten | (1, 1) | jede Section T, ihre Abbildung u ↦ t der Kurve mit dem Faktor ihrer Kurve |
+| Guided Loft | wie Loft | (1, 1) | Loft wie oben, jede Führung T mit ihrer Kette (s. u.), Zentren und Kept-Punkte T, Normalen Q |
+| Blend | u der Parameter der Edge der Definition, v Winkel bzw. Sehne | (1, 1) | unter einer Starrbewegung die Placement gefolgt von T; unter einer Skalierung noch keines (s. u.) |
+
+Eine Kette (`CurveChain`) hat als Parameter die Bogenlänge ab der ersten Fuge (Abschnitt im Modul): Faktor s, außer bei einem einzigen Stück, das den Parameter seiner Kurve behält (dessen Faktor).
+
+Ein Blend liegt mit seiner Placement im Raum; Fit, Stützflächen und Edge bleiben im Raum der Definition. Das Bild unter einer Skalierung wäre die Placement gefolgt von T, wenn der Blend alles, was er im Raum der Definition misst und als Länge der World ausgibt (der Radius seiner Röhre, die Abstände der Suche nach dem nächsten Punkt und nach dem Fuß auf den Zentren, die Schranken seiner Ableitungen), mit dem Faktor der Placement multipliziert und jede Toleranz der World, gegen die er dort prüft, durch ihn teilt. Das betrifft `tube.rs`, `nearest.rs`, `spine.rs` und die Schranken in `blend_surface.rs` und ist nicht gebaut: `SurfaceEval::similar` eines Blends ist unter einer Skalierung leer, und der Transform scheitert sauber mit `Operation.Image.Surface` an der Face (offener Punkt 1).
+
+**Topologie** (`World::transform_body`, die eine Stelle, die Bodies bewegt):
+
+- Vertex: Punkt T, Toleranz · s.
+- Edge: Kurve wie oben, Bereich [k · t0, k · t1] mit dem Faktor k ihrer Kurve, Toleranz · s.
+- Lane: Ihre PCurve p (Parameter der Edge, Werte in (u, v) der Face) wird q(t′) = D · p(t′ / k) mit k dem Faktor der Edge und D = diag(k_u, k_v) dem der Fläche (`PCurve::mapped`). Line2 und NURBS2 bilden jedes D und k ab. Circle2, Ellipse2 und Sinusoid2 haben einen Winkel als Parameter; sie liegen nur auf Edges mit Winkelparameter (k = 1). Circle2 und Ellipse2 bilden ein D mit k_u = k_v ab; ein D mit k_u ≠ k_v macht aus ihnen eine Ellipse mit schiefen Halbmessern, die kein Typ der PCurves darstellt: Das ist ein sauberes Scheitern (`TransformError::PCurveUnmapped`), kein Fall, der im Modell vorkommt, solange solche PCurves nur auf Flächen mit gleichen Faktoren liegen (Plane, Sphere, Torus, NURBS, Blend).
+- Face: Fläche wie oben; der Querschnitt eines Blends (`BlendSection`) hat Längen als Verläufe (Radius, Offsets): mit s multipliziert, die Anteile der Bogenlänge bleiben; ein Spiegel tauscht zusätzlich die Offsets eines Chamfers wie bisher.
+
+Eine Starrbewegung ist der Spezialfall s = 1 jeder Zeile; die Tests prüfen das Bild jedes Typs unter einer Ähnlichkeit gegen T(C(t)) bzw. T(S(u, v)) und die Starrbewegung als Fall davon.
+
+**Skalierte Kleinheit.** Eine Skalierung mit s < 1 kann eine Edge unter die Mindestgröße bringen oder Faces näher als die Auflösung rücken; das prüft der Kernel nach dem Feature wie nach jedem anderen (`CheckError::EdgeTooShort`). Dieselbe Geometrie wäre mit Maßen des Ergebnisses ebenso zu klein.
 
 ## Fälle und Fehler
 
@@ -81,7 +115,9 @@ Eine Kurve und eine Fläche behalten unter einer Starrbewegung ihre Parametrisie
 | Vektor 0, Winkel 0 | T ist die Identität; verschoben ändert sich nichts, kopiert entsteht eine Kopie am Ort des Originals |
 | Kopie berührt oder durchdringt einen Body | zwei Bodies, kein Fehler |
 | Kopie eines Sheets | ein Sheet |
-| Edge unter der Mindestgröße | kann nicht entstehen: Starrbewegungen erhalten Längen |
+| Edge unter der Mindestgröße | Starrbewegungen erhalten Längen; eine Skalierung mit s < 1 kann sie erzeugen, der Check nach dem Feature meldet sie (`CheckError::EdgeTooShort`) |
+| Scale: Faktor ≤ 0 oder keine endliche Zahl | `ParameterError::ScaleNotPositive` |
+| Scale: eine Fläche (Blend), eine Kurve oder eine PCurve hat kein Bild, oder eine Toleranz wächst über die Grenze (Abschnitt 6) | `OperationError::Image` (`Operation.Image.Surface`, `.Curve`, `.Tolerance`) mit dem Objekt |
 
 ## Übersetzung der Programme
 
@@ -93,7 +129,7 @@ Eine Kurve und eine Fläche behalten unter einer Starrbewegung ihre Parametrisie
 | `TRANSLATION_DISTANCE` | `transformDirection`, `distance`, `oppositeDirection` | Along; eine Base Plane gibt ihre Normale als Base Axis |
 | `TRANSLATION_ENTITY` | `transformLine` (eine Line eines Sketches oder zwei Punkte), `oppositeDirectionEntity` | Between: vom Anfang zum Ende der Line bzw. vom ersten zum zweiten Punkt; Reverse vertauscht die Punkte |
 | `ROTATION` | `transformAxis`, `angle`, `oppositeDirection` | Rotate |
-| `SCALE_UNIFORMLY` | `scale`, `scalePoint` | Scale (offen) |
+| `SCALE_UNIFORMLY` | `scale`, `scalePoint` | Scale um den Punkt mit dem Faktor |
 | `COPY` | – | Translate um 0, kopiert |
 
 **Richtung einer Edge.** Eine Achse oder Richtung aus einer Line oder Edge hat im Programm die Richtung, die CADFS der Kurve gibt, und die ist nicht immer die des Kernels. Es gilt dieselbe Regel wie für die Imprints (`Builder::swept_reversal`): Eine Schiene zwischen zwei Seiten desselben Sweeps (die gerade Edge einer Extrusion, die ein Vertex des Profils überstreicht) läuft dort gegen die Bewegung, im Kernel mit ihr; eine Cap-Edge hat die Richtung ihrer Entity; eine Line eines Sketches läuft vom Anfang zum Ende, in beiden Systemen. Wo die Richtungen auseinandergehen, kehrt der Translator Reverse um. Die Regel gilt für Rotate und Along des Transforms und für die Achse des Circular Pattern gleich (`Builder::axis_object`). Gemessen: Die Teile 00459903 (Rotation um eine Schiene) und 00877838 (Translation entlang einer Schiene) bauen erst mit ihr wie CADFS.
@@ -102,5 +138,10 @@ Eine Kurve und eine Fläche behalten unter einer Starrbewegung ihre Parametrisie
 
 ## Offene Punkte
 
-1. **Skalieren** (Abschnitt 6): ein Bild unter einer Ähnlichkeit für jede Kurve und Fläche mit der linearen Abbildung ihrer Parameter, `World::transform_body` für Ähnlichkeiten, dann Scale im Feature, im Protokoll, in der Datei, in der UI und im Translator. 14 der 101 Programme skalieren.
-2. **Achse einer Seitenfläche:** Die Achse eines Zylinders, den eine Extrusion aus einem Kreis macht, ist im Kernel die Normale des Kreises, unabhängig von der Richtung der Extrusion. in CADFS lief sie im einzigen beobachteten Fall (00873734, Extrusion gegen die Normale des Sketches, Rotation um 5°) entgegengesetzt, also mit der Extrusion. Ein Fall trägt keine Regel; ob die Achse dort der Bewegung folgt oder immer gegen den Kernel läuft, entscheidet erst ein zweiter Fall mit einer Extrusion entlang der Normalen.
+1. **Skalieren eines Blends:** die Messungen des Blends im Raum der Definition mit dem Faktor seiner Placement (Abschnitt 6). Von den 20 Teilen der Library scheitert eines daran (00788829). Kosten: jede öffentliche Funktion von `tube.rs`, `nearest.rs` und `spine.rs` und die Schranken von `blend_surface.rs` prüfen und mit dem Faktor versehen, mit Tests unter einer skalierten Placement gegen die unskalierte.
+2. **Gewinde unter einer Skalierung:** Die Platzierung eines kosmetischen Gewindes folgt T, seine Daten (Nenndurchmesser, Steigung, Tiefe) bleiben; ein skaliertes Loch trägt dann ein Gewinde, das nicht mehr passt. Ob es fällt, mitskaliert oder bleibt, ist eine Entscheidung über Daten der Fertigung, keine der Geometrie.
+3. **Achse einer Seitenfläche:** Die Achse eines Zylinders, den eine Extrusion aus einem Kreis macht, ist im Kernel die Normale des Kreises, unabhängig von der Richtung der Extrusion. in CADFS lief sie im einzigen beobachteten Fall (00873734, Extrusion gegen die Normale des Sketches, Rotation um 5°) entgegengesetzt, also mit der Extrusion. Ein Fall trägt keine Regel; ob die Achse dort der Bewegung folgt oder immer gegen den Kernel läuft, entscheidet erst ein zweiter Fall mit einer Extrusion entlang der Normalen.
+
+## Verlauf
+
+- 22.11.: Skalieren gebaut (Abschnitt 6) für alle Typen außer dem Blend. Von den 20 Teilen `Unsupported transform transformType SCALE_UNIFORMLY` sind 16 korrekt; 00788829 scheitert am Blend (`Operation.Image.Surface`), 00141417 an einer Imprint-Query, 00162784 an der Referenz, 00617065 an einer Query `SWEPT_BODY`. 395 korrekte Teile (300 zufällig, alle 96 mit `transform`) und 200 der Originalmodelle: keine Regression.

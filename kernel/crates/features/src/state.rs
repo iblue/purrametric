@@ -1,5 +1,5 @@
-//! The state after a feature: the world with all bodies, their order, the index of names, the solved sketches and
-//! the construction planes.
+//! The state after a feature: the world with all bodies, their order, the index of names, the solved sketches, the
+//! construction planes and the construction points.
 
 use std::sync::Arc;
 
@@ -56,8 +56,24 @@ pub struct PlaneEntry {
     pub parallel_to_z: bool,
 }
 
+/// A construction point in a state: a point of its own with a name, through which construction planes pass as through
+/// a vertex.
+///
+/// Invariant: `position` is finite. Established by the point feature.
+///
+/// # Cost
+/// A name and a point, about 40 bytes, shared by the states after the feature.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PointEntry {
+    /// The name of the point feature, e.g. ConstructionPoint 1.
+    pub name: Name,
+    /// Where it lies in the world.
+    pub position: Vec3,
+}
+
 /// The state after a feature: all bodies in one world (one family of IDs), their order as the user sees it, the
-/// index of the names, the sketches solved so far, the construction planes, the cosmetic threads and the patterns and
+/// index of the names, the sketches solved so far, the construction planes and points, the cosmetic threads and the
+/// patterns and
 /// mirrors whose copies take the looks of their originals.
 ///
 /// A body is a body as the user sees it and always one connected piece. Bodies may touch and overlap; the invariants
@@ -67,13 +83,15 @@ pub struct PlaneEntry {
 ///
 /// Invariants: `bodies` holds every body of `world` exactly once; `index` holds exactly the faces, edges and vertices
 /// of `world` under the roots of their names; no two faces, edges, vertices or bodies carry the same name; every
-/// sketch name occurs once in `sketches`, every plane name once in `planes`, every creator at most once in `threads`
+/// sketch name occurs once in `sketches`, every plane name once in `planes`, every point name once in `points`, every
+/// creator at most once in `threads`
 /// and every feature at most once in `propagating`, each in the order of their features.
 /// Established by [`State::empty`] and by the naming at the end of every feature.
 ///
 /// # Cost
 /// The world (seven arenas, clone O(1)), 4 bytes per body, the index (clone O(1)), a pointer per sketch, per plane and
-/// per thread and a name per propagating feature. Cloning is O(bodies + sketches + planes + threads) pointers and IDs.
+/// per point, per thread and a name per propagating feature. Cloning is O(bodies + sketches + planes + points +
+/// threads) pointers and IDs.
 #[derive(Clone, Debug)]
 pub struct State {
     world: World,
@@ -81,6 +99,7 @@ pub struct State {
     index: NameIndex,
     sketches: Vec<Arc<SketchEntry>>,
     planes: Vec<Arc<PlaneEntry>>,
+    points: Vec<Arc<PointEntry>>,
     threads: Vec<Arc<ThreadEntry>>,
     /// The patterns and mirrors so far whose copies take the looks of their originals, in the order of the features.
     propagating: Vec<Name>,
@@ -98,6 +117,7 @@ impl State {
             index: NameIndex::new(),
             sketches: Vec::new(),
             planes: Vec::new(),
+            points: Vec::new(),
             threads: Vec::new(),
             propagating: Vec::new(),
             warnings: Vec::new(),
@@ -343,6 +363,32 @@ impl State {
         self.planes.push(Arc::new(entry));
     }
 
+    /// The construction points so far, in the order of their features.
+    pub fn points(&self) -> impl Iterator<Item = &PointEntry> + '_ {
+        self.points.iter().map(|p| &**p)
+    }
+
+    /// The construction point with this index.
+    ///
+    /// # Preconditions
+    /// The index is below the number of points.
+    pub fn point_at(&self, index: u32) -> &PointEntry {
+        &self.points[index as usize]
+    }
+
+    /// Appends a construction point.
+    ///
+    /// # Preconditions
+    /// No point of the state has its name.
+    pub(crate) fn push_point(&mut self, entry: PointEntry) {
+        assert!(
+            self.points.iter().all(|p| p.name != entry.name),
+            "the point {} is made once per state",
+            entry.name.to_text()
+        );
+        self.points.push(Arc::new(entry));
+    }
+
     /// The cosmetic threads so far, in the order of the features that made them.
     pub fn threads(&self) -> impl Iterator<Item = &ThreadEntry> + '_ {
         self.threads.iter().map(|t| &**t)
@@ -362,12 +408,12 @@ impl State {
     }
 
     /// Every object of the kind `kind` that shares a root with `name`: faces, edges and vertices through the index,
-    /// bodies by walking the few bodies, sketches and planes by walking them, entities and regions by walking the
+    /// bodies by walking the few bodies, sketches, planes and points by walking them, entities and regions by walking the
     /// sketches whose names occur in `name`. Sorted by [`Located`], without duplicates.
     ///
     /// # Cost
     /// One lookup per root for faces, edges and vertices; O(bodies) for bodies; O(sketches) for sketches; O(planes)
-    /// for planes; O(objects of the named sketches) for the objects of sketches.
+    /// for planes; O(points) for points; O(objects of the named sketches) for the objects of sketches.
     pub fn candidates(&self, name: &Name, kind: EntityKind) -> Vec<Located> {
         let roots = name.roots();
         let shares = |other: &Name| other.roots().iter().any(|r| roots.contains(r));
@@ -386,6 +432,10 @@ impl State {
             EntityKind::Plane => (0..self.planes.len())
                 .filter(|&p| shares(&self.planes[p].name))
                 .map(|p| Located::Plane(sketch_index(p)))
+                .collect(),
+            EntityKind::Point => (0..self.points.len())
+                .filter(|&p| shares(&self.points[p].name))
+                .map(|p| Located::Point(sketch_index(p)))
                 .collect(),
             EntityKind::SketchEntity | EntityKind::SketchPoint | EntityKind::Region => {
                 let features = name.features();
@@ -448,13 +498,15 @@ impl State {
             Located::SketchPoint(s, p) => self.sketch_at(s).sketch.point(p).name.clone(),
             Located::Region(s, r) => self.sketch_at(s).regions[r as usize].name.clone(),
             Located::Plane(p) => self.plane_at(p).name.clone(),
+            Located::Point(p) => self.point_at(p).name.clone(),
         }
     }
 
     /// The living object with exactly the name `name`, if there is one.
     ///
     /// # Cost
-    /// One lookup in the index, else O(bodies), else O(planes), else O(sketches) plus a lookup in the named sketches.
+    /// One lookup in the index, else O(bodies), else O(planes + points), else O(sketches) plus a lookup in the named
+    /// sketches.
     pub fn locate(&self, name: &Name) -> Option<Located> {
         let root = name.root();
         let in_index = self
@@ -471,6 +523,9 @@ impl State {
         }
         if let Some(p) = self.planes.iter().position(|p| p.name == *name) {
             return Some(Located::Plane(sketch_index(p)));
+        }
+        if let Some(p) = self.points.iter().position(|p| p.name == *name) {
+            return Some(Located::Point(sketch_index(p)));
         }
         let features = name.features();
         for (s, entry) in self.sketches.iter().enumerate() {
@@ -519,6 +574,7 @@ impl State {
             Located::Face(f) => Some(self.world.face(f).bounding_box(frame)),
             Located::Edge(e) => Some(self.world.edge(e).bounding_box(frame)),
             Located::Vertex(v) => Some(self.world.vertex(v).bounding_box(frame)),
+            Located::Point(p) => Some(Box3::from_points([frame.apply_point(self.point_at(p).position)])),
             Located::Sketch(_) | Located::Plane(_) => None,
             Located::SketchEntity(s, e) => {
                 let entry = self.sketch_at(s);
@@ -552,7 +608,7 @@ impl State {
         }
     }
 
-    /// The point of a vertex or a point of a sketch in space; none for another object.
+    /// The point of a vertex, a point of a sketch or a construction point in space; none for another object.
     ///
     /// # Cost
     /// O(1).
@@ -563,6 +619,7 @@ impl State {
                 let sketch = &self.sketch_at(s).sketch;
                 Some(sketch.frame().to_world().apply_point(sketch.point(p).position))
             }
+            Located::Point(p) => Some(self.point_at(p).position),
             _ => None,
         }
     }
@@ -635,7 +692,7 @@ impl Locator for State {
     }
 }
 
-/// An index into the sketches, the planes or the regions of a sketch as `u32`; a state has far fewer.
+/// An index into the sketches, the planes, the points or the regions of a sketch as `u32`; a state has far fewer.
 pub(crate) fn sketch_index(i: usize) -> u32 {
-    u32::try_from(i).expect("a state has fewer than u32::MAX sketches and planes, and a sketch fewer regions")
+    u32::try_from(i).expect("a state has fewer than u32::MAX sketches, planes and points, and a sketch fewer regions")
 }

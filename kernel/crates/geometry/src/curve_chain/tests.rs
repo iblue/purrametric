@@ -427,11 +427,28 @@ fn a_lone_closed_piece_is_cut_open_once_around() {
 
 #[test]
 fn a_transformed_chain_is_the_chain_transformed() {
-    let chain = line_ellipse_line();
-    let t = motion();
-    let moved = chain.transformed(&t);
-    for s in samples(&chain, 0.5) {
-        assert!(moved.eval(s).dist(t.apply_point(chain.eval(s))) < 1e-9);
+    let circle = Curve::Circle(Circle::new(
+        Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("a frame"),
+        2.0,
+    ));
+    let ring = CurveChain::new(vec![ChainPiece::new(circle, 0.0, 2.0 * PI, false)], true);
+    for chain in [line_ellipse_line(), ring] {
+        for t in [motion(), motion().then(&crate::test_support::scaling())] {
+            let moved = chain.similar(&t).expect("lines, arcs and ellipses have images");
+            let k = chain.parameter_factor(&t);
+            // The chain of the images of the pieces, linked anew, has the same parameter.
+            let pieces: Vec<ChainPiece> = chain
+                .pieces()
+                .iter()
+                .map(|p| p.similar(&t).expect("an image"))
+                .collect();
+            let linked = CurveChain::new(pieces, chain.is_closed());
+            for s in samples(&chain, 0.5) {
+                let p = t.apply_point(chain.eval(s));
+                assert!(moved.eval(k * s).dist(p) < 1e-9, "{s}");
+                assert!(linked.eval(k * s).dist(p) < 1e-9, "{s}");
+            }
+        }
     }
 }
 

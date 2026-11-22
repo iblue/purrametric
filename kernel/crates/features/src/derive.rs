@@ -475,7 +475,7 @@ impl State {
                 )]
             }
             Located::Region(s, r) => self.region_sources(s, r),
-            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) => {
+            Located::Body(_) | Located::Sketch(_) | Located::Plane(_) | Located::Point(_) => {
                 panic!("a derivation takes faces, edges, vertices, regions and the entities and points of sketches")
             }
         }

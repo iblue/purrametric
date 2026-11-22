@@ -2024,7 +2024,9 @@ fn named_copy(ctx: &mut Regeneration<'_>, body: BodyId, motion: Option<&Transfor
     let world = ctx.state_mut().world_mut();
     let copy = world.copy_body(body);
     if let Some(motion) = motion {
-        world.transform_body(copy, motion);
+        world
+            .transform_body(copy, motion)
+            .expect("a rigid motion has an image of every body");
     }
     let faces: Vec<FaceId> = world.body(copy).faces().map(|f| f.id()).collect();
     for face in faces {

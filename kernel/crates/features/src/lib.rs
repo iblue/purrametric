@@ -55,6 +55,7 @@ mod pattern;
 mod planar_surface;
 mod plane_choice;
 mod plane_feature;
+mod point_feature;
 mod reference;
 mod regeneration;
 mod revolve;
@@ -102,12 +103,13 @@ pub use pattern::{
 pub use planar_surface::PlanarSurfaceFeature;
 pub use plane_choice::{BasePlane, ChosenPlane, PlaneChoice, PointChoice};
 pub use plane_feature::{AngleFrom, PlaneDefinition, PlaneFeature, PlaneMiddle};
+pub use point_feature::{PointDefinition, PointFeature};
 pub use reference::{FeaturesReference, Located, Need, ReferenceError, Resolution};
 pub use regeneration::Regeneration;
 pub use revolve::{RevolveExtent, RevolveFeature};
 pub use seed::{Seed, SeedNumber, VariedNumber, seed_numbers};
 pub use sketch_feature::SketchFeature;
-pub use state::{PlaneEntry, SketchEntry, State};
+pub use state::{PlaneEntry, PointEntry, SketchEntry, State};
 pub use sweep_feature::SweepFeature;
 pub use thicken::{ThickenFeature, ThickenSide};
 pub use thread::{Thread, ThreadDesignation, ThreadEntry, ThreadExtent, ThreadPlacement, ThreadStandard};
@@ -164,6 +166,8 @@ mod pattern_tests;
 mod planar_tests;
 #[cfg(test)]
 mod plane_tests;
+#[cfg(test)]
+mod point_tests;
 #[cfg(test)]
 mod seed_tests;
 #[cfg(test)]

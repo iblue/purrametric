@@ -66,7 +66,8 @@ type Row = readonly [string, string];
 
 /**
  * The decimals of measured values in their units: a thousandth of a millimetre for lengths and points (the usual
- * resolution of a drawing), a hundredth of a degree for angles, a hundredth of a square millimetre for areas.
+ * resolution of a drawing), a hundredth of a degree for angles, a hundredth of a square millimetre for areas, a
+ * thousandth of a factor.
  */
 const DECIMALS: Readonly<Record<ExpressionUnit | 'area', number>> = {
   length: 3,
@@ -76,6 +77,7 @@ const DECIMALS: Readonly<Record<ExpressionUnit | 'area', number>> = {
   curvature: 4,
   gaussianCurvature: 6,
   percent: 1,
+  factor: 3,
 };
 
 /** The decimals of the components of a unit vector (a normal, an axis, a direction): four, as a cosine reads. */

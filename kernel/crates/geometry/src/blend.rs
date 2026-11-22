@@ -108,6 +108,36 @@ impl Law {
         Law::Linear(samples)
     }
 
+    /// The same course with every value multiplied by `factor`, the fractions of the arc length kept: e.g. a radius
+    /// along an edge that a scaling lengthens, whose fractions stay.
+    ///
+    /// # Cost
+    /// A copy of the samples; O(1) for a constant.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Law, Sample};
+    ///
+    /// let law = Law::linear(vec![Sample { at: 0.0, value: 1.0 }, Sample { at: 1.0, value: 3.0 }]);
+    /// assert_eq!(law.scaled(2.0).at(0.5), 4.0);
+    /// assert_eq!(Law::Constant(1.5).scaled(2.0), Law::Constant(3.0));
+    /// ```
+    pub fn scaled(&self, factor: f64) -> Law {
+        match self {
+            Law::Constant(value) => Law::Constant(value * factor),
+            Law::Linear(samples) => Law::Linear(
+                samples
+                    .iter()
+                    .map(|s| Sample {
+                        at: s.at,
+                        value: s.value * factor,
+                    })
+                    .collect(),
+            ),
+            Law::Part(law, f0, f1) => Law::Part(Arc::new(law.scaled(factor)), *f0, *f1),
+        }
+    }
+
     /// The value at `fraction` of the arc length of the edge, continued beyond [0, 1].
     pub fn at(&self, fraction: f64) -> f64 {
         match self {
@@ -353,9 +383,44 @@ impl BlendSection {
     /// assert_eq!(BlendSection::swapped(&chamfer).constant_offsets(), Some([2.0, 1.0]));
     /// ```
     pub fn swapped(section: &Arc<BlendSection>) -> Arc<BlendSection> {
+        BlendSection::similar(section, 1.0, true)
+    }
+
+    /// The cross section of the image of a blend under a similarity: every course of a length (the radius, the
+    /// offsets) multiplied by `factor`, the shape `rho` of a conic kept, and with `mirrored` its sides exchanged
+    /// ([`BlendSection::swapped`]). A circle and a conic under a factor of exactly 1, and a chamfer under it without a
+    /// mirror, stay the shared section they are.
+    ///
+    /// # Cost
+    /// O(1) for a circle and a conic under the factor 1; a clone of the courses otherwise.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::sync::Arc;
+    ///
+    /// use pm_geometry::{BlendSection, Law};
+    ///
+    /// let chamfer = Arc::new(BlendSection::Chamfer(Law::Constant(1.0), Law::Constant(2.0)));
+    /// assert_eq!(BlendSection::similar(&chamfer, 3.0, true).constant_offsets(), Some([6.0, 3.0]));
+    /// ```
+    pub fn similar(section: &Arc<BlendSection>, factor: f64, mirrored: bool) -> Arc<BlendSection> {
+        let unit = compare_exact(factor, 1.0, "a length factor, exactly 1 for a rigid motion") == Ordering::Equal;
         match section.as_ref() {
-            BlendSection::Circular(_) | BlendSection::Conic { .. } => section.clone(),
-            BlendSection::Chamfer(left, right) => Arc::new(BlendSection::Chamfer(right.clone(), left.clone())),
+            BlendSection::Circular(_) | BlendSection::Conic { .. } if unit => section.clone(),
+            BlendSection::Chamfer(..) if unit && !mirrored => section.clone(),
+            BlendSection::Circular(radius) => Arc::new(BlendSection::Circular(radius.scaled(factor))),
+            BlendSection::Conic { radius, rho } => Arc::new(BlendSection::Conic {
+                radius: radius.scaled(factor),
+                rho: *rho,
+            }),
+            BlendSection::Chamfer(left, right) => {
+                let (left, right) = (left.scaled(factor), right.scaled(factor));
+                Arc::new(if mirrored {
+                    BlendSection::Chamfer(right, left)
+                } else {
+                    BlendSection::Chamfer(left, right)
+                })
+            }
         }
     }
 

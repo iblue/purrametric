@@ -49,6 +49,7 @@ function emptyView(kind: ModelView['kind']): ModelView {
     removedFaces: [],
     sketches: [],
     planes: [],
+    points: [],
     threads: [],
     looks: [],
     faceLooks: [],

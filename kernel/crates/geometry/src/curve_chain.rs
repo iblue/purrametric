@@ -175,12 +175,16 @@ impl ChainPiece {
         self.curve.length(self.t0, self.t1)
     }
 
-    /// The same piece under the motion `t`: the curve transformed, the range and the direction kept.
-    pub fn transformed(&self, t: &Transform) -> ChainPiece {
-        ChainPiece {
-            curve: self.curve.transformed(t),
+    /// The same piece under the similarity `t`: the image of the curve ([`CurveEval::similar`]), the range times its
+    /// parameter factor, the direction kept. Empty where the curve has no image.
+    pub fn similar(&self, t: &Transform) -> Option<ChainPiece> {
+        let k = self.curve.parameter_factor(t);
+        Some(ChainPiece {
+            curve: self.curve.similar(t)?,
+            t0: self.t0 * k,
+            t1: self.t1 * k,
             ..self.clone()
-        }
+        })
     }
 }
 
@@ -648,16 +652,49 @@ impl CurveChain {
         (CurveChain::new(pieces, false), origin)
     }
 
-    /// The same chain under the motion `t`: the curves transformed, the parameter kept.
+    /// The factor by which the image under the similarity `t` multiplies the parameter of the chain
+    /// ([`CurveChain::similar`]): the only piece of a chain keeps the parameter of its curve, so its factor; every other
+    /// chain runs at the speed 1 at its joints, so its parameter is a length and grows with the length factor of `t`.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn parameter_factor(&self, t: &Transform) -> f64 {
+        match (self.pieces.as_slice(), self.maps.as_slice()) {
+            ([piece], [map]) if map.identity => piece.curve.parameter_factor(t),
+            _ => t.length_factor(),
+        }
+    }
+
+    /// The same chain under the similarity `t`: the image of every piece ([`ChainPiece::similar`]), and the maps onto
+    /// the parameter of the chain multiplied by its factor ([`CurveChain::parameter_factor`]): every speed grows with
+    /// the length factor, so a width grows with it for the speed 1 at the joints to stay, and the ratio of the speeds
+    /// at the ends of a piece stays. A rigid motion keeps the parameter. Empty where a curve has no image.
+    pub fn similar(&self, t: &Transform) -> Option<CurveChain> {
+        let k = self.parameter_factor(t);
+        Some(CurveChain {
+            pieces: self.pieces.iter().map(|p| p.similar(t)).collect::<Option<_>>()?,
+            closed: self.closed,
+            maps: self
+                .maps
+                .iter()
+                .map(|m| PieceMap {
+                    from: m.from * k,
+                    width: m.width * k,
+                    ..*m
+                })
+                .collect(),
+        })
+    }
+
+    /// The same chain under the rigid motion `t`, the parameter kept: [`CurveChain::similar`] with the factor 1, which
+    /// every chain has.
     ///
     /// # Preconditions
-    /// `t` keeps lengths (a rigid motion, possibly with a mirror), so that it keeps the speeds of the curves.
+    /// `t` is a rigid motion, a reflection allowed.
     pub fn transformed(&self, t: &Transform) -> CurveChain {
-        CurveChain {
-            pieces: self.pieces.iter().map(|p| p.transformed(t)).collect(),
-            closed: self.closed,
-            maps: self.maps.clone(),
-        }
+        crate::frame::assert_rigid(t);
+        self.similar(t)
+            .expect("a rigid motion keeps every parametrization, so every chain has its image")
     }
 
     /// The piece at the parameter `s` of the chain and the parameter of its curve there. An open chain goes on beyond

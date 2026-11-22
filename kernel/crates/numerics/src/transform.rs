@@ -120,6 +120,25 @@ impl Transform {
         }
     }
 
+    /// The uniform scaling by `factor` about `centre`: p ↦ centre + factor · (p − centre); `centre` stays where it is.
+    ///
+    /// # Preconditions
+    /// `factor` is finite and not zero; `centre` is finite.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// let t = Transform::from_scale_about(Vec3::new(1.0, 2.0, 0.0), 3.0);
+    /// assert_eq!(t.apply_point(Vec3::new(1.0, 2.0, 0.0)), Vec3::new(1.0, 2.0, 0.0));
+    /// assert_eq!(t.apply_point(Vec3::new(2.0, 2.0, 0.0)), Vec3::new(4.0, 2.0, 0.0));
+    /// ```
+    pub fn from_scale_about(centre: Vec3, factor: f64) -> Transform {
+        Transform::from_translation(-centre)
+            .then(&Transform::from_scale(factor))
+            .then(&Transform::from_translation(centre))
+    }
+
     /// The reflection in the plane through `point` with the normal `normal`: p ↦ p − 2 ((p − point) · n) n for the
     /// unit normal n, the Householder matrix I − 2 n nᵀ as the linear part. Applied twice it is the identity. For a
     /// normal along an axis of the world the linear part is exact: a diagonal of 1 and one −1.
@@ -181,6 +200,43 @@ impl Transform {
     #[inline]
     pub fn apply_vector(&self, v: Vec3) -> Vec3 {
         self.linear * v
+    }
+
+    /// The factor by which the transform multiplies every length: its scale s ([`Transform::scale`]), and exactly 1 for
+    /// a rigid motion ([`Transform::is_rigid`]), whose scale differs from 1 only by the rounding of its matrix. What
+    /// the image of a curve or a surface multiplies by its scale (a radius, a parameter that is a length) is multiplied
+    /// by this factor, so that a rigid motion keeps it bit for bit.
+    ///
+    /// # Cost
+    /// O(1), one square root.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// assert_eq!(Transform::from_rotation(Vec3::Z, 0.3).length_factor(), 1.0);
+    /// assert_eq!(Transform::from_scale(-2.5).length_factor(), 2.5);
+    /// ```
+    pub fn length_factor(&self) -> f64 {
+        if self.is_rigid() { 1.0 } else { self.scale() }
+    }
+
+    /// The image of the direction `v` under the orthogonal part Q of the transform, the linear part divided by its
+    /// [`Transform::length_factor`]: a unit vector stays a unit vector, and a rigid motion gives
+    /// [`Transform::apply_vector`] exactly. E.g. the axes of a frame and the direction of a line.
+    ///
+    /// # Cost
+    /// O(1).
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Transform, Vec3};
+    ///
+    /// assert_eq!(Transform::from_scale(4.0).apply_direction(Vec3::X), Vec3::X);
+    /// assert_eq!(Transform::from_scale(-4.0).apply_direction(Vec3::X), -Vec3::X);
+    /// ```
+    pub fn apply_direction(&self, v: Vec3) -> Vec3 {
+        self.apply_vector(v) * (1.0 / self.length_factor())
     }
 
     /// The transformed normal, normalized. For a similarity this is [`Transform::apply_vector`], normalized; under a
@@ -360,6 +416,25 @@ mod tests {
     #[should_panic(expected = "normal of a mirror plane")]
     fn a_reflection_without_a_normal_is_a_bug() {
         Transform::from_reflection(Vec3::ZERO, Vec3::ZERO);
+    }
+
+    #[test]
+    fn a_scaling_about_a_centre_keeps_it_and_scales_from_it() {
+        let centre = Vec3::new(3.0, -1.0, 2.0);
+        let t = Transform::from_scale_about(centre, 0.5);
+        assert!(close(t.apply_point(centre), centre));
+        assert!(close(t.apply_point(centre + Vec3::Y * 4.0), centre + Vec3::Y * 2.0));
+        assert_eq!(t.length_factor(), 0.5);
+        assert!(close(t.apply_direction(Vec3::Z), Vec3::Z));
+        let motion = Transform::from_rotation(Vec3::new(1.0, 2.0, 3.0), 0.4);
+        assert_eq!(
+            motion.length_factor(),
+            1.0,
+            "a rigid motion is the special case of the factor 1"
+        );
+        assert_eq!(motion.apply_direction(Vec3::X), motion.apply_vector(Vec3::X));
+        let scaled = motion.then(&Transform::from_scale(3.0));
+        assert!(close(scaled.apply_direction(Vec3::X), motion.apply_vector(Vec3::X)));
     }
 
     #[test]

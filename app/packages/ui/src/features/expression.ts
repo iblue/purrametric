@@ -11,7 +11,7 @@
  * g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a percentage is entered in percent
  * and sent as a share.
  */
-export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent';
+export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor';
 
 /** Percent per share. */
 const PERCENT_PER_SHARE = 100;
@@ -221,6 +221,7 @@ export function displayValue(unit: ExpressionUnit, value: number): number {
     case 'length':
     case 'curvature':
     case 'gaussianCurvature':
+    case 'factor':
       return value;
   }
 }
@@ -242,6 +243,7 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
     case 'length':
     case 'curvature':
     case 'gaussianCurvature':
+    case 'factor':
       return entered;
   }
 }
@@ -253,10 +255,11 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
  * and negative ones too (e.g. the twist of a sweep, which turns either way and through any number of turns), `acute`
  * an angle above 0 and below a right angle (the angle of a chamfer), `belowHalfTurn` an angle above 0 and below a half
  * turn (the full angle of a cone, e.g. of a countersink or a drill point, or the angle between two lines of a sketch),
- * `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc). Whether a value of the range is
- * valid for the model is the kernel's decision.
+ * `belowFullTurn` an angle above 0 and below a full turn (the opening angle of an arc), `share` a share from 0 to the
+ * whole, 1 on the wire (where a construction point lies along its curve). Whether a value of the range is valid for the
+ * model is the kernel's decision.
  */
-export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn';
+export type ValueRange = 'positive' | 'nonNegative' | 'any' | 'acute' | 'belowHalfTurn' | 'belowFullTurn' | 'share';
 
 /** A right angle on the wire: the end of the `acute` range, by the definition of an acute angle. */
 export const RIGHT_ANGLE = Math.PI / 2;
@@ -297,6 +300,10 @@ export function enteredWireValue(text: string, unit: ExpressionUnit, range: Valu
     case 'belowFullTurn': {
       const value = wireValue(unit, entered);
       return value > 0 && value < FULL_TURN ? value : null;
+    }
+    case 'share': {
+      const value = wireValue(unit, entered);
+      return value >= 0 && value <= 1 ? value : null;
     }
   }
 }

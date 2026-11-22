@@ -6,6 +6,7 @@ import type { FaceMesh } from "./FaceMesh";
 import type { LookView } from "./LookView";
 import type { NameId } from "./NameId";
 import type { PlaneDisplay } from "./PlaneDisplay";
+import type { PointDisplay } from "./PointDisplay";
 import type { SketchDisplay } from "./SketchDisplay";
 import type { ThreadView } from "./ThreadView";
 import type { ViewKind } from "./ViewKind";
@@ -43,6 +44,10 @@ sketches: Array<SketchDisplay>,
  * The construction planes of the state. Always complete; planes are few and small.
  */
 planes: Array<PlaneDisplay>, 
+/**
+ * The construction points of the state. Always complete; points are few and small.
+ */
+points: Array<PointDisplay>, 
 /**
  * The cosmetic threads on the faces of the state, by the features that made them in the order of regeneration.
  * Always complete; threads are few, and their faces are names.

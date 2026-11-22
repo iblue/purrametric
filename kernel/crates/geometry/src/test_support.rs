@@ -255,6 +255,12 @@ pub fn motion() -> Transform {
         .then(&Transform::from_translation(Vec3::new(3.0, -1.0, 2.0)))
 }
 
+/// A scaling by 2.5 about the point (1, −2, 0.5): a similarity that is no rigid motion, e.g. to check the images of
+/// curves and surfaces against those of rigid motions.
+pub fn scaling() -> Transform {
+    Transform::from_scale_about(Vec3::new(1.0, -2.0, 0.5), 2.5)
+}
+
 /// A reflection in the plane x = 1.
 pub fn reflection() -> Transform {
     Transform::from_reflection(Vec3::X, Vec3::X)
@@ -371,17 +377,31 @@ fn check_in_cone(cone: &NormalCone, direction: Vec3) {
     );
 }
 
-/// The transformed surface evaluates to the transformed points.
+/// The transformed surface evaluates to the transformed points, under `t` and, where the surface has an image under a
+/// scaling ([`SurfaceEval::similar`]), under `t` followed by [`scaling`] at its parameters times their factors: the
+/// rigid motion is the special case of the factor 1.
 pub fn check_surface_transform(s: &impl SurfaceEval, t: &Transform, u: f64, v: f64) {
-    let image = s.transformed(t);
-    let p = t.apply_point(s.eval(u, v));
-    assert!(
-        close3(image.eval(u, v), p, p.length()),
-        "the transformed point at ({u}, {v})"
+    for (t, required) in [(*t, true), (t.then(&scaling()), false)] {
+        let Some(image) = s.similar(&t) else {
+            assert!(!required, "every surface has its image under a rigid motion");
+            continue;
+        };
+        let k = s.parameter_factors(&t);
+        let (ku, kv) = (k.x * u, k.y * v);
+        let p = t.apply_point(s.eval(u, v));
+        assert!(
+            close3(image.eval(ku, kv), p, p.length()),
+            "the transformed point at ({u}, {v})"
+        );
+        let n = image.normal(ku, kv);
+        let expected = t.apply_direction(s.normal(u, v)) * if t.is_mirror() { -1.0 } else { 1.0 };
+        assert!(close3(n, expected, 0.0), "the transformed normal at ({u}, {v})");
+    }
+    assert_eq!(
+        s.transformed(t),
+        s.similar(t).expect("an image"),
+        "the rigid motion is the factor 1"
     );
-    let n = image.normal(u, v);
-    let expected = t.apply_vector(s.normal(u, v)) * if t.is_mirror() { -1.0 } else { 1.0 };
-    assert!(close3(n, expected, 0.0), "the transformed normal at ({u}, {v})");
 }
 
 /// Every derivative up to the maximal order matches the central difference of the derivative one order below.
@@ -445,9 +465,23 @@ pub(crate) fn check_curve_derivative_box(c: &impl CurveEval, t0: f64, t1: f64) {
 /// The transformed curve evaluates to the transformed points.
 #[cfg(test)]
 pub(crate) fn check_curve_transform(c: &impl CurveEval, t: &Transform, at: f64) {
-    let image = c.transformed(t);
-    let p = t.apply_point(c.eval(at));
-    assert!(close3(image.eval(at), p, p.length()), "the transformed point at {at}");
+    for t in [*t, t.then(&scaling())] {
+        let image = c
+            .similar(&t)
+            .expect("every curve of the tests has an image under a similarity");
+        let k = c.parameter_factor(&t);
+        let p = t.apply_point(c.eval(at));
+        assert!(
+            close3(image.eval(k * at), p, p.length()),
+            "the transformed point at {at}"
+        );
+        let speed = image.derivative(k * at) * k;
+        let expected = t.apply_vector(c.derivative(at));
+        assert!(
+            close3(speed, expected, expected.length()),
+            "the transformed tangent at {at}"
+        );
+    }
 }
 
 /// Every derivative matches the central difference, and every sampled point lies in the box.

@@ -205,18 +205,15 @@ impl Frame {
         }
     }
 
-    /// The image under `t`: the origin with `apply_point`, the axes with `apply_vector`, `mirrored` toggled if `t`
-    /// reflects.
-    ///
-    /// # Preconditions
-    /// `t` is a rigid motion ([`Transform::is_rigid`]).
+    /// The image under the similarity `t`: the origin with `apply_point`, the axes with `apply_direction` (turned by the
+    /// orthogonal part of `t`, so that they stay unit vectors), `mirrored` toggled if `t` reflects. A frame has no
+    /// length: a scaling moves its origin only.
     pub fn transformed(&self, t: &Transform) -> Frame {
-        assert_rigid(t);
         Frame {
             origin: t.apply_point(self.origin),
-            x: t.apply_vector(self.x),
-            y: t.apply_vector(self.y),
-            z: t.apply_vector(self.z),
+            x: t.apply_direction(self.x),
+            y: t.apply_direction(self.y),
+            z: t.apply_direction(self.z),
             mirrored: self.mirrored != t.is_mirror(),
         }
     }
@@ -945,10 +942,18 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "rigid motions")]
-    fn transformed_rejects_a_scaling() {
-        let f = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
-        f.transformed(&Transform::from_scale(2.0));
+    fn a_scaling_moves_the_origin_and_keeps_the_axes() {
+        let f = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Z, Vec3::X).expect("not parallel");
+        let scaled = f.transformed(&Transform::from_scale(2.0));
+        assert!(close(scaled.origin(), Vec3::new(2.0, 4.0, 6.0)));
+        assert_eq!((scaled.x(), scaled.y(), scaled.z()), (f.x(), f.y(), f.z()));
+        let motion = Transform::from_rotation(Vec3::new(1.0, 1.0, 0.0), 0.6);
+        let general = f.transformed(&motion.then(&Transform::from_scale(3.0)));
+        let rigid = f.transformed(&motion);
+        assert!(
+            close(general.x(), rigid.x()) && close(general.z(), rigid.z()),
+            "the rigid motion is the factor 1"
+        );
     }
 
     #[test]

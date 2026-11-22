@@ -757,12 +757,19 @@ impl CurveEval for SurfaceCurve {
         self.quadrature_length(t0, t1)
     }
 
-    /// The same curve in the parameter plane on the transformed surface.
-    fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Surface(Arc::new(SurfaceCurve {
+    /// That of its curve in the parameter plane, which keeps it under a similarity.
+    fn parameter_is_length(&self) -> bool {
+        false
+    }
+
+    /// The image of the surface, and the curve in the parameter plane mapped by its factors ([`PCurve::mapped`]); the
+    /// parameter stays, and so does the period it closes with. Empty where that curve has no image.
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        let pcurve = self.pcurve.mapped(1.0, self.surface.parameter_factors(t))?;
+        Some(Curve::Surface(Arc::new(SurfaceCurve {
             closes: self.closes,
-            ..SurfaceCurve::new(self.surface.transformed(t), self.pcurve.clone())
-        }))
+            ..SurfaceCurve::new(self.surface.similar(t)?, pcurve)
+        })))
     }
 
     /// That of the curve in the parameter plane, cut where it leaves the part of the surface that is evaluated

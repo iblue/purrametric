@@ -72,6 +72,7 @@ const ALL_PICK_KINDS: readonly PickKind[] = [
   'region',
   'sketchCurve',
   'sketchPoint',
+  'point',
   'origin',
   'basePlane',
   'debug',
@@ -754,6 +755,7 @@ class ViewerImpl implements Viewer {
             ? activeGeometry.vertices
             : [...activeGeometry.vertices, ...references.flatMap((layer) => layer.geometry.vertices)],
         pickablePoints: this.pickable.has('sketchPoint') ? activeGeometry.sketchPoints : [],
+        constructionPoints: activeGeometry.points,
         codeOf: (name) => this.scene.codeOfName(name),
         debug: this.scene.debug,
         pixel,

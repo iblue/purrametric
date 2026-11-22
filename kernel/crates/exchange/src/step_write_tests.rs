@@ -456,10 +456,12 @@ fn a_mirrored_body_keeps_its_orientation() {
         &[profile, circle(Vec3::new(1.0, 0.9, 0.0), 0.3, Direction::Against)],
         2.5,
     );
-    world.transform_body(
-        solid,
-        &Transform::from_reflection(Vec3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1)),
-    );
+    world
+        .transform_body(
+            solid,
+            &Transform::from_reflection(Vec3::new(0.3, 0.0, 0.0), Vec3::new(1.0, 0.2, 0.1)),
+        )
+        .expect("a rigid motion has an image of every body");
     let mirrored = world.body(solid).faces().any(|f| match f.surface() {
         Surface::Cylinder(c) => c.frame().is_mirrored(),
         Surface::Cone(c) => c.frame().is_mirrored(),

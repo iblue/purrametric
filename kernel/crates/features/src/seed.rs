@@ -199,11 +199,11 @@ impl Seed {
     }
 }
 
-/// Whether `feature` has something that moves with a copy: it changes bodies (no sketch, no construction plane), and
+/// Whether `feature` has something that moves with a copy: it changes bodies (no sketch, no construction plane or point), and
 /// one of its references names an object of a sketch (rule 1) or an object of one of `before`, the seed features
 /// before it (rule 2).
 fn moves(input: &State, feature: &Feature, before: &[&Feature]) -> bool {
-    if matches!(feature, Feature::Sketch(_) | Feature::Plane(_)) {
+    if matches!(feature, Feature::Sketch(_) | Feature::Plane(_) | Feature::Point(_)) {
         return false;
     }
     feature.references().iter().any(|reference| {
@@ -417,7 +417,10 @@ impl Seeds<'_> {
                 }
                 Ok(Copied::Made(
                     ids.iter()
-                        .map(|&body| image(ctx, body, motion, copy.instance.as_ref()))
+                        .map(|&body| {
+                            image(ctx, body, motion, copy.instance.as_ref())
+                                .expect("a rigid motion has an image of every body")
+                        })
                         .collect(),
                 ))
             }

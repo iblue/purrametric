@@ -47,6 +47,7 @@ function kernel(capture: boolean) {
     bounds: null,
     sketches: [],
     planes: [],
+    points: [],
   };
   return (request: Request): ScriptedAnswer => {
     if (request.body.type === 'hello') {

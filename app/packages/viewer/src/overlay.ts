@@ -15,6 +15,8 @@ import { X_AXIS, Y_AXIS, Z_AXIS } from './math/vec3';
 import {
   AXIS_COLORS,
   BASE_PLANE_BORDER,
+  CONSTRUCTION_POINT_LINE,
+  CONSTRUCTION_POINT_RADIUS,
   cssColor,
   ORIGIN_COLOR,
   PLANE_LABEL_FONT,
@@ -53,6 +55,8 @@ export interface OverlayScene {
   readonly vertices: readonly PickPoint[];
   /** The points to pick, which show as dots whether emphasized or not; none if no field takes them. */
   readonly pickablePoints: readonly PickPoint[];
+  /** The construction points of the view, which always show, as rings. */
+  readonly constructionPoints: readonly PickPoint[];
   /** The emphasis code of a name. */
   readonly codeOf: (name: NameId) => number;
   /** The debug values, or none. */
@@ -281,6 +285,14 @@ export function paintOverlay(
     context.beginPath();
     context.arc(s.x, s.y, VERTEX_DOT_RADIUS, 0, 2 * Math.PI);
     context.fill();
+  }
+  for (const point of scene.constructionPoints) {
+    const s = projection.point(point.point);
+    context.strokeStyle = cssColor(entryFor(SKETCH_STROKE, scene.codeOf(point.name)));
+    context.lineWidth = CONSTRUCTION_POINT_LINE;
+    context.beginPath();
+    context.arc(s.x, s.y, CONSTRUCTION_POINT_RADIUS, 0, 2 * Math.PI);
+    context.stroke();
   }
   context.restore();
   paintPlaneLabels(context, projection, scene.planeLabels);

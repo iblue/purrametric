@@ -34,10 +34,10 @@ use pm_features::{
     HoleHead, HoleShape, HoleStart, HollowFeature, HollowSide, KnitFeature, KnitResult, LinearDirection,
     LoftConnection, LoftFeature, LoftPoints, Look, LookAxis, MirrorFeature, ModifiedInstance, Motion,
     OffsetSurfaceFeature, Overflow, Part, PatternFeature, PatternLayout, PlanarSurfaceFeature, PlaneChoice,
-    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, ProfilePoint, ProfileResult, RevolveExtent,
-    RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide, Thread, ThreadDesignation,
-    ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep, TrimSurfaceFeature, TrimTool, UpTo,
-    UpToGiven, Variation, VariedNumber, Vary,
+    PlaneDefinition, PlaneFeature, PlaneMiddle, PointChoice, PointDefinition, PointFeature, ProfilePoint,
+    ProfileResult, RevolveExtent, RevolveFeature, Seed, SketchFeature, SweepFeature, ThickenFeature, ThickenSide,
+    Thread, ThreadDesignation, ThreadExtent, ThreadStandard, ToolOperation, TransformFeature, TrimKeep,
+    TrimSurfaceFeature, TrimTool, UpTo, UpToGiven, Variation, VariedNumber, Vary,
 };
 use pm_font::FontSource;
 use pm_geometry::CubicEnds;
@@ -449,6 +449,12 @@ enum FeatureFile {
         definition: PlaneDefinitionFile,
         flip: bool,
     },
+    Point {
+        name: NameIndex,
+        suppressed: bool,
+        hidden: bool,
+        definition: PointDefinitionFile,
+    },
     /// The seed is `bodies` with the operation of their copies, or the features of `features` or the planes of
     /// `planes` if one of them holds any ([`NameReader::seed`]); files before features and planes as seeds have
     /// neither. `merge`, every body united with its image, is what files before the operation of the copies hold
@@ -858,6 +864,7 @@ enum KindFile {
     SketchPoint,
     Region,
     Plane,
+    Point,
 }
 
 /// The plane a sketch lies on or a construction plane is offset from.
@@ -1130,6 +1137,22 @@ enum MotionFile {
         angle: f64,
         flip: bool,
     },
+    Scale {
+        centre: PointChoiceFile,
+        factor: f64,
+    },
+}
+
+/// How a construction point is made.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum PointDefinitionFile {
+    OnCurve { curve: ReferenceFile, share: f64 },
 }
 
 /// How a construction plane is made.
@@ -2059,6 +2082,17 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
             definition: definition_file(f.definition(), table),
             flip: f.flip(),
         },
+        Feature::Point(f) => FeatureFile::Point {
+            name: table.name(f.header().name()),
+            suppressed: f.header().is_suppressed(),
+            hidden: f.is_hidden(),
+            definition: match f.definition() {
+                PointDefinition::OnCurve { curve, share } => PointDefinitionFile::OnCurve {
+                    curve: reference_file(curve, table),
+                    share: *share,
+                },
+            },
+        },
         Feature::Mirror(f) => FeatureFile::Mirror {
             name: table.name(f.header().name()),
             suppressed: f.header().is_suppressed(),
@@ -2144,6 +2178,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     axis: axis_file(axis, table),
                     angle: *angle,
                     flip: *flip,
+                },
+                Motion::Scale { centre, factor } => MotionFile::Scale {
+                    centre: point_file(centre, table),
+                    factor: *factor,
                 },
             },
             copy: f.copy(),
@@ -2477,6 +2515,7 @@ fn kind_file(kind: EntityKind) -> KindFile {
         EntityKind::SketchPoint => KindFile::SketchPoint,
         EntityKind::Region => KindFile::Region,
         EntityKind::Plane => KindFile::Plane,
+        EntityKind::Point => KindFile::Point,
     }
 }
 
@@ -2999,6 +3038,7 @@ impl NameReader<'_> {
             KindFile::SketchPoint => EntityKind::SketchPoint,
             KindFile::Region => EntityKind::Region,
             KindFile::Plane => EntityKind::Plane,
+            KindFile::Point => EntityKind::Point,
         };
         Ok(Reference::restore(kind, self.at(r.name)?))
     }
@@ -3447,6 +3487,22 @@ impl NameReader<'_> {
                 feature.set_hidden(*hidden);
                 Feature::Plane(feature)
             }
+            FeatureFile::Point {
+                name,
+                hidden,
+                definition,
+                ..
+            } => {
+                let definition = match definition {
+                    PointDefinitionFile::OnCurve { curve, share } => PointDefinition::OnCurve {
+                        curve: self.reference(curve)?,
+                        share: *share,
+                    },
+                };
+                let mut feature = PointFeature::new(self.at(*name)?, definition);
+                feature.set_hidden(*hidden);
+                Feature::Point(feature)
+            }
             FeatureFile::Mirror {
                 name,
                 plane,
@@ -3556,6 +3612,10 @@ impl NameReader<'_> {
                         axis: self.axis(axis)?,
                         angle: *angle,
                         flip: *flip,
+                    },
+                    MotionFile::Scale { centre, factor } => Motion::Scale {
+                        centre: self.point(centre)?,
+                        factor: *factor,
                     },
                 };
                 Feature::Transform(TransformFeature::new(self.at(*name)?, bodies, motion, *copy))
@@ -3746,6 +3806,7 @@ impl NameReader<'_> {
         | FeatureFile::Fillet { suppressed, .. }
         | FeatureFile::Chamfer { suppressed, .. }
         | FeatureFile::Plane { suppressed, .. }
+        | FeatureFile::Point { suppressed, .. }
         | FeatureFile::Mirror { suppressed, .. }
         | FeatureFile::Pattern { suppressed, .. }
         | FeatureFile::DeleteFace { suppressed, .. }

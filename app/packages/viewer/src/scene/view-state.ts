@@ -8,6 +8,7 @@ import type {
   ModelViews,
   NameId,
   PlaneDisplay,
+  PointDisplay,
   Revived,
   SketchDisplay,
   ThreadView,
@@ -67,6 +68,7 @@ export class ViewState {
         for (const region of sketch.regions) names.add(region.name);
       }
       for (const plane of this.view.planes) names.add(plane.name);
+      for (const point of this.view.points) names.add(point.name);
       this.objectNames = names;
     }
     return this.objectNames;
@@ -85,6 +87,11 @@ export class ViewState {
   /** The construction planes that are shown. */
   get planes(): readonly Revived<PlaneDisplay>[] {
     return this.view.planes;
+  }
+
+  /** The construction points that are shown. */
+  get points(): readonly Revived<PointDisplay>[] {
+    return this.view.points;
   }
 
   /** The cosmetic threads on the faces, with their holes. */

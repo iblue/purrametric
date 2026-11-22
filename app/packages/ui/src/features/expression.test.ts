@@ -108,6 +108,20 @@ describe('enteredWireValue', () => {
     expect(enteredWireValue('1200', 'angle', 'belowFullTurn')).toBeNull();
   });
 
+  it('takes a factor as it is, without a unit', () => {
+    expect(enteredWireValue('1.5', 'factor', 'positive')).toBe(1.5);
+    expect(enteredWireValue('2 / 4', 'factor', 'positive')).toBe(0.5);
+    expect(enteredWireValue('0', 'factor', 'positive')).toBeNull();
+  });
+
+  it('takes a share from 0 % to 100 % of the whole and nothing beyond', () => {
+    expect(enteredWireValue('50', 'percent', 'share')).toBe(0.5);
+    expect(enteredWireValue('0', 'percent', 'share')).toBe(0);
+    expect(enteredWireValue('100', 'percent', 'share')).toBe(1);
+    expect(enteredWireValue('101', 'percent', 'share')).toBeNull();
+    expect(enteredWireValue('-1', 'percent', 'share')).toBeNull();
+  });
+
   it('takes zero but no negative value in the range that is not negative', () => {
     expect(enteredWireValue('0', 'length', 'nonNegative')).toBe(0);
     expect(enteredWireValue('0', 'angle', 'nonNegative')).toBe(0);

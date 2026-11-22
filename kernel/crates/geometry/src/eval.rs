@@ -924,12 +924,44 @@ pub trait SurfaceEval {
         })
     }
 
-    /// The image under `t` with the same parametrization: `eval(u, v)` of the result is `t.apply_point(eval(u, v))`.
-    /// The normal stays S_u × S_v of the image, so a reflection turns it against the image of the old normal.
+    /// Whether u and whether v measure a length: then the image under a similarity multiplies them by its factor
+    /// ([`SurfaceEval::parameter_factors`]); an angle or a free parameter stays. A property of the type of the surface
+    /// (and, for a surface built from curves, of theirs).
+    fn parameters_are_lengths(&self) -> [bool; 2];
+
+    /// The factors (k_u, k_v) by which the image under the similarity `t` ([`SurfaceEval::similar`]) multiplies u and
+    /// v: the length factor of `t` ([`Transform::length_factor`]) for a parameter that is a length, 1 otherwise; both 1
+    /// for a rigid motion.
+    ///
+    /// # Cost
+    /// O(1) and that of [`SurfaceEval::parameters_are_lengths`].
+    fn parameter_factors(&self, t: &Transform) -> Vec2 {
+        let [u, v] = self.parameters_are_lengths();
+        let factor = |length: bool| if length { t.length_factor() } else { 1.0 };
+        Vec2::new(factor(u), factor(v))
+    }
+
+    /// The image under the similarity `t`, of the same type, with its parameters multiplied by
+    /// [`SurfaceEval::parameter_factors`] (k_u, k_v): `eval(k_u · u, k_v · v)` of the result is
+    /// `t.apply_point(eval(u, v))`. Every length of the definition is multiplied by the length factor of `t`, every
+    /// direction turned by its orthogonal part. The normal stays S_u × S_v of the image, so a reflection turns it
+    /// against the image of the old normal. Empty where no type represents the image: a curve of its definition whose
+    /// image a curve in the parameter plane does not represent ([`CurveEval::similar`]).
+    ///
+    /// # Cost
+    /// The image of every part of the definition; a procedural surface rebuilds what it keeps.
+    fn similar(&self, t: &Transform) -> Option<Surface>;
+
+    /// The image under the rigid motion `t` with the same parametrization: [`SurfaceEval::similar`] with both factors
+    /// 1, which every surface has.
     ///
     /// # Preconditions
     /// `t` is a rigid motion (scale 1 within the parameter resolution), a reflection allowed.
-    fn transformed(&self, t: &Transform) -> Surface;
+    fn transformed(&self, t: &Transform) -> Surface {
+        crate::frame::assert_rigid(t);
+        self.similar(t)
+            .expect("a rigid motion keeps every parametrization, so every surface has its image")
+    }
 }
 
 /// Why a curve on a surface whose box in the parameter plane lies within the parameter resolution in one direction has
@@ -1396,11 +1428,44 @@ pub trait CurveEval {
         Ok((length, moment))
     }
 
-    /// The image under `t` with the same parametrization.
+    /// Whether the parameter measures a length: then the image under a similarity multiplies it by its factor
+    /// ([`CurveEval::parameter_factor`]); an angle or a free parameter stays. A property of the type of the curve.
+    fn parameter_is_length(&self) -> bool;
+
+    /// The factor k by which the image under the similarity `t` ([`CurveEval::similar`]) multiplies the parameter: the
+    /// length factor of `t` ([`Transform::length_factor`]) for a parameter that is a length, 1 otherwise; 1 for a
+    /// rigid motion.
+    ///
+    /// # Cost
+    /// O(1).
+    fn parameter_factor(&self, t: &Transform) -> f64 {
+        if self.parameter_is_length() {
+            t.length_factor()
+        } else {
+            1.0
+        }
+    }
+
+    /// The image under the similarity `t`, of the same type, with its parameter multiplied by
+    /// [`CurveEval::parameter_factor`] k: `eval(k · t)` of the result is `t.apply_point(eval(t))`. Every length of the
+    /// definition is multiplied by the length factor of `t`, every direction turned by its orthogonal part. Empty
+    /// where no type represents the image: a curve on a surface whose curve in the parameter plane has none
+    /// ([`crate::PCurve::mapped`]).
+    ///
+    /// # Cost
+    /// The image of every part of the definition.
+    fn similar(&self, t: &Transform) -> Option<Curve>;
+
+    /// The image under the rigid motion `t` with the same parametrization: [`CurveEval::similar`] with the factor 1,
+    /// which every curve has.
     ///
     /// # Preconditions
     /// `t` is a rigid motion, a reflection allowed.
-    fn transformed(&self, t: &Transform) -> Curve;
+    fn transformed(&self, t: &Transform) -> Curve {
+        crate::frame::assert_rigid(t);
+        self.similar(t)
+            .expect("a rigid motion keeps every parametrization, so every curve has its image")
+    }
 
     /// The range in which the whole curve appears once: one period [0, P] of a closed curve, otherwise the domain
     /// within [t0, t1] (unbounded for the whole curve), empty where nothing of [t0, t1] lies in it.

@@ -1,5 +1,5 @@
 // Hiding what a feature shows of its own in the 3D view: the sketch of a sketch feature, the construction plane of a
-// plane feature. The modules of those kinds take their commands to hide and show the selected feature from here, so
+// plane feature, the construction point of a point feature. The modules of those kinds take their commands to hide and show the selected feature from here, so
 // that they act alike; hiding regenerates nothing.
 import { type AppState, selectedFeature } from '@purrametric/store';
 
@@ -8,7 +8,7 @@ import type { MessageKey } from '../i18n/i18n';
 import type { FeatureKind } from './feature-module';
 
 /** The kinds of features whose own object can be hidden; the kernel refuses to hide any other. */
-export type HideableKind = Extract<FeatureKind, 'sketch' | 'plane'>;
+export type HideableKind = Extract<FeatureKind, 'sketch' | 'plane' | 'point'>;
 
 /** The id and the texts of a command to hide or to show. */
 export interface HideTexts {

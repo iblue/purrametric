@@ -51,7 +51,7 @@ import {
   upToReference,
 } from './linear-pattern-feature';
 import { DEFAULT_CIRCULAR_COUNT, newCircularPattern, withSpacingMode } from './circular-pattern-feature';
-import { DEFAULT_ANGLE, DEFAULT_DISTANCE, newMotion, newTransform } from './transform-feature';
+import { DEFAULT_ANGLE, DEFAULT_DISTANCE, DEFAULT_FACTOR, newMotion, newTransform } from './transform-feature';
 import { pickedAxis, sameInstance, toggledSkip } from './pattern';
 import { bodiesSeed, type SeedSpec, seedComplete, startingSeed, withSeedKind } from './seed';
 import { DEFAULT_CHAMFER_ANGLE, DEFAULT_CHAMFER_WIDTH, measureOfKind, newChamfer } from './chamfer-feature';
@@ -609,6 +609,7 @@ function stateWithFaces(selection: readonly number[], sheet = false): AppState {
       },
     ],
     planes: [{ name: PLANE, frame: { ...frame, origin: [0, 0, 5] } }],
+    points: [],
   });
   return { ...initial, selection, views: { ...initial.views, Main: main } };
 }
@@ -2284,6 +2285,7 @@ describe('the transform feature', () => {
     expect(newMotion('along')).toEqual({ type: 'along', direction: z, distance: DEFAULT_DISTANCE, flip: false });
     expect(newMotion('between')).toEqual({ type: 'between', from: { type: 'origin' }, to: { type: 'origin' } });
     expect(newMotion('rotate')).toEqual({ type: 'rotate', axis: z, angle: DEFAULT_ANGLE, flip: false });
+    expect(newMotion('scale')).toEqual({ type: 'scale', centre: { type: 'origin' }, factor: DEFAULT_FACTOR });
   });
 
   it('is complete with a body', () => {
@@ -2310,6 +2312,12 @@ describe('the transform feature', () => {
     const rotate = { ...moved, motion: newMotion('rotate') };
     const [, axis] = FEATURES.transform.fields(rotate);
     expect(axis?.pick(rotate, { kind: 'region', name: 6 }, state)).toBeNull();
+    const scale = { ...moved, motion: newMotion('scale') };
+    const [, centre] = FEATURES.transform.fields(scale);
+    expect(centre?.pick(scale, { kind: 'point', name: 14 }, state)).toEqual({
+      ...scale,
+      motion: { type: 'scale', centre: { type: 'on', reference: 14 }, factor: DEFAULT_FACTOR },
+    });
     expect(both && SPEC_NAMES.names(both)).toEqual([9, 12, 13]);
     expect(both && SPEC_NAMES.renamed(both, (name) => name + 100)).toEqual({
       ...between,

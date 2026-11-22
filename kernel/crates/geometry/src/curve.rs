@@ -5,8 +5,9 @@ use std::fmt;
 use std::sync::Arc;
 
 use pm_numerics::{
-    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Quadrature, Range, SolveError,
-    Transform, UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter, smaller_exact, sqrt,
+    Box3, Comparison, KRONROD_EXACT_DEGREE, LINEAR_RESOLUTION, MODEL_EXTENT, Placement, Quadrature, Range, Roots,
+    SolveError, Transform, UpperBound, Vec3, classify, compare_exact, cos_sin_derivative, same_parameter,
+    smaller_exact, sqrt,
 };
 use pm_trace::{Counter, Trace};
 
@@ -17,7 +18,7 @@ use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
-use crate::frame::{Frame, assert_rigid};
+use crate::frame::Frame;
 use crate::knots::MAX_NURBS_DEGREE;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -365,11 +366,12 @@ impl CurveEval for Curve {
         each!(self, c => c.length(t0, t1))
     }
 
-    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
-    /// check it), then forwards.
-    fn transformed(&self, t: &Transform) -> Curve {
-        assert_rigid(t);
-        each!(self, c => c.transformed(t))
+    fn parameter_is_length(&self) -> bool {
+        each!(self, c => c.parameter_is_length())
+    }
+
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        each!(self, c => c.similar(t))
     }
 
     fn held_range(&self) -> Option<Range> {
@@ -780,6 +782,79 @@ impl Curve {
             out[3] = (d.at(2).dot(d.at(2)) + d.at(1).dot(d.at(3)) - out[2] * out[2]) / speed;
         }
         Ok(out)
+    }
+
+    /// The parameter where the arc length from `t0` is the share `share` of the length over [t0, t1]: the point that
+    /// divides the curve between them by length, e.g. its middle at the share 0.5. The root of s(t) − share · L, with s
+    /// the arc length from `t0` ([`Curve::arc_length_from`]) and L the length over [t0, t1], found with the speed as its
+    /// derivative ([`Roots::find_in`]) to within the linear resolution of length. On a line and a circle, whose
+    /// parameter is proportional to the arc length, the same in closed form, t0 + share · (t1 − t0).
+    ///
+    /// # Parameters
+    /// - `t0`, `t1`: the range the share is taken of, from its start.
+    /// - `share`: the share of the length from `t0`, from 0 (at `t0`) to 1 (at `t1`).
+    ///
+    /// # Returns
+    /// The parameter in [t0, t1].
+    ///
+    /// # Preconditions
+    /// t0 < t1, both finite and in the domain; 0 ≤ `share` ≤ 1.
+    ///
+    /// # Errors
+    /// [`SolveError::NotConverged`] if a length does not converge ([`CurveEval::length`]).
+    ///
+    /// # Cost
+    /// O(1) on a line and a circle; otherwise one length per step of the root search, a few dozen at most.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_geometry::{Circle, Curve, Frame};
+    /// use pm_numerics::Vec3;
+    ///
+    /// // A third of the length of a quarter circle lies a third of its angle along.
+    /// let frame = Frame::new(Vec3::ZERO, Vec3::Z, Vec3::X).expect("not parallel");
+    /// let circle = Curve::Circle(Circle::new(frame, 2.0));
+    /// let t = circle.at_length_share(0.0, std::f64::consts::FRAC_PI_2, 1.0 / 3.0).expect("closed form");
+    /// assert!((t - std::f64::consts::FRAC_PI_6).abs() < 1e-15);
+    /// ```
+    pub fn at_length_share(&self, t0: f64, t1: f64, share: f64) -> Result<f64, SolveError> {
+        let within = compare_exact(
+            share,
+            0.0,
+            "a share as the caller gives it, against the start of the range",
+        ) != Ordering::Less
+            && compare_exact(
+                share,
+                1.0,
+                "a share as the caller gives it, against the end of the range",
+            ) != Ordering::Greater;
+        assert!(within, "a share of a length lies in [0, 1], not {share}");
+        match self {
+            Curve::Line(_) | Curve::Circle(_) => Ok(t0 + share * (t1 - t0)),
+            Curve::Ellipse(_) | Curve::Nurbs(_) | Curve::Surface(_) => self.at_length_share_searched(t0, t1, share),
+        }
+    }
+
+    /// [`Curve::at_length_share`] by the search for the root, on every type: the general case its closed forms are
+    /// tested against.
+    ///
+    /// # Errors
+    /// As for [`Curve::at_length_share`].
+    fn at_length_share_searched(&self, t0: f64, t1: f64, share: f64) -> Result<f64, SolveError> {
+        let target = share * self.length(t0, t1)?;
+        let mut failed = None;
+        let f = |t: f64| match self.arc_length_from(t0, t, 1) {
+            Ok([s, speed, ..]) => (s - target, speed),
+            Err(error) => {
+                failed = Some(error);
+                (f64::NAN, f64::NAN)
+            }
+        };
+        let root = Roots::find_in(f, t0, t1, LINEAR_RESOLUTION);
+        match failed {
+            Some(error) => Err(error),
+            None => root,
+        }
     }
 
     /// The fourth derivative C⁗(t), one order above [`MAX_DERIVATIVE_ORDER`]: for whoever differentiates a frame that
@@ -1435,6 +1510,44 @@ mod tests {
         // Lower orders leave the slots above them 0, and the length alone needs no derivative.
         let [_, _, s2, s3] = tilted_ellipse().arc_length_from(0.0, 1.0, 1).expect("converges");
         assert_eq!((s2, s3), (0.0, 0.0));
+    }
+
+    #[test]
+    fn a_share_of_the_length_divides_the_curve_by_length() {
+        for (curve, t0, t1) in [(tilted_ellipse(), 0.4, 2.9), (quintic(), 0.1, 0.9)] {
+            let whole = curve.length(t0, t1).expect("converges");
+            for share in [0.0, 0.25, 0.5, 0.8, 1.0] {
+                let t = curve.at_length_share(t0, t1, share).expect("converges");
+                assert!((t0..=t1).contains(&t));
+                let part = curve.length(t0, t).expect("converges");
+                assert!(
+                    (part - share * whole).abs() < LINEAR_RESOLUTION,
+                    "{share}: {part} of {whole}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_closed_form_of_a_share_is_the_searched_one() {
+        let frame = Frame::new(Vec3::new(1.0, 2.0, 3.0), Vec3::Y, Vec3::Z).expect("not parallel");
+        let line = Curve::Line(Line::new(Vec3::new(1.0, -2.0, 0.5), Vec3::new(0.6, 0.0, 0.8)));
+        for (curve, t0, t1) in [(Curve::Circle(Circle::new(frame, 7.0)), -1.0, 4.5), (line, -3.0, 11.0)] {
+            for share in [0.0, 0.3, 0.5, 1.0] {
+                let closed = curve.at_length_share(t0, t1, share).expect("closed form");
+                let searched = curve.at_length_share_searched(t0, t1, share).expect("converges");
+                assert!(
+                    curve.eval(closed).dist(curve.eval(searched)) < LINEAR_RESOLUTION,
+                    "{share}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a share of a length lies in [0, 1]")]
+    fn a_share_beyond_the_range_is_a_bug() {
+        let _ = tilted_ellipse().at_length_share(0.0, 1.0, 1.5);
     }
 
     #[test]
