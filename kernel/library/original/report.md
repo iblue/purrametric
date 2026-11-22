@@ -1,50 +1,50 @@
 # Library
 
-10000 parts, 7461 supported.
+10000 parts, 7557 supported.
 
 | Outcome | Parts |
 |---|---|
 | Bug | 7 |
-| Built | 297 |
-| Correct | 6138 |
-| FeatureFailed | 234 |
+| Built | 342 |
+| Correct | 6140 |
+| FeatureFailed | 241 |
 | Invalid | 3 |
-| ReferenceFailed | 694 |
-| TranslationFailed | 88 |
-| Unsupported | 2539 |
+| ReferenceFailed | 734 |
+| TranslationFailed | 90 |
+| Unsupported | 2443 |
 
-Correct among the supported parts: 82.3 %.
+Correct among the supported parts: 81.2 %.
 
 ## Regressions
 
 
-0 regressions, 153 improvements.
+0 regressions, 2 improvements.
 
 ## Unsupported
 
 | Parts | Reason | Example |
 |---|---|---|
 | 565 | skFitSpline | 00004129 |
-| 342 | shell | 00000316 |
-| 329 | skText | 00009907 |
-| 160 | an imprint face that names several regions | 00008265 |
+| 345 | shell | 00000316 |
+| 332 | skText | 00009907 |
+| 162 | an imprint face that names several regions | 00008265 |
 | 146 | an imprint edge named by the order of intersections | 00007485 |
-| 117 | transform | 00004391 |
+| 118 | transform | 00004391 |
 | 101 | extrude hasDraft true | 00009109 |
-| 92 | extrude bodyType ToolBodyType.SURFACE | 00001048 |
-| 90 | face disambiguation TDD | 00006543 |
-| 73 | extrude second direction on the side of the first | 00030910 |
+| 91 | face disambiguation TDD | 00006543 |
+| 75 | extrude second direction on the side of the first | 00008944 |
 | 42 | edge query makeQuery SWEPT_EDGE | 00006068 |
 | 39 | a region closed by the face of the sketch | 00022157 |
 | 36 | imprint of model geometry makeQuery IMPRINT | 00002289 |
 | 34 | skEllipticalArc | 00031269 |
 | 27 | loft face section | 00016167 |
+| 25 | fillet crossSection FilletCrossSection.CONIC | 00023477 |
 
 ## TranslationFailed
 
 | Parts | Reason | Example |
 |---|---|---|
-| 40 | an edge or a face named so | 00012562 |
+| 41 | an edge or a face named so | 00012562 |
 | 13 | a face named so | 00007418 |
 | 8 | a region | 00053336 |
 | 4 | the plane of a sketch | 00262884 |
@@ -57,8 +57,8 @@ Correct among the supported parts: 82.3 %.
 | 1 | Extrude | 00081238 |
 | 1 | a line named so | 00734220 |
 | 1 | a single plane named so | 00715831 |
+| 1 | a sketch with curves | 00291471 |
 | 1 | no feature FCSgfiYEbyqsPuG_ | 00834456 |
-| 1 | no feature FXLR | 00544374 |
 
 ## FeatureFailed
 
@@ -69,7 +69,7 @@ Correct among the supported parts: 82.3 %.
 | 18 | Fillet Operation.Blend.TooBig | 00039521 |
 | 17 | Chamfer Operation.Blend.Unclosed | 00047613 |
 | 15 | Fillet Operation.Blend.NoCap | 00029289 |
-| 10 | Fillet Operation.Blend.NotManifold | 00053161 |
+| 11 | Fillet Operation.Blend.NotManifold | 00053161 |
 | 9 | Fillet Operation.Blend.Unsupported.Support | 00088895 |
 | 8 | Extrude Operation.Boolean.NotManifold | 00189517 |
 | 8 | Sweep Operation.Sweep.AxisNotInPlane | 00030209 |
@@ -78,7 +78,7 @@ Correct among the supported parts: 82.3 %.
 | 6 | Fillet Operation.Blend.Unsupported.RunOut | 00423471 |
 | 5 | Chamfer Operation.Blend.NoCap | 00055954 |
 | 5 | Chamfer Operation.Blend.NotManifold | 00423125 |
-| 4 | Chamfer Operation.Blend.Breakthrough | 00020712 |
+| 5 | Revolve Operation.Sweep.AxisNotInPlane | 00140218 |
 
 ## Bug
 
@@ -101,9 +101,10 @@ Correct among the supported parts: 82.3 %.
 
 | Parts | Reason | Example |
 |---|---|---|
-| 383 | Nurbs( | 00000716 |
-| 233 | Unsupported( | 00001406 |
+| 387 | Nurbs( | 00000716 |
+| 236 | Unsupported( | 00001406 |
 | 75 | Malformed( | 00002691 |
+| 33 | NoSolid | 00090218 |
 | 2 | panic | 00028825 |
 | 1 | Import(VertexOffCurve { edge | 00725119 |
 
@@ -113,6 +114,7 @@ Correct among the supported parts: 82.3 %.
 |---|---|---|
 | 155 | volume | 00026284 |
 | 34 | 2 bodies (2 solids) instead of 1 solids | 00005667 |
+| 25 | 2 bodies (1 solids) instead of 1 solids | 00036121 |
 | 20 | area | 00020283 |
 | 13 | 1 bodies (1 solids) instead of 2 solids | 00025350 |
 | 10 | 3 bodies (3 solids) instead of 1 solids | 00005221 |
@@ -120,29 +122,28 @@ Correct among the supported parts: 82.3 %.
 | 4 | 2 bodies (2 solids) instead of 3 solids | 00012830 |
 | 4 | centroid [- | 00240492 |
 | 3 | 1 bodies (1 solids) instead of 3 solids | 00127481 |
+| 3 | 3 bodies (1 solids) instead of 1 solids | 00212927 |
+| 3 | 3 bodies (2 solids) instead of 2 solids | 00271621 |
 | 3 | 3 bodies (3 solids) instead of 2 solids | 00096676 |
-| 3 | 5 bodies (5 solids) instead of 4 solids | 00253169 |
-| 3 | 6 bodies (6 solids) instead of 1 solids | 00117399 |
-| 3 | 7 bodies (7 solids) instead of 1 solids | 00384666 |
-| 2 | 11 bodies (11 solids) instead of 1 solids | 00131012 |
-| 2 | 2 bodies (2 solids) instead of 4 solids | 00640514 |
+| 3 | 5 bodies (1 solids) instead of 1 solids | 00099635 |
+| 3 | 5 bodies (4 solids) instead of 4 solids | 00024417 |
 
 ## Slowest parts
 
 | Part | Time (ms) | Outcome |
 |---|---|---|
-| 00013409 | 44973 | ReferenceFailed |
-| 00006379 | 35246 | Correct |
-| 00007010 | 20153 | TranslationFailed |
-| 00546993 | 10626 | Correct |
-| 00589301 | 9993 | FeatureFailed |
-| 00940605 | 9463 | ReferenceFailed |
-| 00184895 | 9157 | Unsupported |
-| 00229646 | 7487 | Unsupported |
-| 00124464 | 7333 | ReferenceFailed |
-| 00452216 | 7295 | ReferenceFailed |
-| 00297916 | 5973 | Correct |
-| 00518456 | 5884 | Correct |
-| 00600312 | 5785 | Correct |
-| 00161552 | 3788 | Bug |
-| 00678799 | 3761 | Correct |
+| 00013409 | 62629 | ReferenceFailed |
+| 00006379 | 54684 | Correct |
+| 00007010 | 19574 | TranslationFailed |
+| 00184895 | 14576 | Unsupported |
+| 00856629 | 12062 | Invalid |
+| 00297916 | 11813 | Correct |
+| 00229646 | 10029 | Unsupported |
+| 00124464 | 8884 | ReferenceFailed |
+| 00940605 | 7541 | ReferenceFailed |
+| 00452216 | 7472 | ReferenceFailed |
+| 00398403 | 7127 | Correct |
+| 00983168 | 6484 | Unsupported |
+| 00283098 | 5958 | FeatureFailed |
+| 00406808 | 5556 | ReferenceFailed |
+| 00100012 | 5163 | Correct |

@@ -37,7 +37,7 @@ impl Builder<'_> {
         for (key, value) in entries {
             let supported = match key.as_str() {
                 "profiles" | "path" | "operationType" | "surfaceProfiles" | "surfaceOperationType" => true,
-                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID")),
+                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
                 "keepProfileOrientation" => *value == Expr::Bool(false),
                 "defaultScope" => *value == Expr::Bool(true),
                 _ => false,

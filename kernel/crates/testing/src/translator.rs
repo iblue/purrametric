@@ -85,7 +85,7 @@ use pm_sketch::{
     ArcEntity, CircleEntity, DerivationKind, EllipseEntity, EntityGeometry, EntityId, LineEntity, PointEntity, Region,
     Sketch, SketchEdit, SketchObject, SketchRef, SketchSegment,
 };
-use pm_topology::{BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
+use pm_topology::{BodyKind, BodyRef, Direction, EdgeId, EdgeRef, FaceId, FaceRef, LaneRef, World};
 
 use crate::featurescript::{Call, Expr, read_program};
 use crate::sketch_sources::{CircleDirections, SketchSources};
@@ -93,6 +93,7 @@ use crate::sketch_sources::{CircleDirections, SketchSources};
 mod bodies;
 mod face_profile;
 mod hole;
+mod surface;
 mod sweep;
 
 use hole::hole_instance;
@@ -838,8 +839,8 @@ impl Builder<'_> {
     ///   bound (`secondDirectionBoundEntityFace`, …), against the normal unless `secondDirectionOppositeDirection` is
     ///   false.
     /// - `operationType` and the scope of the operation ([`Builder::sweep`]).
-    /// - `bodyType` only `SOLID`, the default. The parameters of a surface (`surfaceEntities`, `surfaceOperationType`)
-    ///   are ignored for a solid, as for a revolve.
+    /// - `bodyType` `SOLID`, the default, or `SURFACE` ([`Builder::surface`]). The parameters of a surface
+    ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid, as for a revolve.
     ///
     /// Only the entity of the bound in effect is read; the entities of the other bounds (`endBoundEntityFace` beside
     /// `UP_TO_BODY`, `endBoundEntity` beside `UP_TO_NEXT`, …) are ignored, as `offsetDistance` without `hasOffset`.
@@ -891,7 +892,7 @@ impl Builder<'_> {
                     *value == Expr::Bool(false)
                 }
                 "surfaceEntities" | "surfaceOperationType" => true,
-                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID")),
+                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
                 _ => false,
             };
             if !supported {
@@ -1040,8 +1041,8 @@ impl Builder<'_> {
     /// - `oppositeDirection` turns the other way about the axis, as the kernel's `flip`.
     /// - `operationType` and the scope of the operation as for an extrude ([`Builder::sweep`]); only the default
     ///   scope, all parts.
-    /// - `bodyType` only `SOLID`, the default. The parameters of a surface (`surfaceEntities`,
-    ///   `surfaceOperationType`) are ignored for a solid.
+    /// - `bodyType` `SOLID`, the default, or `SURFACE` ([`Builder::surface`]). The parameters of a surface
+    ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] for a parameter or a value the kernel does not have, each with its own
@@ -1068,7 +1069,7 @@ impl Builder<'_> {
                 | "operationType"
                 | "surfaceEntities"
                 | "surfaceOperationType" => true,
-                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID")),
+                "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
                 "defaultScope" => *value == Expr::Bool(true),
                 _ => false,
             };
@@ -1464,6 +1465,9 @@ impl Builder<'_> {
     /// [`TranslationError::Query`] if the entities name no region; [`TranslationError::Unsupported`] for another
     /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`].
     fn sweep(&mut self, id: &str, map: &Expr, sweep: &Sweep) -> Step {
+        if matches!(map.get("bodyType"), Some(Expr::Name(n)) if n.ends_with(".SURFACE")) {
+            return self.surface(id, map, sweep);
+        }
         let what = sweep.what();
         let entities = map
             .get(sweep.regions_key())
@@ -1531,7 +1535,7 @@ impl Builder<'_> {
         trial: &dyn Fn(ToolOperation) -> Feature,
         apart: &dyn Fn(&[Name], usize) -> bool,
     ) -> Result<ToolOperation, TranslationError> {
-        let all = self.body_names();
+        let all = self.solid_names();
         let scope = if kind == ResultKind::Add {
             self.touched(trial, apart, all.clone())
         } else {
@@ -2903,13 +2907,16 @@ impl Builder<'_> {
         touched
     }
 
-    /// The names of the bodies of the current state.
-    fn body_names(&self) -> Vec<Name> {
+    /// The names of the solids of the current state: the bodies an operation on solids acts on, as CADFS's
+    /// scope of a solid feature holds its parts and not its surfaces.
+    fn solid_names(&self) -> Vec<Name> {
         let state = self.state();
         state
             .bodies()
             .iter()
-            .map(|&b| state.world().body(b).name().clone())
+            .map(|&b| state.world().body(b))
+            .filter(|body| body.kind() == BodyKind::Solid)
+            .map(|body| body.name().clone())
             .collect()
     }
 
@@ -4088,18 +4095,23 @@ enum Sweep {
 impl Sweep {
     /// The feature of the kernel named `name` that sweeps `regions` so, with `operation`.
     fn feature(&self, name: Name, regions: Vec<Reference>, operation: ToolOperation) -> Feature {
+        self.built(name, regions, ProfileResult::Solid(operation))
+    }
+
+    /// The feature of the kernel named `name` that sweeps `profile` so and builds `result`: solids of regions, or
+    /// sheets of regions and curves.
+    fn built(&self, name: Name, profile: Vec<Reference>, result: ProfileResult) -> Feature {
         match self {
             Sweep::Extrude { extent, flip } => {
-                let result = ProfileResult::Solid(operation);
-                Feature::Extrude(ExtrudeFeature::new(name, regions, extent.clone(), *flip, result))
+                Feature::Extrude(ExtrudeFeature::new(name, profile, extent.clone(), *flip, result))
             }
             Sweep::Revolve { axis, extent, flip } => Feature::Revolve(RevolveFeature::new(
                 name,
-                regions,
+                profile,
                 axis.clone(),
                 extent.clone(),
                 *flip,
-                ProfileResult::Solid(operation),
+                result,
             )),
             Sweep::Loft {
                 start,
@@ -4107,19 +4119,21 @@ impl Sweep {
                 guides,
             } => Feature::Loft(LoftFeature::new(
                 name,
-                regions,
+                profile,
                 start.clone(),
                 connections.clone(),
                 guides.clone(),
-                ProfileResult::Solid(operation),
+                result,
             )),
-            Sweep::Path { path } => Feature::Sweep(SweepFeature::new(
-                name,
-                regions,
-                path.clone(),
-                0.0,
-                ProfileResult::Solid(operation),
-            )),
+            Sweep::Path { path } => Feature::Sweep(SweepFeature::new(name, profile, path.clone(), 0.0, result)),
+        }
+    }
+
+    /// The key of the program under which its operation names the curves of a surface.
+    fn surface_key(&self) -> &'static str {
+        match self {
+            Sweep::Path { .. } => "surfaceProfiles",
+            Sweep::Extrude { .. } | Sweep::Revolve { .. } | Sweep::Loft { .. } => "surfaceEntities",
         }
     }
 
@@ -8442,10 +8456,6 @@ mod tests {
         let swept_face = "makeQuery(id + \"F1.opExtrude\", \"SWEPT_FACE\", FACE, {\"disambiguationData\" : \
                           [OSD([sQuery(id + \"F0.wireOp\", EDGE, \"E0\")])]})";
         for (program, reason) in [
-            (
-                full(", \"bodyType\" : ToolBodyType.SURFACE"),
-                "revolve bodyType ToolBodyType.SURFACE",
-            ),
             (full(", \"defaultScope\" : false"), "revolve defaultScope false"),
             (
                 format!(
