@@ -43,8 +43,11 @@
 //!   through the vertex (the lines and arcs of a rounded rim): the contact curves meet on that edge.
 //! - **Continuation of an edge** (the anchor `Beyond`): built where a contact curve stays on its support beyond the
 //!   end of its chain and the continuation of the edge of the support at the vertex ends it (the cap that grows at
-//!   the inner corner of an L, B4). An edge whose vertex lies in the strip is not extended up to the sheet: the wall
-//!   of a boss in the strip fails with [`BlendError::Unclosed`].
+//!   the inner corner of an L, B4). The continuation is the cut of the face beyond that edge with the support; where
+//!   the support goes on past the vertex with no edge of its own there but along the chain (a saddle: the edge goes
+//!   on straight with the other convexity), the face beyond the edge of the other support at the vertex grows along
+//!   its cut with the support from the vertex instead. An edge whose vertex lies in the strip is not extended up to
+//!   the sheet: the wall of a boss in the strip fails with [`BlendError::Unclosed`].
 //! - **Ends no face caps**, the fallback after the search for a cap (B4): where no face at the vertex crosses the
 //!   band of the sheet within its reach and a contact curve stays on its support (the arc of a D-shaped boss whose
 //!   lines meet it at a kink, an edge that runs onto the rim of a hole narrower than the radius), the blend ends at
@@ -989,7 +992,13 @@ fn run_rounds(
     on_common_surface: &mut Option<usize>,
     met_opposite_round: &Cell<bool>,
 ) -> Result<BlendResult, BlendError> {
-    let traced = match phase_b(world, &rounds[0], options, met_opposite_round)? {
+    let traced = match phase_b(
+        world,
+        &rounds[0],
+        &later_edges(&rounds[1..]),
+        options,
+        met_opposite_round,
+    )? {
         trace::Tracing::Traced(traced) => *traced,
         trace::Tracing::Overlap(..) => {
             assert!(
@@ -998,7 +1007,13 @@ fn run_rounds(
             );
             let split = definition::split_rounds(rounds.remove(0), options.order.convex_first());
             rounds.splice(0..0, split);
-            let tracing = phase_b(world, &rounds[0], options, met_opposite_round)?;
+            let tracing = phase_b(
+                world,
+                &rounds[0],
+                &later_edges(&rounds[1..]),
+                options,
+                met_opposite_round,
+            )?;
             single_convexity(world, tracing)?
         }
     };
@@ -1018,9 +1033,22 @@ fn run_rounds(
     })?;
     check(world, body);
     let mut splits = first.splits;
-    for round in &rounds[1..] {
+    for (i, round) in rounds.iter().enumerate().skip(1) {
         let lineage = Lineage::new(input, world, &splits);
-        let sewn = second_round(world, body, specs, options, round, &lineage, name, met_opposite_round)?;
+        let later: Vec<EdgeId> = later_edges(&rounds[i + 1..])
+            .into_iter()
+            .flat_map(|e| lineage.pieces(world, e))
+            .collect();
+        let sewn = second_round(
+            world,
+            body,
+            specs,
+            options,
+            (round, &later),
+            &lineage,
+            name,
+            met_opposite_round,
+        )?;
         let mut kept = Vec::with_capacity(faces.len() + sewn.faces.len());
         for f in faces {
             let pieces = sewn.supports.get(&f).cloned().unwrap_or_else(|| vec![f]);
@@ -1033,18 +1061,28 @@ fn run_rounds(
     Ok(BlendResult { faces })
 }
 
-/// Phase B of a round. `met_opposite_round` becomes true where the trace met a smooth edge to an older round of the
-/// opposite convexity while edges were kept ([`trace::Continuations::met_opposite_round`]), and stays as it was
-/// otherwise: over all passes of a blend it says whether [`OverflowPolicy::keep_before_rounds`] was read.
+/// The edges of the chains of `rounds`, in their order: what the call rounds after the round before them.
+///
+/// # Cost
+/// O(edges of the rounds), one allocation.
+fn later_edges(rounds: &[Vec<Chain>]) -> Vec<EdgeId> {
+    rounds.iter().flatten().flat_map(|c| c.edges.iter().copied()).collect()
+}
+
+/// Phase B of a round; `later` are the edges of the rounds after it on the body as it is ([`later_edges`]).
+/// `met_opposite_round` becomes true where the trace met a smooth edge to an older round of the opposite convexity
+/// while edges were kept ([`trace::Continuations::met_opposite_round`]), and stays as it was otherwise: over all passes
+/// of a blend it says whether [`OverflowPolicy::keep_before_rounds`] was read.
 fn phase_b(
     world: &World,
     chains: &[Chain],
+    later: &[EdgeId],
     options: &BlendOptions,
     met_opposite_round: &Cell<bool>,
 ) -> Result<Tracing, BlendError> {
     Trace::span(Span::BlendGeometry, Module::Operations, || {
         let along = trace::Continuations::new();
-        let tracing = trace::trace(world, chains, options, &along);
+        let tracing = trace::trace(world, chains, later, options, &along);
         if along.met_opposite_round() {
             met_opposite_round.set(true);
         }
@@ -1167,8 +1205,8 @@ pub(super) fn beyond_on_a_support(world: &World, supports: &[FaceId], lane: Lane
 
 /// The second round on the result of the first: its chains built anew from the surviving pieces of their edges and
 /// propagated over the tangential edges of the body if the options ask for it, and in any case over those the first
-/// round created, which the caller could not name; then B, C and D. Its errors name the objects of the call where
-/// the lineage knows them.
+/// round created, which the caller could not name; then B, C and D, with `later` the pieces of the edges of the
+/// rounds after it ([`phase_b`]). Its errors name the objects of the call where the lineage knows them.
 ///
 /// The cross section of a chain is spread over its new chain: where it is not constant, over the arc length of the
 /// pieces and of the edges the propagation adds. The propagation of this round admits only edges the first round
@@ -1186,7 +1224,7 @@ fn second_round(
     body: BodyId,
     specs: &[BlendChainSpec],
     options: &BlendOptions,
-    chains: &[Chain],
+    (chains, later): (&[Chain], &[EdgeId]),
     lineage: &Lineage,
     name: &mut impl FnMut(&World, BlendCell) -> Option<Name>,
     met_opposite_round: &Cell<bool>,
@@ -1229,7 +1267,7 @@ fn second_round(
         });
     }
     let tracing =
-        phase_b(world, &chains, options, met_opposite_round).map_err(|error| lineage.error(error, &chains))?;
+        phase_b(world, &chains, later, options, met_opposite_round).map_err(|error| lineage.error(error, &chains))?;
     let traced = single_convexity(world, tracing).map_err(|error| lineage.error(error, &chains))?;
     let mut names = Vec::with_capacity(traced.sheet.pieces.len());
     for p in &traced.sheet.pieces {
@@ -1532,14 +1570,14 @@ mod tests {
             let met = Cell::new(false);
             let options = crate::blend_tests::keeping(keep_before_rounds);
             assert!(matches!(
-                phase_b(&world, &chains, &options, &met),
+                phase_b(&world, &chains, &[], &options, &met),
                 Ok(Tracing::Traced(_))
             ));
             assert!(met.get(), "keep_before_rounds = {keep_before_rounds}");
         }
         // Without keeping the edges the question is not asked.
         let met = Cell::new(false);
-        assert!(phase_b(&world, &chains, &BlendOptions::default(), &met).is_ok());
+        assert!(phase_b(&world, &chains, &[], &BlendOptions::default(), &met).is_ok());
         assert!(!met.get());
         // A round of a block meets no older round, and what an earlier pass met stays noted.
         let mut block = World::new();
@@ -1548,10 +1586,10 @@ mod tests {
         let chains = chains_of(&block, body, &[edge], 2.0);
         let options = crate::blend_tests::keeping(false);
         let met = Cell::new(false);
-        assert!(phase_b(&block, &chains, &options, &met).is_ok());
+        assert!(phase_b(&block, &chains, &[], &options, &met).is_ok());
         assert!(!met.get());
         let met = Cell::new(true);
-        assert!(phase_b(&block, &chains, &options, &met).is_ok());
+        assert!(phase_b(&block, &chains, &[], &options, &met).is_ok());
         assert!(met.get());
     }
 }

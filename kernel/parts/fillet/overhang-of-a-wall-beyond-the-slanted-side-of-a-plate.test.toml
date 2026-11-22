@@ -1,0 +1,17 @@
+# Checked by the volume: plate and wall hold 17000; the round takes its cross section r^2 (1 - pi/4) = 1.931417 times
+# the length of the overhang at the centroid of that cross section, y = 5 - r (10 - 3 pi) / (12 - 3 pi) = 4.329904,
+# where the side of the plate lies at x = -20 + y / 10: 5 + 0.4329904, so 10.493370 and 16989.506630. The same part
+# with the side square to the edge is the end at the cross section with a growing wall, and the volume goes over into
+# it continuously as the side turns upright.
+description = "A plate 40 x 40 x 8 whose side at x = -20 leans by 2 in 20, and a wall 35 x 10 x 12 on it that overhangs that side by about 5; the convex edge of the overhang at y = 5, the bottom of the wall against its side, rounded with r = 3. At the side of the plate the edge goes on straight as the concave foot of the wall, a saddle: the side of the plate caps the round and grows up over the side of the wall from the vertex."
+
+[[bodies]]
+name = "Extrude 1 · Body()"
+shells = 1
+faces = 13
+edges = 32
+vertices = 21
+genus = 0
+volume = 16989.506634047
+area = 5654.460075633772
+centroid = [-1.8528794327280318, -0.25381331313354627, 6.469227614547628]
