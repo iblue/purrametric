@@ -1,12 +1,16 @@
 //! Adaptive numerical integration over intervals, rectangles and triangles, of a number or of several numbers at once
 //! ([`Integrand`]).
 //!
-//! Every rule estimates its own error; a piece whose estimate exceeds its share of the target (proportional to its
-//! length or area) is subdivided. Pieces are processed depth first, left before right, and their results are summed
-//! in that order, so that the sum is the same on every platform.
+//! Every rule estimates its own error. While the estimates of all pieces of an integration sum to more than its
+//! target, the piece with the largest estimate is subdivided; the target bounds the sum, so that the pieces are spent
+//! where the integrand is rough, not spread by size. Ties are broken by the order in which the pieces were made, and
+//! the results are summed in that order, so that the sum is the same on every platform.
 //!
-//! Comparisons with operators: the error estimates of the cells against their shares of the target. They decide where
-//! to refine, and the result carries the target it reached.
+//! Comparisons with operators: the error estimates of the pieces against each other and their sum against the target.
+//! They decide where to refine, and the result carries the target it reached.
+
+use std::cmp::Ordering;
+use std::collections::BinaryHeap;
 
 use pm_trace::{Counter, Trace};
 
@@ -16,9 +20,10 @@ use crate::range::Range;
 use crate::solve::SolveError;
 use crate::vector::Vec2;
 
-/// Most pieces (subintervals or cells) of one adaptive integration. Smooth integrands reach targets near the rounding
-/// of `f64` in a few dozen pieces; a thousand allows kinks and nearly singular integrands while bounding the cost to
-/// 15,000 evaluations on an interval and 225,000 on a rectangle or a triangle.
+/// Most pieces (subintervals or cells) one adaptive integration makes by subdividing, per piece it starts with (one,
+/// or one per part of a triangle cut at the lines of a grid). Smooth integrands reach targets near the rounding of
+/// `f64` in a few dozen pieces; a thousand allows kinks and nearly singular integrands while bounding the cost of the
+/// subdivision to 15,000 evaluations per interval and 225,000 per rectangle or triangle it starts with.
 pub const QUADRATURE_MAX_INTERVALS: usize = 1000;
 
 /// Nodes of the 15-point Gauss-Kronrod rule on [−1, 1], the non-negative half, largest first; the negative nodes are
@@ -133,50 +138,130 @@ fn minus<T: Integrand>(a: T, b: T) -> T {
     a.plus(b.times(-1.0))
 }
 
+/// What an adaptive integration has to reach: the error estimates of its pieces sum to at most the larger of an
+/// absolute bound and a share (`relative`) of the magnitude of the integral ([`Integrand::magnitude`]). A plain number
+/// is the absolute bound alone.
+///
+/// The relative share is for a quantity that is needed to a number of digits whatever its size (a bound that only
+/// scales a tolerance); the absolute bound then keeps an integral of nearly 0 from chasing the rounding of its
+/// integrand.
+///
+/// Invariant: `absolute` > 0 and finite, 0 ≤ `relative` < 1. Established by the constructors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadratureTarget {
+    absolute: f64,
+    relative: f64,
+}
+
+impl QuadratureTarget {
+    /// The target `absolute`, in the units of the integral.
+    ///
+    /// # Preconditions
+    /// `absolute` > 0 and finite.
+    pub fn absolute(absolute: f64) -> QuadratureTarget {
+        QuadratureTarget::relative_or_absolute(0.0, absolute)
+    }
+
+    /// The target of `relative` times the magnitude of the integral, or `absolute` where that is larger.
+    ///
+    /// # Preconditions
+    /// `absolute` > 0 and finite; 0 ≤ `relative` < 1.
+    ///
+    /// # Examples
+    /// ```
+    /// use pm_numerics::{Quadrature, QuadratureTarget};
+    ///
+    /// // 1000 x² over [0, 3]: 9000, to two digits: the target is 90, not the absolute 1e-9.
+    /// let target = QuadratureTarget::relative_or_absolute(1e-2, 1e-9);
+    /// let integral = Quadrature::integrate(|x: f64| 1000.0 * x * x, 0.0, 3.0, target).expect("converges");
+    /// assert!((integral - 9000.0).abs() <= 90.0);
+    /// ```
+    pub fn relative_or_absolute(relative: f64, absolute: f64) -> QuadratureTarget {
+        assert!(
+            absolute > 0.0 && absolute.is_finite(),
+            "the absolute target of an integration is positive and finite, got {absolute}"
+        );
+        assert!(
+            (0.0..1.0).contains(&relative),
+            "the relative target of an integration is in [0, 1), got {relative}"
+        );
+        QuadratureTarget { absolute, relative }
+    }
+
+    /// The target of a part that has `fraction` of the absolute bound and the same relative share. Parts each within
+    /// their targets, whose fractions sum to 1, are together within the target of the whole when their integrals have
+    /// one sign (e.g. of a density that is nowhere negative); else within the absolute bound plus the relative share
+    /// of the sum of their magnitudes.
+    ///
+    /// # Preconditions
+    /// 0 < `fraction` ≤ 1.
+    pub fn share(self, fraction: f64) -> QuadratureTarget {
+        assert!(
+            fraction > 0.0 && fraction <= 1.0,
+            "a share of a target is in (0, 1], got {fraction}"
+        );
+        QuadratureTarget::relative_or_absolute(self.relative, self.absolute * fraction)
+    }
+
+    /// The bound of the sum of the error estimates for the integral `integral`.
+    fn bound<T: Integrand>(self, integral: T) -> f64 {
+        self.absolute.max(self.relative * integral.magnitude())
+    }
+}
+
+impl From<f64> for QuadratureTarget {
+    /// [`QuadratureTarget::absolute`].
+    fn from(absolute: f64) -> QuadratureTarget {
+        QuadratureTarget::absolute(absolute)
+    }
+}
+
 /// Adaptive integration.
 pub enum Quadrature {}
 
 impl Quadrature {
-    /// The integral of `f` over [a, b], adaptive with Gauss-Kronrod (7/15 points): a subinterval whose error estimate
-    /// |K15 − G7| (of its worst component) is above its share of `target` is halved.
+    /// The integral of `f` over [a, b], adaptive with Gauss-Kronrod (7/15 points): while the error estimates
+    /// |K15 − G7| (of the worst component) of the subintervals sum to more than `target` allows, the subinterval
+    /// with the largest estimate is halved.
     ///
     /// # Preconditions
-    /// a ≤ b, both finite; `target` > 0.
+    /// a ≤ b, both finite.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] subintervals would be needed.
+    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] subintervals would be needed, or if an
+    /// error estimate is NaN.
     ///
     /// # Cost
-    /// 15 evaluations of `f` per subinterval; a stack of pending subintervals.
-    pub fn integrate<T: Integrand>(mut f: impl FnMut(f64) -> T, a: f64, b: f64, target: f64) -> Result<T, SolveError> {
+    /// 15 evaluations of `f` per subinterval; a queue of the subintervals.
+    pub fn integrate<T: Integrand>(
+        mut f: impl FnMut(f64) -> T,
+        a: f64,
+        b: f64,
+        target: impl Into<QuadratureTarget>,
+    ) -> Result<T, SolveError> {
         assert!(
             a <= b && a.is_finite() && b.is_finite(),
             "integration over a finite interval a <= b"
         );
-        assert!(target > 0.0, "the target of an integration is positive, got {target}");
         let rule = kronrod_rule();
-        let total = b - a;
-        let mut sum = T::ZERO;
-        let mut pieces = 0;
-        let mut stack = vec![(a, b)];
-        while let Some((lo, hi)) = stack.pop() {
-            pieces = next_piece(pieces)?;
-            let (half, mid) = ((hi - lo) * 0.5, lo + (hi - lo) * 0.5);
-            let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
-            for &(x, wk, wg) in &rule {
-                let v = f(mid + half * x);
-                kronrod = kronrod.plus(v.times(wk));
-                gauss = gauss.plus(v.times(wg));
-            }
-            let (kronrod, error) = (kronrod.times(half), minus(kronrod, gauss).times(half).magnitude());
-            if total == 0.0 || error <= target * (hi - lo) / total {
-                sum = sum.plus(kronrod);
-            } else {
-                stack.push((mid, hi));
-                stack.push((lo, mid));
-            }
-        }
-        Ok(sum)
+        adapt(
+            [(a, b)],
+            target.into(),
+            |&(lo, hi)| {
+                let (half, mid) = ((hi - lo) * 0.5, lo + (hi - lo) * 0.5);
+                let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
+                for &(x, wk, wg) in &rule {
+                    let v = f(mid + half * x);
+                    kronrod = kronrod.plus(v.times(wk));
+                    gauss = gauss.plus(v.times(wg));
+                }
+                (kronrod.times(half), minus(kronrod, gauss).times(half).magnitude())
+            },
+            |&(lo, hi)| {
+                let mid = lo + (hi - lo) * 0.5;
+                [(lo, mid), (mid, hi)]
+            },
+        )
     }
 
     /// The 15-point Kronrod rule over [a, b] once, without an estimate of its error and without subdivision: exact for
@@ -219,62 +304,41 @@ impl Quadrature {
         sum.times(half)
     }
 
-    /// The integral of `f` over a rectangle, with the tensor product of the Gauss-Kronrod rules: a cell whose error
-    /// estimate (of its worst component) is above its share of `target` (by area) is split into four.
+    /// The integral of `f` over a rectangle, with the tensor product of the Gauss-Kronrod rules: while the error
+    /// estimates (of the worst component) of the cells sum to more than `target` allows, the cell with the largest
+    /// estimate is split into four.
     ///
     /// # Preconditions
-    /// `region` is non-empty and finite; `target` > 0.
+    /// `region` is non-empty and finite.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] cells would be needed.
+    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] cells would be needed, or if an error
+    /// estimate is NaN.
     ///
     /// # Cost
-    /// 225 evaluations of `f` per cell.
+    /// 225 evaluations of `f` per cell; a queue of the cells.
     pub fn integrate_2d<T: Integrand>(
         mut f: impl FnMut(f64, f64) -> T,
         region: Box2,
-        target: f64,
+        target: impl Into<QuadratureTarget>,
     ) -> Result<T, SolveError> {
         assert!(
             !region.is_empty() && region.is_finite(),
             "integration over a non-empty, finite rectangle"
         );
-        assert!(target > 0.0, "the target of an integration is positive, got {target}");
         let rule = kronrod_rule();
-        let total = region.area();
-        let mut sum = T::ZERO;
-        let mut pieces = 0;
-        let mut stack = vec![region];
-        while let Some(cell) = stack.pop() {
-            pieces = next_piece(pieces)?;
-            let half = (cell.max - cell.min) * 0.5;
-            let mid = cell.center();
-            let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
-            for &(x, wkx, wgx) in &rule {
-                for &(y, wky, wgy) in &rule {
-                    let v = f(mid.x + half.x * x, mid.y + half.y * y);
-                    kronrod = kronrod.plus(v.times(wkx * wky));
-                    gauss = gauss.plus(v.times(wgx * wgy));
-                }
-            }
-            let jacobian = half.x * half.y;
-            let (kronrod, error) = (
-                kronrod.times(jacobian),
-                minus(kronrod, gauss).times(jacobian).magnitude(),
-            );
-            if total == 0.0 || error <= target * cell.area() / total {
-                sum = sum.plus(kronrod);
-            } else {
-                stack.extend(cell.quarters().into_iter().rev());
-            }
-        }
-        Ok(sum)
+        adapt(
+            [region],
+            target.into(),
+            |cell| tensor_rule(&rule, &mut f, cell),
+            Box2::quarters,
+        )
     }
 
     /// The integral of `f` over the triangle a, b, c, with the sign of its orientation: negative if a, b, c run
     /// clockwise. The unit square is mapped onto the triangle (Duffy), (ξ, η) ↦ a + ξ (b − a) + ξ η (c − b), with
-    /// Jacobian 2 · area · ξ (signed), and integrated with [`Quadrature::integrate_2d`]. The side ξ = 0 collapses into
-    /// the corner a; the integrand stays smooth there, because the Jacobian vanishes with it. For example the mass
+    /// Jacobian 2 · area · ξ (signed), and integrated as [`Quadrature::integrate_2d`] does. The side ξ = 0 collapses
+    /// into the corner a; the integrand stays smooth there, because the Jacobian vanishes with it. For example the mass
     /// properties over the triangulation of a face in its parameter space.
     ///
     /// Signed, so that the triangles of a triangulation sum to the integral over its region whatever their shape:
@@ -284,90 +348,252 @@ impl Quadrature {
     /// its neighbours.
     ///
     /// # Preconditions
-    /// The corners are finite; `target` > 0. A degenerate triangle has the integral 0.
+    /// The corners are finite. A degenerate triangle has the integral 0.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] cells would be needed.
+    /// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] cells would be needed, or if an error
+    /// estimate is NaN.
     ///
     /// # Cost
     /// 225 evaluations of `f` per cell of the square, as for [`Quadrature::integrate_2d`].
     pub fn integrate_triangle<T: Integrand>(
-        mut f: impl FnMut(f64, f64) -> T,
+        f: impl FnMut(f64, f64) -> T,
         a: Vec2,
         b: Vec2,
         c: Vec2,
-        target: f64,
+        target: impl Into<QuadratureTarget>,
     ) -> Result<T, SolveError> {
         assert!(
             [a, b, c].iter().all(|p| p.is_finite()),
             "integration over a finite triangle"
         );
-        assert!(target > 0.0, "the target of an integration is positive, got {target}");
-        let double_area = Vec2::double_area(a, b, c);
-        if double_area == 0.0 {
-            return Ok(T::ZERO);
-        }
-        let (ab, bc) = (b - a, c - b);
-        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
-        Quadrature::integrate_2d(
-            |xi, eta| {
-                let p = a + (ab + bc * eta) * xi;
-                f(p.x, p.y).times(double_area * xi)
-            },
-            square,
-            target,
-        )
+        integrate_triangles(f, &[[a, b, c]], target.into())
     }
 
     /// The integral of `f` over the triangle a, b, c, with the sign of its orientation, for an `f` that is smooth
     /// only within the cells of a grid: the triangle is cut by the lines x = `xs[i]` and y = `ys[j]` into its parts
-    /// in the cells, each fanned into triangles and integrated with [`Quadrature::integrate_triangle`] with its share
-    /// of `target` by area. E.g. the mass properties over a face on a fitted surface, whose derivatives jump at the
-    /// knots: across a knot the rule converges slowly, within a cell in a few pieces.
+    /// in the cells, each fanned into triangles, and the triangles are integrated together as
+    /// [`Quadrature::integrate_triangle`] integrates one: the cells of all of them share `target`. E.g. the mass
+    /// properties over a face on a fitted surface, whose derivatives jump at the knots: across a knot the rule
+    /// converges slowly, within a cell in a few pieces.
     ///
     /// Lines that do not cross the interior of the triangle cut nothing; without such lines the result is that of
     /// [`Quadrature::integrate_triangle`], the same values.
     ///
     /// # Preconditions
-    /// The corners are finite; `xs` and `ys` ascend; `target` > 0. A degenerate triangle has the integral 0.
+    /// The corners are finite; `xs` and `ys` ascend. A degenerate triangle has the integral 0.
     ///
     /// # Errors
-    /// [`SolveError::NotConverged`] if a part needs more than [`QUADRATURE_MAX_INTERVALS`] cells.
+    /// [`SolveError::NotConverged`] if the parts together would need more than [`QUADRATURE_MAX_INTERVALS`] cells per
+    /// part, or if an error estimate is NaN.
     ///
     /// # Cost
-    /// As for [`Quadrature::integrate_triangle`] per part; a part per cell the triangle meets, and per triangle the
-    /// polygons of its parts.
+    /// As for [`Quadrature::integrate_triangle`] per cell, at least one cell per part; a part per cell of the grid
+    /// the triangle meets, and per triangle the polygons of its parts.
     pub fn integrate_triangle_in_cells<T: Integrand>(
-        mut f: impl FnMut(f64, f64) -> T,
+        f: impl FnMut(f64, f64) -> T,
         a: Vec2,
         b: Vec2,
         c: Vec2,
         xs: &[f64],
         ys: &[f64],
-        target: f64,
+        target: impl Into<QuadratureTarget>,
     ) -> Result<T, SolveError> {
         assert!(
             xs.is_sorted() && ys.is_sorted(),
             "the lines of the cells of an integration ascend"
         );
-        let double_area = Vec2::double_area(a, b, c);
-        if double_area == 0.0 {
-            return Quadrature::integrate_triangle(f, a, b, c, target);
-        }
-        let mut sum = T::ZERO;
-        for strip in cut_at(vec![a, b, c], xs, |p| p.x) {
-            for part in cut_at(strip, ys, |p| p.y) {
-                for k in 1..part.len() - 1 {
-                    let (p, q, r) = (part[0], part[k], part[k + 1]);
-                    let share = target * (Vec2::double_area(p, q, r) / double_area).abs();
-                    if share > 0.0 {
-                        sum = sum.plus(Quadrature::integrate_triangle(&mut f, p, q, r, share)?);
+        assert!(
+            [a, b, c].iter().all(|p| p.is_finite()),
+            "integration over a finite triangle"
+        );
+        let mut parts = Vec::new();
+        if Vec2::double_area(a, b, c) != 0.0 {
+            for strip in cut_at(vec![a, b, c], xs, |p| p.x) {
+                for part in cut_at(strip, ys, |p| p.y) {
+                    for k in 1..part.len() - 1 {
+                        parts.push([part[0], part[k], part[k + 1]]);
                     }
                 }
             }
         }
-        Ok(sum)
+        integrate_triangles(f, &parts, target.into())
     }
+}
+
+/// The integral of `f` over the triangles `triangles`, each with the sign of its orientation, each mapped from the
+/// unit square as [`Quadrature::integrate_triangle`] describes; the cells of all of them refined together until
+/// their error estimates sum to at most `target`. Degenerate triangles add nothing and take no cell.
+fn integrate_triangles<T: Integrand>(
+    mut f: impl FnMut(f64, f64) -> T,
+    triangles: &[[Vec2; 3]],
+    target: QuadratureTarget,
+) -> Result<T, SolveError> {
+    let rule = kronrod_rule();
+    let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+    let solid: Vec<usize> = (0..triangles.len())
+        .filter(|&k| {
+            let [a, b, c] = triangles[k];
+            Vec2::double_area(a, b, c) != 0.0
+        })
+        .collect();
+    adapt(
+        solid.iter().map(|&k| (k, square)),
+        target,
+        |&(k, cell)| {
+            let [a, b, c] = triangles[k];
+            let (ab, bc, double_area) = (b - a, c - b, Vec2::double_area(a, b, c));
+            tensor_rule(
+                &rule,
+                &mut |xi, eta| {
+                    let p = a + (ab + bc * eta) * xi;
+                    f(p.x, p.y).times(double_area * xi)
+                },
+                &cell,
+            )
+        },
+        |&(k, cell)| cell.quarters().map(|quarter| (k, quarter)),
+    )
+}
+
+/// The tensor product of the Gauss-Kronrod rules over `cell`: the Kronrod estimate of the integral of `f` and the
+/// error estimate, the magnitude of the difference to the Gauss estimate.
+fn tensor_rule<T: Integrand>(
+    rule: &[(f64, f64, f64); KRONROD_POINTS],
+    f: &mut impl FnMut(f64, f64) -> T,
+    cell: &Box2,
+) -> (T, f64) {
+    let half = (cell.max - cell.min) * 0.5;
+    let mid = cell.center();
+    let (mut kronrod, mut gauss) = (T::ZERO, T::ZERO);
+    for &(x, wkx, wgx) in rule {
+        for &(y, wky, wgy) in rule {
+            let v = f(mid.x + half.x * x, mid.y + half.y * y);
+            kronrod = kronrod.plus(v.times(wkx * wky));
+            gauss = gauss.plus(v.times(wgx * wgy));
+        }
+    }
+    let jacobian = half.x * half.y;
+    (
+        kronrod.times(jacobian),
+        minus(kronrod, gauss).times(jacobian).magnitude(),
+    )
+}
+
+/// A piece of an adaptive integration with the integral of its rule and the estimate of its error, and the number in
+/// the order in which the pieces were made.
+///
+/// Ordered by the estimate, the larger first, then by the number, the earlier first: the order in which [`adapt`]
+/// splits pieces, total also for equal estimates.
+struct Estimate<P, T> {
+    piece: P,
+    integral: T,
+    error: f64,
+    made: usize,
+}
+
+impl<P, T> PartialEq for Estimate<P, T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl<P, T> Eq for Estimate<P, T> {}
+
+impl<P, T> PartialOrd for Estimate<P, T> {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl<P, T> Ord for Estimate<P, T> {
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.error
+            .total_cmp(&other.error)
+            .then_with(|| other.made.cmp(&self.made))
+    }
+}
+
+/// The adaptive scheme of every integration of this module, over the pieces `first` (intervals, cells, cells of
+/// triangles): `rule` gives the integral over a piece and the estimate of its error; while the estimates of all pieces
+/// sum to more than `target` allows for their integral, the piece with the largest estimate is replaced by its parts
+/// from `split`. The result is the sum of the integrals of the final pieces in the order in which they were made, the
+/// same on every platform.
+///
+/// The target bounds the sum of the estimates, not each piece against a share of it: where the integrand is rough
+/// only on a small part of the region (a kink along a line, a nearly singular corner) the pieces there are refined
+/// until their estimates are small against the target, not against its share by their size, which would take pieces
+/// in inverse proportion to the target instead of to its square root along a line.
+///
+/// # Errors
+/// [`SolveError::NotConverged`] if more than [`QUADRATURE_MAX_INTERVALS`] pieces per piece of `first` would be made by
+/// subdividing, or if an error estimate is NaN.
+///
+/// # Cost
+/// One `rule` per piece; a queue of the pieces. The sums of the estimates and of the integrals are kept as pieces come
+/// and go, and summed anew before they end the subdivision, which keeps the decision free of the rounding of the
+/// running subtractions.
+fn adapt<P, T: Integrand, S: IntoIterator<Item = P>>(
+    first: impl IntoIterator<Item = P>,
+    target: QuadratureTarget,
+    mut rule: impl FnMut(&P) -> (T, f64),
+    split: impl Fn(&P) -> S,
+) -> Result<T, SolveError> {
+    let mut queue: BinaryHeap<Estimate<P, T>> = BinaryHeap::new();
+    let mut made = 0;
+    let mut estimate = |piece: P| -> Result<Estimate<P, T>, SolveError> {
+        Trace::count(Counter::QuadratureIntervals, 1);
+        let (integral, error) = rule(&piece);
+        if error.is_nan() {
+            Trace::count(Counter::NotConverged, 1);
+            return Err(SolveError::NotConverged);
+        }
+        made += 1;
+        Ok(Estimate {
+            piece,
+            integral,
+            error,
+            made,
+        })
+    };
+    let sums = |queue: &BinaryHeap<Estimate<P, T>>| {
+        queue.iter().fold((0.0, T::ZERO), |(error, integral), e| {
+            (error + e.error, integral.plus(e.integral))
+        })
+    };
+    for piece in first {
+        queue.push(estimate(piece)?);
+    }
+    let budget = QUADRATURE_MAX_INTERVALS * queue.len();
+    let (mut error, mut integral) = sums(&queue);
+    let mut subdivided = 0;
+    loop {
+        if error <= target.bound(integral) {
+            (error, integral) = sums(&queue);
+            if error <= target.bound(integral) {
+                break;
+            }
+        }
+        let worst = queue
+            .pop()
+            .expect("estimates above a positive target come from a piece");
+        error -= worst.error;
+        integral = minus(integral, worst.integral);
+        for part in split(&worst.piece) {
+            if subdivided == budget {
+                Trace::count(Counter::NotConverged, 1);
+                return Err(SolveError::NotConverged);
+            }
+            subdivided += 1;
+            let e = estimate(part)?;
+            error += e.error;
+            integral = integral.plus(e.integral);
+            queue.push(e);
+        }
+    }
+    let mut pieces = queue.into_vec();
+    pieces.sort_by_key(|e| e.made);
+    Ok(pieces.iter().fold(T::ZERO, |sum, e| sum.plus(e.integral)))
 }
 
 /// The parts of the convex polygon `polygon` between the lines `coordinate(p) = k` for the ascending `lines`, in the
@@ -405,16 +631,6 @@ fn cut_at(polygon: Vec<Vec2>, lines: &[f64], coordinate: impl Fn(Vec2) -> f64) -
     }
     parts.push(rest);
     parts
-}
-
-/// Counts one more piece, or fails if that exceeds [`QUADRATURE_MAX_INTERVALS`].
-fn next_piece(pieces: usize) -> Result<usize, SolveError> {
-    if pieces == QUADRATURE_MAX_INTERVALS {
-        Trace::count(Counter::NotConverged, 1);
-        return Err(SolveError::NotConverged);
-    }
-    Trace::count(Counter::QuadratureIntervals, 1);
-    Ok(pieces + 1)
 }
 
 #[cfg(test)]
@@ -651,5 +867,99 @@ mod tests {
             Quadrature::integrate_triangle(|_, _| 1.0, p, p, Vec2::new(2.0, 2.0), 1e-9),
             Ok(0.0)
         );
+    }
+    #[test]
+    fn a_kink_along_a_line_is_refined_where_it_runs() {
+        // |x − 1/3| over the unit square: 1/18 + 4/18. The cells along the kink take the target together; a share of
+        // it by their area would ask each for an error a million times below its size.
+        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let target = 1e-6;
+        let mut cells = 0;
+        let r = Quadrature::integrate_2d(
+            |x: f64, _| {
+                cells += 1;
+                (x - 1.0 / 3.0).abs()
+            },
+            square,
+            target,
+        )
+        .expect("converges");
+        assert!((r - 5.0 / 18.0).abs() <= target, "{r}");
+        assert!(cells / KRONROD_POINTS.pow(2) < QUADRATURE_MAX_INTERVALS);
+    }
+
+    #[test]
+    fn a_relative_target_is_a_share_of_the_integral() {
+        // 10⁶ · |x − 1/3| over the unit square: 10⁶ · 5/18. Absolute to 10⁻⁶ the kink needs too many cells; to a
+        // millionth of the integral it does not.
+        let square = Box2::new(Vec2::ZERO, Vec2::new(1.0, 1.0));
+        let f = |x: f64, _| 1e6 * (x - 1.0 / 3.0).abs();
+        let exact = 1e6 * 5.0 / 18.0;
+        assert_eq!(Quadrature::integrate_2d(f, square, 1e-6), Err(SolveError::NotConverged));
+        let target = QuadratureTarget::relative_or_absolute(1e-6, 1e-6);
+        let r = Quadrature::integrate_2d(f, square, target).expect("converges");
+        assert!((r - exact).abs() <= 1e-6 * exact, "{r}");
+    }
+
+    #[test]
+    fn a_number_is_an_absolute_target_and_a_share_keeps_the_relative_part() {
+        assert_eq!(QuadratureTarget::from(1e-3), QuadratureTarget::absolute(1e-3));
+        assert_eq!(
+            QuadratureTarget::absolute(1e-3),
+            QuadratureTarget::relative_or_absolute(0.0, 1e-3)
+        );
+        assert_eq!(
+            QuadratureTarget::relative_or_absolute(1e-2, 2.0).share(0.25),
+            QuadratureTarget::relative_or_absolute(1e-2, 0.5)
+        );
+        // The bound is the larger of the two.
+        let target = QuadratureTarget::relative_or_absolute(1e-2, 2.0);
+        assert_eq!(target.bound(100.0), 2.0);
+        assert_eq!(target.bound([-1000.0, 3.0]), 10.0);
+    }
+
+    #[test]
+    fn the_parts_of_a_triangle_have_a_budget_of_cells_each() {
+        // A sawtooth of period 1/5, |frac(5x) − 1/2|, over the triangle (0, 0), (2, 0), (0, 2), cut at lines between
+        // its kinks: every one of the eleven parts holds a kink, and they take more cells together than one
+        // integration may for one piece. Symmetric in each period, the sawtooth (mean 1/4) times the height 2 − x
+        // integrates to 1/4 · ∫ (2 − x) dx = 1/2.
+        let (a, b, c) = (Vec2::new(0.0, 0.0), Vec2::new(2.0, 0.0), Vec2::new(0.0, 2.0));
+        let periods = 5.0;
+        let xs: Vec<f64> = (0..10).map(|j| (j as f64 + 0.25) / periods).collect();
+        let target = 1e-6;
+        let mut cells = 0;
+        let r = Quadrature::integrate_triangle_in_cells(
+            |x: f64, _| {
+                cells += 1;
+                let t = x * periods;
+                (t - t.floor() - 0.5).abs()
+            },
+            a,
+            b,
+            c,
+            &xs,
+            &[],
+            target,
+        )
+        .expect("converges");
+        assert!((r - 0.5).abs() <= target, "{r}");
+        assert!(cells / KRONROD_POINTS.pow(2) > QUADRATURE_MAX_INTERVALS);
+    }
+
+    #[test]
+    fn a_nan_estimate_fails_at_once() {
+        let mut evaluations = 0;
+        let r = Quadrature::integrate(
+            |_| {
+                evaluations += 1;
+                f64::NAN
+            },
+            0.0,
+            1.0,
+            1e-9,
+        );
+        assert_eq!(r, Err(SolveError::NotConverged));
+        assert_eq!(evaluations, KRONROD_POINTS);
     }
 }

@@ -30,7 +30,9 @@ use pm_analysis::prelude::*;
 use pm_exchange::{ImportCell, read_step};
 use pm_features::FeatureFailure;
 use pm_naming::{Evidence, Key, Link, LinkKind, NO_RANK, Name, Token};
-use pm_numerics::{Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, Vec3, classify, compare_exact};
+use pm_numerics::{
+    Comparison, LINEAR_RESOLUTION, MAX_LOCAL_TOL, MIN_FEATURE_FACTOR, QuadratureTarget, Vec3, classify, compare_exact,
+};
 use pm_protocol::testing::{BodySnapshot, TestFailure};
 use pm_topology::{BodyId, BodyRef, World};
 use serde::{Deserialize, Serialize};
@@ -644,10 +646,11 @@ pub(crate) struct Measured {
     pub(crate) sensitivity: f64,
 }
 
-/// The accuracy of the area sensitivity of a body, relative to the diagonal of its box: a hundredth. It only scales a
-/// tolerance, which needs no more than two digits; a solid has a sensitivity of a few times its size (a cube of
-/// diagonal L about 5·L, a ball of diagonal L about 7·L), so the error stays near a thousandth of it. A finer accuracy
-/// lets the rounds a reference exports as B-splines fail to converge.
+/// The accuracy of the area sensitivity of a body: a hundredth of it, and no finer than a hundredth of the diagonal of
+/// its box. It only scales a tolerance, which needs no more than two digits, whatever the size of the sensitivity: a
+/// solid has one of a few times its size (a cube of diagonal L about 5·L, a ball of diagonal L about 7·L), the
+/// extrusion of a spline that winds back and forth one of many times its size. The bound by the diagonal keeps faces
+/// that are flat but for the rounding of their curvature from chasing it.
 const SENSITIVITY_ACCURACY: f64 = 1e-2;
 
 /// The figures ([`figures`]) and the area sensitivity of `body`.
@@ -658,7 +661,10 @@ pub(crate) fn measured(body: BodyRef<'_>) -> Result<Measured, TestFailure> {
     let figures = figures(body)?;
     let size = Vec3::from(figures.max).dist(Vec3::from(figures.min));
     let sensitivity = body
-        .area_sensitivity(SENSITIVITY_ACCURACY * size)
+        .area_sensitivity(QuadratureTarget::relative_or_absolute(
+            SENSITIVITY_ACCURACY,
+            SENSITIVITY_ACCURACY * size,
+        ))
         .map_err(|_| failure(format!("{}: the area sensitivity does not converge", figures.name)))?;
     Ok(Measured { figures, sensitivity })
 }
