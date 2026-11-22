@@ -16,7 +16,7 @@ Stand 8089 korrekt (`d6c14cfdc`), danach auf main: Achse des Revolve aus Kreis, 
 
 | Block | Teile | Art | Wer |
 |---|---|---|---|
-| IMPRINT-Queries (Reihenfolge von Schnitten ~224, Region durch die Face des Sketches geschlossen 82, Modellgeometrie im Imprint 55, Kante ohne Region 19, Linie auf früherer Linie) | ~380 | Translator, Naming | Zweig IMPRINT |
+| IMPRINT-Queries (Reihenfolge von Schnitten ~224 nicht herleitbar, Modellgeometrie im Imprint 55, Kante ohne Region 19, Bridges, Linie auf früherer Linie) | ~350 | Translator, Naming; Regel, Fälle und Befunde in [library-imprint.md](library-imprint.md) | Zweig IMPRINT: Kanten der Face nach ihrer Konstruktion gelesen (+34) |
 | Falsches Volumen (`Built`, Volumen 145, Fläche 12) | 157 | verschieden, nach Gruppen | Zweig Volumen |
 | Falsche Zahl von Bodies (`Built`) | 118 | Gegenbeleg 00555008 in [library-bodies.md](library-bodies.md) offen | offen |
 | Referenz nicht lesbar (Knoten der Vielfachheit p − 1 quer und in Kurven 53, Flächenempfindlichkeit 13 + 24 Invalid, Fit) | ~140 | STEP-Leser, Analyse | Zweig Referenzen |
