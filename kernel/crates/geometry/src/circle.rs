@@ -219,8 +219,17 @@ impl CurveEval for Circle {
         Ok(self.radius * (t1 - t0))
     }
 
-    fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Circle(Circle::new(self.frame.transformed(t), self.radius))
+    /// The angle.
+    fn parameter_is_length(&self) -> bool {
+        false
+    }
+
+    /// The frame moved, the radius times the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        Some(Curve::Circle(Circle::new(
+            self.frame.transformed(t),
+            self.radius * t.length_factor(),
+        )))
     }
 
     /// Unbounded: a circle is evaluated everywhere.

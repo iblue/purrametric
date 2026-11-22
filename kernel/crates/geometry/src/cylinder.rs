@@ -214,8 +214,17 @@ impl SurfaceEval for Cylinder {
         })
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Cylinder(Cylinder::new(self.frame.transformed(t), self.radius))
+    /// u the angle, v the length along the axis.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, true]
+    }
+
+    /// The frame moved, the radius times the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Cylinder(Cylinder::new(
+            self.frame.transformed(t),
+            self.radius * t.length_factor(),
+        )))
     }
 }
 

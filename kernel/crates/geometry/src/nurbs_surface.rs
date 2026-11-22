@@ -1521,8 +1521,15 @@ impl SurfaceEval for NurbsSurface {
 
     /// Every control point moved, knots and weights unchanged; the regular range is kept, so the moved surface has
     /// the same values for its domain.
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Nurbs(Arc::new(NurbsSurface {
+    /// Free.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// Every control point moved, knots and weights unchanged: rational B-splines are invariant under affine maps,
+    /// and an invertible one keeps the regularity.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Nurbs(Arc::new(NurbsSurface {
             u_knots: Arc::clone(&self.u_knots),
             v_knots: Arc::clone(&self.v_knots),
             points: self.points.iter().map(|&p| t.apply_point(p)).collect(),
@@ -1533,7 +1540,7 @@ impl SurfaceEval for NurbsSurface {
                 Some(&r) => Cache::with_value(r),
                 None => Cache::new(),
             },
-        }))
+        })))
     }
 }
 

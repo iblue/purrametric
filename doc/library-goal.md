@@ -25,7 +25,7 @@ Voller Lauf auf `a94e1202e`: 8210 korrekt (eine Regression, 00247639, beim IMPRI
 | Sweep (PathCorner, TooShort, UnsupportedPath) | ~50 | Kernel | offen ([sweep.md](sweep.md)) |
 | `SWEPT_EDGE` mit Entities, die das Programm nicht hat | 47 | nicht übersetzbar ohne Raten | – |
 | Projektion einer Spline in einen Sketch (`ProjectionUnsupported`) | 17 | Kernel: Entity mit fester Kurve im Sketch | offen |
-| Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves | offen |
+| Uniformes Skalieren (`transform SCALE_UNIFORMLY`) | 23 | Kernel: Ähnlichkeit für Topologie und PCurves ([transform.md](transform.md), Abschnitt 6) | Zweig Skalieren: gebaut außer für Blends, 16 der 20 Teile korrekt; Blend offen |
 | `cPoint`, Loft zu einem Punkt, Muster von Faces, `loft startCondition` | ~75 | Kernel-Features | Zweig Konstruktionspunkt: `cPoint` gebaut ([construction-point.md](construction-point.md)), 11 der 21 Teile korrekt; Rest offen |
 | Offset eines Endes an einem Objekt (`hasOffset` 11, `hasSecondDirectionOffset` 1), Extrude schräg zur Ebene (6) | 18 | Kernel-Feature: Offset am Ende, Richtung des Extrudes ([extrude-start-draft.md](extrude-start-draft.md), Abschnitte 7 und 8) | Zweig Extrude (Ergebnis siehe dort) |
 | Queries, die nichts nennen (`CAP_FACE`, `COPY`, `CAP_EDGE`, `SWEPT_FACE`, `MERGE`, …) | ~100 | Translator, je Fall | offen |

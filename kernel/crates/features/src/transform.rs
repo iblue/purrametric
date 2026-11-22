@@ -1,23 +1,24 @@
-//! The transform feature: bodies moved by one rigid motion, a translation or a rotation, in place or as copies. A moved
-//! body keeps every name, so that later references find it where it went; a copy is named after its original as the
-//! image of a mirror is ([`crate::copies::image`]). Sketches and construction planes stay where they are.
+//! The transform feature: bodies moved by one similarity, a translation, a rotation or a uniform scaling, in place or as
+//! copies. A moved body keeps every name, so that later references find it where it went; a copy is named after its
+//! original as the image of a mirror is ([`crate::copies::image`]). Sketches and construction planes stay where they
+//! are.
 
 use std::cmp::Ordering;
 
 use pm_naming::{Name, Reference};
 use pm_numerics::{Transform, Vec3, compare_exact};
-use pm_topology::BodyId;
+use pm_topology::{BodyId, ImageError, World};
 
 use crate::axis_choice::{AxisChoice, ChosenAxis};
 use crate::copies::{CopyOf, copy_threads, image};
-use crate::error::{FeatureError, ParameterError};
+use crate::error::{FeatureError, OperationError, OperationFailure, OperationKind, ParameterError};
 use crate::feature::FeatureHeader;
 use crate::parameter::FeatureParameter;
 use crate::plane_choice::PointChoice;
 use crate::reference::Need;
 use crate::regeneration::Regeneration;
 
-/// How a transform moves its bodies: one rigid motion, given in one of the ways a user gives it.
+/// How a transform moves its bodies: one similarity, given in one of the ways a user gives it.
 ///
 /// Invariant: none beyond its fields; whether the numbers and the objects determine a motion is decided when it is
 /// resolved ([`Motion::resolved`]).
@@ -53,6 +54,13 @@ pub enum Motion {
         /// Reverses the sense of the turn.
         flip: bool,
     },
+    /// A uniform scaling about a point: every length times the factor.
+    Scale {
+        /// The point that stays where it is.
+        centre: PointChoice,
+        /// The factor of every length, above 0; 1 moves nothing.
+        factor: f64,
+    },
 }
 
 impl Motion {
@@ -65,6 +73,7 @@ impl Motion {
                 axis.reference().into_iter().collect()
             }
             Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
+            Motion::Scale { centre, .. } => centre.reference().into_iter().collect(),
         }
     }
 
@@ -76,11 +85,12 @@ impl Motion {
                 axis.reference_mut().into_iter().collect()
             }
             Motion::Between { from, to } => from.reference_mut().into_iter().chain(to.reference_mut()).collect(),
+            Motion::Scale { centre, .. } => centre.reference_mut().into_iter().collect(),
         }
     }
 
-    /// The rigid motion in the input of `ctx`, its references from number `first` of the feature on, each resolved
-    /// with [`Need::One`]:
+    /// The similarity in the input of `ctx`, its references from number `first` of the feature on, each resolved with
+    /// [`Need::One`]:
     ///
     /// | Motion | Transform |
     /// |---|---|
@@ -88,13 +98,14 @@ impl Motion {
     /// | [`Motion::Along`] d, s | p ↦ p + s · d, d the direction ([`AxisChoice`]) reversed with `flip` |
     /// | [`Motion::Between`] a, b | p ↦ p + (b − a) |
     /// | [`Motion::Rotate`] about a line by θ | the rotation about the line by θ, by −θ with `flip` |
+    /// | [`Motion::Scale`] about c by k | p ↦ c + k · (p − c) |
     ///
     /// # Errors
     /// [`ParameterError::MotionUndetermined`] for a component of the vector, a distance or an angle that is not a
     /// finite number; [`ParameterError::DistanceNegative`] for a distance below 0; [`FeatureError::Reference`] for an
     /// object that does not resolve; [`ParameterError::NoDirection`] for a direction from an object that gives none;
     /// [`ParameterError::NoAxisLine`] for an axis from an object that gives no line; those of [`AxisChoice`] for a
-    /// dimension of a sketch.
+    /// dimension of a sketch; [`ParameterError::ScaleNotPositive`] for a factor that is not above 0 or not a number.
     ///
     /// # Cost
     /// The resolutions; O(1) for the motion.
@@ -159,11 +170,44 @@ impl Motion {
                 let angle = if *flip { -angle } else { *angle };
                 Ok(Transform::from_rotation_about(line.origin(), line.direction(), angle))
             }
+            Motion::Scale { centre, factor } => {
+                let positive = factor.is_finite()
+                    && compare_exact(
+                        *factor,
+                        0.0,
+                        "a factor as the user gave it, checked against the rule of the parameter: above 0",
+                    ) == Ordering::Greater;
+                if !positive {
+                    return Err(FeatureError::Parameter(ParameterError::ScaleNotPositive {
+                        factor: *factor,
+                    }));
+                }
+                let input = ctx.input();
+                let point = centre.chosen(input, |_| ctx.resolve_among(first, &PointChoice::KINDS, Need::One))?;
+                Ok(Transform::from_scale_about(point, *factor))
+            }
         }
     }
 }
 
-/// Bodies of the part moved by one rigid motion, in place or as copies.
+/// The failure of a transform whose body has no image ([`World::transform_body`]), naming the object whose geometry or
+/// tolerance has none: the face, the edge (also for a lane on it), the vertex.
+pub(crate) fn image_failure(world: &World, error: ImageError) -> FeatureError {
+    let objects = match error {
+        ImageError::Surface(face) => vec![world.face(face).name().clone()],
+        ImageError::Curve(edge) | ImageError::EdgeTolerance(edge) => world.edge_name(edge).into_iter().collect(),
+        ImageError::PCurve(lane) => world.edge_name(world.lane(lane).edge().id()).into_iter().collect(),
+        ImageError::VertexTolerance(vertex) => world.vertex_name(vertex).into_iter().collect(),
+    };
+    FeatureError::Operation(OperationFailure {
+        operation: OperationKind::Transform,
+        error: OperationError::Image(error),
+        objects,
+        position: None,
+    })
+}
+
+/// Bodies of the part moved by one similarity, in place or as copies.
 ///
 /// Invariant: none beyond its fields; that there is a body to move and a motion to move it by is checked when it
 /// regenerates.
@@ -273,7 +317,7 @@ impl TransformFeature {
         }
     }
 
-    /// Regenerates the transform:
+    /// Regenerates the transform, by one rule for a rigid motion and a scaling ([`pm_topology::World::transform_body`]):
     ///
     /// 1. **Resolving** in the input: the bodies by the common rules ([`Regeneration::resolve_bodies`]), then the
     ///    motion ([`Motion::resolved`]). An object of the motion on a body that moves counts where it is before.
@@ -291,7 +335,8 @@ impl TransformFeature {
     ///
     /// # Errors
     /// [`ParameterError::TooFewBodies`] if the references name no body; [`FeatureError::Reference`] for a body that
-    /// does not resolve; those of [`Motion::resolved`].
+    /// does not resolve; those of [`Motion::resolved`]; [`OperationError::Image`] for a body without an image under a
+    /// scaling (e.g. with a blend), naming the object.
     ///
     /// # Cost
     /// The resolutions; per body its image, O(objects of the body) plus O(faces of the world) to find them, and a copy
@@ -314,12 +359,15 @@ impl TransformFeature {
             ctx.state_mut().propagate(copy.owner.clone());
             copy_threads(ctx.state_mut(), &bodies, &motion, &copy);
             for &body in &bodies {
-                image(ctx, body, &motion, None);
+                image(ctx, body, &motion, None).map_err(|e| image_failure(ctx.state().world(), e))?;
             }
         } else {
             let state = ctx.state_mut();
             for &body in &bodies {
-                state.world_mut().transform_body(body, &motion);
+                state
+                    .world_mut()
+                    .transform_body(body, &motion)
+                    .map_err(|e| image_failure(state.world(), e))?;
             }
             state.move_threads(&bodies, &motion);
         }

@@ -633,11 +633,14 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'transform.motion.translate': 'Verschiebung um X, Y, Z',
   'transform.motion.along': 'Verschiebung entlang einer Richtung',
   'transform.motion.between': 'Verschiebung von Punkt zu Punkt',
+  'transform.motion.scale': 'Skalierung um einen Punkt',
   'transform.motion.rotate': 'Drehung um eine Achse',
   'transform.dx': 'ΔX',
   'transform.dy': 'ΔY',
   'transform.dz': 'ΔZ',
   'transform.distance': 'Abstand',
+  'transform.centre': 'Um den Punkt',
+  'transform.factor': 'Faktor',
   'transform.angle': 'Winkel',
   'transform.from': 'Von Punkt',
   'transform.to': 'Zu Punkt',
@@ -1138,6 +1141,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Parameter.NoAxis':
     '{o0} hat keine Achse. Eine gerade Kante oder eine Linie eines Sketches wählen, oder einen Kreis oder Bogen.',
   'error.Parameter.NoCurve': '{o0} ist keine Kurve. Eine Kante oder eine Kurve eines Sketches wählen.',
+  'error.Parameter.ScaleNotPositive': 'Der Faktor der Skalierung muss über 0 liegen (er ist {n0}).',
   'error.Parameter.ShareOutOfRange': 'Der Anteil der Länge muss zwischen 0 und 1 liegen (er ist {n0}).',
   'error.Parameter.LengthUnmeasured': 'Die Länge von {o0} konnte nicht gemessen werden.',
   'error.Parameter.NoDirection':
@@ -1395,6 +1399,10 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'error.Operation.Thicken.LoopsPass':
     'Die Kanten von {o0} würden aneinander vorbeilaufen: Die Dicke ist zu groß für die Fläche.',
   'error.Operation.Thicken.SidesDoNotClose': 'Die Seitenflächen schließen sich bei {o0} nicht mit einer geraden Kante.',
+  'error.Operation.Image.Surface':
+    'Die Fläche von {o0} lässt sich nicht skalieren: Für Verrundungen und Fasen ist das Skalieren noch nicht verfügbar.',
+  'error.Operation.Image.Curve': 'Die Kurve von {o0} lässt sich nicht skalieren.',
+  'error.Operation.Image.Tolerance': 'Skaliert wächst die Toleranz von {o0} über die Grenze des Modells.',
   'error.Operation.Thicken.SideFails': 'Die Seitenfläche entlang {o0} ließ sich nicht bauen.',
   'error.Operation.Knit.Apart': '{o0} hat mit den anderen Flächen keine gemeinsame Randkante.',
   'error.Operation.Knit.Crosses':
@@ -1539,6 +1547,7 @@ export const de: Readonly<Record<keyof typeof en, string>> = {
   'unit.perMm': '1/mm',
   'unit.perMm2': '1/mm²',
   'unit.percent': '%',
+  'unit.factor': '×',
   'section.plane': 'Ebene',
   'section.offset': 'Abstand',
   'section.offsetSlider': 'Abstand des Schnitts',

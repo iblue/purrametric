@@ -759,6 +759,10 @@ fn motion_view(motion: &KernelMotion, names: &mut NameTable) -> Motion {
             angle: *angle,
             flip: *flip,
         },
+        KernelMotion::Scale { centre, factor } => Motion::Scale {
+            centre: point_view(centre, names),
+            factor: *factor,
+        },
     }
 }
 
@@ -1449,6 +1453,10 @@ fn kernel_motion(motion: &Motion, input: &mut Input<'_>, names: &NameTable) -> R
             axis: kernel_axis(axis, input, names)?,
             angle: *angle,
             flip: *flip,
+        },
+        Motion::Scale { centre, factor } => KernelMotion::Scale {
+            centre: kernel_point(centre, input, names)?,
+            factor: *factor,
         },
     })
 }

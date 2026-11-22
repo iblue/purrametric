@@ -1023,3 +1023,26 @@ fn beyond_the_folds_of_its_sections_a_loft_spans_their_common_span_and_a_search_
     let end_fold = arc_map.regular_range().hi().min(line_map.regular_range().hi());
     assert_eq!((bounds.min.x, bounds.max.x), (line_fold, end_fold));
 }
+
+#[test]
+fn a_scaled_section_map_is_the_map_times_the_factor() {
+    let maps = [
+        SectionMap::Affine {
+            t_start: 1.0,
+            t_end: 4.0,
+        },
+        SectionMap::Hermite {
+            t_start: 0.5,
+            t_end: -1.5,
+            slope_start: -3.0,
+            slope_end: -1.0,
+        },
+    ];
+    for map in maps {
+        let scaled = map.scaled(2.5);
+        for u in [-0.5, 0.0, 0.3, 1.0, 1.4] {
+            assert!((scaled.eval(u) - 2.5 * map.eval(u)).abs() < 1e-12, "{map:?} at {u}");
+        }
+        assert_eq!(map.scaled(1.0), map, "the factor 1 keeps the map");
+    }
+}

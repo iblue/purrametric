@@ -67,6 +67,11 @@ describe('snapped and bounded', () => {
     expect(bounded('angle', 4, 'belowFullTurn')).toBe(4);
   });
 
+  it('step a factor by a tenth, above 0', () => {
+    expect(stepped('factor', 2, 1, 'positive')).toBeCloseTo(2.1);
+    expect(stepped('factor', 0.1, -1, 'positive')).toBeCloseTo(0.1);
+  });
+
   it('keep a share between nothing and the whole', () => {
     expect(bounded('percent', -0.2, 'share')).toBe(0);
     expect(bounded('percent', 1.3, 'share')).toBe(1);

@@ -679,21 +679,22 @@ impl SweepMotion {
         )
     }
 
-    /// The same motion under the rigid motion `t`. A reflection turns the sense of every rotation, so the twist changes
+    /// The same motion under the similarity `t`. A reflection turns the sense of every rotation, so the twist changes
     /// its sign there: with B the image of B, N = B × T is the reflection of −N, and the turned coordinates turn the
-    /// other way.
+    /// other way. A scaling by the factor s carries the spine into its image ([`CurveEval::similar`]), whose parameter
+    /// is that of the spine times its factor k, so `at` is multiplied by k; the arc length grows by s, so a rate in
+    /// radians per length is divided by s, while whole turns over periods stay. The frames stay rigid: the image of a
+    /// place is s times as far from the spine, which the profile's image carries.
     ///
     /// # Parameters
-    /// - `t`: the rigid motion, a reflection allowed.
+    /// - `t`: the similarity, a reflection allowed.
     ///
     /// # Returns
-    /// The motion along the transformed spine whose transforms are those of this one conjugated by `t`.
-    ///
-    /// # Preconditions
-    /// `t` is a rigid motion.
+    /// The motion along the image of the spine whose transforms are those of this one conjugated by the rigid part of
+    /// `t`; empty where the spine has no image.
     ///
     /// # Cost
-    /// The spine transformed.
+    /// The image of the spine.
     ///
     /// # Examples
     /// ```
@@ -703,18 +704,26 @@ impl SweepMotion {
     /// let spine = Curve::Line(Line::new(Vec3::ZERO, Vec3::Z));
     /// let m = SweepMotion::new(spine, Vec3::Y, 0.0, Twist::Rate(0.5));
     /// let mirror = Transform::new(Mat3::from_rows(-Vec3::X, Vec3::Y, Vec3::Z), Vec3::ZERO);
-    /// assert_eq!(m.transformed(&mirror).twist(), Twist::Rate(-0.5));
+    /// assert_eq!(m.similar(&mirror).expect("a line has an image").twist(), Twist::Rate(-0.5));
+    /// let scaled = m.similar(&Transform::from_scale(2.0)).expect("a line has an image");
+    /// assert_eq!(scaled.twist(), Twist::Rate(0.25));
     /// ```
-    pub fn transformed(&self, t: &Transform) -> SweepMotion {
-        let twist = if t.is_mirror() {
-            match self.twist {
-                Twist::Rate(r) => Twist::Rate(-r),
-                Twist::Turns { turns, runs } => Twist::Turns { turns: -turns, runs },
-            }
-        } else {
-            self.twist
+    pub fn similar(&self, t: &Transform) -> Option<SweepMotion> {
+        let sense = if t.is_mirror() { -1.0 } else { 1.0 };
+        let twist = match self.twist {
+            Twist::Rate(r) => Twist::Rate(sense * r / t.length_factor()),
+            Twist::Turns { turns, runs } => Twist::Turns {
+                turns: if t.is_mirror() { -turns } else { turns },
+                runs,
+            },
         };
-        SweepMotion::new(self.spine.transformed(t), t.apply_vector(self.binormal), self.at, twist)
+        let at = self.at * self.spine.parameter_factor(t);
+        Some(SweepMotion::new(
+            self.spine.similar(t)?,
+            t.apply_direction(self.binormal),
+            at,
+            twist,
+        ))
     }
 
     /// The twist as a rate in radians per length of the spine: the rate itself, or 2π · k / (n · L) for k whole turns
@@ -1522,18 +1531,21 @@ impl SurfaceEval for SweepSurface {
         Vec2::new(u1 - u0, v1 - v0)
     }
 
-    /// The transformed profile carried by the transformed motion ([`SweepMotion::transformed`]).
-    fn transformed(&self, t: &Transform) -> Surface {
-        let motion = self.motion.transformed(t);
-        let local = self
-            .profile
-            .transformed(t)
-            .transformed(&motion.start().to_world().inverse());
-        Surface::Sweep(Arc::new(SweepSurface {
-            profile: self.profile.transformed(t),
-            motion,
-            local,
-        }))
+    /// u that of the profile, v that of the spine.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [
+            self.profile.parameter_is_length(),
+            self.motion.spine.parameter_is_length(),
+        ]
+    }
+
+    /// The image of the profile carried by the image of the motion ([`SweepMotion::similar`]); the profile in the
+    /// frame at the start is that image seen from the rigid frame there.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        let motion = self.motion.similar(t)?;
+        let profile = self.profile.similar(t)?;
+        let local = profile.transformed(&motion.start().to_world().inverse());
+        Some(Surface::Sweep(Arc::new(SweepSurface { profile, motion, local })))
     }
 }
 

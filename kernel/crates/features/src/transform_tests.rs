@@ -310,4 +310,60 @@ fn the_references_are_the_bodies_then_those_of_the_motion_and_a_reflection_turns
     };
     assert_eq!(between.references(), vec![&top]);
     assert!(Motion::Translate(Vec3::X).references().is_empty());
+    let scale = Motion::Scale {
+        centre: PointChoice::On(top.clone()),
+        factor: 2.0,
+    };
+    assert_eq!(scale.references(), vec![&top]);
+}
+
+/// The volumes of the bodies of the block after a transform of it by `motion`, copied or not.
+fn volumes_after(motion: Motion, copy: bool) -> Result<Vec<f64>, FeatureError> {
+    let mut block = block();
+    let body = body_reference(&block.part, 1);
+    let at = transform(&mut block.part, vec![body], motion, copy)?;
+    let state = block.part.state_after(at).expect("computed");
+    Ok(state.bodies().iter().map(|&b| solid(state, b).0).collect())
+}
+
+#[test]
+fn a_scaling_about_a_point_scales_every_length_and_keeps_the_point() {
+    let half = Motion::Scale {
+        centre: PointChoice::Origin,
+        factor: 0.5,
+    };
+    let centroid = moved_centroid(half.clone()).expect("a block of planes and lines scales");
+    assert!(centroid.dist(CENTROID * 0.5) < 1e-6, "{centroid:?}");
+    let volumes = volumes_after(half, false).expect("scales");
+    assert!(
+        (volumes[0] - 125.0).abs() < 1e-6,
+        "an eighth of the volume, {volumes:?}"
+    );
+    // As a copy the original stays beside its image.
+    let twice = Motion::Scale {
+        centre: PointChoice::Origin,
+        factor: 2.0,
+    };
+    let volumes = volumes_after(twice, true).expect("scales");
+    assert!(
+        (volumes[0] - 1000.0).abs() < 1e-6 && (volumes[1] - 8000.0).abs() < 1e-6,
+        "{volumes:?}"
+    );
+    // The factor 1 moves nothing: the special case of the rigid motion that is the identity.
+    let unit = Motion::Scale {
+        centre: PointChoice::Origin,
+        factor: 1.0,
+    };
+    assert_block_at((1000.0, moved_centroid(unit).expect("moves")), CENTROID);
+}
+
+#[test]
+fn a_factor_not_above_zero_fails() {
+    for factor in [0.0, -2.0, f64::NAN, f64::INFINITY] {
+        let error = parameter_error(moved_centroid(Motion::Scale {
+            centre: PointChoice::Origin,
+            factor,
+        }));
+        assert!(matches!(error, ParameterError::ScaleNotPositive { .. }), "{error:?}");
+    }
 }

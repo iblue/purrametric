@@ -547,7 +547,9 @@ mod tests {
         let a = block(&mut world, 1, Vec3::ZERO, Vec3::new(10.0, 10.0, 10.0));
         let b = block(&mut world, 2, Vec3::new(10.0, 10.0, 0.0), Vec3::new(20.0, 20.0, 10.0));
         if mirrored {
-            world.transform_body(b, &Transform::from_reflection(Vec3::new(0.0, 0.0, 5.0), Vec3::Z));
+            world
+                .transform_body(b, &Transform::from_reflection(Vec3::new(0.0, 0.0, 5.0), Vec3::Z))
+                .expect("a rigid motion has an image of every body");
         }
         let stamped = stamp(&mut world, [a, b]);
         unite(&mut world, [a, b]);
@@ -1011,7 +1013,9 @@ mod tests {
         let mut world = World::new();
         let a = extruded(&mut world, 1, 0.0, &[corner_tip(0.0, PI / 2.0, 5.0, 0.0)], 3.0);
         let b = extruded(&mut world, 2, 0.0, &[corner_tip(PI, PI / 2.0, 5.0, 0.0)], 3.0);
-        world.transform_body(b, &Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)));
+        world
+            .transform_body(b, &Transform::from_translation(Vec3::new(10.0, 0.0, 0.0)))
+            .expect("a rigid motion has an image of every body");
         let stamped = stamp(&mut world, [a, b]);
         unite(&mut world, [a, b]);
         let four = pairs_of_four(&world, &stamped);

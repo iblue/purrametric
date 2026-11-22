@@ -612,11 +612,14 @@ export const en = {
   'transform.motion.translate': 'Translation by X, Y, Z',
   'transform.motion.along': 'Translation along a direction',
   'transform.motion.between': 'Translation from point to point',
+  'transform.motion.scale': 'Scaling about a point',
   'transform.motion.rotate': 'Rotation about an axis',
   'transform.dx': 'ΔX',
   'transform.dy': 'ΔY',
   'transform.dz': 'ΔZ',
   'transform.distance': 'Distance',
+  'transform.centre': 'About the point',
+  'transform.factor': 'Factor',
   'transform.angle': 'Angle',
   'transform.from': 'From point',
   'transform.to': 'To point',
@@ -1096,6 +1099,7 @@ export const en = {
     'These references determine no plane, e.g. points on one line, or a line along the normal of the plane the angle is measured from.',
   'error.Parameter.NoAxis': '{o0} has no axis. Choose a straight edge or a line of a sketch, or a circle or an arc.',
   'error.Parameter.NoCurve': '{o0} is no curve. Choose an edge or a curve of a sketch.',
+  'error.Parameter.ScaleNotPositive': 'The factor of the scaling must be above 0 (it is {n0}).',
   'error.Parameter.ShareOutOfRange': 'The share of the length must lie between 0 and 1 (it is {n0}).',
   'error.Parameter.LengthUnmeasured': 'The length of {o0} could not be measured.',
   'error.Parameter.NoDirection':
@@ -1332,6 +1336,10 @@ export const en = {
   'error.Operation.Thicken.LoopsPass':
     'The edges of {o0} would pass each other: the thickness is too large for the face.',
   'error.Operation.Thicken.SidesDoNotClose': 'The side faces do not close with a straight edge at {o0}.',
+  'error.Operation.Image.Surface':
+    'The surface of {o0} cannot be scaled: scaling is not available for fillets and chamfers yet.',
+  'error.Operation.Image.Curve': 'The curve of {o0} cannot be scaled.',
+  'error.Operation.Image.Tolerance': 'Scaled, the tolerance of {o0} grows beyond the bound of the model.',
   'error.Operation.Thicken.SideFails': 'The side face along {o0} could not be built.',
   'error.Operation.Knit.Apart': '{o0} shares no boundary edge with the other surfaces.',
   'error.Operation.Knit.Crosses':
@@ -1464,6 +1472,7 @@ export const en = {
   'unit.perMm': '1/mm',
   'unit.perMm2': '1/mm²',
   'unit.percent': '%',
+  'unit.factor': '×',
   'section.plane': 'Plane',
   'section.offset': 'Offset',
   'section.offsetSlider': 'Offset of the section',

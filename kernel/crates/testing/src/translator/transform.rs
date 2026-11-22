@@ -1,9 +1,8 @@
 //! The translation of CADFS's `transform` into the kernel's transform feature: bodies moved by a
-//! translation or a rotation, in place or as copies (`makeCopy`). The copies are named as those of a mirror, so that a
+//! translation, a rotation or a uniform scaling, in place or as copies (`makeCopy`). The copies are named as those of a mirror, so that a
 //! later `COPY` query of the transform names them ([`Builder::copy_query`]); a moved body keeps its names.
 //!
-//! Every key and every value that acts is known; any other key or value, and the uniform scaling, is unsupported with
-//! its own reason.
+//! Every key and every value that acts is known; any other key or value is unsupported with its own reason.
 
 use std::cmp::Ordering;
 
@@ -27,6 +26,7 @@ impl Builder<'_> {
     ///   - `TRANSLATION_ENTITY`: from the start to the end of the line of a sketch `transformLine`, or from its first
     ///     point to its second, the other way with `oppositeDirectionEntity` ([`Motion::Between`]).
     ///   - `ROTATION`: about `transformAxis` by `angle`, the other way with `oppositeDirection` ([`Motion::Rotate`]).
+    ///   - `SCALE_UNIFORMLY`: every length times `scale` about the point `scalePoint` ([`Motion::Scale`]).
     ///   - `COPY`: a copy in place, the translation by zero, always copied.
     ///
     /// An axis is an object as for a circular pattern ([`Builder::axis_object`]): a line of a sketch or an edge gives
@@ -34,8 +34,8 @@ impl Builder<'_> {
     /// its normal ([`Builder::transform_axis`]).
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for another type, e.g. `SCALE_UNIFORMLY`, and for a key the type does not
-    /// take, each with its own reason; [`TranslationError::Syntax`] for a missing or malformed number, direction, axis,
+    /// [`TranslationError::Unsupported`] for another type and for a key the type does not take, each with its own
+    /// reason, and for a point of a scaling that is no point; [`TranslationError::Syntax`] for a missing or malformed number, direction, axis,
     /// line or body; those of the queries.
     pub(super) fn transform(&mut self, args: &[Expr]) -> Step {
         (self.started)(self.part.features().len());
@@ -49,6 +49,7 @@ impl Builder<'_> {
             "TRANSLATION_DISTANCE" => &["transformDirection", "distance", "oppositeDirection"],
             "TRANSLATION_ENTITY" => &["transformLine", "oppositeDirectionEntity"],
             "ROTATION" => &["transformAxis", "angle", "oppositeDirection"],
+            "SCALE_UNIFORMLY" => &["scale", "scalePoint"],
             "COPY" => &[],
             other => {
                 return Err(TranslationError::Unsupported(format!(
@@ -96,6 +97,21 @@ impl Builder<'_> {
                     angle,
                     flip: flag("oppositeDirection") ^ against,
                 }
+            }
+            "SCALE_UNIFORMLY" => {
+                let factor = map
+                    .get("scale")
+                    .and_then(Expr::number)
+                    .ok_or_else(|| syntax("the scale of a transform"))?;
+                let union = map.get("scalePoint").ok_or_else(|| syntax("the point of a scaling"))?;
+                let query = single_query(union, "the point of a scaling")?;
+                let centre = match self.plane_object(query)? {
+                    PlaneObject::Point(point) => point,
+                    PlaneObject::Plane(_) | PlaneObject::Line(_) => {
+                        return Err(unsupported("a transform scalePoint that is no point"));
+                    }
+                };
+                Motion::Scale { centre, factor }
             }
             _ => Motion::Translate(Vec3::ZERO),
         };
@@ -292,18 +308,21 @@ mod tests {
     }
 
     #[test]
-    fn a_scaling_and_a_key_of_another_type_are_unsupported() {
-        let result = translate(&transformed(
-            "",
-            "\"transformType\" : TransformType.SCALE_UNIFORMLY, \"scale\" : 2, \"scalePoint\" : \
-             qUnion([qCreatedBy(makeId(\"Origin.pointOp\"), VERTEX)])",
-        ));
-        assert_eq!(
-            result.err(),
-            Some(TranslationError::Unsupported(
-                "transform transformType SCALE_UNIFORMLY".to_string()
+    fn a_scaling_scales_the_body_about_its_point_and_a_key_of_another_type_is_unsupported() {
+        let scaled = |by: &str| {
+            built(&transformed(
+                "",
+                &format!(
+                    "\"transformType\" : TransformType.SCALE_UNIFORMLY, \"scale\" : {by}, \"scalePoint\" : \
+                     qUnion([qCreatedBy(makeId(\"Origin.pointOp\"), VERTEX)])"
+                ),
             ))
-        );
+        };
+        // The block of 20 × 10 × 5 about (10, 5, 2.5), twice as large about the origin, and a seventh of it.
+        let twice = scaled("2");
+        assert_eq!(centre(&twice), (20_000, 10_000, 5_000));
+        assert_volumes(&twice, &[8000.0]);
+        assert_eq!(centre(&scaled("1 / 2")), (5_000, 2_500, 1_250));
         let result = translate(&transformed(
             "",
             "\"transformType\" : TransformType.TRANSLATION_3D, \"dx\" : 1 * mm, \"dy\" : 0 * mm, \"dz\" : 0 * mm, \

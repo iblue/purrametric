@@ -132,16 +132,17 @@ impl Thread {
 }
 
 impl ThreadPlacement {
-    /// The placement moved by `motion`, a rigid motion or a reflection: its axis and its radial direction, the same
+    /// The placement moved by `motion`, a similarity (a rigid motion, a reflection, a scaling): its axis and its
+    /// radial direction, the directions turned by its orthogonal part ([`Transform::apply_direction`]), the same
     /// sources (the copy of the hole is named after them by the creator of its entry).
     pub fn moved(&self, motion: &Transform) -> ThreadPlacement {
         ThreadPlacement {
             sources: self.sources.clone(),
             axis: Line::new(
                 motion.apply_point(self.axis.origin()),
-                motion.apply_vector(self.axis.direction()),
+                motion.apply_direction(self.axis.direction()),
             ),
-            radial: motion.apply_vector(self.radial),
+            radial: motion.apply_direction(self.radial),
         }
     }
 }

@@ -1082,7 +1082,9 @@ pub(crate) fn reflection(test: &IntersectionTest, main: &Intersected) -> Vec<Tes
         let (mut world, faces) = built(test)?;
         for face in faces {
             let body = world.face(face).body().id();
-            world.transform_body(body, &mirror);
+            world
+                .transform_body(body, &mirror)
+                .expect("a rigid motion has an image of every body");
         }
         let mut hints = test.hints()?;
         hints.through = hints.through.iter().map(|&p| mirror.apply_point(p)).collect();

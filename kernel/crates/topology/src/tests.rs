@@ -3599,7 +3599,7 @@ fn assert_image(
     for ((p, n), (q, m)) in before.0.iter().zip(&after.0) {
         assert!(near(*q, t.apply_point(*p)), "a point of a face: {q:?} for {p:?}");
         assert!(
-            near(*m, t.apply_vector(*n)),
+            near(*m, t.apply_direction(*n)),
             "the normal out of the material: {m:?} for {n:?}"
         );
     }
@@ -3636,7 +3636,9 @@ fn a_rotation_moves_a_body_and_keeps_its_orientation() {
     let names: Vec<Name> = world.body(body).faces().map(|f| f.name().clone()).collect();
     let t = pm_numerics::Transform::from_rotation(Vec3::new(1.0, -2.0, 0.5), 0.7)
         .then(&pm_numerics::Transform::from_translation(Vec3::new(3.0, -1.0, 2.0)));
-    world.transform_body(body, &t);
+    world
+        .transform_body(body, &t)
+        .expect("a rigid motion has an image of every body");
     assert_image(&before, &shape(&world, body), &t);
     assert_eq!(lanes_of(&world, body), lanes, "the loops run as before");
     assert_eq!(facings(&world, body), facing);
@@ -3662,7 +3664,9 @@ fn a_reflection_moves_a_body_and_reverses_every_face() {
     let (lanes, facing) = (lanes_of(&world, body), facings(&world, body));
     // A mirror plane in no special position: it cuts the cylinder at an angle.
     let t = pm_numerics::Transform::from_reflection(Vec3::new(0.2, 0.1, 0.4), Vec3::new(1.0, 2.0, -0.5));
-    world.transform_body(body, &t);
+    world
+        .transform_body(body, &t)
+        .expect("a rigid motion has an image of every body");
     // The points are the images and the normals still point out of the material, although every surface kept its
     // parametrization and with it turned its own normal around.
     assert_image(&before, &shape(&world, body), &t);
@@ -3675,7 +3679,9 @@ fn a_reflection_moves_a_body_and_reverses_every_face() {
     assert_eq!(facings(&world, body), flipped);
     assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
     // Mirrored again, the body is back: the special case of the motion that is the identity.
-    world.transform_body(body, &t);
+    world
+        .transform_body(body, &t)
+        .expect("a rigid motion has an image of every body");
     assert_image(&before, &shape(&world, body), &pm_numerics::Transform::IDENTITY);
     assert_eq!(lanes_of(&world, body), lanes);
     assert_eq!(facings(&world, body), facing);
@@ -3701,9 +3707,13 @@ fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_keeps_a_round() {
         _ => None,
     };
     // A rotation keeps left and right.
-    world.transform_body(body, &pm_numerics::Transform::from_rotation(Vec3::X, 1.0));
+    world
+        .transform_body(body, &pm_numerics::Transform::from_rotation(Vec3::X, 1.0))
+        .expect("a rigid motion has an image of every body");
     assert_eq!(offsets(&world, faces[0]), Some([1.0, 2.0]));
-    world.transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X));
+    world
+        .transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X))
+        .expect("a rigid motion has an image of every body");
     assert_eq!(offsets(&world, faces[0]), Some([2.0, 1.0]));
     let Some(BlendKind::Section(kept)) = world.face(faces[1]).blend() else {
         panic!("the round stays a round");
@@ -3714,7 +3724,9 @@ fn a_reflection_exchanges_the_offsets_of_a_chamfer_and_keeps_a_round() {
     );
     assert_eq!(world.face(faces[2]).blend(), Some(&BlendKind::Corner));
     // Mirrored again, the offsets are back.
-    world.transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::Y));
+    world
+        .transform_body(body, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::Y))
+        .expect("a rigid motion has an image of every body");
     assert_eq!(offsets(&world, faces[0]), Some([1.0, 2.0]));
 }
 
@@ -3727,20 +3739,101 @@ fn a_reflection_of_a_body_is_its_rotation_mirrored_in_a_plane_of_the_axes() {
     let direct = pm_numerics::Transform::from_reflection(Vec3::ZERO, normal);
     let mut world = World::new();
     let (a, b) = (solid_cylinder(&mut world, 1), solid_cylinder(&mut world, 2));
-    world.transform_body(a, &direct);
-    world.transform_body(b, &turn);
-    world.transform_body(b, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X));
-    world.transform_body(b, &turn.inverse());
+    world
+        .transform_body(a, &direct)
+        .expect("a rigid motion has an image of every body");
+    world
+        .transform_body(b, &turn)
+        .expect("a rigid motion has an image of every body");
+    world
+        .transform_body(b, &pm_numerics::Transform::from_reflection(Vec3::ZERO, Vec3::X))
+        .expect("a rigid motion has an image of every body");
+    world
+        .transform_body(b, &turn.inverse())
+        .expect("a rigid motion has an image of every body");
     assert_image(&shape(&world, b), &shape(&world, a), &pm_numerics::Transform::IDENTITY);
     assert_eq!(facings(&world, a), facings(&world, b));
 }
 
+/// Per lane of `body`, in their order, the points of the curve in the parameter plane on the surface of its face at the
+/// start, the middle and the end of its edge, with those parameters.
+fn lane_points(world: &World, body: BodyId) -> Vec<(f64, Vec3)> {
+    let mut out = Vec::new();
+    for face in world.body(body).faces() {
+        for lane in face.lanes() {
+            let edge = lane.edge();
+            for t in [edge.t0(), (edge.t0() + edge.t1()) / 2.0, edge.t1()] {
+                out.push((t, lane.pcurve().eval_on(face.surface(), t)));
+            }
+        }
+    }
+    out
+}
+
 #[test]
-#[should_panic(expected = "rigid motions only")]
-fn a_scaling_of_a_body_is_a_bug() {
+fn a_scaling_scales_a_body_about_its_centre_and_its_inverse_brings_it_back() {
     let mut world = World::new();
-    let body = solid_cylinder(&mut world, 1);
-    world.transform_body(body, &pm_numerics::Transform::from_scale(2.0));
+    let (cylinder, block) = (solid_cylinder(&mut world, 1), cube(&mut world, 2));
+    name_all(&mut world);
+    let t = pm_numerics::Transform::from_scale_about(Vec3::new(0.5, -1.0, 2.0), 2.5)
+        .then(&pm_numerics::Transform::from_rotation(Vec3::new(1.0, 2.0, 0.5), 0.4));
+    for body in [cylinder, block] {
+        let before = shape(&world, body);
+        let lanes = lanes_of(&world, body);
+        let lengths: Vec<f64> = world.body(body).edges().map(|e| e.t1() - e.t0()).collect();
+        let on_faces = lane_points(&world, body);
+        world
+            .transform_body(body, &t)
+            .expect("planes, a cylinder, lines and circles have images");
+        assert_image(&before, &shape(&world, body), &t);
+        assert_eq!(lanes_of(&world, body), lanes, "the loops run as before");
+        // Every lane runs over the parameter of its edge, times its factor, onto the image of its old points.
+        for ((at, p), (scaled_at, q)) in on_faces.iter().zip(lane_points(&world, body)) {
+            let image = t.apply_point(*p);
+            assert!(
+                q.dist(image) < 1e-9 * (1.0 + image.length()),
+                "{q:?} for {image:?} at {at} -> {scaled_at}"
+            );
+        }
+        // A line's parameter is its length, which grows with the factor; a circle's is its angle, which stays.
+        for (edge, before) in world.body(body).edges().zip(lengths) {
+            let factor = if matches!(edge.curve(), Curve::Line(_)) {
+                2.5
+            } else {
+                1.0
+            };
+            assert!(((edge.t1() - edge.t0()) - factor * before).abs() < 1e-12, "{before}");
+        }
+        assert_eq!(world.check_topology(CheckScope::Feature), vec![]);
+        world
+            .transform_body(body, &t.inverse())
+            .expect("planes, a cylinder, lines and circles have images");
+        assert_image(&before, &shape(&world, body), &pm_numerics::Transform::IDENTITY);
+    }
+}
+
+#[test]
+fn a_scaling_scales_the_tolerances_and_fails_beyond_their_bound_with_the_body_unchanged() {
+    let mut world = World::with_tolerance_bound(1e-3);
+    let body = cube(&mut world, 1);
+    name_all(&mut world);
+    let edges: Vec<EdgeId> = world.body(body).edges().map(|e| e.id()).collect();
+    world.edge_mut(edges[0]).set_tol(1e-4);
+    world
+        .transform_body(body, &pm_numerics::Transform::from_scale(4.0))
+        .expect("a tolerance of 4e-4 stays within the bound");
+    assert_eq!(world.edge(edges[0]).tol(), Some(4e-4));
+    // An empty tolerance means the linear resolution, which a scaling by 4 makes four times as large.
+    assert_eq!(world.edge(edges[1]).tol(), Some(4.0 * pm_numerics::LINEAR_RESOLUTION));
+    let before = shape(&world, body);
+    let error = world.transform_body(body, &pm_numerics::Transform::from_scale(4.0));
+    assert_eq!(error, Err(ImageError::EdgeTolerance(edges[0])));
+    assert_image(&before, &shape(&world, body), &pm_numerics::Transform::IDENTITY);
+    // Scaled down, a tolerance at or below the resolution is empty again.
+    world
+        .transform_body(body, &pm_numerics::Transform::from_scale(0.25))
+        .expect("tolerances shrink");
+    assert_eq!(world.edge(edges[1]).tol(), None);
 }
 
 #[test]

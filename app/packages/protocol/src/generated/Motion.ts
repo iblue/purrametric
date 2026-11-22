@@ -41,4 +41,12 @@ angle: number,
 /**
  * Reverses the sense of the turn.
  */
-flip: boolean, };
+flip: boolean, } | { "type": "scale", 
+/**
+ * The point that stays where it is.
+ */
+centre: PointChoice, 
+/**
+ * The factor, above 0.
+ */
+factor: number, };

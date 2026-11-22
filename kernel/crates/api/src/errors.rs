@@ -33,6 +33,7 @@ use pm_operations::{
 use pm_protocol::error::RequestError;
 use pm_protocol::{ErrorView, PROTOCOL_VERSION};
 use pm_sketch::{SketchError, ValueRange};
+use pm_topology::ImageError;
 
 use crate::names::NameTable;
 
@@ -223,6 +224,9 @@ impl Coded for ParameterError {
             }
             ParameterError::NoCurve { object } => {
                 data.segment("NoCurve").objects([object]);
+            }
+            ParameterError::ScaleNotPositive { factor } => {
+                data.segment("ScaleNotPositive").number(*factor);
             }
             ParameterError::ShareOutOfRange { share } => {
                 data.segment("ShareOutOfRange").number(*share);
@@ -465,6 +469,13 @@ impl Coded for OperationFailure {
                     SkinError::Steps(_) => "Steps",
                     SkinError::Crosses(..) => "Crosses",
                     SkinError::LoopsPass(_) => "LoopsPass",
+                });
+            }
+            OperationError::Image(error) => {
+                data.segment("Image").segment(match error {
+                    ImageError::Surface(_) => "Surface",
+                    ImageError::Curve(_) | ImageError::PCurve(_) => "Curve",
+                    ImageError::EdgeTolerance(_) | ImageError::VertexTolerance(_) => "Tolerance",
                 });
             }
             OperationError::Thicken(error) => {

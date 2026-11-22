@@ -312,11 +312,18 @@ pub enum Motion {
         /// Reverses the sense of the turn.
         flip: bool,
     },
+    /// A uniform scaling about a point: every length times the factor.
+    Scale {
+        /// The point that stays where it is.
+        centre: PointChoice,
+        /// The factor, above 0.
+        factor: f64,
+    },
 }
 
 impl Motion {
     /// The names the motion refers to: the object or the dimension of its direction or its axis, or its points that
-    /// are no origin; none for a vector.
+    /// are no origin (also the centre of a scaling); none for a vector.
     ///
     /// # Examples
     /// ```
@@ -332,6 +339,7 @@ impl Motion {
             Motion::Translate { .. } => Vec::new(),
             Motion::Along { direction: axis, .. } | Motion::Rotate { axis, .. } => axis.name().into_iter().collect(),
             Motion::Between { from, to } => from.reference().into_iter().chain(to.reference()).collect(),
+            Motion::Scale { centre, .. } => centre.reference().into_iter().collect(),
         }
     }
 }

@@ -138,7 +138,9 @@ pub(crate) fn mirror() -> Transform {
 fn run(world: &mut World, target: BodyId, tools: &[BodyId], op: BoolOp, volumes: &[f64]) -> BooleanResult {
     let mut mirrored = world.clone();
     for &body in std::iter::once(&target).chain(tools) {
-        mirrored.transform_body(body, &mirror());
+        mirrored
+            .transform_body(body, &mirror())
+            .expect("a rigid motion has an image of every body");
     }
     let image = mirrored
         .boolean(target, tools, op)

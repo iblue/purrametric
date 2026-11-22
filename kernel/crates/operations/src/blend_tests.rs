@@ -118,7 +118,9 @@ fn blend_sections(
         })
         .collect();
     let mut mirrored = world.clone();
-    mirrored.transform_body(body, &boolean_tests::mirror());
+    mirrored
+        .transform_body(body, &boolean_tests::mirror())
+        .expect("a rigid motion has an image of every body");
     let image = blend(&mut mirrored, body, &swapped, options.clone(), name).map_err(|failure| failure.error);
     let result = blend(world, body, &specs, options, name).map_err(|failure| failure.error);
     assert_mirrored_alike(world, &result, &mut mirrored, &image, body);

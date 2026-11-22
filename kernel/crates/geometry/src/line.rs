@@ -7,7 +7,6 @@ use crate::curve::Curve;
 use crate::derivatives::CurveDerivatives;
 use crate::domain::CurveDomain;
 use crate::eval::CurveEval;
-use crate::frame::assert_rigid;
 use crate::normal_cone::NormalCone;
 use crate::periodic::{WHOLE_SPAN, single_span};
 
@@ -123,9 +122,17 @@ impl CurveEval for Line {
         Ok(t1 - t0)
     }
 
-    fn transformed(&self, t: &Transform) -> Curve {
-        assert_rigid(t);
-        Curve::Line(Line::new(t.apply_point(self.origin), t.apply_vector(self.direction)))
+    /// The arc length.
+    fn parameter_is_length(&self) -> bool {
+        true
+    }
+
+    /// The origin moved, the unit direction turned; the arc length grows with the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        Some(Curve::Line(Line::new(
+            t.apply_point(self.origin),
+            t.apply_direction(self.direction),
+        )))
     }
 
     /// Unbounded: a line is evaluated everywhere.

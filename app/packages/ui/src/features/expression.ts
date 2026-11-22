@@ -11,7 +11,7 @@
  * g/mm³. Curvatures are entered as they are sent, in 1/mm and 1/mm², without units; a percentage is entered in percent
  * and sent as a share.
  */
-export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent';
+export type ExpressionUnit = 'length' | 'angle' | 'density' | 'curvature' | 'gaussianCurvature' | 'percent' | 'factor';
 
 /** Percent per share. */
 const PERCENT_PER_SHARE = 100;
@@ -221,6 +221,7 @@ export function displayValue(unit: ExpressionUnit, value: number): number {
     case 'length':
     case 'curvature':
     case 'gaussianCurvature':
+    case 'factor':
       return value;
   }
 }
@@ -242,6 +243,7 @@ export function wireValue(unit: ExpressionUnit, entered: number): number {
     case 'length':
     case 'curvature':
     case 'gaussianCurvature':
+    case 'factor':
       return entered;
   }
 }

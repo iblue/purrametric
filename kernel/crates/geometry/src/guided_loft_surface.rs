@@ -301,13 +301,15 @@ impl LoftGuide {
         ))
     }
 
-    /// The same guide under the rigid motion `t`: the chain transformed, the parameters kept.
-    fn transformed(&self, t: &Transform) -> LoftGuide {
-        LoftGuide {
-            chain: self.chain.transformed(t),
-            parameters: self.parameters.clone(),
+    /// The same guide under the similarity `t`: the image of the chain ([`CurveChain::similar`]), the parameters at
+    /// the sections times its factor. Empty where a curve has no image.
+    fn similar(&self, t: &Transform) -> Option<LoftGuide> {
+        let k = self.chain.parameter_factor(t);
+        Some(LoftGuide {
+            chain: self.chain.similar(t)?,
+            parameters: self.parameters.iter().map(|p| p * k).collect(),
             alone: self.alone,
-        }
+        })
     }
 }
 
@@ -324,12 +326,12 @@ pub enum LoftAnchor {
 }
 
 impl LoftAnchor {
-    /// The same anchor under the rigid motion `t`.
-    fn transformed(&self, t: &Transform) -> LoftAnchor {
-        match self {
-            LoftAnchor::Guide(g) => LoftAnchor::Guide(g.transformed(t)),
+    /// The same anchor under the similarity `t`; empty where the guide has no image.
+    fn similar(&self, t: &Transform) -> Option<LoftAnchor> {
+        Some(match self {
+            LoftAnchor::Guide(g) => LoftAnchor::Guide(g.similar(t)?),
             LoftAnchor::Kept(points) => LoftAnchor::Kept(points.iter().map(|&p| t.apply_point(p)).collect()),
-        }
+        })
     }
 }
 
@@ -382,16 +384,17 @@ impl LoftGuidance {
         }
     }
 
-    /// The same guidance under the rigid motion `t`.
-    fn transformed(&self, t: &Transform) -> LoftGuidance {
-        let vectors = |v: &[Vec3]| v.iter().map(|&n| t.apply_vector(n)).collect();
-        match self {
+    /// The same guidance under the similarity `t`: guides and points by their images, the normals turned (their
+    /// lengths kept). Empty where a guide has no image.
+    fn similar(&self, t: &Transform) -> Option<LoftGuidance> {
+        let vectors = |v: &[Vec3]| v.iter().map(|&n| t.apply_direction(n)).collect();
+        Some(match self {
             LoftGuidance::Ring {
                 guide,
                 centres,
                 normals,
             } => LoftGuidance::Ring {
-                guide: guide.transformed(t),
+                guide: guide.similar(t)?,
                 centres: centres.iter().map(|&c| t.apply_point(c)).collect(),
                 normals: vectors(normals),
             },
@@ -401,12 +404,12 @@ impl LoftGuidance {
                 between,
                 fractions,
             } => LoftGuidance::Span {
-                anchors: anchors.iter().map(|a| a.transformed(t)).collect(),
+                anchors: anchors.iter().map(|a| a.similar(t)).collect::<Option<_>>()?,
                 normals: vectors(normals),
                 between: *between,
                 fractions: *fractions,
             },
-        }
+        })
     }
 }
 
@@ -2272,12 +2275,18 @@ impl SurfaceEval for GuidedLoftSurface {
         Vec2::new(width.x, hi - lo)
     }
 
-    /// The loft and the guides transformed; the map commutes with a rigid motion.
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::GuidedLoft(Arc::new(GuidedLoftSurface::new(
-            self.loft.moved(t),
-            self.guidance.transformed(t),
-        )))
+    /// Those of the loft: both free.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// The images of the loft and of the guides; the map, built from anchors, rings and their affine maps, commutes
+    /// with a similarity.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::GuidedLoft(Arc::new(GuidedLoftSurface::new(
+            self.loft.moved(t)?,
+            self.guidance.similar(t)?,
+        ))))
     }
 }
 

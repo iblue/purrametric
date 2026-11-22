@@ -18,6 +18,7 @@ use pm_operations::{
     ThickenError,
 };
 use pm_sketch::SketchError;
+use pm_topology::ImageError;
 use pm_trace::Module;
 
 use crate::feature::Feature;
@@ -210,6 +211,11 @@ pub enum ParameterError {
     NoCurve {
         /// The object.
         object: Name,
+    },
+    /// Transform scaling bodies: the factor is not above 0 or not a number. A factor of 1 moves nothing.
+    ScaleNotPositive {
+        /// The factor.
+        factor: f64,
     },
     /// Construction point on a curve: the share of its length is below 0, above 1 or not a number.
     ShareOutOfRange {
@@ -513,6 +519,8 @@ pub enum OperationKind {
     OffsetSolid,
     /// Thickening a sheet.
     Thicken,
+    /// The image of a body under a similarity.
+    Transform,
 }
 
 /// The error of an operation, as the operation reports it.
@@ -543,6 +551,9 @@ pub enum OperationError {
     Skin(SkinError),
     /// Thickening a sheet.
     Thicken(ThickenError),
+    /// The image of a body under a similarity: an object whose geometry has no image of its type, or whose tolerance
+    /// grows beyond the bound.
+    Image(ImageError),
 }
 
 /// The result of a feature does not keep the minimum size.

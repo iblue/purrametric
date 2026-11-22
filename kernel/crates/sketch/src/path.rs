@@ -73,7 +73,10 @@ impl SketchPath {
     /// O(pieces), a clone of every curve.
     pub fn transformed(&self, t: &Transform) -> SketchPath {
         SketchPath {
-            chain: self.chain.transformed(t),
+            chain: self
+                .chain
+                .similar(t)
+                .expect("the curves of a sketch (lines, arcs, ellipses, splines) have images under every motion"),
             entities: self.entities.clone(),
             normals: self.normals.iter().map(|&n| t.apply_vector(n)).collect(),
             corners: self.corners.iter().map(|&c| t.apply_point(c)).collect(),

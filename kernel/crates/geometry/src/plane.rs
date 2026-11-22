@@ -257,8 +257,14 @@ impl SurfaceEval for Plane {
         })
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Plane(Plane::new(self.frame.transformed(t)))
+    /// Both lengths in the plane.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [true, true]
+    }
+
+    /// The frame moved; both lengths grow with the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Plane(Plane::new(self.frame.transformed(t))))
     }
 }
 

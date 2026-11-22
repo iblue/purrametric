@@ -284,8 +284,19 @@ impl CurveEval for Ellipse {
         self.quadrature_length(t0, t1)
     }
 
-    fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Ellipse(Ellipse::new(self.frame.transformed(t), self.major, self.minor))
+    /// The angle.
+    fn parameter_is_length(&self) -> bool {
+        false
+    }
+
+    /// The frame moved, the semi-axes times the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        let k = t.length_factor();
+        Some(Curve::Ellipse(Ellipse::new(
+            self.frame.transformed(t),
+            self.major * k,
+            self.minor * k,
+        )))
     }
 
     /// Unbounded: an ellipse is evaluated everywhere.

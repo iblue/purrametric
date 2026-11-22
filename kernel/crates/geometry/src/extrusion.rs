@@ -408,11 +408,17 @@ impl SurfaceEval for ExtrusionSurface {
     }
 
     /// The transformed profile along the transformed direction.
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(
-            self.profile.transformed(t),
-            t.apply_vector(self.direction),
-        )))
+    /// u that of the profile, v the length along the direction.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [self.profile.parameter_is_length(), true]
+    }
+
+    /// The profile's image, the unit direction turned.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Extrusion(std::sync::Arc::new(ExtrusionSurface::new(
+            self.profile.similar(t)?,
+            t.apply_direction(self.direction),
+        ))))
     }
 }
 

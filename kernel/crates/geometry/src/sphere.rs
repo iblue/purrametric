@@ -386,8 +386,17 @@ impl SurfaceEval for Sphere {
         }
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Sphere(Sphere::new(self.frame.transformed(t), self.radius))
+    /// Two angles.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// The frame moved, the radius times the factor of `t`.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Sphere(Sphere::new(
+            self.frame.transformed(t),
+            self.radius * t.length_factor(),
+        )))
     }
 }
 

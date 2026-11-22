@@ -18,7 +18,7 @@ use crate::derivatives::{CurveDerivatives, MAX_DERIVATIVE_ORDER};
 use crate::domain::{CurveDomain, DomainLimit};
 use crate::ellipse::Ellipse;
 use crate::eval::CurveEval;
-use crate::frame::{Frame, assert_rigid};
+use crate::frame::Frame;
 use crate::knots::MAX_NURBS_DEGREE;
 use crate::line::Line;
 use crate::normal_cone::NormalCone;
@@ -366,11 +366,12 @@ impl CurveEval for Curve {
         each!(self, c => c.length(t0, t1))
     }
 
-    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
-    /// check it), then forwards.
-    fn transformed(&self, t: &Transform) -> Curve {
-        assert_rigid(t);
-        each!(self, c => c.transformed(t))
+    fn parameter_is_length(&self) -> bool {
+        each!(self, c => c.parameter_is_length())
+    }
+
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        each!(self, c => c.similar(t))
     }
 
     fn held_range(&self) -> Option<Range> {

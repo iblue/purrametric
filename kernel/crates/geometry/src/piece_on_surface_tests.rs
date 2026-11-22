@@ -1653,8 +1653,12 @@ impl SurfaceEval for Recording {
         }
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        self.surface.transformed(t)
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        self.surface.parameters_are_lengths()
+    }
+
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        self.surface.similar(t)
     }
 }
 

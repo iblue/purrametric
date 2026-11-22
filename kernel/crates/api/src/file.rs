@@ -1130,6 +1130,10 @@ enum MotionFile {
         angle: f64,
         flip: bool,
     },
+    Scale {
+        centre: PointChoiceFile,
+        factor: f64,
+    },
 }
 
 /// How a construction point is made.
@@ -2165,6 +2169,10 @@ fn feature_file(feature: &Feature, table: &mut NameWriter) -> FeatureFile {
                     axis: axis_file(axis, table),
                     angle: *angle,
                     flip: *flip,
+                },
+                Motion::Scale { centre, factor } => MotionFile::Scale {
+                    centre: point_file(centre, table),
+                    factor: *factor,
                 },
             },
             copy: f.copy(),
@@ -3588,6 +3596,10 @@ impl NameReader<'_> {
                         axis: self.axis(axis)?,
                         angle: *angle,
                         flip: *flip,
+                    },
+                    MotionFile::Scale { centre, factor } => Motion::Scale {
+                        centre: self.point(centre)?,
+                        factor: *factor,
                     },
                 };
                 Feature::Transform(TransformFeature::new(self.at(*name)?, bodies, motion, *copy))

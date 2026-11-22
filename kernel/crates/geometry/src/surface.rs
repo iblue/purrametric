@@ -22,7 +22,7 @@ use crate::derivatives::SurfaceDerivatives;
 use crate::domain::{Domain, ParameterAxis};
 use crate::eval::{AnalyticSurface, DerivativeEnclosures, FirstOrderEnclosures, SurfaceEval, each_enclosure};
 use crate::extrusion::ExtrusionSurface;
-use crate::frame::{Frame, assert_rigid};
+use crate::frame::Frame;
 use crate::guided_loft_surface::GuidedLoftSurface;
 use crate::loft_surface::LoftSurface;
 use crate::normal_cone::NormalCone;
@@ -212,11 +212,12 @@ impl SurfaceEval for Surface {
         each!(self, s => s.has_principal_parameter_lines(region))
     }
 
-    /// Asserts the precondition, a rigid motion, once for every variant (also those without a frame that would
-    /// check it), then forwards.
-    fn transformed(&self, t: &Transform) -> Surface {
-        assert_rigid(t);
-        each!(self, s => s.transformed(t))
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        each!(self, s => s.parameters_are_lengths())
+    }
+
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        each!(self, s => s.similar(t))
     }
 }
 

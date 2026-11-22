@@ -417,7 +417,10 @@ impl Seeds<'_> {
                 }
                 Ok(Copied::Made(
                     ids.iter()
-                        .map(|&body| image(ctx, body, motion, copy.instance.as_ref()))
+                        .map(|&body| {
+                            image(ctx, body, motion, copy.instance.as_ref())
+                                .expect("a rigid motion has an image of every body")
+                        })
                         .collect(),
                 ))
             }

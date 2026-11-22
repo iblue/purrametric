@@ -323,8 +323,18 @@ impl SurfaceEval for Cone {
         }
     }
 
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Cone(Cone::new(self.frame.transformed(t), self.radius, self.half_angle))
+    /// u the angle, v the length along the generator.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, true]
+    }
+
+    /// The frame moved, the radius times the factor of `t`, the half angle kept.
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Cone(Cone::new(
+            self.frame.transformed(t),
+            self.radius * t.length_factor(),
+            self.half_angle,
+        )))
     }
 }
 

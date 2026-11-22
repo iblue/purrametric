@@ -115,6 +115,35 @@ enum Place {
 }
 
 impl SectionMap {
+    /// The map onto the parameter of a curve multiplied by `factor`: every value and slope times k, so that φ′(u) =
+    /// k · φ(u) and the relative slopes of the invariant stay. E.g. the map of a section whose curve's parameter is a
+    /// length a scaling multiplies.
+    ///
+    /// # Preconditions
+    /// `factor` is positive and finite.
+    ///
+    /// # Cost
+    /// O(1).
+    pub fn scaled(&self, factor: f64) -> SectionMap {
+        match *self {
+            SectionMap::Affine { t_start, t_end } => SectionMap::Affine {
+                t_start: t_start * factor,
+                t_end: t_end * factor,
+            },
+            SectionMap::Hermite {
+                t_start,
+                t_end,
+                slope_start,
+                slope_end,
+            } => SectionMap::Hermite {
+                t_start: t_start * factor,
+                t_end: t_end * factor,
+                slope_start: slope_start * factor,
+                slope_end: slope_end * factor,
+            },
+        }
+    }
+
     /// The parameter of the curve at u = 0.
     pub fn t_start(&self) -> f64 {
         match *self {
@@ -1221,21 +1250,20 @@ impl LoftSection {
     /// The same section under the rigid motion `t`: the curve transformed, the map kept.
     ///
     /// # Parameters
-    /// - `t`: the rigid motion.
+    /// - `t`: the similarity, a reflection allowed.
     ///
     /// # Returns
-    /// The section whose points are those of this one moved by `t`, at the same u.
-    ///
-    /// # Preconditions
-    /// `t` is a rigid motion, a reflection allowed.
+    /// The section whose points are those of this one under `t`, at the same u: the image of the curve
+    /// ([`CurveEval::similar`]) and the map onto its parameter scaled by its factor ([`SectionMap::scaled`]). Empty
+    /// where the curve has no image.
     ///
     /// # Cost
-    /// The curve transformed.
-    pub fn transformed(&self, t: &Transform) -> LoftSection {
-        LoftSection {
-            curve: self.curve.transformed(t),
-            map: self.map,
-        }
+    /// The image of the curve.
+    pub fn similar(&self, t: &Transform) -> Option<LoftSection> {
+        Some(LoftSection {
+            curve: self.curve.similar(t)?,
+            map: self.map.scaled(self.curve.parameter_factor(t)),
+        })
     }
 
     /// The range of u beyond which the section is not evaluated: the ends of the curve beyond which it is not
@@ -1848,13 +1876,14 @@ impl LoftSurface {
         (su, sv)
     }
 
-    /// The same loft under the rigid motion `t`: every curve transformed ([`LoftSection::transformed`]), the maps and
-    /// the weights kept. What [`SurfaceEval::transformed`] wraps, and what a guided loft moves its loft with.
-    pub(crate) fn moved(&self, t: &Transform) -> LoftSurface {
-        LoftSurface {
-            sections: self.sections.iter().map(|s| s.transformed(t)).collect(),
+    /// The same loft under the similarity `t`: every section's image ([`LoftSection::similar`]), the weights kept,
+    /// so that u and v stay. What [`SurfaceEval::similar`] wraps, and what a guided loft moves its loft with. Empty
+    /// where a curve has no image.
+    pub(crate) fn moved(&self, t: &Transform) -> Option<LoftSurface> {
+        Some(LoftSurface {
+            sections: self.sections.iter().map(|s| s.similar(t)).collect::<Option<_>>()?,
             blend: self.blend.clone(),
-        }
+        })
     }
 
     /// The curve of the line `line` on this surface, closing with the period of the surface in u where it has one along
@@ -2239,9 +2268,14 @@ impl SurfaceEval for LoftSurface {
         Vec2::new(hi - lo, v1 - v0)
     }
 
-    /// Every curve transformed ([`LoftSurface::moved`]).
-    fn transformed(&self, t: &Transform) -> Surface {
-        Surface::Loft(Arc::new(self.moved(t)))
+    /// u runs over [0, 1] along the pieces, v over the nodes: both free.
+    fn parameters_are_lengths(&self) -> [bool; 2] {
+        [false, false]
+    }
+
+    /// Every section's image ([`LoftSurface::moved`]).
+    fn similar(&self, t: &Transform) -> Option<Surface> {
+        Some(Surface::Loft(Arc::new(self.moved(t)?)))
     }
 }
 

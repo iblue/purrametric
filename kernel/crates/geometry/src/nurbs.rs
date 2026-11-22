@@ -190,6 +190,18 @@ impl<P: InnerProductSpace> Extension<P> {
         ]
     }
 
+    /// The same extension of the curve whose parameter is multiplied by `factor`: D / k, E / k², the transition and
+    /// the reach in the parameter times k. The test of regularity scales by 1 / k² throughout, so its outcome stays.
+    fn reparametrized(&self, factor: f64) -> Extension<P> {
+        Extension {
+            base: self.base,
+            outward: self.outward * (1.0 / factor),
+            bend: self.bend * (1.0 / (factor * factor)),
+            length: self.length * factor,
+            reach: self.reach * factor,
+        }
+    }
+
     /// The same under a linear map of points `point` and of vectors `vector`.
     fn mapped<Q: InnerProductSpace>(&self, point: impl Fn(P) -> Q, vector: impl Fn(P) -> Q) -> Extension<Q> {
         Extension {
@@ -217,6 +229,15 @@ impl<P: InnerProductSpace> CurveEnd<P> {
         match self {
             CurveEnd::Continued(e) => Some(e),
             CurveEnd::Bounded(_) => None,
+        }
+    }
+
+    /// The same end of the curve whose parameter is multiplied by `factor`: a continued end with its extension so, a
+    /// bounded one as it is.
+    fn reparametrized(&self, factor: f64) -> CurveEnd<P> {
+        match self {
+            CurveEnd::Continued(e) => CurveEnd::Continued(e.reparametrized(factor)),
+            CurveEnd::Bounded(limit) => CurveEnd::Bounded(*limit),
         }
     }
 
@@ -850,9 +871,39 @@ impl<P: InnerProductSpace> Nurbs<P> {
         self.derivatives_at(t, 0)[0]
     }
 
+    /// The same curve with its parameter multiplied by `factor`: C′(k · t) = C(t), the knots times k, the points, the
+    /// weights and the winding (an offset per period, not a derivative) kept, the extensions reparametrized with it.
+    /// E.g. the curve of a lane in the parameter plane when its edge's parameter is a length that a scaling multiplies.
+    /// Empty where the knots so multiplied fail a check of the knot vector ([`KnotVector::new`]), e.g. come closer
+    /// than the resolution.
+    ///
+    /// # Preconditions
+    /// `factor` is positive and finite.
+    ///
+    /// # Cost
+    /// A copy of the knots and the points.
+    pub(crate) fn reparametrized(&self, factor: f64) -> Option<Nurbs<P>> {
+        assert!(
+            factor.is_finite()
+                && compare_exact(factor, 0.0, "a factor as given, checked as the precondition") == Ordering::Greater,
+            "a parameter is multiplied by a positive factor, got {factor}"
+        );
+        let knots: Vec<f64> = self.knots.knots().iter().map(|&k| k * factor).collect();
+        let knots = KnotVector::new(self.knots.degree(), knots, self.knots.is_periodic()).ok()?;
+        Some(Nurbs {
+            knots: Arc::new(knots),
+            points: self.points.clone(),
+            weights: self.weights.clone(),
+            winding: self.winding,
+            ends: self.ends.map(|e| e.map(|e| e.reparametrized(factor))),
+            extractions: Arc::default(),
+        })
+    }
+
     /// The same curve under an affine map: points by `point`, the winding and the derivatives in the extensions by
-    /// its linear part `vector`. Rational B-splines are invariant under affine maps, and a rigid motion keeps every
-    /// invariant, so nothing is checked again and the reach of the extensions is kept.
+    /// its linear part `vector`. Rational B-splines are invariant under affine maps, and an invertible affine map keeps
+    /// every invariant (a derivative that is not zero stays so), so nothing is checked again and the reach of the
+    /// extensions, a parameter, is kept.
     pub(crate) fn moved(&self, point: impl Fn(P) -> P, vector: impl Fn(P) -> P) -> Nurbs<P> {
         Nurbs {
             knots: Arc::clone(&self.knots),
@@ -1714,9 +1765,16 @@ impl CurveEval for NurbsCurve {
         self.quadrature_length(t0, t1)
     }
 
-    /// Every control point moved, knots and weights unchanged.
-    fn transformed(&self, t: &Transform) -> Curve {
-        Curve::Nurbs(Arc::new(self.moved(|p| t.apply_point(p), |v| t.apply_vector(v))))
+    /// Free.
+    fn parameter_is_length(&self) -> bool {
+        false
+    }
+
+    /// Every control point moved, knots and weights unchanged: rational B-splines are invariant under affine maps.
+    fn similar(&self, t: &Transform) -> Option<Curve> {
+        Some(Curve::Nurbs(Arc::new(
+            self.moved(|p| t.apply_point(p), |v| t.apply_vector(v)),
+        )))
     }
 
     fn held_range(&self) -> Option<Range> {

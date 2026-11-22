@@ -6875,6 +6875,11 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
         flip: false,
     };
     assert_eq!(failure(&mut ui, backwards).code, "Parameter.DistanceNegative");
+    let flat = Motion::Scale {
+        centre: PointChoice::Origin,
+        factor: 0.0,
+    };
+    assert_eq!(failure(&mut ui, flat).code, "Parameter.ScaleNotPositive");
     let refused = ui.refused(RequestBody::Edit {
         edit: FeatureEdit::Insert {
             spec: FeatureSpec::Transform {
@@ -6905,7 +6910,17 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
         },
         copy: false,
     };
-    for spec in [back.clone(), still.clone()] {
+    // Half as large about the origin and twice as large again: the block where it was.
+    let scaled = |factor| FeatureSpec::Transform {
+        bodies: vec![body],
+        motion: Motion::Scale {
+            centre: PointChoice::Origin,
+            factor,
+        },
+        copy: false,
+    };
+    let (shrink, grow) = (scaled(0.5), scaled(2.0));
+    for spec in [back.clone(), still.clone(), shrink.clone(), grow.clone()] {
         let (done, _) = part(ui.send(RequestBody::Edit {
             edit: FeatureEdit::Insert { spec },
             quality: None,
@@ -6922,7 +6937,7 @@ fn a_transform_moves_or_copies_bodies_reports_its_failures_as_codes_and_survives
     let specs: Vec<&FeatureSpec> = reopened.features[2..].iter().map(|f| &f.spec).collect();
     assert_eq!(
         specs,
-        [&up, &turned, &back, &still],
+        [&up, &turned, &back, &still, &shrink, &grow],
         "the same names in the same session"
     );
     assert!(reopened.features.iter().all(|f| f.status == FeatureStatus::Ok));

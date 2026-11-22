@@ -28,10 +28,13 @@ const GAUSSIAN_CURVATURE_STEP = CURVATURE_STEP ** 2;
 /** A step of a percentage: one percent. */
 const PERCENT_STEP = 1;
 
+/** A step of a factor: a tenth, the finest step by which a scaling of a part is usually given. */
+const FACTOR_STEP = 0.1;
+
 /**
  * The step of each kind of value, on the wire: one millimetre, one degree (in radians), a tenth of a gram per cubic
  * centimetre (the densities of the usual materials lie between 1 and 20, a digit apart after the point), a hundredth
- * of 1/mm for curvatures, its square for Gaussian curvatures, one percent.
+ * of 1/mm for curvatures, its square for Gaussian curvatures, one percent, a tenth of a factor.
  */
 export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
   length: 1,
@@ -40,6 +43,7 @@ export const VALUE_STEPS: Readonly<Record<ExpressionUnit, number>> = {
   curvature: CURVATURE_STEP,
   gaussianCurvature: GAUSSIAN_CURVATURE_STEP,
   percent: wireValue('percent', PERCENT_STEP),
+  factor: FACTOR_STEP,
 };
 
 /**
