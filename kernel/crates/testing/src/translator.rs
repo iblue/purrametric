@@ -59,8 +59,9 @@
 //!
 //! Where CADFS's extrude or revolve does more than the kernel's, the translation builds what CADFS
 //! builds from features of the kernel, instead of the kernel taking over CADFS's rules:
-//! the regions of several sketches are extruded or revolved one sketch after the other, a tool that adds to no part
-//! becomes a body of its own, and a feature that removes nothing is suppressed.
+//! the regions of several sketches are extruded or revolved one sketch after the other (an extrude in the one
+//! direction of its first entity), a tool that adds to no part becomes a body of its own, and a feature that removes
+//! nothing is suppressed.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,6 +106,7 @@ mod sweep;
 mod text;
 mod transform;
 
+use face_profile::ProfileGroups;
 use hole::hole_instance;
 
 /// The most orders of the intersections named by their order in the queries of one extrude that the translation
@@ -1675,11 +1677,13 @@ impl Builder<'_> {
     /// Inserts the tool features of the extrude, revolve or sweep `id` of the program with the parameters `map`, which
     /// sweep its regions by `sweep`: the regions of its `entities` (of a sweep its `profiles`), also of the faces of the
     /// model among them ([`Builder::profile_groups`]), grouped by sketch ([`Builder::regions`]), one feature per
-    /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part.
+    /// group, with its `operationType` (`NEW` by default, `ADD`, `REMOVE` or `INTERSECT`) on the bodies of the part;
+    /// the features of an extrude all go in the direction of its first entity ([`Builder::group_sweeps`]).
     ///
     /// # Errors
     /// [`TranslationError::Query`] if the entities name no region; [`TranslationError::Unsupported`] for another
-    /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`].
+    /// operation and for an intersection of regions of several sketches; those of [`Builder::regions`] and
+    /// [`Builder::group_sweeps`].
     fn sweep(&mut self, id: &str, map: &Expr, sweep: &Sweep) -> Step {
         if matches!(map.get("bodyType"), Some(Expr::Name(n)) if n.ends_with(".SURFACE")) {
             return self.surface(id, map, sweep);
@@ -1688,20 +1692,21 @@ impl Builder<'_> {
         let entities = map
             .get(sweep.regions_key())
             .ok_or_else(|| syntax(&format!("the regions of the {what}")))?;
-        let groups = match self.profile_groups(entities)? {
+        let ProfileGroups { groups, leading } = match self.profile_groups(entities)? {
             Ok(groups) => groups,
             Err(failure) => return Ok(Err(failure)),
         };
         if groups.is_empty() {
             return Err(query_error("a region", entities));
         }
+        let sweeps = self.group_sweeps(sweep, &groups, leading)?;
         let kind = result_kind(map, what, groups.len() == 1)?;
         let name = self.part.new_feature_name(sweep.token());
         self.features.insert(id.to_string(), name.clone());
         if kind == ResultKind::Add {
             self.added.insert(id.to_string());
         }
-        for (k, regions) in groups.into_iter().enumerate() {
+        for (k, (regions, sweep)) in groups.into_iter().zip(&sweeps).enumerate() {
             let name = if k == 0 {
                 name.clone()
             } else {
@@ -1713,6 +1718,66 @@ impl Builder<'_> {
             }
         }
         Ok(Ok(()))
+    }
+
+    /// The sweep of each of `groups` of one tool feature of the program swept by `sweep`, the profiles of one sketch
+    /// each (regions, or the curves of a surface): an extrude has one direction for all of them, the normal of the plane
+    /// of the group `leading` (that of the first entity of the program, [`ProfileGroups::leading`]) as `sweep` turns it,
+    /// so a group whose plane faces the other way is extruded against its normal. A revolve, a sweep along a path and
+    /// a loft take each group as it is.
+    ///
+    /// # Preconditions
+    /// `leading` indexes `groups`; every group has a profile.
+    ///
+    /// # Errors
+    /// [`TranslationError::Query`] for a group that lies in no sketch; [`TranslationError::Unsupported`] for an
+    /// extrude of a group whose plane is not parallel to that of the leading group, which CADFS extrudes
+    /// along the oblique direction, as the kernel's extrude does not.
+    ///
+    /// # Cost
+    /// The location of the first profile of each group.
+    pub(super) fn group_sweeps(
+        &self,
+        sweep: &Sweep,
+        groups: &[Vec<Reference>],
+        leading: usize,
+    ) -> Result<Vec<Sweep>, TranslationError> {
+        let Sweep::Extrude { flip, .. } = sweep else {
+            return Ok(vec![sweep.clone(); groups.len()]);
+        };
+        let state = self.state();
+        let normal = |profile: &[Reference]| -> Result<Vec3, TranslationError> {
+            match profile.first().and_then(|r| state.locate(r.name())) {
+                Some(Located::Region(sketch, _) | Located::SketchEntity(sketch, _)) => {
+                    Ok(state.sketch_at(sketch).sketch.frame().z())
+                }
+                _ => Err(TranslationError::Query(
+                    "a profile of a sketch of an extrude".to_string(),
+                )),
+            }
+        };
+        let direction = normal(&groups[leading])?;
+        groups
+            .iter()
+            .map(|profile| {
+                let own = normal(profile)?;
+                // The normals as the tips of unit vectors, within the angular resolution.
+                let turned = if own.coincides(direction, ANGULAR_RESOLUTION) {
+                    false
+                } else if own.coincides(-direction, ANGULAR_RESOLUTION) {
+                    true
+                } else {
+                    return Err(unsupported(
+                        "extrude of profiles in planes oblique to that of the first",
+                    ));
+                };
+                let mut sweep = sweep.clone();
+                if let Sweep::Extrude { flip: own_flip, .. } = &mut sweep {
+                    *own_flip = *flip != turned;
+                }
+                Ok(sweep)
+            })
+            .collect()
     }
 
     /// The operation of the tool feature named `name` of `regions` swept by `sweep` with the result kind `kind`, on the
@@ -1848,7 +1913,7 @@ impl Builder<'_> {
             }
             // A face of the model as a section is the region of a sketch on it, as a face as the profile of an extrude.
             let groups = match self.profile_groups(entities)? {
-                Ok(groups) => groups,
+                Ok(groups) => groups.groups,
                 Err(failure) => return Ok(Err(failure)),
             };
             let section = match <[Vec<Reference>; 1]>::try_from(groups) {

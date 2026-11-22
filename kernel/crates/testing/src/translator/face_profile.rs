@@ -17,11 +17,28 @@ use pm_sketch::{DerivationKind, Sketch, SketchEdit};
 use super::{Builder, TranslationError, flattened_union, is_body_face_query, query_error, reference, syntax};
 use crate::featurescript::Expr;
 
+/// The profiles of the union of a tool feature of the program, grouped as the kernel's features take them
+/// ([`Builder::profile_groups`]).
+///
+/// # Invariants
+/// `groups` is not empty unless the union names no region, and `leading` indexes a group where it is not; both made
+/// by [`Builder::profile_groups`].
+pub(super) struct ProfileGroups {
+    /// The regions of one sketch per group, those of sketches of the program first, then those of the faces of the
+    /// model.
+    pub(super) groups: Vec<Vec<Reference>>,
+    /// The group of the first query of the union, whose plane gives the direction of an extrude of all groups: the
+    /// first group of a face of the model if the union begins with a face query, the first group otherwise (that of
+    /// the sketch of the first region query, unless it names no region).
+    pub(super) leading: usize,
+}
+
 impl Builder<'_> {
     /// The profiles of the union `entities` of a tool feature of the program, grouped as the kernel's features take
     /// them: the regions its sketch queries name, grouped by sketch ([`Builder::regions`]), then per face of the model
     /// it names ([`is_body_face_query`]) the regions of a sketch on the face that lie in it ([`Builder::face_regions`]). The
-    /// sketches on the faces are inserted into the part before the feature.
+    /// sketches on the faces are inserted into the part before the feature. The group of the first query of the union
+    /// leads ([`ProfileGroups::leading`]).
     ///
     /// # Errors
     /// [`TranslationError::Syntax`] for anything but a union; those of [`Builder::regions`],
@@ -32,7 +49,7 @@ impl Builder<'_> {
     pub(super) fn profile_groups(
         &mut self,
         entities: &Expr,
-    ) -> Result<Result<Vec<Vec<Reference>>, FeatureFailure>, TranslationError> {
+    ) -> Result<Result<ProfileGroups, FeatureFailure>, TranslationError> {
         let Expr::Call(f, args) = entities else {
             return Err(syntax("a union of regions"));
         };
@@ -42,8 +59,9 @@ impl Builder<'_> {
         if f != "qUnion" {
             return Err(syntax("a union of regions"));
         }
-        let (faces, regions): (Vec<Expr>, Vec<Expr>) =
-            flattened_union(queries).into_iter().partition(is_body_face_query);
+        let queries = flattened_union(queries);
+        let face_first = queries.first().is_some_and(is_body_face_query);
+        let (faces, regions): (Vec<Expr>, Vec<Expr>) = queries.into_iter().partition(is_body_face_query);
         let mut groups = if regions.is_empty() {
             Vec::new()
         } else {
@@ -57,6 +75,8 @@ impl Builder<'_> {
                 }
             }
         }
+        // The first face query names the first of the faces, whose group follows those of the regions.
+        let leading = if face_first { groups.len() } else { 0 };
         for name in named {
             let face = reference(self.state(), name)?;
             match self.face_regions(&face)? {
@@ -65,7 +85,7 @@ impl Builder<'_> {
                 Err(failure) => return Ok(Err(failure)),
             }
         }
-        Ok(Ok(groups))
+        Ok(Ok(ProfileGroups { groups, leading }))
     }
 
     /// The regions of a new sketch on the planar face `face` into which the face is projected (`Convert`) that lie in
@@ -146,8 +166,10 @@ impl Builder<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{ALL_REGIONS, assert_volumes, extrude, extrude_query, rectangle, translate};
+    use super::super::tests::{ALL_REGIONS, assert_volumes, extrude, extrude_query, rectangle, translate, volumes};
     use super::*;
+    use crate::runner::figures;
+    use crate::translator::Translation;
 
     /// The box 20 × 10 × 5 of [`rectangle`] extruded by `F1`, and the extrude `F2` of its top face by 3 with `more`.
     fn on_top(more: &str) -> String {
@@ -166,6 +188,78 @@ mod tests {
         assert_volumes(&new, &[600.0, 1000.0]);
         let added = translate(&on_top(", \"operationType\" : NewBodyOperationType.ADD")).expect("translated");
         assert_volumes(&added, &[1600.0]);
+    }
+
+    /// The box of [`on_top`] with the extrude `F2` of `faces` (a union of queries) by 3, added.
+    fn added_faces(faces: &str) -> String {
+        format!(
+            "{}\n{}\nextrude(context, id + \"F2\", {{\"entities\" : qUnion([{faces}]), \"depth\" : 3 * mm, \
+             \"operationType\" : NewBodyOperationType.ADD}});",
+            rectangle(""),
+            extrude("F1", ALL_REGIONS, 5.0)
+        )
+    }
+
+    /// The bottom and top of the box of the only body of `translation`.
+    fn heights(translation: &Translation) -> (f64, f64) {
+        let state = translation.part.current();
+        let [body] = state.bodies() else {
+            panic!("one body, not {}", state.bodies().len());
+        };
+        let figures = figures(state.world().body(*body)).expect("measurable");
+        (figures.min[2], figures.max[2])
+    }
+
+    #[test]
+    fn the_faces_of_one_extrude_go_in_the_direction_of_the_first() {
+        let top = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        let bottom = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : true");
+        // The top first: both go up, the bottom into the box, where it adds nothing.
+        let up = translate(&added_faces(&format!("{top}, {bottom}"))).expect("translated");
+        assert!(up.result.is_ok(), "{:?}", up.result.as_ref().err().map(|f| &f.error));
+        assert_volumes(&up, &[1600.0]);
+        let (low, high) = heights(&up);
+        assert!(low.abs() < 1e-9 && (high - 8.0).abs() < 1e-9, "{low} to {high}");
+        // The bottom first: both go down, the top through the box and out below it by 3 − 5 < 0, nothing.
+        let down = translate(&added_faces(&format!("{bottom}, {top}"))).expect("translated");
+        assert!(
+            down.result.is_ok(),
+            "{:?}",
+            down.result.as_ref().err().map(|f| &f.error)
+        );
+        assert_volumes(&down, &[1600.0]);
+        let (low, high) = heights(&down);
+        assert!((low + 3.0).abs() < 1e-9 && (high - 5.0).abs() < 1e-9, "{low} to {high}");
+    }
+
+    #[test]
+    fn a_face_beside_its_own_direction_is_extruded_as_the_first_alone() {
+        // The general case of one direction: a face whose plane faces the same way as the first goes the same way as
+        // it would alone. The top of the box beside a region of a sketch on Top extrudes up as the top alone.
+        let top = extrude_query("CAP_FACE", "FACE", &["E0"], ", \"isStart\" : false");
+        let alone = translate(&added_faces(&top)).expect("translated");
+        let beside = translate(&added_faces(&format!("qSketchRegion(id + \"F0\", false), {top}"))).expect("translated");
+        assert!(
+            beside.result.is_ok(),
+            "{:?}",
+            beside.result.as_ref().err().map(|f| &f.error)
+        );
+        assert_eq!(heights(&alone), heights(&beside));
+        assert_eq!(volumes(&alone), volumes(&beside));
+    }
+
+    #[test]
+    fn regions_in_planes_oblique_to_the_first_are_unsupported() {
+        let front = "var sketch = newSketch(context, id + \"F2\", \
+             {\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Front.planeOp\"), FACE)])});\n\
+             skCircle(sketch, \"E4\", {\"center\": v(40, 0) * mm, \"radius\": 2 * mm});\nskSolve(sketch);";
+        let both = "qUnion([qSketchRegion(id + \"F0\", false), qSketchRegion(id + \"F2\", false)])";
+        let result = translate(&format!("{}\n{front}\n{}", rectangle(""), extrude("F3", both, 5.0)));
+        assert!(
+            matches!(&result, Err(TranslationError::Unsupported(reason)) if reason.contains("oblique")),
+            "{:?}",
+            result.err()
+        );
     }
 
     #[test]
