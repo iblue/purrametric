@@ -12,7 +12,8 @@
 //! - An `IMPRINT` face, bounded by imprint edges of entities with a sense ±1, each told by the vertices at its ends
 //!   (intersections with other entities or with the edges of the face of the sketch, by their order where several):
 //!   the region bounded by these pieces of the entities on the side. For a sketch on a face, the regions of the
-//!   sketch with the edges of the face imprinted, which divide and close them as CADFS's imprint does.
+//!   sketch with the edges of the face imprinted, which divide and close them as CADFS's imprint does;
+//!   a piece on an edge of the face is read in the direction of that edge. A side where no region lies names nothing.
 //! - The `SWEPT_FACE` of an extrude, a revolve or a sweep from entities: the faces `Side` of the feature from them.
 //! - The `CAP_FACE` of an extrude or a revolve, `isStart`: the face `Start` or `End` whose regions are bounded by the
 //!   entities; for a sketch plane the faces whose regions most of them bound.
@@ -50,11 +51,11 @@
 //!
 //! An operation, an option or a sketch entity the kernel does not have makes the program unsupported, not failed, and
 //! so does a query whose faces the kernel's regions do not reproduce: a face CADFS names by the order of
-//! intersections where that order decides. A face query is a filter of the imprint faces: where several regions lie
-//! beside all its edges on their sides, it names all of them. Every coincident source of a boundary can name its shared
-//! pieces;
-//! the representative entity of the arrangement does not decide a query's identity, side or endpoints. A query
-//! that does not resolve otherwise makes the translation fail.
+//! intersections where that order decides, or by its side along an edge of the face whose direction is not known where
+//! the side decides. A face query is a filter of the imprint faces: where several regions lie beside all its edges on
+//! their sides, it names all of them. Every coincident source of a boundary can name its shared pieces; the
+//! representative entity of the arrangement does not decide a query's identity, side or endpoints. A query that does
+//! not resolve otherwise makes the translation fail.
 //!
 //! Where CADFS's extrude or revolve does more than the kernel's, the translation builds what CADFS
 //! builds from features of the kernel, instead of the kernel taking over CADFS's rules:
@@ -331,6 +332,7 @@ impl FeatureScriptTranslator<'_> {
             lofts: BTreeMap::new(),
             own_regions: BTreeMap::new(),
             face_edges: BTreeMap::new(),
+            unimprinted: BTreeSet::new(),
             placements: BTreeMap::new(),
             hole_points: BTreeMap::new(),
             open: None,
@@ -412,6 +414,10 @@ struct Builder<'a> {
     own_regions: BTreeMap<String, Vec<Region>>,
     /// Per id of such a sketch the edges of its face (see [`Builder::runs_against_face`]).
     face_edges: BTreeMap<String, FaceEdges>,
+    /// The ids of the sketches of the program whose imprint faces a query names, which lie on a face of the model whose
+    /// edges the translation could not imprint ([`Imprint::Unknown`]): their regions are not CADFS's
+    /// imprint faces where the edges of the face would divide or close them.
+    unimprinted: BTreeSet<String>,
     /// Per id of a sketch of the program where it lies and the turn of its coordinates, so that a sketch on one of its
     /// imprint faces lies there too ([`Builder::new_sketch`]).
     placements: BTreeMap<String, (PlaneChoice, PlaneTurn)>,
@@ -588,11 +594,23 @@ impl Builder<'_> {
         let own = match &open.placement {
             PlaneChoice::On(face) if self.imprinted.contains(&open.id) => {
                 match (self.imprint(face), blank.edit(&open.edits)) {
-                    (Some((imprint, face)), Ok((own, _))) => own.regions().ok().inspect(|_| {
-                        edits.push(imprint);
-                        self.face_edges.insert(open.id.clone(), face);
-                    }),
-                    _ => None,
+                    (Imprint::Plane, _) => None,
+                    (Imprint::Face(imprinted), Ok((own, _))) => match own.regions() {
+                        Ok(own) => {
+                            let (imprint, face) = *imprinted;
+                            edits.push(imprint);
+                            self.face_edges.insert(open.id.clone(), face);
+                            Some(own)
+                        }
+                        Err(_) => {
+                            self.unimprinted.insert(open.id.clone());
+                            None
+                        }
+                    },
+                    (Imprint::Face(..) | Imprint::Unknown, _) => {
+                        self.unimprinted.insert(open.id.clone());
+                        None
+                    }
                 }
             }
             PlaneChoice::On(_) | PlaneChoice::Base(_) => None,
@@ -648,8 +666,10 @@ impl Builder<'_> {
     }
 
     /// The edit that imprints the edges of the face `face` into a sketch on it: a projection (`Convert`) of the face,
-    /// which stands for all its edges, as entities of the sketch that bound regions. Empty where the face cannot be
-    /// resolved or the sketch has no entity for the image of one of its edges.
+    /// which stands for all its edges, as entities of the sketch that bound regions, with the edges and their source
+    /// directions ([`Builder::swept_reversal`]; unknown for an edge of no sweep). [`Imprint::Plane`] for a construction
+    /// plane, which has no edges; [`Imprint::Unknown`] where the face cannot be resolved or the sketch has no entity
+    /// for the image of one of its edges.
     ///
     /// CADFS imprints the face a sketch lies on into the sketch (the option `disableImprinting` of
     /// `newSketch`, false in every program of the library): the faces of its imprint are the regions of the sketch
@@ -662,35 +682,35 @@ impl Builder<'_> {
     /// of the feature, whose names, and so those of the faces of the features from them, change with them, which a
     /// `qSketchRegion` alone does not see in CADFS (library part 00206306: a fillet of the faces of an
     /// extrude of the regions of a sketch on a cap named other edges).
-    fn imprint(&self, face: &Reference) -> Option<(SketchEdit, FaceEdges)> {
-        let frame = self.face_frame(face)?;
+    fn imprint(&self, face: &Reference) -> Imprint {
         let state = self.state();
-        let resolution = face.resolve(state, Need::One).ok()?;
+        let Ok(resolution) = face.resolve(state, Need::One) else {
+            return Imprint::Unknown;
+        };
         // A construction plane has no edges to imprint: the regions of the sketch are its imprint faces.
-        if !matches!(resolution.hits[0], Located::Face(_)) {
-            return None;
+        if matches!(resolution.hits[0], Located::Plane(_)) {
+            return Imprint::Plane;
         }
-        let derived = state.derived(DerivationKind::Convert, &resolution.hits, &frame).ok()?;
+        let Some(frame) = self.face_frame(face) else {
+            return Imprint::Unknown;
+        };
+        if !matches!(resolution.hits[0], Located::Face(_)) {
+            return Imprint::Unknown;
+        }
+        let Ok(derived) = state.derived(DerivationKind::Convert, &resolution.hits, &frame) else {
+            return Imprint::Unknown;
+        };
         let mut pieces = Vec::new();
         for hit in &resolution.hits {
             let Located::Face(f) = *hit else {
                 continue;
             };
-            // Inherit only sweep edges with a known source direction. A face merged from caps no longer identifies
-            // a single sweep; see `Builder::runs_against_face`.
-            let face = state.world().face(f);
-            if matches!(face.name().stem().body(), NameBody::Merged { .. }) {
-                continue;
-            }
-            for edge in face.edges() {
-                let Some(source_reversed) = self.swept_reversal(edge) else {
-                    continue;
-                };
+            for edge in state.world().face(f).edges() {
                 pieces.push(FaceEdge {
                     curve: edge.curve().clone(),
                     t0: edge.t0(),
                     t1: edge.t1(),
-                    source_reversed,
+                    construction: self.swept_reversal(edge),
                 });
             }
         }
@@ -700,7 +720,7 @@ impl Builder<'_> {
             construction: false,
             derived,
         };
-        Some((edit, FaceEdges { frame, edges: pieces }))
+        Imprint::Face(Box::new((edit, FaceEdges { frame, edges: pieces })))
     }
 
     /// A rail between two sides of the same sweep: a straight edge of an extrusion or a circular edge of a revolve,
@@ -720,8 +740,8 @@ impl Builder<'_> {
         let (Some(a), Some(b)) = (faces.next(), faces.next()) else {
             return false;
         };
-        let a = face_parts(a.name());
-        let b = face_parts(b.name());
+        let a = swept_parts(a.name());
+        let b = swept_parts(b.name());
         a.iter().any(|a| {
             let NameBody::Created {
                 creator,
@@ -738,17 +758,22 @@ impl Builder<'_> {
         })
     }
 
-    /// Whether the source's direction of the sweep edge `edge` runs against the kernel's: a rail between two sides of
-    /// the same sweep runs against it ([`Builder::swept_rail`]); a cap edge, between a side and a cap, has the source
-    /// direction of the entities of its sides ([`Builder::swept_edge_direction`]), unknown (`Some(None)`) where they
-    /// disagree. None for an edge of no sweep, which inherits no direction.
+    /// Whether the source's direction of the sweep edge `edge` runs against the kernel's, by each construction the
+    /// edge has: a rail between two sides of the same sweep runs against it ([`Builder::swept_rail`]); a cap edge,
+    /// between a side and a cap, has the source direction of the entities of its sides
+    /// ([`Builder::swept_edge_direction`]). An edge of faces a boolean merged can have both, e.g. a cap edge of one
+    /// extrude that is a rail of another whose side lies in the same plane. Unknown (`Some(None)`) where the entities of
+    /// a cap edge disagree or the constructions do; None for an edge of no sweep, which inherits no direction.
     fn swept_reversal(&self, edge: pm_topology::EdgeRef<'_>) -> Option<Option<bool>> {
-        if Self::swept_rail(edge) {
-            return Some(Some(true));
+        let rail = Self::swept_rail(edge).then_some(Some(true));
+        let cap = (edge.faces().any(|g| swept(g.name(), &[Token::Side]))
+            && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End])))
+        .then(|| self.swept_edge_direction(edge));
+        match (rail, cap) {
+            (None, None) => None,
+            (Some(one), None) | (None, Some(one)) => Some(one),
+            (Some(rail), Some(cap)) => Some(if rail == cap { rail } else { None }),
         }
-        let cap = edge.faces().any(|g| swept(g.name(), &[Token::Side]))
-            && edge.faces().any(|g| swept(g.name(), &[Token::Start, Token::End]));
-        cap.then(|| self.swept_edge_direction(edge))
     }
 
     /// Whether the source's direction of the line or edge `line`, chosen as a direction or an axis, runs against the
@@ -809,7 +834,7 @@ impl Builder<'_> {
     fn swept_edge_direction(&self, edge: pm_topology::EdgeRef<'_>) -> Option<bool> {
         let mut direction = None;
         for face in edge.faces() {
-            for part in face_parts(face.name()) {
+            for part in swept_parts(face.name()) {
                 if let NameBody::Created {
                     role: Token::Side,
                     sources,
@@ -829,36 +854,36 @@ impl Builder<'_> {
         direction.or(Some(false))
     }
 
-    /// The reversal of a segment of the sketch `id` against an inherited sweep edge, relative to a query of
-    /// `entity`. Empty if no sweep edge supplies an inherited direction. Both query side and endpoints inherit it.
+    /// The direction in which an imprint face query of `entity` reads its side and its ends along `segment`, a segment
+    /// of a region of the sketch `id`: along the entity ([`Reading::Own`]) unless the segment lies on an edge of the
+    /// face of the sketch, then along that edge.
     ///
     /// CADFS's imprint keeps the edge of the face where an entity lies on it, and the sense of an
     /// imprint face query of such an entity refers to the direction of that edge (circles drawn on the rims of a face,
-    /// a line on its side). A cap edge inherits its swept entity's direction; a rail between two sides of the same
-    /// sweep inherits the reverse of the kernel's direction along the motion ([`Builder::swept_rail`]). Faces merged
-    /// from caps remain excluded: their rim no longer identifies a single sweep.
+    /// a line on its side). That direction follows from the construction of the edge ([`Builder::swept_reversal`]): a
+    /// cap edge inherits its swept entity's direction, a rail between two sides of the same sweep the reverse of the
+    /// kernel's direction along the motion ([`Builder::swept_rail`]); both give [`Reading::Inherited`], relative to the
+    /// entity's source direction. Where the constructions of the edge, or the entities of a cap edge, disagree, the
+    /// direction is not known ([`Reading::Unknown`]). An edge of no sweep (of a boolean, a blend) has no construction
+    /// the translation derives a direction from: the piece is read along its entity ([`Reading::Unconstructed`]).
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] if the source direction is unknown, coincident sweep edges disagree, or
-    /// the angular resolution cannot decide the alignment.
+    /// [`TranslationError::Unsupported`] if the source direction of the entity is unknown, edges of known direction
+    /// under the segment disagree, or the angular resolution cannot decide the alignment with one of them.
     ///
     /// # Cost
     /// Per edge of the face a projection of the middle of the segment.
-    fn runs_against_face(
-        &self,
-        id: &str,
-        segment: &SketchSegment,
-        entity: &Name,
-    ) -> Result<Option<bool>, TranslationError> {
+    fn runs_against_face(&self, id: &str, segment: &SketchSegment, entity: &Name) -> Result<Reading, TranslationError> {
         let Some(face) = self.face_edges.get(id) else {
-            return Ok(None);
+            return Ok(Reading::Own);
         };
         let t = 0.5 * (segment.t0 + segment.t1);
         let middle = face.frame.global(segment.curve.eval(t));
         let Some(direction) = segment.curve.derivative(t).normalized() else {
-            return Ok(None);
+            return Ok(Reading::Own);
         };
         let mut reversal = None;
+        let (mut unknown, mut unconstructed) = (false, false);
         for edge in &face.edges {
             let (s, distance) = edge.curve.project(middle, edge.t0, edge.t1);
             let on = match compare_with_tolerance(distance, 0.0, MAX_LOCAL_TOL) {
@@ -868,6 +893,10 @@ impl Builder<'_> {
             if !on {
                 continue;
             }
+            let Some(construction) = edge.construction else {
+                unconstructed = true;
+                continue;
+            };
             let Some(tangent) = face.frame.local_vector(edge.curve.derivative(s)).normalized() else {
                 continue;
             };
@@ -878,16 +907,23 @@ impl Builder<'_> {
                     return Err(unsupported("an inherited edge direction within the angular resolution"));
                 }
             };
-            let inherited = edge
-                .source_reversed
-                .ok_or_else(|| unsupported("an inherited circle direction ambiguous in the source sketches"))?;
+            let Some(inherited) = construction else {
+                unknown = true;
+                continue;
+            };
             let next = (against != inherited) != self.source_reversed(entity)?;
             if reversal.is_some_and(|previous| previous != next) {
                 return Err(unsupported("conflicting inherited edge directions"));
             }
             reversal = Some(next);
         }
-        Ok(reversal)
+        // A segment on edges of different kinds (where the edges of the face meet) is read as on the least known.
+        Ok(match (unknown, reversal, unconstructed) {
+            (true, _, _) | (false, Some(_), true) => Reading::Unknown,
+            (false, Some(reversal), false) => Reading::Inherited(reversal),
+            (false, None, true) => Reading::Unconstructed,
+            (false, None, false) => Reading::Own,
+        })
     }
 
     /// An extrude of regions of sketches, as CADFS's `extrude` defines its parameters:
@@ -3452,33 +3488,34 @@ impl Builder<'_> {
     /// The regions of the sketch `id` that the imprint edges `edges` of an imprint face query bound; empty if the
     /// query names no face.
     ///
-    /// CADFS's imprint faces are the regions of the sketch, also where the sketch lies on a face of the
-    /// part, where the edges of the face divide and close them too ([`Builder::imprint`]). A query is a filter: it names
-    /// every region beside all its edges on their sides, one or several (e.g. the pieces of one region of the entities
-    /// that the edges of the face divide, or the regions on one side of an entity that others divide). Where no region
-    /// matches, the regions of the kernel's sketch are not the faces of CADFS's imprint, for one of these
-    /// reasons, which make the program unsupported:
+    /// The query is a filter of CADFS's imprint faces: it names every face that lies beside each of
+    /// its edges, on the edge's side and between its vertices, one or several (e.g. the pieces of one region of the
+    /// entities that the edges of the face divide, or the regions on one side of an entity that others divide), and
+    /// none where no face does (a query made for a face the sketch no longer has). The imprint faces are the regions
+    /// of the sketch, with the edges of its face imprinted where it lies on a face of the part ([`Builder::imprint`]);
+    /// outside them, beyond the edges of the face and off a construction or base plane, there is no face. The kernel's
+    /// regions are these faces, and the filter is applied to them, except where the translation does not know what
+    /// the filter selects; then the query is unsupported where the answer depends on it. By the regions beside all
+    /// edges:
     ///
-    /// - The sketch lies on a face and its edges close the region: an entity of the query bounds no region, or none
-    ///   on the side of the query.
-    /// - An entity bounds no region on a base plane: it lies inside a region, which CADFS's face has as
-    ///   an edge on both its sides; the kernel's regions leave such bridges out.
-    ///
-    /// Otherwise, if the entities bound regions on the side of the query but none at its vertices, the query names no
-    /// face, as CADFS evaluates a query that was made for a face the sketch no longer has (e.g. both
-    /// sides of a line of which only one bounds a region): it selects nothing. The extrude still needs a region from
-    /// its other queries.
-    ///
-    /// A vertex the sketch does not have only disambiguates: it does not take away a face the edge names by itself.
-    /// With one region beside the edge on its side, that region is the face; with several the vertex would have told
-    /// them apart, and the query names none of them.
+    /// - One: it. Also where its side along an edge of the face of unknown direction cannot be read
+    ///   ([`Beside::Unread`]): the query was made for a face beside the piece. A vertex the sketch does not have only
+    ///   disambiguates: it does not take away a face the edge names by itself.
+    /// - Several: all of them; none if a vertex the sketch does not have would have told them apart; unsupported if
+    ///   the side along an edge of unknown direction would have.
+    /// - None: none, unless the faces of CADFS or the reading of the side are not known there:
+    ///   unsupported where the sketch lies on a face whose edges the translation could not imprint
+    ///   ([`Imprint::Unknown`]), which would close or divide the regions, where a piece of the query lies on an edge of
+    ///   the face of no sweep, read along its entity for want of the edge's direction ([`Reading::Unconstructed`]),
+    ///   and where an entity of the query bounds no region: it lies inside a region, whose face has it as an edge on
+    ///   both sides, and the kernel's regions leave such bridges out.
     ///
     /// Coincident entities remain sources of their shared boundary. The arrangement's representative curve is a
     /// storage choice, not the identity of an imported edge. Matching uses the complete piece, and maps the query's
-    /// side and endpoints to its own direction or a known inherited sweep direction.
+    /// side and endpoints to its own direction or the direction of the edge of the face it lies on.
     ///
     /// # Errors
-    /// [`TranslationError::Unsupported`] for the reasons above; [`TranslationError::Query`] if `id` is no sketch.
+    /// [`TranslationError::Unsupported`] for the cases above; [`TranslationError::Query`] if `id` is no sketch.
     ///
     /// # Cost
     /// Per queried edge visits the regions' loop segments. Coincident sources are enumerated lazily by
@@ -3489,29 +3526,38 @@ impl Builder<'_> {
         let regions = &entry.regions;
         let against = |s: &SketchSegment, entity: &Name| self.runs_against_face(id, s, entity);
         let mut matching = Vec::new();
-        for region in regions {
-            let mut matches = true;
+        let mut unread = false;
+        'regions: for region in regions {
+            let mut beside = Beside::OnSide;
             for edge in edges {
-                if !edge.bounds(region, &entry.sketch, &against)? {
-                    matches = false;
-                    break;
+                match edge.bounds(region, &entry.sketch, &against)? {
+                    Beside::No => continue 'regions,
+                    Beside::Unread => beside = Beside::Unread,
+                    Beside::OnSide => {}
                 }
             }
-            if matches {
-                matching.push(region);
+            unread |= beside == Beside::Unread;
+            matching.push(region.name.clone());
+        }
+        let missing_vertex = edges.iter().any(|e| e.missing_vertex);
+        match (matching.len(), missing_vertex, unread) {
+            (1, _, _) => return Ok(matching),
+            (0, _, _) => {}
+            (_, true, _) => return Ok(Vec::new()),
+            (_, false, true) => {
+                return Err(unsupported(
+                    "an imprint edge on an edge of the face whose direction is unknown",
+                ));
+            }
+            (_, false, false) => return Ok(matching),
+        }
+        let mut guessed = false;
+        for edge in edges {
+            for region in regions {
+                guessed |= edge.on_unconstructed_edge(region, &entry.sketch, &against)?;
             }
         }
-        match matching.as_slice() {
-            [one] => return Ok(vec![one.name.clone()]),
-            // The vertex that should have told them apart does not exist: the query names no face of this sketch.
-            [_, ..] if edges.iter().any(|e| e.missing_vertex) => return Ok(Vec::new()),
-            // The query is a filter of the imprint faces: it names every face that lies beside all its edges on
-            // their sides, also where several do, as CADFS evaluates it.
-            [_, ..] => return Ok(matching.iter().map(|r| r.name.clone()).collect()),
-            [] => {}
-        }
-        let sided = |e: &ImprintEdge, r: &Region| r.bounds.iter().any(|b| b.entity == e.entity && b.side == e.side);
-        if self.on_face(id) && edges.iter().any(|e| !regions.iter().any(|r| sided(e, r))) {
+        if guessed || self.unimprinted.contains(id) {
             return Err(unsupported("a region closed by the face of the sketch"));
         }
         if edges
@@ -3601,17 +3647,6 @@ impl Builder<'_> {
             .filter(|&(i, r)| !on_outline.contains(&i) && !r.loops.iter().flat_map(|l| &l.corners).any(at_outer_corner))
             .map(|(_, r)| r.name.clone())
             .collect())
-    }
-
-    /// True if the sketch with the id `id` in the program lies on a face of the part.
-    fn on_face(&self, id: &str) -> bool {
-        let Some(name) = self.features.get(id) else {
-            return false;
-        };
-        self.part
-            .features()
-            .iter()
-            .any(|f| f.name() == name && matches!(f, Feature::Sketch(s) if matches!(s.placement(), PlaneChoice::On(_))))
     }
 
     /// The sketch with the id `id` in the program, solved, with its regions, in the current state.
@@ -4536,8 +4571,50 @@ struct FaceEdge {
     t0: f64,
     /// The end of the range of the edge.
     t1: f64,
-    /// The orientation of its original source curve against the kernel's canonical curve.
-    source_reversed: Option<bool>,
+    /// Whether its source direction runs against the kernel's, as its construction gives it
+    /// ([`Builder::swept_reversal`]): empty for an edge of no sweep, `Some(None)` where its constructions or the entities
+    /// of a cap edge disagree.
+    construction: Option<Option<bool>>,
+}
+
+/// What a sketch on a face or a plane gets imprinted ([`Builder::imprint`]).
+enum Imprint {
+    /// The edges of a face of the model: the edit that projects them into the sketch, and the edges.
+    Face(Box<(SketchEdit, FaceEdges)>),
+    /// A construction plane, which has no edges: the regions of the sketch are its imprint faces.
+    Plane,
+    /// A face the translation cannot imprint: it does not resolve to one face of the model or a construction plane
+    /// (e.g. a region of another sketch), or its edges have no images in the sketch.
+    Unknown,
+}
+
+/// The direction in which an imprint face query reads the side and the ends of an imprint edge along a segment of a
+/// region ([`Builder::runs_against_face`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reading {
+    /// Along the entity of the query, in its source direction: the segment lies on no edge of the face of the sketch.
+    Own,
+    /// Along the edge of the face the segment lies on, whose source direction is known: true where it runs against the
+    /// source direction of the entity.
+    Inherited(bool),
+    /// Along an edge of the face whose constructions, or the source directions of the entities of a cap edge,
+    /// disagree: neither the side nor the ends can be read.
+    Unknown,
+    /// On an edge of the face of no sweep, read along the entity: what that reading does not find does not tell that
+    /// CADFS has no face there ([`Builder::imprint_region`]).
+    Unconstructed,
+}
+
+/// How an imprint edge lies beside a region ([`ImprintEdge::bounds`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Beside {
+    /// No piece of the entity between the vertices bounds the region on the side of the query.
+    No,
+    /// A piece between the vertices bounds the region on the side of the query.
+    OnSide,
+    /// A piece bounds the region along an edge of the face whose direction is unknown ([`Reading::Unknown`]): its
+    /// vertices are those of the query, in either order, and the side cannot be read.
+    Unread,
 }
 
 /// A piece of an entity that an imprint face query names as a boundary of its region.
@@ -4563,9 +4640,12 @@ struct ImprintVertex {
 }
 
 impl ImprintEdge {
-    /// True if a loop of `region` runs along a piece of the entity with the region on the side, with the vertices
-    /// at the ends of the piece. Every coincident source of the entire piece can name it. Both side and endpoints
-    /// follow that source's direction, or the inherited sweep direction supplied by `against`.
+    /// How a loop of `region` runs along a piece of the entity: [`Beside::OnSide`] with the region on the side of the
+    /// query and the vertices at the ends of the piece, [`Beside::Unread`] along an edge of the face of the sketch whose
+    /// direction is unknown with the vertices at its ends in either order, [`Beside::No`] otherwise. Every coincident
+    /// source of the entire piece can name it. Side and ends are read in that source's direction, or in the direction
+    /// of the edge of the face the piece lies on, which `against` gives ([`Builder::runs_against_face`]); a piece read
+    /// on its side is preferred to one that cannot be read.
     ///
     /// # Errors
     /// [`TranslationError::Unsupported`] if a coincident source or inherited sweep has no resolved direction;
@@ -4574,75 +4654,113 @@ impl ImprintEdge {
         &self,
         region: &Region,
         sketch: &Sketch,
-        against: &impl Fn(&SketchSegment, &Name) -> Result<Option<bool>, TranslationError>,
-    ) -> Result<bool, TranslationError> {
+        against: &impl Fn(&SketchSegment, &Name) -> Result<Reading, TranslationError>,
+    ) -> Result<Beside, TranslationError> {
         if !region.bounds.iter().any(|bound| bound.entity == self.entity) {
-            return Ok(false);
+            return Ok(Beside::No);
         }
+        let mut unread = false;
         for lane in &region.loops {
             for (i, segment) in lane.segments.iter().enumerate() {
                 if !region.entities_on(segment, sketch).any(|entity| *entity == self.entity) {
                     continue;
                 }
-                let inherited_reversal = match against(segment, &self.entity)? {
-                    Some(reversal) => reversal,
-                    None if segment.entity == self.entity => false,
-                    None => {
-                        let curve = sketch
-                            .named_curve(&self.entity)
-                            .map_err(|e| TranslationError::Query(format!("{e:?}")))?
-                            .ok_or_else(|| TranslationError::Query(format!("no entity {}", self.entity.to_text())))?;
-                        let t = 0.5 * (segment.t0 + segment.t1);
-                        let (s, _) = curve.curve.project(segment.curve.eval(t), curve.t0, curve.t1);
-                        let tangent = curve
-                            .curve
-                            .derivative(s)
-                            .normalized()
-                            .expect("a boundary entity has a regular curve");
-                        let direction = segment
-                            .curve
-                            .derivative(t)
-                            .normalized()
-                            .expect("a region's segment has a regular curve");
-                        match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
-                            Comparison::Less => true,
-                            Comparison::Greater => false,
-                            Comparison::Within => {
-                                return Err(unsupported(
-                                    "an overlapping entity direction within the angular resolution",
-                                ));
-                            }
-                        }
-                    }
+                // Whether the direction in which side and ends are read runs against the segment's entity; none where
+                // it is not known.
+                let reversal = match against(segment, &self.entity)? {
+                    Reading::Inherited(reversal) => Some(reversal),
+                    Reading::Unknown => None,
+                    Reading::Own | Reading::Unconstructed if segment.entity == self.entity => Some(false),
+                    Reading::Own | Reading::Unconstructed => Some(self.runs_against(segment, sketch)?),
                 };
-                if segment.reversed != ((self.side == RegionSide::Right) != inherited_reversal) {
+                if let Some(reversal) = reversal
+                    && segment.reversed != ((self.side == RegionSide::Right) != reversal)
+                {
                     continue;
                 }
-                let matches = self.vertices.iter().all(|vertex| {
-                    let Some(&first) = lane.corners.get(i) else {
-                        return false;
-                    };
+                // The start and the end of the piece in the direction of the segment's entity; none for a loop
+                // without corners, a closed curve, which no vertex tells.
+                let ends = lane.corners.get(i).map(|&first| {
                     let second = lane.corners[(i + 1) % lane.corners.len()];
-                    let (start, end) = if segment.reversed {
+                    if segment.reversed {
                         (second, first)
                     } else {
                         (first, second)
-                    };
-                    // A coincident imprint edge inherits both its side and its endpoints from the earlier rim.
-                    // Reversing only the side can select the neighbouring piece, or lose the requested piece.
-                    let corner = if vertex.at_end != inherited_reversal {
-                        end
-                    } else {
-                        start
-                    };
-                    vertex.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
+                    }
                 });
-                if matches {
-                    return Ok(true);
+                let at = |vertex: &ImprintVertex, corner: Vec3| {
+                    vertex.points.iter().any(|p| p.coincides(corner, LINEAR_RESOLUTION))
+                };
+                let matches = self.vertices.iter().all(|vertex| match (ends, reversal) {
+                    (None, _) => false,
+                    // A coincident imprint edge inherits both its side and its ends from the edge of the face: reversing
+                    // only the side could select the neighbouring piece, or lose the requested one.
+                    (Some((start, end)), Some(reversal)) => {
+                        at(vertex, if vertex.at_end != reversal { end } else { start })
+                    }
+                    (Some((start, end)), None) => at(vertex, start) || at(vertex, end),
+                });
+                match (matches, reversal) {
+                    (true, Some(_)) => return Ok(Beside::OnSide),
+                    (true, None) => unread = true,
+                    (false, _) => {}
                 }
             }
         }
+        Ok(if unread { Beside::Unread } else { Beside::No })
+    }
+
+    /// True if a piece of the entity on a loop of `region` lies on an edge of the face of the sketch of no sweep
+    /// ([`Reading::Unconstructed`]), where its side is read along the entity for want of the edge's direction.
+    ///
+    /// # Errors
+    /// Those of `against`.
+    fn on_unconstructed_edge(
+        &self,
+        region: &Region,
+        sketch: &Sketch,
+        against: &impl Fn(&SketchSegment, &Name) -> Result<Reading, TranslationError>,
+    ) -> Result<bool, TranslationError> {
+        for segment in region.loops.iter().flat_map(|l| &l.segments) {
+            if region.entities_on(segment, sketch).any(|entity| *entity == self.entity)
+                && against(segment, &self.entity)? == Reading::Unconstructed
+            {
+                return Ok(true);
+            }
+        }
         Ok(false)
+    }
+
+    /// Whether the entity runs against `segment`, a segment of a region that it lies on together with the entity of
+    /// the segment, from their tangents at the middle of the segment.
+    ///
+    /// # Errors
+    /// [`TranslationError::Unsupported`] if the angular resolution cannot decide it; [`TranslationError::Query`] if the
+    /// entity has no curve in `sketch`.
+    fn runs_against(&self, segment: &SketchSegment, sketch: &Sketch) -> Result<bool, TranslationError> {
+        let curve = sketch
+            .named_curve(&self.entity)
+            .map_err(|e| TranslationError::Query(format!("{e:?}")))?
+            .ok_or_else(|| TranslationError::Query(format!("no entity {}", self.entity.to_text())))?;
+        let t = 0.5 * (segment.t0 + segment.t1);
+        let (s, _) = curve.curve.project(segment.curve.eval(t), curve.t0, curve.t1);
+        let tangent = curve
+            .curve
+            .derivative(s)
+            .normalized()
+            .expect("a boundary entity has a regular curve");
+        let direction = segment
+            .curve
+            .derivative(t)
+            .normalized()
+            .expect("a region's segment has a regular curve");
+        match direction.side_within(tangent, segment.bounding_box().diagonal(), LINEAR_RESOLUTION) {
+            Comparison::Less => Ok(true),
+            Comparison::Greater => Ok(false),
+            Comparison::Within => Err(unsupported(
+                "an overlapping entity direction within the angular resolution",
+            )),
+        }
     }
 }
 
@@ -5787,9 +5905,26 @@ fn seen_parts(through: &[Through], name: &Name) -> Vec<Name> {
     })
 }
 
+/// The parts of the face named `name` ([`face_parts`]) as their sweeps made them: an offset of a face (a wall of a
+/// hollow, `Offset(source)`) as the face it is the offset of, which keeps the construction of that face, so that its
+/// edges with a cap or another side of the same sweep are offsets of the sweep's edges and run as they do.
+fn swept_parts(name: &Name) -> Vec<Name> {
+    face_parts(name)
+        .into_iter()
+        .flat_map(|part| match part.body() {
+            NameBody::Created {
+                role: Token::Offset,
+                sources,
+                ..
+            } if sources.len() == 1 => swept_parts(&sources[0]),
+            _ => vec![part],
+        })
+        .collect()
+}
+
 /// True if the face named `name` (or a part of it) is a face an extrude or a revolve created in one of `roles`.
 fn swept(name: &Name, roles: &[Token]) -> bool {
-    face_parts(name).iter().any(|part| {
+    swept_parts(name).iter().any(|part| {
         matches!(part.body(), NameBody::Created { creator, role, .. }
             if roles.contains(role)
                 && matches!(creator.body(), NameBody::Numbered { kind: Token::Extrude | Token::Revolve, .. }))
@@ -7296,6 +7431,89 @@ mod tests {
         assert_volumes(&built("qUnion([qSketchRegion(id + \"F2\", false)])"), &[120.0, 1000.0]);
         // Left of E4 lies the rest of the top, a face of the imprint closed by the edges of the top.
         assert_volumes(&built(&imprint_of_f2("E4", 1.0)), &[340.0, 1000.0]);
+    }
+
+    #[test]
+    fn a_side_beyond_the_face_and_the_regions_of_a_sketch_names_no_face() {
+        // The rectangle from x = 15 to 25 on the top of the box 20 × 10 × 5: left of its right side E6 (running down)
+        // lies neither a region of the sketch nor the top, so that query names nothing and the extrude takes the
+        // piece right of E4 alone.
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let rectangle = "skLineSegment(sketch, \"E4\", {\"start\": v(15, 2) * mm, \"end\": v(15, 8) * mm});\n\
+                         skLineSegment(sketch, \"E5\", {\"start\": v(15, 8) * mm, \"end\": v(25, 8) * mm});\n\
+                         skLineSegment(sketch, \"E6\", {\"start\": v(25, 8) * mm, \"end\": v(25, 2) * mm});\n\
+                         skLineSegment(sketch, \"E7\", {\"start\": v(25, 2) * mm, \"end\": v(15, 2) * mm});";
+        let queries = format!(
+            "qUnion([{}, {}])",
+            imprint_face("E6", 1.0, "").replace("F0.", "F2."),
+            imprint_face("E4", -1.0, "").replace("F0.", "F2.")
+        );
+        let program = format!("{}\n{}", on_cap(&base, false, rectangle), extrude("F3", &queries, 2.0));
+        assert_volumes(&translate(&program).expect("ok"), &[60.0, 1000.0]);
+        // On a construction plane, which has no edges, the same: outside the rectangle there is no face.
+        let program = format!(
+            "cPlane(context, id + \"F1\", {{\"entities\" : qUnion([{TOP}]), \"cplaneType\" : CPlaneType.OFFSET, \
+             \"offset\" : 10 * mm, \"width\" : 150 * mm, \"height\" : 150 * mm}});\n\
+             var sketch = newSketch(context, id + \"F2\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(id + \"F1.planeOp\", FACE)])}});\n{rectangle}\nskSolve(sketch);\n{}",
+            extrude("F3", &queries, 2.0)
+        );
+        assert_volumes(&translate(&program).expect("ok"), &[120.0]);
+    }
+
+    /// The box 20 × 10 × 5 of [`rectangle`] with its top edge along E1 (x = 20) rounded by r = 1, and a sketch `F3` on
+    /// its top, which now ends at the edge to the round at x = 19, with the statements `entities`.
+    fn on_rounded_top(entities: &str) -> String {
+        let base = format!("{}\n{}", rectangle(""), extrude("F1", ALL_REGIONS, 5.0));
+        let edge = extrude_query("CAP_EDGE", "EDGE", &["E1"], ", \"isStart\" : false");
+        format!(
+            "{base}\n{}\nvar sketch = newSketch(context, id + \"F3\", {{\"sketchPlane\" : qUnion([{}])}});\n\
+             {entities}\nskSolve(sketch);",
+            fillet(&[edge], 1.0, ""),
+            extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : false")
+        )
+    }
+
+    #[test]
+    fn an_imprint_edge_on_an_edge_of_the_face_of_no_sweep_is_read_along_its_entity() {
+        // The rectangle from x = 15 to 19 has its right side E6 (running down) on the edge of the top to the round,
+        // whose direction no sweep gives: right of E6 lies the rectangle; left of it the round, where reading along
+        // E6 finds no region, which does not tell that CADFS has no face there.
+        let rectangle = "skLineSegment(sketch, \"E4\", {\"start\": v(15, 2) * mm, \"end\": v(15, 8) * mm});\n\
+                         skLineSegment(sketch, \"E5\", {\"start\": v(15, 8) * mm, \"end\": v(19, 8) * mm});\n\
+                         skLineSegment(sketch, \"E6\", {\"start\": v(19, 8) * mm, \"end\": v(19, 2) * mm});\n\
+                         skLineSegment(sketch, \"E7\", {\"start\": v(19, 2) * mm, \"end\": v(15, 2) * mm});";
+        let rounded = 1000.0 - (1.0 - std::f64::consts::PI / 4.0) * 10.0;
+        let program = |sense: f64| {
+            let query = format!("qUnion([{}])", imprint_face("E6", sense, "").replace("F0.", "F3."));
+            format!("{}\n{}", on_rounded_top(rectangle), extrude("F4", &query, 2.0))
+        };
+        assert_volumes(&translate(&program(-1.0)).expect("ok"), &[48.0, rounded]);
+        assert_eq!(
+            translate(&program(1.0)).err(),
+            Some(TranslationError::Unsupported(
+                "a region closed by the face of the sketch".to_string()
+            ))
+        );
+    }
+
+    #[test]
+    fn an_offset_of_a_face_is_seen_as_the_face_it_offsets() {
+        let sketch = Name::numbered(None, Token::Sketch, FIRST_NUMBER);
+        let line = Name::numbered(Some(sketch), Token::Line, FIRST_NUMBER);
+        let side = Name::created(
+            Name::numbered(None, Token::Extrude, FIRST_NUMBER),
+            Token::Side,
+            vec![line],
+        );
+        let wall = Name::created(
+            Name::numbered(None, Token::Hollow, FIRST_NUMBER),
+            Token::Offset,
+            vec![side.clone()],
+        );
+        assert_eq!(swept_parts(&wall), vec![side.clone()]);
+        assert!(swept(&wall, &[Token::Side]));
+        assert_eq!(swept_parts(&side), face_parts(&side));
     }
 
     #[test]

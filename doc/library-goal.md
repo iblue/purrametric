@@ -16,7 +16,7 @@ Der Bericht nennt pro Teil nur den ersten Grund. Hinter jedem Block können weit
 |---|---|---|---|
 | `skFitSpline`: Splines im Sketch | 542 | Kernel (Sketch-Entity, Regionen, Tools) + Translator | Zweig Spline, [sketch-spline.md](sketch-spline.md) |
 | `shell` | 317 | Kernel-Feature + Translator | Zweig Shell |
-| IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich |
+| IMPRINT-Queries (`face query IMPRINT`, `imprint of model geometry`, mehrere Regionen, Reihenfolge von Schnitten, Kante ohne Region) | ~800 | Translator, Naming | ich; Regel und Befunde in [library-imprint.md](library-imprint.md) |
 | `skText` | 363 | Kernel (Text-Entity, Schriften) + Translator: Lage und Größe stehen im Initial Guess | Zweig Text, [sketch-text.md](sketch-text.md) |
 | Surface-Extrude/Revolve (`surfaceEntities`, `bodyType SURFACE`) | ~260 | Translator (Solid ignoriert `surfaceEntities`), Kernel hat Surface | ich |
 | Faces als Profil (`region query CAP_FACE`, `SWEPT_FACE`, `SPLIT`, `COPY`, `MERGE`, `qUnion`) | ~290 | Kernel: Extrude einer planaren Face | ich |
