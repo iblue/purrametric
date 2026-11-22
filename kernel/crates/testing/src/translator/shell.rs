@@ -7,8 +7,8 @@ use pm_naming::{Name, Reference, Token};
 
 use super::bodies::{feature_call, supported_keys, union_queries};
 use super::{
-    Builder, EdgeCriterion, FaceCriterion, FaceRule, Step, Through, TranslationError, query_error, reference,
-    sketch_entity, syntax, unsupported,
+    Builder, EdgeCriterion, FaceCriterion, FaceRule, Step, Through, TranslationError, query_error, reference, syntax,
+    unsupported,
 };
 use crate::featurescript::Expr;
 
@@ -187,38 +187,30 @@ impl Builder<'_> {
             .collect()
     }
 
-    /// The disambiguation of an offset query: the entities of its original set (`OSD([sQuery(…), …])`) that the
-    /// sketches have, and the query of its true dependency (`TDD([query])`), if it has one.
+    /// The disambiguation of an offset query: the entities of its original sets that the sketches have
+    /// ([`Builder::named_entities`]), and the query of its true dependency (`TDD([query])`), the object it is the
+    /// offset of, if it has one.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for malformed data; [`TranslationError::Unsupported`] for another disambiguation.
+    /// Those of [`Builder::named_entities`]; [`TranslationError::Unsupported`] for a true dependency of several
+    /// objects.
     fn offset_data<'q>(
         &self,
         data: Option<&'q Expr>,
         query: &Expr,
     ) -> Result<(Vec<Name>, Option<&'q Expr>), TranslationError> {
-        let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) else {
-            return Err(query_error("the disambiguation of an offset", query));
-        };
-        let mut entities = Vec::new();
+        let entities = self.named_entities(data, query)?;
         let mut dependency = None;
-        for item in items {
-            let Expr::Call(kind, args) = item else {
-                return Err(query_error("a disambiguation", query));
-            };
-            match (kind.as_str(), args.as_slice()) {
-                ("OSD", [Expr::List(set)]) => {
-                    for s in set {
-                        let (sketch, entity) =
-                            sketch_entity(s).ok_or_else(|| query_error("an entity of a sketch", query))?;
-                        entities.extend(self.sketches.get(sketch).and_then(|e| e.get(entity)).cloned());
+        if let Some(Expr::List(items)) = data.and_then(|d| d.get("disambiguationData")) {
+            for item in items {
+                if let Expr::Call(kind, args) = item
+                    && kind == "TDD"
+                {
+                    match args.as_slice() {
+                        [Expr::List(set)] if set.len() == 1 => dependency = set.first(),
+                        _ => return Err(unsupported("an offset of several dependencies")),
                     }
                 }
-                ("TDD", [Expr::List(set)]) => match set.as_slice() {
-                    [one] => dependency = Some(one),
-                    _ => return Err(unsupported("an offset of several dependencies")),
-                },
-                _ => return Err(TranslationError::Unsupported(format!("offset disambiguation {kind}"))),
             }
         }
         Ok((entities, dependency))
@@ -305,5 +297,40 @@ mod tests {
         let translation = built(&statements);
         let walls = 1000.0 - 18.0 * 8.0 * 4.0;
         assert_volumes(&translation, &[walls + PI * 4.0 + (1.0 - PI / 4.0) * 0.25 * 4.0]);
+    }
+
+    #[test]
+    fn an_offset_face_split_in_pieces_is_named_by_its_true_dependency_as_a_whole() {
+        // A slot 2 wide across the bottom, 1.5 high, cuts the bottom wall in two and the floor of the cavity with it
+        // (22 of material). The offset of the bottom, named with the bottom as its true dependency, is both pieces of
+        // the floor: a disc of radius 1 sketched on it and extruded up by 1 adds its volume.
+        let bottom = extrude_query("CAP_FACE", "FACE", &["E0", "E1", "E2", "E3"], ", \"isStart\" : true");
+        let entities: Vec<String> = ["E0", "E1", "E2", "E3"]
+            .iter()
+            .map(|e| format!("sQuery(id + \"F0.wireOp\", EDGE, \"{e}\")"))
+            .collect();
+        let floor = format!(
+            "makeQuery(id + \"F2.opShell\", \"OFFSET_FACE\", FACE, {{\"disambiguationData\" : [OSD([{}]), \
+             TDD([{bottom}])]}})",
+            entities.join(", ")
+        );
+        let statements = format!(
+            "{}\nvar sketch = newSketch(context, id + \"F3\", \
+             {{\"sketchPlane\" : qUnion([qCreatedBy(makeId(\"Top.planeOp\"), FACE)])}});\n\
+             skLineSegment(sketch, \"E4\", {{\"start\": v(9, -1) * mm, \"end\": v(11, -1) * mm}});\n\
+             skLineSegment(sketch, \"E5\", {{\"start\": v(11, -1) * mm, \"end\": v(11, 11) * mm}});\n\
+             skLineSegment(sketch, \"E6\", {{\"start\": v(11, 11) * mm, \"end\": v(9, 11) * mm}});\n\
+             skLineSegment(sketch, \"E7\", {{\"start\": v(9, 11) * mm, \"end\": v(9, -1) * mm}});\nskSolve(sketch);\n\
+             extrude(context, id + \"F4\", {{\"entities\" : qUnion([qSketchRegion(id + \"F3\", false)]), \"depth\" : \
+             1.5 * mm, \"operationType\" : NewBodyOperationType.REMOVE}});\n\
+             var sketch = newSketch(context, id + \"F5\", {{\"sketchPlane\" : qUnion([{floor}])}});\n\
+             skCircle(sketch, \"E8\", {{\"center\": v(5, 5) * mm, \"radius\": 1 * mm}});\nskSolve(sketch);\n\
+             extrude(context, id + \"F6\", {{\"entities\" : qUnion([qSketchRegion(id + \"F5\", false)]), \"depth\" : \
+             1 * mm, \"operationType\" : NewBodyOperationType.ADD}});",
+            shelled(&format!("\"entities\" : qUnion([{}]), \"thickness\" : 1 * mm", top()))
+        );
+        let translation = built(&statements);
+        let walls = 1000.0 - 18.0 * 8.0 * 4.0 - 22.0;
+        assert_volumes(&translation, &[walls + PI]);
     }
 }
