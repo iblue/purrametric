@@ -1614,9 +1614,11 @@ impl Sweep {
             self.shell,
             face,
             surface,
-            |lane| LaneSpec {
-                edge: self.edge_copy[&(lane.edge, joint)],
-                ..lane
+            |lane| {
+                Some(LaneSpec {
+                    edge: self.edge_copy[&(lane.edge, joint)],
+                    ..lane
+                })
             },
             reversed,
             name,

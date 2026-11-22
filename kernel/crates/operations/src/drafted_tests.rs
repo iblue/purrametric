@@ -210,16 +210,46 @@ fn two_arcs_meet_in_conics_of_the_plane_where_their_cones_meet() {
 }
 
 #[test]
+fn a_loop_that_closes_in_a_point_ends_at_its_apex() {
+    // Moved inward by 1 per unit of height, 3 high: the square of side 4 closes at the height 2 in a pyramid, the
+    // circle of radius 2 there in a cone, the triangle of side 6 at its inradius √3 in a pyramid of 9√3 · √3 / 3.
+    let (pyramid, faces, _) = drafted(&[rectangle(4.0, 4.0)], 3.0, -1.0).expect("a pyramid");
+    assert_volume(pyramid, 16.0 * 2.0 / 3.0);
+    assert_eq!(faces, 5, "the base and four triangles, no cap at the end");
+    let (cone, faces, _) = drafted(&[circle(Vec3::ZERO, 2.0, Direction::Along)], 3.0, -1.0).expect("a cone");
+    assert_volume(cone, PI * 4.0 * 2.0 / 3.0);
+    assert_eq!(faces, 2);
+    let triangle = polygon(&[
+        Vec3::ZERO,
+        Vec3::new(6.0, 0.0, 0.0),
+        Vec3::new(3.0, 3.0 * sqrt(3.0), 0.0),
+    ]);
+    let (pyramid, faces, _) = drafted(&[triangle], 3.0, -1.0).expect("a pyramid");
+    assert_volume(pyramid, 9.0);
+    assert_eq!(faces, 4);
+    // Moved outward by 1, the hole of radius 1 in the disc of radius 3 closes at the height 1 in the apex of its cone,
+    // and the cap at the height 2 has no hole: ∫ π(3 + s)² over [0, 2] less ∫ π(1 − s)² over [0, 1].
+    let outer = circle(Vec3::ZERO, 3.0, Direction::Along);
+    let hole = circle(Vec3::ZERO, 1.0, Direction::Against);
+    let (volume, faces, _) = drafted(&[outer, hole], 2.0, 1.0).expect("a disc whose hole closes");
+    assert_volume(volume, PI * 97.0 / 3.0);
+    assert_eq!(faces, 4);
+}
+
+#[test]
 fn a_draft_that_moves_an_edge_or_a_corner_to_nothing_fails_with_the_edge() {
-    // A square of side 2 moved inward by 1 at the height 1: its sides shrink to nothing.
-    let square = drafted(&[rectangle(2.0, 2.0)], 2.0, -0.5).map(|(v, ..)| v);
-    assert!(matches!(square, Err(SweepError::DraftCollapses(_))), "{square:?}");
-    // A circle of radius 1 shrunk by 2.
-    let disc = drafted(&[circle(Vec3::ZERO, 1.0, Direction::Along)], 2.0, -1.0).map(|(v, ..)| v);
-    assert!(matches!(disc, Err(SweepError::DraftCollapses(_))), "{disc:?}");
-    // The diameter of a half disc of radius 2 moved inward by 2: the moved line misses the moved circle.
+    // A rectangle 2 × 4 moved inward by 1 at the height 2: its short sides vanish where a ridge remains.
+    let ridge = drafted(&[rectangle(2.0, 4.0)], 2.0, -0.5).map(|(v, ..)| v);
+    assert!(matches!(ridge, Err(SweepError::DraftCollapses(_))), "{ridge:?}");
+    // The diameter of a half disc of radius 2 moved inward by 2: the moved line misses the moved circle, and the arc
+    // shrinks to its centre.
     let half = drafted(&[half_disc(2.0)], 2.0, -1.0).map(|(v, ..)| v);
     assert!(matches!(half, Err(SweepError::DraftCollapses(_))), "{half:?}");
+    // A square that closes before the end around a hole, which grows into it.
+    let square = rectangle(4.0, 4.0);
+    let hole = circle(Vec3::new(2.0, 2.0, 0.0), 0.5, Direction::Against);
+    let around = drafted(&[square, hole], 3.0, -1.0).map(|(v, ..)| v);
+    assert!(matches!(around, Err(SweepError::DraftCrosses(..))), "{around:?}");
 }
 
 #[test]

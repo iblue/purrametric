@@ -333,7 +333,9 @@ pub trait OperationsWorld {
     /// a cone with the draft angle as its half opening angle. The side edges are lines (between two lines, at a
     /// tangential join) or conics (beside an arc), exact; the cap at the end is bounded by the moved edges, lines
     /// parallel to the edges and circles of the radius grown or shrunk. The curve of a side edge on a cone is fitted,
-    /// and the edge takes the deviation of the fit as its tolerance where it exceeds that of the profile. The rule and
+    /// and the edge takes the deviation of the fit as its tolerance where it exceeds that of the profile. A loop that
+    /// shrinks to a point before the end (a circle to its centre, lines whose corners meet in one point) ends there at
+    /// an apex: a hole is missing from the cap at the end, an outer loop ends the body without that cap. The rule and
     /// its cases are in the module `drafted`.
     ///
     /// # Preconditions
@@ -344,8 +346,9 @@ pub trait OperationsWorld {
     /// # Errors
     /// [`SweepError::TooShort`] as for the straight extrusion; [`SweepError::Unsupported`] for an edge that is neither
     /// a line nor a circle (a drafted surface over an ellipse or a spline has no type of the geometry yet);
-    /// [`SweepError::DraftCollapses`] where the draft moves an edge to nothing before the end;
-    /// [`SweepError::DraftCrosses`] where it moves two edges onto each other. The world is unchanged after an error.
+    /// [`SweepError::DraftCollapses`] where the draft moves an edge to nothing before the end, other than in a loop that
+    /// closes in a point; [`SweepError::DraftCrosses`] where it moves two edges onto each other, also where an outer
+    /// loop closes around a hole. The world is unchanged after an error.
     ///
     /// # Cost
     /// O(objects of the profile) objects, a fit per side edge beside a cone, and O(n²) boxes and an intersection per

@@ -454,6 +454,17 @@ pub(crate) enum SideLoops {
     },
     /// A product without copies (a full turn): every side edge, a ring edge, a loop of its own; none for a ring edge.
     Rails(Vec<SidePiece>),
+    /// An edge whose copy at the end is a point, where the product closes (a drafted side that ends at an apex): one
+    /// loop of the copy at the start, the side edge at its end (`ahead`) and the side edge at its start run back
+    /// (`back`), which meet there; for a ring edge the copy at the start alone, the surface closing in a pole.
+    Apex {
+        /// The copy at the start.
+        bottom: SidePiece,
+        /// The side edge at the end of the copy at the start, run to the apex; none for a ring edge.
+        ahead: Vec<SidePiece>,
+        /// The side edge at the start of the copy at the start, run back from the apex; none for a ring edge.
+        back: Vec<SidePiece>,
+    },
 }
 
 impl SideLoops {
@@ -474,6 +485,12 @@ impl SideLoops {
             }
             SideLoops::Rings { bottom, top } => vec![vec![bottom], vec![top]],
             SideLoops::Rails(rails) => rails.into_iter().map(|r| vec![r]).collect(),
+            SideLoops::Apex { bottom, ahead, back } => {
+                let mut lanes = vec![bottom];
+                lanes.extend(ahead);
+                lanes.extend(back);
+                vec![lanes]
+            }
         }
     }
 }
@@ -542,12 +559,15 @@ pub(crate) fn side_facing(lane: Direction, up: bool, swept: &Swept) -> Facing {
 /// - `shell`: the shell of the result.
 /// - `face`: the face of the profile.
 /// - `surface`: the plane of the profile, moved where the cap lies.
-/// - `copy`: the lane of the cap for a lane of the profile (its edge, direction and curve in the parameter plane).
+/// - `copy`: the lane of the cap for a lane of the profile (its edge, direction and curve in the parameter plane);
+///   none for the lanes of a loop that has no copy at the cap (a loop that closes before the end of a drafted
+///   extrusion), which the cap leaves out.
 /// - `reversed`: the cap faces the other way than the profile.
 /// - `name`: the name of the cap.
 ///
 /// # Preconditions
-/// `copy` gives a lane for every lane of the profile, in its direction, on an edge of the result.
+/// `copy` gives a lane for every lane of a loop of the cap, in its direction, on an edge of the result; at least one
+/// loop has a copy.
 ///
 /// # Cost
 /// O(lanes of the profile), a clone of every curve in the parameter plane.
@@ -556,30 +576,30 @@ pub(crate) fn add_cap(
     shell: ShellId,
     face: &ProfileFace,
     surface: Surface,
-    copy: impl Fn(LaneSpec) -> LaneSpec,
+    copy: impl Fn(LaneSpec) -> Option<LaneSpec>,
     reversed: bool,
     name: Name,
 ) {
-    let loops = face
+    let loops: Vec<LoopSpec> = face
         .loops
         .iter()
-        .map(|lanes| {
-            let copy = LoopSpec {
-                lanes: lanes
-                    .iter()
-                    .map(|&l| {
-                        let lane = world.lane(l);
-                        copy(LaneSpec {
-                            edge: lane.edge().id(),
-                            direction: lane.direction(),
-                            pcurve: lane.pcurve().clone(),
-                        })
+        .filter_map(|lanes| {
+            let lanes = lanes
+                .iter()
+                .map(|&l| {
+                    let lane = world.lane(l);
+                    copy(LaneSpec {
+                        edge: lane.edge().id(),
+                        direction: lane.direction(),
+                        pcurve: lane.pcurve().clone(),
                     })
-                    .collect(),
-            };
-            if reversed { copy.reversed() } else { copy }
+                })
+                .collect::<Option<Vec<LaneSpec>>>()?;
+            let copy = LoopSpec { lanes };
+            Some(if reversed { copy.reversed() } else { copy })
         })
         .collect();
+    assert!(!loops.is_empty(), "a cap has at least one loop");
     let facing = if reversed { face.facing.reversed() } else { face.facing };
     world.add_face(shell, surface, facing, name, None, loops);
 }

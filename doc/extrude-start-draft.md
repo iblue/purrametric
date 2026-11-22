@@ -53,6 +53,17 @@ Die Ecke am Ende ist der Punkt, an dem die Side Edge die Ebene am Ende trifft. E
 
 **Geprüft wird am Ende.** Zwischen Start und Ende verläuft jede Größe so, dass ein gültiges Ende einen gültigen Körper bedeutet: Die Länge einer Line zwischen zwei Ecken und der Radius eines Kreises sind linear in h, also zwischen zwei positiven Werten positiv; eine Ecke existiert durchgehend, wenn die Diskriminante über das ganze Intervall positiv ist; ein Rand, der sich an einer Stelle überlappt, überlappt weiter, denn alle Edges wandern mit derselben Geschwindigkeit in dieselbe Richtung relativ zur Region.
 
+**Ein Loop, der sich schließt.** Ein Loop endet, wo der gewanderte Loop keine Fläche mehr umschließt; seine Side Faces treffen sich in dem, was von ihm bleibt. Belegt durch die Referenzen: ein Quadrat von 10 nach innen mit 12° über 25 wird zur Doppelpyramide (00166866: 8 ebene Faces, Spitzen bei ±5/tan 12°), ein Loch, das bei einem Draft nach außen zuwächst, endet als Kegelspitze im Material (00324043).
+
+| Was bleibt | Loop | Ergebnis |
+|---|---|---|
+| ein Punkt | ein Kreis allein, der auf seinen Mittelpunkt schrumpft | Kegel bis zur Spitze (Pol der Fläche), ohne Kante am Ende |
+| ein Punkt | Lines, deren Ecken sich alle dort treffen, wo die erste Edge verschwindet (Quadrat, gleichseitiges Dreieck, jedes Tangentenpolygon) | Pyramide: jede Side Face ein Dreieck, die Side Edges laufen in einem Vertex zusammen |
+| ein First | Lines, von denen zwei gegenüberliegende zusammenfallen (Rechteck) | nicht gebaut: `DraftCollapses` |
+| eine Edge verschwindet allein, der Loop bleibt | Lines oder Arcs | nicht gebaut: `DraftCollapses` (ein früheres Ereignis des Straight Skeletons) |
+
+Ein Loch, das sich schließt, fehlt in der Kappe am Ende. Ein äußerer Loop, der sich schließt, beendet den Körper: Es gibt keine Kappe am Ende. Ein äußerer Loop schließt sich nur, wo die Fläche schrumpft (Draft nach innen); jedes Loch wächst dann in ihn hinein, bevor er sich schließt (`DraftCrosses`). Welcher Loop außen liegt, folgt daher aus der Richtung: Bei einem Draft nach innen schließt sich nur ein äußerer Loop, nach außen nur ein Loch.
+
 ### 3. Draft je Seite
 
 | Extent | Draft |
@@ -74,7 +85,8 @@ Ein Surface (Sheets aus Konturen) hat keinen Draft: Eine offene Kontur hat kein 
 | α nicht in (0°, 90°) | `ParameterError::DraftAngleOutOfRange` |
 | Draft eines Surface | `ParameterError::DraftOnSurface` |
 | eine Edge, die weder Line noch Kreis ist | `SweepError::Unsupported(edge)`, derselbe Code wie für eine Edge, die sich nicht drehen lässt: Es gibt keine Fläche dafür |
-| eine Edge schrumpft bis zum Ende auf nichts oder kehrt sich um (Line zwischen zwei Ecken, Arc), ein Kreis schließt sich, oder zwei benachbarte gewanderte Edges treffen sich nicht mehr | `SweepError::DraftCollapses(edge)` |
+| eine Edge schrumpft bis zum Ende auf nichts oder kehrt sich um (Line zwischen zwei Ecken, Arc), ohne dass der Loop sich in einem Punkt schließt, oder zwei benachbarte gewanderte Edges treffen sich nicht mehr | `SweepError::DraftCollapses(edge)` |
+| ein äußerer Loop schließt sich, während ein Loch in ihn wächst | `SweepError::DraftCrosses(edge, edge)` |
 | das gewanderte Profil am Ende kreuzt sich selbst oder einen anderen Loop | `SweepError::DraftCrosses(edge, edge)` |
 
 ### 5. Namen
@@ -97,7 +109,7 @@ Draft: `hasDraft` mit `draftAngle` (Vorgabe 3°) und `draftPullDirection` (false
 
 ## Offene Punkte
 
-- **Ein Loop, den der Draft vor dem Ende schließt.** CADFS baut dann bis dorthin, wo der gewanderte Loop keine Fläche mehr umschließt: ein Quadrat nach innen wird zur Pyramide mit Spitze (00166866: 8 ebene Faces, Spitzen bei ±5/tan 12°), ein Rechteck zum Walm mit First, ein Kreis zum Kegel mit Spitze, ein Loch, das zuwächst, endet als Kegelspitze im Material (00324043, 00213824). Das ist das letzte Ereignis des Straight Skeletons des Profils; Edges, die vorher einzeln verschwinden, sind weitere Ereignisse davor. Der Kernel baut beides noch nicht und scheitert sauber mit `DraftCollapses` (15 der 105 Teile mit Draft). Die Regel dafür wäre: Der Querschnitt in der Höhe h ist der gewanderte Loop, solange er eine Fläche umschließt; wo er sie verliert, endet der Loop in dem, was von ihm bleibt (Punkt oder First), und seine Side Faces treffen sich dort.
+- **Ein Loop, der sich in einem First schließt, und Edges, die einzeln verschwinden.** Die Regel (Abschnitt 2, „Ein Loop, der sich schließt“) ist gebaut, wo ein Punkt bleibt. Ein Rechteck endet in CADFS als Walm mit First; Edges, die vor dem Schließen einzeln verschwinden, sind die früheren Ereignisse des Straight Skeletons des Profils. Beides scheitert sauber mit `DraftCollapses`.
 - **Through All mit Draft nach innen** reicht bis zur Diagonale der Box der Bodies; ein Draft nach innen schließt das Profil dort früher als nötig. Die Reichweite einer Seite durch alles auf die ferne Seite der Box entlang der Seite zu verkürzen, wäre eine Regel für alle Extrudes durch alles.
 - From: Surface/Face/Plane und From: Vertex (Startebene an einem Objekt) sind nicht gebaut; vier Teile der Library brauchen sie (zweite Richtung bis zu einem Objekt auf der Seite der ersten).
 - Draft über Ellipsen und Splines braucht eine Fläche konstanten Drafts über einer beliebigen ebenen Kurve (2 Teile).
@@ -107,3 +119,4 @@ Draft: `hasDraft` mit `draftAngle` (Vorgabe 3°) und `draftPullDirection` (false
 
 - 22.11.: Start-Offset gebaut. Die 75 Teile, die mit „extrude second direction on the side of the first“ abgelehnt waren: 51 korrekt, 5 gebaut mit Abweichung, 5 scheitern an späteren Features, 1 Referenz, 1 Übersetzung, 12 aus anderen Gründen nicht übersetzt (4 davon die zweite Richtung bis zu einem Objekt).
 - 22.11.: Draft gebaut. Die 105 Teile mit `hasDraft` oder `hasSecondDirectionDraft` als erstem Grund: 46 korrekt, 2 gebaut mit Abweichung, 30 gescheitert (15 `DraftCollapses`, siehe oben; 2 Ellipsen; der Rest spätere Features), 1 Bug, 1 Übersetzung (ein Winkel aus `atan`, den der Leser nicht rechnet), 25 aus anderen Gründen nicht übersetzt (13 `shell`). Die Richtung ist belegt: Vorgabe nach außen, `draftPullDirection` nach innen, ebenso für die zweite Richtung (00132029); Schnitte (`REMOVE`) wie neue Bodies (00812539, 00878171); Symmetric zieht beide Hälften von der Ebene des Sketches weg (00568407).
+- 22.11.: Loops, die sich in einem Punkt schließen, gebaut (Kegel- und Pyramidenspitze, Loch, das zuwächst); auf main mit Shell und Splines. Die 180 Teile beider Blöcke: 113 korrekt (Start-Offset 54 von 75, Draft 59 von 105), 7 gebaut mit Abweichung, 33 gescheitert, 1 Bug, 2 Referenz, 3 Übersetzung, 21 aus anderen Gründen nicht übersetzt. Unter dem Draft scheitern noch 3 an `DraftCollapses` (First, einzelne Edges), 1 an `DraftCrosses`, 2 an Ellipsen; der Bug ist eine Prüfung nach einem späteren Schnitt (00365458, Edges 2·10⁻⁵ neben ihrer Fläche).

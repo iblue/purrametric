@@ -27,6 +27,13 @@
 //! whole height where D does (its minimum over the height in closed form); a boundary that overlaps itself somewhere
 //! overlaps further, because every edge moves at the same rate in the same sense relative to the face.
 //!
+//! **A loop that closes.** A loop ends where its moved copy encloses no area any more: its side faces meet in what
+//! remains of it. Built where that is a point ([`LoopEnd::Apex`]): a circle alone that shrinks to its centre (a cone
+//! up to its apex), lines whose corners all meet where the first edge vanishes (a pyramid). A hole that closes leaves
+//! the cap at the end without it; an outer loop that closes ends the body there, without a cap at the end. What
+//! remains as a ridge, and an edge that vanishes alone, are events the drafted extrusion does not build
+//! ([`SweepError::DraftCollapses`]).
+//!
 //! **Cost:** O(objects of the profile) objects and, at each corner beside a cone, a fit of the curve of the side edge in
 //! the parameter plane of the cone; O(n²) boxes and an intersection per pair of the n edges at the end whose boxes meet,
 //! to check that they do not cross.
@@ -92,8 +99,22 @@ struct DraftedEdge {
     shape: Shape,
     /// Its side face.
     side: DraftedSide,
-    /// Its moved copy at the end, over the whole curve: a line or a circle in the parameter of the edge.
-    end_curve: Curve,
+    /// Its moved copy at the end, over the whole curve: a line or a circle in the parameter of the edge; none for a
+    /// circle that shrinks to its centre by the end.
+    end_curve: Option<Curve>,
+}
+
+/// Where a loop of the profile ends, by the rule of the module.
+#[derive(Clone, Copy, Debug)]
+enum LoopEnd {
+    /// At the end of the height: its moved copy bounds the cap there.
+    Open,
+    /// In `point`, before the end or at it: every edge of the loop shrinks to nothing there at once; its side faces
+    /// meet there, at the apex of a cone or of a pyramid.
+    Apex {
+        /// Where the loop closes.
+        point: Vec3,
+    },
 }
 
 /// Where the corner at a vertex lies at every height s from the start: origin + s·along, moved across by a bend where
@@ -274,15 +295,55 @@ fn built(
     for &e in &p.edges {
         edges.insert(e, drafted_edge(world, e, p.direction_of(e), draft)?);
     }
-    let mut corners: BTreeMap<VertexId, Corner> = BTreeMap::new();
+    let mut tracks: BTreeMap<VertexId, (Track, bool)> = BTreeMap::new();
     for &v in &p.vertices {
-        let (incoming, outgoing) = p.joins[&v]
+        let joins = p.joins[&v]
             .through()
             .expect("a vertex of the face of a sheet lies inside a closed loop");
-        corners.insert(v, corner(world, v, (incoming, outgoing), &edges, draft)?);
+        let smooth = is_smooth(world, v, joins);
+        tracks.insert(v, (corner_track(world, v, joins, &edges, draft, smooth)?, smooth));
+    }
+    let loop_ends: Vec<LoopEnd> = p
+        .contours
+        .iter()
+        .map(|steps| loop_end(world, steps, &edges, &tracks, draft))
+        .collect::<Result<_, _>>()?;
+    let closed = |l: usize| matches!(loop_ends[l], LoopEnd::Apex { .. });
+    // An outer loop closes only where the face shrinks, and then every hole grows into it before.
+    if p.contours.len() > 1
+        && let Some(outer) = (0..p.contours.len()).find(|&l| {
+            closed(l) && compare_exact(draft.taper, 0.0, "a taper as given, which is not 0") == Ordering::Less
+        })
+    {
+        let other = if outer == 0 { 1 } else { 0 };
+        return Err(SweepError::DraftCrosses(
+            p.contours[outer][0].edge,
+            p.contours[other][0].edge,
+        ));
+    }
+    let mut loop_of: BTreeMap<EdgeId, usize> = BTreeMap::new();
+    let mut loop_of_vertex: BTreeMap<VertexId, usize> = BTreeMap::new();
+    for (l, steps) in p.contours.iter().enumerate() {
+        for step in steps {
+            loop_of.insert(step.edge, l);
+            let (start, end) = step.vertices(world);
+            for v in start.into_iter().chain(end) {
+                loop_of_vertex.insert(v, l);
+            }
+        }
+    }
+    let mut corners: BTreeMap<VertexId, Corner> = BTreeMap::new();
+    for &v in &p.vertices {
+        let (track, smooth) = tracks[&v];
+        let incoming = p.joins[&v].any().edge;
+        let corner = match loop_ends[loop_of_vertex[&v]] {
+            LoopEnd::Open => corner(&track, smooth, incoming, draft)?,
+            LoopEnd::Apex { point, .. } => apex_corner(track.origin, point, smooth),
+        };
+        corners.insert(v, corner);
     }
     let mut ends: BTreeMap<EdgeId, (f64, f64)> = BTreeMap::new();
-    for &e in &p.edges {
+    for &e in p.edges.iter().filter(|e| !closed(loop_of[e])) {
         ends.insert(e, end_range(world, e, &edges[&e], &corners, draft)?);
     }
     check_end(p, &edges, &ends, &corners, draft)?;
@@ -299,12 +360,23 @@ fn built(
     let shell = world.add_shell(result);
     let mut bottom_vertex = BTreeMap::new();
     let mut top_vertex = BTreeMap::new();
+    // Per loop that closes in a point of its corners, the vertex there.
+    let mut apex_vertex: BTreeMap<usize, VertexId> = BTreeMap::new();
     for &v in &p.vertices {
         let (point, vertex_tol) = (world.vertex(v).point(), world.vertex(v).tol());
         let at_start = name(world, SweepCell::VertexCopy(v, 0));
         bottom_vertex.insert(v, world.add_vertex(point, vertex_tol, at_start));
-        let at_end = name(world, SweepCell::VertexCopy(v, 1));
-        top_vertex.insert(v, world.add_vertex(corners[&v].top, vertex_tol, at_end));
+        let l = loop_of_vertex[&v];
+        let top = match loop_ends[l] {
+            LoopEnd::Open => {
+                let at_end = name(world, SweepCell::VertexCopy(v, 1));
+                world.add_vertex(corners[&v].top, vertex_tol, at_end)
+            }
+            LoopEnd::Apex { point, .. } => *apex_vertex
+                .entry(l)
+                .or_insert_with(|| world.add_vertex(point, Some(draft.tol), None)),
+        };
+        top_vertex.insert(v, top);
     }
     let mut bottom_edge = BTreeMap::new();
     let mut top_edge = BTreeMap::new();
@@ -323,10 +395,12 @@ fn built(
             copy,
         );
         bottom_edge.insert(e, bottom);
-        let (t0, t1) = ends[&e];
+        let (Some(&(t0, t1)), Some(curve)) = (ends.get(&e), &edges[&e].end_curve) else {
+            continue;
+        };
         let end = (at(&top_vertex, data.start()), at(&top_vertex, data.end()));
         let moved = name(world, SweepCell::EdgeCopy(e, 1));
-        let top = world.add_edge(edges[&e].end_curve.clone(), t0, t1, end.0, end.1, data.tol(), moved);
+        let top = world.add_edge(curve.clone(), t0, t1, end.0, end.1, data.tol(), moved);
         top_edge.insert(e, top);
     }
     // Per vertex its side edge, and its curve in the parameter plane of the side face of each edge beside it.
@@ -364,9 +438,11 @@ fn built(
         shell,
         face,
         face.plane.clone(),
-        |lane| LaneSpec {
-            edge: bottom_edge[&lane.edge],
-            ..lane
+        |lane| {
+            Some(LaneSpec {
+                edge: bottom_edge[&lane.edge],
+                ..lane
+            })
         },
         up,
         start_cap,
@@ -376,22 +452,27 @@ fn built(
     let Surface::Plane(top) = top_plane.clone() else {
         unreachable!("the plane of the face moved is a plane");
     };
-    add_cap(
-        world,
-        shell,
-        face,
-        top_plane,
-        |lane| {
-            let (t0, t1) = ends[&lane.edge];
-            LaneSpec {
-                edge: top_edge[&lane.edge],
-                direction: lane.direction,
-                pcurve: edges[&lane.edge].end_curve.on_plane(&top, t0, t1).0,
-            }
-        },
-        !up,
-        end_cap,
-    );
+    // The cap at the end holds the loops that stay open; where the outer loop closes, the body ends at its apex.
+    if (0..p.contours.len()).any(|l| !closed(l)) {
+        add_cap(
+            world,
+            shell,
+            face,
+            top_plane,
+            |lane| {
+                let (&(t0, t1), Some(curve)) = (ends.get(&lane.edge)?, &edges[&lane.edge].end_curve) else {
+                    return None;
+                };
+                Some(LaneSpec {
+                    edge: top_edge[&lane.edge],
+                    direction: lane.direction,
+                    pcurve: curve.on_plane(&top, t0, t1).0,
+                })
+            },
+            !up,
+            end_cap,
+        );
+    }
     for (e, side_name) in sides {
         let step = Step {
             edge: e,
@@ -407,20 +488,21 @@ fn built(
             direction,
             pcurve,
         };
-        let (t0, t1) = ends[&e];
         let start_piece = (
             lane(bottom_edge[&e], bottom, drafted.side.start.clone()),
             data.t0(),
             data.t1(),
         );
-        let end_piece = (lane(top_edge[&e], top, drafted.side.end.clone()), t0, t1);
-        let loops = match (data.start(), data.end()) {
-            (Some(start), Some(end)) => {
+        let side_edge = |v: VertexId, direction: Direction| {
+            let (r0, r1) = corners[&v].range;
+            (lane(rail[&v], direction, rail_pcurves[&(v, e)].clone()), r0, r1)
+        };
+        let end_piece = ends
+            .get(&e)
+            .map(|&(t0, t1)| (lane(top_edge[&e], top, drafted.side.end.clone()), t0, t1));
+        let loops = match ((data.start(), data.end()), end_piece) {
+            ((Some(start), Some(end)), Some(end_piece)) => {
                 let (a, b) = bottom.ordered(start, end);
-                let side_edge = |v: VertexId, direction: Direction| {
-                    let (r0, r1) = corners[&v].range;
-                    (lane(rail[&v], direction, rail_pcurves[&(v, e)].clone()), r0, r1)
-                };
                 SideLoops::Between {
                     bottom: start_piece,
                     ahead: vec![side_edge(b, ahead)],
@@ -428,9 +510,22 @@ fn built(
                     back: vec![side_edge(a, back)],
                 }
             }
-            _ => SideLoops::Rings {
+            ((Some(start), Some(end)), None) => {
+                let (a, b) = bottom.ordered(start, end);
+                SideLoops::Apex {
+                    bottom: start_piece,
+                    ahead: vec![side_edge(b, ahead)],
+                    back: vec![side_edge(a, back)],
+                }
+            }
+            (_, Some(end_piece)) => SideLoops::Rings {
                 bottom: start_piece,
                 top: end_piece,
+            },
+            (_, None) => SideLoops::Apex {
+                bottom: start_piece,
+                ahead: Vec::new(),
+                back: Vec::new(),
             },
         };
         let facing = side_facing(step.direction, up, &swept);
@@ -450,11 +545,10 @@ fn outward(world: &World, e: EdgeId, direction: Direction, t: f64, normal: Vec3)
 }
 
 /// The edge `e` of the profile, whose lane runs `direction`, under the draft: its shape, its side face and its moved
-/// copy.
+/// copy, none for a circle that shrinks to its centre by the end.
 ///
 /// # Errors
-/// [`SweepError::Unsupported`] for an edge that is neither a line nor a circle; [`SweepError::DraftCollapses`] for a
-/// circle that shrinks to its centre or beyond before the end.
+/// [`SweepError::Unsupported`] for an edge that is neither a line nor a circle.
 fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -> Result<DraftedEdge, SweepError> {
     let edge = world.edge(e);
     let n = draft.direction;
@@ -480,7 +574,11 @@ fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -
             let start = edge.curve().on_plane(&plane, edge.t0(), edge.t1()).0;
             let end = end_curve.on_plane(&plane, edge.t0(), edge.t1()).0;
             let side = side_of(Surface::Plane(plane), start, end, edge.curve(), middle, n);
-            Ok(DraftedEdge { shape, side, end_curve })
+            Ok(DraftedEdge {
+                shape,
+                side,
+                end_curve: Some(end_curve),
+            })
         }
         Curve::Circle(circle) => {
             let frame = circle.frame();
@@ -495,10 +593,12 @@ fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -
             let inside = along_normal == (direction == Direction::Along);
             let rate = if inside { k } else { -k };
             let end_radius = circle.radius() + rate * h;
-            match classify(end_radius, draft.tol) {
-                Comparison::Greater => {}
-                Comparison::Within | Comparison::Less => return Err(SweepError::DraftCollapses(e)),
-            }
+            let moved = frame.transformed(&Transform::from_translation(n * h));
+            // A circle shrunk to its centre within the tolerance has closed, its loop ends at the apex of its cone.
+            let end_curve = match classify(end_radius, draft.tol) {
+                Comparison::Greater => Some(Curve::Circle(Circle::new(moved, end_radius))),
+                Comparison::Within | Comparison::Less => None,
+            };
             let widening = compare_exact(rate, 0.0, "a taper as given, which is not 0") == Ordering::Greater;
             let cone_axis = if widening { n } else { -n };
             let cone_frame =
@@ -513,8 +613,6 @@ fn drafted_edge(world: &World, e: EdgeId, direction: Direction, draft: &Draft) -
             let end_v = if widening { h } else { -h } / cos(half_angle);
             let start = PCurve::Line2(Line2::new(Vec2::ZERO, Vec2::new(u_rate, 0.0)));
             let end = PCurve::Line2(Line2::new(Vec2::new(0.0, end_v), Vec2::new(u_rate, 0.0)));
-            let moved = frame.transformed(&Transform::from_translation(n * h));
-            let end_curve = Curve::Circle(Circle::new(moved, end_radius));
             let shape = Shape::Circle {
                 centre: frame.origin(),
                 radius: circle.radius(),
@@ -547,36 +645,139 @@ fn side_of(surface: Surface, start: PCurve, end: PCurve, curve: &Curve, t: f64, 
     }
 }
 
-/// The corner at the vertex `v` between the step `incoming` that ends there and the step `outgoing` that starts there,
-/// moved by the draft to the end: where it runs ([`corner_track`]), its side edge ([`rail_curve`]) and its point at the
-/// end.
+/// The corner of `track` moved by the draft to the end: its side edge ([`rail_curve`]) and its point at the end,
+/// `smooth` where its edges join tangentially.
 ///
 /// # Errors
-/// [`SweepError::DraftCollapses`] with the incoming edge where the two moved edges stop crossing before the end: their
-/// two crossings come within the tolerance of each other, D within its square.
-fn corner(
-    world: &World,
-    v: VertexId,
-    (incoming, outgoing): (Step, Step),
-    edges: &BTreeMap<EdgeId, DraftedEdge>,
-    draft: &Draft,
-) -> Result<Corner, SweepError> {
-    let smooth = is_smooth(world, v, (incoming, outgoing));
-    let track = corner_track(world, v, (incoming, outgoing), edges, draft, smooth)?;
+/// [`SweepError::DraftCollapses`] with the edge `incoming` before the corner where the two moved edges stop crossing
+/// before the end: their two crossings come within the tolerance of each other, D within its square.
+fn corner(track: &Track, smooth: bool, incoming: EdgeId, draft: &Draft) -> Result<Corner, SweepError> {
     if let Some(bend) = &track.bend {
         // The two crossings lie 2·√D apart along `across`: within the tolerance they are one, and the corner is lost.
         match classify(bend.smallest(draft.height), draft.tol * draft.tol) {
             Comparison::Greater => {}
-            Comparison::Within | Comparison::Less => return Err(SweepError::DraftCollapses(incoming.edge)),
+            Comparison::Within | Comparison::Less => return Err(SweepError::DraftCollapses(incoming)),
         }
     }
-    let (curve, range) = rail_curve(&track, draft.height, draft.tol);
+    let (curve, range) = rail_curve(track, draft.height, draft.tol);
     Ok(Corner {
         curve,
         range,
         top: track.point(draft.height),
         smooth,
     })
+}
+
+/// The corner at the vertex at `origin` of a loop that closes in `apex` ([`LoopEnd::Apex`]): its side edge the line
+/// from the vertex to the apex, along which the corner of two lines moves.
+fn apex_corner(origin: Vec3, apex: Vec3, smooth: bool) -> Corner {
+    let chord = apex - origin;
+    let length = chord.length();
+    Corner {
+        curve: Curve::Line(Line::new(origin, chord * (1.0 / length))),
+        range: (0.0, length),
+        top: apex,
+        smooth,
+    }
+}
+
+/// Where the loop `steps` of the profile ends, by the rule of the module, from the moved edges and the tracks of its
+/// corners:
+///
+/// | Loop | End |
+/// |---|---|
+/// | a circle alone shrunk to its centre by the end | [`LoopEnd::Apex`] at its centre, at the height r / \|ρ′\| |
+/// | lines only, the first edge of which vanishes by the end where the corners all meet in a point | [`LoopEnd::Apex`] there |
+/// | lines only, the first edge of which vanishes by the end elsewhere (a ridge remains, an edge vanishes alone) | [`SweepError::DraftCollapses`] with that edge |
+/// | an arc shrunk to its centre | [`SweepError::DraftCollapses`] with the arc |
+/// | otherwise | [`LoopEnd::Open`]; [`end_range`] decides whether its moved edges keep a length |
+///
+/// The length of a line between two corners that move straight is linear in the height; the first to vanish sets the
+/// height where the loop may close, its corners meeting within the tolerance of the profile.
+///
+/// # Errors
+/// [`SweepError::DraftCollapses`] as the table says.
+fn loop_end(
+    world: &World,
+    steps: &[Step],
+    edges: &BTreeMap<EdgeId, DraftedEdge>,
+    tracks: &BTreeMap<VertexId, (Track, bool)>,
+    draft: &Draft,
+) -> Result<LoopEnd, SweepError> {
+    let (n, h) = (draft.direction, draft.height);
+    if let [step] = steps
+        && let Shape::Circle { centre, radius, rate } = edges[&step.edge].shape
+        && world.edge(step.edge).start().is_none()
+    {
+        return Ok(match edges[&step.edge].end_curve {
+            Some(_) => LoopEnd::Open,
+            None => LoopEnd::Apex {
+                point: centre + n * (radius / -rate),
+            },
+        });
+    }
+    if let Some(arc) = steps.iter().find(|step| edges[&step.edge].end_curve.is_none()) {
+        return Err(SweepError::DraftCollapses(arc.edge));
+    }
+    let lines = steps
+        .iter()
+        .all(|step| matches!(edges[&step.edge].shape, Shape::Line { .. }));
+    if !lines {
+        return Ok(LoopEnd::Open);
+    }
+    // Per edge the height where its moved length L₀ + s·m (along the edge) reaches 0, where it shrinks.
+    let minimum = MIN_FEATURE_FACTOR * draft.tol;
+    let mut first: Option<(EdgeId, f64)> = None;
+    for step in steps {
+        let edge = world.edge(step.edge);
+        let (Some(a), Some(b)) = (edge.start(), edge.end()) else {
+            return Ok(LoopEnd::Open);
+        };
+        let Shape::Line { direction, .. } = edges[&step.edge].shape else {
+            unreachable!("the loop holds lines only");
+        };
+        let (ta, tb) = (&tracks[&a.id()].0, &tracks[&b.id()].0);
+        let length = |s: f64| (tb.point(s) - ta.point(s)).dot(direction);
+        match compare_with_tolerance(length(h), minimum, draft.tol) {
+            Comparison::Greater => continue,
+            Comparison::Within | Comparison::Less => {}
+        }
+        let (start, slope) = (length(0.0), (tb.along - ta.along).dot(direction));
+        // An edge of the profile keeps the minimum size; one that is that short at the end shrinks.
+        let shrinks = compare_exact(
+            slope,
+            0.0,
+            "the rate of a length that ends below the minimum size, negative",
+        ) == Ordering::Less;
+        if !shrinks {
+            continue;
+        }
+        let vanishes = -start / slope;
+        let earlier = first.is_none_or(|(_, height)| {
+            compare_exact(
+                vanishes,
+                height,
+                "heights of one construction, the smallest of which comes first",
+            ) == Ordering::Less
+        });
+        if earlier {
+            first = Some((step.edge, vanishes));
+        }
+    }
+    let Some((edge, height)) = first else {
+        return Ok(LoopEnd::Open);
+    };
+    let points: Vec<Vec3> = steps
+        .iter()
+        .filter_map(|step| world.edge(step.edge).start())
+        .map(|v| tracks[&v.id()].0.point(height))
+        .collect();
+    let point = points.iter().fold(Vec3::ZERO, |sum, &p| sum + p) * (1.0 / points.len() as f64);
+    if points.iter().all(|p| p.coincides(point, draft.tol)) {
+        Ok(LoopEnd::Apex { point })
+    } else {
+        Err(SweepError::DraftCollapses(edge))
+    }
 }
 
 /// Where the corner at `v` runs (see [`Track`] and the rule of the module):
@@ -774,7 +975,11 @@ fn end_range(
         return Ok((edge.t0(), edge.t1()));
     };
     let (from, to) = (corners[&start.id()].top, corners[&end.id()].top);
-    let (t0, t1, length) = match &drafted.end_curve {
+    let curve = drafted
+        .end_curve
+        .as_ref()
+        .expect("an edge of a loop that stays open has a moved copy at the end");
+    let (t0, t1, length) = match curve {
         Curve::Line(line) => {
             let at = |p: Vec3| (p - line.origin()).dot(line.direction());
             let (t0, t1) = (at(from), at(to));
@@ -797,8 +1002,9 @@ fn end_range(
     }
 }
 
-/// Checks that the moved copies of the edges at the end bound a face: no two of them meet elsewhere than at the corner
-/// between two that follow each other in a loop ([`first_meeting`]).
+/// Checks that the moved copies of the edges at the end, those with a range in `ends` (of the loops that stay open),
+/// bound a face: no two of them meet elsewhere than at the corner between two that follow each other in a loop
+/// ([`first_meeting`]).
 ///
 /// # Errors
 /// [`SweepError::DraftCrosses`] with the first two edges whose moved copies meet.
@@ -812,32 +1018,35 @@ fn check_end(
     corners: &BTreeMap<VertexId, Corner>,
     draft: &Draft,
 ) -> Result<(), SweepError> {
-    let spans: Vec<CurveSpan<'_>> = p
-        .edges
+    let open: Vec<EdgeId> = p.edges.iter().copied().filter(|e| ends.contains_key(e)).collect();
+    let spans: Vec<CurveSpan<'_>> = open
         .iter()
         .map(|e| CurveSpan {
-            curve: &edges[e].end_curve,
+            curve: edges[e]
+                .end_curve
+                .as_ref()
+                .expect("an edge of a loop that stays open has a moved copy at the end"),
             t0: ends[e].0,
             t1: ends[e].1,
             tol: draft.tol,
         })
         .collect();
-    let index = |e: EdgeId| p.edges.iter().position(|&x| x == e).expect("an edge of the profile");
+    let index = |e: EdgeId| open.iter().position(|&x| x == e);
     let joints: Vec<SpanJoint> = p
         .vertices
         .iter()
-        .map(|v| {
+        .filter_map(|v| {
             let (incoming, outgoing) = p.joins[v].through().expect("a vertex inside a closed loop");
-            SpanJoint {
-                first: index(incoming.edge),
-                second: index(outgoing.edge),
+            Some(SpanJoint {
+                first: index(incoming.edge)?,
+                second: index(outgoing.edge)?,
                 point: corners[v].top,
                 tol: draft.tol,
-            }
+            })
         })
         .collect();
     match first_meeting(&spans, &joints) {
-        Some((i, j)) => Err(SweepError::DraftCrosses(p.edges[i], p.edges[j])),
+        Some((i, j)) => Err(SweepError::DraftCrosses(open[i], open[j])),
         None => Ok(()),
     }
 }

@@ -228,17 +228,38 @@ fn a_draft_angle_outside_a_right_angle_a_surface_and_a_draft_to_nothing_fail() {
         matches!(surface, FeatureError::Parameter(ParameterError::DraftOnSurface)),
         "{surface:?}"
     );
-    // Inward by 45° over 3: the square of side 4 shrinks to nothing at the height 2.
+    // Inward by 45° over 3: the square of side 4 closes at the height 2 in a pyramid without a cap at the end, while
+    // a rectangle 4 × 6 would end in a ridge, which the draft does not build.
     part.set_rollback(sketch + 1);
-    let collapsed = extrude_drafted(
+    let pyramid = extrude_drafted(
         &mut part,
         sketch,
+        one.clone(),
+        (Some(draft(45.0, false)), None),
+        ExtrudeStart::Sketch,
+        solid.clone(),
+    )
+    .expect("a pyramid");
+    let state = part.state_after(pyramid).expect("computed");
+    assert_close(volume(state), 16.0 * 2.0 / 3.0);
+    assert_eq!(
+        roles_of(state, part.features()[pyramid].name()),
+        vec![Token::Side, Token::Start]
+    );
+    let long = sketch_on(
+        &mut part,
+        PlaneChoice::Base(BasePlane::Top),
+        &rectangle(0.0, 0.0, 4.0, 6.0),
+    );
+    let collapsed = extrude_drafted(
+        &mut part,
+        long,
         one,
         (Some(draft(45.0, false)), None),
         ExtrudeStart::Sketch,
         solid,
     )
-    .expect_err("the square shrinks to nothing");
+    .expect_err("the rectangle ends in a ridge");
     assert!(
         matches!(&collapsed, FeatureError::Operation(failure)
             if matches!(failure.error, OperationError::Sweep(SweepError::DraftCollapses(_)))),
