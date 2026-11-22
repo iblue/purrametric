@@ -83,9 +83,16 @@ impl Builder<'_> {
         let (id, map) = feature_call(args, "circular pattern")?;
         let kind = result_kind(map, "circularPattern", true)?;
         supported_keys(map, "circularPattern", &|key, value| match key {
-            "entities" | "axis" | "angle" | "instanceCount" | "equalSpace" | "oppositeDirection" | "operationType" => {
-                true
-            }
+            // How CADFS computes the transforms of the instances, which the count, the angle and the
+            // axis determine.
+            "entities"
+            | "axis"
+            | "angle"
+            | "instanceCount"
+            | "equalSpace"
+            | "oppositeDirection"
+            | "operationType"
+            | "computeTransformsWithoutBuiltin" => true,
             "patternType" => matches!(value, Expr::Name(n) if n == "PatternType.PART"),
             "isCentered" | "fullFeaturePattern" => *value == Expr::Bool(false),
             _ => false,
@@ -637,6 +644,11 @@ pub(super) mod tests {
             "\"angle\" : 360 * degree, \"instanceCount\" : 4, \"equalSpace\" : true",
         ));
         assert_eq!(centres(&equal), centres(&translation));
+        // How CADFS computes the transforms changes none of them.
+        let computed = built(&turned(
+            "\"angle\" : 90 * degree, \"instanceCount\" : 4, \"computeTransformsWithoutBuiltin\" : true",
+        ));
+        assert_eq!(centres(&computed), centres(&translation));
     }
 
     #[test]

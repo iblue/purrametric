@@ -963,6 +963,8 @@ impl Builder<'_> {
     /// - `bodyType` `SOLID`, the default, or `SURFACE` ([`Builder::surface`]). The parameters of a surface
     ///   (`surfaceEntities`, `surfaceOperationType`) are ignored for a solid, as for a revolve; a surface has no
     ///   draft.
+    /// - `domain` `MODEL`, the default: the extrude acts on the model, where the operation on the flat pattern of sheet
+    ///   metal (`flatOperationType`) changes nothing.
     ///
     /// Only the entity of the bound in effect is read; the entities of the other bounds (`endBoundEntityFace` beside
     /// `UP_TO_BODY`, `endBoundEntity` beside `UP_TO_NEXT`, …) are ignored, as `offsetDistance` without `hasOffset`.
@@ -1025,6 +1027,10 @@ impl Builder<'_> {
                 }
                 "surfaceEntities" | "surfaceOperationType" => true,
                 "bodyType" => matches!(value, Expr::Name(n) if n.ends_with(".SOLID") || n.ends_with(".SURFACE")),
+                // The extrude acts on the model, the default; on the flat pattern of sheet metal it is unsupported, and
+                // what it does there (`flatOperationType`) changes nothing on the model.
+                "domain" => matches!(value, Expr::Name(n) if n.ends_with(".MODEL")),
+                "flatOperationType" => !matches!(map.get("domain"), Some(Expr::Name(n)) if n.ends_with(".FLAT")),
                 _ => false,
             };
             if !supported {
@@ -1494,14 +1500,15 @@ impl Builder<'_> {
         )))
     }
 
-    /// Where the sketch whose imprint face a query names lies, and the turn of its coordinates: an imprint face of a
-    /// sketch, a region of it, lies in the plane of the sketch, and a sketch on it has its frame. Empty for another
-    /// query.
+    /// Where the sketch whose imprint face or regions a query names lies, and the turn of its coordinates: an imprint
+    /// face of a sketch (`makeQuery(…, "IMPRINT", FACE, …)`) or its regions (`qSketchRegion`) lie in the plane of the
+    /// sketch, and a sketch on them has its frame. Empty for another query.
     ///
     /// # Errors
-    /// [`TranslationError::Query`] for an imprint face of a sketch the program has not made.
+    /// [`TranslationError::Query`] for a sketch the program has not made.
     fn sketch_plane(&self, query: &Expr) -> Result<Option<(PlaneChoice, PlaneTurn)>, TranslationError> {
         imprint_face_sketch(query)
+            .or_else(|| sketch_region_sketch(query))
             .map(|of| {
                 self.placements
                     .get(of)
@@ -5602,6 +5609,17 @@ fn imprint_face_sketch(query: &Expr) -> Option<&str> {
         .then_some(sketch)
 }
 
+/// The sketch whose regions `qSketchRegion(id + "F0", …)` names, `F0`; empty for another query.
+fn sketch_region_sketch(query: &Expr) -> Option<&str> {
+    let Expr::Call(f, args) = query else {
+        return None;
+    };
+    (f == "qSketchRegion")
+        .then(|| args.first().and_then(Expr::feature_id))
+        .flatten()
+        .map(|(sketch, _)| sketch)
+}
+
 /// The kind of a `makeQuery(id, kind, …)`, e.g. `IMPRINT`.
 fn kind_of(args: &[Expr]) -> Option<&str> {
     match args.get(1) {
@@ -8033,6 +8051,39 @@ mod tests {
         assert_volumes(&translation, &[plain + (1.0 - PI / 4.0) * 10.0]);
     }
 
+    #[test]
+    fn a_sketch_on_the_regions_of_a_sketch_lies_in_the_plane_of_that_sketch() {
+        // The rectangle on a plane 10 above Top, and a circle of radius 2 about (5, 5) in a sketch on its regions: the
+        // general case is the same sketch on the plane itself. Each extruded by 1 beside the block of the rectangle.
+        let program = |plane: &str| {
+            format!(
+                "cPlane(context, id + \"F5\", {{\"entities\" : qUnion([{TOP}]), \"cplaneType\" : CPlaneType.OFFSET, \
+                 \"offset\" : 10 * mm, \"width\" : 150 * mm, \"height\" : 150 * mm}});\n{}\n{}\n\
+                 var sketch = newSketch(context, id + \"F2\", {{\"sketchPlane\" : qUnion([{plane}])}});\n\
+                 skCircle(sketch, \"E4\", {{\"center\": v(5, 5) * mm, \"radius\": 2 * mm}});\nskSolve(sketch);\n\
+                 extrude(context, id + \"F3\", {{\"entities\" : qUnion([qSketchRegion(id + \"F2\", false)]), \
+                 \"operationType\" : NewBodyOperationType.NEW, \"oppositeDirection\" : true, \"depth\" : 1 * mm}});",
+                rectangle("").replace(
+                    "qCreatedBy(makeId(\"Top.planeOp\"), FACE)",
+                    "qCreatedBy(id + \"F5.planeOp\", FACE)"
+                ),
+                extrude("F1", ALL_REGIONS, 5.0)
+            )
+        };
+        let on_regions = translate(&program("qSketchRegion(id + \"F0\", true)")).expect("translated");
+        let on_plane = translate(&program("qCreatedBy(id + \"F5.planeOp\", FACE)")).expect("translated");
+        assert!(
+            on_regions.result.is_ok(),
+            "{:?}",
+            on_regions.result.as_ref().err().map(|f| &f.error)
+        );
+        assert_volumes(&on_regions, &volumes(&on_plane));
+        assert_eq!(
+            super::bodies::tests::centres(&on_regions),
+            super::bodies::tests::centres(&on_plane)
+        );
+    }
+
     /// The query of an edge or face `kind` of the extrude `F1` from the entities `entities` of the sketch `F0`.
     pub(super) fn extrude_query(kind: &str, entity: &str, entities: &[&str], start: &str) -> String {
         let set: Vec<String> = entities
@@ -9262,6 +9313,19 @@ mod tests {
                 rectangle("")
             )
         };
+        // On the model, the default domain, the operation on the flat pattern changes nothing; on the flat pattern the
+        // extrude is unsupported.
+        let on_model = translate(&blind(
+            ", \"domain\" : OperationDomain.MODEL, \"flatOperationType\" : FlatOperationType.REMOVE",
+        ))
+        .expect("translated");
+        assert_volumes(&on_model, &[20.0 * 10.0 * 5.0]);
+        assert_eq!(
+            translate(&blind(", \"domain\" : OperationDomain.FLAT")).err(),
+            Some(TranslationError::Unsupported(
+                "extrude domain OperationDomain.FLAT".to_string()
+            ))
+        );
         let with_switch = translate(&blind(", \"hasOffset\" : true, \"offsetDistance\" : 1 * mm")).expect("translated");
         assert_volumes(&with_switch, &volumes(&translate(&blind("")).expect("translated")));
         assert_volumes(&with_switch, &[20.0 * 10.0 * 5.0]);
