@@ -36,7 +36,7 @@ Stand `0819afd7a`: 91 Teile mit falschem Volumen, 10 mit falscher Fläche. Pro T
 
 | Gruppe | Teile | Ursache | Stand |
 |---|---|---|---|
-| übereinanderliegende Linien, eine Query nennt eine von beiden | 37 | Regionen der Imprint-Queries. 00711062: `E3` liegt auf dem früheren `E2.top`, die Query von `E2.top` nennt in der Referenz nur die Region, die `E3` nicht berührt; die Regel der frühesten Quelle nennt beide | Block IMPRINT-Queries |
+| übereinanderliegende Linien, eine Query nennt eine von beiden | 37 | Regionen der Imprint-Queries. 00711062: `E3` liegt auf dem früheren `E2.top`, die Query von `E2.top` nennt in der Referenz nur die Region, die `E3` nicht berührt; die Regel der frühesten Quelle nennt beide. Keine Regel aus dem Programm erklärt alle Fälle; höchstens acht Teile hängen an der Wahl, wer das gemeinsame Stück nennt ([library-imprint.md](library-imprint.md), „Wer ein gemeinsames Stück nennt: Kandidaten“) | Block IMPRINT-Queries, gemessen |
 | das erste Extrude hat mehr Material als die Referenz | 10 | Regionen der Imprint-Queries des ersten Sketches (00008265: 9 Kerben fehlen in der Referenz) | Block IMPRINT-Queries |
 | Loft | 10 | Fläche zwischen den Abschnitten, Abschnitte aus Flächen des Modells | offen |
 | Spline im Sketch | 5 | Regionen einer Fit-Spline | offen |

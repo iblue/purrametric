@@ -56,7 +56,7 @@ Stand `0819afd7a`, 74 Teile mit falscher Zahl von Bodies, dazu die 7 Teile, dere
 |---|---|---|---|
 | Tool berührt einen Body nur in einer Kante | 6 | Body nicht im Scope | gebaut (Regel oben): 6 korrekt, in der Vereinigung des Kernels dazu die beiseitegelegten Bodies |
 | Kopie eines Mirror/Pattern `ADD`, die nichts berührt (`NoContact`) | 7 | Kernel scheitert, Referenz behält die Kopie | gebaut (Regel oben): 4 korrekt, 3 scheitern danach anders (00017759 Kante der Kopie eines Blends, 00228192 Reihenfolge von Schnitten, 00711879 `BelowMinimumSize` im Boolean) |
-| übereinanderliegende Linien, eine Query nennt eine von beiden | 28 | Regionen der Imprint-Queries (die früheste Quelle erklärt nicht alle, z. B. 00711062 im Volumen) | Block IMPRINT-Queries |
+| übereinanderliegende Linien, eine Query nennt eine von beiden | 28 | Regionen der Imprint-Queries (die früheste Quelle erklärt nicht alle, z. B. 00711062 im Volumen; keine Regel erklärt alle, höchstens acht Teile hängen an ihr: [library-imprint.md](library-imprint.md), „Wer ein gemeinsames Stück nennt: Kandidaten“) | Block IMPRINT-Queries, gemessen |
 | übereinanderliegende Linien, die keine Query nennt | 8 | nicht untersucht | offen |
 | Referenz hat Bodies mehrfach, deckungsgleich | 8 | 00410232: ein Surface-Extrude einer Linie, die Referenz hat drei gleiche Sheets; 00945432 sechs gleiche Zylinder; 00057299, 00076476 doppelte Solids. Das Programm trägt das nicht | nicht herleitbar |
 | weitere Auswahl von Regionen (Volumen weicht ab) | ~19 | Region-Queries, meist das erste Extrude | Block IMPRINT-Queries |
